@@ -276,7 +276,7 @@
     },
     {
       "id": "Q-47",
-      "text": "Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics passes under ignore; a password may be sent in clear text or with a weak proof when TLS is off or not verified. T-018: which result codes alert and which do not (a checker limit such as 500 queues, the agent shutting down, an invalid config or a missing secret, an address refused by the policy); may DHE key exchange be switched off in all checks (a server chooses the prime and costs about half a second of CPU, but servers that offer only DHE would fail).",
+      "text": "Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics passes under ignore; a password may be sent in clear text or with a weak proof when TLS is off or not verified. T-018: which result codes alert and which do not (a checker limit such as 500 queues, the agent shutting down, an invalid config or a missing secret, an address refused by the policy); may DHE key exchange be switched off in all checks (a server chooses the prime and costs about half a second of CPU, but servers that offer only DHE would fail). Also: a server that changed its sign-in method (auth_unsupported): alert or not.",
       "status": "open"
     },
     {
@@ -2165,7 +2165,8 @@
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
-        "WSS maxPayload"
+        "WSS maxPayload",
+        "messages of agents are bounded and parsed safely against string-table collisions, also accumulated over messages (T-018)"
       ],
       "evidence": [],
       "review": null,
@@ -2198,7 +2199,8 @@
         "buffered results keep their time",
         "secrets only in memory",
         "maxStateGapMs is derived from the check interval (several intervals plus the timeout), otherwise no_consumers never fires (T-072, N2)",
-        "one owner for mapping checker results {code, params} to the contract: error text, phases, assertions (T-072, T-073)"
+        "one owner for mapping checker results {code, params} to the contract: error text, phases, assertions (T-072, T-073)",
+        "JSON of agents and targets is parsed with the bounded parser: short integer-like strings and very long keys collide in V8 and add up over messages of all tenants (T-018); DialDecision carries a reason (not found, resolver broken, denied)"
       ],
       "evidence": [],
       "review": null,
@@ -3293,7 +3295,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "N1: a queue list whose count differs from the items received is refused, with a test",
         "N2: discarded timers are counted in the payload",
@@ -3303,15 +3305,17 @@
         "M5: Transfer-Encoding trimmed by space and tab only",
         "M6: the fuzz has a Redis AUTH phase, a valid SCRAM exchange before the bad message, and no exempt passes",
         "no product decision of Q-47 is made",
-        "B1: no JSON of the target is parsed before a linear pass bounded its strings, objects and size (a 256 KiB queue list blocked the loop for 0.9 s), for both requests, measured in a test; I1 the bare JSON list is refused; I3 an exported set of codes that do not judge the target; m1-m3"
+        "B1: no JSON of the target is parsed before a linear pass bounded its strings, objects and size (a 256 KiB queue list blocked the loop for 0.9 s), for both requests, measured in a test; I1 the bare JSON list is refused; I3 an exported set of codes that do not judge the target; m1-m3",
+        "round 2: K1 the length of one JSON string is bounded (4 KiB), tested over several answers in one process; K2 a doubtful code judges the target: response_too_large (except the queue list with status 200), dial_failed, dial_timeout"
       ],
       "evidence": [
         "5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests with the dev admin beyond the brief",
-        "22004fa on the branch: B1 with a seeded-hash prefix (bounds alone were not enough: the string table accumulates over answers), I1, I3, m1-m3; 631 tests and one more group, integration 13 of 13, gate GREEN in the branch (agent's report)"
+        "22004fa on the branch: B1 with a seeded-hash prefix (bounds alone were not enough: the string table accumulates over answers), I1, I3, m1-m3; 631 tests and one more group, integration 13 of 13, gate GREEN in the branch (agent's report)",
+        "second and last fix attempt"
       ],
-      "review": "round 1: follow-ups good, B1 blocks (JSON of the target freezes the loop)",
+      "review": "round 2: B1, I1, m1-m3 fixed; K1 (very long keys) and K2 (real failures in non-verdict codes) block; afterwards a diff check by the orchestrator is enough",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-018",
       "claimedAt": "2026-12-01T14:46:21.636Z"
     }

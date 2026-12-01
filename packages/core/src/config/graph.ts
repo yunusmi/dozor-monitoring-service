@@ -9,7 +9,7 @@ export interface DepEdge {
   readonly source: DepSource;
   /**
    * Whether a person confirmed the edge. Matters for `traffic` (found by the agent): until confirmed it is shown
-   * (dashed) but takes no part in root cause, failure path and cycle checks (Q-39). A manual edge always counts.
+   * (dashed) but takes no part in root cause, failure path, dependents, layers and cycle checks (Q-39). A manual edge always counts.
    */
   readonly confirmed: boolean;
 }
@@ -123,8 +123,24 @@ export interface Dependent {
   readonly through: string | null;
 }
 
-/** Everything that depends on `serviceId` (unconfirmed edges included, for the map) directly or through other services, nearest first. Linear in the graph. */
+/**
+ * Everything that depends on `serviceId` directly or through other services, nearest first. Unconfirmed traffic edges do
+ * not count: what is known only through them is `unconfirmedDependents`. Linear in the graph.
+ */
 export function transitiveDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
+  return reachDependents(edges.filter(counts), serviceId);
+}
+
+/**
+ * What would depend on `serviceId` if the unconfirmed traffic edges were true: services that are NOT in
+ * `transitiveDependents`, for a separate, clearly marked list on K2. `dependentPath` takes both lists joined.
+ */
+export function unconfirmedDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
+  const known = new Set(transitiveDependents(edges, serviceId).map((d) => d.id));
+  return reachDependents(edges, serviceId).filter((d) => !known.has(d.id));
+}
+
+function reachDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
   const { dependents } = adjacency(edges);
   const next = new Map<string, DepEdge>(); // node -> the edge toward the service
   const queue: string[] = [serviceId];
@@ -311,9 +327,12 @@ export interface Layers {
   readonly unlayered: readonly string[];
 }
 
-/** Layers from the graph alone (not from stored coordinates); ids inside a layer are sorted for a stable result. */
+/**
+ * Layers from the graph alone (not from stored coordinates); ids inside a layer are sorted for a stable result.
+ * Unconfirmed traffic edges move nothing and form no cycle here, their services are still placed.
+ */
 export function layers(nodes: readonly string[], edges: readonly DepEdge[]): Layers {
-  const { deps, dependents } = adjacency(edges);
+  const { deps, dependents } = adjacency(edges.filter(counts));
   const all = new Set<string>(nodes);
   for (const e of edges) {
     all.add(e.from);

@@ -2,7 +2,8 @@
 // matrix, a role that is not known, a malformed scope, or an environment that cannot be proven all give "no".
 // Answers of the owner (2026-12-01): Q-34 gives a role to the actions the matrix does not mention; Q-39 denies
 // company-wide objects to limited scopes, takes a right from a token as soon as its creator loses it, and lets a
-// member leave on their own (except the last owner).
+// member leave on their own (except the last owner); Q-51 lets a limited member see company-wide objects and the part
+// of a service, check or incident that lies in their environments, and ties an invite to the rights of its sender.
 
 export const ROLES = ['owner', 'admin', 'engineer', 'viewer'] as const;
 export type Role = (typeof ROLES)[number];
@@ -12,56 +13,68 @@ const RANK: Readonly<Record<Role, number>> = { viewer: 0, engineer: 1, admin: 2,
 interface ActionSpec {
   /** The lowest role that may do it (the matrix is cumulative: every row is a superset of the one below). */
   readonly minRole: Role;
-  /**
-   * True when the object of the action lives in environments, so a limited subject may act inside its own.
-   * False for company-wide objects: any limited scope is denied, whatever environment the request names
-   * (a policy, a schedule or a status page serves all environments at once).
-   */
-  readonly envBound: boolean;
+  /** What a limited env_scope means for the action. */
+  readonly reach: ActionReach;
 }
+
+/**
+ * - `company`: company-level. Denied to any limited scope, whatever environment the request names (a policy, a schedule
+ *   or a status page serves all environments at once; members, secrets and the audit log belong to the company).
+ * - `environments`: the object lives in environments. A limited subject must cover ALL of them, before and after.
+ * - `shown`: looking at a company-wide object. A limited subject may, whatever its environments are (Q-51).
+ */
+export type ActionReach = 'company' | 'environments' | 'shown';
 
 // One entry per row-cell of the matrix in BUSINESS_LOGIC 1, then the answer to Q-34. Anything else is denied.
 const MATRIX = {
-  'org.delete': { minRole: 'owner', envBound: false },
-  'org.transfer_ownership': { minRole: 'owner', envBound: false },
-  'members.manage': { minRole: 'admin', envBound: false },
-  'roles.manage': { minRole: 'admin', envBound: false },
-  'secrets.manage': { minRole: 'admin', envBound: false },
-  'integrations.manage': { minRole: 'admin', envBound: false },
-  'tokens.manage': { minRole: 'admin', envBound: false },
-  'services.manage': { minRole: 'engineer', envBound: true },
-  'checks.manage': { minRole: 'engineer', envBound: true },
-  'rules.manage': { minRole: 'engineer', envBound: true },
-  'schedules.manage': { minRole: 'engineer', envBound: false },
-  'policies.manage': { minRole: 'engineer', envBound: false },
-  'incidents.ack': { minRole: 'engineer', envBound: true },
-  'incidents.escalate': { minRole: 'engineer', envBound: true },
-  'incidents.resolve': { minRole: 'engineer', envBound: true },
-  'incidents.note': { minRole: 'engineer', envBound: true },
-  'status_page.manage': { minRole: 'engineer', envBound: false },
-  view: { minRole: 'viewer', envBound: true },
+  'org.delete': { minRole: 'owner', reach: 'company' },
+  'org.transfer_ownership': { minRole: 'owner', reach: 'company' },
+  'members.manage': { minRole: 'admin', reach: 'company' },
+  'roles.manage': { minRole: 'admin', reach: 'company' },
+  'secrets.manage': { minRole: 'admin', reach: 'company' },
+  'integrations.manage': { minRole: 'admin', reach: 'company' },
+  'tokens.manage': { minRole: 'admin', reach: 'company' },
+  'services.manage': { minRole: 'engineer', reach: 'environments' },
+  'checks.manage': { minRole: 'engineer', reach: 'environments' },
+  'rules.manage': { minRole: 'engineer', reach: 'environments' },
+  'schedules.manage': { minRole: 'engineer', reach: 'company' },
+  'policies.manage': { minRole: 'engineer', reach: 'company' },
+  'incidents.ack': { minRole: 'engineer', reach: 'environments' },
+  'incidents.escalate': { minRole: 'engineer', reach: 'environments' },
+  'incidents.resolve': { minRole: 'engineer', reach: 'environments' },
+  'incidents.note': { minRole: 'engineer', reach: 'environments' },
+  'status_page.manage': { minRole: 'engineer', reach: 'company' },
+  // Everything a viewer may open that has no entry of its own. Never for a limited subject: a service, a check and an
+  // incident go through `objectView`, the company-wide objects below have their own actions.
+  view: { minRole: 'viewer', reach: 'company' },
+  // Q-51: a limited member sees the company-wide objects, but does not change them.
+  'policies.view': { minRole: 'viewer', reach: 'shown' },
+  'schedules.view': { minRole: 'viewer', reach: 'shown' },
+  'status_page.view': { minRole: 'viewer', reach: 'shown' },
+  'slo.view': { minRole: 'viewer', reach: 'shown' },
+  'maintenance.view': { minRole: 'viewer', reach: 'shown' },
   // Q-34, owner only
-  'org.export': { minRole: 'owner', envBound: false },
-  'org.mfa_policy': { minRole: 'owner', envBound: false },
+  'org.export': { minRole: 'owner', reach: 'company' },
+  'org.mfa_policy': { minRole: 'owner', reach: 'company' },
   // Q-34, owner and admin: company-level
-  'environments.create': { minRole: 'admin', envBound: false },
-  'environments.copy': { minRole: 'admin', envBound: false },
-  'environments.edit': { minRole: 'admin', envBound: false },
-  'environments.delete': { minRole: 'admin', envBound: false },
-  'audit.view': { minRole: 'admin', envBound: false },
-  'org.settings': { minRole: 'admin', envBound: false },
-  'org.ai': { minRole: 'admin', envBound: false },
-  'agents.manage': { minRole: 'admin', envBound: false },
-  'status_page.domain': { minRole: 'admin', envBound: false },
-  'imports.manage': { minRole: 'admin', envBound: false },
+  'environments.create': { minRole: 'admin', reach: 'company' },
+  'environments.copy': { minRole: 'admin', reach: 'company' },
+  'environments.edit': { minRole: 'admin', reach: 'company' },
+  'environments.delete': { minRole: 'admin', reach: 'company' },
+  'audit.view': { minRole: 'admin', reach: 'company' },
+  'org.settings': { minRole: 'admin', reach: 'company' },
+  'org.ai': { minRole: 'admin', reach: 'company' },
+  'agents.manage': { minRole: 'admin', reach: 'company' },
+  'status_page.domain': { minRole: 'admin', reach: 'company' },
+  'imports.manage': { minRole: 'admin', reach: 'company' },
   // Q-34, owner, admin and engineer. An SLO and a maintenance window belong to services and have no environment of
   // their own (DATA_MODEL slos, maintenance_windows): they reach every environment, so a limited subject is denied.
-  'slo.manage': { minRole: 'engineer', envBound: false },
-  'maintenance.manage': { minRole: 'engineer', envBound: false },
-  'deploys.mark': { minRole: 'engineer', envBound: true },
-  'postmortems.manage': { minRole: 'engineer', envBound: true },
-  'incidents.create': { minRole: 'engineer', envBound: true },
-  'checks.test': { minRole: 'engineer', envBound: true },
+  'slo.manage': { minRole: 'engineer', reach: 'company' },
+  'maintenance.manage': { minRole: 'engineer', reach: 'company' },
+  'deploys.mark': { minRole: 'engineer', reach: 'environments' },
+  'postmortems.manage': { minRole: 'engineer', reach: 'environments' },
+  'incidents.create': { minRole: 'engineer', reach: 'environments' },
+  'checks.test': { minRole: 'engineer', reach: 'environments' },
 } as const satisfies Record<string, ActionSpec>;
 
 export type Action = keyof typeof MATRIX;
@@ -90,12 +103,12 @@ export interface Subject {
 /**
  * Every environment the object of the action touches. A list needs all of them inside a limited scope: a service or
  * a check is changed only by a subject who covers ALL its environments, not just the one of the request.
- * `'all'` is for objects without `env_ids` (services, checks and rules of every environment, the schedule being
- * viewed): a limited subject never gets them. An empty or missing list is never enough.
+ * `'all'` is for objects without `env_ids` (services, checks and rules of every environment): a limited subject never
+ * changes them. An empty or missing list is never enough.
  * The list is the UNION of the environments before and after the change: the stored ones, so that the request cannot hide
  * any, and the requested ones, so that a limited subject cannot widen an object into environments outside the scope. For a
  * new object it is the requested ones, for a deletion the stored ones. "All environments" (null) on either side makes it
- * `'all'`. Company-wide actions ignore the list (see the matrix).
+ * `'all'` (`canChange` takes both sides and does this). Company-wide actions ignore the list (see the matrix).
  */
 export interface AccessContext {
   readonly envIds?: readonly string[] | 'all';
@@ -120,7 +133,15 @@ function envsInScope(scope: readonly string[], envIds: unknown): boolean {
   return envIds.every((id) => scope.includes(id));
 }
 
-/** Role x action x environments. Org-level actions are never given to a limited scope. */
+/** Which group the action is in; null for an action that does not exist (and is denied to everybody). */
+export function actionReach(action: string): ActionReach | null {
+  return isAction(action) ? MATRIX[action].reach : null;
+}
+
+/**
+ * Role x action x environments. Company-level actions are never given to a limited scope. Whether a limited subject sees
+ * a service, a check or an incident is NOT answered here but by `objectView`.
+ */
 export function can(subject: Subject, action: string, ctx: AccessContext = {}): boolean {
   if (!isRole(subject.role) || !isAction(action)) return false;
   const spec: ActionSpec = MATRIX[action];
@@ -130,7 +151,8 @@ export function can(subject: Subject, action: string, ctx: AccessContext = {}): 
   if (scope === null) return true;
   // An owner is never limited: such a record is corrupt and gets nothing.
   if (subject.role === 'owner') return false;
-  if (!spec.envBound) return false;
+  if (spec.reach === 'shown') return scope.length > 0;
+  if (spec.reach === 'company') return false;
   return envsInScope(scope, ctx.envIds);
 }
 
@@ -142,6 +164,85 @@ export function visibleEnvironmentIds(subject: Subject, allEnvIds: readonly stri
   if (scope === null) return allEnvIds;
   if (subject.role === 'owner') return [];
   return allEnvIds.filter((id) => scope.includes(id));
+}
+
+// ---- Objects that live in environments: what is seen, what may be changed ----
+
+/** `null` = every environment: of the company for a service and an incident, of its service for a check. */
+export type ObjectEnvs = readonly string[] | null;
+
+export type ScopedObject =
+  | { readonly kind: 'service' | 'incident'; readonly envIds: ObjectEnvs }
+  | { readonly kind: 'check'; readonly envIds: ObjectEnvs; /** The environments of the service of the check. */ readonly serviceEnvIds: ObjectEnvs };
+
+/** The environments an object is in; `'invalid'` for another kind of object (an agent, a secret) and for malformed lists. */
+function environmentsOf(object: ScopedObject): readonly string[] | 'all' | 'invalid' {
+  if (object.kind !== 'service' && object.kind !== 'incident' && object.kind !== 'check') return 'invalid';
+  const envIds: unknown = object.kind === 'check' && object.envIds === null ? object.serviceEnvIds : object.envIds;
+  if (envIds === null) return 'all';
+  return isIdList(envIds) ? envIds : 'invalid';
+}
+
+/** What a subject sees of an object. `envIds` are the only environments whose data may be shown or counted. */
+export interface ObjectView {
+  readonly visible: boolean;
+  readonly envIds: readonly string[];
+}
+
+const NOT_VISIBLE: ObjectView = { visible: false, envIds: [] };
+
+function viewWithin(scope: EnvScope | 'invalid', object: ScopedObject, companyEnvIds: readonly string[]): ObjectView {
+  const own = environmentsOf(object);
+  if (scope === 'invalid' || own === 'invalid' || !isIdList(companyEnvIds)) return NOT_VISIBLE;
+  const inObject = own === 'all' ? null : new Set(own);
+  const inScope = scope === null ? null : new Set(scope);
+  const envIds = companyEnvIds.filter((id) => (inObject === null || inObject.has(id)) && (inScope === null || inScope.has(id)));
+  // Without a limit an object that is in no environment yet (a new service) is still seen.
+  return { visible: scope === null || envIds.length > 0, envIds };
+}
+
+/**
+ * Q-51: a service, a check or an incident is seen by whoever has at least ONE of its environments in scope, and only the
+ * data of those environments may be shown: results, incidents, deploys, addresses and counts are filtered by `envIds`.
+ * For a limited subject `visible` means a non-empty list. `companyEnvIds` are the environments of the company of the
+ * subject, so an id of another company never comes back. Seeing gives no right to change anything: that is `canChange`.
+ */
+export function objectView(subject: Subject, object: ScopedObject, companyEnvIds: readonly string[]): ObjectView {
+  if (!isRole(subject.role)) return NOT_VISIBLE;
+  const scope = readScope(subject.envScope);
+  // An owner is never limited: such a record is corrupt (see `can`).
+  if (subject.role === 'owner' && scope !== null) return NOT_VISIBLE;
+  return viewWithin(scope, object, companyEnvIds);
+}
+
+/** The object before and after a change: `before` is null for a new object, `after` is null for a deleted one. */
+export interface ObjectChange {
+  readonly before: ScopedObject | null;
+  readonly after: ScopedObject | null;
+}
+
+// Both sides of a change, each as the environments that must be covered; null when the change itself makes no sense.
+function changedEnvironments(change: ObjectChange): readonly (readonly string[] | 'all')[] | null {
+  const sides: (readonly string[] | 'all')[] = [];
+  for (const object of [change.before, change.after]) {
+    if (object === null) continue;
+    if (object === undefined) return null;
+    const envIds = environmentsOf(object);
+    if (envIds === 'invalid') return null;
+    sides.push(envIds);
+  }
+  return sides.length === 0 ? null : sides;
+}
+
+/**
+ * Whether the subject may make this change: a limited subject covers ALL the environments of the object, before AND
+ * after. `before` is the stored object read in the transaction that writes the change, never the request.
+ */
+export function canChange(subject: Subject, action: string, change: ObjectChange): boolean {
+  const sides = changedEnvironments(change);
+  // Not for company-wide objects and not for looking at something: those have no sides.
+  if (sides === null || actionReach(action) !== 'environments') return false;
+  return sides.every((envIds) => can(subject, action, { envIds }));
 }
 
 // ---- API tokens (T2) ----
@@ -207,18 +308,47 @@ export function tokenRights(token: TokenSubject, creator: MemberRecord | null): 
   };
 }
 
+/** The rights a token has at `now`, or null when it does not carry the scope (writes do not imply reads) or has expired. */
+function activeRights(token: TokenSubject, scope: string, now: number, creator: MemberRecord | null): TokenRights | null {
+  if (!isTokenScope(scope) || !Number.isFinite(now)) return null;
+  const exp: unknown = token.expiresAt;
+  if (exp !== null && (typeof exp !== 'number' || !Number.isFinite(exp) || now >= exp)) return null;
+  const rights = tokenRights(token, creator);
+  return rights.scopes.includes(scope) ? rights : null;
+}
+
 /**
- * Scope check for a token request. `now` is epoch milliseconds and must be finite.
- * A token without the scope is denied (writes do not imply reads); the same for a malformed token.
- * `creator` is read from the database for this request, not stored with the token.
+ * Scope check for a token request. `now` is epoch milliseconds and must be finite; a malformed token is denied.
+ * `creator` is read from the database for this request, not stored with the token. A limited token needs ALL the
+ * environments of the context, also for reading: what it sees of an object in several of them is `tokenObjectView`.
  */
 export function tokenCan(token: TokenSubject, scope: string, now: number, ctx: AccessContext, creator: MemberRecord | null): boolean {
-  if (!isTokenScope(scope) || !Number.isFinite(now)) return false;
-  const exp: unknown = token.expiresAt;
-  if (exp !== null && (typeof exp !== 'number' || !Number.isFinite(exp) || now >= exp)) return false;
-  const rights = tokenRights(token, creator);
-  if (!rights.scopes.includes(scope)) return false;
+  const rights = activeRights(token, scope, now, creator);
+  if (rights === null) return false;
   return rights.envScope === null || envsInScope(rights.envScope, ctx.envIds);
+}
+
+/** `objectView` for a token: the same rule within the intersection with its creator. Only the reading scopes look at anything. */
+export function tokenObjectView(
+  token: TokenSubject,
+  scope: string,
+  now: number,
+  object: ScopedObject,
+  companyEnvIds: readonly string[],
+  creator: MemberRecord | null,
+): ObjectView {
+  const rights = activeRights(token, scope, now, creator);
+  if (rights === null || (scope !== 'incidents:read' && scope !== 'metrics:read')) return NOT_VISIBLE;
+  return viewWithin(rights.envScope, object, companyEnvIds);
+}
+
+/** `canChange` for a token: all the environments before and after, within the intersection with its creator. */
+export function tokenCanChange(token: TokenSubject, scope: string, now: number, change: ObjectChange, creator: MemberRecord | null): boolean {
+  const rights = activeRights(token, scope, now, creator);
+  const sides = changedEnvironments(change);
+  if (rights === null || sides === null || scope === 'incidents:read' || scope === 'metrics:read') return false;
+  const limit = rights.envScope;
+  return limit === null || sides.every((envIds) => envsInScope(limit, envIds));
 }
 
 export type TokenGrantError =
@@ -390,18 +520,6 @@ export function validateInvite(inviter: Subject, role: string, envScope: EnvScop
   return errors;
 }
 
-/**
- * Does an invite stay usable after the person who sent it lost the right to invite? Neither the spec nor Q-39 says it:
- * asked of the caller, no default; anything but a real `true` checks the inviter as they are now.
- */
-export type InviterPolicy =
-  | { readonly outlivesInviterRights: true }
-  | {
-      readonly outlivesInviterRights: false;
-      /** The inviter's membership in the company now; null when there is none any more. */
-      readonly inviter: MemberRecord | null;
-    };
-
 export type InviteAcceptError = 'invite_expired' | 'invite_accepted' | 'inviter_lost_rights' | MemberChangeError;
 
 /** The invite as stored: its role and scope are checked again, the row may be older than the rules. */
@@ -414,12 +532,14 @@ export interface StoredInvite extends InviteState {
  * Everything that may have changed between sending an invite and accepting it. `existingMemberRole` is the role of a
  * member that has the invited email now, or null. The address is taken from the invite and is not an input here.
  * Two acceptances at once are the caller's transaction: mark `accepted_at` with a conditional update.
+ * `inviter` is the membership of the sender now, null when there is none any more: an invite is not usable after its
+ * sender lost the right to invite (Q-51).
  */
 export function validateInviteAcceptance(
   invite: StoredInvite,
   existingMemberRole: string | null,
   now: number,
-  policy: InviterPolicy,
+  inviter: MemberRecord | null,
 ): readonly InviteAcceptError[] {
   const errors: InviteAcceptError[] = [];
   const status = inviteStatus(invite, now);
@@ -427,10 +547,6 @@ export function validateInviteAcceptance(
   if (existingMemberRole !== null) errors.push('already_member');
   if (!isInviteRole(invite.role)) errors.push('role_invalid');
   errors.push(...scopeErrors(invite.role, invite.envScope));
-  if (policy.outlivesInviterRights !== true && !inviterStillMay(policy.inviter)) errors.push('inviter_lost_rights');
+  if (inviter === null || inviter === undefined || !can(inviter, 'members.manage')) errors.push('inviter_lost_rights');
   return errors;
-}
-
-function inviterStillMay(inviter: MemberRecord | null | undefined): boolean {
-  return inviter !== null && inviter !== undefined && can(inviter, 'members.manage');
 }

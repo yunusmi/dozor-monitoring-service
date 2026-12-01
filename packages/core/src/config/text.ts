@@ -10,12 +10,21 @@ const CONTROL = /\p{Cc}/u;
 // The part of the rule that takes no room in a word: dropped when a name becomes a slug or a key.
 const ZERO_WIDTH_ALL = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
+// An emoji as it is typed: pictographs with a variation selector or a skin tone, joined by a zero width joiner.
+const EMOJI_ALL =
+  /\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?(?:\u200d\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)*/gu;
+
 export function hasInvisibleCharacters(s: string): boolean {
   return INVISIBLE.test(s);
 }
 
 export function hasControlCharacters(s: string): boolean {
   return CONTROL.test(s);
+}
+
+/** The rule for names that people read: the joiner and the variation selector are fine inside an emoji and nowhere else. */
+export function hasInvisibleOutsideEmoji(s: string): boolean {
+  return hasInvisibleCharacters(s.replace(EMOJI_ALL, 'x'));
 }
 
 /** Removes everything the rule calls invisible or a separator, keeps plain spaces. For comparison only. */

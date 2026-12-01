@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dropZeroWidth, encodeInvisible, hasControlCharacters, hasInvisibleCharacters, stripInvisible, trimSpaces } from './text.ts';
+import {
+  dropZeroWidth, encodeInvisible, hasControlCharacters, hasInvisibleCharacters, hasInvisibleOutsideEmoji, stripInvisible, trimSpaces,
+} from './text.ts';
 
 const cp = (n: number): string => String.fromCodePoint(n);
 const hex = (n: number): string => `U+${n.toString(16).toUpperCase().padStart(4, '0')}`;
@@ -22,6 +24,36 @@ test('N6: one rule for control, format, separator and blank characters; the plai
     assert.equal(stripInvisible(`a${cp(c)}b`), `a${cp(c)}b`, hex(c));
   }
   assert.equal(hasInvisibleCharacters(''), false);
+});
+
+const VS = cp(0xfe0f);
+const ZWJ = cp(0x200d);
+const EMOJI = {
+  heart: cp(0x2764) + VS,
+  gear: cp(0x2699) + VS,
+  rocket: cp(0x1f680),
+  wave: cp(0x1f44b) + cp(0x1f3fd),
+  family: [0x1f468, 0x1f469, 0x1f467].map(cp).join(ZWJ),
+  burning: cp(0x2764) + VS + ZWJ + cp(0x1f525),
+  coder: cp(0x1f469) + cp(0x1f3fd) + ZWJ + cp(0x1f4bb),
+  flag: cp(0x1f1f7) + cp(0x1f1fa),
+};
+
+test('names: a joiner and a variation selector are fine inside an emoji and nowhere else', () => {
+  for (const [name, emoji] of Object.entries(EMOJI)) {
+    for (const s of [emoji, `${emoji} prod`, `pr${emoji}od`, `${emoji}${emoji}`, `prod ${emoji}`]) assert.equal(hasInvisibleOutsideEmoji(s), false, name);
+  }
+  for (const s of [
+    VS, ZWJ, `a${VS}`, `a${ZWJ}b`, `${VS}${cp(0x2764)}`, `${ZWJ}${EMOJI.rocket}`, `${EMOJI.rocket}${ZWJ}`, `${EMOJI.rocket}${ZWJ}a`, `${EMOJI.heart}${VS}`,
+    `${EMOJI.rocket}${ZWJ}${ZWJ}${EMOJI.rocket}`, `${EMOJI.rocket} ${ZWJ}${EMOJI.rocket}`, `1${VS}${cp(0x20e3)}`, `${EMOJI.heart}${cp(0x200b)}`, `${EMOJI.rocket}${cp(0xa0)}`,
+    // Halves of a surrogate pair around an emoji do not become a letter.
+    `${cp(0xd800)}${EMOJI.rocket}${cp(0xdc00)}`,
+    `${cp(0x1f3f4)}${cp(0xe0067)}${cp(0xe007f)}`,
+  ]) {
+    assert.equal(hasInvisibleOutsideEmoji(s), true, JSON.stringify(s));
+  }
+  for (const c of [...CONTROL, ...SEPARATORS, ...ZERO_WIDTH, 0xd800]) assert.equal(hasInvisibleOutsideEmoji(`a${cp(c)}b`), true, hex(c));
+  for (const c of VISIBLE) assert.equal(hasInvisibleOutsideEmoji(`a${cp(c)}b`), false, hex(c));
 });
 
 test('control characters are told apart from the other invisible ones', () => {

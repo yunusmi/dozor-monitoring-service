@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dependentPath, failurePath, findCycle, layers, rootCauses, transitiveDependents, wouldCreateCycle } from './index.ts';
+import { dependentPath, failurePath, findCycle, layers, rootCauses, transitiveDependents, unconfirmedDependents, wouldCreateCycle } from './index.ts';
 import type { DepEdge } from './index.ts';
 
 const e = (from: string, to: string, source: 'manual' | 'traffic' = 'manual'): DepEdge => ({ from, to, source, confirmed: source === 'manual' });
 const found = (from: string, to: string): DepEdge => ({ from, to, source: 'traffic', confirmed: false });
 const accepted = (from: string, to: string): DepEdge => ({ from, to, source: 'traffic', confirmed: true });
 
-// web -> api -> db, web -> cache, worker -> api (traffic)
-const EDGES = [e('web', 'api'), e('api', 'db'), e('web', 'cache'), e('worker', 'api', 'traffic')];
+// web -> api -> db, web -> cache, worker -> api (traffic, confirmed)
+const EDGES = [e('web', 'api'), e('api', 'db'), e('web', 'cache'), accepted('worker', 'api')];
 
 test('findCycle returns the closed path', () => {
   assert.equal(findCycle(EDGES), null);
@@ -111,9 +111,6 @@ test('Q-39: unconfirmed traffic edges take no part in root cause and failure pat
     assert.deepEqual(rootCauses(edges, failed).roots, ['api', 'db'], String(flag));
     assert.equal(wouldCreateCycle(edges, { from: 'db', to: 'api' }), null, String(flag));
   }
-  // Still shown on the map.
-  assert.deepEqual(transitiveDependents(unconfirmed, 'db').map((d) => [d.id, d.how]), [['api', 'traffic'], ['web', 'transitive']]);
-  assert.equal(layers([], unconfirmed).layerOf.get('web'), 2);
 });
 
 test('failure path for K2', () => {
@@ -214,4 +211,43 @@ test('Q-39: an unconfirmed traffic edge does not forbid a manual one, a confirme
   const odd = { ...found('b', 'a'), source: 'imported' as 'manual' };
   assert.deepEqual(findCycle([e('a', 'b'), odd]), ['a', 'b', 'a']);
   assert.deepEqual(findCycle([e('a', 'b'), { ...e('b', 'a'), confirmed: undefined as unknown as boolean }]), ['a', 'b', 'a']);
+});
+
+test('K2: unconfirmed edges do not count in the dependents, what hangs on them is a separate list', () => {
+  // web -> api -> db by hand; the agent found report -> db and web -> cache, admin depends on report by hand.
+  const edges = [e('web', 'api'), e('api', 'db'), found('report', 'db'), e('admin', 'report'), found('web', 'cache')];
+  const ids = (list: readonly { id: string }[]) => list.map((d) => d.id);
+  const sure = transitiveDependents(edges, 'db');
+  const maybe = unconfirmedDependents(edges, 'db');
+  assert.deepEqual(ids(sure), ['api', 'web']);
+  assert.deepEqual(maybe.map((d) => [d.id, d.depth, d.how, d.through]), [['report', 1, 'traffic', null], ['admin', 2, 'transitive', 'report']]);
+  assert.deepEqual(dependentPath([...sure, ...maybe], 'db', 'admin'), ['admin', 'report', 'db']);
+  assert.deepEqual(dependentPath([...sure, ...maybe], 'db', 'web'), ['web', 'api', 'db']);
+  assert.deepEqual(ids(transitiveDependents(edges, 'cache')), []);
+  assert.deepEqual(ids(unconfirmedDependents(edges, 'cache')), ['web']);
+  // Confirmed: it moves from one list to the other.
+  const confirmed = edges.map((x) => ({ ...x, confirmed: true }));
+  assert.deepEqual(ids(transitiveDependents(confirmed, 'db')), ['api', 'report', 'admin', 'web']);
+  assert.deepEqual(unconfirmedDependents(confirmed, 'db'), []);
+  // A shortcut that is not confirmed changes neither the depth nor the reason of what is known.
+  const shortcut = [...edges, found('web', 'db')];
+  assert.deepEqual(transitiveDependents(shortcut, 'db'), sure);
+  assert.deepEqual(ids(unconfirmedDependents(shortcut, 'db')), ['report', 'admin']);
+  // A chain that goes on by hand behind an unconfirmed edge, and through a known service.
+  const behind = [e('b', 'a'), found('c', 'b'), e('d', 'c')];
+  assert.deepEqual(ids(transitiveDependents(behind, 'a')), ['b']);
+  assert.deepEqual(ids(unconfirmedDependents(behind, 'a')), ['c', 'd']);
+  assert.deepEqual(dependentPath([...transitiveDependents(behind, 'a'), ...unconfirmedDependents(behind, 'a')], 'a', 'd'), ['d', 'c', 'b', 'a']);
+  assert.deepEqual(unconfirmedDependents([found('a', 'b'), found('b', 'a')], 'a').map((d) => d.id), ['b']);
+  for (const flag of [undefined, null, 1, 'true'] as unknown as boolean[]) {
+    assert.deepEqual(transitiveDependents([{ ...found('b', 'a'), confirmed: flag }], 'a'), [], String(flag));
+  }
+});
+
+test('K2: unconfirmed edges move no layer and form no cycle in it, their services are still placed', () => {
+  const edges = [e('web', 'api'), found('api', 'db'), found('api', 'web'), found('lonely', 'other')];
+  const l = layers([], edges);
+  assert.deepEqual(l.layers, [['api', 'db', 'lonely', 'other'], ['web']]);
+  assert.deepEqual(l.unlayered, []);
+  assert.deepEqual(layers([], edges.map((x) => ({ ...x, confirmed: true }))).unlayered, ['api', 'web']);
 });

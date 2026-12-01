@@ -215,3 +215,22 @@ test('limits of names and keys are inclusive', () => {
 test('slugify drops every combining mark of the Latin range', () => {
   for (const mark of [0x300, 0x301, 0x302, 0x308, 0x336, 0x36f]) assert.equal(slugify(`bx${cp(mark)}b`), 'bxb', mark.toString(16));
 });
+
+test('environment names may have emoji; with or without the invisible parts it is the same name', () => {
+  const vs = cp(0xfe0f);
+  const zwj = cp(0x200d);
+  const gear = cp(0x2699);
+  const family = [0x1f468, 0x1f469].map(cp);
+  for (const name of [`${gear}${vs} staging`, `${cp(0x1f680)}`, family.join(zwj), `dev ${cp(0x1f44b)}${cp(0x1f3fd)}`]) {
+    assert.deepEqual(validateEnvironmentName(name, []), { ok: true }, name);
+  }
+  const taken = { ok: false, error: 'env_name_taken' };
+  assert.deepEqual(validateEnvironmentName(`${gear} staging`, [`${gear}${vs} Staging`]), taken);
+  assert.deepEqual(validateEnvironmentName(`${gear}${vs} staging`, [`${gear} staging`]), taken);
+  assert.deepEqual(validateEnvironmentName(family.join(zwj), [family.join('')]), taken);
+  assert.deepEqual(validateEnvironmentSet([{ name: `${gear}${vs}`, key: 'prod' }, { name: gear, key: 'dev' }]), [{ code: 'env_name', index: 1, error: 'env_name_taken' }]);
+  // An old name stored with an invisible character still blocks its visible twin.
+  assert.deepEqual(validateEnvironmentName('staging', [`sta${cp(0x200b)}ging`]), taken);
+  assert.deepEqual(validateEnvironmentName(`caf${cp(0xe9)}`, [`cafe${cp(0x200b)}${cp(0x301)}`]), taken);
+  assert.deepEqual(validateEnvironmentName(`staging${vs}`, []), { ok: false, error: 'env_name_invalid_chars' });
+});

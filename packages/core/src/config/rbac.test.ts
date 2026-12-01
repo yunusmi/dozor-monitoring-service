@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ACTIONS, ROLES, TOKEN_SCOPES, can, inviteExpiresAt, inviteStatus, tokenCan, tokenRights, validateInvite, validateInviteAcceptance,
+  ACTIONS, ROLES, TOKEN_SCOPES, actionReach, can, canChange, inviteExpiresAt, inviteStatus, objectView, tokenCan, tokenCanChange,
+  tokenObjectView, tokenRights, validateInvite, validateInviteAcceptance,
   validateMemberLeave, validateMemberRemoval, validateMemberUpdate, validateOwnershipTransfer, validateTokenGrant,
   visibleEnvironmentIds,
 } from './index.ts';
-import type { Action, EnvScope, InviterPolicy, Role, StoredInvite, TokenSubject } from './index.ts';
+import type { Action, ActionReach, EnvScope, ObjectChange, ObjectEnvs, Role, ScopedObject, StoredInvite, TokenSubject } from './index.ts';
 
 const all = (role: string) => ({ role, envScope: null });
 const limited = (role: string, ids: string[]) => ({ role, envScope: ids });
@@ -31,6 +32,11 @@ const EXPECTED: Record<Action, readonly Role[]> = {
   'incidents.note': ['owner', 'admin', 'engineer'],
   'status_page.manage': ['owner', 'admin', 'engineer'],
   view: ['owner', 'admin', 'engineer', 'viewer'],
+  'policies.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'schedules.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'status_page.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'slo.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'maintenance.view': ['owner', 'admin', 'engineer', 'viewer'],
   'org.export': ['owner'],
   'org.mfa_policy': ['owner'],
   'environments.create': ['owner', 'admin'],
@@ -91,20 +97,24 @@ test('C1: all, empty and missing environments are denied to a limited subject', 
   assert.equal(can(intern, 'incidents.ack', { envIds: [1 as unknown as string] }), false);
 });
 
-// Every action of the matrix belongs to one of the two lists: an action that is in neither fails the first assertion.
+// Every action of the matrix belongs to exactly one of the three lists: an action that is in none fails the first assertion.
 const IN_ENVIRONMENTS: readonly Action[] = [
-  'services.manage', 'checks.manage', 'rules.manage', 'incidents.ack', 'incidents.escalate', 'incidents.resolve', 'incidents.note', 'view',
+  'services.manage', 'checks.manage', 'rules.manage', 'incidents.ack', 'incidents.escalate', 'incidents.resolve', 'incidents.note',
   'deploys.mark', 'postmortems.manage', 'incidents.create', 'checks.test',
 ];
 const COMPANY_WIDE: readonly Action[] = [
   'org.delete', 'org.transfer_ownership', 'members.manage', 'roles.manage', 'secrets.manage', 'integrations.manage', 'tokens.manage',
   'policies.manage', 'schedules.manage', 'status_page.manage',
   'org.export', 'org.mfa_policy', 'environments.create', 'environments.copy', 'environments.edit', 'environments.delete', 'audit.view',
-  'org.settings', 'org.ai', 'agents.manage', 'status_page.domain', 'imports.manage', 'slo.manage', 'maintenance.manage',
+  'org.settings', 'org.ai', 'agents.manage', 'status_page.domain', 'imports.manage', 'slo.manage', 'maintenance.manage', 'view',
 ];
+const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view'];
 
 test('C1: company-wide actions are denied to every limited subject, whatever the context says', () => {
-  assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE].sort(), [...ACTIONS].sort());
+  assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE, ...SHOWN].sort(), [...ACTIONS].sort());
+  const groups: [ActionReach, readonly Action[]][] = [['environments', IN_ENVIRONMENTS], ['company', COMPANY_WIDE], ['shown', SHOWN]];
+  for (const [reach, actions] of groups) for (const action of actions) assert.equal(actionReach(action), reach, action);
+  for (const unknown of ['', 'views', 'constructor', 'audit', 'secrets.view', 'members.view']) assert.equal(actionReach(unknown), null, unknown);
   // The handler that passes the environment of the request is the case that used to be granted.
   const contexts = [envs('dev'), envs('dev', 'stage'), envs('prod'), envs(), { envIds: 'all' as const }, {}];
   for (const role of ROLES) {
@@ -174,12 +184,182 @@ test('unlimited subjects do not need an environment', () => {
   assert.equal(can(all('engineer'), 'policies.manage'), true);
 });
 
-test('I3: view needs the environments for a limited subject; listing is a separate function', () => {
-  const intern = limited('viewer', ['dev']);
-  assert.equal(can(intern, 'view'), false);
-  assert.equal(can(intern, 'view', { envIds: 'all' }), false);
-  assert.equal(can(intern, 'view', envs('dev')), true);
-  assert.equal(can(intern, 'view', envs('dev', 'prod')), false);
+test('Q-51: a limited member sees company-wide objects and changes none of them', () => {
+  const manage: Record<string, Action> = {
+    'policies.view': 'policies.manage', 'schedules.view': 'schedules.manage', 'status_page.view': 'status_page.manage',
+    'slo.view': 'slo.manage', 'maintenance.view': 'maintenance.manage',
+  };
+  assert.deepEqual(Object.keys(manage).sort(), [...SHOWN].sort());
+  for (const action of SHOWN) {
+    for (const role of ['admin', 'engineer', 'viewer']) {
+      for (const ctx of [{}, envs(), envs('dev'), envs('prod'), { envIds: 'all' as const }]) {
+        assert.equal(can(limited(role, ['dev']), action, ctx), true, `${role} ${action}`);
+        assert.equal(can(limited(role, ['dev']), manage[action] ?? '', ctx), false, `${role} ${action}`);
+      }
+      // No environments at all, a corrupt scope: nothing.
+      assert.equal(can(limited(role, []), action), false, `${role} ${action}`);
+      for (const bad of [undefined, 'dev', [1], new Array<string>(1)] as unknown as EnvScope[]) {
+        assert.equal(can({ role, envScope: bad }, action), false, `${role} ${action} ${JSON.stringify(bad)}`);
+      }
+    }
+    assert.equal(can(limited('owner', ['dev']), action), false, action);
+    assert.equal(can(limited('ghost', ['dev']), action), false, action);
+    for (const role of ROLES) assert.equal(can(all(role), action), true, `${role} ${action}`);
+  }
+});
+
+test('Q-51: viewing opens no company-level data to a limited member, and the general view is never theirs', () => {
+  const closed: Action[] = ['audit.view', 'secrets.manage', 'members.manage', 'roles.manage', 'tokens.manage', 'integrations.manage', 'agents.manage', 'org.settings', 'org.export', 'view'];
+  for (const role of ROLES) {
+    for (const action of closed) {
+      for (const ctx of [{}, envs('dev'), { envIds: 'all' as const }]) assert.equal(can(limited(role, ['dev']), action, ctx), false, `${role} ${action}`);
+    }
+  }
+  // An unlimited viewer sees what has no entry of its own, and still not what has one.
+  assert.equal(can(all('viewer'), 'view'), true);
+  for (const action of closed.filter((a) => a !== 'view')) assert.equal(can(all('viewer'), action), false, action);
+});
+
+// ---- objects in environments ----
+
+const COMPANY = ['dev', 'stage', 'prod'];
+const service = (envIds: ObjectEnvs): ScopedObject => ({ kind: 'service', envIds });
+const incident = (envIds: ObjectEnvs): ScopedObject => ({ kind: 'incident', envIds });
+const check = (envIds: ObjectEnvs, serviceEnvIds: ObjectEnvs): ScopedObject => ({ kind: 'check', envIds, serviceEnvIds });
+const HIDDEN = { visible: false, envIds: [] };
+const shown = (...ids: string[]) => ({ visible: true, envIds: ids });
+
+test('Q-51: an object is seen with at least one environment in scope, and only those environments come back', () => {
+  for (const role of ['admin', 'engineer', 'viewer']) {
+    const dev = limited(role, ['dev']);
+    const two = limited(role, ['prod', 'dev']);
+    for (const make of [service, incident]) {
+      assert.deepEqual(objectView(dev, make(['dev', 'prod']), COMPANY), shown('dev'));
+      assert.deepEqual(objectView(dev, make(['dev']), COMPANY), shown('dev'));
+      assert.deepEqual(objectView(dev, make(['prod']), COMPANY), HIDDEN);
+      assert.deepEqual(objectView(dev, make(['stage', 'prod']), COMPANY), HIDDEN);
+      assert.deepEqual(objectView(dev, make([]), COMPANY), HIDDEN);
+      assert.deepEqual(objectView(dev, make(null), COMPANY), shown('dev'));
+      assert.deepEqual(objectView(two, make(['prod', 'stage', 'dev']), COMPANY), shown('dev', 'prod'));
+      assert.deepEqual(objectView(two, make(null), COMPANY), shown('dev', 'prod'));
+      assert.deepEqual(objectView(limited(role, []), make(null), COMPANY), HIDDEN);
+      assert.deepEqual(objectView(limited(role, ['gone']), make(null), COMPANY), HIDDEN);
+      assert.deepEqual(objectView(all(role), make(['prod', 'dev']), COMPANY), shown('dev', 'prod'));
+      assert.deepEqual(objectView(all(role), make(null), COMPANY), shown('dev', 'stage', 'prod'));
+    }
+  }
+});
+
+test('Q-51: the same answer by brute force over every scope and every object', () => {
+  const subsets = [...Array(8).keys()].map((bits) => COMPANY.filter((_, i) => (bits >> i) % 2 === 1));
+  for (const scope of subsets) {
+    for (const object of subsets) {
+      const both = COMPANY.filter((id) => scope.includes(id) && object.includes(id));
+      assert.deepEqual(objectView(limited('viewer', scope), service(object), COMPANY), { visible: both.length > 0, envIds: both }, `${scope.join()} ${object.join()}`);
+      // Changing: every environment, at least one, on both sides.
+      for (const after of subsets) {
+        const inside = (side: string[]) => side.length > 0 && side.every((id) => scope.includes(id));
+        const change = { before: service(object), after: service(after) };
+        assert.equal(canChange(limited('engineer', scope), 'services.manage', change), inside(object) && inside(after), `${scope.join()} ${object.join()} ${after.join()}`);
+      }
+    }
+  }
+});
+
+test('a check without its own environments has those of its service, for seeing and for changing', () => {
+  const dev = limited('engineer', ['dev']);
+  assert.deepEqual(objectView(dev, check(null, ['dev', 'prod']), COMPANY), shown('dev'));
+  // Not the environments of the company: the service is in prod only, so there is nothing to see in dev.
+  assert.deepEqual(objectView(dev, check(null, ['prod']), COMPANY), HIDDEN);
+  assert.deepEqual(objectView(dev, check(null, null), COMPANY), shown('dev'));
+  assert.deepEqual(objectView(dev, check(['prod'], ['dev', 'prod']), COMPANY), HIDDEN);
+  assert.deepEqual(objectView(dev, check(['dev'], ['dev', 'prod']), COMPANY), shown('dev'));
+  const same = (c: ScopedObject): ObjectChange => ({ before: c, after: c });
+  assert.equal(canChange(dev, 'checks.manage', same(check(null, ['dev']))), true);
+  assert.equal(canChange(dev, 'checks.manage', same(check(null, ['dev', 'prod']))), false);
+  assert.equal(canChange(dev, 'checks.manage', same(check(null, null))), false);
+  assert.equal(canChange(dev, 'checks.manage', same(check(['dev'], ['dev', 'prod']))), true);
+  // Dropping the list makes the check inherit prod.
+  assert.equal(canChange(dev, 'checks.manage', { before: check(['dev'], ['dev', 'prod']), after: check(null, ['dev', 'prod']) }), false);
+});
+
+test('no environment of another company comes back, and an unlimited subject sees an object without environments', () => {
+  assert.deepEqual(objectView(limited('viewer', ['dev', 'foreign']), service(['dev', 'foreign']), COMPANY), shown('dev'));
+  assert.deepEqual(objectView(limited('viewer', ['foreign']), service(['foreign']), COMPANY), HIDDEN);
+  assert.deepEqual(objectView(all('viewer'), service(['foreign', 'prod']), COMPANY), shown('prod'));
+  assert.deepEqual(objectView(all('viewer'), service([]), COMPANY), { visible: true, envIds: [] });
+  assert.deepEqual(objectView(limited('viewer', ['dev']), service(null), []), HIDDEN);
+});
+
+test('objectView: an unlimited owner sees everything; a malformed scope does not match ids by its letters', () => {
+  assert.deepEqual(objectView(all('owner'), service(['dev', 'prod']), COMPANY), shown('dev', 'prod'));
+  assert.deepEqual(objectView(all('owner'), check(null, null), COMPANY), shown('dev', 'stage', 'prod'));
+  for (const envScope of ['invalid', 'i', undefined] as unknown as EnvScope[]) {
+    assert.deepEqual(objectView({ role: 'admin', envScope }, service(null), ['i', 'n', 'invalid']), HIDDEN);
+  }
+});
+
+test('objectView: unknown roles, corrupt owners, malformed scopes, objects and lists are not visible', () => {
+  for (const subject of [limited('ghost', ['dev']), all('ghost'), all(''), limited('owner', ['dev']), limited('owner', [])]) {
+    assert.deepEqual(objectView(subject, service(['dev']), COMPANY), HIDDEN, JSON.stringify(subject));
+  }
+  for (const envScope of [undefined, 'dev', {}, [1], [''], new Array<string>(1)] as unknown as EnvScope[]) {
+    assert.deepEqual(objectView({ role: 'admin', envScope }, service(null), COMPANY), HIDDEN, JSON.stringify(envScope));
+  }
+  const lists = [undefined, 'dev', {}, 0, [1], ['dev', ''], new Array<string>(1)] as unknown as string[][];
+  for (const subject of [all('owner'), limited('viewer', ['dev'])]) {
+    for (const list of lists) {
+      for (const object of [service(list), incident(list), check(list, ['dev']), check(null, list)]) assert.deepEqual(objectView(subject, object, COMPANY), HIDDEN, JSON.stringify(object));
+      assert.deepEqual(objectView(subject, service(['dev']), list), HIDDEN, JSON.stringify(list));
+      assert.deepEqual(objectView(subject, service(null), list), HIDDEN, JSON.stringify(list));
+    }
+    // An agent and a secret have environments too, but they are company-level.
+    for (const kind of ['agent', 'secret', 'status_page', undefined]) {
+      assert.deepEqual(objectView(subject, { kind, envIds: ['dev'] } as unknown as ScopedObject, COMPANY), HIDDEN, String(kind));
+    }
+  }
+});
+
+test('Q-51: seeing a part gives no right to change, and a change needs the environments before and after', () => {
+  const dev = limited('engineer', ['dev']);
+  const both = service(['dev', 'prod']);
+  assert.equal(objectView(dev, both, COMPANY).visible, true);
+  const cases: [ObjectChange, boolean][] = [
+    [{ before: both, after: both }, false],
+    [{ before: both, after: service(['dev']) }, false], // taking prod away
+    [{ before: service(['dev']), after: both }, false], // widening into prod
+    [{ before: service(['dev']), after: service(null) }, false],
+    [{ before: service(null), after: service(['dev']) }, false],
+    [{ before: service(['dev']), after: service(['dev']) }, true],
+    [{ before: null, after: service(['dev']) }, true],
+    [{ before: null, after: both }, false],
+    [{ before: null, after: service(null) }, false],
+    [{ before: service(['dev']), after: null }, true],
+    [{ before: both, after: null }, false],
+    [{ before: service(['dev']), after: service([]) }, false],
+    [{ before: service([]), after: service(['dev']) }, false],
+  ];
+  for (const [change, expected] of cases) {
+    assert.equal(canChange(dev, 'services.manage', change), expected, JSON.stringify(change));
+    assert.equal(canChange(all('engineer'), 'services.manage', change), true, JSON.stringify(change));
+    assert.equal(canChange(all('viewer'), 'services.manage', change), false, JSON.stringify(change));
+    assert.equal(canChange(limited('viewer', ['dev']), 'services.manage', change), false, JSON.stringify(change));
+  }
+});
+
+test('canChange: no sides, malformed sides and actions of the other groups are denied, also without a limit', () => {
+  const good = service(['dev']);
+  const bad = [{ kind: 'agent', envIds: ['dev'] }, service(undefined as unknown as null), service([1] as unknown as string[]), undefined] as unknown as ScopedObject[];
+  for (const subject of [all('owner'), limited('engineer', ['dev'])]) {
+    assert.equal(canChange(subject, 'services.manage', { before: null, after: null }), false);
+    for (const object of bad) {
+      assert.equal(canChange(subject, 'services.manage', { before: object, after: good }), false, JSON.stringify(object));
+      assert.equal(canChange(subject, 'services.manage', { before: good, after: object }), false, JSON.stringify(object));
+      assert.equal(canChange(subject, 'services.manage', { before: null, after: object }), false, JSON.stringify(object));
+    }
+    for (const action of [...COMPANY_WIDE, ...SHOWN, 'made.up']) assert.equal(canChange(subject, action, { before: good, after: good }), false, action);
+  }
+  for (const action of IN_ENVIRONMENTS) assert.equal(canChange(all('owner'), action, { before: good, after: good }), true, action);
 });
 
 test('a limited member never gets org-level actions', () => {
@@ -189,7 +369,7 @@ test('a limited member never gets org-level actions', () => {
 });
 
 test('an owner with a limited scope is corrupt data and gets nothing', () => {
-  assert.equal(can(limited('owner', ['dev']), 'view', envs('dev')), false);
+  for (const action of ACTIONS) assert.equal(can(limited('owner', ['dev']), action, envs('dev')), false, action);
   assert.deepEqual(visibleEnvironmentIds(limited('owner', ['dev']), ['dev']), []);
 });
 
@@ -298,6 +478,57 @@ test('N1: the limits of the token and of its creator both apply', () => {
   assert.equal(tokenCan(t, 'deploys:write', 0, envs('stage'), creator), true);
   for (const ids of [['dev'], ['prod'], ['stage', 'dev'], ['stage', 'prod'], []]) {
     assert.equal(tokenCan(t, 'deploys:write', 0, envs(...ids), creator), false, ids.join());
+  }
+});
+
+test('Q-51: a token sees and changes by the same rules, within the intersection with its creator', () => {
+  const t: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope: ['dev', 'stage'], expiresAt: 1000 };
+  const creator = limited('engineer', ['dev', 'prod']); // together: dev only
+  for (const scope of TOKEN_SCOPES) {
+    const reads = scope === 'incidents:read' || scope === 'metrics:read';
+    const see = (object: ScopedObject, who: Creator = creator, token = t) => tokenObjectView(token, scope, 999, object, COMPANY, who);
+    const change = (c: ObjectChange, who: Creator = creator, token = t) => tokenCanChange(token, scope, 999, c, who);
+    assert.deepEqual(see(service(null)), reads ? shown('dev') : HIDDEN, scope);
+    assert.deepEqual(see(incident(['dev', 'stage', 'prod'])), reads ? shown('dev') : HIDDEN, scope);
+    assert.deepEqual(see(service(['stage', 'prod'])), HIDDEN, scope);
+    assert.deepEqual(see(check(null, ['prod'])), HIDDEN, scope);
+    assert.deepEqual(see(service(null), all('owner'), { ...t, envScope: null }), reads ? shown('dev', 'stage', 'prod') : HIDDEN, scope);
+    assert.deepEqual(see({ kind: 'agent', envIds: ['dev'] } as unknown as ScopedObject), HIDDEN, scope);
+    const one = service(['dev']);
+    const two = service(['dev', 'stage']);
+    assert.equal(change({ before: one, after: one }), !reads, scope);
+    assert.equal(change({ before: null, after: one }), !reads, scope);
+    assert.equal(change({ before: one, after: null }), !reads, scope);
+    assert.equal(change({ before: one, after: two }), false, scope);
+    assert.equal(change({ before: two, after: one }), false, scope);
+    assert.equal(change({ before: one, after: service(null) }), false, scope);
+    assert.equal(change({ before: one, after: service([]) }), false, scope);
+    assert.equal(change({ before: null, after: null }), false, scope);
+    assert.equal(change({ before: two, after: two }, all('admin')), !reads, scope);
+    assert.equal(change({ before: service(null), after: two }, all('admin'), { ...t, envScope: null }), !reads, scope);
+    assert.equal(change({ before: { kind: 'agent', envIds: ['dev'] } as unknown as ScopedObject, after: one }, all('admin'), { ...t, envScope: null }), false, scope);
+    // No membership, expired, without the scope, a creator with no environments: nothing is seen or changed.
+    for (const who of [null, undefined as unknown as null, all('ghost'), limited('owner', ['dev']), limited('engineer', []), limited('engineer', ['prod'])]) {
+      // Called directly: a default argument would replace the undefined.
+      assert.deepEqual(tokenObjectView(t, scope, 999, one, COMPANY, who), HIDDEN, scope);
+      assert.equal(tokenCanChange(t, scope, 999, { before: one, after: one }, who), false, scope);
+    }
+    for (const now of [1000, NaN, Infinity]) {
+      assert.deepEqual(tokenObjectView(t, scope, now, one, COMPANY, all('admin')), HIDDEN, scope);
+      assert.equal(tokenCanChange(t, scope, now, { before: one, after: one }, all('admin')), false, scope);
+    }
+    const without = { ...t, scopes: TOKEN_SCOPES.filter((x) => x !== scope) };
+    assert.deepEqual(see(one, all('admin'), without), HIDDEN, scope);
+    assert.equal(change({ before: one, after: one }, all('admin'), without), false, scope);
+    // A viewer who created it keeps only the reading part.
+    assert.equal(see(one, all('viewer')).visible, reads, scope);
+    assert.equal(change({ before: one, after: one }, all('viewer')), false, scope);
+  }
+  // tokenCan does not let a part through as if it were the whole.
+  assert.equal(tokenCan(t, 'incidents:read', 0, envs('dev', 'prod'), all('admin')), false);
+  for (const scope of ['made:up', '', 'constructor']) {
+    assert.deepEqual(tokenObjectView({ ...t, scopes: [scope] }, scope, 0, service(['dev']), COMPANY, all('admin')), HIDDEN);
+    assert.equal(tokenCanChange({ ...t, scopes: [scope] }, scope, 0, { before: null, after: service(['dev']) }, all('admin')), false);
   }
 });
 
@@ -468,7 +699,7 @@ test('I2: ownership transfer', () => {
   }
 });
 
-const anyInviter: InviterPolicy = { outlivesInviterRights: true };
+const anyInviter = all('admin');
 const stored = (over: Partial<StoredInvite> = {}): StoredInvite => ({ role: 'engineer', envScope: null, expiresAt: 1000, acceptedAt: null, ...over });
 
 test('N10: accepting an invite checks again what may have changed since it was sent', () => {
@@ -486,15 +717,13 @@ test('N10: accepting an invite checks again what may have changed since it was s
   assert.deepEqual(validateInviteAcceptance(stored({ envScope: undefined as unknown as null }), null, 999, anyInviter), ['env_scope_invalid']);
 });
 
-test('N10: an inviter who lost the right to invite is a parameter', () => {
-  const check = (policy: InviterPolicy) => validateInviteAcceptance(stored(), null, 0, policy);
-  const now = (inviter: { role: string; envScope: EnvScope } | null): InviterPolicy => ({ outlivesInviterRights: false, inviter });
-  assert.deepEqual(check(now(all('admin'))), []);
-  assert.deepEqual(check(now(all('owner'))), []);
-  for (const inviter of [null, undefined as unknown as null, all('engineer'), all('viewer'), all('ghost'), limited('admin', ['dev']), limited('owner', ['dev'])]) {
-    assert.deepEqual(check(now(inviter)), ['inviter_lost_rights'], JSON.stringify(inviter));
+test('Q-51: an invite is not usable after its sender lost the right to invite', () => {
+  const check = (inviter: { role: string; envScope: EnvScope } | null) => validateInviteAcceptance(stored(), null, 0, inviter);
+  assert.deepEqual(check(all('admin')), []);
+  assert.deepEqual(check(all('owner')), []);
+  for (const inviter of [null, undefined as unknown as null, all('engineer'), all('viewer'), all('ghost'), limited('admin', ['dev']), limited('owner', ['dev']), { role: 'admin', envScope: undefined as unknown as null }]) {
+    assert.deepEqual(check(inviter), ['inviter_lost_rights'], JSON.stringify(inviter));
   }
-  for (const flag of [undefined, null, 1, 'true']) {
-    assert.deepEqual(check({ outlivesInviterRights: flag, inviter: null } as unknown as InviterPolicy), ['inviter_lost_rights'], String(flag));
-  }
+  // Reported together with what else is wrong.
+  assert.deepEqual(validateInviteAcceptance(stored({ role: 'owner' }), 'viewer', 1000, null), ['invite_expired', 'already_member', 'role_invalid', 'inviter_lost_rights']);
 });

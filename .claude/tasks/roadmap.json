@@ -342,6 +342,11 @@
       "id": "Q-59",
       "status": "open",
       "text": "Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured"
+    },
+    {
+      "id": "Q-60",
+      "status": "open",
+      "text": "Panel: a switch of company or environment drops an unsaved form without a question, is a confirmation wanted? Should users see that live updates are off?"
     }
   ],
   "tasks": [
@@ -1174,7 +1179,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1182,14 +1187,17 @@
         "ru/en keys per feature",
         "features discovered by glob, no shared registry",
         "works with the reworked contracts (parseServerEvent returns unknown)",
-        "the workaround plugin for tokens.css is removed after T-026"
+        "the workaround plugin for tokens.css is removed after T-026",
+        "review round 2: B1 a failed background probe keeps the panel; B2 a probe never takes over the company or environment of another tab; B3 an account, role or scope change unmounts the old page; B4 a refused socket is retried slowly and the lock released; R2-1 to R2-8; app.css wins over the kit CSS"
       ],
       "evidence": [
         "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet",
         "482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back"
       ],
-      "review": "round 1: 4 critical, 12 important, 18 minor; gate of the branch GREEN (203 web tests)",
-      "blockers": [],
+      "review": "round 2: B1-B4 critical (from the fixes of I4 and I5), R2-1 to R2-8 important; C1-C4 of round 1 fixed",
+      "blockers": [
+        "critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner"
+      ],
       "retries": 1,
       "claimedBy": "agent-T-027",
       "claimedAt": "2026-12-01T12:09:22.103Z"

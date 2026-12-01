@@ -77,6 +77,87 @@
       "retries": 0,
       "claimedBy": "claude",
       "claimedAt": "2026-12-01T08:27:19.309Z"
+    },
+    {
+      "id": "T-003",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Harness tests green on Windows, .gitattributes",
+      "agent": "claude",
+      "model": "opus",
+      "deps": [],
+      "owns": [
+        ".gitattributes",
+        ".claude/hooks/tests/*.test.mjs",
+        "scripts/harness/**"
+      ],
+      "status": "NOT_APPLICABLE",
+      "acceptance": [
+        "All harness tests pass on Windows",
+        "no test weakened",
+        "LF enforced"
+      ],
+      "evidence": [
+        "split: guard tests belong to T-002 (owns .claude/hooks/**), the rest is T-004"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-004",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Harness scripts green on Windows, .gitattributes",
+      "agent": "claude",
+      "model": "opus",
+      "deps": [],
+      "owns": [
+        ".gitattributes",
+        "scripts/harness/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "gate and tracker tests pass on Windows without weakening",
+        "LF enforced"
+      ],
+      "evidence": [
+        "gate GREEN; node --test: 1998 tests, 1996 pass, 0 fail, 2 skipped (macOS-only); fresh clone with autocrlf=true: all files LF, validate ok"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "claude",
+      "claimedAt": "2026-12-01T08:32:26.007Z"
+    },
+    {
+      "id": "T-005",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Gate: wrong EMPTY_TREE hash, committed files are skipped in a single-commit repo (found during T-004)",
+      "agent": "claude",
+      "model": "sonnet",
+      "deps": [
+        "T-004"
+      ],
+      "owns": [
+        "scripts/harness/gate.mjs",
+        "scripts/harness/tests/gate.test.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "EMPTY_TREE is the real git empty tree",
+        "a failed git diff is not treated as no changes",
+        "regression test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

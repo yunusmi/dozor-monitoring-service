@@ -166,6 +166,12 @@ if (cmd === 'validate') {
   if (flags.scope !== undefined && !['open', 'all'].includes(flags.scope)) fail('Usage: render [--out <file>] [--scope open|all]');
   const md = core.render(data, { scope: flags.scope || undefined });
   if (flags.out) {
-    try { core.writeSafeMarkdown(root, path.relative(real(root), path.resolve(flags.out)).split(path.sep).join('/'), md); } catch (e) { fail(e.message); }
+    // Native realpath of the nearest existing ancestor: Windows 8.3 names (USER~1) must compare equal to the git toplevel.
+    const native = (p) => {
+      try { return fs.realpathSync.native(p); } catch { const up = path.dirname(p); return up === p ? p : path.join(native(up), path.basename(p)); }
+    };
+    const out = path.resolve(flags.out);
+    const rel = path.relative(native(root), path.join(native(path.dirname(out)), path.basename(out)));
+    try { core.writeSafeMarkdown(root, rel.split(path.sep).join('/'), md); } catch (e) { fail(e.message); }
   } else process.stdout.write(md);
 } else fail(`Unknown command: ${cmd}`);

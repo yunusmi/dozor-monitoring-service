@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 process.env.HARNESS_ALLOW_CONFIG_OVERRIDE = '1'; // tests set HARNESS_CONFIG ad hoc (honoured only with this flag)
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -709,7 +709,7 @@ test('an unsafe markdown.path is not a tracker file: the file is classified norm
   // a symlinked TASKS.md is not a tracker file either
   w('.claude/tasks/roadmap.json', road('TASKS.md'));
   writeFileSync(join(dir, 'real.md'), 'x');
-  spawnSync('ln', ['-s', 'real.md', join(dir, 'TASKS.md')]);
+  symlinkSync('real.md', join(dir, 'TASKS.md')); // not `ln -s`: Git Bash copies the file instead of linking it
   assert.equal(plan(dir, ['TASKS.md'], {}).classification.docsOnly, true);
 });
 

@@ -511,6 +511,23 @@ test('render --out: only safe in-repo .md paths; a foreign --file never auto-ref
   assert.equal(spawnSync('node', [CLI, 'render', '--file', foreign], { encoding: 'utf8', cwd: dir }).status, 0);
 });
 
+test('render --out: aliased project paths work, directory links out of the safe area are refused', () => {
+  const p = mdProject();
+  const link = (target, at) => fs.symlinkSync(target, at, 'junction');
+  // the project reached through another spelling of its path (a link here; USER~1 short names on Windows)
+  const alias = path.join(tmp(), 'alias');
+  link(p.dir, alias);
+  const r = spawnSync('node', [CLI, 'render', '--out', path.join(alias, 'ALIAS.md')], { encoding: 'utf8', cwd: p.dir });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(p.dir, 'ALIAS.md')));
+  const outside = tmp();
+  link(outside, path.join(p.dir, 'out'));
+  link(path.join(p.dir, '.claude'), path.join(p.dir, 'harness'));
+  for (const out of ['out/X.md', 'out/new/X.md', 'harness/X.md', path.join(alias, '.claude', 'X.md')]) assert.equal(p.c('render', '--out', out).status, 1, out);
+  assert.deepEqual(fs.readdirSync(outside), []);
+  assert.equal(fs.existsSync(path.join(p.dir, '.claude', 'X.md')), false);
+});
+
 test('VERIFIED refuses proofs made with a config override and uses the project config hash only', () => {
   const { dir, g } = gitRepo();
   fs.mkdirSync(path.join(dir, 'dir/T-1'), { recursive: true });

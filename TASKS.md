@@ -11,8 +11,10 @@
 |---|---|---|---|---|---|---|
 | T-001 | Example task - replace or delete | implementer |  | ⬜ TODO |  |  |
 | T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | 🔍 IN_REVIEW | node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures |  |
+| T-004 | Harness scripts green on Windows, .gitattributes | claude |  | 🔍 IN_REVIEW | gate GREEN; node --test: 1998 tests, 1996 pass, 0 fail, 2 skipped (macOS-only); fresh clone with autocrlf=true: all files LF, validate ok |  |
+| T-005 | Gate: wrong EMPTY_TREE hash, committed files are skipped in a single-commit repo (found during T-004) | claude | T-004 | ⬜ TODO |  |  |
 
-Closed: 0 — `tasks.mjs render --scope all`
+Closed: 1 — `tasks.mjs render --scope all`
 
 ## Open questions
 

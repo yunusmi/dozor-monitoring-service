@@ -1,0 +1,14 @@
+# LF in the repository and in every working copy (also with core.autocrlf=true on Windows):
+# the tracker compares TASKS.md byte for byte and the gate hashes file contents.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.pdf binary

@@ -269,6 +269,16 @@
       "id": "Q-46",
       "text": "API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report)",
       "status": "open"
+    },
+    {
+      "id": "Q-47",
+      "text": "Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics?",
+      "status": "open"
+    },
+    {
+      "id": "Q-48",
+      "text": "Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -1054,7 +1064,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -1065,9 +1075,9 @@
       "evidence": [
         "merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK"
       ],
-      "review": null,
+      "review": "round 1: no critical, I1-I6 (redaction, unpinned formats, limits against the contracts)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-028",
       "claimedAt": "2026-12-01T11:27:40.508Z"
     },
@@ -1081,7 +1091,8 @@
       "deps": [
         "T-025",
         "T-028",
-        "T-029"
+        "T-029",
+        "T-009"
       ],
       "owns": [
         "apps/api/src/modules/auth/**",
@@ -1997,7 +2008,7 @@
         "packages/checkers/src/redis/**",
         "packages/checkers/src/rabbitmq/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "TLS and CA",
         "read-only commands",
@@ -2007,7 +2018,7 @@
       "evidence": [
         "6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not"
       ],
-      "review": null,
+      "review": "round 1: 2 critical (a hostile Postgres server kills or freezes the process; configs of the contract are rejected), I1-I13",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-072",
@@ -2948,6 +2959,34 @@
       "evidence": [
         "folded into the rework of T-021 (same files)"
       ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-009",
+      "phase": 2,
+      "priority": "P0",
+      "title": "packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028)",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-028"
+      ],
+      "owns": [
+        "packages/crypto/src/password/**",
+        "packages/crypto/src/totp/**",
+        "packages/crypto/src/backup-codes/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "parameters of argon2id recorded and bounded concurrency",
+        "TOTP with replay protection data and constant-time comparison",
+        "backup codes one-time, count as a parameter (Q-08)"
+      ],
+      "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -15,9 +15,19 @@ export interface CalendarDate {
   readonly day: number;
 }
 
+/** Largest instant a JS Date can hold. */
+export const MAX_INSTANT_MS = 8.64e15;
+
+export function isValidInstant(ms: unknown): ms is number {
+  return typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) <= MAX_INSTANT_MS;
+}
+
+const CACHE_LIMIT = 64;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatter(timeZone: string): Intl.DateTimeFormat {
+  // Intl falls back to the host zone for undefined: never allow that.
+  if (typeof timeZone !== 'string' || timeZone === '') throw new RangeError('time zone must be a non-empty string');
   let f = formatters.get(timeZone);
   if (!f) {
     // throws RangeError for an unknown zone
@@ -31,12 +41,17 @@ function formatter(timeZone: string): Intl.DateTimeFormat {
       minute: 'numeric',
       second: 'numeric',
     });
+    if (formatters.size >= CACHE_LIMIT) {
+      const oldest = formatters.keys().next();
+      if (!oldest.done) formatters.delete(oldest.value);
+    }
     formatters.set(timeZone, f);
   }
   return f;
 }
 
-export function isValidTimeZone(timeZone: string): boolean {
+export function isValidTimeZone(timeZone: unknown): timeZone is string {
+  if (typeof timeZone !== 'string' || timeZone === '') return false;
   try {
     formatter(timeZone);
     return true;
@@ -45,7 +60,9 @@ export function isValidTimeZone(timeZone: string): boolean {
   }
 }
 
+/** Throws RangeError for an unknown zone or an instant outside the Date range. */
 export function localParts(ms: number, timeZone: string): LocalParts {
+  if (!isValidInstant(ms)) throw new RangeError('instant out of range');
   const out: Record<string, number> = {};
   for (const p of formatter(timeZone).formatToParts(ms)) {
     if (p.type !== 'literal') out[p.type] = Number(p.value);
@@ -67,14 +84,16 @@ export function offsetMs(ms: number, timeZone: string): number {
 }
 
 const DAY = 86_400_000;
+const MINUTE = 60_000;
 
 /**
- * The instant at which the wall clock of the zone shows the given date and time.
- * Ambiguous time (clocks go back): the first occurrence. Missing time (clocks go forward): the offset
- * from before the gap is used, so the result is the first valid wall time after the gap.
+ * Every instant at which the wall clock of the zone shows the date and time, ascending.
+ * Two in a DST overlap (clocks go back), one normally. In a gap (clocks go forward, the time does not exist)
+ * the single result is the end of the gap: the first valid wall time after it (02:30 -> 03:00).
  */
-export function zonedToUtc(date: CalendarDate, hour: number, minute: number, timeZone: string): number {
+export function zonedInstants(date: CalendarDate, hour: number, minute: number, timeZone: string): number[] {
   const wall = Date.UTC(date.year, date.month - 1, date.day, hour, minute, 0);
+  if (!isValidInstant(wall - 2 * DAY) || !isValidInstant(wall + 2 * DAY)) throw new RangeError('date out of range');
   const before = offsetMs(wall - DAY, timeZone);
   const after = offsetMs(wall + DAY, timeZone);
   const valid: number[] = [];
@@ -82,8 +101,21 @@ export function zonedToUtc(date: CalendarDate, hour: number, minute: number, tim
     const t = wall - off;
     if (offsetMs(t, timeZone) === off) valid.push(t);
   }
-  if (valid.length) return Math.min(...valid);
-  return wall - before;
+  if (valid.length) return valid.sort((a, b) => a - b);
+  // Gap: find the minute at which the offset changes.
+  let lo = wall - before - DAY;
+  let hi = wall - after + DAY;
+  while (hi - lo > MINUTE) {
+    const mid = lo + Math.max(1, Math.floor((hi - lo) / MINUTE / 2)) * MINUTE;
+    if (offsetMs(mid, timeZone) === before) lo = mid;
+    else hi = mid;
+  }
+  return [hi];
+}
+
+/** The first instant of zonedInstants (the first occurrence in an overlap). */
+export function zonedToUtc(date: CalendarDate, hour: number, minute: number, timeZone: string): number {
+  return zonedInstants(date, hour, minute, timeZone)[0] ?? Number.NaN;
 }
 
 /** Calendar date shifted by whole days (pure calendar arithmetic). */
@@ -97,9 +129,10 @@ export interface TimeOfDay {
   readonly minute: number;
 }
 
-/** Parses "HH:MM" (00:00..23:59). */
-export function parseTimeOfDay(value: string): TimeOfDay | null {
-  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+/** Parses "HH:MM" or the Postgres form "HH:MM:00". Anything else (seconds other than 00, "9:00") is null. */
+export function parseTimeOfDay(value: unknown): TimeOfDay | null {
+  if (typeof value !== 'string') return null;
+  const m = /^([01]\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(value);
   if (!m) return null;
   return { hour: Number(m[1]), minute: Number(m[2]) };
 }

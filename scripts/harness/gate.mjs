@@ -27,14 +27,25 @@ export function repoRoot(cwd) {
 
 // Asked from git, not hard-coded: the id depends on the repository's object format (sha1/sha256).
 const emptyTree = (root) => must(spawnSync('git', ['hash-object', '-t', 'tree', '--stdin'], { cwd: root, encoding: 'utf8', input: '' }), 'git hash-object').trim();
+/** Git itself failed: neither "no changes" nor "not a repository". */
+export class GitFailure extends Error {}
 /** stdout of a git call that has to succeed: a git failure must never look like "no changes". */
 function must(r, what) {
-  if (r.status !== 0) throw new Error(`${what} failed: ${String(r.stderr || r.error?.message || '').trim() || `exit ${r.status}`}`);
+  if (r.status !== 0) throw new GitFailure(`${what} failed: ${String(r.stderr || r.error?.message || '').trim() || `exit ${r.status}`}`);
   return r.stdout;
 }
-const revOk = (root, ref) => git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).status === 0;
+const revOk = (root, ref) => {
+  const r = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (r.status === null) must(r, 'git rev-parse'); // git did not start: that is not "no such ref"
+  return r.status === 0;
+};
+/** Merge base of HEAD and ref; '' when the histories are unrelated. Any other exit code is a git failure. */
+function mergeBase(root, ref) {
+  const r = git(root, ['merge-base', 'HEAD', ref]);
+  return r.status === 1 ? '' : must(r, 'git merge-base').trim();
+}
 // '' when there are no commits yet (a plain `rev-parse HEAD` would print "HEAD").
-const headOf = (root) => { const r = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']); return r.status === 0 ? r.stdout.trim() : ''; };
+const headOf = (root) => { const r = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']); return r.status === 1 ? '' : must(r, 'git rev-parse HEAD').trim(); };
 const readJson = (p, d) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return d; } };
 
 /**
@@ -51,14 +62,17 @@ export function resolveBase(root, explicit, cfg = loadConfig(root)) {
   cands.push(`origin/${integ}`, integ);
   if (road && typeof road.branch === 'string' && road.branch) cands.push(road.branch);
   cands.push('origin/main', 'main', 'origin/master', 'master');
-  for (const ref of cands) {
+  let onBase = false, unrelated = false;
+  for (const ref of head ? cands : []) {
     if (!revOk(root, ref)) continue;
-    const m = git(root, ['merge-base', 'HEAD', ref]);
-    const mb = m.status === 0 ? m.stdout.trim() : '';
+    const mb = mergeBase(root, ref);
     if (mb && mb !== head) return { base: mb };
+    if (mb) onBase = true; else unrelated = true;
   }
-  // We are on the base itself (or there is none): look for another reference point.
-  if (revOk(root, '@{upstream}')) return { base: '@{upstream}' };
+  // The base exists but shares no history with us (also a shallow clone): nothing proves that older commits were checked.
+  if (unrelated && !onBase) return { base: emptyTree(root), warning: 'gate: no common history with the base — checking the whole content' };
+  // We are on the base itself (or there is none): look for another reference point. An upstream equal to HEAD is not one.
+  if (head && revOk(root, '@{upstream}') && mergeBase(root, '@{upstream}') !== head) return { base: '@{upstream}' };
   const gate = readJson(join(root, '.claude', 'state', 'gate.json'), null);
   if (gate && typeof gate.head === 'string' && /^[0-9a-f]{40,64}$/.test(gate.head) && revOk(root, gate.head)) return { base: gate.head };
   if (revOk(root, 'HEAD~1')) return { base: 'HEAD~1', warning: 'gate: base not determined (no integration branch/upstream/green run) — checking only HEAD~1..HEAD' };
@@ -77,7 +91,7 @@ export function changedFiles(root, base, cfg) {
     const b = resolveBase(root, base, cfg).base;
     if (revOk(root, b)) {
       // Unrelated histories have no merge base: check the whole content rather than nothing.
-      if (git(root, ['merge-base', b, 'HEAD']).status === 0) diff(`${b}...HEAD`);
+      if (mergeBase(root, b)) diff(`${b}...HEAD`);
       else diff(emptyTree(root), 'HEAD');
     } else if (git(root, ['rev-parse', '--verify', '--quiet', `${b}^{tree}`]).status === 0) diff(b, 'HEAD');
     else throw new Error(`unknown base "${b}"`);
@@ -465,9 +479,16 @@ export function stopHookDecision(input) {
   // A subagent without isolation works in the main checkout next to other people's edits — the main session's Stop
   // checks those; a subagent must not be blocked for changes it did not make. Isolated ones (own worktree) are checked as usual.
   // roadmap.json and its Markdown snapshot (tracker state) do not hold Stop: `gate run` checks it through tasks.mjs validate.
-  const files = changedFiles(root, undefined, cfg).filter((f) => !isTrackerFile(root, f));
-  if (!files.length || classify(root, files, cfg).docsOnly) return { code: 0 };
-  const fp = fingerprint(root, files, cfg);
+  let files, fp;
+  try {
+    files = changedFiles(root, undefined, cfg).filter((f) => !isTrackerFile(root, f));
+    if (!files.length || classify(root, files, cfg).docsOnly) return { code: 0 };
+    fp = fingerprint(root, files, cfg);
+  } catch (e) {
+    // Unknown is not "no changes": block within the same budget, so a broken git cannot lock the session either.
+    if (!(e instanceof GitFailure)) throw e;
+    return block(root, input, 'git-failure', () => `The quality gate could not read the changes: ${e.message}. Fix git, then run \`node scripts/harness/gate.mjs run\`.`);
+  }
   // A subagent without a worktree in the main checkout is released only if the code has not changed since its start
   // (snapshot taken by `gate.mjs subagent-start` on SubagentStart). No snapshot — checked as usual.
   if (input.agent_id && inMainCheckout(root)) {
@@ -477,6 +498,21 @@ export function stopHookDecision(input) {
   const gate = readJson(join(stateDir(root), 'gate.json'), null);
   if (gate && gate.fake !== true && gate.fingerprint === fp && gate.ok === true) return { code: 0 };
 
+  return block(root, input, fp, () => {
+    let msg = 'Code was changed but the quality gate has not passed for the current changes: run `node scripts/harness/gate.mjs run` and fix the failures.';
+    if (gate && Array.isArray(gate.checks)) {
+      const red = gate.checks.filter((c) => !c.ok).map((c) => c.name);
+      if (red.length) msg += `\nRed checks (previous run): ${red.join('; ')}`;
+      if (gate.fingerprint !== fp) msg += '\n(gate.json is stale: the code changed after the run)';
+    }
+    const skipped = plan(root, files, { config: cfg }).checks.filter((c) => c.skipped).map((c) => `${c.name}${c.note ? ` (${c.note})` : ''}`);
+    if (skipped.length) msg += `\nSKIPPED (not verified automatically, manual check needed): ${skipped.join('; ')}`;
+    return msg;
+  });
+}
+
+/** Block the stop (exit 2) until the retry budget for this fingerprint or the session is used up, then escalate (exit 0). */
+function block(root, input, fp, message) {
   const stopsPath = join(stateDir(root), 'gate-stops.json');
   const now = Date.now();
   const stops = readJson(stopsPath, {});
@@ -499,15 +535,7 @@ export function stopHookDecision(input) {
   entry.blocks += 1; entry.ts = now; stops[key] = entry;
   total.blocks += 1; total.ts = now; stops[skey] = total;
   writeJson(stopsPath, stops);
-  let msg = 'Code was changed but the quality gate has not passed for the current changes: run `node scripts/harness/gate.mjs run` and fix the failures.';
-  if (gate && Array.isArray(gate.checks)) {
-    const red = gate.checks.filter((c) => !c.ok).map((c) => c.name);
-    if (red.length) msg += `\nRed checks (previous run): ${red.join('; ')}`;
-    if (gate.fingerprint !== fp) msg += '\n(gate.json is stale: the code changed after the run)';
-  }
-  const skipped = plan(root, files, { config: cfg }).checks.filter((c) => c.skipped).map((c) => `${c.name}${c.note ? ` (${c.note})` : ''}`);
-  if (skipped.length) msg += `\nSKIPPED (not verified automatically, manual check needed): ${skipped.join('; ')}`;
-  return { code: 2, message: msg };
+  return { code: 2, message: message() };
 }
 
 const safeId = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, '_');

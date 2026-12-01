@@ -827,3 +827,70 @@ test('gate: a package manager planted in the workspace does not replace the real
   const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env });
   assert.match(r.stdout, /FAIL +npm run test \(@x\/web\)/);
 });
+
+// A git that fails for one subcommand only: -c style configuration through the environment, no changes to the repository.
+const brokenDiff = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.orderFile', GIT_CONFIG_VALUE_0: '/no/such/order/file' };
+
+test('stop-hook: a git failure blocks within the budget, then escalates', () => {
+  const { dir, w } = repo();
+  w('apps/web/package.json', '{"name":"@x/web","x":1}'); // tracked: git reads diff.orderFile only when there is something to print
+  const go = () => spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', input: JSON.stringify({ cwd: dir, session_id: 'gf' }), env: { ...process.env, ...brokenDiff } });
+  const first = go();
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /could not read the changes: git diff failed/);
+  assert.equal(go().status, 2);
+  const third = go();
+  assert.equal(third.status, 0);
+  assert.match(third.stdout, /systemMessage.*retry budget/);
+});
+
+test('run: a failing git diff is an error, never GREEN', () => {
+  const { dir, w } = repo();
+  w('apps/web/package.json', '{"name":"@x/web","x":1}'); // tracked: git reads diff.orderFile only when there is something to print
+  const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GATE_FAKE_RUNNER: 'pass', ...brokenDiff } });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /git diff failed/);
+  assert.doesNotMatch(r.stdout, /GREEN/);
+});
+
+test('base: no common history with the integration branch -> the whole content, also when upstream equals HEAD', () => {
+  const { dir, w, commit } = bare();
+  w('src/old.ts', '1');
+  commit('init');
+  sh(dir, 'branch', 'development');
+  sh(dir, 'switch', '-q', '--orphan', 'feature');
+  w('src/a.ts', '1');
+  commit('feature');
+  sh(dir, 'branch', 'pushed');
+  assert.equal(sh(dir, 'branch', '-q', '--set-upstream-to=pushed').status, 0);
+  sh(dir, 'branch', '-D', 'main');
+  assert.deepEqual(changedFilesOf(dir), ['src/a.ts']);
+});
+
+test('base: a shallow clone without a common ancestor -> the whole content', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  sh(dir, 'branch', 'development');
+  sh(dir, 'switch', '-q', '-c', 'feature');
+  w('src/b.ts', '1');
+  commit('two');
+  sh(dir, 'switch', '-q', 'development');
+  w('src/c.ts', '1');
+  commit('three');
+  const clone = join(mkdtempSync(join(tmpdir(), 'gate-shallow-')), 'c');
+  const url = 'file://' + (process.platform === 'win32' ? '/' : '') + dir.replace(/\\/g, '/');
+  assert.equal(sh(tmpdir(), 'clone', '-q', '--depth', '1', '--no-single-branch', '-b', 'feature', url, clone).status, 0);
+  assert.deepEqual(changedFilesOf(clone), ['src/a.ts', 'src/b.ts']);
+});
+
+test('base: on the base itself an upstream equal to HEAD does not hide the last commit', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  w('src/b.ts', '1');
+  commit('two');
+  sh(dir, 'branch', 'pushed');
+  assert.equal(sh(dir, 'branch', '-q', '--set-upstream-to=pushed').status, 0);
+  assert.deepEqual(changedFilesOf(dir), ['src/b.ts']);
+});

@@ -899,7 +899,8 @@
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
         "round 1 fixes and RabbitMQ merged (117c207): verified on a fresh throwaway stand by the executor; CI never ran on GitHub; check-diff 8 files OK",
         "round 2 fixes merged (4e3a822): gate GREEN in the branch, db.sh checked against a stub; NOTHING was run against Postgres, RabbitMQ or CI",
-        "orchestrator, live on a fresh volume: 4 services healthy; roles without superuser/bypassrls (system: bypassrls); health rc 1 for default privileges, TEMPORARY, PUBLIC CONNECT and BYPASSRLS of app, rc 0 after restoring; db.sh create/second create/admin/drop as required; RabbitMQ administrator intact; owner: T-022 starts without waiting for the review. CI never ran on GitHub"
+        "orchestrator, live on a fresh volume: 4 services healthy; roles without superuser/bypassrls (system: bypassrls); health rc 1 for default privileges, TEMPORARY, PUBLIC CONNECT and BYPASSRLS of app, rc 0 after restoring; db.sh create/second create/admin/drop as required; RabbitMQ administrator intact; owner: T-022 starts without waiting for the review. CI never ran on GitHub",
+        "review: accepted at 4e3a822. By reading, not verified: CI on GitHub (has never run), an AMQP login as a slot user, a really failed init"
       ],
       "review": "round 2: nothing critical in roles and isolation; N1 health check cannot tell an old volume, N2 slot admin deletes the RabbitMQ administrator, N3 cleanup removes foreign things",
       "blockers": [],
@@ -939,7 +940,10 @@
         "query logging off, errors carry no values (sql parameters, instance, unique constraint values)",
         "RLS, grants and constraints are plain SQL in migrations",
         "users and sessions live in the regional database (Q-10); service_deps.confirmed_at for traffic edges (Q-39); base_url may be http or an IP only for agent checks (Q-39)",
-        "invites.env_scope (the API sends it, DATA_MODEL has no column)"
+        "invites.env_scope (the API sends it, DATA_MODEL has no column)",
+        "catalog test (also for slot databases): function EXECUTE is revoked from PUBLIC by default and granted explicitly where policies, defaults and checks need it; app and owner are members of no role, above all not of dozor_system; extension functions executable by PUBLIC are listed",
+        "test files run serially or in their own databases (dozor_owner cannot create databases, slots come from infra/dev/db.sh)",
+        "FORCE RLS also filters dozor_owner: backfills in migrations are written for that and tested"
       ],
       "evidence": [],
       "review": null,
@@ -3017,7 +3021,8 @@
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
         "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded",
-        "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it"
+        "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it",
+        "follow-ups of T-021: health checks the function entry and role memberships; db.sh does not delete a vhost it did not create; README warns that down -v hits every slot; docker.sharedContainerPrefixes protects dozor-dev; does a changed inline config recreate a running container"
       ],
       "evidence": [],
       "review": null,

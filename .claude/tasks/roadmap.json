@@ -84,7 +84,8 @@
     {
       "id": "Q-10",
       "text": "Two data regions with one login: users and sessions are global. Where do they live and how is a request routed to the region of the org?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: 1) two independent regional contours, each with its own database, users and sessions; a directory may come later without a schema change. 2) ru.dozor.dev and eu.dozor.dev; a person in companies of both regions has two accounts. Not checked legally"
     },
     {
       "id": "Q-11",
@@ -195,7 +196,8 @@
     {
       "id": "Q-32",
       "text": "Schedule: rotation start date (DATA_MODEL has none), handoff_dow numbering, which layer overrides replace",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: 3) the rotation start date is a required field, the form suggests the next handoff. 4) handoff_dow is ISO, 1 = Monday ... 7 = Sunday. 5) an override replaces the primary layer only"
     },
     {
       "id": "Q-33",
@@ -205,7 +207,8 @@
     {
       "id": "Q-34",
       "text": "Roles for actions the matrix does not mention: environments, audit, company settings, SLO, deploys, postmortem, manual incidents, AI, check test",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: 6) owner only: export of all data, mandatory 2FA policy. 7) owner and admin: create, copy, edit, delete environments. 8) owner and admin: audit log, company settings, AI switch, agents, status page domain. 9) owner and admin: imports. 10) owner, admin, engineer: SLO, deploy marks, postmortems, manual incidents, maintenance, check test"
     },
     {
       "id": "Q-35",
@@ -230,7 +233,8 @@
     {
       "id": "Q-39",
       "text": "Who may edit org-wide objects (policies, schedules, status pages, services without env) with a limited env_scope? Does a token outlive the rights of its creator? http base URLs allowed outside onboarding? Do unconfirmed traffic edges count for root cause? Also: IP literals as base URLs (internal hosts behind the agent)? May a member leave on their own?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: 11) a member with a limited env_scope cannot change org-wide objects; a service or check only when ALL its environments are in scope. 12) a token loses at once the rights its creator no longer has; a warning is shown in advance. 13) http:// only for checks through an agent, onboarding is https only. 14) IP addresses as hosts only for checks through an agent. 15) unconfirmed traffic edges do not affect root cause, shown dashed. 16) a member may leave on their own, except the last owner"
     },
     {
       "id": "Q-40",
@@ -634,7 +638,8 @@
         "unit tests",
         "repeat delay after the last level is an explicit parameter (Q-19)",
         "overrides of both kinds ordered by creation, the newer wins (Q-44)",
-        "review round 2 fixed (N1-N6, I9, I11); escalation follows the contract of core/incidents: incidents is the only writer"
+        "review round 2 fixed (N1-N6, I9, I11); escalation follows the contract of core/incidents: incidents is the only writer",
+        "Q-32 as answered: anchorDate required, ISO weekday 1..7, overrides replace the primary layer only (no dowNumbering, no overridesApplyTo)"
       ],
       "evidence": [
         "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN",
@@ -735,7 +740,8 @@
         "slug rules",
         "role matrix of BUSINESS_LOGIC 1 with env_scope",
         "cycle detection and root-cause path",
-        "unit tests"
+        "unit tests",
+        "Q-34 and Q-39 as answered: rules in the code, not parameters"
       ],
       "evidence": [
         "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN",
@@ -892,7 +898,8 @@
         "Sequelize: typed models, migrations and seeders with sequelize-cli, every migration has a working down (up-down-up on a disposable database); sequelize.sync() is never used (test)",
         "tenant queries only through one helper: a transaction with set_config(app.org_id, ..., true) as dozor_app; a query without it sees nothing; nested and parallel requests cannot share a transaction (tests with the pool)",
         "query logging off, errors carry no values (sql parameters, instance, unique constraint values)",
-        "RLS, grants and constraints are plain SQL in migrations"
+        "RLS, grants and constraints are plain SQL in migrations",
+        "users and sessions live in the regional database (Q-10); service_deps.confirmed_at for traffic edges (Q-39); base_url may be http or an IP only for agent checks (Q-39)"
       ],
       "evidence": [],
       "review": null,
@@ -927,7 +934,8 @@
         "decided and proven on the stand first: RLS on a hypertable is bypassed by querying chunks directly, and continuous aggregates and compression are refused on tables with RLS",
         "columns for the decisions of core/incidents (kind, agent, maintenance label, escalation level and so on), unique index for agent incidents per environment",
         "outbox: due time and time of the last attempt; schedules: anchor date and policy version",
-        "hypertable, aggregates and retention as plain SQL in sequelize-cli migrations; bulk inserts of results bounded"
+        "hypertable, aggregates and retention as plain SQL in sequelize-cli migrations; bulk inserts of results bounded",
+        "schedules.anchor_date date not null, handoff_dow 1..7 (Q-32)"
       ],
       "evidence": [],
       "review": null,
@@ -953,7 +961,8 @@
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
-        "check config per kind as a discriminated union"
+        "check config per kind as a discriminated union",
+        "Q-10, Q-32, Q-34, Q-39 as answered: regional hosts, anchor_date, handoff_dow 1..7"
       ],
       "evidence": [
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
@@ -1145,7 +1154,8 @@
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
         "token hash and scopes",
-        "audit filters and CSV"
+        "audit filters and CSV",
+        "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company"
       ],
       "evidence": [],
       "review": null,
@@ -1881,7 +1891,8 @@
       "status": "TODO",
       "acceptance": [
         "role-aware UI",
-        "token shown once"
+        "token shown once",
+        "warning before demoting or removing a member who created tokens that are in use"
       ],
       "evidence": [],
       "review": null,
@@ -2139,7 +2150,8 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "graph has a list alternative for screen readers"
+        "graph has a list alternative for screen readers",
+        "unconfirmed traffic edges are dashed and can be confirmed"
       ],
       "evidence": [],
       "review": null,
@@ -2847,7 +2859,8 @@
       "acceptance": [
         "no secrets in images",
         "backup and restore rehearsed locally",
-        "rollback plan"
+        "rollback plan",
+        "two independent regional contours"
       ],
       "evidence": [],
       "review": null,

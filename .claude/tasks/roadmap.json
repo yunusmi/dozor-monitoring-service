@@ -680,7 +680,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -693,18 +693,21 @@
         "overrides of both kinds ordered by creation, the newer wins (Q-44)",
         "review round 2 fixed (N1-N6, I9, I11); escalation follows the contract of core/incidents: incidents is the only writer",
         "Q-32 as answered: anchorDate required, ISO weekday 1..7, overrides replace the primary layer only (no dowNumbering, no overridesApplyTo)",
-        "the lookup returns null only past the end; a stale or invalid policy is a typed error, never the end of the escalation (the timer stays due); step 2 waits for Q-56"
+        "the lookup returns null only past the end; a stale or invalid policy is a typed error, never the end of the escalation (the timer stays due); step 2 waits for Q-56",
+        "follow-ups of the S1 review, in step 2: finished with steps left is reported as invalid_state instead of a silent done; the comment of onCallLookup says one computation only; simulate rows compared with resolveTargets per row in different zones; a zone-view test at a transition +-1 ms"
       ],
       "evidence": [
         "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN",
         "round 1 fixes merged (ef4ac7a), check-diff OK",
         "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered",
         "step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012",
-        "S1 33a620e on the branch, not merged: 831 core tests, gate GREEN in the branch (agent's report); step 2 not started, waits for Q-56"
+        "S1 33a620e on the branch, not merged: 831 core tests, gate GREEN in the branch (agent's report); step 2 not started, waits for Q-56",
+        "S1 accepted by the reviewer (12,906 old/new comparisons, 0 differences) and merged; core tests exit 0 on main after the merge"
       ],
       "review": "round 3: step 1 accepted; S1 (simulate can block the process) and step 2 (escalation contract of T-012) remain",
       "blockers": [
-        "a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)"
+        "a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
+        "step 2 (escalation contract) waits for the owner: Q-56, an edited policy and open incidents"
       ],
       "retries": 1,
       "claimedBy": "agent-T-013",

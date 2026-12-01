@@ -48,7 +48,7 @@
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020, T-017 | ⬜ TODO |  |  |
 | T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | 🟡 IN_PROGRESS |  |  |
 | T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⬜ TODO |  |  |
-| T-017 | core/config: answers to Q-51 (viewing with a limited scope, invites, underscore hosts) | backend | T-016 | 🔍 IN_REVIEW | f0a20ca on the branch: B1, F1, F2 and two more variants of the same class; 955 + 29 core tests, gate GREEN in the branch (agent's report); the type test is enforced only by tsc, which core does not r… |  |
+| T-017 | core/config: answers to Q-51 (viewing with a limited scope, invites, underscore hosts) | backend | T-016 | ⚙️ CONFIGURED | merged; core tests exit 0 on main after the merge; gate GREEN in the branch (agent's report); VERIFIED waits for a full gate on main and the YAML check |  |
 
 ## Phase 3 — Incidents and notifications
 

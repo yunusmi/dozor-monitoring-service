@@ -351,7 +351,7 @@
     {
       "id": "Q-61",
       "status": "open",
-      "text": "Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second"
+      "text": "Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second. T-029 round 1: also refused are local parts starting with _ or + or ending with -, and an upper-case XN-- domain, while the API accepts them (an account that can never be confirmed); an expired server certificate and a refused SMTP password count as permanent, a notifier would drop every alert meanwhile; no display name in From; no kind for status page mail"
     }
   ],
   "tasks": [
@@ -1267,7 +1267,8 @@
         "lockout 5 tries 15 min",
         "one-time backup codes",
         "enumeration-safe answers",
-        "security review"
+        "security review",
+        "the address is checked with the rule of the mailer before an account is created (Q-61)"
       ],
       "evidence": [],
       "review": null,
@@ -3101,7 +3102,7 @@
       "priority": "P0",
       "title": "packages/mailer: SMTP sender used by auth, invites and the notifier",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-020",
         "T-021"
@@ -3109,18 +3110,20 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
-        "addresses are not logged"
+        "addresses are not logged",
+        "review round 1 fixed, with regression tests: C1 all bytes of the dialogue are bounded before the library parses them, I1 no false temporary and no false success around DATA (also with PIPELINING), I2 subjects that core produces are accepted, I3 temporary and permanent are told apart, I4 no raw error leaves send and nothing leaks; M1-M9"
       ],
       "evidence": [
-        "215513a on the branch: 297 tests, Mailpit 2 of 2 on the stand, gate GREEN in the branch (agent's report)"
+        "215513a on the branch: 297 tests, Mailpit 2 of 2 on the stand, gate GREEN in the branch (agent's report)",
+        "rework by opus"
       ],
-      "review": null,
+      "review": "round 1: C1 critical (a flood of empty lines freezes the process), I1-I4 block",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-029",
       "claimedAt": "2026-12-01T13:48:32.778Z"
     },

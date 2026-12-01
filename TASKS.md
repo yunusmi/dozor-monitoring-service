@@ -24,7 +24,7 @@
 | T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
 | T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (d2165df), check-diff OK |  |
 | T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK |  |
-| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🟡 IN_PROGRESS | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
+| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🔍 IN_REVIEW | round 1 fixes and RabbitMQ merged (117c207): verified on a fresh throwaway stand by the executor; CI never ran on GitHub; check-diff 8 files OK |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
 | T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED |  |
@@ -181,3 +181,5 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-46** API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report)
 - **Q-47** Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics?
 - **Q-48** Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email
+- **Q-49** Check results and tenant isolation. Proven on the stand (Timescale 2.17.2): RLS is bypassed by querying a chunk directly, compression and continuous aggregates are refused on a hypertable with RLS. Options: a) no RLS on the hypertable, the app role has no rights on it and reads only through security-barrier views filtered by app.org_id; b) plain Postgres partitions with RLS and own rollups; c) hy…
+- **Q-50** Reset the local dev volume dozor-dev_pgdata (created today by the T-021 agent, no product data): the new init runs only on an empty volume

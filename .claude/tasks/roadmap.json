@@ -283,6 +283,16 @@
       "id": "Q-48",
       "text": "Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email",
       "status": "open"
+    },
+    {
+      "id": "Q-49",
+      "text": "Check results and tenant isolation. Proven on the stand (Timescale 2.17.2): RLS is bypassed by querying a chunk directly, compression and continuous aggregates are refused on a hypertable with RLS. Options: a) no RLS on the hypertable, the app role has no rights on it and reads only through security-barrier views filtered by app.org_id; b) plain Postgres partitions with RLS and own rollups; c) hypertable with RLS, closed chunk schema, own rollups, no compression",
+      "status": "open"
+    },
+    {
+      "id": "Q-50",
+      "text": "Reset the local dev volume dozor-dev_pgdata (created today by the T-021 agent, no product data): the new init runs only on an empty volume",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -852,7 +862,7 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "docker compose up gives working Postgres 16 + Timescale and Redis",
         "CI runs lint, typecheck, test",
@@ -861,7 +871,8 @@
         "RabbitMQ rabbitmq:4-management: pinned, 127.0.0.1 only, user and vhost per slot, health check, memory limit, CI service; .env.example with the key format of packages/crypto but no usable key"
       ],
       "evidence": [
-        "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK"
+        "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
+        "round 1 fixes and RabbitMQ merged (117c207): verified on a fresh throwaway stand by the executor; CI never ran on GitHub; check-diff 8 files OK"
       ],
       "review": "round 1: changes requested, I1-I6",
       "blockers": [],
@@ -936,7 +947,8 @@
         "columns for the decisions of core/incidents (kind, agent, maintenance label, escalation level and so on), unique index for agent incidents per environment",
         "outbox: due time and time of the last attempt; schedules: anchor date and policy version",
         "hypertable, aggregates and retention as plain SQL in sequelize-cli migrations; bulk inserts of results bounded",
-        "schedules.anchor_date date not null, handoff_dow 1..7 (Q-32)"
+        "schedules.anchor_date date not null, handoff_dow 1..7 (Q-32)",
+        "blocked by Q-49; the chosen variant is proven by tests on the stand, also against chunks, aggregates and their materialization tables"
       ],
       "evidence": [],
       "review": null,

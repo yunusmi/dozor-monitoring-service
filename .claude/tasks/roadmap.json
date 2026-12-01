@@ -341,7 +341,7 @@
     {
       "id": "Q-59",
       "status": "open",
-      "text": "Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured. From the T-073 report: a cluster over the limits (2000 pods, 200 groups, 4 MiB frame), an invalid config, an unsupported answer, a wrong SASL mechanism and a partial 403 are no data and never alert; every deployment is judged by itself; the first node run is at best no data; kafkajs is now needed only by tests (it was kept by an owner decision): keep it as a development dependency or drop it. T-073 round 1: SCRAM without TLS has no switch; an address refused by the policy counts as a failure that alerts; an evicted pod alerts for ever when there are no deployments; an unselected namespace and a mask without groups are no data for ever; topics hidden from the account read as ok; deployments and pods share one label selector; terminating and succeeded pods and ephemeral containers are ignored; small backward steps of iowait. After round 2 of T-073 the choices are parameters without defaults: outcomes for denied, partly denied, address refused, partly unreachable, over limit, unsupported; no groups; SCRAM without TLS; ready scope, restarts at the limit, nothing selected, deployment selector, failed, succeeded and terminating pods, ephemeral containers; CPU step back, first run without a sample"
+      "text": "Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured. From the T-073 report: a cluster over the limits (2000 pods, 200 groups, 4 MiB frame), an invalid config, an unsupported answer, a wrong SASL mechanism and a partial 403 are no data and never alert; every deployment is judged by itself; the first node run is at best no data; kafkajs is now needed only by tests (it was kept by an owner decision): keep it as a development dependency or drop it. T-073 round 1: SCRAM without TLS has no switch; an address refused by the policy counts as a failure that alerts; an evicted pod alerts for ever when there are no deployments; an unselected namespace and a mask without groups are no data for ever; topics hidden from the account read as ok; deployments and pods share one label selector; terminating and succeeded pods and ephemeral containers are ignored; small backward steps of iowait. After round 2 of T-073 the choices are parameters without defaults: outcomes for denied, partly denied, address refused, partly unreachable, over limit, unsupported; no groups; SCRAM without TLS; ready scope, restarts at the limit, nothing selected, deployment selector, failed, succeeded and terminating pods, ephemeral containers; CPU step back, first run without a sample. Limits with numbers: about 100,000 partitions with replication 3, or 200 groups with 8,000 partitions each, end as over limit; a broken disk (device_error) can never alert; a finished job pod counted as not ready alerts for ever"
     },
     {
       "id": "Q-60",
@@ -2201,7 +2201,8 @@
         "secrets only in memory",
         "maxStateGapMs is derived from the check interval (several intervals plus the timeout), otherwise no_consumers never fires (T-072, N2)",
         "one owner for mapping checker results {code, params} to the contract: error text, phases, assertions (T-072, T-073)",
-        "JSON of agents and targets is parsed with the bounded parser: short integer-like strings and very long keys collide in V8 and add up over messages of all tenants (T-018); DialDecision carries a reason (not found, resolver broken, denied)"
+        "JSON of agents and targets is parsed with the bounded parser: short integer-like strings and very long keys collide in V8 and add up over messages of all tenants (T-018); DialDecision carries a reason (not found, resolver broken, denied)",
+        "parallel checks limited by memory (one Kafka run may use 32 MiB of answers and more on the heap, N2 of T-073); skip_cpu and a lost state (T-073); one frozen set of rules per owner decision instead of free combinations"
       ],
       "evidence": [],
       "review": null,
@@ -2264,21 +2265,23 @@
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "K1 and G2 conditions",
         "kafkajs is hidden behind an own interface so that it can be replaced",
         "tests on fixtures",
         "HTTP over node:http, not undici (T-034, C1); parameters of Q-59 have no defaults",
-        "review round 1 fixed, with tests that fail on 7bed3be: C1 no synchronous work proportional to a product or to colliding keys, C2 one budget for the whole run, I1 limits and transient codes are not \"broker down\", I2 groups of the new protocol, I3 file system errors, I4 JSON with colliding strings; I5-I9 and the minors"
+        "review round 1 fixed, with tests that fail on 7bed3be: C1 no synchronous work proportional to a product or to colliding keys, C2 one budget for the whole run, I1 limits and transient codes are not \"broker down\", I2 groups of the new protocol, I3 file system errors, I4 JSON with colliding strings; I5-I9 and the minors",
+        "round 2: B1 no pod left is never green, B2 errors of coordinators, groups and offsets follow the partly-unreachable rule, B3 the order of bootstrap brokers does not decide, B4 DescribeGroups cannot take the lag away; N1 restart history shared by need, N3 contradictory thresholds refused at save time; each with a test that combines rules"
       ],
       "evidence": [
         "7bed3be on the branch: own Kafka decoder, kafkajs only as a test oracle; 755 tests, gate GREEN in the branch (agent's report); never run against a real target",
-        "e5ef332 on the branch (b8c976e between has one failing test): C1, C2, I1-I9, minors; 1447 tests of the package, gate GREEN in the branch, long fuzz 9 of 9 (agent's report)"
+        "e5ef332 on the branch (b8c976e between has one failing test): C1, C2, I1-I9, minors; 1447 tests of the package, gate GREEN in the branch, long fuzz 9 of 9 (agent's report)",
+        "second and last fix attempt"
       ],
-      "review": "round 1: C1, C2 critical, I1-I4 block; layouts, TLS, SCRAM, SSRF and the allow list held up",
+      "review": "round 2: C1, C2, I1-I9 fixed; B1-B4 block (missed outages), N1-N4 important; afterwards the orchestrator can verify the listed cases",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-073",
       "claimedAt": "2026-12-01T13:48:32.917Z"
     },

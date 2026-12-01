@@ -84,7 +84,7 @@
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
 | T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
-| T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | 🔍 IN_REVIEW | e5ef332 on the branch (b8c976e between has one failing test): C1, C2, I1-I9, minors; 1447 tests of the package, gate GREEN in the branch, long fuzz 9 of 9 (agent's report) |  |
+| T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | 🟡 IN_PROGRESS | second and last fix attempt |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074, T-032 | ⬜ TODO |  |  |

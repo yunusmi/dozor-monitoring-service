@@ -352,6 +352,11 @@
       "id": "Q-61",
       "status": "open",
       "text": "Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second. T-029 round 1: also refused are local parts starting with _ or + or ending with -, and an upper-case XN-- domain, while the API accepts them (an account that can never be confirmed); an expired server certificate and a refused SMTP password count as permanent, a notifier would drop every alert meanwhile; no display name in From; no kind for status page mail"
+    },
+    {
+      "id": "Q-62",
+      "status": "open",
+      "text": "Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then replaced in the audit? 5) does an acknowledgement from Telegram or an action of the worker count as a source of its own in the audit? 6) is the retention of results one value for all or per company (30/400), within which bounds? 7) language and time zone at sign-up when the form has neither? 8) environment key and name limits: core 2-16 and 40, contracts 1-40 and 120? 9) what may a company admin see of sign-ins; is there a team on an invite (A5 shows it)"
     }
   ],
   "tasks": [
@@ -1005,7 +1010,8 @@
         "catalog test (also for slot databases): function EXECUTE is revoked from PUBLIC by default and granted explicitly where policies, defaults and checks need it; app and owner are members of no role, above all not of dozor_system; extension functions executable by PUBLIC are listed",
         "test files run serially or in their own databases (dozor_owner cannot create databases, slots come from infra/dev/db.sh)",
         "FORCE RLS also filters dozor_owner: backfills in migrations are written for that and tested",
-        "env_scope of members, invites and tokens: no limit is explicit, NULL never means everything by accident; deleting an environment never writes NULL"
+        "env_scope of members, invites and tokens: no limit is explicit, NULL never means everything by accident; deleting an environment never writes NULL",
+        "review round 1 (schema): I1 no silent foreign key or backfill under FORCE RLS, I2 the tests and the matrix can be extended by T-023 without changing T-022 files, I3 a table for Idempotency-Key, I4 timestamptz(3) everywhere, I5 address check, I6 dangling ids do not block edits, I8 a half-applied migration cannot run twice, I9 recorded hashes of migration steps, I10 toJSON without secret columns; the minors"
       ],
       "evidence": [
         "ec5f5e1 on the branch: 25 tables with FORCE RLS, 312 tests without and 950 with a database, up-down-up, gate GREEN in the branch (agent's report); continued after three shell parse errors without asking; two independent reviews with different scopes"
@@ -1047,7 +1053,8 @@
         "a catalog test reads every grant in the database and fails when the app role gets access to the table, a chunk or an internal table, also for chunks created later",
         "outbox (from T-014): status, attempts, max_attempts, created_at; nullable due_at, next_retry_at, last_attempt_at, retry_delay_ms bigint; next_retry_at is NULL on insert",
         "schedule_overrides: kind, created_at, swap id that does not need to be a uuid; timestamps reach core/oncall as integer epoch milliseconds",
-        "stores what Q-56 decides for the escalation: a policy snapshot per incident, or policyVersion and planBase"
+        "stores what Q-56 decides for the escalation: a policy snapshot per incident, or policyVersion and planBase",
+        "due times of checks in a table of their own, claimed with FOR UPDATE SKIP LOCKED (T-022, I3); devices push tokens need a crypto purpose or an exemption; isolation tests for its own tables"
       ],
       "evidence": [],
       "review": null,
@@ -1126,7 +1133,8 @@
         "redact is called separately for the error and for the request, so that a large request cannot blind the log of its own error",
         "before the guard is written: the endpoint descriptor carries the core action, the role is derived from it, not a second matrix (review of T-024)",
         "fieldRoles enforced centrally after validation and before the handler (own key counts also with null, an unknown role or field fails at start-up, a test over all descriptors); minRole user handled explicitly; HTTP body limit; the error is redacted in its own call",
-        "the HTTP layer bounds JSON bodies before parsing (size, depth, number of keys and of short numeric strings) because of HashDoS in the current Node (Q-38)"
+        "the HTTP layer bounds JSON bodies before parsing (size, depth, number of keys and of short numeric strings) because of HashDoS in the current Node (Q-38)",
+        "idempotency uses the table of T-022; the audit diff is built without secret columns and truncated before the insert; T-025 does not use raw toJSON of a model"
       ],
       "evidence": [],
       "review": null,
@@ -1903,7 +1911,8 @@
       "status": "TODO",
       "acceptance": [
         "orphans closed after 7 days",
-        "digest at configured time and timezone"
+        "digest at configured time and timezone",
+        "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)"
       ],
       "evidence": [],
       "review": null,

@@ -23,7 +23,10 @@ export const ImportApplied = z.object({ created: boundedRecord(z.int().min(0).ma
 
 const Params = z.strictObject({ source: ImportSource });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'imports.dryRun', method: 'POST', path: '/api/v1/imports/{source}', auth: USER, params: Params, body: ImportInput, response: ImportPreview, status: 200, summary: 'Dry run: what would be imported' }),
-  defineEndpoint({ ...NONE, id: 'imports.apply', method: 'POST', path: '/api/v1/imports/{source}/apply', auth: USER, params: Params, body: ImportInput, response: ImportApplied, status: 200, summary: 'Apply the import' }),
-] as const;
+/** Dry run: what would be imported */
+export const importsDryRun = defineEndpoint({ ...NONE, id: 'imports.dryRun', minRole: 'admin', audited: false, idempotent: false, method: 'POST', path: '/api/v1/imports/{source}', auth: USER, params: Params, body: ImportInput, response: ImportPreview, status: 200, summary: 'Dry run: what would be imported' });
+
+/** Apply the import */
+export const importsApply = defineEndpoint({ ...NONE, id: 'imports.apply', minRole: 'admin', method: 'POST', path: '/api/v1/imports/{source}/apply', auth: USER, params: Params, body: ImportInput, response: ImportApplied, status: 200, summary: 'Apply the import' });
+
+export const endpoints = [importsDryRun, importsApply] as const;

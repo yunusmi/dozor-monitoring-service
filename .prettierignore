@@ -1,0 +1,15 @@
+node_modules
+dist
+coverage
+.turbo
+.astro
+pnpm-lock.yaml
+TASKS.md
+.claude
+.github
+design_handoffs
+# not formatted yet: the harness (owned by the orchestrator) and packages/core (T-019)
+scripts
+packages/core
+*.md
+pnpm-workspace.yaml

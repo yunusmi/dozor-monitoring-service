@@ -1,0 +1,31 @@
+{
+  "name": "@dozor/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "tsx watch src/main.ts",
+    "build": "node -e \"process.exit(+require('fs').existsSync('src/main.ts'))\" || esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --sourcemap --outfile=dist/agent.cjs --external:@node-rs/argon2 --external:@node-rs/argon2-* --external:pg-native --external:bufferutil --external:utf-8-validate --external:@nestjs/microservices --external:@nestjs/platform-socket.io --external:class-validator --external:class-transformer",
+    "start": "node dist/agent.cjs"
+  },
+  "dependencies": {
+    "@dozor/checkers": "workspace:*",
+    "@dozor/contracts": "workspace:*",
+    "@dozor/core": "workspace:*",
+    "ws": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
+    "eslint": "9.39.5",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

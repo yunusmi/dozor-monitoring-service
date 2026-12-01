@@ -869,13 +869,15 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
         "check config per kind as a discriminated union"
       ],
-      "evidence": [],
+      "evidence": [
+        "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1930,14 +1932,16 @@
         "packages/checkers/src/redis/**",
         "packages/checkers/src/rabbitmq/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "TLS and CA",
         "read-only commands",
         "timeouts",
         "tests in containers"
       ],
-      "evidence": [],
+      "evidence": [
+        "6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

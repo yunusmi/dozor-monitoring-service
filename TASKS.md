@@ -27,7 +27,7 @@
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🔍 IN_REVIEW | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
-| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🟡 IN_PROGRESS |  |  |
+| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🔍 IN_REVIEW | merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK |  |
 | T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | 🟡 IN_PROGRESS |  |  |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⬜ TODO |  |  |
@@ -82,7 +82,7 @@
 |---|---|---|---|---|---|---|
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
-| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
+| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🔍 IN_REVIEW | 6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⬜ TODO |  |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |

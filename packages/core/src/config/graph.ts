@@ -110,13 +110,11 @@ export interface Dependent {
   readonly depth: number;
   /** How: the source of the direct edge, or `transitive`. */
   readonly how: DepSource | 'transitive';
-  /** For a transitive dependent: its own direct dependency the chain goes through; null for a direct one. */
+  /** The next service on the way to the target (a direct dependency of this one); null for a direct dependent. */
   readonly through: string | null;
-  /** The chain from the dependent down to the service: `[dependent, ..., service]`. */
-  readonly path: readonly string[];
 }
 
-/** Everything that depends on `serviceId` directly or through other services, nearest first. */
+/** Everything that depends on `serviceId` directly or through other services, nearest first. Linear in the graph. */
 export function transitiveDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
   const { dependents } = adjacency(edges);
   const next = new Map<string, DepEdge>(); // node -> the edge toward the service
@@ -134,86 +132,157 @@ export function transitiveDependents(edges: readonly DepEdge[], serviceId: strin
   const result: Dependent[] = [];
   for (const [id, d] of depth) {
     if (id === serviceId) continue;
-    const path = [id];
-    let cur = id;
-    while (cur !== serviceId) {
-      cur = (next.get(cur) as DepEdge).to;
-      path.push(cur);
-    }
-    result.push({
-      id,
-      depth: d,
-      how: d === 1 ? (next.get(id) as DepEdge).source : 'transitive',
-      through: d === 1 ? null : (path[1] as string),
-      path,
-    });
+    const edge = next.get(id) as DepEdge;
+    result.push({ id, depth: d, how: d === 1 ? edge.source : 'transitive', through: d === 1 ? null : edge.to });
   }
   return result.sort((a, b) => a.depth - b.depth || cmp(a.id, b.id));
 }
 
-export interface RootCauses {
-  /** Failed services none of whose direct dependencies failed. */
-  readonly roots: readonly string[];
-  /** Failed service -> the roots its failure leads back to (a root maps to itself). */
-  readonly rootsOf: ReadonlyMap<string, readonly string[]>;
-  /** Failed services that reach no root (only possible with a cycle in bad data). */
-  readonly unattributed: readonly string[];
+/** The chain `[id, ..., serviceId]` of one dependent from the result of `transitiveDependents`, built on demand. */
+export function dependentPath(dependents: readonly Dependent[], serviceId: string, id: string): readonly string[] | null {
+  const byId = new Map(dependents.map((d) => [d.id, d] as const));
+  const path = [id];
+  let cur = byId.get(id);
+  while (cur !== undefined) {
+    const nextId: string = cur.through ?? serviceId;
+    path.push(nextId);
+    if (nextId === serviceId) return path;
+    if (path.length > byId.size + 1) return null;
+    cur = byId.get(nextId);
+  }
+  return null;
 }
 
-/** Root cause among failed services: a failure explained by a failed dependency is not a root. */
-export function rootCauses(edges: readonly DepEdge[], failed: ReadonlySet<string>): RootCauses {
-  const { deps } = adjacency(edges);
-  const failedDeps = (id: string): string[] => (deps.get(id) ?? []).map((e) => e.to).filter((t) => failed.has(t));
-  const roots = [...failed].filter((id) => failedDeps(id).length === 0).sort(cmp);
-  const rootSet = new Set(roots);
-  // Post-order walk of the failed subgraph with memoised results: linear on chains. A back edge (a cycle, bad data) is skipped.
-  const memo = new Map<string, readonly string[]>();
-  const visiting = new Set<string>();
-  for (const start of [...failed].sort(cmp)) {
-    if (memo.has(start)) continue;
-    const stack: { id: string; deps: string[]; i: number }[] = [{ id: start, deps: failedDeps(start), i: 0 }];
-    visiting.add(start);
-    while (stack.length > 0) {
-      const top = stack[stack.length - 1] as { id: string; deps: string[]; i: number };
-      if (top.i < top.deps.length) {
-        const t = top.deps[top.i++] as string;
-        if (!memo.has(t) && !visiting.has(t)) {
-          visiting.add(t);
-          stack.push({ id: t, deps: failedDeps(t), i: 0 });
+/** Q-39: do unconfirmed `traffic` edges count when looking for a root cause? Asked of the caller, no default. */
+export interface RootCauseOptions {
+  readonly countTrafficEdges: boolean;
+}
+
+export interface RootCauses {
+  /**
+   * Failed services that no other failed service explains: members of a strongly connected group
+   * of failed services without a failed dependency outside the group (a lone service is a group of one).
+   */
+  readonly roots: readonly string[];
+  /** The same roots grouped (a cycle with no exit is one group); each group is sorted. */
+  readonly rootGroups: readonly (readonly string[])[];
+  /** Failed service -> the roots its failure leads back to (a root maps to its whole group). */
+  readonly rootsOf: ReadonlyMap<string, readonly string[]>;
+}
+
+interface Analysis {
+  readonly failedDeps: ReadonlyMap<string, readonly string[]>;
+  readonly components: readonly (readonly string[])[];
+  readonly componentOf: ReadonlyMap<string, number>;
+  readonly sink: readonly boolean[];
+}
+
+// Strongly connected components of the failed subgraph (Tarjan, iterative). Components come out dependencies first.
+function analyze(edges: readonly DepEdge[], failed: ReadonlySet<string>, options: RootCauseOptions): Analysis {
+  const used = options.countTrafficEdges ? edges : edges.filter((e) => e.source === 'manual');
+  const { deps } = adjacency(used);
+  const nodes = [...failed].sort(cmp);
+  const failedDeps = new Map<string, string[]>();
+  for (const id of nodes) {
+    failedDeps.set(id, (deps.get(id) ?? []).map((e) => e.to).filter((t) => failed.has(t)).sort(cmp));
+  }
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const components: string[][] = [];
+  let counter = 0;
+  const open = (id: string): void => {
+    index.set(id, counter);
+    low.set(id, counter);
+    counter++;
+    stack.push(id);
+    onStack.add(id);
+  };
+  for (const start of nodes) {
+    if (index.has(start)) continue;
+    const work: { id: string; i: number }[] = [{ id: start, i: 0 }];
+    open(start);
+    while (work.length > 0) {
+      const top = work[work.length - 1] as { id: string; i: number };
+      const succ = failedDeps.get(top.id) ?? [];
+      if (top.i < succ.length) {
+        const w = succ[top.i++] as string;
+        if (!index.has(w)) {
+          open(w);
+          work.push({ id: w, i: 0 });
+        } else if (onStack.has(w)) {
+          low.set(top.id, Math.min(low.get(top.id) as number, index.get(w) as number));
         }
         continue;
       }
-      const found = new Set<string>();
-      if (rootSet.has(top.id)) found.add(top.id);
-      for (const t of top.deps) for (const r of memo.get(t) ?? []) found.add(r);
-      memo.set(top.id, [...found].sort(cmp));
-      visiting.delete(top.id);
-      stack.pop();
+      work.pop();
+      const parent = work[work.length - 1];
+      if (parent !== undefined) low.set(parent.id, Math.min(low.get(parent.id) as number, low.get(top.id) as number));
+      if (low.get(top.id) === index.get(top.id)) {
+        const comp: string[] = [];
+        let w: string;
+        do {
+          w = stack.pop() as string;
+          onStack.delete(w);
+          comp.push(w);
+        } while (w !== top.id);
+        components.push(comp.sort(cmp));
+      }
     }
   }
+  const componentOf = new Map<string, number>();
+  components.forEach((c, i) => c.forEach((id) => componentOf.set(id, i)));
+  const sink = components.map((c, i) => c.every((id) => (failedDeps.get(id) ?? []).every((t) => componentOf.get(t) === i)));
+  return { failedDeps, components, componentOf, sink };
+}
+
+/**
+ * Root cause among failed services: a failure explained by a failed dependency is not a root. Cycles are condensed
+ * into one group, so the answer does not depend on the order of the input and always exists for a failed service.
+ */
+export function rootCauses(edges: readonly DepEdge[], failed: ReadonlySet<string>, options: RootCauseOptions): RootCauses {
+  const a = analyze(edges, failed, options);
+  const rootsOfComponent: (readonly string[])[] = [];
+  // Components are listed dependencies first, so every successor is ready when it is needed.
+  a.components.forEach((members, i) => {
+    if (a.sink[i] === true) {
+      rootsOfComponent[i] = members;
+      return;
+    }
+    const found = new Set<string>();
+    for (const id of members) {
+      for (const t of a.failedDeps.get(id) ?? []) {
+        const c = a.componentOf.get(t) as number;
+        if (c !== i) for (const r of rootsOfComponent[c] ?? []) found.add(r);
+      }
+    }
+    rootsOfComponent[i] = [...found].sort(cmp);
+  });
+  const rootGroups = a.components.filter((_, i) => a.sink[i] === true).sort((x, y) => cmp(x[0] as string, y[0] as string));
   const rootsOf = new Map<string, readonly string[]>();
-  const unattributed: string[] = [];
-  for (const id of [...failed].sort(cmp)) {
-    const r = memo.get(id) ?? [];
-    if (r.length === 0) unattributed.push(id);
-    else rootsOf.set(id, r);
-  }
-  return { roots, rootsOf, unattributed };
+  for (const id of [...failed].sort(cmp)) rootsOf.set(id, rootsOfComponent[a.componentOf.get(id) as number] ?? []);
+  return { roots: rootGroups.flat().sort(cmp), rootGroups, rootsOf };
 }
 
 /**
  * The failure path for the dependency map (K2): `[service, dependency, ..., root]` through failed services only,
- * the shortest one. Null when the service did not fail or reaches no root.
+ * the shortest one, ending in a root of `rootCauses` (same options, same answer). Null when the service did not fail.
  */
-export function failurePath(edges: readonly DepEdge[], failed: ReadonlySet<string>, serviceId: string): readonly string[] | null {
+export function failurePath(
+  edges: readonly DepEdge[],
+  failed: ReadonlySet<string>,
+  serviceId: string,
+  options: RootCauseOptions,
+): readonly string[] | null {
   if (!failed.has(serviceId)) return null;
-  const { deps } = adjacency(edges);
+  const a = analyze(edges, failed, options);
+  const isRoot = (id: string): boolean => a.sink[a.componentOf.get(id) as number] === true;
   const parent = new Map<string, string>([[serviceId, serviceId]]);
   const queue = [serviceId];
   for (let head = 0; head < queue.length; head++) {
     const node = queue[head] as string;
-    const failedNext = (deps.get(node) ?? []).filter((e) => failed.has(e.to));
-    if (failedNext.length === 0) {
+    if (isRoot(node)) {
       const path = [node];
       let cur = node;
       while (cur !== serviceId) {
@@ -222,10 +291,10 @@ export function failurePath(edges: readonly DepEdge[], failed: ReadonlySet<strin
       }
       return path.reverse();
     }
-    for (const e of failedNext) {
-      if (!parent.has(e.to)) {
-        parent.set(e.to, node);
-        queue.push(e.to);
+    for (const t of a.failedDeps.get(node) ?? []) {
+      if (!parent.has(t)) {
+        parent.set(t, node);
+        queue.push(t);
       }
     }
   }

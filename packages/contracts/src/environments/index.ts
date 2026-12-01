@@ -1,0 +1,55 @@
+import { z } from 'zod';
+import { EnvKey, NONE, Name, QueryFlag, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+
+export const Environment = z.object({
+  id: Uuid,
+  name: Name,
+  key: EnvKey,
+  oncall_enabled: z.boolean(),
+  copied_from: Uuid.nullable(),
+  created_at: Timestamp,
+});
+export const CreateEnvironmentRequest = z.strictObject({ name: Name, key: EnvKey, oncall_enabled: z.boolean().optional() });
+
+/** Host pattern with the `{service}` substitution (BUSINESS_LOGIC 2), e.g. `{service}.padelapp.club`. */
+export const HostPattern = text(253, 1).regex(/^[a-z0-9.{}-]+$/);
+export const CopyEnvironmentRequest = z.strictObject({
+  name: Name,
+  key: EnvKey,
+  rewrite: z.strictObject({ from: HostPattern, to: HostPattern }),
+  // Defaults of BUSINESS_LOGIC 2: checks and rules yes, secrets and on-call no.
+  copy: z.strictObject({
+    checks: z.boolean().default(true),
+    rules: z.boolean().default(true),
+    secrets: z.boolean().default(false),
+    oncall: z.boolean().default(false),
+  }),
+});
+export const CopyEnvironmentQuery = z.strictObject({ dry_run: QueryFlag.optional() });
+export const CopyPreviewItem = z.object({
+  service_id: Uuid,
+  service_name: Name,
+  from_url: text(2048),
+  to_url: text(2048),
+  /** False: the host did not match `from`, the address is copied as is and needs a manual edit. */
+  matched: z.boolean(),
+});
+export const CopyPreview = z.object({ items: list(CopyPreviewItem, 1000) });
+
+export const endpoints = [
+  defineEndpoint({ ...NONE, id: 'environments.list', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(Environment, 100), summary: 'Environments' }),
+  defineEndpoint({ ...NONE, id: 'environments.create', method: 'POST', path: '/api/v1/environments', auth: USER, body: CreateEnvironmentRequest, response: Environment, summary: 'Create an environment' }),
+  defineEndpoint({
+    ...NONE,
+    id: 'environments.copy',
+    method: 'POST',
+    path: '/api/v1/environments/{id}/copy',
+    auth: USER,
+    params: z.strictObject({ id: Uuid }),
+    query: CopyEnvironmentQuery,
+    body: CopyEnvironmentRequest,
+    // dry_run=true answers 200 with the preview and creates nothing; otherwise 201 with the new environment.
+    response: z.union([Environment, CopyPreview]),
+    summary: 'Copy an environment with host rewriting; dry_run=true returns the preview',
+  }),
+] as const;

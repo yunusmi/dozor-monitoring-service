@@ -78,7 +78,7 @@
     },
     {
       "id": "Q-09",
-      "text": "Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says \"45 days\". One bar = 2 days?",
+      "text": "Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says \"45 days\". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks",
       "status": "open"
     },
     {
@@ -158,7 +158,7 @@
     },
     {
       "id": "Q-25",
-      "text": "Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location?",
+      "text": "Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location? Note: \"any location\" makes an incident with 2 of 3 locations down open and close in every round",
       "status": "open"
     },
     {
@@ -198,7 +198,7 @@
     },
     {
       "id": "Q-33",
-      "text": "Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded?",
+      "text": "Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column)",
       "status": "open"
     },
     {
@@ -208,7 +208,7 @@
     },
     {
       "id": "Q-35",
-      "text": "Heartbeat: does /start satisfy \"no signal by cron + grace\", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour?",
+      "text": "Heartbeat: does /start satisfy \"no signal by cron + grace\", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: \"first\" is blind for */5, \"both\" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps",
       "status": "open"
     },
     {
@@ -223,7 +223,7 @@
     },
     {
       "id": "Q-38",
-      "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: @testing-library/dom (required peer of the approved @testing-library/react, already in the lockfile through it), eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check. kafkajs has had no release since 2023: keep it? Owner, 2026-12-01: Kafka is dropped, RabbitMQ instead; the rest is open.",
+      "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check",
       "status": "open"
     },
     {
@@ -234,6 +234,11 @@
     {
       "id": "Q-40",
       "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute; which override wins (newer or narrower)?",
+      "status": "open"
+    },
+    {
+      "id": "Q-41",
+      "text": "Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?",
       "status": "open"
     }
   ],
@@ -500,7 +505,7 @@
       "owns": [
         "packages/core/src/checks/**"
       ],
-      "status": "CONFIGURED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
         "two-level thresholds incl. inverted SSL",
@@ -514,9 +519,9 @@
         "round 1 fixes merged (6dc6368): 329 core tests in the branch, check-diff OK, gate GREEN",
         "owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED"
       ],
-      "review": "round 1: 1 critical (heartbeat with grace >= period never alerts), I-1 to I-13",
+      "review": "round 2: changes requested, no critical: N-1, N-2 (what a started run covers), N-3 (cost of DST days)",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-011",
       "claimedAt": "2026-12-01T10:56:55.559Z"
     },
@@ -533,7 +538,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -544,10 +549,13 @@
         "open questions (Q-04 window or consecutive, Q-16 severity raise) are explicit parameters, not defaults"
       ],
       "evidence": [
-        "core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge"
+        "core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge",
+        "round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK"
       ],
-      "review": "round 1: 4 critical (opens on a success, maintenance silent forever, locations not modelled, escalate not idempotent), I1-I11",
-      "blockers": [],
+      "review": "round 2: 4 critical remain (N1 notification flood, N2 manual escalation impossible, N3 muted escalation lost, N4 open and recovery in one round), N5-N12",
+      "blockers": [
+        "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)"
+      ],
       "retries": 1,
       "claimedBy": "agent-T-012",
       "claimedAt": "2026-12-01T10:56:55.661Z"
@@ -565,7 +573,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -577,7 +585,8 @@
         "repeat delay after the last level is an explicit parameter (Q-19)"
       ],
       "evidence": [
-        "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN"
+        "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN",
+        "round 1 fixes merged (ef4ac7a), check-diff OK"
       ],
       "review": "round 1: 1 critical (accepted swap may have no effect), I1-I12",
       "blockers": [],
@@ -598,14 +607,15 @@
       "owns": [
         "packages/core/src/notify/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "backoff 30s*2^(n-1), 60 min expiry, attempt limit as a parameter; routes event x channel; quiet hours except critical; only_on_shift; safe template renderer with variables of N5",
         "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
         "unit tests"
       ],
       "evidence": [
-        "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge"
+        "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge",
+        "round 1 fixes merged (09c4868), check-diff OK"
       ],
       "review": "round 1: no critical, I1-I14 (self-closing tags, unverified contacts, fail-open checks, silent decisions)",
       "blockers": [],
@@ -626,7 +636,7 @@
       "owns": [
         "packages/core/src/slo/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "99.5% over 30 days = 216 min",
         "multi-window burn alerts",
@@ -639,9 +649,9 @@
         "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge",
         "round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK"
       ],
-      "review": "round 1: no critical, 7 important (component state, no data as 100%, rolling forecast, DST periods, weak tests)",
+      "review": "round 2: changes requested, 1 important (forecast of a rolling window), minors",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-015",
       "claimedAt": "2026-12-01T10:56:55.962Z"
     },
@@ -658,7 +668,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "host rewrite {service} with matched flag, no regex injection",
         "slug rules",
@@ -667,7 +677,8 @@
         "unit tests"
       ],
       "evidence": [
-        "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN"
+        "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN",
+        "round 1 fixes merged (d2165df), check-diff OK"
       ],
       "review": "round 1: 1 critical (env_scope and org-wide objects), I1-I9",
       "blockers": [],
@@ -743,7 +754,7 @@
         "every package except core has lint, typecheck and test scripts (core gets lint and typecheck in T-019); a package without tests is red once it has source",
         "the lint rule \"core domains do not import each other\" exempts src/time",
         "review round 1: I1 no shared or stale turbo cache, I2 test is never cached, I3 source and test file patterns, I5 argon2 in api and worker, I6 lint for a missing @Inject, I7 core import rules, I8 decision record",
-        "kafkajs removed (Kafka dropped by the owner)"
+        "bullmq removed, amqplib and @types/amqplib in api and worker (owner, 2026-12-01); @testing-library/dom declared"
       ],
       "evidence": [
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
@@ -771,13 +782,15 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "docker compose up gives working Postgres 16 + Timescale and Redis",
         "CI runs lint, typecheck, test",
         "no secrets"
       ],
-      "evidence": [],
+      "evidence": [
+        "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1139,14 +1152,15 @@
       "id": "T-035",
       "phase": 2,
       "priority": "P0",
-      "title": "Worker foundation: BullMQ, scheduler with jitter and leader lock, cloud check worker, result writer",
+      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
         "T-023",
         "T-034",
         "T-028",
-        "T-033"
+        "T-033",
+        "T-008"
       ],
       "owns": [
         "apps/worker/src/app/**",
@@ -1157,7 +1171,9 @@
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
-        "results land in check_results with location"
+        "results land in check_results with location",
+        "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
+        "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
       "evidence": [],
       "review": null,
@@ -1411,7 +1427,8 @@
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
         "restart-safe",
-        "race tests"
+        "race tests",
+        "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction"
       ],
       "evidence": [],
       "review": null,
@@ -1441,7 +1458,8 @@
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
-        "webhook HMAC and SSRF protection"
+        "webhook HMAC and SSRF protection",
+        "outbox relay publishes with confirms; retries are next_retry_at in Postgres; a lost broker loses nothing"
       ],
       "evidence": [],
       "review": null,
@@ -1930,7 +1948,7 @@
       "id": "T-073",
       "phase": 5,
       "priority": "P0",
-      "title": "Checkers: Kubernetes, node-exporter (Kafka dropped, RabbitMQ is T-072)",
+      "title": "Checkers: Kafka, Kubernetes, node-exporter",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -1938,12 +1956,14 @@
         "T-011"
       ],
       "owns": [
+        "packages/checkers/src/kafka/**",
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "K1 and G2 conditions of Kubernetes and servers",
+        "K1 and G2 conditions",
+        "kafkajs is hidden behind an own interface so that it can be replaced",
         "tests on fixtures"
       ],
       "evidence": [],
@@ -2825,6 +2845,35 @@
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
         "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-008",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Dev stand and CI: RabbitMQ (rabbitmq:4-management) for the internal queues",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-021"
+      ],
+      "owns": [
+        "dev.compose.yml",
+        ".env.example",
+        ".github/workflows/ci.yml",
+        "infra/dev/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pinned image, 127.0.0.1 only, own user and vhost per agent slot, health check, memory limit",
+        "CI service",
+        "review findings of T-021"
       ],
       "evidence": [],
       "review": null,

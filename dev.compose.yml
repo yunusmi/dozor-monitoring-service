@@ -1,0 +1,71 @@
+# Local development stand: Postgres 16 + TimescaleDB, Redis 7, Mailpit.
+# Start:  docker compose -f dev.compose.yml up -d --wait
+# Stop:   docker compose -p dozor-dev -f dev.compose.yml down        (volumes are kept)
+# Everything listens on 127.0.0.1 only. Passwords below are DEVELOPMENT ONLY, never reuse them.
+# One database per agent slot: infra/dev/README.md (infra/dev/db.sh create|drop <slot>).
+name: dozor-dev
+
+services:
+  postgres:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DOZOR_DEV_PG_SUPERUSER_PASSWORD:-dev-only-superuser}
+      POSTGRES_DB: dozor
+    ports:
+      - '127.0.0.1:${DOZOR_DEV_PG_PORT:-54329}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/dev/initdb:/docker-entrypoint-initdb.d:ro
+      - ./infra/dev/sql:/dozor/sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d dozor']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    mem_limit: 768m
+
+  redis:
+    image: redis:7.4.1-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${DOZOR_DEV_REDIS_PASSWORD:-dev-only-redis}
+    # noeviction: BullMQ must never lose keys under memory pressure.
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 256mb --maxmemory-policy noeviction --appendonly yes
+    ports:
+      - '127.0.0.1:${DOZOR_DEV_REDIS_PORT:-63799}:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 384m
+
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    ports:
+      - '127.0.0.1:${DOZOR_DEV_SMTP_PORT:-10259}:1025'
+      - '127.0.0.1:${DOZOR_DEV_MAILPIT_UI_PORT:-18259}:8025'
+    volumes:
+      - mailpitdata:/data
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 128m
+
+volumes:
+  pgdata:
+  redisdata:
+  mailpitdata:

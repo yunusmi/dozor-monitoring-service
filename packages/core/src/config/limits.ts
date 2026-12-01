@@ -18,6 +18,7 @@ export interface UnverifiedCheckRequest {
 }
 
 export type LimitViolation =
+  | { readonly code: 'request_invalid'; readonly field: 'intervalSeconds' | 'existingUnverifiedChecks' }
   | { readonly code: 'interval_too_short'; readonly minIntervalSeconds: number; readonly intervalSeconds: number }
   | { readonly code: 'check_limit_reached'; readonly maxChecksPerCompany: number; readonly existingUnverifiedChecks: number };
 
@@ -26,13 +27,20 @@ export interface LimitDecision {
   readonly violations: readonly LimitViolation[];
 }
 
-/** A verified domain is never limited here. Invalid limit values are a programming error and throw. */
+/** A verified domain is never limited here. Invalid limit values are a programming error and throw; invalid request values are denied. */
 export function evaluateUnverifiedDomainLimits(limits: UnverifiedDomainLimits, req: UnverifiedCheckRequest): LimitDecision {
-  if (!(limits.minIntervalSeconds >= 0) || !(limits.maxChecksPerCompany >= 0)) {
+  if (!(limits.minIntervalSeconds >= 0 && Number.isFinite(limits.minIntervalSeconds)) || !(limits.maxChecksPerCompany >= 0)) {
     throw new RangeError('limits must be non-negative numbers');
   }
-  if (req.domainVerified) return { allowed: true, violations: [] };
   const violations: LimitViolation[] = [];
+  // Malformed request numbers (NaN, negative, infinite, fractional counts) are denied, never compared.
+  const intervalOk = typeof req.intervalSeconds === 'number' && Number.isFinite(req.intervalSeconds) && req.intervalSeconds > 0;
+  const countOk = Number.isSafeInteger(req.existingUnverifiedChecks) && req.existingUnverifiedChecks >= 0;
+  if (!intervalOk) violations.push({ code: 'request_invalid', field: 'intervalSeconds' });
+  if (!countOk) violations.push({ code: 'request_invalid', field: 'existingUnverifiedChecks' });
+  if (!intervalOk || !countOk) return { allowed: false, violations };
+  // Only a real `true` frees the domain from the limits; anything else is treated as unverified.
+  if (req.domainVerified === true) return { allowed: true, violations: [] };
   if (req.intervalSeconds < limits.minIntervalSeconds) {
     violations.push({
       code: 'interval_too_short',

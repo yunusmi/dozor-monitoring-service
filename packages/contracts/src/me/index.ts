@@ -1,0 +1,96 @@
+import { z } from 'zod';
+import {
+  Email,
+  IanaTimeZone,
+  Locale,
+  type Mode,
+  ClockTime,
+  NONE,
+  SixDigitCode,
+  NoContent,
+  obj,
+  Name,
+  Severity,
+  Timestamp,
+  USER,
+  Uuid,
+  defineEndpoint,
+  list,
+  text,
+} from '../common/index.ts';
+
+export const Me = z.object({
+  id: Uuid,
+  email: Email,
+  name: text(120).nullable(),
+  locale: Locale,
+  timezone: IanaTimeZone,
+  mfa_enabled: z.boolean(),
+  created_at: Timestamp,
+});
+
+/** `PATCH /me`: name, time zone, language. */
+export const UpdateMeRequest = z.strictObject({
+  name: Name.optional(),
+  timezone: IanaTimeZone.optional(),
+  locale: Locale.optional(),
+});
+
+export const SessionInfo = z.object({
+  id: Uuid,
+  device: text(200).nullable(),
+  ip: text(64).nullable(),
+  user_agent: text(512).nullable(),
+  last_seen_at: Timestamp,
+  current: z.boolean(),
+});
+
+export const MfaSetupResponse = z.object({ otpauth_url: text(2048, 1), secret: text(128, 1) });
+export const MfaEnableRequest = z.strictObject({ code: SixDigitCode });
+export const MfaEnableResponse = z.object({ backup_codes: list(text(32, 6), 20) });
+
+export const DEVICE_PLATFORMS = ['ios', 'android', 'web'] as const;
+export const DevicePlatform = z.enum(DEVICE_PLATFORMS);
+export const RegisterDeviceRequest = z.strictObject({
+  platform: DevicePlatform,
+  push_token: text(4096, 1),
+  critical_allowed: z.boolean(),
+});
+/** The push token itself is not echoed back. */
+export const Device = z.object({
+  id: Uuid,
+  platform: DevicePlatform,
+  critical_allowed: z.boolean(),
+  last_seen_at: Timestamp.nullable(),
+});
+
+export const PairingCode = z.object({ qr_payload: text(4096, 1) });
+
+// ---- personal notification rules (GET/PUT /me/notification-rules): DATA_MODEL user_rules ----
+export const PERSONAL_CHANNELS = ['push', 'telegram', 'email'] as const;
+export const PersonalChannel = z.enum(PERSONAL_CHANNELS);
+export const NotificationStep = (m: Mode) => obj(m, { channel: PersonalChannel, delay_s: z.int().min(0).max(86_400) });
+export const QuietHours = (m: Mode) => obj(m, { from: ClockTime, to: ClockTime, timezone: IanaTimeZone.optional() });
+export const UserRule = (m: Mode) =>
+  obj(m, {
+    severity: Severity,
+    steps: z.array(NotificationStep(m)).min(1).max(10),
+    quiet_hours: QuietHours(m).nullable(),
+    only_on_shift: z.boolean(),
+  });
+export const UserRulesBody = z.strictObject({ rules: z.array(UserRule('req')).max(10) });
+export const UserRulesResponse = z.object({ rules: list(UserRule('res'), 10) });
+
+
+export const endpoints = [
+  defineEndpoint({ ...NONE, id: 'me.get', method: 'GET', path: '/api/v1/me', auth: USER, response: Me, summary: 'Current user' }),
+  defineEndpoint({ ...NONE, id: 'me.update', method: 'PATCH', path: '/api/v1/me', auth: USER, body: UpdateMeRequest, response: Me, summary: 'Change name, time zone, language' }),
+  defineEndpoint({ ...NONE, id: 'me.sessions.list', method: 'GET', path: '/api/v1/me/sessions', auth: USER, response: list(SessionInfo, 200), summary: 'Active sessions' }),
+  defineEndpoint({ ...NONE, id: 'me.sessions.revoke', method: 'DELETE', path: '/api/v1/me/sessions/{id}', auth: USER, params: z.strictObject({ id: Uuid }), response: NoContent, status: 204, summary: 'Sign a session out' }),
+  defineEndpoint({ ...NONE, id: 'me.mfa.setup', method: 'POST', path: '/api/v1/me/mfa/setup', auth: USER, response: MfaSetupResponse, status: 200, summary: 'Start TOTP setup' }),
+  defineEndpoint({ ...NONE, id: 'me.mfa.enable', method: 'POST', path: '/api/v1/me/mfa/enable', auth: USER, body: MfaEnableRequest, response: MfaEnableResponse, status: 200, summary: 'Confirm TOTP, get the backup codes once' }),
+  defineEndpoint({ ...NONE, id: 'me.devices.register', method: 'POST', path: '/api/v1/me/devices', auth: USER, body: RegisterDeviceRequest, response: Device, summary: 'Register a push device' }),
+  defineEndpoint({ ...NONE, id: 'me.pairingCode', method: 'POST', path: '/api/v1/me/pairing-code', auth: USER, response: PairingCode, status: 200, summary: 'QR payload to sign in to the mobile app' }),
+  defineEndpoint({ ...NONE, id: 'me.notificationRules.get', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' }),
+  defineEndpoint({ ...NONE, id: 'me.notificationRules.put', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' }),
+] as const;

@@ -89,6 +89,7 @@ describe('rabbitmq checker', () => {
       queues_over_ready: 0,
       without_consumers: [],
       queues_without_consumers_too_long: 0,
+      timers_discarded: 0,
       violations: [],
     });
     expect(s.requests.map((x) => `${x.method} ${x.url}`)).toEqual([
@@ -358,7 +359,60 @@ describe('rabbitmq checker', () => {
         expect(r.state?.queues).toEqual([{ ...good, since_ms: now, seen_ms: now }]);
       }
       const many = { target: 't', queues: Array.from({ length: 2000 }, (_, i) => ({ queue: i.toString(16).padStart(32, '0'), since_ms: 1, seen_ms: 2 })) };
-      expect(usableState(many, 't', 10, LIMITS).size).toBe(499);
+      const bounded = usableState(many, 't', 10, LIMITS);
+      expect(bounded.timers.size).toBe(499);
+      expect(bounded.discarded).toBe(1501);
+    });
+
+    describe('timers that were not carried on are counted', () => {
+      const run = async (s: FakeRabbit, state: RabbitState | null, extra: Record<string, unknown> = {}): Promise<number | undefined> =>
+        (await runRabbit({ ...at(s.port), ...extra }, secrets, opts({ state }))).payload?.timers_discarded;
+
+      it('a gap longer than the limit: every timer is counted, at the limit none', async () => {
+        const s = await fake({ queues: [q('a', 1, 0), q('b', 1, 0), q('busy', 1, 1)] });
+        const { state } = await step(s, null);
+        expect(state?.queues).toHaveLength(2);
+        now += LIMITS.maxStateGapMs;
+        expect(await run(s, state)).toBe(0);
+        now += 1;
+        expect(await run(s, state)).toBe(2);
+      });
+
+      it('an interval that is not shorter than the limit shows it in every run, and no_consumers never fails', async () => {
+        const s = await fake({ queues: [q('idle', 1, 0)] });
+        const limits = { ...LIMITS, maxStateGapMs: 30_000 };
+        let state: RabbitState | null = null;
+        const counts: (number | undefined)[] = [];
+        for (let i = 0; i < 10; i += 1) {
+          const result: RabbitResult = await step(s, state, { limits });
+          expect(result.ok).toBe(true);
+          counts.push(result.payload?.timers_discarded);
+          state = result.state;
+          now += 30_001;
+        }
+        expect(counts).toEqual([0, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+      });
+
+      it('another target, a clock that went back and broken entries', async () => {
+        const s = await fake({ queues: [q('idle', 1, 0)] });
+        const { state } = await step(s, null);
+        const good = state?.queues[0];
+        if (state === null || good === undefined) throw new Error('no state');
+        expect(await run(s, state, { queues: 'idle' })).toBe(1);
+        expect(await run(s, { ...state, queues: [good, { ...good, queue: 'x' }, { ...good, since_ms: Number.NaN }] })).toBe(2);
+        expect(await run(s, { ...state, queues: [good, good] })).toBe(1);
+        now -= 1;
+        expect(await run(s, state)).toBe(1);
+      });
+
+      it('a timer that ended or a queue that disappeared is not discarded, no state is zero', async () => {
+        const s = await fake({ queues: [q('idle', 1, 0), q('gone', 1, 0)] });
+        const { state } = await step(s, null);
+        s.setQueues([q('idle', 1, 5)]);
+        now += 1000;
+        expect(await run(s, state)).toBe(0);
+        for (const nothing of [null, undefined, 'x', 5, {}, { target: 'x' }, { queues: 'x' }]) expect(await run(s, nothing as never)).toBe(0);
+      });
     });
 
     it('holds digests, no names', async () => {
@@ -462,6 +516,105 @@ describe('rabbitmq checker', () => {
       const redirecting = await fake({ queuesRedirectTo: `http://127.0.0.1:${target.port}/api/queues/%2F` });
       expect((await runRabbit(cfg(redirecting.port), secrets, opts())).error).toEqual({ code: 'http_error', params: { status: 302 } });
       expect(target.requests).toHaveLength(0);
+    });
+
+    it.each([
+      ['hides every queue', { items: [], filtered_count: 50, total_count: 50, item_count: 0 }],
+      ['hides one queue', { items: [{ name: 'a', messages_ready: 1, consumers: 1 }], filtered_count: 2, total_count: 2, item_count: 1 }],
+      ['holds more than it says', { items: [{ name: 'a' }, { name: 'b' }], filtered_count: 1, total_count: 1 }],
+      ['says nothing about its size', { items: [] }],
+      ['says nothing about its size but the size of the page', { items: [], item_count: 0 }],
+      ['counts the items of the page wrongly', { items: [], filtered_count: 0, total_count: 0, item_count: 1 }],
+      ['has a total that contradicts the count although no filter was sent', { items: [], filtered_count: 0, total_count: 3 }],
+      ['has only a total, and a wrong one', { items: [], total_count: 1 }],
+      ['has a count of another type', { items: [], filtered_count: null }],
+      ['has a total of another type', { items: [], filtered_count: 0, total_count: '0' }],
+    ])('a page that %s is not a healthy broker', async (_name, page) => {
+      const s = await fake({ queuesBody: JSON.stringify(page) });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error).toEqual({ code: 'bad_response', params: {} });
+    });
+
+    it('with a filter the total counts other queues too: only the filtered count says whether the page is complete', async () => {
+      const body = (page: object): Promise<FakeRabbit> => fake({ queuesBody: JSON.stringify(page) });
+      const filtered = cfg(1, { queues: 'a*' });
+      const run = async (page: object): Promise<string> => {
+        const s = await body(page);
+        return (await runRabbit({ ...filtered, mgmt_url: `http://127.0.0.1:${s.port}` }, secrets, opts())).error?.code ?? 'ok';
+      };
+      const items = [{ name: 'a1', messages_ready: 1, consumers: 1 }];
+      expect(await run({ items, filtered_count: 1, total_count: 90, item_count: 1 })).toBe('ok');
+      expect(await run({ items, filtered_count: 2, total_count: 90 })).toBe('bad_response');
+      // a server that does not filter says so by its total only: nobody can tell whether the page is complete
+      expect(await run({ items, total_count: 1 })).toBe('bad_response');
+      // without a filter the total is enough
+      const s = await body({ items, total_count: 1 });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).ok).toBe(true);
+    });
+
+    it('a queue that is listed twice is refused, also when the mask would not show it', async () => {
+      for (const paginated of [true, false]) {
+        const s = await fake({ queues: [q('a', 1, 1), q('b', 1, 1), q('a', 1, 1)], paginated });
+        expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('bad_response');
+        expect((await runRabbit(cfg(s.port, { queues: 'b' }), secrets, opts())).error?.code).toBe('bad_response');
+      }
+    });
+
+    describe('the health answer', () => {
+      const health = async (answer: Buffer, policy: RabbitPolicy = POLICY): Promise<RabbitResult> => {
+        let connection = 0;
+        const s = await rawServer((socket) => {
+          connection += 1;
+          const first = connection === 1;
+          socket.once('data', () => socket.end(first ? answer : httpResponse('[]')));
+        });
+        closers.push(() => s.close());
+        return runRabbit(cfg(s.port), secrets, opts({ policy }));
+      };
+      const ignoring: RabbitPolicy = { ...POLICY, brokerAlarm: 'ignore' };
+
+      it('is the documented one', async () => {
+        expect((await health(httpResponse('{"status":"ok"}'))).ok).toBe(true);
+        expect((await health(httpResponse('{"status":"ok","more":1}'))).ok).toBe(true);
+        const alarm = httpResponse('{"status":"failed","reason":"There are alarms in effect in the cluster","alarms":[]}', '503 Service Unavailable');
+        expect((await health(alarm)).error?.code).toBe('node_unhealthy');
+        const ignored = await health(alarm, ignoring);
+        expect(ignored.ok).toBe(true);
+        expect(ignored.payload?.node_ok).toBe(false);
+      });
+
+      it.each([
+        ['204', Buffer.from('HTTP/1.1 204 No Content\r\n\r\n')],
+        ['another success', httpResponse('{"status":"ok"}', '201 Created')],
+        ['partial content', httpResponse('{"status":"ok"}', '206 Partial Content')],
+        ['a page of html', httpResponse('<html>Welcome to the proxy</html>')],
+        ['an empty body', httpResponse('')],
+        ['null', httpResponse('null')],
+        ['a list', httpResponse('["ok"]')],
+        ['a text', httpResponse('"ok"')],
+        ['no status', httpResponse('{}')],
+        ['another status', httpResponse('{"status":"failed"}')],
+        ['a status of another type', httpResponse('{"status":true}')],
+        ['OK in capitals', httpResponse('{"status":"OK"}')],
+        ['a status in __proto__', httpResponse('{"__proto__":{"status":"ok"}}')],
+      ])('%s is not a healthy node', async (_name, answer) => {
+        for (const policy of [POLICY, ignoring]) expect((await health(answer, policy)).error).toEqual({ code: 'bad_response', params: {} });
+      });
+
+      it.each([
+        ['a page of html', 'Service Unavailable'],
+        ['an empty body', ''],
+        ['a status that says ok', '{"status":"ok"}'],
+        ['no status', '{}'],
+      ])('503 of something else (%s) is no alarm of the broker, whatever the policy is', async (_name, body) => {
+        for (const policy of [POLICY, ignoring]) expect((await health(httpResponse(body, '503 Service Unavailable'), policy)).error).toEqual({ code: 'http_error', params: { status: 503 } });
+      });
+    });
+
+    it('the list of queues comes with 200 only', async () => {
+      for (const status of ['201 Created', '203 Non-Authoritative Information', '206 Partial Content']) {
+        const s = await raw(httpResponse('[]', status));
+        expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code, status).toBe('bad_response');
+      }
     });
 
     it('fails closed on a malformed queue list', async () => {
@@ -667,6 +820,13 @@ describe('HttpGuard', () => {
     ['HTTP/1.1 200 OK', 'transfer-encoding: gzip, chunked\r\n'],
     ['HTTP/1.1 200 OK', 'content-encoding: gzip\r\ncontent-length: 0\r\n'],
     ['HTTP/1.1 200 OK', 'upgrade: h2c\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'transfer-encoding: \xa0chunked\r\n'],
+    ['HTTP/1.1 200 OK', 'transfer-encoding: chunked\xa0\r\n'],
+    ['HTTP/1.1 200 OK', 'transfer-encoding: chunked\t\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: \xa02\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: 2\xa0\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: 2\t\r\n'],
+    ['HTTP/1.1 200 OK', 'content-encoding: identity\xa0\r\ncontent-length: 2\r\n'],
     ['HTTP/1.1 200 OK', 'a b: c\r\ncontent-length: 0\r\n'],
     ['HTTP/1.1 200 OK', 'a\r\ncontent-length: 0\r\n'],
     ['HTTP/1.1 200 OK', 'a: b\r\n c\r\ncontent-length: 0\r\n'],
@@ -688,9 +848,16 @@ describe('HttpGuard', () => {
     }).toThrow('response_too_large');
   });
 
+  it.each(['chunked', ' chunked', '\tchunked', ' \t chunked', 'chunked ', '\t chunked   ', 'CHUNKED'])('reads the transfer encoding %j as the parser does', async (value) => {
+    expect(guard().incoming(head(`transfer-encoding:${value}\r\n`))).toHaveLength(1);
+    const s = await raw(Buffer.from(`HTTP/1.1 200 OK\r\ntransfer-encoding:${value}\r\n\r\n2\r\n[]\r\n0\r\n\r\n`));
+    expect((await runRabbit(cfg(s.port), secrets, opts())).error).toBeNull();
+  });
+
   it('checks a long header line in linear time', () => {
     const started = performance.now();
     expect(() => guard().incoming(head(`a:${' '.repeat(16_000)}\0\r\ncontent-length: 0\r\n`))).toThrow('bad_response');
+    expect(() => guard().incoming(head(`transfer-encoding: x${' '.repeat(16_000)}x\r\n`))).toThrow('bad_response');
     expect(performance.now() - started).toBeLessThan(200);
   });
 });

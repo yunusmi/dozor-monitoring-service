@@ -4,6 +4,7 @@ import type { Socket } from 'node:net';
 import type { SecureContext } from 'node:tls';
 import {
   approveTarget,
+  bareHost,
   ByteQueue,
   CheckFailure,
   DeadlineError,
@@ -133,6 +134,9 @@ export interface RabbitPayload {
   readonly queues_over_ready: number;
   readonly without_consumers: readonly NoConsumersFinding[];
   readonly queues_without_consumers_too_long: number;
+  // Timers of the previous state that were not carried on: another target, a gap longer than maxStateGapMs, a clock that went
+  // back, or broken entries. A value above zero in every run means that no_consumers can never fail.
+  readonly timers_discarded: number;
   // Everything that is wrong; `error` carries the first one.
   readonly violations: readonly RabbitViolation[];
 }
@@ -253,20 +257,27 @@ function isEpochMs(value: unknown): value is number {
 }
 
 // Timers of the previous run that still mean something: same target, sane numbers, seen not too long ago and not in the future.
-export function usableState(state: unknown, target: string, now: number, limits: RabbitLimits): ReadonlyMap<string, RabbitQueueState> {
-  const out = new Map<string, RabbitQueueState>();
-  if (typeof state !== 'object' || state === null || !('target' in state) || state.target !== target) return out;
-  if (!('queues' in state) || !Array.isArray(state.queues)) return out;
+export interface UsableTimers {
+  readonly timers: ReadonlyMap<string, RabbitQueueState>;
+  // How many entries of the state were not taken.
+  readonly discarded: number;
+}
+
+export function usableState(state: unknown, target: string, now: number, limits: RabbitLimits): UsableTimers {
+  const timers = new Map<string, RabbitQueueState>();
+  const none: UsableTimers = { timers, discarded: 0 };
+  if (typeof state !== 'object' || state === null || !('queues' in state) || !Array.isArray(state.queues)) return none;
   const entries: readonly unknown[] = state.queues;
+  if (!('target' in state) || state.target !== target) return { timers, discarded: entries.length };
   for (const entry of entries.slice(0, MAX_MAX_QUEUES)) {
     if (typeof entry !== 'object' || entry === null || !('queue' in entry) || !('since_ms' in entry) || !('seen_ms' in entry)) continue;
     const { queue, since_ms, seen_ms } = entry;
     if (typeof queue !== 'string' || !/^[0-9a-f]{32}$/.test(queue) || !isEpochMs(since_ms) || !isEpochMs(seen_ms)) continue;
     // the clock went back, or nobody looked for too long: the time in between was not observed
     if (since_ms > seen_ms || seen_ms > now || now - seen_ms > limits.maxStateGapMs) continue;
-    out.set(queue, { queue, since_ms, seen_ms });
+    timers.set(queue, { queue, since_ms, seen_ms });
   }
-  return out;
+  return { timers, discarded: entries.length - timers.size };
 }
 
 class RabbitFailure extends Error {
@@ -395,6 +406,40 @@ function checkStatus(status: number, what: 'health' | 'queues'): void {
   if (status === 403) throw new RabbitFailure('forbidden');
   if (what === 'queues' && status === 404) throw new RabbitFailure('vhost_not_found');
   if (status < 200 || status >= 300) throw new RabbitFailure('http_error', { status });
+  // the management API answers these requests with 200 and a body, never with another success
+  if (status !== 200) throw new RabbitFailure('bad_response');
+}
+
+function parseJson(body: Buffer): unknown {
+  try {
+    const value: unknown = JSON.parse(body.toString('utf8'));
+    return value;
+  } catch {
+    throw new RabbitFailure('bad_response');
+  }
+}
+
+function jsonStatus(body: Buffer): unknown {
+  const json = parseJson(body);
+  return typeof json === 'object' && json !== null && Object.hasOwn(json, 'status') ? Reflect.get(json, 'status') : undefined;
+}
+
+// GET /api/health/checks/alarms: 200 {"status":"ok"} without alarms, 503 {"status":"failed", ...} with alarms. Anything else is
+// not an answer of the broker: a proxy that says 200 or 503 by itself knows nothing about the node.
+function nodeHealthy(answer: HttpAnswer): boolean {
+  if (answer.status === 503) {
+    let status: unknown;
+    try {
+      status = jsonStatus(answer.body);
+    } catch {
+      status = undefined;
+    }
+    if (status !== 'failed') throw new RabbitFailure('http_error', { status: 503 });
+    return false;
+  }
+  checkStatus(answer.status, 'health');
+  if (jsonStatus(answer.body) !== 'ok') throw new RabbitFailure('bad_response');
+  return true;
 }
 
 interface QueueRow {
@@ -417,30 +462,45 @@ function statistic(row: object, key: 'messages_ready' | 'consumers'): number | n
   return parsed;
 }
 
-function parseQueues(body: Buffer, maxQueues: number): QueueRow[] {
-  let json: unknown;
-  try {
-    json = JSON.parse(body.toString('utf8'));
-  } catch {
-    throw new RabbitFailure('bad_response');
-  }
+// An own counter of a page: undefined when absent, refused when it is not a counter.
+function pageCount(json: object, key: 'filtered_count' | 'total_count' | 'item_count'): number | undefined {
+  if (!Object.hasOwn(json, key)) return undefined;
+  const value = counter(Reflect.get(json, key));
+  if (value === null) throw new RabbitFailure('bad_response');
+  return value;
+}
+
+// The page asked for is larger than maxQueues, so a complete answer holds exactly as many items as it says there are. A page that
+// says something else (or nothing) hides queues, and hidden queues would look like a healthy broker.
+function parseQueues(body: Buffer, maxQueues: number, filterSent: boolean): QueueRow[] {
+  const json = parseJson(body);
   let items: unknown = json;
+  let count: number | undefined;
   if (typeof json === 'object' && json !== null && !Array.isArray(json)) {
     items = 'items' in json ? json.items : undefined;
-    const total = 'filtered_count' in json ? json.filtered_count : 'total_count' in json ? json.total_count : undefined;
-    if (total !== undefined) {
-      const count = counter(total);
-      if (count === null) throw new RabbitFailure('bad_response');
-      if (count > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
-    }
+    if (!Array.isArray(items)) throw new RabbitFailure('bad_response');
+    const filtered = pageCount(json, 'filtered_count');
+    const total = pageCount(json, 'total_count');
+    // total_count is the number of all queues of the vhost: with a filter it says nothing about this page
+    count = filtered ?? (filterSent ? undefined : total);
+    if (count === undefined) throw new RabbitFailure('bad_response');
+    if (count > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
+    const shown = pageCount(json, 'item_count');
+    if (shown !== undefined && shown !== items.length) throw new RabbitFailure('bad_response');
+    if (!filterSent && total !== undefined && total !== count) throw new RabbitFailure('bad_response');
   }
   if (!Array.isArray(items)) throw new RabbitFailure('bad_response');
   const list: readonly unknown[] = items;
   if (list.length > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
+  if (count !== undefined && count !== list.length) throw new RabbitFailure('bad_response');
+  const names = new Set<string>();
   return list.map((item) => {
     if (typeof item !== 'object' || item === null || !('name' in item)) throw new RabbitFailure('bad_response');
     const { name } = item;
     if (typeof name !== 'string' || name.length === 0 || name.length > MAX_NAME) throw new RabbitFailure('bad_response');
+    // a queue is listed once per vhost: a second row would be counted twice and share its timer
+    if (names.has(name)) throw new RabbitFailure('bad_response');
+    names.add(name);
     return { name, messages_ready: statistic(item, 'messages_ready'), consumers: statistic(item, 'consumers') };
   });
 }
@@ -490,7 +550,7 @@ export function assessQueues(
   forms: readonly string[],
 ): Assessment {
   const target = targetDigest(cfg);
-  const before = usableState(options.state, target, now, options.limits);
+  const { timers: before, discarded } = usableState(options.state, target, now, options.limits);
   const queues: RabbitQueueState[] = [];
   const overReady: QueueFinding[] = [];
   const tooLong: NoConsumersFinding[] = [];
@@ -536,6 +596,7 @@ export function assessQueues(
       queues_over_ready: overReady.length,
       without_consumers: tooLong.slice(0, MAX_FINDINGS),
       queues_without_consumers_too_long: tooLong.length,
+      timers_discarded: discarded,
       violations,
     },
     state: { target, queues },
@@ -578,7 +639,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
   try {
     const auth = credentials(secrets);
     const basic = Buffer.from(`${auth.username}:${auth.password}`, 'utf8').toString('base64');
-    const address = await approveTarget({ host: cfg.host, port: cfg.port }, options.dial, deadline);
+    const address = await approveTarget({ host: bareHost(cfg.host), port: cfg.port }, options.dial, deadline);
     // The contract has neither a CA nor a switch for the verification: https is verified against the roots of the process.
     const tls: TlsSettings = { host: cfg.host, verify: true, minVersion: options.tlsMinVersion, ca: null, alpn: ['http/1.1'] };
     const target: Target = {
@@ -591,10 +652,9 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
     };
     if (cfg.https && target.context === null) throw new RabbitFailure('tls_failed');
 
-    // 1. node health: 503 means that the broker answered and has an alarm
+    // 1. node health
     const health = await get(target, '/api/health/checks/alarms', scope, deadline);
-    const nodeOk = health.status !== 503;
-    if (nodeOk) checkStatus(health.status, 'health');
+    const nodeOk = nodeHealthy(health);
 
     // 2. queues of the vhost (the vhost is percent-encoded: "/" becomes "%2F")
     const query = new URLSearchParams({
@@ -610,7 +670,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
     const listed = await get(target, `/api/queues/${encodeURIComponent(cfg.vhost)}?${query.toString()}`, scope, deadline);
     checkStatus(listed.status, 'queues');
     // the filter of the broker is a hint; the mask is applied here
-    const rows = parseQueues(listed.body, options.limits.maxQueues).filter((row) => globMatch(cfg.queues, row.name));
+    const rows = parseQueues(listed.body, options.limits.maxQueues, filter !== null).filter((row) => globMatch(cfg.queues, row.name));
 
     const now = options.clock.now();
     // without a usable clock nothing can be said about durations: the timers stay as they were

@@ -304,6 +304,18 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
     expect(server.connections()).toBe(2);
   });
 
+  it('gives the policy the host without the root dot', async () => {
+    const server = await serve((socket) => socket.destroy());
+    const seen: string[] = [];
+    const dial: Dial = (target) => {
+      seen.push(target.host);
+      return Promise.resolve({ ok: true, address: '127.0.0.1' });
+    };
+    await subject.run(server.port, { dial, host: 'name.invalid.' });
+    await subject.run(server.port, { dial, host: 'name.invalid' });
+    expect(seen).toEqual(['name.invalid', 'name.invalid']);
+  });
+
   describe('the network policy', () => {
     it.each(['', 'localhost', '127.0.0.1:80', 'db.example', '/tmp/socket', ' 127.0.0.1', '0x7f.1', '127.1'])('%j is not an address and gets no connection', async (address) => {
       const server = await serve(silent);

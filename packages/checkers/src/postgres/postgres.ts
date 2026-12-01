@@ -1,6 +1,6 @@
 import type { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
-import pg from 'pg';
+import type { ClientConfig } from 'pg';
 import {
   approveTarget,
   bareHost,
@@ -27,7 +27,8 @@ import {
   type RunOptions,
   type SharedErrorCode,
 } from '../data-shared/index.ts';
-import { MAX_SCRAM_ITERATIONS, PgGuard, SSL_REQUEST, startupMessage } from './pg-guard.ts';
+import { Client } from './pg-client.ts';
+import { MAX_SCRAM_ITERATIONS, PgGuard, SSL_REQUEST, startupMessage, type Returns } from './pg-guard.ts';
 
 export type PostgresErrorCode =
   | SharedErrorCode
@@ -138,11 +139,13 @@ const RAW_TYPES = { getTypeParser: () => (value: unknown): unknown => value };
 
 async function probe(cfg: PostgresCheckConfig, password: string, forms: readonly string[], socket: Socket, scope: SocketScope, timeoutMs: number, deadline: Deadline): Promise<PostgresPayload> {
   const begin = [SQL_BEGIN, sqlTimeout(timeoutMs)];
-  const guard = new PgGuard(startupMessage(cfg.user, cfg.db), [...begin, SQL_PROBE, SQL_VERSION, SQL_ROLLBACK]);
+  const statements = new Map<string, Returns>([...begin, SQL_ROLLBACK].map((text) => [text, 'nothing']));
+  statements.set(SQL_PROBE, 'row').set(SQL_VERSION, 'row');
+  const guard = new PgGuard(startupMessage(cfg.user, cfg.db), statements);
   const stream = scope.add(new GuardedStream(socket, guard));
   try {
     // Every value pg would otherwise take from PG* variables, .pgpass or its defaults is given; the startup message is ours anyway.
-    const settings: pg.ClientConfig & { readonly scramMaxIterations: number } = {
+    const settings: ClientConfig & { readonly scramMaxIterations: number } = {
       host: '127.0.0.1',
       port: cfg.port,
       database: cfg.db,
@@ -159,7 +162,7 @@ async function probe(cfg: PostgresCheckConfig, password: string, forms: readonly
       stream: () => stream,
       types: RAW_TYPES,
     };
-    const client = new pg.Client(settings);
+    const client = new Client(settings);
     // the outcome is reported by the rejected connect() or query() of this run
     client.on('error', () => undefined);
     await deadline.race(client.connect());

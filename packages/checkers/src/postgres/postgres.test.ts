@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CheckClock, Dial } from '../data-shared/index.ts';
 import { contractSample } from '../data-shared/testing/contract-samples.ts';
 import { cstring, int16, int32, PG_STARTED, pgMessage } from '../data-shared/testing/hostile-cases.ts';
-import { rawServer, settled } from '../data-shared/testing/harness.ts';
+import { rawServer, runChild, settled } from '../data-shared/testing/harness.ts';
 import { POSTGRES_OPTIONS } from '../data-shared/testing/options.ts';
 import { testPki } from '../data-shared/testing/pki.ts';
 import { startFakePg, type FakePg, type FakePgOptions } from './fake-pg.ts';
@@ -153,6 +153,32 @@ describe('postgres checker', () => {
       await runPostgres(cfg(s.port), secrets, opts());
       expect(s.startup().filter((name) => /timeout|options|replication/.test(name))).toEqual([]);
     });
+  });
+
+  it('NODE_PG_FORCE_NATIVE has no influence: the JavaScript client behind the guard is used', async () => {
+    const s = await fake({ password: PASSWORD });
+    const child = new URL('./native-child.ts', import.meta.url);
+    for (const env of [{}, { NODE_PG_FORCE_NATIVE: '1' }]) {
+      const outcome = await runChild(child, [String(s.port)], 30_000, env);
+      expect(outcome.stderr).toBe('');
+      expect(outcome.stdout.trim()).toBe('ok 16.4');
+    }
+    // the main entry of pg itself does look at the variable, otherwise this would prove nothing
+    const entry = await runChild(new URL('./native-child.ts', import.meta.url), ['entry'], 30_000, { NODE_PG_FORCE_NATIVE: '1' });
+    expect(entry.stdout.trim()).not.toBe('javascript client');
+    const normal = await runChild(new URL('./native-child.ts', import.meta.url), ['entry'], 30_000);
+    expect(normal.stdout.trim()).toBe('javascript client');
+  }, 120_000);
+
+  it('gives the network policy the host without the root dot', async () => {
+    const s = await fake();
+    const seen: string[] = [];
+    const dial: Dial = (target) => {
+      seen.push(target.host);
+      return Promise.resolve({ ok: true, address: '127.0.0.1' });
+    };
+    expect((await runPostgres(cfg(s.port, { host: 'db.example.' }), secrets, opts({ dial }))).ok).toBe(true);
+    expect(seen).toEqual(['db.example']);
   });
 
   describe('answers of the server', () => {
@@ -327,8 +353,9 @@ describe('postgres checker', () => {
 });
 
 describe('PgGuard', () => {
+  const STATEMENT_MAP = new Map([['SELECT 1', 'row'], ['BEGIN', 'nothing']] as const);
   const started = (): PgGuard => {
-    const guard = new PgGuard(startupMessage('u', 'd'), ['SELECT 1']);
+    const guard = new PgGuard(startupMessage('u', 'd'), STATEMENT_MAP);
     guard.outgoing(Buffer.from('whatever pg built'));
     guard.incoming(PG_STARTED);
     return guard;
@@ -336,7 +363,7 @@ describe('PgGuard', () => {
   const query = (text: string): Buffer => pgMessage('Q', cstring(text));
 
   it('replaces the startup message and lets only the known statements out', () => {
-    const guard = new PgGuard(startupMessage('u', 'd'), ['SELECT 1']);
+    const guard = new PgGuard(startupMessage('u', 'd'), STATEMENT_MAP);
     expect(guard.outgoing(Buffer.from('anything')).equals(startupMessage('u', 'd'))).toBe(true);
     // not before the server is ready
     expect(() => guard.outgoing(query('SELECT 1'))).toThrow('bad_response');
@@ -351,7 +378,7 @@ describe('PgGuard', () => {
   });
 
   it('delivers complete messages only, however they are cut', () => {
-    const guard = new PgGuard(startupMessage('u', 'd'), []);
+    const guard = new PgGuard(startupMessage('u', 'd'), new Map());
     guard.outgoing(Buffer.alloc(1));
     const pieces = [...PG_STARTED].flatMap((byte) => guard.incoming(Buffer.from([byte])));
     expect(pieces).toHaveLength(4);
@@ -362,8 +389,8 @@ describe('PgGuard', () => {
     const limits: readonly [string, number][] = [['S', 64 * 1024], ['C', 256], ['R', 4096], ['Z', 5], ['K', 12]];
     for (const [type, limit] of limits) {
       const header = (length: number): Buffer => Buffer.concat([Buffer.from(type), int32(length)]);
-      expect(new PgGuard(Buffer.alloc(0), []).incoming(header(limit))).toEqual([]);
-      expect(() => new PgGuard(Buffer.alloc(0), []).incoming(header(limit + 1)), type).toThrow('response_too_large');
+      expect(new PgGuard(Buffer.alloc(0), new Map()).incoming(header(limit))).toEqual([]);
+      expect(() => new PgGuard(Buffer.alloc(0), new Map()).incoming(header(limit + 1)), type).toThrow('response_too_large');
     }
   });
 
@@ -388,7 +415,7 @@ describe('PgGuard', () => {
     const complete = pgMessage('C', cstring('SELECT 1'));
     const error = pgMessage('E', Buffer.concat([cstring('C42601'), Buffer.from([0])]));
     const raw = (type: string, length: number, body = Buffer.alloc(0)): Buffer => Buffer.concat([Buffer.from(type), int32(length), body]);
-    const at = { auth: () => new PgGuard(Buffer.alloc(0), []), idle: started, query: () => { const guard = started(); guard.outgoing(query('SELECT 1')); return guard; } };
+    const at = { auth: () => new PgGuard(Buffer.alloc(0), new Map()), idle: started, query: () => { const guard = started(); guard.outgoing(query('SELECT 1')); return guard; }, command: () => { const guard = started(); guard.outgoing(query('BEGIN')); return guard; } };
     const sasl = pgMessage('R', Buffer.concat([int32(10), cstring('SCRAM-SHA-256'), Buffer.from([0])]));
     const first = (text: string): Buffer => pgMessage('R', Buffer.concat([int32(11), Buffer.from(text)]));
     const good = 'r=nonce,s=c2FsdA==,i=4096';
@@ -412,7 +439,7 @@ describe('PgGuard', () => {
       ['an empty notice', 'auth', [pgMessage('N', Buffer.alloc(0))]],
       ['an error without a code', 'auth', [pgMessage('E', Buffer.concat([cstring('Mtext'), Buffer.from([0])]))]],
       ['a second error of one query', 'query', [error, error]],
-      ['an error after the result', 'query', [complete, error]],
+      ['an error after the result', 'command', [complete, error]],
       ['ready with a longer body', 'auth', [pgMessage('R', int32(0)), raw('Z', 6, Buffer.from('II'))]],
       ['ready with an unknown status', 'auth', [pgMessage('R', int32(0)), pgMessage('Z', Buffer.from('X'))]],
       ['ready without a body', 'auth', [pgMessage('R', int32(0)), raw('Z', 4)]],
@@ -439,11 +466,15 @@ describe('PgGuard', () => {
       ['a value shorter than its row', 'query', [pgMessage('T', described), pgMessage('D', Buffer.concat([int16(1), int32(0), Buffer.from('1')]))]],
       ['a value of length minus two', 'query', [pgMessage('T', described), pgMessage('D', Buffer.concat([int16(1), int32(-2)]))]],
       ['a row without a value', 'query', [pgMessage('T', described), pgMessage('D', int16(1))]],
-      ['a result without its zero', 'query', [pgMessage('C', Buffer.from('SELECT 1'))]],
-      ['a result with bytes after its zero', 'query', [pgMessage('C', Buffer.concat([cstring('SELECT 1'), Buffer.from('x')]))]],
-      ['an empty result', 'query', [pgMessage('C', Buffer.alloc(0))]],
-      ['a second result', 'query', [complete, complete]],
-      ['a result after an error', 'query', [error, complete]],
+      ['a result without a row', 'query', [complete]],
+      ['a result after the description of a row', 'query', [pgMessage('T', described), complete]],
+      ['a description from a statement without rows', 'command', [pgMessage('T', described)]],
+      ['a row from a statement without rows', 'command', [pgMessage('D', row)]],
+      ['a result without its zero', 'command', [pgMessage('C', Buffer.from('SELECT 1'))]],
+      ['a result with bytes after its zero', 'command', [pgMessage('C', Buffer.concat([cstring('SELECT 1'), Buffer.from('x')]))]],
+      ['an empty result', 'command', [pgMessage('C', Buffer.alloc(0))]],
+      ['a second result', 'command', [complete, complete]],
+      ['a result after an error', 'command', [error, complete]],
       ['a result nobody asked for', 'idle', [complete]],
       ['a login message without a code', 'auth', [pgMessage('R', Buffer.from([0]))]],
       ['an unknown login message', 'auth', [pgMessage('R', int32(99))]],
@@ -484,6 +515,7 @@ describe('PgGuard', () => {
         ['auth', [pgMessage('N', Buffer.concat([cstring('Mtext'), Buffer.from([0])])), error]],
         ['query', [pgMessage('T', described), pgMessage('D', row), complete, pgMessage('Z', Buffer.from('T'))]],
         ['query', [pgMessage('T', described), pgMessage('D', Buffer.concat([int16(1), int32(-1)])), complete]],
+        ['command', [complete, pgMessage('Z', Buffer.from('T'))]],
         ['query', [pgMessage('T', described), error, pgMessage('Z', Buffer.from('E'))]],
         ['idle', [pgMessage('S', Buffer.concat([cstring('a'), cstring('b')])), error]],
       ];
@@ -495,11 +527,11 @@ describe('PgGuard', () => {
   });
 
   it('keeps the SQLSTATE and nothing else of an error', () => {
-    const guard = new PgGuard(Buffer.alloc(0), []);
+    const guard = new PgGuard(Buffer.alloc(0), new Map());
     guard.incoming(pgMessage('E', Buffer.concat([cstring('SFATAL'), cstring('C28P01'), cstring('Mtext'), Buffer.from([0])])));
     expect(guard.sqlState).toBe('28P01');
     for (const state of ['', '28p01', '28P011', 'x'.repeat(100)]) {
-      expect(() => new PgGuard(Buffer.alloc(0), []).incoming(pgMessage('E', Buffer.concat([cstring(`C${state}`), Buffer.from([0])])))).toThrow('bad_response');
+      expect(() => new PgGuard(Buffer.alloc(0), new Map()).incoming(pgMessage('E', Buffer.concat([cstring(`C${state}`), Buffer.from([0])])))).toThrow('bad_response');
     }
   });
 });

@@ -6,6 +6,7 @@ export type {
   RabbitLimits,
   RabbitState,
   RabbitQueueState,
+  UsableTimers,
   RabbitRunOptions,
   RabbitPayload,
   RabbitResult,

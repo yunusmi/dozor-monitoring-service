@@ -14,6 +14,17 @@ function refuse(): never {
   throw new GuardError('bad_response');
 }
 
+// What the guard reads must be what the HTTP parser behind it reads. llhttp skips spaces and tabs before a value and only spaces
+// after it: for "chunked" with a tab at the end it takes the body to last until the connection closes. String.trim would also
+// take a no-break space (0xa0). A loop, because a regular expression for the end is quadratic.
+function trimBlanks(text: string): string {
+  let from = 0;
+  let to = text.length;
+  while (from < to && (text[from] === ' ' || text[from] === '\t')) from += 1;
+  while (to > from && text[to - 1] === ' ') to -= 1;
+  return text.slice(from, to);
+}
+
 export class HttpGuard implements Guard {
   readonly #maxBody: number;
   readonly #maxBytes: number;
@@ -61,7 +72,7 @@ export class HttpGuard implements Guard {
       const name = (match[1] ?? '').toLowerCase();
       if (name === 'content-length' || name === 'transfer-encoding' || name === 'content-encoding' || name === 'upgrade') {
         if (seen.has(name)) refuse();
-        seen.set(name, (match[2] ?? '').trim().toLowerCase());
+        seen.set(name, trimBlanks(match[2] ?? '').toLowerCase());
       }
     }
     const length = seen.get('content-length');

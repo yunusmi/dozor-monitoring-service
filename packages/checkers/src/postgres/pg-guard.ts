@@ -2,7 +2,8 @@
 // event loop, a missing terminator loops for ever. So every backend message is checked here first, completely: type, place in the
 // conversation, length, inner counts and terminators. Anything else ends the run before pg sees a byte of it.
 //
-// The guard knows the only conversation this checker has: login, then simple queries with at most one row of one column.
+// The guard knows the only conversation this checker has: login, then simple queries that answer with exactly one row of one column
+// or with no rows at all, whichever the statement says.
 import { ByteQueue, GuardError, type Guard } from '../data-shared/index.ts';
 
 const MAX_AUTH_FRAME = 4 * 1024;
@@ -18,6 +19,8 @@ const CH = { R: 0x52, S: 0x53, K: 0x4b, Z: 0x5a, C: 0x43, E: 0x45, N: 0x4e, T: 0
 
 type Phase = 'auth' | 'starting' | 'idle' | 'query';
 type Auth = 'start' | 'password' | 'sasl' | 'sasl_continue' | 'sasl_final';
+// What a statement answers with before its CommandComplete.
+export type Returns = 'row' | 'nothing';
 type Answer = 'none' | 'described' | 'row' | 'complete' | 'failed';
 
 function refuse(): never {
@@ -54,11 +57,12 @@ function afterCString(body: Buffer, from: number): number {
 
 export class PgGuard implements Guard {
   readonly #startup: Buffer;
-  readonly #statements: ReadonlySet<string>;
+  readonly #statements: ReadonlyMap<string, Returns>;
   readonly #queue = new ByteQueue();
   #phase: Phase = 'auth';
   #auth: Auth = 'start';
   #answer: Answer = 'none';
+  #returns: Returns = 'nothing';
   #columns = 0;
   #sentStartup = false;
   #total = 0;
@@ -67,9 +71,9 @@ export class PgGuard implements Guard {
 
   // `startup` replaces the startup message of pg (which is built from the process environment as well); `statements` are the
   // only query texts that are let out.
-  constructor(startup: Buffer, statements: readonly string[]) {
+  constructor(startup: Buffer, statements: ReadonlyMap<string, Returns>) {
     this.#startup = startup;
-    this.#statements = new Set(statements);
+    this.#statements = statements;
   }
 
   // SQLSTATE of the last ErrorResponse. The only part of a server error the checker ever looks at.
@@ -86,8 +90,9 @@ export class PgGuard implements Guard {
     if (type === CH.p && this.#phase === 'auth') return chunk;
     if (type === CH.X) return chunk;
     if (type === CH.Q && this.#phase === 'idle' && chunk.length > 6 && chunk.readInt32BE(1) === chunk.length - 1) {
-      const text = chunk.toString('utf8', 5, chunk.length - 1);
-      if (!this.#statements.has(text)) refuse();
+      const returns = this.#statements.get(chunk.toString('utf8', 5, chunk.length - 1));
+      if (returns === undefined) refuse();
+      this.#returns = returns;
       this.#phase = 'query';
       this.#answer = 'none';
       return chunk;
@@ -243,7 +248,7 @@ export class PgGuard implements Guard {
   }
 
   #rowDescription(body: Buffer): void {
-    if (this.#phase !== 'query' || this.#answer !== 'none' || body.length < 2) refuse();
+    if (this.#phase !== 'query' || this.#returns !== 'row' || this.#answer !== 'none' || body.length < 2) refuse();
     if (body.readInt16BE(0) !== 1) refuse();
     // name, then table oid, column, type oid, type size, modifier, format: 18 bytes
     if (afterCString(body, 2) + 18 !== body.length || body.readInt16BE(body.length - 2) !== 0) refuse();
@@ -260,7 +265,7 @@ export class PgGuard implements Guard {
   }
 
   #complete(body: Buffer): void {
-    if (this.#phase !== 'query' || (this.#answer !== 'none' && this.#answer !== 'described' && this.#answer !== 'row')) refuse();
+    if (this.#phase !== 'query' || this.#answer !== (this.#returns === 'row' ? 'row' : 'none')) refuse();
     if (afterCString(body, 0) !== body.length) refuse();
     this.#answer = 'complete';
   }

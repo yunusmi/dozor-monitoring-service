@@ -48,7 +48,7 @@
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020, T-017 | ⬜ TODO |  |  |
 | T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⬜ TODO |  |  |
-| T-017 | core/config: answers to Q-51 (viewing with a limited scope, invites, underscore hosts) | backend | T-016 | 🟡 IN_PROGRESS |  |  |
+| T-017 | core/config: answers to Q-51 (viewing with a limited scope, invites, underscore hosts) | backend | T-016 | 🔍 IN_REVIEW | 999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core… |  |
 
 ## Phase 3 — Incidents and notifications
 
@@ -186,3 +186,4 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-54** API rights: who edits notification routes, templates and the digest (now admin, alert rules are engineer); may engineers see the names of secrets (now admin only); what a repeated idempotency key returns for an operation whose answer is not stored
 - **Q-55** Incidents, readings of T-012 to confirm: (1) DIFFERS FROM THE LETTER OF Q-43: a round with a silent location that could still confirm the failure is blind and does not close the incident; (2) the wake of Q-28 is once per check per incident, a check that recovers and fails again does not wake again; (3) an absorbed own incident may be escalated by hand; (4) in an agent-only check any one agent con…
 - **Q-56** Does an edit of an escalation policy reach incidents that are already open? A) no: the policy is copied into the incident when it opens (recommended by T-013: no restart edge cases); B) yes, the escalation restarts at level 1 of the edited policy: the incident stores policyVersion and planBase; C) yes, the index continues in the edited policy: a shorter policy ends the escalation silently (advise…
+- **Q-57** Limited access, readings of T-017 to confirm: a check without its own environments takes those of its service; a visible SLO, maintenance window or status page shows names of services from other environments; who may see members, integrations and agents without changing them (now: not members with a limited scope); emoji joiners allowed in environment names only

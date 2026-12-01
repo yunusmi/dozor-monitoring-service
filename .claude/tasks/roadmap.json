@@ -327,6 +327,11 @@
       "id": "Q-56",
       "status": "open",
       "text": "Does an edit of an escalation policy reach incidents that are already open? A) no: the policy is copied into the incident when it opens (recommended by T-013: no restart edge cases); B) yes, the escalation restarts at level 1 of the edited policy: the incident stores policyVersion and planBase; C) yes, the index continues in the edited policy: a shorter policy ends the escalation silently (advised against). Also: after the plan has ended, may a manual step start it again; who stores the snooze of a person (with Q-40)"
+    },
+    {
+      "id": "Q-57",
+      "status": "open",
+      "text": "Limited access, readings of T-017 to confirm: a check without its own environments takes those of its service; a visible SLO, maintenance window or status page shows names of services from other environments; who may see members, integrations and agents without changing them (now: not members with a limited scope); emoji joiners allowed in environment names only"
     }
   ],
   "tasks": [
@@ -1275,7 +1280,8 @@
         "dependency cycles rejected",
         "POST /checks/test protected from SSRF",
         "reads are filtered by the visible environments, a partly visible object shows only the data of the environments in scope (Q-51)",
-        "POST /checks/test does not tell a refused internal address from a name that does not exist"
+        "POST /checks/test does not tell a refused internal address from a name that does not exist",
+        "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)"
       ],
       "evidence": [],
       "review": null,
@@ -3005,7 +3011,8 @@
         "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json",
         "follow-up of the T-015 review: typed errors for undefined analytics input and out-of-range dates, no wall-clock assertion in forecast.test.ts",
         "toReversed() and other ES2023 in core against the browser target",
-        "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins"
+        "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins",
+        "README of packages/core: no node: built-ins in product code, in tests they are allowed (T-017)"
       ],
       "evidence": [],
       "review": null,
@@ -3142,7 +3149,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "view of org-wide objects allowed to limited members, change denied",
         "view of services, checks and incidents needs at least one environment in scope and returns which ones are visible; change needs all (before and after)",
@@ -3151,7 +3158,9 @@
         "tokens follow the same rules as their creator",
         "follow-up of the T-016 review: unconfirmed edges do not count in the dependents shown on K2, imports in text.test.ts and README agree"
       ],
-      "evidence": [],
+      "evidence": [
+        "999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core has no lint script yet"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

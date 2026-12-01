@@ -883,7 +883,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "CONFIGURED",
+      "status": "BLOCKED",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -903,10 +903,13 @@
         "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED",
         "round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK",
         "e4ae8f7 on the branch: round 2 fixes; 14 of 15 test tasks in a loaded run (core graph timing test, passes alone, agent's report); the deliberate red Menu.tsx:48 is fixed on main separately",
-        "merged 4548ddf; full gate on main GREEN at 4548ddf (43 tasks, 0 cached, read by the orchestrator; YAML of .github skipped)"
+        "merged 4548ddf; full gate on main GREEN at 4548ddf (43 tasks, 0 cached, read by the orchestrator; YAML of .github skipped)",
+        "correction: CONFIGURED was set by the orchestrator before the verdict of the round 2 fixes; the verdict is changes requested"
       ],
-      "review": "CONFIGURED by the owner's order to start the next wave without waiting; the check of the round 2 fixes is running",
-      "blockers": [],
+      "review": "round 3: no critical; S1, S2, M1-M3 important",
+      "blockers": [
+        "retry budget 2 of 2 is used; S1 (the production refusal of db:* checks another URL than the one the CLI connects to), S2 (the CLI can print the password), M1-M3; on main since 4548ddf, gate green; T-022 is told how to protect itself; waits for the owner"
+      ],
       "retries": 2,
       "claimedBy": "agent-T-020",
       "claimedAt": "2026-12-01T10:56:56.147Z"

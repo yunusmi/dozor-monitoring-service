@@ -259,6 +259,11 @@
       "text": "Which override wins: a manual one, a swap, the newer, the narrower (from Q-40)?",
       "status": "answered",
       "answer": "Owner, 2026-12-01: the newer decision wins, regardless of manual or swap"
+    },
+    {
+      "id": "Q-45",
+      "text": "Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine?",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -917,14 +922,15 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
         "check config per kind as a discriminated union"
       ],
       "evidence": [
-        "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK"
+        "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
+        "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED"
       ],
       "review": null,
       "blockers": [],
@@ -980,14 +986,17 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
         "keyboard and focus ring",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "merged 8effa15: 219 tests, lint and typecheck green in the branch, check-diff OK; not seen in a browser",
+        "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1011,7 +1020,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1023,8 +1032,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-027",
+      "claimedAt": "2026-12-01T12:09:22.103Z"
     },
     {
       "id": "T-028",

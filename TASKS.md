@@ -27,10 +27,10 @@
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🟡 IN_PROGRESS | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
-| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🔍 IN_REVIEW | merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK |  |
+| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | ⚙️ CONFIGURED | owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED |  |
 | T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
-| T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | 🟡 IN_PROGRESS |  |  |
-| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⬜ TODO |  |  |
+| T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⚙️ CONFIGURED | owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED |  |
+| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | 🟡 IN_PROGRESS |  |  |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | 🔍 IN_REVIEW | merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK |  |
 | T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029 | ⬜ TODO |  |  |
 | T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016 | ⬜ TODO |  |  |
@@ -180,3 +180,4 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-39** Who may edit org-wide objects (policies, schedules, status pages, services without env) with a limited env_scope? Does a token outlive the rights of its creator? http base URLs allowed outside onboarding? Do unconfirmed traffic edges count for root cause? Also: IP literals as base URLs (internal hosts behind the agent)? May a member leave on their own?
 - **Q-40** On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members
 - **Q-41** Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?
+- **Q-45** Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine?

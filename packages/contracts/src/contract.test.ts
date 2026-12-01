@@ -1,0 +1,308 @@
+// Structural tests over every contract domain: one source of endpoints for API, web and OpenAPI.
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { type Endpoint, pathParamNames } from './common/index.ts';
+import { boundsOf, isStrictObject, nodeOf, rec, unwrap, walk } from './common/schema-walk.ts';
+import { ENDPOINT_TABLE } from './endpoint-table.ts';
+import { tableRow } from './table-row.ts';
+
+const SRC = dirname(fileURLToPath(import.meta.url));
+
+const DOMAINS = [
+  'common', 'auth', 'me', 'orgs', 'environments', 'services', 'checks', 'secrets', 'agents', 'heartbeat', 'incidents',
+  'analytics', 'maintenance', 'oncall', 'policies', 'alerting', 'channels', 'routes', 'templates', 'digest', 'slo',
+  'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push',
+] as const;
+
+function isEndpoint(value: unknown): value is Endpoint {
+  return typeof value === 'object' && value !== null && 'id' in value && 'method' in value && 'path' in value && 'responses' in value;
+}
+
+async function loadEndpoints(): Promise<readonly Endpoint[]> {
+  const out: Endpoint[] = [];
+  for (const domain of DOMAINS) {
+    const mod: unknown = await import(`./${domain}/index.ts`);
+    const list: unknown = typeof mod === 'object' && mod !== null && 'endpoints' in mod ? mod.endpoints : undefined;
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) throw new Error(`${domain}: endpoints is not an array`);
+    for (const e of list as unknown[]) {
+      if (!isEndpoint(e)) throw new Error(`${domain}: not an endpoint`);
+      out.push(e);
+    }
+  }
+  return out;
+}
+
+const ALL = await loadEndpoints();
+
+describe('domains', () => {
+  it('has exactly the directories of the brief, each with an index.ts', () => {
+    const dirs = readdirSync(SRC).filter((n) => statSync(join(SRC, n)).isDirectory()).sort();
+    expect(dirs).toEqual([...DOMAINS].sort());
+    for (const d of DOMAINS) expect(statSync(join(SRC, d, 'index.ts')).isFile()).toBe(true);
+  });
+
+  it('imports other domains only through common, and common imports no domain', () => {
+    const offenders: string[] = [];
+    for (const d of DOMAINS) {
+      for (const f of readdirSync(join(SRC, d))) {
+        if (!f.endsWith('.ts') || f.endsWith('.test.ts')) continue;
+        const source = readFileSync(join(SRC, d, f), 'utf8');
+        for (const m of source.matchAll(/from '(\.\.\/[^']+)'/g)) {
+          const target = m[1] ?? '';
+          const intoCommon = target.startsWith('../common/');
+          if (d === 'common' || !intoCommon) offenders.push(`${d}/${f} -> ${target}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('endpoint table (method, path, auth, scopes, statuses, flags, schemas of every endpoint)', () => {
+  it('matches the reviewed table row by row', () => {
+    expect(ALL.map(tableRow)).toEqual(ENDPOINT_TABLE);
+  });
+  it('has unique ids and unique method + path', () => {
+    expect(new Set(ALL.map((e) => e.id)).size).toBe(ALL.length);
+    expect(new Set(ALL.map((e) => `${e.method} ${e.path}`)).size).toBe(ALL.length);
+  });
+});
+
+describe('endpoint descriptors', () => {
+  it('declare exactly the path placeholders as strict params', () => {
+    for (const e of ALL) {
+      const node = nodeOf(e.params);
+      expect(node?.type, e.id).toBe('object');
+      expect(node !== null && isStrictObject(node), `${e.id} params strict`).toBe(true);
+      expect(Object.keys(rec(node?.def['shape']) ?? {}).sort(), e.id).toEqual(pathParamNames(e.path).sort());
+    }
+  });
+
+  it('endpoints without a body accept none and {}, and nothing else', () => {
+    for (const e of ALL) {
+      if (e.method === 'PATCH' || e.method === 'PUT') continue;
+      const noBody = z.safeParse(e.body, undefined).success && z.safeParse(e.body, {}).success;
+      if (!noBody) continue; // it has a body (every field optional is possible, but not for a POST that has fields)
+      expect(z.safeParse(e.body, { x: 1 }).success, e.id).toBe(false);
+      expect(z.safeParse(e.body, null).success, e.id).toBe(false);
+    }
+    // and the ones that must be bodiless really are
+    for (const e of ALL.filter((x) => x.method === 'GET' || x.method === 'DELETE')) {
+      expect(z.safeParse(e.body, undefined).success, e.id).toBe(true);
+      expect(z.safeParse(e.body, {}).success, e.id).toBe(true);
+      expect(z.safeParse(e.body, { a: 1 }).success, e.id).toBe(false);
+    }
+  });
+
+  it('a 204 has no content and every other response has a schema', () => {
+    for (const e of ALL) {
+      for (const r of e.responses) {
+        expect(r.schema === null, `${e.id} ${r.status}`).toBe(r.status === 204);
+      }
+    }
+  });
+
+  it('public endpoints are public only; session and token endpoints never are', () => {
+    for (const e of ALL) {
+      const isPublic = e.auth.some((a) => a.kind === 'public');
+      expect(isPublic, e.id).toBe(e.path.startsWith('/public/') || e.id.startsWith('auth.') || e.id === 'invites.accept');
+    }
+  });
+
+  it('secret-bearing responses are never stored for an Idempotency-Key replay', () => {
+    const neverStore = [
+      'auth.verifyEmail', 'auth.login', 'auth.mfa', 'auth.oauthCallback', 'invites.accept', 'me.mfa.setup', 'me.mfa.enable',
+      'me.pairingCode', 'orgs.apiTokens.create', 'agents.create',
+    ];
+    for (const id of neverStore) expect(ALL.find((e) => e.id === id)?.storeResponse, id).toBe(false);
+    for (const e of ALL) if (!e.idempotent) expect(e.storeResponse, e.id).toBe(false);
+  });
+});
+
+describe('every descriptor converts to JSON Schema (OpenAPI)', () => {
+  it('request schemas (input) and response schemas (output)', () => {
+    for (const e of ALL) {
+      for (const [name, schema] of [['params', e.params], ['query', e.query], ['body', e.body]] as const) {
+        expect(() => z.toJSONSchema(schema, { io: 'input', unrepresentable: 'throw' }), `${e.id} ${name}`).not.toThrow();
+      }
+      for (const r of e.responses) {
+        const schema = r.schema;
+        if (schema === null) continue;
+        expect(() => z.toJSONSchema(schema, { io: 'output', unrepresentable: 'throw' }), `${e.id} ${String(r.status)}`).not.toThrow();
+      }
+    }
+  });
+});
+
+/** Every request schema (params, query, body) and everything inside it. */
+function requestSchemas(): { readonly id: string; readonly schema: unknown }[] {
+  return ALL.flatMap((e) => [
+    { id: `${e.id}.params`, schema: e.params },
+    { id: `${e.id}.query`, schema: e.query },
+    { id: `${e.id}.body`, schema: e.body },
+  ]);
+}
+
+const isBoundedString = (n: ReturnType<typeof nodeOf>): boolean =>
+  n !== null && (boundsOf(n).maxLength !== undefined || n.def['format'] === 'uuid');
+
+describe('requests are strict and bounded', () => {
+  it('reject unknown keys in every object', () => {
+    const bad: string[] = [];
+    for (const { id, schema } of requestSchemas()) {
+      walk(schema, (n, path) => {
+        if (n.type === 'object' && !isStrictObject(n)) bad.push(`${id} ${path}`);
+      });
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('bound every string, array, record and number', () => {
+    const bad: string[] = [];
+    for (const { id, schema } of requestSchemas()) {
+      walk(schema, (n, path) => {
+        if (n.type === 'string' && !isBoundedString(n) && n.def['format'] !== 'datetime') bad.push(`${id} ${path} string`);
+        if (n.type === 'array' && boundsOf(n).maxLength === undefined) bad.push(`${id} ${path} array`);
+        if (n.type === 'record') {
+          const checks = n.def['checks'];
+          // a record keyed by an enum is bounded by the enum; any other needs a key-count check
+          const enumKeyed = nodeOf(n.def['keyType'])?.type === 'enum';
+          if (!enumKeyed && (!Array.isArray(checks) || checks.length === 0)) bad.push(`${id} ${path} record`);
+        }
+        if (n.type === 'number') {
+          const { max, min } = boundsOf(n);
+          const ok = typeof max === 'number' && typeof min === 'number' && Math.abs(max) < Number.MAX_SAFE_INTEGER && Math.abs(min) < Number.MAX_SAFE_INTEGER;
+          if (!ok) bad.push(`${id} ${path} number`);
+        }
+      });
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('actually reject an unknown key at runtime', () => {
+    for (const e of ALL) {
+      const node = nodeOf(e.body);
+      if (node?.type !== 'object') continue;
+      expect(z.safeParse(e.body, { __unknown_key__: 1 }).success, e.id).toBe(false);
+    }
+  });
+});
+
+describe('responses tolerate additions (mobile clients in the field are older than the server)', () => {
+  it('have no strict object anywhere', () => {
+    const bad: string[] = [];
+    for (const e of ALL) {
+      for (const r of e.responses) {
+        walk(r.schema, (n, path) => {
+          if (n.type === 'object' && isStrictObject(n)) bad.push(`${e.id} ${path}`);
+        });
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('server-emit schemas bound every string and array', () => {
+    const bad: string[] = [];
+    for (const e of ALL) {
+      for (const r of e.responses) {
+        walk(r.schema, (n, path) => {
+          const exempt = n.def['format'] === 'datetime' || n.def['format'] === 'email' || n.def['format'] === 'url';
+          if (n.type === 'string' && !isBoundedString(n) && !exempt) bad.push(`${e.id} ${path} string`);
+          if (n.type === 'array' && boundsOf(n).maxLength === undefined) bad.push(`${e.id} ${path} array`);
+        });
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
+// ---- secrets never appear in a response, a WebSocket event, an agent message, a push or a public page ----
+const FORBIDDEN_NAMES = new Set([
+  'value', 'values', 'password', 'password_hash', 'totp_secret', 'totp_secret_enc', 'value_enc', 'token_hash', 'hmac_secret',
+  'secret', 'push_token', 'private_key', 'api_key', 'client_secret', 'bot_token', 'ca', 'auth', 'token', 'access_token',
+  'refresh_token', 'backup_codes', 'otpauth_url', 'action_token', 'mfa_ticket', 'ticket', 'passphrase', 'credentials',
+  'authorization', 'cookie', 'session_token', 'ca_cert', 'connection_string', 'dsn', 'hmac', 'signing_key', 'encryption_key',
+  'sha256_secret', 'webhook_secret',
+]);
+/** One-time issue of a credential the caller must receive: endpoint id -> property names that may carry it. */
+const ONE_TIME: Readonly<Record<string, readonly string[]>> = {
+  'auth.verifyEmail': ['access_token', 'refresh_token'],
+  'auth.login': ['access_token', 'refresh_token', 'mfa_ticket'],
+  'auth.mfa': ['access_token', 'refresh_token'],
+  'auth.oauthCallback': ['access_token', 'refresh_token', 'mfa_ticket'],
+  'invites.accept': ['access_token', 'refresh_token'],
+  'me.mfa.setup': ['secret', 'otpauth_url'],
+  'me.mfa.enable': ['backup_codes'],
+  'agents.create': ['token'],
+  'orgs.apiTokens.create': ['token'],
+  // The ping token of a heartbeat check is part of the URL the owner puts into the job (screen X5); it is present
+  // only for roles that may see it.
+  'checks.list': ['token'],
+  'checks.create': ['token'],
+  'checks.update': ['token'],
+};
+
+const REFERENCE_SHAPES = [['secret'], ['k', 'secret', 'prefix']].map((k) => k.slice().sort().join(','));
+
+/** Forbidden property names found in a schema, ignoring `{secret: name}` references. */
+function leakedNames(schema: unknown, allowed: readonly string[]): string[] {
+  const found: string[] = [];
+  walk(schema, (n, path) => {
+    if (n.type !== 'object') return;
+    const own = Object.keys(rec(n.def['shape']) ?? {});
+    // `{secret: name}` and `{k, secret, prefix?}` name a secret; they do not carry its value.
+    const subset = own.slice().sort().join(',');
+    if (REFERENCE_SHAPES.includes(subset) || subset === 'k,secret') return;
+    for (const [name, child] of Object.entries(rec(n.def['shape']) ?? {})) {
+      if (!FORBIDDEN_NAMES.has(name) || allowed.includes(name)) continue;
+      const inner = unwrap(child);
+      const keys = Object.keys(rec(inner?.def['shape']) ?? {});
+      const isReference = inner?.type === 'object' && keys.length === 1 && keys[0] === 'secret';
+      if (!isReference) found.push(`${path}.${name}`);
+    }
+  });
+  return found;
+}
+
+describe('secret values never appear in a response', () => {
+  it('no response schema has a property that can carry a secret value', () => {
+    const leaks: string[] = [];
+    for (const e of ALL) {
+      for (const r of e.responses) {
+        for (const l of leakedNames(r.schema, ONE_TIME[e.id] ?? [])) leaks.push(`${e.id} ${l}`);
+      }
+    }
+    expect(leaks).toEqual([]);
+  });
+
+  it('the detector fires on a schema that leaks (so a clean result means something)', () => {
+    const leaking = z.object({ id: z.string().max(5), config: z.object({ password: z.string().max(5) }) });
+    expect(leakedNames(leaking, [])).toEqual(['$.config.password']);
+    expect(leakedNames(z.object({ db: z.object({ password: z.object({ secret: z.string().max(5) }) }) }), [])).toEqual([]);
+    expect(leakedNames(z.object({ token: z.string().max(5) }), [])).toEqual(['$.token']);
+    expect(leakedNames(z.object({ refresh_token: z.string().max(5) }), [])).toEqual(['$.refresh_token']);
+    expect(leakedNames(z.object({ backup_codes: z.array(z.string().max(5)).max(3) }), [])).toEqual(['$.backup_codes']);
+    expect(leakedNames(z.object({ headers: z.array(z.object({ k: z.string().max(5), v: z.string().max(5) })).max(3) }), [])).toEqual([]);
+  });
+
+  it('the walker refuses a schema kind it does not know instead of skipping it', () => {
+    expect(() => walk(z.map(z.string(), z.string()), () => undefined)).toThrow(/unknown node type/);
+  });
+
+  it('WebSocket events, agent messages, push payloads carry no secret value', async () => {
+    const ws: Record<string, unknown> = await import('./ws/index.ts');
+    const agent: Record<string, unknown> = await import('./agent-protocol/index.ts');
+    const push: Record<string, unknown> = await import('./push/index.ts');
+    expect(leakedNames(ws['WsServerEvent'], [])).toEqual([]);
+    expect(leakedNames(agent['ServerToAgent'], [])).toEqual([]);
+    expect(leakedNames(agent['AgentToServer'], [])).toEqual([]);
+    // the only messages that may hold a value, by design:
+    expect(leakedNames(agent['SecretsDeliver'], [])).toEqual(['$.secrets[].value']);
+    expect(leakedNames(push['PushData'], [])).toEqual(['$.action_token']);
+    expect(leakedNames(push['ApnsPayload'], ['action_token'])).toEqual([]);
+  });
+});

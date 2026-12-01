@@ -31,13 +31,23 @@ export interface MatrixResult {
   readonly unknownChannelIds: readonly string[];
 }
 
+function indexChannels(channels: readonly Channel[]): Map<string, Channel> {
+  const byId = new Map<string, Channel>();
+  for (const c of channels) {
+    if (byId.has(c.id)) throw new RangeError('duplicate channel id: ' + c.id);
+    byId.set(c.id, c);
+  }
+  return byId;
+}
+
 function refOf(c: Channel): ChannelRef {
   return { type: c.type, channelId: c.id };
 }
 
 /** Routing matrix: the channels of an event, disabled ones filtered out and reported. */
 export function routeByMatrix(event: NotifyEvent, routes: readonly RouteRow[], channels: readonly Channel[]): MatrixResult {
-  const byId = new Map(channels.map((c) => [c.id, c]));
+  if (!NOTIFY_EVENTS.includes(event)) throw new RangeError('unknown event');
+  const byId = indexChannels(channels);
   const seen = new Set<string>();
   const out: ChannelRef[] = [];
   const disabled: string[] = [];
@@ -60,7 +70,7 @@ export interface PolicyTarget {
 
 /** Channels named directly by the targets of a policy step ({type:'channel'}). */
 export function routeByPolicyStep(targets: readonly PolicyTarget[], channels: readonly Channel[]): MatrixResult {
-  const byId = new Map(channels.map((c) => [c.id, c]));
+  const byId = indexChannels(channels);
   const seen = new Set<string>();
   const out: ChannelRef[] = [];
   const disabled: string[] = [];
@@ -82,6 +92,7 @@ export function hasNoEnabledChannel(channels: readonly Channel[]): boolean {
 }
 
 export type RoutingSource = 'matrix' | 'step' | 'personal';
+const SOURCES: readonly RoutingSource[] = ['matrix', 'step', 'personal'];
 
 /** A source that does not apply (for example no policy step) is simply left out; an empty list means "applies, chose nothing". */
 export interface RoutingSources {
@@ -93,7 +104,7 @@ export interface RoutingSources {
 export type RoutingStrategy =
   /** Every present source adds channels. */
   | { readonly kind: 'union' }
-  /** Only channel types chosen by every present source. */
+  /** Only channels allowed by every present source (a type-only ref allows any channel of its type). */
   | { readonly kind: 'intersection' }
   /** The first present non-empty source in this order wins alone. */
   | { readonly kind: 'priority'; readonly order: readonly RoutingSource[] }
@@ -101,12 +112,12 @@ export type RoutingStrategy =
   | { readonly kind: 'only'; readonly source: RoutingSource };
 
 export type RoutingResult =
-  | { readonly status: 'ok'; readonly channels: readonly ChannelRef[] }
+  | { readonly status: 'ok'; readonly channels: readonly ChannelRef[]; readonly rejected: readonly ChannelRef[] }
   /** Explicit "no channel at all": the incident must be shown with a warning, not dropped silently. */
-  | { readonly status: 'no_channel'; readonly reason: 'no_enabled_channel' | 'nothing_selected' };
+  | { readonly status: 'no_channel'; readonly reason: 'no_enabled_channel' | 'nothing_selected'; readonly rejected: readonly ChannelRef[] };
 
 function key(r: ChannelRef): string {
-  return r.channelId === undefined ? `type:${r.type}` : `id:${r.channelId}`;
+  return r.channelId === undefined ? `type:${r.type}` : `id:${r.channelId}:${r.type}`;
 }
 
 function unique(refs: readonly ChannelRef[]): ChannelRef[] {
@@ -122,48 +133,63 @@ function unique(refs: readonly ChannelRef[]): ChannelRef[] {
   return out;
 }
 
+function allows(a: ChannelRef, b: ChannelRef): boolean {
+  return a.type === b.type && (a.channelId === undefined || b.channelId === undefined || a.channelId === b.channelId);
+}
+
+function isSource(s: unknown): s is RoutingSource {
+  return typeof s === 'string' && (SOURCES as readonly string[]).includes(s);
+}
+
+/** Throws RangeError for an unknown strategy or source: that is a programming error, not data. */
 export function combineRouting(sources: RoutingSources, strategy: RoutingStrategy, orgChannels: readonly Channel[]): RoutingResult {
-  const present: Array<readonly ChannelRef[]> = [];
-  const get = (s: RoutingSource): readonly ChannelRef[] | undefined => sources[s];
+  const byId = indexChannels(orgChannels);
+  const present = SOURCES.flatMap((s) => (sources[s] ? [sources[s]] : []));
   let chosen: ChannelRef[] = [];
 
   switch (strategy.kind) {
-    case 'union': {
-      for (const s of ['matrix', 'step', 'personal'] as const) {
-        const v = get(s);
-        if (v) chosen.push(...v);
-      }
+    case 'union':
+      chosen = present.flat();
       break;
-    }
     case 'intersection': {
-      for (const s of ['matrix', 'step', 'personal'] as const) {
-        const v = get(s);
-        if (v) present.push(v);
-      }
-      const first = present[0];
-      if (first) {
-        const typeSets = present.map((p) => new Set(p.map((r) => r.type)));
-        chosen = first.filter((r) => typeSets.every((t) => t.has(r.type)));
-      }
+      const all = present.flat();
+      chosen = present.length
+        ? all.filter((r) => present.every((p) => p.some((o) => allows(o, r))))
+        : [];
+      // a type-only ref is redundant when a concrete channel of its type survived
+      const concrete = new Set(chosen.filter((r) => r.channelId !== undefined).map((r) => r.type));
+      chosen = chosen.filter((r) => r.channelId !== undefined || !concrete.has(r.type));
       break;
     }
-    case 'priority': {
+    case 'priority':
       for (const s of strategy.order) {
-        const v = get(s);
+        if (!isSource(s)) throw new RangeError('unknown routing source');
+        const v = sources[s];
         if (v && v.length) {
           chosen = [...v];
           break;
         }
       }
       break;
-    }
-    case 'only': {
-      chosen = [...(get(strategy.source) ?? [])];
+    case 'only':
+      if (!isSource(strategy.source)) throw new RangeError('unknown routing source');
+      chosen = [...(sources[strategy.source] ?? [])];
       break;
-    }
+    default:
+      throw new RangeError('unknown routing strategy');
   }
 
-  const channels = unique(chosen);
-  if (channels.length) return { status: 'ok', channels };
-  return { status: 'no_channel', reason: hasNoEnabledChannel(orgChannels) ? 'no_enabled_channel' : 'nothing_selected' };
+  // Recheck against the organisation: a concrete channel must exist, be enabled and have the stated type.
+  const channels: ChannelRef[] = [];
+  const rejected: ChannelRef[] = [];
+  for (const r of unique(chosen)) {
+    if (r.channelId === undefined) channels.push(r);
+    else {
+      const c = byId.get(r.channelId);
+      if (c && c.enabled && c.type === r.type) channels.push(r);
+      else rejected.push(r);
+    }
+  }
+  if (channels.length) return { status: 'ok', channels, rejected };
+  return { status: 'no_channel', reason: hasNoEnabledChannel(orgChannels) ? 'no_enabled_channel' : 'nothing_selected', rejected };
 }

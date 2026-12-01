@@ -1,12 +1,17 @@
 import type { Issue, Validation } from './types.ts';
 import { validationOf } from './types.ts';
 import type { HttpExpect, HttpRules } from './http.ts';
-import { parseJsonPath } from './json-path.ts';
-import { canEverFire, isValidTimeZone, parseCron } from './cron.ts';
+import { MAX_JSON_PATH_LENGTH, parseJsonPath } from './json-path.ts';
+import type { DstPolicy } from './cron.ts';
+import { canEverFire, firesInZone, isDstPolicy, isValidTimeZone, parseCron } from './cron.ts';
 
 export const MIN_INTERVAL_S = 30;
 export const MAX_PATH_LENGTH = 2048;
 
+// Configs are runtime data from JSON: fields, and the object itself, may be missing or of another type.
+const isObject = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isScalar = (v: unknown): boolean =>
+  v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 const isInt = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
 
 export function validateHttpPath(path: string): Validation {
@@ -54,9 +59,12 @@ export function validateTimeout(timeoutMs: number, intervalS: number, bounds: Ti
   return { ok: true };
 }
 
+const shownPath = (path: unknown): string | null => (typeof path === 'string' ? path.slice(0, MAX_JSON_PATH_LENGTH) : null);
+
 export function validateHttpExpect(expect: HttpExpect, rules: HttpRules): Validation {
   const issues: Issue[] = [];
-  const s: unknown = expect.status; // runtime data from JSON: may be missing
+  if (!isObject(expect)) return validationOf([{ key: 'checks.config.expect_invalid', params: {} }]);
+  const s: unknown = expect.status;
   const okCode = (n: unknown): boolean => isInt(n) && n >= 100 && n <= 599;
   let statusOk: boolean;
   if (okCode(s)) statusOk = true;
@@ -66,13 +74,14 @@ export function validateHttpExpect(expect: HttpExpect, rules: HttpRules): Valida
   if (!statusOk) issues.push({ key: 'checks.config.expect_status_invalid', params: {} });
   if (expect.json_path !== undefined) {
     if (typeof expect.json_path !== 'string' || parseJsonPath(expect.json_path) === null) {
-      issues.push({ key: 'checks.config.json_path_invalid', params: { path: String(expect.json_path) } });
+      issues.push({ key: 'checks.config.json_path_invalid', params: { path: shownPath(expect.json_path) } });
     } else if (expect.equals === undefined && rules.jsonPathWithoutEquals === 'reject') {
       issues.push({ key: 'checks.config.equals_required', params: {} });
     }
   } else if (expect.equals !== undefined) {
     issues.push({ key: 'checks.config.equals_without_json_path', params: {} });
   }
+  if (expect.equals !== undefined && !isScalar(expect.equals)) issues.push({ key: 'checks.config.equals_invalid', params: {} });
   if (expect.max_ms !== undefined && (!isInt(expect.max_ms) || expect.max_ms <= 0)) {
     issues.push({ key: 'checks.config.max_ms_invalid', params: { value: Number.isFinite(expect.max_ms) ? expect.max_ms : null } });
   }
@@ -85,12 +94,19 @@ export interface HeartbeatConfig {
   readonly grace_min: number;
 }
 
-export function validateHeartbeatConfig(config: HeartbeatConfig): Validation {
+// `dst` is the policy of this schedule (Q-35), `nowMs` the current time: a schedule that will not fire any more in its
+// zone under its policy would never alert, so it is rejected.
+export function validateHeartbeatConfig(config: HeartbeatConfig, dst: DstPolicy, nowMs: number): Validation {
+  if (!Number.isFinite(nowMs)) throw new RangeError('nowMs must be finite');
+  if (!isObject(config)) return validationOf([{ key: 'checks.config.heartbeat_invalid', params: {} }]);
   const issues: Issue[] = [];
+  const tzOk = isValidTimeZone(config.tz);
+  const dstOk = isDstPolicy(dst);
   const parsed = parseCron(config.cron);
   if (!parsed.ok) issues.push(parsed.error);
-  else if (!canEverFire(parsed.schedule)) issues.push({ key: 'checks.cron.never_fires', params: { value: config.cron } });
-  if (!isValidTimeZone(config.tz)) issues.push({ key: 'checks.config.time_zone_invalid', params: { tz: typeof config.tz === 'string' ? config.tz.slice(0, 64) : null } });
+  else if (!canEverFire(parsed.schedule) || (tzOk && dstOk && !firesInZone(parsed.schedule, config.tz, nowMs, dst))) issues.push({ key: 'checks.cron.never_fires', params: { value: config.cron } });
+  if (!tzOk) issues.push({ key: 'checks.config.time_zone_invalid', params: { tz: typeof config.tz === 'string' ? config.tz.slice(0, 64) : null } });
+  if (!dstOk) issues.push({ key: 'checks.config.dst_policy_invalid', params: {} });
   if (!isInt(config.grace_min) || config.grace_min < 0) {
     issues.push({ key: 'checks.config.grace_invalid', params: { value: Number.isFinite(config.grace_min) ? config.grace_min : null } });
   }

@@ -2,6 +2,7 @@ export * from "./types.ts";
 export * from "./fsm.ts";
 export * from "./flapping.ts";
 export * from "./quorum.ts";
+export * from "./maintenance.ts";
 export * from "./opening.ts";
 export * from "./notify.ts";
 export * from "./closing.ts";

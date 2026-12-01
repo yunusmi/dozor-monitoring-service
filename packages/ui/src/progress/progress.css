@@ -1,0 +1,5 @@
+.dz-progress { height: 4px; border-radius: 2px; overflow: hidden; background: var(--color-neutral-800); }
+.dz-progress-fill { height: 100%; border-radius: 2px; background: var(--color-accent); transition: width 0.2s ease; }
+.dz-progress-indeterminate .dz-progress-fill { width: 35%; animation: dz-slide 1.4s ease-in-out infinite; }
+@keyframes dz-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@media (prefers-reduced-motion: reduce) { .dz-progress-fill { transition: none; } .dz-progress-indeterminate .dz-progress-fill { animation: none; width: 100%; opacity: 0.5; } }

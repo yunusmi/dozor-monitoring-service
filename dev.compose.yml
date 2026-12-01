@@ -1,0 +1,248 @@
+# Local development stand: Postgres 16 + TimescaleDB, Redis 7, RabbitMQ 4, Mailpit.
+#
+# ONE shared stand for the whole machine (all agent worktrees use it). Start it from the MAIN checkout only:
+#   docker compose -p dozor-dev -f dev.compose.yml up -d --wait
+#   docker compose -p dozor-dev -f dev.compose.yml down        (stops; volumes stay)
+# This file has no relative paths: the SQL and scripts below are embedded as `configs` with inline content,
+# so the config hash is the same in every worktree and a second checkout never recreates the containers.
+# This file is also the single source of the provisioning SQL: CI extracts it (see .github/workflows/ci.yml),
+# infra/dev/db.sh runs it from inside the container.
+#
+# Everything listens on 127.0.0.1 only. Passwords are DEVELOPMENT ONLY, never reuse them.
+# One database per agent slot: infra/dev/README.md.
+name: dozor-dev
+
+services:
+  postgres:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    # The image's own init scripts (timescaledb-tune) rewrite postgresql.conf; a flag on the command line wins,
+    # and health.sql checks the effective value. One slot = one database with its own connections.
+    command: ['postgres', '-c', 'max_connections=200']
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DOZOR_DEV_PG_SUPERUSER_PASSWORD:-dev-only-superuser}
+      POSTGRES_DB: dozor
+    ports:
+      - '127.0.0.1:${DOZOR_DEV_PG_PORT:-54329}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    configs:
+      - source: pg_init
+        target: /docker-entrypoint-initdb.d/10-init.sh
+        mode: 0755
+      - source: pg_roles
+        target: /dozor/sql/roles.sql
+      - source: pg_database
+        target: /dozor/sql/database.sql
+      - source: pg_health
+        target: /dozor/health.sh
+        mode: 0755
+      - source: pg_health_sql
+        target: /dozor/sql/health.sql
+    healthcheck:
+      # Over TCP (the init phase listens on the socket only) and healthy only when provisioning is complete:
+      # a data directory left by a failed init stays unhealthy after a restart.
+      test: ['CMD', '/dozor/health.sh']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    mem_limit: 768m
+
+  redis:
+    image: redis:7.4.1-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${DOZOR_DEV_REDIS_PASSWORD:-dev-only-redis}
+    # noeviction: a full Redis must refuse writes, never silently drop keys.
+    # maxmemory is a third of the container limit: AOF rewrite and fork need headroom, otherwise the OOM killer strikes.
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 128mb --maxmemory-policy noeviction --appendonly yes
+    ports:
+      - '127.0.0.1:${DOZOR_DEV_REDIS_PORT:-63799}:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 384m
+
+  rabbitmq:
+    image: rabbitmq:4.1.0-management
+    restart: unless-stopped
+    hostname: dozor-dev-rabbit
+    environment:
+      # Setting a default user replaces the built-in guest user (guest does not exist on this stand).
+      RABBITMQ_DEFAULT_USER: dozor_admin
+      RABBITMQ_DEFAULT_PASS: ${DOZOR_DEV_RABBITMQ_PASSWORD:-dev-only-rabbit}
+      RABBITMQ_DEFAULT_VHOST: dozor
+    ports:
+      - '127.0.0.1:${DOZOR_DEV_AMQP_PORT:-56729}:5672'
+      - '127.0.0.1:${DOZOR_DEV_RABBITMQ_UI_PORT:-15729}:15672'
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    healthcheck:
+      # AMQP listener = fully booted. (rabbitmq-diagnostics takes 25 s on a busy machine and times out.)
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/5672']
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    mem_limit: 768m
+
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    ports:
+      - '127.0.0.1:${DOZOR_DEV_SMTP_PORT:-10259}:1025'
+      - '127.0.0.1:${DOZOR_DEV_MAILPIT_UI_PORT:-18259}:8025'
+    volumes:
+      - mailpitdata:/data
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 128m
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitmqdata:
+  mailpitdata:
+
+configs:
+  pg_init:
+    content: |
+      #!/bin/sh
+      # First start of an empty data volume only (official image entrypoint). Any failure aborts the start.
+      set -eu
+      psql -v ON_ERROR_STOP=1 -1 -U "$$POSTGRES_USER" -d postgres -f /dozor/sql/roles.sql
+      psql -v ON_ERROR_STOP=1 -1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -v dbname="$$POSTGRES_DB" -f /dozor/sql/database.sql
+
+  pg_health:
+    content: |
+      #!/bin/sh
+      # TCP, not the socket: the image's temporary init server listens on the socket only.
+      set -eu
+      PGPASSWORD="$$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -Atq -v min_conns=100 -f /dozor/sql/health.sql | { [ "$$(grep -cx ok)" = 3 ]; }
+      # (one `ok` per query in health.sql; all three must be printed)
+
+  pg_health_sql:
+    content: |
+      -- Prints `ok` only when provisioning (roles.sql + database.sql for `dozor`) is complete AND the state is the
+      -- current one: an old volume or a half-finished init stays unhealthy. Run in database `postgres`; the
+      -- checks of database `dozor` use catalog functions that work across databases.
+      SELECT 'ok' WHERE
+        EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_owner' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
+        AND EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_app' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
+        AND EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_system' AND rolcanlogin AND NOT rolsuper AND rolbypassrls)
+        AND (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'dozor') = 'dozor_owner'
+        AND has_database_privilege('dozor_app', 'dozor', 'CONNECT')
+        AND has_database_privilege('dozor_system', 'dozor', 'CONNECT')
+        AND NOT has_database_privilege('dozor_app', 'dozor', 'TEMPORARY')
+        AND NOT has_database_privilege('dozor_system', 'dozor', 'TEMPORARY')
+        AND NOT has_database_privilege('dozor_app', 'dozor', 'CREATE')
+        AND NOT has_database_privilege('dozor_system', 'dozor', 'CREATE')
+        AND NOT has_database_privilege('dozor_app', 'postgres', 'CONNECT')
+        AND NOT has_database_privilege('dozor_system', 'postgres', 'CONNECT')
+        AND NOT has_database_privilege('dozor_owner', 'postgres', 'CONNECT')
+        AND NOT has_database_privilege('dozor_app', 'template1', 'CONNECT')
+        AND NOT has_database_privilege('dozor_system', 'template1', 'CONNECT')
+        AND NOT has_database_privilege('dozor_owner', 'template1', 'CONNECT');
+      -- effective value after the image's own init scripts (timescaledb-tune) ran; :min_conns comes from the caller
+      SELECT 'ok' WHERE current_setting('max_connections')::int >= :min_conns;
+      \c dozor
+      SELECT 'ok' WHERE
+        EXISTS (SELECT FROM pg_extension WHERE extname = 'timescaledb')
+        AND EXISTS (SELECT FROM pg_extension WHERE extname = 'citext')
+        AND (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public') = 'dozor_owner'
+        AND has_schema_privilege('dozor_app', 'public', 'USAGE')
+        AND has_schema_privilege('dozor_system', 'public', 'USAGE')
+        AND NOT has_schema_privilege('dozor_app', 'public', 'CREATE')
+        AND NOT has_schema_privilege('dozor_system', 'public', 'CREATE')
+        -- no default privileges of any owner role that name dozor_app or dozor_system
+        AND NOT EXISTS (
+          SELECT FROM pg_default_acl d, aclexplode(d.defaclacl) a
+           WHERE a.grantee IN (SELECT oid FROM pg_roles WHERE rolname IN ('dozor_app', 'dozor_system')))
+        -- and none for PUBLIC either (the function entry of dozor_owner lists only the owner itself)
+        AND NOT EXISTS (
+          SELECT FROM pg_default_acl d, aclexplode(d.defaclacl) a
+           WHERE a.grantee = 0 AND d.defaclobjtype <> 'f');
+
+  pg_roles:
+    content: |
+      -- Cluster-wide roles. Idempotent. Each run forces, for these three roles: login and the attributes below, the
+      -- password, VALID UNTIL, CONNECTION LIMIT, the role-level settings (ALTER ROLE ... RESET ALL, not the
+      -- per-database ones) and revokes their role memberships. It does NOT touch rights they hold on objects,
+      -- and not other roles. Run as the superuser, in one transaction (psql -1). Applied ONCE, at the first start of
+      -- a volume: db.sh create does not run it, so other slots are never disturbed.
+      -- DEVELOPMENT PASSWORDS ONLY. Production roles and secrets are provisioned elsewhere.
+      --
+      --   dozor_owner   owns databases and all objects; runs migrations. No SUPERUSER, no BYPASSRLS.
+      --   dozor_app     request path of API and worker. NO SUPERUSER, NO BYPASSRLS, so RLS always applies.
+      --   dozor_system  cross-tenant system work (scheduler, outbox relay). BYPASSRLS, no SUPERUSER, no DDL.
+      --                 Only for code that must see all organisations; every use is reviewed.
+      -- Table rights of dozor_app and dozor_system are NOT granted here: migrations (T-022) grant them explicitly.
+      SELECT format('CREATE ROLE %I', r.name)
+        FROM (VALUES ('dozor_owner'), ('dozor_app'), ('dozor_system')) AS r(name)
+       WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r.name)
+      \gexec
+
+      ALTER ROLE dozor_owner  WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT CONNECTION LIMIT -1 PASSWORD 'dev-only-owner' VALID UNTIL 'infinity';
+      ALTER ROLE dozor_app    WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT CONNECTION LIMIT -1 PASSWORD 'dev-only-app' VALID UNTIL 'infinity';
+      ALTER ROLE dozor_system WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS   INHERIT CONNECTION LIMIT -1 PASSWORD 'dev-only-system' VALID UNTIL 'infinity';
+      ALTER ROLE dozor_owner  RESET ALL;
+      ALTER ROLE dozor_app    RESET ALL;
+      ALTER ROLE dozor_system RESET ALL;
+
+      -- No memberships in either direction.
+      SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname)
+        FROM pg_auth_members am
+        JOIN pg_roles g ON g.oid = am.roleid
+        JOIN pg_roles m ON m.oid = am.member
+       WHERE g.rolname IN ('dozor_owner', 'dozor_app', 'dozor_system')
+          OR m.rolname IN ('dozor_owner', 'dozor_app', 'dozor_system')
+      \gexec
+
+      -- Nobody connects to the maintenance databases through the PUBLIC pseudo-role.
+      REVOKE ALL ON DATABASE postgres FROM PUBLIC;
+      REVOKE ALL ON DATABASE template1 FROM PUBLIC;
+
+  pg_database:
+    content: |
+      -- Per-database setup. Run as the superuser, connected to the NEW database, with -v dbname=<name>, in one
+      -- transaction (psql -1). Extensions need the superuser; everything afterwards is owned by dozor_owner.
+      CREATE EXTENSION IF NOT EXISTS timescaledb;
+      CREATE EXTENSION IF NOT EXISTS citext;
+
+      ALTER DATABASE :"dbname" OWNER TO dozor_owner;
+      -- Database level: no PUBLIC rights (CONNECT, TEMPORARY), and no leftovers of earlier versions of this file.
+      REVOKE ALL ON DATABASE :"dbname" FROM PUBLIC, dozor_app, dozor_system;
+      GRANT CONNECT ON DATABASE :"dbname" TO dozor_owner, dozor_app, dozor_system;
+
+      REVOKE ALL ON SCHEMA public FROM PUBLIC, dozor_app, dozor_system;
+      ALTER SCHEMA public OWNER TO dozor_owner;
+      GRANT USAGE ON SCHEMA public TO dozor_app, dozor_system;
+
+      -- Remove default privileges that earlier versions of this file granted to the two roles (a no-op otherwise).
+      -- Only default privileges of dozor_owner are touched; rights on EXISTING objects are not (migrations own those).
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner REVOKE ALL ON TABLES FROM dozor_app, dozor_system;
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner REVOKE ALL ON SEQUENCES FROM dozor_app, dozor_system;
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner REVOKE ALL ON FUNCTIONS FROM dozor_app, dozor_system;
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner REVOKE ALL ON TYPES FROM dozor_app, dozor_system;
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner IN SCHEMA public REVOKE ALL ON TABLES FROM dozor_app, dozor_system;
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner IN SCHEMA public REVOKE ALL ON SEQUENCES FROM dozor_app, dozor_system;
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM dozor_app, dozor_system;
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner IN SCHEMA public REVOKE ALL ON TYPES FROM dozor_app, dozor_system;
+
+      -- PostgreSQL grants EXECUTE on new functions to PUBLIC by default; objects of dozor_owner do not.
+      ALTER DEFAULT PRIVILEGES FOR ROLE dozor_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+      -- No default privileges for dozor_app or dozor_system: each migration grants exactly what the role needs.

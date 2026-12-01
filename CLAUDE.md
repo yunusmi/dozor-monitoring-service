@@ -31,7 +31,7 @@ worktrees read it by the absolute path of the main checkout.
 - install: `pnpm install` · dev stand: after T-021
 - checks: `pnpm test` (lint and typecheck appear with T-020) · harness tests: `node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs`
 - gate: `node scripts/harness/gate.mjs run`
-- migrations: after T-022
+- migrations: sequelize-cli in `packages/database` (after T-022)
 
 ## Working rules
 - Before a task: set it to IN_PROGRESS (`node scripts/harness/tasks.mjs claim T-NNN --agent <name>`). When done: IN_REVIEW,

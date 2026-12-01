@@ -1,0 +1,14 @@
+.dz-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }
+/* healthy: neutral, quiet */
+.dz-dot-healthy { background: var(--color-neutral-500); }
+/* degraded: a ring, a different shape from the solid dots, in accent-700/600 */
+.dz-dot-degraded { background: transparent; box-shadow: inset 0 0 0 2px var(--color-accent-600); }
+/* problem: accent dot with glow (README "Семантика шагов") */
+.dz-dot-problem { background: var(--color-accent); box-shadow: var(--glow-dot); }
+.dz-dot-unknown { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-neutral-600); }
+.dz-dot-pulse { animation: dz-pulse 1.6s infinite; }
+@keyframes dz-pulse {
+  0% { box-shadow: var(--glow-dot), 0 0 0 0 color-mix(in srgb, var(--color-accent) 60%, transparent); }
+  100% { box-shadow: var(--glow-dot), 0 0 0 10px transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .dz-dot-pulse { animation: none; } }

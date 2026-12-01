@@ -24,9 +24,10 @@ export type ReplayCheck =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: 'malformed' | 'too_old' | 'too_far_in_future' };
 
-/** Accepts a timestamp within +-toleranceSec of now (the replay window). */
+/** Accepts a timestamp within +-toleranceSec of now (the replay window). All three numbers must be finite and the tolerance positive. */
 export function checkReplayWindow(timestampSec: number, nowSec: number, toleranceSec: number): ReplayCheck {
-  if (!Number.isSafeInteger(timestampSec) || timestampSec < 0 || !(toleranceSec >= 0)) return { ok: false, reason: 'malformed' };
+  if (!Number.isSafeInteger(timestampSec) || timestampSec < 0) return { ok: false, reason: 'malformed' };
+  if (!Number.isFinite(nowSec) || !Number.isFinite(toleranceSec) || toleranceSec <= 0) return { ok: false, reason: 'malformed' };
   const age = nowSec - timestampSec;
   if (age > toleranceSec) return { ok: false, reason: 'too_old' };
   if (-age > toleranceSec) return { ok: false, reason: 'too_far_in_future' };

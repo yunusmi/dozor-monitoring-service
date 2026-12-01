@@ -1,6 +1,8 @@
 // Email and password rules for registration (README "Формы и валидация", BUSINESS_LOGIC 1).
 // The leaked-password check is a separate step (open question Q-12) and is not part of this module.
 
+import { hasInvisibleCharacters, stripInvisible } from './text.ts';
+
 export const PASSWORD_MIN_LENGTH = 12;
 // Defensive bound for hashing cost; the spec sets only a minimum.
 export const PASSWORD_MAX_LENGTH = 256;
@@ -8,18 +10,35 @@ export const PASSWORD_MAX_LENGTH = 256;
 export const EMAIL_MAX_LENGTH = 254;
 const EMAIL_MASK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function isValidEmail(email: string): boolean {
-  const e = email.trim();
-  return e.length <= EMAIL_MAX_LENGTH && EMAIL_MASK.test(e);
+export type EmailResult =
+  | { readonly ok: true; /** Trimmed, NFC, domain in lower case: the value to store and compare. */ readonly value: string }
+  | { readonly ok: false; readonly error: 'email_invalid' | 'email_too_long' | 'email_invalid_chars' };
+
+export function normalizeEmail(email: string): EmailResult {
+  // Before trimming: JS trim would silently drop a leading BOM or a no-break space.
+  if (hasInvisibleCharacters(email)) return { ok: false, error: 'email_invalid_chars' };
+  const e = email.trim().normalize('NFC');
+  if (e.length > EMAIL_MAX_LENGTH) return { ok: false, error: 'email_too_long' };
+  if (!EMAIL_MASK.test(e)) return { ok: false, error: 'email_invalid' };
+  const at = e.lastIndexOf('@');
+  return { ok: true, value: `${e.slice(0, at)}@${e.slice(at + 1).toLowerCase()}` };
 }
 
-export type PasswordError = 'password_too_short' | 'password_too_long' | 'password_equals_email';
+export function isValidEmail(email: string): boolean {
+  return normalizeEmail(email).ok;
+}
+
+// Comparison form for "password is not the email": compatibility forms, case, edge spaces and invisible characters
+// do not hide a match.
+function comparable(s: string): string {
+  return stripInvisible(s.normalize('NFKC')).trim().toLowerCase();
+}
+
+export type PasswordError = 'password_too_short' | 'password_too_long' | 'password_blank' | 'password_equals_email';
 
 /** Length is counted in code points: one emoji or one letter outside the BMP is one character. */
 export function passwordLength(password: string): number {
-  let n = 0;
-  for (const _ of password) n++;
-  return n;
+  return [...password].length;
 }
 
 export function validatePassword(password: string, email: string): readonly PasswordError[] {
@@ -27,7 +46,10 @@ export function validatePassword(password: string, email: string): readonly Pass
   const len = passwordLength(password);
   if (len < PASSWORD_MIN_LENGTH) errors.push('password_too_short');
   if (len > PASSWORD_MAX_LENGTH) errors.push('password_too_long');
-  if (password.trim().toLowerCase() === email.trim().toLowerCase() && password.trim() !== '') {
+  const p = comparable(password);
+  // Nothing but spaces and invisible characters is no password, however long it is.
+  if (password !== '' && p === '') errors.push('password_blank');
+  if (p !== '' && p === comparable(email)) {
     errors.push('password_equals_email');
   }
   return errors;
@@ -69,7 +91,7 @@ function characterClasses(chars: readonly string[]): number {
 }
 
 /**
- * Segments: 0 empty; 1 shorter than the minimum or equal to the email; 2 long enough but monotonous
+ * Segments: 0 empty; 1 shorter than the minimum, blank or equal to the email; 2 long enough but monotonous
  * (one character class or fewer than 4 distinct characters); 3 long enough and mixed; 4 at least 16 characters,
  * 3 classes and 8 distinct characters.
  */
@@ -77,7 +99,7 @@ export function passwordStrength(password: string, email: string): PasswordStren
   const chars = [...password];
   let segments: StrengthSegments;
   if (chars.length === 0) segments = 0;
-  else if (chars.length < PASSWORD_MIN_LENGTH || validatePassword(password, email).includes('password_equals_email')) {
+  else if (validatePassword(password, email).some((e) => e !== 'password_too_long')) {
     segments = 1;
   } else {
     const classes = characterClasses(chars);

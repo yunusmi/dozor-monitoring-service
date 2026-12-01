@@ -1,0 +1,7 @@
+.dz-bars { display: flex; align-items: flex-end; gap: 2px; height: 20px; }
+.dz-bars-lg { height: 22px; }
+.dz-bar { flex: 1 1 0; min-width: 1px; height: 100%; border-radius: 1px; background: var(--color-neutral-600); }
+/* The state is also a shape, not only a colour: degraded is shorter, no data is a hairline, down is full height + accent. */
+.dz-bar-degraded { height: 60%; background: var(--color-accent-600); }
+.dz-bar-down { background: var(--color-accent); }
+.dz-bar-none { height: 2px; background: var(--color-neutral-800); }

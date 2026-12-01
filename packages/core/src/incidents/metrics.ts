@@ -1,3 +1,4 @@
+import { cmp, isFiniteNumber, isPositive } from "./types.ts";
 import type { Incident, IncidentEventDraft } from "./types.ts";
 
 // MTTA = acked_at - started_at; null until acknowledged.
@@ -32,6 +33,11 @@ export interface DeployLink {
   readonly event: IncidentEventDraft;
 }
 
+export type DeployLinkResult =
+  | { readonly status: "linked"; readonly link: DeployLink }
+  | { readonly status: "none" }
+  | { readonly status: "invalid_params" };
+
 // "Possibly caused by deploy": the latest deploy in the same environment, of a related service, that happened
 // at most `windowMs` before the incident started. Q-23 is open (30 min or 2 h), so the window is required.
 export function findDeployLink(input: {
@@ -39,25 +45,29 @@ export function findDeployLink(input: {
   relatedServiceIds: ReadonlySet<string>;
   deploys: readonly Deploy[];
   windowMs: number;
-}): DeployLink | null {
+}): DeployLinkResult {
   const { incident, windowMs } = input;
+  if (!isPositive(windowMs) || !isFiniteNumber(incident.startedAt)) return { status: "invalid_params" };
   let best: Deploy | null = null;
   for (const d of input.deploys) {
     const age = incident.startedAt - d.at;
     if (d.envId !== incident.envId || !input.relatedServiceIds.has(d.serviceId)) continue;
-    if (age < 0 || age > windowMs) continue;
-    if (best === null || d.at > best.at || (d.at === best.at && d.id > best.id)) best = d;
+    if (!(age >= 0 && age <= windowMs)) continue;
+    if (best === null || d.at > best.at || (d.at === best.at && cmp(d.id, best.id) > 0)) best = d;
   }
-  if (best === null) return null;
+  if (best === null) return { status: "none" };
   return {
-    deployId: best.id,
-    version: best.version,
-    minutesBefore: Math.floor((incident.startedAt - best.at) / 60_000),
-    event: {
-      type: "note",
-      at: incident.startedAt,
-      actorId: null,
-      data: { kind: "possible_deploy", deployId: best.id, version: best.version },
+    status: "linked",
+    link: {
+      deployId: best.id,
+      version: best.version,
+      minutesBefore: Math.floor((incident.startedAt - best.at) / 60_000),
+      event: {
+        type: "note",
+        at: incident.startedAt,
+        actorId: null,
+        data: { kind: "possible_deploy", deployId: best.id, version: best.version },
+      },
     },
   };
 }

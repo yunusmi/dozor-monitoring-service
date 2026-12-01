@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts guard && tsc --noEmit",
     "test": "vitest run",
     "dev": "astro dev",
-    "build": "node -e \"process.exit(+require('fs').existsSync('src/pages'))\" || astro build"
+    "build": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts has-source || astro build"
   },
   "dependencies": {
     "@astrojs/node": "11.1.14",

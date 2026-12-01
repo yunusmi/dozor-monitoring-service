@@ -287,12 +287,14 @@
     {
       "id": "Q-49",
       "text": "Check results and tenant isolation. Proven on the stand (Timescale 2.17.2): RLS is bypassed by querying a chunk directly, compression and continuous aggregates are refused on a hypertable with RLS. Options: a) no RLS on the hypertable, the app role has no rights on it and reads only through security-barrier views filtered by app.org_id; b) plain Postgres partitions with RLS and own rollups; c) hypertable with RLS, closed chunk schema, own rollups, no compression",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: variant a: Timescale without RLS on the hypertable; the app role has no rights on the table, its chunks, aggregates and their internal tables and reads only through security-barrier views filtered by app.org_id. If the stand does not confirm it, come back with variant b"
     },
     {
       "id": "Q-50",
       "text": "Reset the local dev volume dozor-dev_pgdata (created today by the T-021 agent, no product data): the new init runs only on an empty volume",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: yes, delete the one local volume dozor-dev_pgdata"
     }
   ],
   "tasks": [
@@ -943,12 +945,12 @@
         "swap_requests, heartbeat_runs, ack_tokens",
         "RLS tests",
         "up-down-up",
-        "decided and proven on the stand first: RLS on a hypertable is bypassed by querying chunks directly, and continuous aggregates and compression are refused on tables with RLS",
         "columns for the decisions of core/incidents (kind, agent, maintenance label, escalation level and so on), unique index for agent incidents per environment",
         "outbox: due time and time of the last attempt; schedules: anchor date and policy version",
         "hypertable, aggregates and retention as plain SQL in sequelize-cli migrations; bulk inserts of results bounded",
         "schedules.anchor_date date not null, handoff_dow 1..7 (Q-32)",
-        "blocked by Q-49; the chosen variant is proven by tests on the stand, also against chunks, aggregates and their materialization tables"
+        "Q-49 variant a, FIRST step is a proof on the stand: security-barrier views by app.org_id made from one template, no rights of the app role on the hypertable, chunks, aggregates and materialization tables, no USAGE on _timescaledb_internal, leaky functions cannot see foreign rows, a view without app.org_id returns nothing; compression, retention and aggregates work; if the proof fails, stop and report",
+        "a catalog test reads every grant in the database and fails when the app role gets access to the table, a chunk or an internal table, also for chunks created later"
       ],
       "evidence": [],
       "review": null,

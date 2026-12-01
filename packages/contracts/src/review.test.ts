@@ -17,7 +17,7 @@ import { endpoints as ALL_ENDPOINT_LISTS } from './all-endpoints.ts';
 import { SimulateRequest } from './policies/index.ts';
 import { PublicComponent, SubscribeRequest } from './public/index.ts';
 import { BaseUrl, CreateServiceRequest } from './services/index.ts';
-import { MAX_SECRET_ENVS } from './secrets/index.ts';
+import { CreateSecretRequest, MAX_SECRET_ENVS } from './secrets/index.ts';
 import { checksResults } from './checks/index.ts';
 import { LIMITS } from './common/index.ts';
 
@@ -345,5 +345,27 @@ describe('minimal role per endpoint', () => {
   });
   it('public, agent-gateway and path-token endpoints have no user role', () => {
     for (const id of ['auth.login', 'heartbeat.ping', 'public.status', 'invites.accept']) expect(find(id)?.minRole, id).toBeNull();
+  });
+});
+
+describe('a secret value is measured in bytes of UTF-8 (as @dozor/crypto)', () => {
+  const body = (value: string): boolean => CreateSecretRequest.safeParse({ name: 'pw', type: 'password', values: [{ env_id: null, value }] }).success;
+  it('65,536 bytes fit, one more does not, also for multi-byte characters', () => {
+    expect(body('a'.repeat(65_536))).toBe(true);
+    expect(body('a'.repeat(65_537))).toBe(false);
+    expect(body('\u00e9'.repeat(32_768))).toBe(true); // 2 bytes each: 65,536 bytes
+    expect(body('\u00e9'.repeat(32_769))).toBe(false); // 65,538 bytes, only 32,769 characters
+    expect(body('\u20ac'.repeat(21_846))).toBe(false); // 3 bytes each
+  });
+  it('refuses empty and lone surrogates, allows a surrogate pair', () => {
+    expect(body('')).toBe(false);
+    expect(body(String.fromCharCode(0xd800))).toBe(false);
+    expect(body(`a${String.fromCharCode(0xdc00)}`)).toBe(false);
+    expect(body(String.fromCodePoint(0x1f511))).toBe(true);
+  });
+  it('the same rule holds for the value in a secrets.deliver message', () => {
+    const msg = (value: string): boolean => SecretsDeliver.safeParse({ type: 'secrets.deliver', secrets: [{ name: 'pw', env_id: null, value }] }).success;
+    expect(msg('\u00e9'.repeat(32_769))).toBe(false);
+    expect(msg('ok')).toBe(true);
   });
 });

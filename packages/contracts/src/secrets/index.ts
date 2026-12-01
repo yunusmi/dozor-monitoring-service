@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import { LIMITS, NONE, NoContent, SecretName, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { LIMITS, NONE, SecretValue, NoContent, SecretName, Timestamp, USER, Uuid, defineEndpoint, list } from '../common/index.ts';
 
 export const SECRET_TYPES = ['password', 'login', 'token', 'ca_cert'] as const;
 export const SecretType = z.enum(SECRET_TYPES);
-export const MAX_SECRET_VALUE_LENGTH = 65_536;
 /** One value per environment plus the default (`null`). */
 export const MAX_SECRET_ENVS = LIMITS.environments + 1;
 
@@ -21,7 +20,7 @@ export const Secret = z.object({
 });
 
 /** Write-only: the value of a secret for an environment (`null` = default). */
-export const SecretValueInput = z.strictObject({ env_id: Uuid.nullable(), value: text(MAX_SECRET_VALUE_LENGTH, 1) });
+export const SecretValueInput = z.strictObject({ env_id: Uuid.nullable(), value: SecretValue });
 export const CreateSecretRequest = z.strictObject({
   name: SecretName,
   type: SecretType,

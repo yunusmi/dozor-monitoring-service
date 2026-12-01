@@ -309,3 +309,17 @@ export const BoundedNumber = z.number().min(-1e15).max(1e15);
 export const ClockTime = z.string().length(5).regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 /** 6-digit code (email confirmation, TOTP). */
 export const SixDigitCode = z.string().length(6).regex(/^\d{6}$/);
+
+export const MAX_SECRET_VALUE_BYTES = 65_536;
+function isWellFormedText(s: string): boolean {
+  return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+}
+/** A secret value: 1..65,536 BYTES of UTF-8 (as @dozor/crypto), no lone surrogate. The length in characters is not the limit. */
+export const SecretValue = z
+  .string()
+  .min(1)
+  .max(MAX_SECRET_VALUE_BYTES)
+  .check(
+    z.refine(isWellFormedText, { message: 'invalid characters' }),
+    z.refine((s) => new TextEncoder().encode(s).length <= MAX_SECRET_VALUE_BYTES, { message: 'at most 65536 bytes' }),
+  );

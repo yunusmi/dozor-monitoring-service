@@ -1,7 +1,7 @@
 // Agent protocol: the agent opens `wss://dozor.dev/agent` itself with `Authorization: Bearer dz_agent_...`
 // (no inbound ports). One JSON object per message, discriminated by `type`.
 import { z } from 'zod';
-import { CHECK_KINDS, JsonPayload, LIMITS, agentCheckVariants, SecretName, ServiceType, Uuid, list, text } from '../common/index.ts';
+import { CHECK_KINDS, JsonPayload, LIMITS, agentCheckVariants, SecretName, SecretValue, ServiceType, Uuid, list, text } from '../common/index.ts';
 
 /** Seconds between agent heartbeats; an agent silent for more than AGENT_LOST_AFTER_S is "unavailable". */
 export const AGENT_HEARTBEAT_INTERVAL_S = 15;
@@ -75,7 +75,7 @@ export function parseConfigSync(raw: unknown): ParsedConfigSync {
 export const SECRET_DELIVERY_DECIDED = false;
 export const SecretsDeliver = z.object({
   type: z.literal('secrets.deliver'),
-  secrets: list(z.object({ name: SecretName, env_id: Uuid.nullable(), value: text(65_536, 1) }), 5000),
+  secrets: list(z.object({ name: SecretName, env_id: Uuid.nullable(), value: SecretValue }), 5000),
 });
 
 export const CheckRunNow = z.object({ type: z.literal('check.run_now'), check_id: Uuid });

@@ -1,9 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { format, inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../redact/index.ts';
 import { KeyringError, parseKeyring } from './index.ts';
-import { activeSubkey, KEY_LABELS, subkeyOf } from './keyring.ts';
+import { activeSubkey, KEY_LABELS, Keyring, subkeyOf } from './keyring.ts';
 
 const material = (): string => randomBytes(32).toString('base64');
 const b64 = (bytes: readonly number[]): string => Buffer.from(bytes).toString('base64');
@@ -48,7 +48,9 @@ describe('parseKeyring', () => {
   });
 
   it('15 distinct bytes are weak, 16 are not', () => {
-    const bytes = (distinct: number): number[] => indexes.map((i) => ((i % distinct) * 37 + (i < 16 ? 0 : 1) * (i % 2 ? 0 : 37)) % (distinct * 37));
+    // Scattered by a permutation, so that no other check than the number of distinct bytes applies.
+    const order = [5, 12, 0, 14, 3, 9, 1, 13, 7, 2, 11, 6, 15, 4, 10, 8, 2, 7, 13, 1, 12, 5, 8, 0, 9, 15, 3, 11, 14, 6, 4, 10];
+    const bytes = (distinct: number): number[] => order.map((value) => 130 + (value % distinct) * 7);
     expect(new Set(bytes(15)).size).toBe(15);
     expect(failure(`k:active:${b64(bytes(15))}`).code).toBe('weak_key');
     expect(new Set(bytes(16)).size).toBe(16);
@@ -86,12 +88,32 @@ describe('parseKeyring', () => {
     ['a counter', `k1:active:${b64(indexes)}`, 'weak_key', 1],
     ['a counter with a step and overflow', `k1:active:${b64(indexes.map((i) => (250 + i * 7) % 256))}`, 'weak_key', 1],
     ['16 bytes twice', `k1:active:${randomTwice()}`, 'weak_key', 1],
+    ['typed text of 31 characters and a line end', `k1:active:${textKey('Correct-horse_battery.staple!42\n')}`, 'weak_key', 1],
+    ['typed text with CRLF and tabs', `k1:active:${textKey('Correct-horse\tbattery.staple!\r\n')}`, 'weak_key', 1],
+    ['typed Cyrillic text', `k1:active:${textKey('съешьещёэтихмяг')}`, 'weak_key', 1],
+    ['a base64 text as bytes', `k1:active:${textKey(randomBytes(24).toString('base64'))}`, 'weak_key', 1],
+    ['a short key padded with zeros', `k1:active:${b64(indexes.map((i) => (i < 26 ? (i * 73 + (i % 5) * 31 + 7) % 251 : 0)))}`, 'weak_key', 1],
+    ['a short key padded in front', `k1:active:${b64(indexes.map((i) => (i >= 6 ? (i * 73 + (i % 5) * 31 + 7) % 251 : 9)))}`, 'weak_key', 1],
+    ['a period of 17', `k1:active:${b64(indexes.map((i) => ((i % 17) * 73 + (i % 17) ** 3 + 7) % 256))}`, 'weak_key', 1],
+    ['a period of 26', `k1:active:${b64(indexes.map((i) => ((i % 26) * 73 + (i % 26) ** 3 + 7) % 256))}`, 'weak_key', 1],
+    ['a palindrome', `k1:active:${b64(indexes.map((i) => (Math.min(i, 31 - i) * 73 + Math.min(i, 31 - i) ** 3) % 256))}`, 'weak_key', 1],
+    ['sorted bytes', `k1:active:${b64(indexes.map((i) => i * 8 - (i % 3)).sort((p, q) => p - q))}`, 'weak_key', 1],
+    ['bytes sorted down', `k1:active:${b64(indexes.map((i) => i * 8 - (i % 3) + 2).sort((p, q) => q - p))}`, 'weak_key', 1],
+    ['16-bit counter', `k1:active:${b64(indexes.map((i) => (i % 2 ? i >> 1 : 7)))}`, 'weak_key', 1],
+    ['interleaved counters', `k1:active:${b64(indexes.map((i) => (i % 2 ? i * 5 : 200 - i * 3) & 0xff))}`, 'weak_key', 1],
+    ['a counter of 64-bit words', `k1:active:${b64(indexes.map((i) => ((i % 8) * 29 + (i >> 3) * 3 + (i % 8) ** 2) & 0xff))}`, 'weak_key', 1],
+    ['squares', `k1:active:${b64(indexes.map((i) => (i * i * 5 + i * 3 + 1) % 256))}`, 'weak_key', 1],
     ['typed text', `k1:active:${Buffer.from('Correct-horse_battery.staple!42x').toString('base64')}`, 'weak_key', 1],
   ])('refuses %s', (_name, value, code, entry) => {
     const error = failure(value);
     expect(error.code).toBe(code);
     expect(error.entry).toBe(entry);
   });
+
+  function textKey(text: string): string {
+    const bytes = Buffer.from(text);
+    return Buffer.concat([bytes, Buffer.from('abcdefghijklmnopqrstuvwxyz').subarray(0, 32 - bytes.length)]).toString('base64');
+  }
 
   /** 16 distinct bytes without a constant step, repeated: only the check of the repetition refuses it. */
   function randomTwice(): string {
@@ -120,19 +142,23 @@ describe('nothing of a key is visible', () => {
     const bytes = randomBytes(32);
     const keyring = parseKeyring(`k1:active:${bytes.toString('base64')}`);
     const subkey = activeSubkey(keyring, KEY_LABELS[0]).export();
-    const views = [
-      JSON.stringify({ keyring }),
-      String(keyring),
-      format('%s %o %j', keyring, keyring, keyring),
-      inspect(keyring, { showHidden: true, depth: 20, customInspect: false }),
-      inspect({ nested: [keyring] }, { showHidden: true, depth: 20 }),
-      inspect(new Error('x', { cause: keyring })),
-      JSON.stringify(structuredClone({ ...keyring })),
-    ].join('\n');
-    const hidden = [bytes, subkey].flatMap((key) => [
-      key.toString('base64'), key.toString('hex'), key.toString('latin1'), [...key].join(','), [...key].join(', '),
+    const views: readonly ((value: object) => string)[] = [
+      (value) => JSON.stringify({ value }),
+      (value) => format('%s %o %j', value, value, value),
+      (value) => inspect(value, { showHidden: true, depth: 20, customInspect: false }),
+      (value) => inspect({ nested: [value] }, { showHidden: true, depth: 20 }),
+      (value) => inspect(new Error('x', { cause: value })),
+      (value) => JSON.stringify(structuredClone({ ...value })),
+    ];
+    const forms = [bytes, subkey].flatMap((key) => [
+      key.toString('base64'), key.toString('hex'), key.toString('hex').replace(/(..)(?=.)/g, '$1 '), [...key].join(','), [...key].join(', '),
     ]);
-    expect(hidden.some((form) => views.includes(form.slice(0, 12)))).toBe(false);
+    const visible = (text: string): boolean => forms.some((form) => text.replace(/\s+/g, ' ').includes(form.slice(0, 24)));
+    // Control: the same views do show the bytes of an object that keeps them in a property.
+    const leaky = { key: bytes, list: [...bytes], text: bytes.toString('hex') };
+    expect(views.map((view) => visible(view(leaky)))).toEqual(views.map(() => true));
+    expect(views.map((view) => visible(view(keyring)))).toEqual(views.map(() => false));
+    expect(visible(String(keyring))).toBe(false);
     expect(Reflect.ownKeys(keyring)).toEqual([]);
     expect(Object.isFrozen(keyring)).toBe(true);
     expect(String(keyring)).toBe('Keyring(1 keys, active k1)');
@@ -157,6 +183,27 @@ describe('subkeys', () => {
     expect(subkeyOf(keyring, 'k1', label)?.equals(activeSubkey(keyring, label))).toBe(true);
     expect(subkeyOf(keyring, 'k3', label)).toBeNull();
     expect(subkeyOf(keyring, '', label)).toBeNull();
+  });
+
+  // Part of the storage format, computed outside this package: a change makes everything stored earlier unreadable.
+  it('known answers of every label', () => {
+    const fixed = parseKeyring(`k1:active:${createHash('sha256').update('dozor test fixture').digest('base64')}`);
+    const answers: Readonly<Record<(typeof KEY_LABELS)[number], string>> = {
+      'dozor/v1/envelope/secret-value': 'd4bd6094a614e38dcb0513210c698c6466205b63248c9b4f613cc8940a778ad2',
+      'dozor/v1/envelope/totp-secret': 'd4eae773cae33e1bdf638f16ca60a7e12a875db48e6f220b3c7439536d0e6129',
+      'dozor/v1/envelope/heartbeat-token': '8c2f7e82fd45ce1cb1204a45e3526110835c64d015e5bff8068965ff59f0c718',
+      'dozor/v1/mac/email-code': 'e831c559314b4753dbd69244986853c543b8bf7f1c1e7e60b21ca211dd569901',
+      'dozor/v1/mac/backup-code': '96cba6f60800603a03387d3e53f45970ad9c4120e1f523d4c7becd28e5868acf',
+    };
+    for (const label of KEY_LABELS) {
+      const bytes = subkeyOf(fixed, 'k1', label)?.export() ?? Buffer.alloc(0);
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(answers[label]);
+    }
+  });
+
+  it('Keyring.is: only real keyrings', () => {
+    expect(Keyring.is(keyring)).toBe(true);
+    for (const fake of [undefined, null, 'k1', {}, Object.create(Keyring.prototype), new Proxy(keyring, {})]) expect(Keyring.is(fake)).toBe(false);
   });
 
   it('a look-alike keyring is refused', () => {

@@ -1,8 +1,8 @@
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { inspect } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseKeyring } from '../keyring/index.ts';
-import { EMAIL_CODE_PURPOSES, type EmailCodeContext, issueEmailCode, verifyEmailCode } from './index.ts';
+import { EMAIL_CODE_PURPOSES, type EmailCodeContext, type EmailCodePurpose, issueEmailCode, verifyEmailCode } from './index.ts';
 
 interface RandomInt {
   readonly randomInt: (min: number, max: number) => number;
@@ -64,6 +64,20 @@ describe('issueEmailCode', () => {
   ])('refuses %s', (_name, wrong) => {
     expect((): unknown => Reflect.apply(issueEmailCode, undefined, [keyring, wrong])).toThrow(TypeError);
     expect(Reflect.apply(verifyEmailCode, undefined, [keyring, wrong, '123456', issueEmailCode(keyring, context).stored])).toBe(false);
+  });
+});
+
+describe('the stored form is fixed', () => {
+  // Computed outside this package: a change makes the codes already sent useless.
+  it.each<[EmailCodePurpose, string]>([
+    ['verify-email', '0KGy5P-VMfX3x-PtZB42sT488LGqgz123FBuX1qmzOA'],
+    ['change-email', 'dB_Kb9dtoicg9zt0wh3iIEjhzaQofOuh1WOuvcZywKM'],
+    ['login', '1-zvsUCE-V6vH2ECvJrIbpkFY_PC69MBtDcPXZvNsvc'],
+  ])('%s', (purpose, mac) => {
+    const fixed = parseKeyring(`k1:active:${createHash('sha256').update('dozor test fixture').digest('base64')}`);
+    draw.mockReturnValueOnce(4217);
+    expect(issueEmailCode(fixed, { ...context, purpose }).stored).toBe(`v1.k1.${mac}`);
+    expect(verifyEmailCode(fixed, { ...context, purpose }, '004217', `v1.k1.${mac}`)).toBe(true);
   });
 });
 

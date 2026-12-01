@@ -32,6 +32,7 @@ const good = { 'src/a/index.ts': INDEX, 'src/a/a.test.ts': GOOD };
 const GREEN = {
   'a domain with a passing test': good,
   'it inside describe': { ...good, 'src/a/a.test.ts': `${T}describe('s', () => { it('deep', () => {}); });\n` },
+  'the word test in product code': { ...good, 'src/a/kind.ts': 'export type Kind = "test" | "live";\n' },
   'a nested directory': { ...good, 'src/a/sub/b.test.ts': `${T}test('b', () => {});\n` },
 };
 const RED = {

@@ -27,7 +27,7 @@ for (const e of existsSync(src) ? readdirSync(src, { withFileTypes: true }) : []
     const rel = path.relative(root, f);
     if (!f.endsWith('.ts')) problems.push(`${rel}: only .ts files in src`);
     // judged by content, not by name: a test in any other file would silently never run
-    else if (!f.endsWith('.test.ts') && /['"`](node:)?test(\/[\w/]*)?['"`]/.test(readFileSync(f, 'utf8'))) problems.push(`${rel}: node:test only in *.test.ts`);
+    else if (!f.endsWith('.test.ts') && /['"`]node:test(\/[\w/]*)?['"`]/.test(readFileSync(f, 'utf8'))) problems.push(`${rel}: node:test only in *.test.ts`);
   }
   files.push(...tests);
 }

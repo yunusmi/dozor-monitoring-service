@@ -12,7 +12,7 @@ paths:
 
 # Backend rules
 
-- `packages/core` is pure: no I/O, no clock, no dependencies; domains do not import each other (see its README).
+- `packages/core` is pure: no I/O, no clock, no dependencies; domains do not import each other, except `time` after T-019 (see its README).
 - Every tenant table has `org_id` and RLS; notifications go through the outbox in the same transaction as the state change.
 - A URL or host that comes from a user is an SSRF risk: check the resolved address, also after redirects.
 - Public API changes are additive only; released clients keep working.

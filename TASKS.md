@@ -27,7 +27,7 @@
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | ⚙️ CONFIGURED | orchestrator, live on a fresh volume: 4 services healthy; roles without superuser/bypassrls (system: bypassrls); health rc 1 for default privileges, TEMPORARY, PUBLIC CONNECT and BYPASSRLS of app, rc… |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
-| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED |  |
+| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🔍 IN_REVIEW | round 1 fixes and Q-10, Q-32, Q-34, Q-39 merged (774ff78): 165 tests, gate GREEN in the branch, 41 of 43 mutants killed, check-diff 42 files OK |  |
 | T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ♻️ CHANGES_REQUESTED | owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED |  |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | 🟡 IN_PROGRESS |  |  |

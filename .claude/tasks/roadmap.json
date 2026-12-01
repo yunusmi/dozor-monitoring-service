@@ -1000,7 +1000,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -1009,7 +1009,8 @@
       ],
       "evidence": [
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
-        "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED"
+        "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
+        "round 1 fixes and Q-10, Q-32, Q-34, Q-39 merged (774ff78): 165 tests, gate GREEN in the branch, 41 of 43 mutants killed, check-diff 42 files OK"
       ],
       "review": "round 1: no critical, 25 important (types, response compatibility, audit payloads, secrets walker, shapes)",
       "blockers": [],

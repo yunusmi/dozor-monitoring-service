@@ -271,7 +271,7 @@
     },
     {
       "id": "Q-46",
-      "text": "API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report)",
+      "text": "API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report); /me/orgs and who is on call now: the web foundation guesses their shape",
       "status": "open"
     },
     {
@@ -1076,12 +1076,14 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
         "keyboard and focus ring",
-        "tests"
+        "tests",
+        "tokens.css is parsed by a real CSS parser and a browser in tests: the comment with */ in line 2 ended early and dropped every token (found by T-027)",
+        "the React lint rules of T-020 are green on packages/ui"
       ],
       "evidence": [
         "merged 8effa15: 219 tests, lint and typecheck green in the branch, check-diff OK; not seen in a browser",
@@ -1089,7 +1091,7 @@
       ],
       "review": "round 1: C1 (token test did not load after T-020, already fixed in 3455d4b's parent), I1-I13: dimmed card and dialog content, focus and scroll of modals, code input, states by colour, contrast gaps",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-026",
       "claimedAt": "2026-12-01T11:27:40.408Z"
     },
@@ -1116,7 +1118,9 @@
         "env switcher",
         "theme in localStorage",
         "ru/en keys per feature",
-        "features discovered by glob, no shared registry"
+        "features discovered by glob, no shared registry",
+        "works with the reworked contracts (parseServerEvent returns unknown)",
+        "the workaround plugin for tokens.css is removed after T-026"
       ],
       "evidence": [],
       "review": null,

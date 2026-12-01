@@ -150,7 +150,7 @@ describe('a scrape', () => {
     ['an error of the server', http(500, 'stack trace'), 'http_status', 'fail'],
     ['no content', http(204, ''), 'http_status', 'fail'],
     ['gzip', http(200, scrape(), { 'Content-Encoding': 'gzip' }), 'bad_response', 'fail'],
-    ['identity and gzip', Buffer.from('HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Encoding: br\r\nContent-Length: 0\r\n\r\n'), 'bad_response', 'fail'],
+    ['identity and gzip', Buffer.from(`HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Encoding: br\r\nContent-Length: ${scrape().length}\r\n\r\n${scrape()}`), 'bad_response', 'fail'],
     ['a page of HTML', http(200, '<html></html>\n'), 'bad_response', 'fail'],
     ['an empty page', http(200, ''), 'bad_response', 'fail'],
     ['not HTTP', Buffer.from('220 smtp ready\r\n'), 'bad_response', 'fail'],

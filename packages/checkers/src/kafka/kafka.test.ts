@@ -11,7 +11,7 @@ import { kafkaConfigProblem, kafkaCredentialsProblem, runKafka } from './kafka.t
 import { MAX_ITERATIONS, MIN_ITERATIONS } from './sasl.ts';
 import type { Broker, FakeCluster, FakeGroup, FakePartition, Override } from './testing/broker.ts';
 import { KAFKA_SAMPLE, bodies, kafka, response } from './testing/broker.ts';
-import { API, MAX_FRAME_BYTES, Writer, metadata } from './wire.ts';
+import { API, MAX_FRAME_BYTES, Writer, apiVersions, metadata } from './wire.ts';
 
 const brokers: Broker[] = [];
 const servers: TestServer[] = [];
@@ -371,6 +371,23 @@ describe('lag', () => {
     const value = { topics: { orders: [{ end: 9000n }, { leader: -1 }] }, ...at(0n) };
     expect(await lag(value)).toMatchObject({ level: 'failed', reason: 'threshold', params: { unknown_groups: 1 } });
   });
+  it('a coordinator that closes the connection is not available', async () => {
+    const value = { nodes: 2, ...orders(5n), groups: { 'events-a': { coordinator: 2, offsets: [['orders', 0, 5n]] as const } } };
+    const { result } = await run(value, withRules({ minBrokers: 2 }), {}, (f, socket) => {
+      if (f.key !== 9) return null;
+      socket.destroy();
+      return 'silent';
+    });
+    expect(reasons(result)).toMatchObject({ brokers: 'too_few', lag: 'coordinator_unavailable' });
+  });
+  it.each([
+    ['of 256 characters', `events-${'x'.repeat(249)}`],
+    ['that is not UTF-8', 'events-�'],
+  ])('a group id %s cannot be asked for: no data', async (_name, id) => {
+    const { broker, result } = await run({ ...orders(5n), groups: { [id]: { offsets: [['orders', 0, 5n]] } } });
+    expect(reasons(result)).toMatchObject({ lag: 'unsupported' });
+    expect(broker.frames.some((f) => f.key === API.offsetFetch.key)).toBe(false);
+  });
   it('a group that cannot be read does not hide another one', async () => {
     const groups = { 'events-a': { error: 30, offsets: [] }, 'events-b': { offsets: [['orders', 0, 0n]] as const } };
     expect(await lag({ ...orders(5000n), groups })).toMatchObject({ level: 'failed' });
@@ -481,9 +498,12 @@ describe('SASL', () => {
     if (code !== undefined) expect(broker.frames.filter((f) => f.key === API.saslAuthenticate.key)).toHaveLength(1);
   });
   it('a server that does not know the password is not believed', async () => {
-    const { broker, result } = await run({ user, scram: { wrongSignature: true } }, { credentials }, sasl('scram-sha-512'));
-    expect(result).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'sasl' } } });
-    expect(broker.frames.some((f) => f.key === API.metadata.key)).toBe(false);
+    // 32 bytes: for SHA-256 only the content is wrong, for SHA-512 the length as well.
+    for (const mechanism of ['scram-sha-256', 'scram-sha-512']) {
+      const { broker, result } = await run({ user, scram: { wrongSignature: true } }, { credentials }, sasl(mechanism));
+      expect(result).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'sasl' } } });
+      expect(broker.frames.some((f) => f.key === API.metadata.key)).toBe(false);
+    }
   });
   it.each(['other', 'same'] as const)('a nonce that does not continue ours (%s) is refused before the proof', async (nonce) => {
     const { broker, result } = await run({ user, scram: { nonce } }, { credentials }, sasl('scram-sha-256'));
@@ -542,7 +562,7 @@ describe('protocol', () => {
     expect((await run({ versions })).result.outcome).toBe('ok');
   });
   it('a broker that does not answer the question about versions', async () => {
-    expect((await run({}, {}, {}, (f) => (f.key === 18 ? bodies.apiVersions([], 35) : null))).result.error).toMatchObject({ code: 'unsupported' });
+    expect((await run({}, {}, {}, (f) => (f.key === 18 ? bodies.apiVersions(undefined, 35) : null))).result.error).toMatchObject({ code: 'unsupported' });
   });
   const raw = (make: (id: number) => Buffer): Override => (f) => (f.key === 18 ? { raw: make(f.correlationId) } : null);
   it.each([
@@ -561,10 +581,56 @@ describe('protocol', () => {
       const bytes = response(f.correlationId, bodies.apiVersions());
       if (f.key !== 18) return null;
       socket.setNoDelay(true);
-      for (const byte of bytes) socket.write(Buffer.from([byte]));
+      // With a pause, so that the bytes really arrive one by one (the four of the size too).
+      const next = (i: number): void => {
+        socket.write(i < 10 ? bytes.subarray(i, i + 1) : bytes.subarray(i));
+        if (i < 10) setTimeout(() => next(i + 1), 2);
+      };
+      next(0);
       return 'silent';
     };
     expect((await run({}, {}, {}, drip)).result.outcome).toBe('ok');
+  });
+  it('bytes nobody asked for are refused at once, and the connection is closed at once', async () => {
+    const extra = raw((id) => Buffer.concat([response(id, bodies.apiVersions()), Buffer.from([0, 0])]));
+    const { result } = await run({}, {}, {}, extra);
+    expect(result.error).toMatchObject({ code: 'bad_response', params: { what: 'unexpected' } });
+  });
+  it('a connection closes itself on the first bad byte, and every later call fails', async () => {
+    const broker = await cluster({}, raw(() => new Writer().int32(0).done()));
+    const { sockets, result } = await clientSockets(async () => {
+      const net = await import('node:net');
+      const socket = net.connect(broker.ports[0] ?? 0, '127.0.0.1');
+      await new Promise((resolve) => socket.once('connect', resolve));
+      const connection = new KafkaConnection(socket);
+      const call = () => connection.call(apiVersions, null).then(() => 'answered', String);
+      return [await call(), await call(), connection.failed];
+    });
+    expect(result).toEqual(['CheckFailure: bad_response', 'CheckFailure: bad_response', true]);
+    expect(sockets.map((s) => s.destroyed)).toEqual([true]);
+  });
+  it('a broker that was given up is closed before the run ends', async () => {
+    const bad = await cluster({}, raw(() => new Writer().int32(0).done()));
+    const silent = await cluster({}, () => 'silent');
+    let open: number[] = [];
+    const broker = await cluster({}, (f) => {
+      if (f.key === 3) open = [bad, silent].map((b) => b.servers[0]?.open() ?? -1);
+      return null;
+    });
+    const result = await runKafka(config(broker, { brokers: [...bad.bootstrap, ...silent.bootstrap, ...broker.bootstrap] }), options({ timeoutMs: 900 }));
+    expect(result.outcome).toBe('ok');
+    expect(open).toEqual([0, 0]);
+  });
+  it('an approval that comes after its attempt was given up opens nothing', async () => {
+    const late = await cluster();
+    const broker = await cluster();
+    const [lateHost] = late.bootstrap;
+    const approve: KafkaOptions['approve'] = (t) =>
+      `${t.host}:${t.port}` === lateHost ? new Promise((resolve) => setTimeout(() => resolve('127.0.0.1'), 250)) : Promise.resolve('127.0.0.1');
+    const slow: Override = (f) => (f.key === 16 ? 'silent' : null);
+    const second = await cluster({}, slow);
+    expect((await runKafka(config(broker, { brokers: [...late.bootstrap, ...second.bootstrap] }), options({ timeoutMs: 400, approve }))).outcome).not.toBe('ok');
+    expect(late.servers[0]?.connections()).toBe(0);
   });
 });
 

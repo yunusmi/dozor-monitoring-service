@@ -1,5 +1,4 @@
 // Test code only: loopback servers that speak raw bytes, and a view of the client sockets of this process.
-import { channel } from 'node:diagnostics_channel';
 import net from 'node:net';
 import tls from 'node:tls';
 import type { ApproveAddress, Target } from '../scope.ts';
@@ -8,6 +7,8 @@ import type { TestCertificate } from './x509.ts';
 export interface TestServer {
   readonly port: number;
   readonly connections: () => number;
+  /** Connections that are open now. */
+  readonly open: () => number;
   close(): Promise<void>;
 }
 
@@ -38,6 +39,7 @@ export async function listen(onConnection: (socket: net.Socket) => void, certifi
   return {
     port: address.port,
     connections: () => connections,
+    open: () => open.size,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -85,16 +87,27 @@ export function loopback(): Approval {
 /** Client sockets opened by this process while `work` runs. */
 export async function clientSockets<T>(work: () => Promise<T>): Promise<{ readonly result: T; readonly sockets: readonly net.Socket[] }> {
   const sockets: net.Socket[] = [];
-  const seen = (message: unknown): void => {
-    if (typeof message === 'object' && message !== null && 'socket' in message && message.socket instanceof net.Socket) sockets.push(message.socket);
-  };
-  const created = channel('net.client.socket');
-  created.subscribe(seen);
+  const stop = watchConnects((socket) => sockets.push(socket));
   try {
     return { result: await work(), sockets };
   } finally {
-    created.unsubscribe(seen);
+    stop();
   }
+}
+
+/** Every socket that connects from here on, TLS included (the diagnostics channel of node leaves TLS out). */
+export function watchConnects(seen: (socket: net.Socket) => void): () => void {
+  const original = Object.getOwnPropertyDescriptor(net.Socket.prototype, 'connect');
+  const connect: unknown = original?.value;
+  if (original === undefined || typeof connect !== 'function') throw new Error('net.Socket.prototype.connect');
+  Object.defineProperty(net.Socket.prototype, 'connect', {
+    ...original,
+    value(this: net.Socket, ...args: unknown[]): unknown {
+      seen(this);
+      return Reflect.apply(connect, this, args);
+    },
+  });
+  return () => void Object.defineProperty(net.Socket.prototype, 'connect', original);
 }
 
 /** Pending timers of this process. */

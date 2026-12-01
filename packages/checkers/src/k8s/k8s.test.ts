@@ -299,6 +299,10 @@ describe('missing and partial data', () => {
     const { result } = await run(({ path }) => (path === PODS ? http(403, '') : list('DeploymentList', [])));
     expect(levels(result)).toEqual({ ready_replicas: 'forbidden', restarts: 'forbidden', crash_loop: 'forbidden' });
   });
+  it('only finished pods and no permission for deployments: nothing is healthy', async () => {
+    const { result } = await run(({ path }) => (path === PODS ? list('PodList', [pod('job', { phase: 'Succeeded' })]) : http(403, '')));
+    expect(levels(result)).toEqual({ ready_replicas: 'forbidden', restarts: 'nothing_selected', crash_loop: 'nothing_selected' });
+  });
   it('no pods and no permission for deployments: nothing is healthy', async () => {
     const { result } = await run(({ path }) => (path === PODS ? list('PodList', []) : http(403, '')));
     expect(levels(result)).toEqual({ ready_replicas: 'forbidden', restarts: 'nothing_selected', crash_loop: 'nothing_selected' });

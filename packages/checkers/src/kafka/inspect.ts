@@ -35,6 +35,8 @@ const TOPIC_NAME = /^[A-Za-z0-9._-]+$/;
 const isTopicName = (name: string): boolean => name.length <= 249 && TOPIC_NAME.test(name);
 /** The contract allows a mask of 255 characters. */
 const MAX_GROUP_ID = 255;
+/** What bytes that are not UTF-8 are read as. */
+const REPLACEMENT = String.fromCharCode(0xfffd);
 // Printable text without control, format and separator characters except the space.
 const GROUP_NAME = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
 
@@ -95,7 +97,7 @@ async function findGroups(reader: KafkaReader, mask: string, brokers: readonly n
       // Kafka Connect and others keep no offsets in their group; an empty type is a group that only commits.
       if ((protocolType !== 'consumer' && protocolType !== '') || !matches(groupId) || found.has(groupId)) continue;
       // An id that does not survive the way there and back cannot be asked for.
-      if (groupId.length > MAX_GROUP_ID || groupId.includes('�')) unasked.push(new CheckFailure('unsupported', { what: 'group_id' }));
+      if (groupId.length > MAX_GROUP_ID || groupId.includes(REPLACEMENT)) unasked.push(new CheckFailure('unsupported', { what: 'group_id' }));
       else found.set(groupId, { id: groupId, broker });
     }
   });

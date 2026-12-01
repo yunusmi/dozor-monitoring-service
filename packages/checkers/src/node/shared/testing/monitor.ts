@@ -1,9 +1,8 @@
 // Test code only, runs inside a child process: counts outcomes and watches memory, the event loop and leftovers.
-import { channel } from 'node:diagnostics_channel';
-import net from 'node:net';
+import type net from 'node:net';
 import type { CheckRun } from '../result.ts';
 import type { ChildReport } from './child.ts';
-import { timers } from './server.ts';
+import { timers, watchConnects } from './server.ts';
 
 export class Monitor {
   private readonly sockets = new Set<net.Socket>();
@@ -18,12 +17,7 @@ export class Monitor {
   private last = performance.now();
 
   constructor() {
-    channel('net.client.socket').subscribe((message) => {
-      if (typeof message !== 'object' || message === null || !('socket' in message)) return;
-      const { socket } = message;
-      if (!(socket instanceof net.Socket)) return;
-      this.sockets.add(socket);
-    });
+    watchConnects((socket) => this.sockets.add(socket));
     this.ticker = setInterval(() => {
       const now = performance.now();
       this.blocked = Math.max(this.blocked, now - this.last);

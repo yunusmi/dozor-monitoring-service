@@ -33,10 +33,14 @@ export function Menu({ items, trigger, label, align = 'start', triggerClassName 
   const pendingFocus = useRef<'first' | 'last'>('first');
 
   const enabledIndexes = items.flatMap((it, i) => (it.disabled === true ? [] : [i]));
+  // the latest list for the effect below: it must run only when the menu opens, not on every new items array
+  const enabledRef = useRef(enabledIndexes);
+  enabledRef.current = enabledIndexes;
 
   useEffect(() => {
     if (!open) return undefined;
-    const idx = pendingFocus.current === 'last' ? enabledIndexes[enabledIndexes.length - 1] : enabledIndexes[0];
+    const enabled = enabledRef.current;
+    const idx = pendingFocus.current === 'last' ? enabled[enabled.length - 1] : enabled[0];
     if (idx !== undefined) itemRefs.current[idx]?.focus();
     const onPointerDown = (e: PointerEvent | MouseEvent): void => {
       if (e.target instanceof Node && wrapRef.current?.contains(e.target) === true) return;
@@ -44,7 +48,6 @@ export function Menu({ items, trigger, label, align = 'start', triggerClassName 
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => { document.removeEventListener('mousedown', onPointerDown); };
-    // enabledIndexes is derived from items; focusing only on open is intended
   }, [open]);
 
   const close = (returnFocus: boolean): void => {

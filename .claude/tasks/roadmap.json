@@ -310,7 +310,7 @@
     },
     {
       "id": "Q-53",
-      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked",
+      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: parameters without defaults: header size, TLS minimum for HTTPS, http and IP base URLs, the default DNS resolver, hiding of forbidden names; changed: timeout up to 600 s, banner 512 characters; still fixed, to confirm: body 10 MiB, 10 redirects, 64 addresses, 4 dial attempts, 16 KiB response headers, 50 ms resolution delay (a forbidden answer of the second family after 50 ms no longer refuses the name, it is never dialled), json_path values always masked",
       "status": "open"
     },
     {
@@ -335,7 +335,7 @@
     },
     {
       "id": "Q-58",
-      "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages)",
+      "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages). Also: an incident whose service has left the environment is closed to limited members, so a dev-only engineer on call cannot acknowledge it (T-017, reading 1): wanted?",
       "status": "open"
     }
   ],
@@ -638,7 +638,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -658,9 +658,10 @@
         "owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered",
         "b579998 on the branch, not merged: 579 core tests, gate GREEN in the branch (agent's report), 38 surviving mutants judged equivalent by the executor; Q-55 asks about a deviation from Q-43"
       ],
-      "review": "round 2: 4 critical remain (N1 notification flood, N2 manual escalation impossible, N3 muted escalation lost, N4 open and recovery in one round), N5-N12",
+      "review": "changes requested: 9 of 12 round 2 findings fixed, N3 and N5 partly, N12 has new holes; report in the orchestrator's scratchpad",
       "blockers": [
-        "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)"
+        "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
+        "review round 3 (the extra one): 2 critical (F1 a legal gap of 0 stops all alerting of a check, F2 absorb silences an unacknowledged critical outage) and F3-F8; only the owner lifts the block; Q-55 is wider than stated"
       ],
       "retries": 0,
       "claimedBy": "agent-T-012",
@@ -882,7 +883,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -900,10 +901,15 @@
       "evidence": [
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
         "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED",
-        "round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK"
+        "round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK",
+        "e4ae8f7 on the branch: round 2 fixes; 14 of 15 test tasks in a loaded run (core graph timing test, passes alone, agent's report); the deliberate red Menu.tsx:48 is fixed on main separately",
+        "merged 4548ddf; full gate on main GREEN at 4548ddf (43 tasks, 0 cached, read by the orchestrator; YAML of .github skipped)",
+        "correction: CONFIGURED was set by the orchestrator before the verdict of the round 2 fixes; the verdict is changes requested"
       ],
-      "review": "owner replaced Drizzle with Sequelize; the review of round 2 is still running",
-      "blockers": [],
+      "review": "round 3: no critical; S1, S2, M1-M3 important",
+      "blockers": [
+        "retry budget 2 of 2 is used; S1 (the production refusal of db:* checks another URL than the one the CLI connects to), S2 (the CLI can print the password), M1-M3; on main since 4548ddf, gate green; T-022 is told how to protect itself; waits for the owner"
+      ],
       "retries": 2,
       "claimedBy": "agent-T-020",
       "claimedAt": "2026-12-01T10:56:56.147Z"
@@ -965,7 +971,7 @@
         "packages/database/config/**",
         "packages/database/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
@@ -986,8 +992,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-022",
+      "claimedAt": "2026-12-01T13:48:32.642Z"
     },
     {
       "id": "T-023",
@@ -1042,22 +1048,27 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
         "check config per kind as a discriminated union",
         "Q-10, Q-32, Q-34, Q-39 as answered: regional hosts, anchor_date, handoff_dow 1..7",
-        "review round 2 fixed, each with a regression test: JsonPayload bounded before recursion (depth 10,000 does not throw), Url returned as sent or refused, BaseUrl is an allow list without credentials, SimulateResponse cap derived from LIMITS, member leave endpoint, \"signed in, no company\" level, status page domain for owner and admin only, region to host map (ru.dozor.dev, eu.dozor.dev), toClient keeps the types"
+        "review round 2 fixed, each with a regression test: JsonPayload bounded before recursion (depth 10,000 does not throw), Url returned as sent or refused, BaseUrl is an allow list without credentials, SimulateResponse cap derived from LIMITS, member leave endpoint, \"signed in, no company\" level, status page domain for owner and admin only, region to host map (ru.dozor.dev, eu.dozor.dev), toClient keeps the types",
+        "N1 notification rules of a member need viewer, not user; N2 JsonPayload refuses an own __proto__ key at every level; N3 the client schema of a JsonPayload requires a plain object; the header of round2.test.ts corrected; a type guard for known variants",
+        "from T-034: refuse Host, Content-Length, Transfer-Encoding and the other connection headers, header values outside latin-1 or with control characters; json_path at most 256 characters with the core grammar; the `..` rule of core for paths; a DNS name is not an IP address; expect_cidr is a real CIDR without host bits, of the family of the type, A and AAAA only"
       ],
       "evidence": [
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
         "round 1 fixes and Q-10, Q-32, Q-34, Q-39 merged (774ff78): 165 tests, gate GREEN in the branch, 41 of 43 mutants killed, check-diff 42 files OK",
-        "second fix attempt, the last one within the budget; a third review round needs the owner"
+        "second fix attempt, the last one within the budget; a third review round needs the owner",
+        "050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running"
       ],
-      "review": "round 2: no critical in production, B1-B7 important; correction: the earlier evidence claimed regional hosts, the sources have none",
-      "blockers": [],
+      "review": "round 3: B1-B4, B6 closed, N1-N3 block",
+      "blockers": [
+        "retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner"
+      ],
       "retries": 2,
       "claimedBy": "agent-T-024",
       "claimedAt": "2026-12-01T11:27:40.322Z"
@@ -1090,7 +1101,8 @@
         "starts with DATABASE_URL and ENCRYPTION_KEY only",
         "Nest with platform-express; constructor injection through explicit @Inject tokens (no emitDecoratorMetadata, so Vitest needs no extra compiler); zod validation pipe from @dozor/contracts",
         "redact is called separately for the error and for the request, so that a large request cannot blind the log of its own error",
-        "before the guard is written: the endpoint descriptor carries the core action, the role is derived from it, not a second matrix (review of T-024)"
+        "before the guard is written: the endpoint descriptor carries the core action, the role is derived from it, not a second matrix (review of T-024)",
+        "fieldRoles enforced centrally after validation and before the handler (own key counts also with null, an unknown role or field fails at start-up, a test over all descriptors); minRole user handled explicitly; HTTP body limit; the error is redacted in its own call"
       ],
       "evidence": [],
       "review": null,
@@ -1148,7 +1160,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1161,9 +1173,9 @@
       "evidence": [
         "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet"
       ],
-      "review": null,
+      "review": "round 1: 4 critical, 12 important, 18 minor; gate of the branch GREEN (203 web tests)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-027",
       "claimedAt": "2026-12-01T12:09:22.103Z"
     },
@@ -1180,20 +1192,24 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
         "tamper tests",
         "values never logged",
-        "HMAC-SHA256 signing and constant-time verification for outgoing webhooks and Telegram/heartbeat tokens"
+        "HMAC-SHA256 signing and constant-time verification for outgoing webhooks and Telegram/heartbeat tokens",
+        "X1 a value that stands before its name, and a quoted container longer than 500 characters, are hidden (regression); X2 SequelizeOptimisticLockError hides values; follow-ups 2, 6, 7, 9 of round 2 and those of round 3"
       ],
       "evidence": [
         "merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK",
-        "55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction"
+        "55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction",
+        "810b196 on the branch: B1 and follow-ups 1, 3, 4, 5, 8; 1100 tests, gate GREEN in the branch (agent's report); follow-ups 2, 6, 7, 9 open"
       ],
-      "review": "round 2: one blocker B1 (name/value pairs inside data, values, content wrappers still leak), follow-ups 1-9",
-      "blockers": [],
+      "review": "extra round: B1 fixed, X1 and X2 block",
+      "blockers": [
+        "retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner"
+      ],
       "retries": 2,
       "claimedBy": "agent-T-028",
       "claimedAt": "2026-12-01T11:27:40.508Z"
@@ -1290,7 +1306,9 @@
         "reads are filtered by the visible environments, a partly visible object shows only the data of the environments in scope (Q-51)",
         "POST /checks/test does not tell a refused internal address from a name that does not exist",
         "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)",
-        "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58"
+        "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58",
+        "connect only to the normalised value of core, with the resolved address checked; host[:port] gets its own core check (T-024 round 3)",
+        "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)"
       ],
       "evidence": [],
       "review": null,
@@ -1340,15 +1358,17 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
         "tests against local servers",
-        "secret references follow Q-58"
+        "secret references follow Q-58",
+        "never connects to the raw contract value: octal, hex and short IPv4 forms, fullwidth digits (T-024 round 3)"
       ],
       "evidence": [
-        "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times"
+        "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times",
+        "6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report)"
       ],
       "review": "round 1: 1 critical (a monitored server crashes the whole process, also with ordinary compressed answers), I1-I4; no mutation leftovers",
       "blockers": [],
@@ -2094,7 +2114,8 @@
       "status": "TODO",
       "acceptance": [
         "agent receives only its checks and secrets",
-        "60 s offline gives one incident and no_data"
+        "60 s offline gives one incident and no_data",
+        "WSS maxPayload"
       ],
       "evidence": [],
       "review": null,
@@ -2185,7 +2206,7 @@
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "K1 and G2 conditions",
         "kafkajs is hidden behind an own interface so that it can be replaced",
@@ -2195,8 +2216,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-073",
+      "claimedAt": "2026-12-01T13:48:32.917Z"
     },
     {
       "id": "T-074",
@@ -3049,7 +3070,7 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
@@ -3059,8 +3080,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-029",
+      "claimedAt": "2026-12-01T13:48:32.778Z"
     },
     {
       "id": "T-007",
@@ -3174,11 +3195,13 @@
         "review round 1 fixed, with regression tests: a check list is a non-empty subset of the environments of its service, for create, move, delete and view (T1); new environments in `after` belong to the company, invite, member and token scopes too (T2); incidents carry the service environments; token scopes tied to the kind of object (T4); shared denials frozen (T5); contract comments (T6); a scope of only deleted environments sees nothing (T3)"
       ],
       "evidence": [
-        "999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core has no lint script yet"
+        "999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core has no lint script yet",
+        "f07af9c on the branch: T1-T8 fixed, 948 + 29 core tests, gate GREEN in the branch (agent's report); round 2 running",
+        "second and last fix attempt within the budget: B1"
       ],
-      "review": "round 1: 2 important (T1 access bypass through the service of a check, T2 foreign environments), no critical",
+      "review": "round 2: T1-T8 closed except B1 (null as a service scope fails open); F1-F3 do not block",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-017",
       "claimedAt": "2026-12-01T13:17:25.145Z"
     }

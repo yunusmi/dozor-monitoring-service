@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
-    "typecheck": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts guard && tsc --noEmit",
+    "typecheck": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts guard && astro check",
     "test": "vitest run",
     "dev": "astro dev",
     "build": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts has-source || astro build"
@@ -17,6 +17,7 @@
     "astro": "7.3.8"
   },
   "devDependencies": {
+    "@astrojs/check": "0.9.12",
     "@types/node": "22.20.7",
     "eslint": "9.39.5",
     "typescript": "6.0.3",

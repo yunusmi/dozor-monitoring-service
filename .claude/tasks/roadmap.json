@@ -3184,7 +3184,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "view of org-wide objects allowed to limited members, change denied",
         "view of services, checks and incidents needs at least one environment in scope and returns which ones are visible; change needs all (before and after)",
@@ -3196,11 +3196,12 @@
       ],
       "evidence": [
         "999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core has no lint script yet",
-        "f07af9c on the branch: T1-T8 fixed, 948 + 29 core tests, gate GREEN in the branch (agent's report); round 2 running"
+        "f07af9c on the branch: T1-T8 fixed, 948 + 29 core tests, gate GREEN in the branch (agent's report); round 2 running",
+        "second and last fix attempt within the budget: B1"
       ],
-      "review": "round 1: 2 important (T1 access bypass through the service of a check, T2 foreign environments), no critical",
+      "review": "round 2: T1-T8 closed except B1 (null as a service scope fails open); F1-F3 do not block",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-017",
       "claimedAt": "2026-12-01T13:17:25.145Z"
     }

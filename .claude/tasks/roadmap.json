@@ -78,7 +78,7 @@
     },
     {
       "id": "Q-09",
-      "text": "Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says \"45 days\". One bar = 2 days?",
+      "text": "Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says \"45 days\". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks",
       "status": "open"
     },
     {
@@ -158,7 +158,7 @@
     },
     {
       "id": "Q-25",
-      "text": "Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location?",
+      "text": "Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location? Note: \"any location\" makes an incident with 2 of 3 locations down open and close in every round",
       "status": "open"
     },
     {
@@ -198,7 +198,7 @@
     },
     {
       "id": "Q-33",
-      "text": "Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded?",
+      "text": "Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column)",
       "status": "open"
     },
     {
@@ -208,7 +208,7 @@
     },
     {
       "id": "Q-35",
-      "text": "Heartbeat: does /start satisfy \"no signal by cron + grace\", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour?",
+      "text": "Heartbeat: does /start satisfy \"no signal by cron + grace\", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: \"first\" is blind for */5, \"both\" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps",
       "status": "open"
     },
     {
@@ -223,7 +223,7 @@
     },
     {
       "id": "Q-38",
-      "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: @testing-library/dom (required peer of the approved @testing-library/react, already in the lockfile through it), eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check. kafkajs has had no release since 2023: keep it? Owner, 2026-12-01: Kafka is dropped, RabbitMQ instead; the rest is open.",
+      "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check",
       "status": "open"
     },
     {
@@ -234,6 +234,11 @@
     {
       "id": "Q-40",
       "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute; which override wins (newer or narrower)?",
+      "status": "open"
+    },
+    {
+      "id": "Q-41",
+      "text": "Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?",
       "status": "open"
     }
   ],
@@ -747,7 +752,7 @@
         "every package except core has lint, typecheck and test scripts (core gets lint and typecheck in T-019); a package without tests is red once it has source",
         "the lint rule \"core domains do not import each other\" exempts src/time",
         "review round 1: I1 no shared or stale turbo cache, I2 test is never cached, I3 source and test file patterns, I5 argon2 in api and worker, I6 lint for a missing @Inject, I7 core import rules, I8 decision record",
-        "kafkajs removed (Kafka dropped by the owner)"
+        "bullmq removed, amqplib and @types/amqplib in api and worker (owner, 2026-12-01); @testing-library/dom declared"
       ],
       "evidence": [
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
@@ -1143,14 +1148,15 @@
       "id": "T-035",
       "phase": 2,
       "priority": "P0",
-      "title": "Worker foundation: BullMQ, scheduler with jitter and leader lock, cloud check worker, result writer",
+      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
         "T-023",
         "T-034",
         "T-028",
-        "T-033"
+        "T-033",
+        "T-008"
       ],
       "owns": [
         "apps/worker/src/app/**",
@@ -1161,7 +1167,9 @@
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
-        "results land in check_results with location"
+        "results land in check_results with location",
+        "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
+        "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
       "evidence": [],
       "review": null,
@@ -1415,7 +1423,8 @@
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
         "restart-safe",
-        "race tests"
+        "race tests",
+        "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction"
       ],
       "evidence": [],
       "review": null,
@@ -1445,7 +1454,8 @@
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
-        "webhook HMAC and SSRF protection"
+        "webhook HMAC and SSRF protection",
+        "outbox relay publishes with confirms; retries are next_retry_at in Postgres; a lost broker loses nothing"
       ],
       "evidence": [],
       "review": null,
@@ -1934,7 +1944,7 @@
       "id": "T-073",
       "phase": 5,
       "priority": "P0",
-      "title": "Checkers: Kubernetes, node-exporter (Kafka dropped, RabbitMQ is T-072)",
+      "title": "Checkers: Kafka, Kubernetes, node-exporter",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -1942,12 +1952,14 @@
         "T-011"
       ],
       "owns": [
+        "packages/checkers/src/kafka/**",
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "K1 and G2 conditions of Kubernetes and servers",
+        "K1 and G2 conditions",
+        "kafkajs is hidden behind an own interface so that it can be replaced",
         "tests on fixtures"
       ],
       "evidence": [],
@@ -2829,6 +2841,35 @@
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
         "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-008",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Dev stand and CI: RabbitMQ (rabbitmq:4-management) for the internal queues",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-021"
+      ],
+      "owns": [
+        "dev.compose.yml",
+        ".env.example",
+        ".github/workflows/ci.yml",
+        "infra/dev/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pinned image, 127.0.0.1 only, own user and vhost per agent slot, health check, memory limit",
+        "CI service",
+        "review findings of T-021"
       ],
       "evidence": [],
       "review": null,

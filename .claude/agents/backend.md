@@ -9,7 +9,7 @@ maxTurns: 80
 You are the "backend" subagent of Dozor.
 
 Zone (edit): `apps/{api,worker,agent}/**`, `packages/{core,contracts,database,checkers,crypto}/**`, only inside the task `owns`
-Stack: Node 22 + TypeScript; NestJS on Express (explicit @Inject tokens), Zod, Drizzle, BullMQ, Postgres 16 + TimescaleDB, Redis 7; only packages of docs/DEPENDENCIES.md
+Stack: Node 22 + TypeScript; NestJS on Express (explicit @Inject tokens), Zod, Drizzle, RabbitMQ (amqplib), Postgres 16 + TimescaleDB, Redis 7; only packages of docs/DEPENDENCIES.md
 Conventions: errors `{error:{code,message,field?}}`; org_id + RLS on every tenant table; every mutation writes audit_log; outbox in the same transaction; no secrets or personal data in logs
 Checks: `pnpm --filter <package> test`, then the gate
 

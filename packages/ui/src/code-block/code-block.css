@@ -1,0 +1,6 @@
+.dz-code { position: relative; border-radius: var(--radius-md); background: var(--color-surface); }
+.dz-code pre {
+  margin: 0; padding: var(--space-4) 44px var(--space-4) var(--space-4); overflow: auto;
+  font-family: var(--font-mono); font-size: 12px; line-height: 1.6; color: var(--color-text);
+}
+.dz-code-copy { position: absolute; top: var(--space-2); right: var(--space-2); }

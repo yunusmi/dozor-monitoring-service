@@ -1,0 +1,29 @@
+.dz-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  cursor: pointer; text-decoration: none;
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight);
+  font-size: 14px; line-height: 1.2; color: var(--color-text);
+  background: transparent; border: 1px solid transparent;
+  padding: var(--space-2) calc(var(--space-3) * 1.2);
+  border-radius: var(--radius-md);
+}
+.dz-btn svg { display: block; }
+.dz-btn:disabled, .dz-btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.dz-btn-primary { color: var(--color-accent); border-color: var(--color-accent); }
+.dz-btn-primary:not(:disabled):hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+.dz-btn-primary:not(:disabled):active { background: color-mix(in srgb, var(--color-accent) 22%, transparent); }
+.dz-btn-secondary { border-color: var(--color-divider); }
+.dz-btn-secondary:not(:disabled):hover { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
+.dz-btn-secondary:not(:disabled):active { background: color-mix(in srgb, var(--color-text) 14%, transparent); }
+.dz-btn-ghost { color: var(--color-accent); padding-inline: var(--space-1); }
+.dz-btn-ghost:not(:disabled):hover { background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
+.dz-btn-ghost:not(:disabled):active { background: color-mix(in srgb, var(--color-accent) 18%, transparent); }
+.dz-btn-icon { width: 36px; height: 36px; padding: 0; }
+.dz-btn-block { width: 100%; margin-top: var(--space-2); }
+/* Touch sizes: iOS and tablet targets are >= 44px, the sticky mobile actions are 48px (README, screen shells). */
+.dz-btn-touch { min-height: 44px; }
+.dz-btn-icon.dz-btn-touch { width: 44px; height: 44px; }
+.dz-btn-lg { min-height: 48px; }
+.dz-btn-icon.dz-btn-lg { width: 48px; height: 48px; }
+.dz-btn-spinner { animation: dz-spin 0.9s linear infinite; }
+@keyframes dz-spin { to { transform: rotate(360deg); } }

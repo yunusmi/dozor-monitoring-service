@@ -1364,7 +1364,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1376,8 +1376,10 @@
         "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times",
         "6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report)"
       ],
-      "review": "round 1: 1 critical (a monitored server crashes the whole process, also with ordinary compressed answers), I1-I4; no mutation leftovers",
-      "blockers": [],
+      "review": "round 2: C1 fixed; C2 and C3 critical in wire.ts, I5-I8 important",
+      "blockers": [
+        "critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner"
+      ],
       "retries": 1,
       "claimedBy": "agent-T-034",
       "claimedAt": "2026-12-01T11:37:10.663Z"

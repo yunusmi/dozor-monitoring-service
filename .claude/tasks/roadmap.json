@@ -901,7 +901,8 @@
         "review round 1: I1 no shared or stale turbo cache, I2 test is never cached, I3 source and test file patterns, I5 argon2 in api and worker, I6 lint for a missing @Inject, I7 core import rules, I8 decision record",
         "bullmq removed, amqplib and @types/amqplib in api and worker (owner, 2026-12-01); @testing-library/dom declared",
         "drizzle-orm and drizzle-kit removed; sequelize (stable major 6), sequelize-cli, pg-hstore in packages/database (owner, 2026-12-01); the bundle of api and worker works with sequelize (dialectModule pg, optional dialects external)",
-        "@astrojs/check (status, site), eslint-plugin-react and eslint-plugin-react-hooks (web, admin, ui) installed and effective (owner, 2026-12-01); .astro files are type-checked instead of refused"
+        "@astrojs/check (status, site), eslint-plugin-react and eslint-plugin-react-hooks (web, admin, ui) installed and effective (owner, 2026-12-01); .astro files are type-checked instead of refused",
+        "astro check really runs in status and site and is red when it cannot (found 2026-12-01: @astrojs/check fails to import, @emnapi/core is missing, astro then ASKS to run `pnpm add` and the step ends green without checking); no gate step may ever offer to install a package"
       ],
       "evidence": [
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
@@ -909,11 +910,13 @@
         "round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK",
         "e4ae8f7 on the branch: round 2 fixes; 14 of 15 test tasks in a loaded run (core graph timing test, passes alone, agent's report); the deliberate red Menu.tsx:48 is fixed on main separately",
         "merged 4548ddf; full gate on main GREEN at 4548ddf (43 tasks, 0 cached, read by the orchestrator; YAML of .github skipped)",
-        "correction: CONFIGURED was set by the orchestrator before the verdict of the round 2 fixes; the verdict is changes requested"
+        "correction: CONFIGURED was set by the orchestrator before the verdict of the round 2 fixes; the verdict is changes requested",
+        "correction: in the gate of 4548ddf the typecheck of @dozor/status and @dozor/site did nothing (2 of the 43 green tasks); these apps have no source yet, so nothing was hidden; nothing was installed (package.json files and lockfile unchanged everywhere)"
       ],
       "review": "round 3: no critical; S1, S2, M1-M3 important",
       "blockers": [
-        "retry budget 2 of 2 is used; S1 (the production refusal of db:* checks another URL than the one the CLI connects to), S2 (the CLI can print the password), M1-M3; on main since 4548ddf, gate green; T-022 is told how to protect itself; waits for the owner"
+        "retry budget 2 of 2 is used; S1 (the production refusal of db:* checks another URL than the one the CLI connects to), S2 (the CLI can print the password), M1-M3; on main since 4548ddf, gate green; T-022 is told how to protect itself; waits for the owner",
+        "astro check does not run: the fix needs a dependency decision of the owner"
       ],
       "retries": 2,
       "claimedBy": "agent-T-020",
@@ -1168,7 +1171,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1179,7 +1182,8 @@
         "the workaround plugin for tokens.css is removed after T-026"
       ],
       "evidence": [
-        "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet"
+        "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet",
+        "482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back"
       ],
       "review": "round 1: 4 critical, 12 important, 18 minor; gate of the branch GREEN (203 web tests)",
       "blockers": [],
@@ -2639,7 +2643,8 @@
       "acceptance": [
         "adaptive",
         "no pricing",
-        "no invented claims"
+        "no invented claims",
+        "the .astro typecheck is proven to run (T-020) before the first page"
       ],
       "evidence": [],
       "review": null,
@@ -3116,7 +3121,8 @@
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
         "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded",
         "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it",
-        "follow-ups of T-021: health checks the function entry and role memberships; db.sh does not delete a vhost it did not create; README warns that down -v hits every slot; docker.sharedContainerPrefixes protects dozor-dev; does a changed inline config recreate a running container"
+        "follow-ups of T-021: health checks the function entry and role memberships; db.sh does not delete a vhost it did not create; README warns that down -v hits every slot; docker.sharedContainerPrefixes protects dozor-dev; does a changed inline config recreate a running container",
+        "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1"
       ],
       "evidence": [],
       "review": null,

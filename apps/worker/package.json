@@ -19,11 +19,12 @@
     "@dozor/database": "workspace:*",
     "@dozor/mailer": "workspace:*",
     "@node-rs/argon2": "2.2.2",
-    "bullmq": "6.7.10",
+    "amqplib": "2.4.3",
     "ioredis": "6.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/amqplib": "2.2.1",
     "@types/node": "22.20.7",
     "esbuild": "0.28.2",
     "eslint": "9.39.5",

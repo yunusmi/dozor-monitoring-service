@@ -18,7 +18,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⚙️ CONFIGURED | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
-| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge |  |
+| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK |  |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🟡 IN_PROGRESS | core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN |  |
 | T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS | core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge |  |
 | T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |

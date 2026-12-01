@@ -533,7 +533,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -544,7 +544,8 @@
         "open questions (Q-04 window or consecutive, Q-16 severity raise) are explicit parameters, not defaults"
       ],
       "evidence": [
-        "core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge"
+        "core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge",
+        "round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK"
       ],
       "review": "round 1: 4 critical (opens on a success, maintenance silent forever, locations not modelled, escalate not idempotent), I1-I11",
       "blockers": [],

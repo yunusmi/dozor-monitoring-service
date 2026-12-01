@@ -367,7 +367,7 @@ test('an edited policy never stops the escalation of a caller that only has the 
   assert.deepEqual([r.step.index, r.step.cycle, r.step.level], [2, 0, 1]); // the index goes on, the levels start again
   assert.deepEqual(r.step.targets, edited.levels[0]?.targets);
   assert.deepEqual(r.patch.expect, { sentCount: 2, acked: false, resolved: false });
-  assert.deepEqual(r.patch.set, { sentCount: 3, lastSentAt: at(6), escalated: true, escalateAt: at(13), policyId: 'p1', policyVersion: 2, planBase: 2 });
+  assert.deepEqual(r.patch.set, { sentCount: 3, lastSentAt: at(6), escalated: true, escalateAt: at(13), policyId: 'p1', policyVersion: 2, planBase: 2, finished: false });
   assert.deepEqual(applyStepPatch(mid, r.patch), r.state);
   // the new plan runs to its own end and restarts no more
   assert.deepEqual(nextStep(edited, r.state, at(12), restart), { kind: 'wait', at: at(13) });
@@ -596,4 +596,54 @@ test('a policy that cannot be planned has no warnings even when its levels colli
   const c: ResolveContext = { ...ctx, schedules: { s1: same } };
   assert.equal(policyWarnings(twoLevels, t0, c).length, 1);
   assert.deepEqual(policyWarnings({ ...twoLevels, repeatTimes: -1 }, t0, c), []);
+});
+
+test('a finished plan stays finished when the policy is edited, unless the caller explicitly asks to start again', () => {
+  let state = startEscalation(policy, t0);
+  let now = t0;
+  for (let n = nextStep(policy, state, now, restart); n.kind === 'send' || n.kind === 'wait'; n = nextStep(policy, state, now, restart)) {
+    if (n.kind === 'wait') {
+      now = n.at;
+      continue;
+    }
+    const applied = applyStepPatch(state, n.patch);
+    assert.ok(applied);
+    assert.deepEqual(applied, n.state);
+    assert.equal(applied.finished, applied.sentCount === 6); // together with the last step, not before it
+    assert.equal(n.patch.set.escalateAt === null, n.patch.set.finished);
+    state = applied;
+  }
+  assert.deepEqual([state.sentCount, state.finished], [6, true]);
+  const edited: Policy = { ...policy, version: 2 };
+  for (const p of [policy, edited, { ...policy, id: 'other' }, { ...edited, levels: [] }]) {
+    for (const o of [opts, restart]) {
+      assert.deepEqual(nextStep(p, state, at(600), o), { kind: 'done' });
+      assert.deepEqual(pendingSteps(p, state, o), []);
+    }
+  }
+  const explicit = { repeatPauseMin: 20, onPolicyChange: 'restart_finished' } as const;
+  assert.deepEqual(nextStep(policy, state, at(600), explicit), { kind: 'done' }); // the same policy has nothing new to say
+  assert.deepEqual(pendingSteps(policy, state, explicit), []);
+  const cut = { ...state, sentCount: 2 }; // an ended plan of an unchanged policy does not go on, whatever the count says
+  assert.deepEqual(nextStep(policy, cut, at(600), explicit), { kind: 'done' });
+  assert.deepEqual(pendingSteps(policy, cut, explicit), []);
+  const again = nextStep(edited, state, at(600), explicit);
+  assert.equal(again.kind, 'send');
+  if (again.kind !== 'send') return;
+  assert.deepEqual([again.step.index, again.step.level, again.state.planBase, again.state.finished], [6, 1, 6, false]);
+  assert.equal(pendingSteps(edited, state, explicit).length, 6);
+  assert.equal(nextStep(edited, again.state, at(601), explicit).kind, 'wait');
+  // an unfinished plan restarts under both
+  const mid = sent(startEscalation(policy, t0), t0).state;
+  assert.equal(mid.finished, false);
+  for (const o of [restart, explicit]) assert.equal(nextStep(edited, mid, at(1), o).kind, 'send');
+  assert.equal(nextStep(edited, acknowledge(state, at(600)), at(601), explicit).kind, 'cancelled');
+});
+
+test('the finished flag of a stored state is checked: missing, or set before anything was sent', () => {
+  const s = startEscalation(policy, t0);
+  assert.equal(stateProblem({ ...s, finished: true }), 'finished');
+  const missing = { ...s };
+  Reflect.deleteProperty(missing, 'finished');
+  assert.deepEqual(nextStep(policy, missing, at(5), opts), { kind: 'invalid_state', field: 'finished' });
 });

@@ -261,7 +261,7 @@
         ".gitattributes",
         "scripts/harness/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "gate and tracker tests pass on Windows without weakening",
         "LF enforced",
@@ -269,13 +269,25 @@
       ],
       "evidence": [
         "gate GREEN; node --test: 1998 tests, 1996 pass, 0 fail, 2 skipped (macOS-only); fresh clone with autocrlf=true: all files LF, validate ok",
-        "I4 fixed: NoDefaultCurrentDirectoryInExePath for both calls; regression test fails without the fix; gate.test.mjs 61/61"
+        "I4 fixed: NoDefaultCurrentDirectoryInExePath for both calls; regression test fails without the fix; gate.test.mjs 61/61",
+        "gate GREEN at da2e9cc: core tests, 2000+ harness tests, validate; gate.test.mjs 61/61"
       ],
-      "review": "round 1: changes requested - I4: a pnpm.cmd/npm.cmd in the workspace directory is run instead of the real one (false GREEN on Windows); the rest accepted",
+      "review": "round 2: accepted by the independent reviewer; R1 (lookup of programs without cmd.exe in the current directory) is pre-existing and moved to T-007",
       "blockers": [],
       "retries": 1,
       "claimedBy": "claude",
-      "claimedAt": "2026-12-01T08:32:26.007Z"
+      "claimedAt": "2026-12-01T08:32:26.007Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "50ba04e51fa3e3f13099b62bcca4aacfb8e21ef06b04ba213e230872452caf34",
+          "head": "da2e9cc46581246f8550cf8d61f2a035477abc18",
+          "at": "2026-12-01T10:54:42.443Z"
+        },
+        "waived": null,
+        "review": "round 2: accepted by the independent reviewer; R1 (lookup of programs without cmd.exe in the current directory) is pre-existing and moved to T-007",
+        "skipped": [],
+        "at": "2026-12-01T10:54:51.853Z"
+      }
     },
     {
       "id": "T-005",
@@ -291,7 +303,7 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "EMPTY_TREE is the real git empty tree",
         "a failed git diff is not treated as no changes",

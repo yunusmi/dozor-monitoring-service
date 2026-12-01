@@ -1,124 +1,110 @@
-import { resolve } from "./fsm.ts";
-import type { AckOnResolve, ResolveReason } from "./fsm.ts";
-import { evaluateRound } from "./quorum.ts";
-import type { QuorumParams, Round } from "./quorum.ts";
-import { DAY_MS, isFiniteNumber, isPositive } from "./types.ts";
-import type { Expect, Incident, IncidentEventDraft, IncidentPatch, TimerCommand } from "./types.ts";
+import { isAckOnResolve, resolve } from './fsm.ts';
+import type { AckOnResolve, ResolveInput } from './fsm.ts';
+import type { RoundInput, RoundOutcome } from './round.ts';
+import { DAY_MS, isBool, isFiniteNumber, isPositive } from './types.ts';
+import type { Incident, IncidentChange } from './types.ts';
 
-export interface Closure {
-  readonly incidentId: string;
-  readonly incident: Incident;
-  readonly patch: IncidentPatch;
-  readonly expect: Expect;
-  readonly events: readonly IncidentEventDraft[];
-  readonly timers: readonly TimerCommand[];
+export interface Closure extends IncidentChange {
   // Per record: whether a recovery message belongs to this closure.
   readonly notifyRecovery: boolean;
 }
 
-export interface RecoveryDecision {
-  readonly closed: readonly Closure[];
-  // At least one closed record wants a recovery message.
-  readonly notifyRecovery: boolean;
-  readonly skipped: null | "stale_result" | "invalid_input" | "not_recovered";
+// null: already resolved (idempotent). "corrupt": the row cannot be trusted and stays open.
+export function closeIncident(incident: Incident, input: ResolveInput, recovery: boolean): Closure | null | 'corrupt' {
+  const r = resolve(incident, input);
+  if (r.kind === 'no_change') return null;
+  if (r.kind === 'error') return 'corrupt';
+  const { incidentId, patch, expect, events, timers } = r;
+  return { incidentId, incident: r.incident, patch, expect, events, timers, notifyRecovery: recovery };
 }
 
-// Q-25: which success closes the incident, judged on the newest round.
-//  - any_location: one location answered ok.
-//  - all_locations: every location that answered, answered ok.
-//  - not_failing_quorum: the round is not a confirmed failure and at least one location answered ok.
-export type RecoveryPolicy = "any_location" | "all_locations" | "not_failing_quorum";
-
-export interface CloseParams {
-  readonly recoveryPolicy: RecoveryPolicy;
-  // Q-31: is recovery sent for records that were opened muted by maintenance.
-  readonly recoveryForMaintenance: boolean;
-  readonly ackOnResolve: AckOnResolve;
-}
-
-export function closeIncident(
-  incident: Incident,
-  at: number,
-  reason: ResolveReason,
-  p: { ackOnResolve: AckOnResolve; recoveryForMaintenance: boolean; sendRecovery: boolean },
-): Closure | null {
-  const r = resolve(incident, { at, actorId: null, reason, ackOnResolve: p.ackOnResolve });
-  if (r.kind !== "changed") return null;
-  return {
-    incidentId: incident.id,
-    incident: r.incident,
-    patch: r.patch,
-    expect: r.expect,
-    events: r.events,
-    timers: r.timers,
-    notifyRecovery: p.sendRecovery && (!incident.maintenance || p.recoveryForMaintenance),
-  };
-}
-
-function roundRecovered(round: Round, quorum: QuorumParams, policy: RecoveryPolicy): boolean {
-  const real = round.results.filter((r) => !quorum.offlineLocations.has(r.location) && r.outcome !== "no_data");
-  const anyOk = real.some((r) => r.outcome === "ok");
-  if (policy === "any_location") return anyOk;
-  if (policy === "all_locations") return real.length > 0 && real.every((r) => r.outcome === "ok");
-  return anyOk && evaluateRound(round, quorum).outcome !== "fail";
-}
-
-// A successful round closes every open record of the check in that environment. It is decided from the stored
-// incidents passed in (not process memory) and is idempotent: already resolved records are skipped. A round
-// older than the last processed one, or older than the record's start, changes nothing.
-export function decideRecovery(input: {
-  at: number;
-  check: { readonly id: string; readonly envId: string };
-  round: Round;
-  quorum: QuorumParams;
-  lastProcessedAt: number | null;
-  incidents: readonly Incident[];
-  params: CloseParams;
-}): RecoveryDecision {
-  const { round, params } = input;
-  const out = (skipped: RecoveryDecision["skipped"]): RecoveryDecision => ({ closed: [], notifyRecovery: false, skipped });
-  if (!isFiniteNumber(input.at) || !isFiniteNumber(round.at)) return out("invalid_input");
-  if (input.lastProcessedAt !== null && round.at <= input.lastProcessedAt) return out("stale_result");
-  if (!roundRecovered(round, input.quorum, params.recoveryPolicy)) return out("not_recovered");
+// Q-43: the round did not confirm the failure, so every open record of the check in that environment closes. Decided from
+// the stored incidents passed in (not process memory) and idempotent. A round that is not newer than the one that opened the
+// record changes nothing: both are on the round clock.
+export function closeByRound(input: RoundInput, roundAt: number): RoundOutcome {
+  const { at, check, params } = input;
   const closed: Closure[] = [];
-  for (const i of input.incidents) {
-    if (i.kind !== "check" || i.rootCheckId !== input.check.id || i.envId !== input.check.envId) continue;
-    if (round.at < i.startedAt) continue;
-    const c = closeIncident(i, input.at, "auto", { ...params, sendRecovery: true });
-    if (c !== null) closed.push(c);
+  const corruptIncidentIds: string[] = [];
+  for (const i of input.openIncidents) {
+    if (i.kind !== 'check' || i.rootCheckId !== check.id || i.envId !== check.envId) continue;
+    if (i.openedRoundAt !== null && roundAt <= i.openedRoundAt) continue;
+    const resolution: ResolveInput = { at, actorId: null, reason: 'auto', ackOnResolve: params.ackOnResolve, roundAt };
+    const c = closeIncident(i, resolution, !i.maintenance || params.recoveryForMaintenance);
+    if (c === 'corrupt') corruptIncidentIds.push(i.id);
+    else if (c !== null) closed.push(c);
   }
-  return { closed, notifyRecovery: closed.some((c) => c.notifyRecovery), skipped: null };
+  if (closed.length === 0 && corruptIncidentIds.length === 0) return { action: 'none', reason: 'nothing_open' };
+  return { action: 'close', closed, notifyRecovery: closed.some((c) => c.notifyRecovery), corruptIncidentIds };
 }
 
 export interface OrphanCandidate {
   readonly incident: Incident;
   // When the check was deleted or disabled; null = it still exists and is enabled.
   readonly orphanedSince: number | null;
+  // RoundCursor.lastRoundAt of the check.
+  readonly lastRoundAt: number | null;
 }
 
 export type OrphanDecision =
-  | { readonly status: "ok"; readonly closed: readonly Closure[] }
-  | { readonly status: "invalid_params" };
+  | { readonly status: 'ok'; readonly closed: readonly Closure[]; readonly corruptIncidentIds: readonly string[] }
+  | { readonly status: 'invalid'; readonly field: string };
 
-// The janitor: open records of a removed/disabled check are closed after `orphanDays` (7 by BUSINESS_LOGIC).
-// Invalid numbers fail closed: nothing is closed.
+// The janitor: open records of a removed/disabled check are closed after `orphanDays` (7 by BUSINESS_LOGIC), without a
+// recovery message. Invalid numbers close nothing.
 export function decideOrphanClosures(input: {
   at: number;
   orphanDays: number;
   candidates: readonly OrphanCandidate[];
   ackOnResolve: AckOnResolve;
 }): OrphanDecision {
-  if (!isFiniteNumber(input.at) || !isPositive(input.orphanDays)) return { status: "invalid_params" };
-  const limit = input.orphanDays * DAY_MS;
+  const { at, ackOnResolve } = input;
+  if (!isFiniteNumber(at)) return { status: 'invalid', field: 'at' };
+  if (!isPositive(input.orphanDays)) return { status: 'invalid', field: 'orphanDays' };
+  if (!isAckOnResolve(ackOnResolve)) return { status: 'invalid', field: 'ackOnResolve' };
   const closed: Closure[] = [];
-  for (const { incident, orphanedSince } of input.candidates) {
-    if (!isFiniteNumber(orphanedSince) || input.at - orphanedSince < limit) continue;
-    const c = closeIncident(incident, input.at, "orphaned", {
-      ackOnResolve: input.ackOnResolve,
-      recoveryForMaintenance: false,
-      sendRecovery: false,
-    });
-    if (c !== null) closed.push(c);
+  const corruptIncidentIds: string[] = [];
+  for (const { incident, orphanedSince, lastRoundAt } of input.candidates) {
+    if (!isFiniteNumber(orphanedSince) || at - orphanedSince < input.orphanDays * DAY_MS) continue;
+    const c = closeIncident(incident, { at, actorId: null, reason: 'orphaned', ackOnResolve, roundAt: lastRoundAt }, false);
+    if (c === 'corrupt') corruptIncidentIds.push(incident.id);
+    else if (c !== null) closed.push(c);
   }
-  return { status: "ok", closed };
+  return { status: 'ok', closed, corruptIncidentIds };
+}
+
+export type AgentOnlineDecision =
+  | {
+      readonly status: 'ok';
+      readonly closed: readonly Closure[];
+      readonly notifyRecovery: boolean;
+      readonly corruptIncidentIds: readonly string[];
+    }
+  | { readonly status: 'invalid'; readonly field: string };
+
+// The agent is back: its offline incidents (all environments) close, idempotently. A heartbeat older than the incident (a
+// redelivered or late one) closes nothing.
+export function decideAgentOnline(input: {
+  at: number;
+  agentId: string;
+  // When the heartbeat was received, on the processing clock.
+  seenAt: number;
+  openIncidents: readonly Incident[];
+  params: { readonly recoveryForMaintenance: boolean; readonly ackOnResolve: AckOnResolve };
+}): AgentOnlineDecision {
+  const { at, seenAt, params } = input;
+  if (!isFiniteNumber(at)) return { status: 'invalid', field: 'at' };
+  if (!isFiniteNumber(seenAt)) return { status: 'invalid', field: 'seenAt' };
+  if (!isBool(params.recoveryForMaintenance)) return { status: 'invalid', field: 'params.recoveryForMaintenance' };
+  if (!isAckOnResolve(params.ackOnResolve)) return { status: 'invalid', field: 'params.ackOnResolve' };
+  const closed: Closure[] = [];
+  const corruptIncidentIds: string[] = [];
+  for (const i of input.openIncidents) {
+    if (i.kind !== 'agent_offline' || i.agentId !== input.agentId) continue;
+    if (seenAt < i.startedAt) continue;
+    const resolution: ResolveInput = { at, actorId: null, reason: 'auto', ackOnResolve: params.ackOnResolve, roundAt: null };
+    const c = closeIncident(i, resolution, !i.maintenance || params.recoveryForMaintenance);
+    if (c === 'corrupt') corruptIncidentIds.push(i.id);
+    else if (c !== null) closed.push(c);
+  }
+  return { status: 'ok', closed, notifyRecovery: closed.some((c) => c.notifyRecovery), corruptIncidentIds };
 }

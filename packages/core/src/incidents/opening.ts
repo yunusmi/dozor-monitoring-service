@@ -1,11 +1,19 @@
-import { evaluateFlapping } from "./flapping.ts";
-import type { FlapParams, RunOutcome } from "./flapping.ts";
-import { isSuppressedByMaintenance } from "./maintenance.ts";
-import type { MaintenanceWindow } from "./maintenance.ts";
-import { evaluateRound } from "./quorum.ts";
-import type { QuorumParams, QuorumResult, Round } from "./quorum.ts";
-import { cmp, expectOf, isFiniteNumber, isPositive } from "./types.ts";
-import type { Expect, Incident, IncidentEventDraft, IncidentPatch, Severity, TimerCommand } from "./types.ts";
+// What a confirmed and tripped failure does. Internal: the only caller is decideRound (round.ts), which guarantees that the
+// same round does not close anything.
+import { findRoot } from './grouping.ts';
+import type { DependencyInput } from './grouping.ts';
+import { isSuppressedByMaintenance } from './maintenance.ts';
+import type { MaintenanceWindow } from './maintenance.ts';
+import { expectOf, firstInvalid, isBool, isId, isNullOr, isPositive, isValidIncident, oneOf, scheduleEscalation } from './types.ts';
+import type {
+  ExpectKey,
+  Incident,
+  IncidentChange,
+  IncidentEventDraft,
+  IncidentPatch,
+  Severity,
+  TimerCommand,
+} from './types.ts';
 
 export interface CheckRef {
   readonly id: string;
@@ -14,279 +22,311 @@ export interface CheckRef {
   readonly severity: Severity;
 }
 
-// Either the dependency graph (service -> services it depends on), or a root already resolved by the caller.
-export type DependencyInput =
-  | { readonly kind: "graph"; readonly dependsOn: ReadonlyMap<string, readonly string[]> }
-  | { readonly kind: "resolved"; readonly rootIncidentId: string | null };
-
-// Q-16: whether a Warning -> Critical raise on an open incident changes it, and whether it notifies at once.
+// Q-16: whether a Warning -> Critical raise on an open incident changes it, and whether it notifies at once. A raise that
+// should notify while a window mutes the incident is not made yet: it stays due and happens on a failing round after it.
 export type SeverityRaisePolicy =
-  | { readonly mode: "ignore" }
-  | { readonly mode: "raise"; readonly notifyImmediately: boolean };
+  { readonly mode: 'ignore' } | { readonly mode: 'raise'; readonly notifyImmediately: boolean };
+
+// Q-31: a check that already has its own open incident while a dependency fails.
+//  - "own_first": it stays with its own incident.
+//  - "group_first_absorb_own": it goes to the dependency incident, and the own incident stays open but silent
+//    (groupedInto, no timers, no repeats) until the dependency incident is closed and the check still fails.
+//  - "group_first_keep_own": it goes to the dependency incident, and the own timers and repeats run beside the root's.
+export type OwnVsGrouping = 'own_first' | 'group_first_absorb_own' | 'group_first_keep_own';
 
 // Every field is an open product decision; none has a default.
 export interface OpenParams {
   readonly severityRaise: SeverityRaisePolicy; // Q-16
-  // Delay of the first escalation level; null = no policy, nothing is scheduled.
+  // The gap after the opening notification (oncall step 0); null = no policy, nothing is scheduled.
   readonly escalationDelayMs: number | null;
-  // Q-27: after an incident closes, "restart" ignores older rounds, "keep" lets them count again.
-  readonly windowAfterClose: "restart" | "keep";
-  // Q-31: a check that already has its own open incident while a dependency fails.
-  readonly ownVsGrouping: "own_first" | "group_first";
-  // Q-29: a root that is muted by maintenance while the new alert is not in a window.
-  readonly groupIntoMutedRoot: "group" | "open_own";
-  // Q-28: a critical alert grouped into a warning or acknowledged root.
-  readonly criticalIntoQuietRoot: "silent" | "notify";
+  readonly ownVsGrouping: OwnVsGrouping; // Q-31
+  // Q-29: an alert that is not in a window itself and a root that is muted by one: join it, or look past it.
+  readonly groupIntoMutedRoot: 'group' | 'open_own';
+  // Q-29: whether a window mutes an incident that was opened before it.
+  readonly muteExistingDuringWindow: boolean;
   // Whether A -> B -> C groups A into C's incident while B itself is healthy.
   readonly groupThroughHealthyService: boolean;
 }
 
+// Whether the newly failed critical check of this alert row has already had its one notification (Q-28):
+//  - "none": the check has not been critical in this incident yet;
+//  - "owed": it became critical while the incident was muted, the notification is still due;
+//  - "done": notified, or somebody was being woken for it anyway.
+export type AlertWake = 'none' | 'owed' | 'done';
+
+// A row of incident_alerts(incident_id, check_id, first_at, last_at, count) + wake.
 export interface ExistingAlert {
   readonly incidentId: string;
   readonly checkId: string;
+  readonly wake: AlertWake;
 }
 
-export interface OpenInput {
+// isNew: INSERT (first_at = last_at = at, count = 1), an existing row is a conflict. Otherwise UPDATE last_at = at,
+// count = count + 1, wake = wake WHERE wake = expectWake; zero rows are a conflict. See Expect for what a conflict means.
+export interface AlertUpsert {
+  readonly incidentId: string;
+  readonly checkId: string;
+  readonly at: number;
+  readonly isNew: boolean;
+  readonly expectWake: AlertWake | null;
+  readonly wake: AlertWake;
+}
+
+export interface FailureContext {
   // Processing time; becomes started_at of a new incident.
   readonly at: number;
   readonly check: CheckRef;
-  // Recent rounds of the check in this environment, oldest -> newest; the last one is the current run.
-  readonly rounds: readonly Round[];
-  readonly quorum: QuorumParams;
-  readonly flap: FlapParams;
-  // Time of the newest round already processed; an older or equal one changes nothing.
-  readonly lastProcessedAt: number | null;
-  // resolved_at of the check's most recent closed incident (for windowAfterClose).
-  readonly lastClosedAt: number | null;
+  // Open incidents of the environment; resolved ones and other environments are ignored.
   readonly openIncidents: readonly Incident[];
-  readonly existingAlerts: readonly ExistingAlert[];
+  // Alert rows of this check in the open incidents.
+  readonly alerts: readonly ExistingAlert[];
   readonly dependency: DependencyInput;
   readonly maintenanceWindows: readonly MaintenanceWindow[];
   readonly newIncidentId: string;
   readonly params: OpenParams;
 }
 
-// Upsert of incident_alerts(incident_id, check_id, first_at, last_at, count).
-export interface AlertUpsert {
-  readonly incidentId: string;
-  readonly checkId: string;
-  readonly at: number;
-  readonly isNew: boolean;
+export type FailureOutcome =
+  // The precondition of the insert is the unique index of one open incident per check and environment; a violation is a
+  // conflict like any other (see Expect).
+  | {
+      readonly action: 'open';
+      readonly incident: Incident;
+      readonly events: readonly IncidentEventDraft[];
+      readonly timers: readonly TimerCommand[];
+      readonly alert: AlertUpsert;
+      readonly notify: boolean;
+    }
+  // The check's own incident is still open.
+  | { readonly action: 'update'; readonly change: IncidentChange; readonly alert: AlertUpsert; readonly notify: boolean }
+  // The alert joins a dependency incident; `absorbed` is the change of the check's own incident, if there is one to silence.
+  | {
+      readonly action: 'group';
+      readonly change: IncidentChange;
+      readonly alert: AlertUpsert;
+      readonly absorbed: IncidentChange | null;
+      readonly notify: boolean;
+    };
+
+export function invalidOpenField(input: FailureContext): string | null {
+  const { check, params: p } = input;
+  return firstInvalid([
+    ['check.serviceId', isId(check.serviceId)],
+    ['check.severity', oneOf(check.severity, 'warning', 'critical')],
+    ['newIncidentId', isId(input.newIncidentId)],
+    ['alerts', input.alerts.every((a) => oneOf(a.wake, 'none', 'owed', 'done'))],
+    ['dependency.kind', oneOf(input.dependency.kind, 'graph', 'resolved')],
+    ['params.severityRaise', oneOf(p.severityRaise.mode, 'ignore', 'raise')],
+    ['params.severityRaise', p.severityRaise.mode !== 'raise' || isBool(p.severityRaise.notifyImmediately)],
+    ['params.escalationDelayMs', isNullOr(p.escalationDelayMs, isPositive)],
+    ['params.ownVsGrouping', oneOf(p.ownVsGrouping, 'own_first', 'group_first_absorb_own', 'group_first_keep_own')],
+    ['params.groupIntoMutedRoot', oneOf(p.groupIntoMutedRoot, 'group', 'open_own')],
+    ['params.muteExistingDuringWindow', isBool(p.muteExistingDuringWindow)],
+    ['params.groupThroughHealthyService', isBool(p.groupThroughHealthyService)],
+  ]);
 }
 
-export type NoneReason =
-  | "invalid_input"
-  | "stale_result"
-  | "current_run_not_failed"
-  | "flapping_not_tripped"
-  | "flapping_invalid_params"
-  | "quorum_not_confirmed"
-  | "quorum_misconfigured"
-  | "quorum_invalid_params";
+const READ: readonly ExpectKey[] = ['status', 'severity', 'maintenance', 'groupedInto'];
+const READ_TO_NOTIFY: readonly ExpectKey[] = [...READ, 'escalationLevel', 'escalateAt', 'lastNotifiedAt'];
 
-interface DecisionBase {
-  // Reported on every decision: fewer cloud locations selected than min_locations.
-  readonly quorumMisconfigured: boolean;
+// null: the row of the check's own incident is corrupt, nothing can be decided.
+export function decideFailure(input: FailureContext, roundAt: number): FailureOutcome | null {
+  const { at, check, params } = input;
+  const open = input.openIncidents.filter((i) => i.kind === 'check' && i.status !== 'resolved' && i.envId === check.envId);
+  const own = open.find((i) => i.rootCheckId === check.id) ?? null;
+  if (own !== null && !isValidIncident(own)) return null;
+  const inWindow = (serviceId: string | null): boolean =>
+    serviceId !== null && isSuppressedByMaintenance(input.maintenanceWindows, serviceId, at);
+  const checkInWindow = inWindow(check.serviceId);
+  const isMuted = (i: Incident, serviceId: string | null): boolean =>
+    i.maintenance || (params.muteExistingDuringWindow && inWindow(serviceId));
+
+  if (own === null || params.ownVsGrouping !== 'own_first') {
+    const root = findRoot({
+      serviceId: check.serviceId,
+      ownId: own?.id ?? null,
+      open,
+      dependency: input.dependency,
+      groupThroughHealthyService: params.groupThroughHealthyService,
+      accepts: (r) =>
+        !isMuted(r, r.rootServiceId) ||
+        // A muted root must not silence an incident that already speaks for itself.
+        ((checkInWindow || params.groupIntoMutedRoot === 'group') &&
+          (own === null || own.groupedInto === r.id || isMuted(own, check.serviceId))),
+    });
+    if (root !== null) return group(input, root, own, checkInWindow || isMuted(root, root.rootServiceId));
+  }
+  if (own !== null) return updateOwn(input, own, isMuted(own, check.serviceId));
+  return openNew(input, roundAt, checkInWindow);
 }
 
-interface Touch extends DecisionBase {
-  readonly incidentId: string;
-  readonly incident: Incident;
-  readonly patch: IncidentPatch;
-  readonly expect: Expect;
-  readonly alert: AlertUpsert;
+interface Raise {
+  readonly severity?: Severity;
   readonly events: readonly IncidentEventDraft[];
   readonly notify: boolean;
 }
 
-export type OpenDecision =
-  | (DecisionBase & { readonly action: "none"; readonly reason: NoneReason })
-  | (Touch & { readonly action: "update_last_alert" })
-  | (Touch & { readonly action: "group" })
-  | (DecisionBase & {
-      readonly action: "open";
-      readonly incident: Incident;
-      readonly alert: AlertUpsert;
-      readonly events: readonly IncidentEventDraft[];
-      readonly timers: readonly TimerCommand[];
-      readonly notify: boolean;
-    });
-
-// Services reachable through "depends on" edges, excluding the start. Safe on cycles. A service is expanded
-// further only if `expand` allows it (used to stop at healthy services).
-export function transitiveDependencies(
-  dependsOn: ReadonlyMap<string, readonly string[]>,
-  serviceId: string,
-  expand: (service: string) => boolean = () => true,
-): ReadonlySet<string> {
-  const seen = new Set<string>();
-  const stack = [...(dependsOn.get(serviceId) ?? [])];
-  while (stack.length > 0) {
-    const next = stack.pop();
-    if (next === undefined || seen.has(next)) continue;
-    seen.add(next);
-    if (expand(next)) stack.push(...(dependsOn.get(next) ?? []));
+// Q-16. Only warning -> critical, never down.
+function raiseSeverity(target: Incident, input: FailureContext, muted: boolean): Raise {
+  const policy = input.params.severityRaise;
+  if (policy.mode !== 'raise' || target.severity !== 'warning' || input.check.severity !== 'critical') {
+    return { events: [], notify: false };
   }
-  seen.delete(serviceId);
-  return seen;
+  // Nobody has been told about a labelled incident yet: its lift will notify with the new severity.
+  if (policy.notifyImmediately && muted && !target.maintenance) return { events: [], notify: false };
+  return {
+    severity: 'critical',
+    events: [
+      {
+        type: 'note',
+        at: input.at,
+        actorId: null,
+        data: { kind: 'severity_raised', from: 'warning', to: 'critical' },
+      },
+    ],
+    notify: policy.notifyImmediately && !muted,
+  };
 }
 
-const isOpen = (i: Incident): boolean => i.status !== "resolved";
+const notified = (at: number, reason: string): IncidentEventDraft => ({ type: 'notified', at, actorId: null, data: { reason } });
 
-function findRootIncident(input: OpenInput, open: readonly Incident[]): Incident | null {
-  const { check, dependency, params } = input;
-  if (dependency.kind === "resolved") {
-    if (dependency.rootIncidentId === null) return null;
-    return open.find((i) => i.id === dependency.rootIncidentId) ?? null;
-  }
-  const failed = new Set(open.map((i) => i.rootServiceId).filter((s): s is string => s !== null));
-  const reach = transitiveDependencies(
-    dependency.dependsOn,
-    check.serviceId,
-    params.groupThroughHealthyService ? () => true : (s) => failed.has(s),
-  );
-  const candidates = open.filter((i) => i.rootServiceId !== null && i.rootServiceId !== check.serviceId && reach.has(i.rootServiceId));
-  // The root cause is the most upstream failed service: one that does not depend on another candidate.
-  const roots = candidates.filter((c) => {
-    if (c.rootServiceId === null) return false;
-    const deps = transitiveDependencies(dependency.dependsOn, c.rootServiceId);
-    return !candidates.some((o) => o.rootServiceId !== null && o.rootServiceId !== c.rootServiceId && deps.has(o.rootServiceId));
-  });
-  const pool = roots.length > 0 ? roots : candidates; // a cycle leaves no clear root: fall back to all
-  return [...pool].sort((a, b) => a.startedAt - b.startedAt || cmp(a.id, b.id))[0] ?? null;
-}
-
-// Patch/events/notify for an alert that lands on an already open incident (own or a grouping root).
+// Every change of an incident by a failing round: last_alert, an optional raise, an optional notification.
 function touch(
   target: Incident,
-  check: CheckRef,
   at: number,
-  params: OpenParams,
-  opts: { muted: boolean; quietRule: boolean },
-): { patch: IncidentPatch; events: IncidentEventDraft[]; notify: boolean } {
-  const patch: IncidentPatch = { lastAlertAt: at };
-  const events: IncidentEventDraft[] = [];
-  let raised = false;
-  if (params.severityRaise.mode === "raise" && target.severity === "warning" && check.severity === "critical") {
-    patch.severity = "critical";
-    raised = true;
-    events.push({ type: "note", at, actorId: null, data: { kind: "severity_raised", from: "warning", to: "critical" } });
-  }
-  const quiet = target.severity === "warning" || target.status === "acknowledged";
-  let reason: string | null = null;
-  if (!opts.muted) {
-    if (raised && params.severityRaise.mode === "raise" && params.severityRaise.notifyImmediately) reason = "severity_raised";
-    else if (opts.quietRule && check.severity === "critical" && quiet && params.criticalIntoQuietRoot === "notify") {
-      reason = "critical_in_quiet_root";
-    }
-  }
-  if (reason !== null) {
-    patch.lastNotifiedAt = at;
-    events.push({ type: "notified", at, actorId: null, data: { reason } });
-  }
-  return { patch, events, notify: reason !== null };
+  raise: Raise,
+  extra: {
+    patch: IncidentPatch;
+    events: readonly IncidentEventDraft[];
+    timers: readonly TimerCommand[];
+    reason: string | null;
+  },
+): IncidentChange {
+  const patch: IncidentPatch = { lastAlertAt: Math.max(target.lastAlertAt ?? at, at), ...extra.patch };
+  if (raise.severity !== undefined) patch.severity = raise.severity;
+  const reason = raise.notify ? 'severity_raised' : extra.reason;
+  if (reason !== null) patch.lastNotifiedAt = at;
+  return {
+    incidentId: target.id,
+    incident: { ...target, ...patch },
+    patch,
+    expect: expectOf(target, ...(reason === null ? READ : READ_TO_NOTIFY)),
+    events: [...extra.events, ...raise.events, ...(reason === null ? [] : [notified(at, reason)])],
+    timers: extra.timers,
+  };
 }
 
-function validParams(p: OpenParams): boolean {
-  return (
-    (p.escalationDelayMs === null || isPositive(p.escalationDelayMs)) &&
-    (p.severityRaise.mode === "ignore" || p.severityRaise.mode === "raise")
-  );
-}
+const notifies = (c: IncidentChange): boolean => c.patch.lastNotifiedAt !== undefined;
 
-// BUSINESS_LOGIC 4 "Opening": flapping and quorum over the same rounds, only on a failed current run.
-export function decideOpening(input: OpenInput): OpenDecision {
-  const { at, check, params } = input;
-  const none = (reason: NoneReason, quorum?: QuorumResult): OpenDecision => ({
-    action: "none",
-    reason,
-    quorumMisconfigured: quorum !== undefined && quorum.status !== "invalid_params" && quorum.misconfigured,
-  });
-  const current = input.rounds[input.rounds.length - 1];
-  if (!isFiniteNumber(at) || !validParams(params) || current === undefined || !isFiniteNumber(current.at)) {
-    return none("invalid_input");
-  }
-  if (input.lastProcessedAt !== null && current.at <= input.lastProcessedAt) return none("stale_result");
-
-  const evaluated = input.rounds.map((r) => ({ at: r.at, ...evaluateRound(r, input.quorum) }));
-  const cur = evaluated[evaluated.length - 1];
-  if (cur === undefined) return none("invalid_input");
-  if (cur.quorum.status === "invalid_params") return none("quorum_invalid_params");
-  if (cur.outcome !== "fail") {
-    if (cur.rawFailing > 0) return none(cur.quorum.misconfigured ? "quorum_misconfigured" : "quorum_not_confirmed", cur.quorum);
-    return none("current_run_not_failed", cur.quorum);
-  }
-  const closedAt = input.lastClosedAt;
-  const counted: RunOutcome[] = evaluated
-    .filter((e) => params.windowAfterClose === "keep" || closedAt === null || e.at > closedAt)
-    .map((e) => e.outcome);
-  const flap = evaluateFlapping(counted, input.flap);
-  if (flap.status === "invalid_params") return none("flapping_invalid_params", cur.quorum);
-  if (flap.status !== "tripped") return none("flapping_not_tripped", cur.quorum);
-
-  const base: DecisionBase = { quorumMisconfigured: cur.quorum.misconfigured };
-  const open = input.openIncidents.filter((i) => isOpen(i) && i.kind === "check" && i.envId === check.envId);
-  const own = open.find((i) => i.rootCheckId === check.id);
-  const checkSuppressed = isSuppressedByMaintenance(input.maintenanceWindows, check.serviceId, at);
-  const alertFor = (incidentId: string): AlertUpsert => ({
+function alertRow(input: FailureContext, incidentId: string, wake: (before: AlertWake) => AlertWake): AlertUpsert {
+  const row = input.alerts.find((a) => a.incidentId === incidentId && a.checkId === input.check.id);
+  return {
     incidentId,
-    checkId: check.id,
-    at,
-    isNew: !input.existingAlerts.some((a) => a.incidentId === incidentId && a.checkId === check.id),
+    checkId: input.check.id,
+    at: input.at,
+    isNew: row === undefined,
+    expectWake: row?.wake ?? null,
+    wake: wake(row?.wake ?? 'none'),
+  };
+}
+
+function group(input: FailureContext, root: Incident, own: Incident | null, muted: boolean): FailureOutcome {
+  const { at, check, params } = input;
+  const raise = raiseSeverity(root, input, muted);
+  // Judged before the raise: the people were woken for a warning, or somebody acknowledged something else.
+  const quiet = root.severity === 'warning' || root.status === 'acknowledged';
+  const ownAlreadyWoke = own !== null && own.severity === 'critical' && own.lastNotifiedAt !== null;
+  const alert = alertRow(input, root.id, (before) => {
+    if (check.severity !== 'critical' || before === 'done') return before;
+    return muted && !ownAlreadyWoke ? 'owed' : 'done';
   });
+  // Q-28: one notification per newly failed critical check in a quiet incident. The alert row remembers it, so neither the
+  // next failing round nor a redelivery repeats it, and one that fell into a window is made up for after it.
+  const wakes = alert.wake === 'done' && alert.expectWake !== 'done' && quiet && !ownAlreadyWoke;
+  const change = touch(root, at, raise, {
+    patch: {},
+    events: alert.isNew
+      ? [{ type: 'grouped', at, actorId: null, data: { checkId: check.id, serviceId: check.serviceId } }]
+      : [],
+    timers: [],
+    reason: wakes ? 'critical_in_quiet_root' : null,
+  });
+  const absorbs = params.ownVsGrouping === 'group_first_absorb_own' && own !== null && own.groupedInto !== root.id;
+  return { action: 'group', change, alert, absorbed: absorbs ? absorb(own, root, at) : null, notify: notifies(change) };
+}
 
-  let root: Incident | null = null;
-  if (own === undefined || params.ownVsGrouping === "group_first") {
-    root = findRootIncident(input, open.filter((i) => i.id !== own?.id));
-    if (root !== null && root.maintenance && !checkSuppressed && params.groupIntoMutedRoot === "open_own") root = null;
-  }
+function absorb(own: Incident, root: Incident, at: number): IncidentChange {
+  const patch: IncidentPatch = { groupedInto: root.id, escalateAt: null };
+  return {
+    incidentId: own.id,
+    incident: { ...own, ...patch },
+    patch,
+    expect: expectOf(own, 'status', 'severity', 'escalateAt', 'groupedInto', 'lastNotifiedAt'),
+    events: [{ type: 'note', at, actorId: null, data: { kind: 'absorbed', rootIncidentId: root.id } }],
+    timers: [{ kind: 'cancel', incidentId: own.id, name: 'escalate' }],
+  };
+}
 
-  if (root !== null) {
-    const t = touch(root, check, at, params, { muted: root.maintenance || checkSuppressed, quietRule: true });
-    const alert = alertFor(root.id);
-    const events = [...(alert.isNew ? [groupedEvent(at, check)] : []), ...t.events];
-    return { ...base, action: "group", incidentId: root.id, incident: { ...root, ...t.patch }, patch: t.patch, expect: expectOf(root), alert, events, notify: t.notify };
-  }
+function updateOwn(input: FailureContext, own: Incident, muted: boolean): FailureOutcome {
+  const { at, params } = input;
+  const alert = alertRow(input, own.id, () => 'done');
+  const raise = raiseSeverity(own, input, muted);
+  // The dependency incident that spoke for this one is gone and the check still fails: the own incident speaks again. While a
+  // window mutes it, it stays absorbed, so nothing is lost.
+  const released = own.groupedInto !== null && !muted;
+  const speaks = released && own.status === 'triggered';
+  const escalateAt = speaks && params.escalationDelayMs !== null ? at + params.escalationDelayMs : null;
+  const patch: IncidentPatch = {};
+  if (released) patch.groupedInto = null;
+  if (escalateAt !== null) patch.escalateAt = escalateAt;
+  const change = touch(own, at, raise, {
+    patch,
+    events: released ? [{ type: 'note', at, actorId: null, data: { kind: 'released', rootIncidentId: own.groupedInto } }] : [],
+    timers: escalateAt === null ? [] : [scheduleEscalation(own, escalateAt)],
+    reason: speaks ? 'dependency_closed' : null,
+  });
+  return { action: 'update', change, alert, notify: notifies(change) };
+}
 
-  if (own !== undefined) {
-    const t = touch(own, check, at, params, { muted: own.maintenance, quietRule: false });
-    return { ...base, action: "update_last_alert", incidentId: own.id, incident: { ...own, ...t.patch }, patch: t.patch, expect: expectOf(own), alert: alertFor(own.id), events: t.events, notify: t.notify };
-  }
-
-  const notify = !checkSuppressed;
-  const escalateAt = notify && params.escalationDelayMs !== null ? at + params.escalationDelayMs : null;
+// BUSINESS_LOGIC 4, opening, 4 and 5.
+function openNew(input: FailureContext, roundAt: number, muted: boolean): FailureOutcome {
+  const { at, check, params } = input;
+  const escalateAt = !muted && params.escalationDelayMs !== null ? at + params.escalationDelayMs : null;
   const incident: Incident = {
     id: input.newIncidentId,
-    kind: "check",
+    kind: 'check',
     envId: check.envId,
     rootCheckId: check.id,
     rootServiceId: check.serviceId,
     agentId: null,
     severity: check.severity,
-    status: "triggered",
+    status: 'triggered',
     startedAt: at,
     ackedAt: null,
     ackedBy: null,
     resolvedAt: null,
     escalated: false,
     escalationLevel: 0,
-    lastNotifiedAt: notify ? at : null,
+    lastNotifiedAt: muted ? null : at,
     lastAlertAt: at,
     escalateAt,
-    maintenance: checkSuppressed,
+    maintenance: muted,
+    groupedInto: null,
+    openedRoundAt: roundAt,
+    closedRoundAt: null,
   };
-  const events: IncidentEventDraft[] = [
-    { type: "opened", at, actorId: null, data: { checkId: check.id, severity: check.severity, maintenance: checkSuppressed } },
-  ];
-  if (notify) events.push({ type: "notified", at, actorId: null, data: { reason: "opened" } });
-  const timers: TimerCommand[] =
-    escalateAt === null ? [] : [{ kind: "schedule", incidentId: incident.id, name: "escalate", at: escalateAt }];
-  return { ...base, action: "open", incident, alert: { incidentId: incident.id, checkId: check.id, at, isNew: true }, events, timers, notify };
+  const opened: IncidentEventDraft = {
+    type: 'opened',
+    at,
+    actorId: null,
+    data: { checkId: check.id, severity: check.severity, maintenance: muted },
+  };
+  return {
+    action: 'open',
+    incident,
+    events: muted ? [opened] : [opened, notified(at, 'opened')],
+    timers: escalateAt === null ? [] : [scheduleEscalation(incident, escalateAt)],
+    alert: { incidentId: incident.id, checkId: check.id, at, isNew: true, expectWake: null, wake: 'done' },
+    notify: !muted,
+  };
 }
-
-const groupedEvent = (at: number, check: CheckRef): IncidentEventDraft => ({
-  type: "grouped",
-  at,
-  actorId: null,
-  data: { checkId: check.id, serviceId: check.serviceId },
-});

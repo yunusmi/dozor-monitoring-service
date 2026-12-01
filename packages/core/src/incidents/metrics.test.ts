@@ -13,6 +13,24 @@ test("MTTA and MTTR", () => {
   assert.equal(meanMs([]), null);
 });
 
+test("durations are never negative and a broken number is no duration", () => {
+  assert.equal(timeToAck({ startedAt: 100, ackedAt: 40 }), 0);
+  assert.equal(timeToResolve({ startedAt: 100, resolvedAt: 40 }), 0);
+  const none: unknown = undefined;
+  for (const bad of [NaN, Infinity, none as number]) {
+    assert.equal(timeToAck({ startedAt: 100, ackedAt: bad }), null);
+    assert.equal(timeToAck({ startedAt: bad, ackedAt: 100 }), null);
+    assert.equal(timeToResolve({ startedAt: 100, resolvedAt: bad }), null);
+    assert.equal(meanMs([100, bad, 300]), 200);
+  }
+});
+
+test("deploy link: a deploy with a broken time is ignored, a broken start is a typed result", () => {
+  assert.deepEqual(link([deploy("a", NaN)], 30 * MINUTE_MS), { status: "none" });
+  const bad = { incident: { envId: "prod", startedAt: NaN }, relatedServiceIds: new Set(["svc-1"]), deploys: [], windowMs: 1 };
+  assert.deepEqual(findDeployLink(bad), { status: "invalid_params" });
+});
+
 const S = 10 * DAY_MS;
 const deploy = (id: string, at: number, over: Partial<{ envId: string; serviceId: string }> = {}) => ({
   id,
@@ -69,4 +87,10 @@ test("deploy link: invalid window fails closed with a typed result", () => {
   for (const w of [0, -1, NaN, undefined as unknown as number]) {
     assert.deepEqual(link([deploy("a", S - 1)], w), { status: "invalid_params" });
   }
+});
+
+test('deploy link: an older deploy never wins by its id', () => {
+  const r = link([deploy('a', S - MINUTE_MS), deploy('z', S - 2 * MINUTE_MS)], 30 * MINUTE_MS);
+  assert.equal(r.status === 'linked' && r.link.deployId, 'a');
+  assert.deepEqual([MINUTE_MS, DAY_MS], [60_000, 86_400_000]);
 });

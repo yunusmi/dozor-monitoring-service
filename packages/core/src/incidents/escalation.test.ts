@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { escalate } from './escalation.ts';
+import type { EscalateInput, EscalateParams, EscalateResult } from './escalation.ts';
+import { escalateInput, escalateParams, incident, scope, Store, txOfEscalation, window, World } from './fixtures.ts';
+import type { Incident } from './types.ts';
+
+const none: unknown = undefined;
+const DUE = 1_300_000;
+const armed = (over: Partial<Incident> = {}) => incident({ escalateAt: DUE, ...over });
+const run = (over: Partial<Incident> = {}, input: Partial<EscalateInput> = {}) => escalate(armed(over), escalateInput(input));
+const manual = { kind: 'manual', actorId: 'u1' } as const;
+const what = (r: EscalateResult): string =>
+  r.kind === 'changed' ? 'changed' : r.kind === 'error' ? `error:${r.error.code}` : `${r.kind}:${r.reason}`;
+const with_ = (over: Partial<EscalateParams>): Partial<EscalateInput> => ({ params: escalateParams(over) });
+
+const fullExpect = {
+  status: 'triggered',
+  escalationLevel: 0,
+  escalateAt: DUE,
+  maintenance: false,
+  groupedInto: null,
+  lastNotifiedAt: 1_000_000,
+};
+
+test('timer: the whole decision - flag, index, notified time, next timer, preconditions', () => {
+  const i = armed();
+  const patch = { escalated: true, escalationLevel: 1, escalateAt: DUE + 600_000, lastNotifiedAt: DUE };
+  assert.deepEqual(run(), {
+    kind: 'changed',
+    incidentId: 'inc-1',
+    incident: { ...i, ...patch },
+    patch,
+    expect: fullExpect,
+    events: [
+      { type: 'escalated', at: DUE, actorId: null, data: { index: 1, trigger: 'timer' } },
+      { type: 'notified', at: DUE, actorId: null, data: { reason: 'escalation', index: 1 } },
+    ],
+    timers: [
+      { kind: 'cancel', incidentId: 'inc-1', name: 'escalate' },
+      { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: DUE + 600_000, index: 2 },
+    ],
+    notify: true,
+  });
+});
+
+test('timer: the last step of the plan clears the timer', () => {
+  const r = run({}, { step: { index: 1, gapMs: null } });
+  assert.equal(r.kind === 'changed' && r.patch.escalateAt, null);
+  assert.deepEqual(r.kind === 'changed' && r.timers, [{ kind: 'cancel', incidentId: 'inc-1', name: 'escalate' }]);
+});
+
+test('N10: a gap of 0 is legal, the next step is due at once', () => {
+  const r = run({}, { step: { index: 1, gapMs: 0 } });
+  assert.equal(r.kind === 'changed' && r.patch.escalateAt, DUE);
+  const next = r.kind === 'changed' ? escalate(r.incident, escalateInput({ step: { index: 2, gapMs: 600_000 } })) : r;
+  assert.equal(what(next), 'changed');
+});
+
+test('N10: the index is global and 0-based - a second cycle is not mistaken for a redelivery', () => {
+  // Two levels repeated once: oncall's PlanStep (index, cycle, level) = (0,0,1) (1,0,2) (2,1,1) (3,1,2). Index 0 is the opening.
+  const world = new World({ checks: [], gapsMs: [300_000, 600_000, 300_000] });
+  world.store.put(armed());
+  const seen: unknown[] = [];
+  for (const at of [1_300_000, 1_900_000, 2_200_000, 9_000_000]) {
+    world.fireTimers(at);
+    const i = world.store.get('inc-1');
+    seen.push([i.escalationLevel, i.escalateAt]);
+  }
+  assert.deepEqual(seen, [[1, 1_900_000], [2, 2_200_000], [3, null], [3, null]]); // prettier-ignore
+  assert.equal(world.count('escalation'), 3);
+  // Passing the 1-based level of the second cycle instead of the index loses the step: it looks like an old one.
+  const level1 = escalate(armed({ escalationLevel: 1 }), escalateInput({ step: { index: 1, gapMs: null } }));
+  assert.equal(what(level1), 'no_change:already_applied');
+});
+
+test('timer redelivery: the step is already taken', () => {
+  const i = armed({ escalationLevel: 1, escalateAt: DUE + 600_000 });
+  assert.deepEqual(escalate(i, escalateInput()), { kind: 'no_change', incident: i, reason: 'already_applied' });
+});
+
+test('a skipped index is a typed error', () => {
+  const r = run({}, { step: { index: 2, gapMs: null } });
+  const error = { code: 'index_mismatch', action: 'escalate', from: 'triggered', field: 'step.index' };
+  assert.deepEqual(r, { kind: 'error', error });
+});
+
+test('N3: a timer that is 1 ms early is re-armed at its instant, exactly due it escalates', () => {
+  const i = armed();
+  assert.deepEqual(run({}, { at: DUE - 1 }), {
+    kind: 'rearm',
+    reason: 'not_due',
+    rearmAt: DUE,
+    incidentId: 'inc-1',
+    incident: i,
+    patch: { escalateAt: DUE },
+    expect: fullExpect,
+    events: [],
+    timers: [
+      { kind: 'cancel', incidentId: 'inc-1', name: 'escalate' },
+      { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: DUE, index: 1 },
+    ],
+  });
+  assert.equal(what(run({}, { at: DUE })), 'changed');
+  assert.equal(what(run({}, { at: DUE + 3_600_000 })), 'changed');
+});
+
+const rearmed = (r: EscalateResult) =>
+  r.kind === 'rearm' && [r.reason, r.rearmAt, r.patch.escalateAt, r.incident.escalateAt, r.timers[1], r.incident.escalationLevel];
+const schedule = (at: number) => ({ kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at, index: 1 });
+
+test('N3: a window mutes an incident opened before it, and the timer moves to the end of the window', () => {
+  const mute = scope([window(DUE - 10, DUE + 500)]);
+  assert.deepEqual(rearmed(run({}, { mute })), ['window', DUE + 500, DUE + 500, DUE + 500, schedule(DUE + 500), 0]);
+  // Adjacent windows are followed to the end of the last one.
+  const chain = scope([window(DUE + 500, DUE + 900), window(DUE - 10, DUE + 500)]);
+  assert.deepEqual(rearmed(run({}, { mute: chain }))?.valueOf(), ['window', DUE + 900, DUE + 900, DUE + 900, schedule(DUE + 900), 0]);
+  assert.equal(what(run({}, { mute, ...with_({ muteExistingDuringWindow: false }) })), 'changed');
+  assert.equal(what(run({}, { mute: scope([window(DUE - 10, DUE)]) })), 'changed');
+  assert.equal(what(run({}, { mute: scope([window(DUE - 10, DUE + 10, 'svc-9')]) })), 'changed');
+});
+
+test('N3: a muted timer is not lost - it escalates as soon as the window is over', () => {
+  const world = new World({ checks: [], gapsMs: [300_000], windows: [window(DUE - 10, DUE + 500)] });
+  world.store.put(armed());
+  world.fireTimers(DUE);
+  assert.deepEqual([world.store.get('inc-1').escalateAt, world.count('escalation')], [DUE + 500, 0]);
+  world.fireTimers(DUE + 499);
+  assert.equal(world.count('escalation'), 0);
+  world.fireTimers(DUE + 500);
+  assert.deepEqual([world.store.get('inc-1').escalationLevel, world.count('escalation')], [1, 1]);
+  assert.deepEqual(world.store.problems(), []);
+});
+
+test('N3: a labelled incident waits for the window, then for the lift, or stops by policy', () => {
+  const label = { maintenance: true };
+  const mute = scope([window(DUE - 10, DUE + 500)]);
+  assert.deepEqual(rearmed(run(label, { mute })), ['label', DUE + 500, DUE + 500, DUE + 500, schedule(DUE + 500), 0]);
+  assert.deepEqual(rearmed(run(label)), ['label', DUE + 30_000, DUE + 30_000, DUE + 30_000, schedule(DUE + 30_000), 0]);
+  // The label mutes whatever the parameter for incidents opened before a window says.
+  assert.equal(what(run(label, { mute, ...with_({ muteExistingDuringWindow: false }) })), 'rearm:label');
+  const i = armed(label);
+  assert.deepEqual(run(label, with_({ onWindowEnd: 'keep_muted' })), {
+    kind: 'stop',
+    reason: 'label_kept',
+    incidentId: 'inc-1',
+    incident: { ...i, escalateAt: null },
+    patch: { escalateAt: null },
+    expect: { ...fullExpect, maintenance: true },
+    events: [],
+    timers: [{ kind: 'cancel', incidentId: 'inc-1', name: 'escalate' }],
+  });
+  assert.equal(what(run(label, { mute, ...with_({ onWindowEnd: 'keep_muted' }) })), 'rearm:label');
+});
+
+test('N3: a deleted check or no_data defers the timer by parameter, and never drops it', () => {
+  const at = DUE + 30_000;
+  const want = (reason: string) => [reason, at, at, at, schedule(at), 0];
+  assert.deepEqual(rearmed(run({}, { checkDeleted: true, ...with_({ whileDeletedCheck: 'mute' }) })), want('deleted_check'));
+  assert.deepEqual(rearmed(run({}, { checkNoData: true, ...with_({ whileNoData: 'mute' }) })), want('no_data'));
+  assert.equal(what(run({}, { checkDeleted: true })), 'changed');
+  assert.equal(what(run({}, { checkNoData: true })), 'changed');
+  assert.equal(what(run({}, with_({ whileDeletedCheck: 'mute', whileNoData: 'mute' }))), 'changed');
+});
+
+test('timer: an ended plan stops the timer; a missing timer, an ack, a resolve and an absorbing root are final', () => {
+  assert.equal(what(run({}, { step: null })), 'stop:exhausted');
+  assert.equal(what(run({}, { step: null, at: DUE - 1 })), 'rearm:not_due');
+  assert.equal(what(run({ escalateAt: null })), 'no_change:not_scheduled');
+  assert.equal(what(run({ escalateAt: null }, { step: null })), 'no_change:not_scheduled');
+  assert.equal(what(run({ groupedInto: 'inc-9' })), 'no_change:grouped');
+  assert.equal(what(run({ status: 'resolved' })), 'no_change:resolved');
+});
+
+test('N2: the timer never runs on an acknowledged incident, whatever the parameters and the instant', () => {
+  for (const manualWhenAcknowledged of ['allow', 'refuse'] as const) {
+    for (const escalateAt of [DUE, null]) {
+      for (const at of [DUE - 1, DUE, DUE + 1]) {
+        const r = run({ status: 'acknowledged', escalateAt }, { at, ...with_({ manualWhenAcknowledged }) });
+        assert.equal(what(r), 'no_change:acknowledged');
+      }
+    }
+  }
+});
+
+test('N2: manual escalation needs neither a due time nor a timer', () => {
+  const early = run({}, { at: DUE - 200_000, trigger: manual });
+  const at = DUE - 200_000;
+  assert.deepEqual(early.kind === 'changed' && [early.patch, early.timers, early.expect], [
+    { escalated: true, escalationLevel: 1, escalateAt: at + 600_000, lastNotifiedAt: at },
+    [
+      { kind: 'cancel', incidentId: 'inc-1', name: 'escalate' },
+      { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: at + 600_000, index: 2 },
+    ],
+    fullExpect,
+  ]);
+  assert.deepEqual(early.kind === 'changed' && early.events, [
+    { type: 'escalated', at, actorId: 'u1', data: { index: 1, trigger: 'manual' } },
+    { type: 'notified', at, actorId: null, data: { reason: 'escalation', index: 1 } },
+  ]);
+  assert.equal(what(run({ escalateAt: null }, { trigger: manual })), 'changed');
+  // After the manual step the old timer of the same step finds it taken.
+  const store = new Store([armed()]);
+  assert.equal(store.commit(txOfEscalation(early, at) ?? {}), true);
+  assert.equal(what(escalate(store.get('inc-1'), escalateInput())), 'no_change:already_applied');
+  // A second click sends nothing.
+  assert.equal(what(escalate(store.get('inc-1'), escalateInput({ at, trigger: manual }))), 'no_change:already_applied');
+});
+
+test('N2/Q-40: a manual escalation of an acknowledged incident is a parameter and never re-arms a timer', () => {
+  const acked = { status: 'acknowledged', escalateAt: null } as const;
+  assert.equal(what(run(acked, { trigger: manual })), 'no_change:acknowledged');
+  const r = run(acked, { trigger: manual, ...with_({ manualWhenAcknowledged: 'allow' }) });
+  assert.deepEqual(r.kind === 'changed' && [r.incident.status, r.incident.escalationLevel, r.patch.escalateAt, r.timers], [
+    'acknowledged',
+    1,
+    null,
+    [{ kind: 'cancel', incidentId: 'inc-1', name: 'escalate' }],
+  ]);
+});
+
+test('manual while muted is a parameter; an absorbed or labelled incident gets no timer from it', () => {
+  const mute = scope([window(DUE - 10, DUE + 500)]);
+  const allow = with_({ manualWhileMuted: 'allow' });
+  assert.equal(what(run({ maintenance: true }, { trigger: manual })), 'no_change:muted');
+  assert.equal(what(run({}, { trigger: manual, mute })), 'no_change:muted');
+  assert.equal(what(run({}, { trigger: manual, mute, ...with_({ muteExistingDuringWindow: false }) })), 'changed');
+  const armsAt = (r: EscalateResult) => (r.kind === 'changed' ? r.patch.escalateAt : what(r));
+  assert.equal(armsAt(run({}, { trigger: manual, mute, ...allow })), DUE + 600_000);
+  assert.equal(armsAt(run({ maintenance: true, escalateAt: null }, { trigger: manual, ...allow })), null);
+  assert.equal(armsAt(run({ groupedInto: 'inc-9', escalateAt: null }, { trigger: manual })), null);
+  // Neither a deleted check nor missing data stops a person.
+  const quiet = with_({ whileDeletedCheck: 'mute', whileNoData: 'mute' });
+  assert.equal(what(run({}, { trigger: manual, checkDeleted: true, checkNoData: true, ...quiet })), 'changed');
+});
+
+test('manual: an ended plan and a resolved incident', () => {
+  assert.equal(what(run({}, { trigger: manual, step: null })), 'no_change:exhausted');
+  const r = run({ status: 'resolved', escalateAt: null }, { trigger: manual });
+  const error = { code: 'illegal_transition', action: 'escalate', from: 'resolved', field: null };
+  assert.deepEqual(r, { kind: 'error', error });
+});
+
+test('N11: every number and enum is validated, a missing one is a typed error that names the field', () => {
+  const p = (over: Partial<Record<keyof EscalateParams, unknown>>) => ({ params: { ...escalateParams(), ...over } as EscalateParams });
+  const bad: [Partial<EscalateInput>, string][] = [
+    [{ at: NaN }, 'at'],
+    [{ at: none as number }, 'at'],
+    [{ trigger: { kind: 'cron' as 'timer' } }, 'trigger.kind'],
+    [{ trigger: { kind: 'manual', actorId: '' } }, 'trigger.actorId'],
+    [{ step: none as null }, 'step.index'],
+    [{ step: { index: 0, gapMs: 1 } }, 'step.index'],
+    [{ step: { index: NaN, gapMs: 1 } }, 'step.index'],
+    [{ step: { index: 1, gapMs: -1 } }, 'step.gapMs'],
+    [{ step: { index: 1, gapMs: NaN } }, 'step.gapMs'],
+    [{ step: { index: 1, gapMs: Infinity } }, 'step.gapMs'],
+    [{ step: { index: 1, gapMs: none as null } }, 'step.gapMs'],
+    [{ mute: { ...scope(), suppressWhen: none as 'any_service' } }, 'mute.suppressWhen'],
+    [{ checkDeleted: none as boolean }, 'checkDeleted'],
+    [{ checkNoData: none as boolean }, 'checkNoData'],
+    [p({ muteExistingDuringWindow: none }), 'params.muteExistingDuringWindow'],
+    [p({ onWindowEnd: none }), 'params.onWindowEnd'],
+    [p({ whileDeletedCheck: none }), 'params.whileDeletedCheck'],
+    [p({ whileNoData: 'x' }), 'params.whileNoData'],
+    [p({ recheckMs: 0 }), 'params.recheckMs'],
+    [p({ recheckMs: NaN }), 'params.recheckMs'],
+    [p({ manualWhenAcknowledged: none }), 'params.manualWhenAcknowledged'],
+    [p({ manualWhileMuted: none }), 'params.manualWhileMuted'],
+  ];
+  for (const [over, field] of bad) {
+    const error = { code: 'invalid_input', action: 'escalate', from: 'triggered', field };
+    assert.deepEqual(run({}, over), { kind: 'error', error }, field);
+  }
+  const broken = run({ escalationLevel: NaN });
+  assert.equal(broken.kind === 'error' && broken.error.field, 'incident');
+});

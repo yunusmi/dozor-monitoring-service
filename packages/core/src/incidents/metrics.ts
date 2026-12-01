@@ -1,19 +1,24 @@
 import { cmp, isFiniteNumber, isPositive } from "./types.ts";
 import type { Incident, IncidentEventDraft } from "./types.ts";
 
+// The clocks of two hosts may disagree: a duration is never negative, and a broken number is no duration.
+function duration(from: number, to: number | null): number | null {
+  return isFiniteNumber(from) && isFiniteNumber(to) ? Math.max(0, to - from) : null;
+}
+
 // MTTA = acked_at - started_at; null until acknowledged.
 export function timeToAck(incident: Pick<Incident, "startedAt" | "ackedAt">): number | null {
-  return incident.ackedAt === null ? null : incident.ackedAt - incident.startedAt;
+  return duration(incident.startedAt, incident.ackedAt);
 }
 
 // MTTR = resolved_at - started_at; null until resolved.
 export function timeToResolve(incident: Pick<Incident, "startedAt" | "resolvedAt">): number | null {
-  return incident.resolvedAt === null ? null : incident.resolvedAt - incident.startedAt;
+  return duration(incident.startedAt, incident.resolvedAt);
 }
 
-// Mean of the known values (nulls skipped); null when there is none.
+// Mean of the known values (nulls and broken numbers skipped); null when there is none.
 export function meanMs(values: readonly (number | null)[]): number | null {
-  const known = values.filter((v): v is number => v !== null);
+  const known = values.filter(isFiniteNumber);
   if (known.length === 0) return null;
   return known.reduce((a, b) => a + b, 0) / known.length;
 }

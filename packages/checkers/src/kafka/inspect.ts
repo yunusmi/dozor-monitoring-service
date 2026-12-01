@@ -1,18 +1,26 @@
 // What the check asks a cluster and what it concludes (K1): brokers, partitions without a leader, replicas, lag per group.
 // Knows only the KafkaReader interface.
+//
+// Sizes, ids and names are chosen by the cluster. So nothing here costs a product of them; an answer is reduced to what is
+// needed before the next one is asked for; the event loop turns between groups; names are keys only behind a prefix (V8
+// does not seed the hash of numbers and of texts that look like one); numbers of the cluster are keys only where there are
+// at most MAX_BROKERS of them.
 import { CheckFailure, toFailure } from '../node/shared/failure.ts';
-import type { Condition, Json, Payload } from '../node/shared/result.ts';
-import { condition, safeName } from '../node/shared/result.ts';
-import type { GroupLag, LagRules, PartitionLog, Threshold, TopicState } from './lag.ts';
-import { groupLag, lagLevel } from './lag.ts';
+import type { Condition, Json, OutcomeRules, Payload, UnknownOutcome } from '../node/shared/result.ts';
+import { condition, safeName, unknownLevel } from '../node/shared/result.ts';
+import type { GroupLag, LagRules, Reason, Rows, Threshold, TopicState } from './lag.ts';
+import { TopicLog, groupLag, lagLevel } from './lag.ts';
 import { maskMatcher } from './mask.ts';
-import type { KafkaReader } from './reader.ts';
-import type { Committed, OffsetKind, PartitionMetadata, TopicMetadata } from './wire.ts';
+import type { GroupListing, KafkaReader, Pace } from './reader.ts';
+import type { CommittedTopic, OffsetKind, OffsetTopic, TopicMetadata } from './wire.ts';
 
 export interface InspectRules extends LagRules {
   readonly minBrokers: number;
   readonly underReplicated: 'fail' | 'warning' | 'report';
   readonly groupsWithoutOffsets: 'no_data' | 'ignore';
+  /** The mask matches no group: a typo would never alert with no_data. */
+  readonly noGroups: UnknownOutcome;
+  readonly outcomes: OutcomeRules;
 }
 
 export interface InspectConfig {
@@ -23,14 +31,19 @@ export interface InspectConfig {
   readonly secrets: readonly string[];
 }
 
-export const LIMITS = { topics: 20_000, partitions: 100_000, groups: 200, parallel: 8, batchPartitions: 2000, batchGroups: 50 } as const;
+export const LIMITS = {
+  topics: 20_000,
+  partitions: 100_000,
+  /** Of one partition. */
+  replicas: 100,
+  groups: 200,
+  parallel: 8,
+  batchPartitions: 2000,
+  batchGroups: 50,
+  absentTopics: 2000,
+} as const;
 const MAX_SHOWN = 20;
-const MAX_SHOWN_TOPICS = 5;
-const NO_LEADER = 5;
-const REPLICA_NOT_AVAILABLE = 9;
-const UNKNOWN_TOPIC = 3;
-const TOPIC_FORBIDDEN = 29;
-const GROUP_FORBIDDEN = 30;
+const ERROR = { unknownTopic: 3, noLeader: 5, replicaNotAvailable: 9, loading: 14, coordinator: 15, notCoordinator: 16, topicForbidden: 29, groupForbidden: 30, clusterForbidden: 31 };
 const TOPIC_NAME = /^[A-Za-z0-9._-]+$/;
 const isTopicName = (name: string): boolean => name.length <= 249 && TOPIC_NAME.test(name);
 /** The contract allows a mask of 255 characters. */
@@ -40,18 +53,27 @@ const REPLACEMENT = String.fromCharCode(0xfffd);
 // Printable text without control, format and separator characters except the space.
 const GROUP_NAME = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
 
+/** Never a text that looks like a number, whatever the name is. */
+export const key = (name: string): string => `n:${name}`;
+
+/** The limits of the whole run are the end of the run, not a property of one broker. */
+const endsRun = (failure: CheckFailure): boolean => failure.code === 'too_large' && failure.params.what === 'run';
+
 /** Runs `work` for every item, a few at a time. A failure of one item is the result of this item. */
-async function each<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<readonly (R | CheckFailure)[]> {
+async function each<T, R>(pace: Pace, items: readonly T[], work: (item: T, index: number) => Promise<R>): Promise<readonly (R | CheckFailure)[]> {
   const results = new Array<R | CheckFailure>(items.length);
   let next = 0;
   const runner = async (): Promise<void> => {
     for (let i = next++; i < items.length; i = next++) {
       const item = items[i];
       if (item === undefined) return;
+      if (pace.ended) throw new CheckFailure('aborted');
       try {
-        results[i] = await work(item);
+        results[i] = await work(item, i);
       } catch (error) {
-        results[i] = toFailure(error);
+        const failure = toFailure(error);
+        if (endsRun(failure)) throw failure;
+        results[i] = failure;
       }
     }
   };
@@ -65,182 +87,385 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
   return result;
 }
 
+// ---- brokers ----
+/**
+ * Codes that say "this broker cannot be used": it does not answer, its name does not resolve, or what answers there is not a
+ * broker. The others are limits of the checker, its policy, its rights or its protocol versions.
+ */
+const DOWN = [
+  'address_unavailable',
+  'bad_response',
+  'connection_closed',
+  'connection_refused',
+  'connect_failed',
+  'internal_error',
+  'timeout',
+  'tls_failed',
+  'tls_verify_failed',
+  'unreachable',
+];
+
+class Brokers {
+  readonly ids: readonly number[];
+  private readonly down = new Set<number>();
+  /** It answered, but not in a way that tells whether it works. */
+  private readonly doubtful = new Map<number, string>();
+  private readonly rules: InspectRules;
+
+  constructor(ids: readonly number[], rules: InspectRules) {
+    this.ids = ids;
+    this.rules = rules;
+  }
+
+  failed(id: number, failure: CheckFailure): void {
+    // Only ids of the list: at most MAX_BROKERS of them.
+    if (!this.ids.includes(id)) return;
+    if (DOWN.includes(failure.code)) this.down.add(id);
+    else if (failure.code !== 'forbidden') this.doubtful.set(id, failure.code);
+  }
+
+  get available(): number {
+    return this.ids.length - this.down.size;
+  }
+
+  condition(): Condition {
+    const { minBrokers } = this.rules;
+    const doubtful = [...this.doubtful].filter(([id]) => !this.down.has(id)).map(([, code]) => code);
+    const params = { available: this.available, listed: this.ids.length, min: minBrokers, unknown: doubtful.length };
+    if (this.available < minBrokers) return condition('brokers', 'failed', 'too_few', params);
+    if (this.available - doubtful.length < minBrokers) {
+      const alerts = doubtful.some((code) => unknownLevel(code, this.rules.outcomes) === 'failed');
+      return condition('brokers', alerts ? 'failed' : 'no_data', 'brokers_unknown', params);
+    }
+    return condition('brokers', 'ok', null, params);
+  }
+}
+
+// ---- topics ----
+interface TopicMeta {
+  readonly name: string;
+  readonly size: number;
+  /** -1: no leader; by partition. */
+  readonly leaders: Int32Array;
+}
+
+interface ClusterView {
+  readonly topics: readonly TopicMeta[];
+  /** Position of a topic by `key` of its name. */
+  readonly positions: ReadonlyMap<string, number>;
+  readonly unreadable: number;
+  readonly leaderless: Places;
+  readonly underReplicated: Places;
+  readonly partitionCount: number;
+}
+
+/** A count and the first few: there can be as many as partitions. */
+class Places {
+  readonly shown: { readonly topic: string; readonly partition: number }[] = [];
+  count = 0;
+
+  add(topic: string, partition: number): void {
+    this.count += 1;
+    if (this.shown.length < MAX_SHOWN) this.shown.push({ topic, partition });
+  }
+}
+
+function view(topics: readonly TopicMetadata[]): ClusterView {
+  if (topics.length > LIMITS.topics) throw new CheckFailure('too_large', { what: 'topics' });
+  const list: TopicMeta[] = [];
+  const positions = new Map<string, number>();
+  const leaderless = new Places();
+  const underReplicated = new Places();
+  let unreadable = 0;
+  let partitionCount = 0;
+  for (const { error, topic, partitions } of topics) {
+    partitionCount += partitions.length;
+    if (partitionCount > LIMITS.partitions) throw new CheckFailure('too_large', { what: 'partitions' });
+    const size = partitions.length;
+    const leaders = new Int32Array(size).fill(-1);
+    const seen = new Uint8Array(size);
+    // Kafka numbers partitions 0..n-1. Anything else is not understood, and no number of it is used any further.
+    let readable = error === 0 && isTopicName(topic);
+    for (const { error: code, partition, leader, replicas, isr } of partitions) {
+      if (partition < 0 || partition >= size || seen[partition] === 1 || replicas.length > LIMITS.replicas || isr.length > LIMITS.replicas) {
+        readable = false;
+        break;
+      }
+      seen[partition] = 1;
+      if (leader < 0 || code === ERROR.noLeader) leaderless.add(topic, partition);
+      else if (code !== 0 && code !== ERROR.replicaNotAvailable) unreadable += 1;
+      if (code !== ERROR.noLeader) leaders[partition] = leader;
+      if (new Set(isr).size < new Set(replicas).size) underReplicated.add(topic, partition);
+    }
+    if (!readable) {
+      unreadable += 1;
+      continue;
+    }
+    const name = key(topic);
+    if (positions.has(name)) throw new CheckFailure('bad_response', { what: 'topics' });
+    positions.set(name, list.length);
+    list.push({ name: topic, size, leaders });
+  }
+  return { topics: list, positions, unreadable, leaderless, underReplicated, partitionCount };
+}
+
+// ---- groups ----
 interface Group {
   readonly id: string;
   readonly broker: number;
 }
 interface Groups {
   readonly found: readonly Group[];
-  /** Brokers that could not be asked: their groups are not known. */
-  readonly unasked: readonly CheckFailure[];
+  /** Why groups may be missing: brokers that could not be asked and ids that cannot be used, one entry for each reason. */
+  readonly missing: ReadonlyMap<string, number>;
 }
 
-async function findGroups(reader: KafkaReader, mask: string, brokers: readonly number[], failed: Set<number>): Promise<Groups> {
-  if (!mask.includes('*')) {
-    const { error, nodeId } = await reader.coordinatorOf(mask);
-    if (error === GROUP_FORBIDDEN) return { found: [], unasked: [new CheckFailure('forbidden')] };
-    if (error !== 0 || !brokers.includes(nodeId)) return { found: [], unasked: [new CheckFailure('bad_response', { what: 'coordinator' })] };
-    return { found: [{ id: mask, broker: nodeId }], unasked: [] };
-  }
+/** Codes of a broker that is there and cannot answer about groups now (it is starting, or the group is moving). */
+const LOADING = [ERROR.loading, ERROR.coordinator, ERROR.notCoordinator];
+
+/** Also for an exact name the lists are read: FindCoordinator would make a fresh cluster create its offsets topic. */
+async function findGroups(reader: KafkaReader, pace: Pace, mask: string, brokers: Brokers): Promise<Groups> {
   const matches = maskMatcher(mask);
-  const lists = await each(brokers, async (broker) => reader.groupsOf(broker));
   const found = new Map<string, Group>();
-  const unasked: CheckFailure[] = [];
-  lists.forEach((list, i) => {
-    const broker = brokers[i] ?? -1;
-    if (list instanceof CheckFailure) {
-      unasked.push(list);
-      if (list.code !== 'forbidden') failed.add(broker);
-      return;
-    }
-    for (const { groupId, protocolType } of list) {
+  const missing = new Map<string, number>();
+  const note = (reason: string): void => void missing.set(reason, (missing.get(reason) ?? 0) + 1);
+  const take = (groups: readonly GroupListing[], broker: number): void => {
+    for (const { groupId, protocolType } of groups) {
       // Kafka Connect and others keep no offsets in their group; an empty type is a group that only commits.
-      if ((protocolType !== 'consumer' && protocolType !== '') || !matches(groupId) || found.has(groupId)) continue;
+      if ((protocolType !== 'consumer' && protocolType !== '') || !matches(groupId)) continue;
       // An id that does not survive the way there and back cannot be asked for.
-      if (groupId.length > MAX_GROUP_ID || groupId.includes(REPLACEMENT)) unasked.push(new CheckFailure('unsupported', { what: 'group_id' }));
-      else found.set(groupId, { id: groupId, broker });
-    }
-  });
-  if (found.size > LIMITS.groups) throw new CheckFailure('too_large', { what: 'groups' });
-  return { found: [...found.values()], unasked };
-}
-
-interface ClusterView {
-  readonly partitions: ReadonlyMap<string, ReadonlyMap<number, PartitionMetadata>>;
-  readonly unreadable: number;
-  readonly leaderless: readonly string[];
-  readonly underReplicated: readonly string[];
-  readonly partitionCount: number;
-}
-
-function view(topics: readonly TopicMetadata[]): ClusterView {
-  if (topics.length > LIMITS.topics) throw new CheckFailure('too_large', { what: 'topics' });
-  const all = new Map<string, Map<number, PartitionMetadata>>();
-  const leaderless: string[] = [];
-  const underReplicated: string[] = [];
-  let unreadable = 0;
-  let partitionCount = 0;
-  for (const { error, topic, partitions } of topics) {
-    if (all.has(topic)) throw new CheckFailure('bad_response', { what: 'topics' });
-    const known = new Map<number, PartitionMetadata>();
-    if (error !== 0 || !isTopicName(topic)) unreadable += 1;
-    for (const partition of partitions) {
-      if (known.has(partition.partition)) throw new CheckFailure('bad_response', { what: 'partitions' });
-      known.set(partition.partition, partition);
-      partitionCount += 1;
-      const name = `${topic}/${partition.partition}`;
-      if (partition.leader < 0 || partition.error === NO_LEADER) leaderless.push(name);
-      else if (partition.error !== 0 && partition.error !== REPLICA_NOT_AVAILABLE) unreadable += 1;
-      if (new Set(partition.isr).size < new Set(partition.replicas).size) underReplicated.push(name);
-    }
-    if (error === 0 && isTopicName(topic)) all.set(topic, known);
-  }
-  if (partitionCount > LIMITS.partitions) throw new CheckFailure('too_large', { what: 'partitions' });
-  return { partitions: all, unreadable, leaderless, underReplicated, partitionCount };
-}
-
-const logKey = (topic: string, partition: number): string => `${partition} ${topic}`;
-
-/** Start and end of the log of every partition of `topics`, asked from the leaders. */
-async function readLogs(
-  reader: KafkaReader,
-  topics: readonly string[],
-  cluster: ClusterView,
-  failed: Set<number>,
-): Promise<ReadonlyMap<string, PartitionLog>> {
-  const logs = new Map<string, PartitionLog>();
-  const byLeader = new Map<number, { topic: string; partition: number }[]>();
-  for (const topic of topics) {
-    for (const [partition, meta] of cluster.partitions.get(topic) ?? []) {
-      if (meta.leader < 0 || meta.error === NO_LEADER) {
-        logs.set(logKey(topic, partition), { reason: 'no_leader' });
+      if (groupId.length > MAX_GROUP_ID || groupId.includes(REPLACEMENT)) {
+        note('unsupported');
         continue;
       }
-      const list = byLeader.get(meta.leader) ?? [];
-      byLeader.set(meta.leader, list);
-      list.push({ topic, partition });
+      const name = key(groupId);
+      if (found.has(name)) continue;
+      if (found.size >= LIMITS.groups) throw new CheckFailure('too_large', { what: 'run', limit: 'groups' });
+      found.set(name, { id: groupId, broker });
     }
-  }
-  const jobs = [...byLeader].flatMap(([leader, list]) => chunks(list, LIMITS.batchPartitions).map((part) => ({ leader, part })));
-  const answers = await each(jobs, async ({ leader, part }) => {
-    const grouped = new Map<string, number[]>();
-    for (const { topic, partition } of part) grouped.set(topic, [...(grouped.get(topic) ?? []), partition]);
-    const request = [...grouped].map(([topic, partitions]) => ({ topic, partitions }));
-    const ask = async (kind: OffsetKind): Promise<ReadonlyMap<string, bigint | null>> => {
-      const offsets = new Map<string, bigint | null>();
-      for (const o of await reader.offsets(leader, { kind, topics: request })) {
-        const key = logKey(o.topic, o.partition);
-        if (offsets.has(key)) throw new CheckFailure('bad_response', { what: 'offsets' });
-        offsets.set(key, o.error === 0 ? o.offset : null);
-      }
-      return offsets;
-    };
-    const ends = await ask('latest');
-    return { starts: await ask('earliest'), ends };
-  });
-  answers.forEach((answer, i) => {
-    const job = jobs[i];
-    if (job === undefined) return;
-    if (answer instanceof CheckFailure) failed.add(job.leader);
-    for (const { topic, partition } of job.part) {
-      const key = logKey(topic, partition);
-      const start = answer instanceof CheckFailure ? null : answer.starts.get(key);
-      const end = answer instanceof CheckFailure ? null : answer.ends.get(key);
-      const reason = answer instanceof CheckFailure ? 'leader_unavailable' : 'offset_error';
-      logs.set(key, typeof start === 'bigint' && typeof end === 'bigint' ? { start, end } : { reason });
+  };
+  await each(pace, brokers.ids, async (broker) => {
+    try {
+      const { error, groups } = await reader.groupsOf(broker);
+      if (error === 0) take(groups, broker);
+      else if (error === ERROR.groupForbidden || error === ERROR.clusterForbidden) note('forbidden');
+      else if (LOADING.includes(error)) note('coordinator_loading');
+      // An error of the protocol is an answer of a broker that works.
+      else note('groups_error');
+    } catch (error) {
+      const failure = toFailure(error);
+      if (endsRun(failure)) throw failure;
+      brokers.failed(broker, failure);
+      note(failure.code);
     }
+    await pace.turn();
   });
-  return logs;
-}
-
-/** Topics with committed offsets that the list of all topics does not have: deleted, or not shown to this account. */
-async function readMissing(reader: KafkaReader, topics: readonly string[]): Promise<ReadonlyMap<string, TopicState>> {
-  const states = new Map<string, TopicState>();
-  if (topics.length === 0) return states;
-  let answer: readonly TopicMetadata[] = [];
-  try {
-    answer = await reader.topics(topics);
-  } catch (error) {
-    const { code } = toFailure(error);
-    for (const topic of topics) states.set(topic, { kind: 'unknown', reason: code });
-  }
-  for (const { topic, error } of answer) {
-    if (error === UNKNOWN_TOPIC) states.set(topic, { kind: 'deleted' });
-    else states.set(topic, { kind: 'unknown', reason: error === TOPIC_FORBIDDEN ? 'topic_forbidden' : 'topic_unreadable' });
-  }
-  return states;
+  return { found: [...found.values()], missing };
 }
 
 interface GroupOffsets {
   readonly group: Group;
   readonly state: string | null;
-  readonly offsets: readonly Committed[] | null;
+  readonly rows: Rows | null;
   readonly reason: string | null;
 }
 
-async function readGroups(reader: KafkaReader, groups: readonly Group[], failed: Set<number>): Promise<readonly GroupOffsets[]> {
-  const byBroker = new Map<number, string[]>();
-  for (const { id, broker } of groups) byBroker.set(broker, [...(byBroker.get(broker) ?? []), id]);
-  const batches = [...byBroker].flatMap(([broker, ids]) => chunks(ids, LIMITS.batchGroups).map((part) => ({ broker, part })));
-  const described = await each(batches, async ({ broker, part }) => reader.states(broker, part));
-  const states = new Map<string, string>();
-  for (const list of described) {
-    if (list instanceof CheckFailure) continue;
-    for (const { groupId, error, state } of list) if (error === 0) states.set(groupId, state);
+const NO_ROWS: Rows = { topics: new Uint32Array(0), partitions: new Int32Array(0), offsets: new BigInt64Array(0), errors: new Uint8Array(0), unreadableTopics: 0 };
+
+/** Names of committed topics that are not in the list of all topics; their positions come after those of the list. */
+class AbsentTopics {
+  readonly names: string[] = [];
+  private readonly positions = new Map<string, number>();
+  private readonly offset: number;
+
+  constructor(offset: number) {
+    this.offset = offset;
   }
-  const offsets = await each(groups, async ({ id, broker }) => reader.committed(broker, id));
-  return groups.map((group, i) => {
-    const answer = offsets[i];
-    const state = states.get(group.id) ?? null;
-    if (answer === undefined || answer instanceof CheckFailure) {
-      failed.add(group.broker);
-      return { group, state, offsets: null, reason: 'coordinator_unavailable' };
+
+  /** null: too many of them, or a name that is not one. */
+  position(name: string): number | null {
+    if (!isTopicName(name)) return null;
+    const known = this.positions.get(key(name));
+    if (known !== undefined) return known;
+    if (this.names.length >= LIMITS.absentTopics) return null;
+    const position = this.offset + this.names.length;
+    this.names.push(name);
+    this.positions.set(key(name), position);
+    return position;
+  }
+}
+
+/** An answer of OffsetFetch as numbers in flat arrays: the answer itself is not kept. */
+function reduceRows(topics: readonly CommittedTopic[], cluster: ClusterView, absent: AbsentTopics): Rows {
+  // A topic with offsets -1 only was never consumed.
+  const used = topics.filter(({ rows }) => rows.some((row) => row.offset !== -1n || row.error !== 0));
+  if (used.length === 0) return NO_ROWS;
+  const placed: { readonly position: number; readonly topic: CommittedTopic }[] = [];
+  let unreadableTopics = 0;
+  let size = 0;
+  for (const topic of used) {
+    const position = cluster.positions.get(key(topic.topic)) ?? absent.position(topic.topic);
+    if (position === null) {
+      unreadableTopics += 1;
+      continue;
     }
-    if (answer.error !== 0) return { group, state, offsets: null, reason: answer.error === GROUP_FORBIDDEN ? 'forbidden' : 'coordinator_error' };
-    // The coordinator does not know the group: no offsets, and nobody who could fall behind.
-    if (state === 'Dead') return { group, state, offsets: null, reason: 'group_dead' };
-    return { group, state, offsets: answer.offsets, reason: null };
+    placed.push({ position, topic });
+    size += topic.rows.length;
+  }
+  const rows = { topics: new Uint32Array(size), partitions: new Int32Array(size), offsets: new BigInt64Array(size), errors: new Uint8Array(size), unreadableTopics };
+  let i = 0;
+  for (const { position, topic } of placed) {
+    for (const { partition, offset, error } of topic.rows) {
+      rows.topics[i] = position;
+      rows.partitions[i] = partition;
+      rows.offsets[i] = offset;
+      rows.errors[i] = error === 0 ? 0 : 1;
+      i += 1;
+    }
+  }
+  return rows;
+}
+
+async function readGroups(
+  reader: KafkaReader,
+  pace: Pace,
+  groups: readonly Group[],
+  cluster: ClusterView,
+  absent: AbsentTopics,
+  brokers: Brokers,
+): Promise<readonly GroupOffsets[]> {
+  const batches = brokers.ids.flatMap((broker) =>
+    chunks(
+      groups.filter((g) => g.broker === broker).map((g) => g.id),
+      LIMITS.batchGroups,
+    ).map((part) => ({ broker, part })),
+  );
+  const states = new Map<string, string>();
+  await each(pace, batches, async ({ broker, part }) => {
+    const asked = new Set(part.map(key));
+    for (const { groupId, error, state } of await reader.states(broker, part)) {
+      if (error === 0 && asked.has(key(groupId))) states.set(key(groupId), state.slice(0, 40));
+    }
   });
+  const answers = await each(pace, groups, async ({ id, broker }): Promise<Omit<GroupOffsets, 'group'>> => {
+    const state = states.get(key(id)) ?? null;
+    const { error, topics } = await reader.committed(broker, id);
+    if (error === ERROR.groupForbidden) return { state, rows: null, reason: 'forbidden' };
+    if (error !== 0) return { state, rows: null, reason: 'coordinator_error' };
+    const rows = reduceRows(topics, cluster, absent);
+    await pace.turn();
+    // "Dead" is also what DescribeGroups says about groups of the new consumer protocol (Kafka 4): with offsets it is one.
+    if (state === 'Dead' && rows.topics.length === 0 && rows.unreadableTopics === 0) return { state, rows: null, reason: 'group_dead' };
+    return { state, rows, reason: null };
+  });
+  return groups.map((group, i) => {
+    const answer = answers[i];
+    if (answer !== undefined && !(answer instanceof CheckFailure)) return { group, ...answer };
+    const failure = answer ?? new CheckFailure('internal_error');
+    brokers.failed(group.broker, failure);
+    const reason = DOWN.includes(failure.code) ? 'coordinator_unavailable' : failure.code;
+    return { group, state: states.get(key(group.id)) ?? null, rows: null, reason };
+  });
+}
+
+// ---- logs ----
+/** Start and end of the log of every partition of the topics at `positions`, asked from the leaders. */
+async function readLogs(
+  reader: KafkaReader,
+  pace: Pace,
+  positions: readonly number[],
+  cluster: ClusterView,
+  brokers: Brokers,
+): Promise<ReadonlyMap<number, TopicLog>> {
+  const logs = new Map<number, TopicLog>();
+  // By position in the list of brokers: a leader that is not in the list is never a key.
+  const byLeader: { log: TopicLog; partition: number }[][] = brokers.ids.map(() => []);
+  const leaderAt = new Map(brokers.ids.map((id, i) => [id, i]));
+  for (const position of positions) {
+    const meta = cluster.topics[position];
+    if (meta === undefined) continue;
+    const log = new TopicLog(meta.name, meta.size);
+    logs.set(position, log);
+    for (let partition = 0; partition < meta.size; partition += 1) {
+      const leader = meta.leaders[partition] ?? -1;
+      const list = leader < 0 ? undefined : byLeader[leaderAt.get(leader) ?? -1];
+      if (list === undefined) log.unknown(partition, leader < 0 ? 'no_leader' : 'leader_unavailable');
+      else list.push({ log, partition });
+    }
+  }
+  const jobs = byLeader.flatMap((list, i) => chunks(list, LIMITS.batchPartitions).map((part) => ({ leader: brokers.ids[i] ?? -1, part })));
+  const answers = await each(pace, jobs, async ({ leader, part }) => {
+    const request: { topic: string; partitions: number[] }[] = [];
+    for (const { log, partition } of part) {
+      const last = request.at(-1);
+      if (last?.topic === log.name) last.partitions.push(partition);
+      else request.push({ topic: log.name, partitions: [partition] });
+    }
+    const ask = async (kind: OffsetKind): Promise<readonly (bigint | null)[]> => place(part, await reader.offsets(leader, { kind, topics: request }));
+    const ends = await ask('latest');
+    const starts = await ask('earliest');
+    part.forEach(({ log, partition }, i) => {
+      const [start, end] = [starts[i], ends[i]];
+      if (typeof start === 'bigint' && typeof end === 'bigint') log.set(partition, start, end);
+    });
+    await pace.turn();
+  });
+  answers.forEach((answer, i) => {
+    const job = jobs[i];
+    if (job === undefined || !(answer instanceof CheckFailure)) return;
+    brokers.failed(job.leader, answer);
+    for (const { log, partition } of job.part) log.unknown(partition, 'leader_unavailable');
+  });
+  for (const log of logs.values()) log.seal();
+  return logs;
+}
+
+/** The offsets of an answer at the positions of the request; null where the broker reports an error or nothing. */
+function place(part: readonly { readonly log: TopicLog; readonly partition: number }[], answer: readonly OffsetTopic[]): readonly (bigint | null)[] {
+  const bad = (): CheckFailure => new CheckFailure('bad_response', { what: 'offsets' });
+  if (answer.reduce((sum, t) => sum + t.rows.length, 0) > part.length) throw bad();
+  const byTopic = new Map<string, Map<number, number>>();
+  part.forEach(({ log, partition }, i) => {
+    const name = key(log.name);
+    const own = byTopic.get(name) ?? new Map<number, number>();
+    byTopic.set(name, own);
+    // Our own numbers 0..n-1, not those of the answer.
+    own.set(partition, i);
+  });
+  const offsets = new Array<bigint | null>(part.length).fill(null);
+  const seen = new Uint8Array(part.length);
+  for (const { topic, rows } of answer) {
+    const own = byTopic.get(key(topic));
+    for (const { partition, error, offset } of rows) {
+      const i = own?.get(partition);
+      if (i === undefined || seen[i] === 1) throw bad();
+      seen[i] = 1;
+      offsets[i] = error === 0 ? offset : null;
+    }
+  }
+  return offsets;
+}
+
+/** Topics with committed offsets that the list of all topics does not have: deleted, or not shown to this account. */
+async function readAbsent(reader: KafkaReader, names: readonly string[]): Promise<readonly TopicState[]> {
+  if (names.length === 0) return [];
+  const states = new Map<string, TopicState>();
+  let failure: CheckFailure | null = null;
+  try {
+    const answer = await reader.topics(names);
+    if (answer.length > names.length) throw new CheckFailure('bad_response', { what: 'topics' });
+    for (const { topic, error } of answer) {
+      // Long names would be hashed by their length alone.
+      if (!isTopicName(topic)) continue;
+      if (error === ERROR.unknownTopic) states.set(key(topic), { kind: 'deleted' });
+      else states.set(key(topic), { kind: 'unknown', reason: error === ERROR.topicForbidden ? 'topic_forbidden' : 'topic_unreadable' });
+    }
+  } catch (error) {
+    failure = toFailure(error);
+    if (endsRun(failure)) throw failure;
+  }
+  const reason = failure?.code ?? 'topic_unreadable';
+  return names.map((name) => states.get(key(name)) ?? { kind: 'unknown', reason });
 }
 
 // ---- the answers ----
@@ -252,99 +477,107 @@ interface Judged {
   readonly level: ReturnType<typeof lagLevel>;
 }
 
-function judgeGroup(entry: GroupOffsets, state: (topic: string) => TopicState, config: InspectConfig): Judged {
-  const { group, offsets, reason } = entry;
-  if (offsets === null) return { group, state: entry.state, lag: null, unknown: new Map([[reason ?? 'unknown', 1]]), level: 'ok' };
-  const lag = groupLag(offsets, state, config.rules);
+function judgeGroup(index: number, entry: GroupOffsets, states: readonly TopicState[], config: InspectConfig): Judged {
+  const { group, rows, reason } = entry;
+  if (rows === null) return { group, state: entry.state, lag: null, unknown: new Map([[reason ?? 'unknown', 1]]), level: 'ok' };
+  const lag = groupLag(index, rows, states, config.rules);
   const unknown = new Map(lag.unknown);
   if (lag.empty && config.rules.groupsWithoutOffsets === 'no_data') unknown.set('no_offsets', 1);
   // The known part is already over the threshold: what is missing cannot make it less.
   return { group, state: entry.state, lag, unknown, level: lagLevel(lag.lag, config.threshold) };
 }
 
-function lagCondition(groups: readonly Judged[], unasked: readonly CheckFailure[], threshold: Threshold): Condition {
-  const worstLevel = groups.some((g) => g.level === 'critical') ? 'critical' : groups.some((g) => g.level === 'warning') ? 'warning' : groups.some((g) => g.level === 'failed') ? 'failed' : 'ok';
+function lagCondition(groups: readonly Judged[], missing: ReadonlyMap<string, number>, config: InspectConfig): Condition {
+  const { threshold, rules } = config;
+  const over = groups.filter((g) => g.level !== 'ok');
   const unknown = groups.filter((g) => g.unknown.size > 0);
   const params = {
     max_lag: threshold.maxLag,
     critical_lag: threshold.criticalLag,
     groups: groups.length,
-    over: groups.filter((g) => g.level !== 'ok').length,
+    over: over.length,
     unknown_groups: unknown.length,
-    unasked_brokers: unasked.length,
+    missing: [...missing.values()].reduce((sum, n) => sum + n, 0),
   };
+  const worstLevel = over.some((g) => g.level === 'critical') ? 'critical' : (over[0]?.level ?? 'ok');
   if (worstLevel !== 'ok') return condition('lag', worstLevel, 'threshold', params);
-  const [firstUnasked] = unasked;
-  if (firstUnasked !== undefined) return condition('lag', 'no_data', groups.length === 0 ? firstUnasked.code : 'groups_unknown', params);
-  if (groups.length === 0) return condition('lag', 'no_data', 'no_groups', params);
-  const reason = unknown[0]?.unknown.keys().next().value;
-  return reason === undefined ? condition('lag', 'ok', null, params) : condition('lag', 'no_data', reason, params);
+  // Every reason decides: one that alerts must not be hidden by another one that came first.
+  const reasons = new Set<string>(unknown.flatMap((g) => [...g.unknown.keys()]));
+  // An exact name that was found does not depend on the other brokers.
+  const complete = groups.length > 0 && !config.groups.includes('*');
+  if (!complete) for (const reason of missing.keys()) reasons.add(reason);
+  if (reasons.size === 0) {
+    if (groups.length > 0) return condition('lag', 'ok', null, params);
+    return condition('lag', rules.noGroups === 'fail' ? 'failed' : 'no_data', 'no_groups', params);
+  }
+  const all = [...reasons];
+  const alerting = all.find((reason) => unknownLevel(reason, rules.outcomes) === 'failed');
+  return condition('lag', alerting === undefined ? 'no_data' : 'failed', alerting ?? all[0] ?? 'unknown', params);
 }
 
-export async function inspect(reader: KafkaReader, config: InspectConfig): Promise<{ readonly conditions: readonly Condition[]; readonly payload: Payload }> {
-  const { rules, threshold, secrets } = config;
+export async function inspect(
+  reader: KafkaReader,
+  pace: Pace,
+  config: InspectConfig,
+): Promise<{ readonly conditions: readonly Condition[]; readonly payload: Payload }> {
+  const { rules } = config;
   const metadata = await reader.cluster();
   const cluster = view(metadata.topics);
-  const brokers = metadata.brokers.map((b) => b.nodeId);
-  const failed = new Set<number>();
+  await pace.turn();
+  const brokers = new Brokers(
+    metadata.brokers.map((b) => b.nodeId),
+    rules,
+  );
 
-  const groups = await findGroups(reader, config.groups, brokers, failed);
+  const groups = await findGroups(reader, pace, config.groups, brokers);
+  const absent = new AbsentTopics(cluster.topics.length);
   // Committed offsets first, the ends of the logs after them: so a busy group is not taken for one ahead of its log.
-  const read = await readGroups(reader, groups.found, failed);
-  const consumed = new Set(read.flatMap((g) => (g.offsets ?? []).filter((o) => o.offset !== -1n).map((o) => o.topic)));
-  const present = [...consumed].filter((topic) => cluster.partitions.has(topic));
-  const absent = [...consumed].filter((topic) => !cluster.partitions.has(topic) && isTopicName(topic));
-  const missing = await readMissing(reader, absent.slice(0, LIMITS.batchPartitions));
-  const logs = await readLogs(reader, present, cluster, failed);
-  const stateOf = (topic: string): TopicState => {
-    const partitions = cluster.partitions.get(topic);
-    if (partitions === undefined) return missing.get(topic) ?? { kind: 'unknown', reason: 'topic_unreadable' };
-    const known = new Map<number, PartitionLog>();
-    for (const partition of partitions.keys()) known.set(partition, logs.get(logKey(topic, partition)) ?? { reason: 'offset_error' });
-    return { kind: 'present', partitions: known };
-  };
-  const judged = read.map((entry) => judgeGroup(entry, stateOf, config));
+  const read = await readGroups(reader, pace, groups.found, cluster, absent, brokers);
+  const used = new Uint8Array(cluster.topics.length);
+  for (const { rows } of read) for (const position of rows?.topics ?? []) if (position < used.length) used[position] = 1;
+  const logs = await readLogs(reader, pace, [...used.keys()].filter((position) => used[position] === 1), cluster, brokers);
+  const absentStates = await readAbsent(reader, absent.names);
+  const unread: TopicState = { kind: 'unknown', reason: 'offset_error' satisfies Reason };
+  const states: TopicState[] = [...cluster.topics.map((_topic, position) => logs.get(position) ?? unread), ...absentStates];
 
-  const conditions: Condition[] = [];
-  const available = brokers.filter((id) => !failed.has(id)).length;
-  const brokerParams = { available, listed: brokers.length, min: rules.minBrokers };
-  conditions.push(available < rules.minBrokers ? condition('brokers', 'failed', 'too_few', brokerParams) : condition('brokers', 'ok', null, brokerParams));
+  const judged: Judged[] = [];
+  for (const [index, entry] of read.entries()) {
+    judged.push(judgeGroup(index, entry, states, config));
+    await pace.turn();
+  }
 
-  const leaderParams = { partitions: cluster.leaderless.length, unreadable: cluster.unreadable };
-  if (cluster.leaderless.length > 0) conditions.push(condition('leaders', 'failed', 'no_leader', leaderParams));
+  const conditions: Condition[] = [brokers.condition()];
+  const leaderParams = { partitions: cluster.leaderless.count, unreadable: cluster.unreadable };
+  if (cluster.leaderless.count > 0) conditions.push(condition('leaders', 'failed', 'no_leader', leaderParams));
   else if (cluster.unreadable > 0) conditions.push(condition('leaders', 'no_data', 'topic_unreadable', leaderParams));
   else if (cluster.partitionCount === 0) conditions.push(condition('leaders', 'no_data', 'no_topics', leaderParams));
   else conditions.push(condition('leaders', 'ok', null, leaderParams));
 
   if (rules.underReplicated !== 'report') {
-    const params = { partitions: cluster.underReplicated.length };
-    if (cluster.underReplicated.length > 0) conditions.push(condition('replicas', rules.underReplicated === 'fail' ? 'failed' : 'warning', 'under_replicated', params));
+    const params = { partitions: cluster.underReplicated.count };
+    if (cluster.underReplicated.count > 0) conditions.push(condition('replicas', rules.underReplicated === 'fail' ? 'failed' : 'warning', 'under_replicated', params));
     else if (cluster.partitionCount === 0 || cluster.unreadable > 0) conditions.push(condition('replicas', 'no_data', 'topic_unreadable', params));
     else conditions.push(condition('replicas', 'ok', null, params));
   }
-  conditions.push(lagCondition(judged, groups.unasked, threshold));
-
-  return { conditions, payload: payloadOf(judged, cluster, brokers.length, available, secrets) };
+  conditions.push(lagCondition(judged, groups.missing, config));
+  return { conditions, payload: payloadOf(judged, cluster, brokers, config.secrets) };
 }
 
-function payloadOf(groups: readonly Judged[], cluster: ClusterView, listed: number, available: number, secrets: readonly string[]): Payload {
+function payloadOf(groups: readonly Judged[], cluster: ClusterView, brokers: Brokers, secrets: readonly string[]): Payload {
   const topicName = (name: string): string | null => safeName(name, TOPIC_NAME, 249, secrets);
-  const place = (name: string): Json => {
-    const slash = name.lastIndexOf('/');
-    return { topic: topicName(name.slice(0, slash)), partition: Number(name.slice(slash + 1)) };
-  };
+  const places = (list: Places): Json => list.shown.map(({ topic, partition }) => ({ topic: topicName(topic), partition }));
   const order = [...groups].sort((a, b) => {
     const [x, y] = [a.lag?.lag ?? -1n, b.lag?.lag ?? -1n];
     return x < y ? 1 : x > y ? -1 : 0;
   });
   return {
-    brokers: { listed, available },
+    brokers: { listed: brokers.ids.length, available: brokers.available },
     partitions: {
       total: cluster.partitionCount,
-      leaderless: cluster.leaderless.slice(0, MAX_SHOWN).map(place),
-      leaderless_total: cluster.leaderless.length,
-      under_replicated: cluster.underReplicated.slice(0, MAX_SHOWN).map(place),
-      under_replicated_total: cluster.underReplicated.length,
+      leaderless: places(cluster.leaderless),
+      leaderless_total: cluster.leaderless.count,
+      under_replicated: places(cluster.underReplicated),
+      under_replicated_total: cluster.underReplicated.count,
     },
     groups_total: groups.length,
     // Lags are decimal texts: a JSON number cannot hold 64 bits.
@@ -352,7 +585,7 @@ function payloadOf(groups: readonly Judged[], cluster: ClusterView, listed: numb
       group: safeName(g.group.id, GROUP_NAME, 255, secrets),
       state: g.state === null ? null : safeName(g.state, /^[A-Za-z]+$/, 40, secrets),
       lag: g.lag === null ? null : g.lag.lag.toString(),
-      topics: (g.lag?.topics ?? []).slice(0, MAX_SHOWN_TOPICS).map((t) => ({ topic: topicName(t.topic), lag: t.lag.toString() })),
+      topics: (g.lag?.topics ?? []).map((t) => ({ topic: topicName(t.topic), lag: t.lag.toString() })),
       expired_partitions: g.lag?.expired ?? 0,
       deleted_topics: g.lag?.deletedTopics ?? 0,
       unknown: Object.fromEntries(g.unknown),

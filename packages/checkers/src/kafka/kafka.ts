@@ -2,8 +2,8 @@
 import { CONFIGS } from '@dozor/contracts/checks';
 import { parseConfig, problemOf } from '../node/shared/config.ts';
 import { CheckFailure } from '../node/shared/failure.ts';
-import type { CheckRun, DeniedOutcome } from '../node/shared/result.ts';
-import { failedRun, finishedRun, intOption, isRecord, oneOf } from '../node/shared/result.ts';
+import type { CheckRun, OutcomeRules } from '../node/shared/result.ts';
+import { failedRun, finishedRun, intOption, isRecord, oneOf, readOutcomes, unknownOutcome } from '../node/shared/result.ts';
 import type { RunOptions, Scope, Target, TlsSettings } from '../node/shared/scope.ts';
 import { assertCa, inScope } from '../node/shared/scope.ts';
 import type { ClusterSettings } from './cluster.ts';
@@ -36,8 +36,8 @@ export interface KafkaRules extends InspectRules {
   readonly authWithoutSasl: 'refuse' | 'ignore';
   /** SASL PLAIN sends the password as it is. */
   readonly allowPlainWithoutTls: boolean;
-  /** Q-59: the broker refuses the credentials. */
-  readonly onDenied: DeniedOutcome;
+  /** SCRAM hides the password, but whoever listens can try passwords against what was sent. */
+  readonly allowScramWithoutTls: boolean;
 }
 
 export interface KafkaOptions extends RunOptions {
@@ -73,7 +73,10 @@ export const kafkaCredentialsProblem = (raw: unknown): CheckFailure | null => pr
 
 function readRules(raw: unknown): KafkaRules {
   if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'rules' });
-  if (typeof raw.allowPlainWithoutTls !== 'boolean') throw new CheckFailure('options_invalid', { field: 'allowPlainWithoutTls' });
+  const flag = (field: string, value: unknown): boolean => {
+    if (typeof value !== 'boolean') throw new CheckFailure('options_invalid', { field });
+    return value;
+  };
   return {
     minBrokers: intOption('minBrokers', raw.minBrokers, 0, 1000),
     atThreshold: oneOf('atThreshold', raw.atThreshold, ['fails', 'passes']),
@@ -83,8 +86,10 @@ function readRules(raw: unknown): KafkaRules {
     missingOffset: oneOf('missingOffset', raw.missingOffset, ['no_data', 'earliest']),
     groupsWithoutOffsets: oneOf('groupsWithoutOffsets', raw.groupsWithoutOffsets, ['no_data', 'ignore']),
     authWithoutSasl: oneOf('authWithoutSasl', raw.authWithoutSasl, ['refuse', 'ignore']),
-    allowPlainWithoutTls: raw.allowPlainWithoutTls,
-    onDenied: oneOf('onDenied', raw.onDenied, ['fail', 'no_data']),
+    noGroups: unknownOutcome('noGroups', raw.noGroups),
+    allowPlainWithoutTls: flag('allowPlainWithoutTls', raw.allowPlainWithoutTls),
+    allowScramWithoutTls: flag('allowScramWithoutTls', raw.allowScramWithoutTls),
+    outcomes: readOutcomes(raw.outcomes),
   };
 }
 
@@ -99,22 +104,23 @@ function readTls(raw: unknown): TlsSettings | null {
 
 export async function runKafka(rawConfig: unknown, options: KafkaOptions, open: OpenReader = openCluster): Promise<CheckRun> {
   const startedAt = performance.now();
-  let onDenied: DeniedOutcome = 'fail';
+  let outcomes: OutcomeRules | null = null;
   try {
     const rules = readRules(options.rules);
-    onDenied = rules.onDenied;
+    outcomes = rules.outcomes;
     const tls = readTls(options.tls);
     const config = readConfig(rawConfig, rules.authWithoutSasl);
     let sasl: ClusterSettings['sasl'] = null;
     if (config.sasl !== undefined) {
       sasl = { mechanism: config.sasl, credentials: readCredentials(options.credentials) };
-      if (config.sasl === 'plain' && tls === null && !rules.allowPlainWithoutTls) throw new CheckFailure('plaintext_refused', { field: 'sasl' });
+      const allowed = config.sasl === 'plain' ? rules.allowPlainWithoutTls : rules.allowScramWithoutTls;
+      if (tls === null && !allowed) throw new CheckFailure('plaintext_refused', { field: 'sasl' });
     }
     if (rules.criticalLag !== null && rules.criticalLag < config.max_lag) throw new CheckFailure('options_invalid', { field: 'criticalLag' });
     const bootstrap = [...new Set(config.brokers)].map(target);
     const secrets = sasl === null ? [] : [sasl.credentials.password];
     const { conditions, payload } = await inScope(options, (scope) =>
-      inspect(open(scope, { bootstrap, tls, sasl }), {
+      inspect(open(scope, { bootstrap, tls, sasl }), scope, {
         groups: config.groups,
         threshold: { maxLag: config.max_lag, criticalLag: rules.criticalLag, atThreshold: rules.atThreshold },
         rules,
@@ -123,6 +129,6 @@ export async function runKafka(rawConfig: unknown, options: KafkaOptions, open: 
     );
     return finishedRun(conditions, payload, startedAt, null);
   } catch (error) {
-    return failedRun(error, startedAt, onDenied);
+    return failedRun(error, startedAt, outcomes);
   }
 }

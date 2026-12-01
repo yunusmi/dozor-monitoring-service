@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseExposition } from './exposition.ts';
-import type { CpuRules, Levels, NodeState } from './measure.ts';
-import { METRICS, cpuState, cpuUsage, measureCpu, measureDisk, measureMemory, readState } from './measure.ts';
+import type { Levels } from './measure.ts';
+import { METRICS, measureDisk, measureMemory } from './measure.ts';
 import { scrape } from './testing/scrape.ts';
 
 const read = (text: string) => parseExposition(Buffer.from(text), METRICS);
@@ -67,6 +67,29 @@ describe('disk: every partition', () => {
     expect(measureDisk(read(text + (/node_filesystem_size_bytes.*\n/.exec(text)?.[0] ?? '')), [80, 95], ignored).condition.level).toBe('no_data');
   });
 
+  const failing = (value: string, fstype = 'ext4', extra = '') => `node_filesystem_device_error{device="/dev/sdb1",${extra}fstype="${fstype}",mountpoint="/data"} ${value}\n`;
+  it.each([
+    ['1', ''],
+    ['NaN', ''],
+    ['1', 'device_error="input/output error",'],
+  ])('a file system the exporter could not read (%s %s) is no data: it sends no size for it', (value, extra) => {
+    const result = measureDisk(read(scrape({ disks: [['/', '100', '90']] }) + failing(value, 'ext4', extra)), [80, 95], ignored);
+    expect(result.condition).toMatchObject({ level: 'no_data', reason: 'not_measured', params: { not_measured: 1 } });
+    expect(result.payload).toMatchObject({ total: 2, list: [{ mountpoint: '/data', used_pct: null }, { mountpoint: '/' }] });
+  });
+  it('an error also makes the numbers of the same file system unusable, and does not hide a full one', () => {
+    for (const value of ['1', '2', 'NaN']) {
+      const both = scrape({ disks: [['/data', '100', '90']] }).replaceAll('/dev/sda1', '/dev/sdb1') + failing(value);
+      expect(measureDisk(read(both), [80, 95], ignored).payload).toMatchObject({ total: 1, not_measured: 1 });
+    }
+    expect(measureDisk(read(scrape({ disks: [['/', '100', '1']] }) + failing('1')), [80, 95], ignored).condition.level).toBe('critical');
+  });
+  it('no error, or an error of an ignored file system, changes nothing', () => {
+    const good = scrape({ disks: [['/data', '100', '90']] }).replaceAll('/dev/sda1', '/dev/sdb1');
+    expect(measureDisk(read(good + failing('0')), [80, 95], ignored).condition.level).toBe('ok');
+    expect(measureDisk(read(scrape({ disks: [['/', '100', '90']] }) + failing('1', 'tmpfs')), [80, 95], ignored).condition.level).toBe('ok');
+  });
+
   it('a pseudo file system without a size is not a partition; nothing at all is no data', () => {
     expect(disk([['/proc/x', '0', '0'], ['/', '100', '50']]).payload).toMatchObject({ total: 1 });
     expect(disk([['/proc/x', '0', '0']]).condition).toMatchObject({ level: 'no_data', reason: 'no_filesystems' });
@@ -111,97 +134,5 @@ describe('memory: MemAvailable', () => {
       expect(measureMemory(read(text), [85, 95]).condition.level).toBe('no_data');
     }
     expect(measureMemory(read(good), [85, 95]).condition.level).toBe('critical');
-  });
-});
-
-describe('CPU between two scrapes', () => {
-  const URL_ = 'http://n/metrics';
-  const rules: CpuRules = { levels: [90, 98], idleModes: new Set(['idle']), maxSampleAgeMs: 600_000 };
-  const at = (cpu: readonly (readonly [string, string])[], nowMs: number, boot: string | null = '1000'): NodeState => {
-    const state = cpuState(read(scrape({ cpu, boot })), URL_, nowMs);
-    if (state === null) throw new Error('no state');
-    return state;
-  };
-  const first = at([['100', '900']], 1000);
-
-  it.each([
-    ['exactly at the warning', [['190', '910']], 90, 'warning'],
-    ['just below it', [['189', '911']], 89, 'ok'],
-    ['exactly critical', [['198', '902']], 98, 'critical'],
-    ['idle', [['100', '1000']], 0, 'ok'],
-    ['fully busy', [['200', '900']], 100, 'critical'],
-  ] as const)('%s', (_name, cpu, value, level) => {
-    const second = at(cpu, 31_000);
-    expect(cpuUsage(first, second, rules)).toEqual({ value });
-    expect(measureCpu(first, second, rules).condition.level).toBe(level);
-  });
-
-  it('is taken over all cores, not the busiest one', () => {
-    const before = at([['0', '0'], ['0', '0']], 1000);
-    expect(cpuUsage(before, at([['100', '0'], ['0', '100']], 31_000), rules)).toEqual({ value: 50 });
-  });
-
-  it('modes that count as idle are the caller choice', () => {
-    const text = (idle: number, io: number, user: number) =>
-      read(`node_cpu_seconds_total{cpu="0",mode="idle"} ${idle}\nnode_cpu_seconds_total{cpu="0",mode="iowait"} ${io}\nnode_cpu_seconds_total{cpu="0",mode="user"} ${user}\n`);
-    const a = cpuState(text(0, 0, 0), URL_, 0);
-    const b = cpuState(text(50, 40, 10), URL_, 1000);
-    expect(cpuUsage(a, b, rules)).toEqual({ value: 50 });
-    expect(cpuUsage(a, b, { ...rules, idleModes: new Set(['idle', 'iowait']) })).toEqual({ value: 10 });
-    expect(cpuUsage(a, b, { ...rules, idleModes: new Set(['nothing']) })).toEqual({ reason: 'not_measured' });
-  });
-
-  it('a missing critical level (Q-08) leaves the warning', () => {
-    expect(measureCpu(first, at([['200', '900']], 31_000), { ...rules, levels: [90, null] }).condition.level).toBe('warning');
-  });
-
-  const second = at([['190', '910']], 31_000);
-  it.each([
-    ['no previous sample', null, second, 'no_previous_sample'],
-    ['a sample of another url', { ...first, url: 'http://other/metrics' }, second, 'no_previous_sample'],
-    ['the same moment', { ...first, at_ms: 31_000 }, second, 'previous_sample_unusable'],
-    ['a clock that went back', { ...first, at_ms: 40_000 }, second, 'previous_sample_unusable'],
-    ['a sample that is too old', { ...first, at_ms: 31_000 - 600_001 }, second, 'previous_sample_unusable'],
-    ['a counter that went back', first, at([['99', '1000']], 31_000), 'counter_reset'],
-    ['an idle counter that went back', first, at([['200', '899']], 31_000), 'counter_reset'],
-    ['a restart of the host with higher counters', first, at([['190', '910']], 31_000, '1061'), 'counter_reset'],
-    ['a core more', first, at([['190', '910'], ['1', '1']], 31_000), 'cpu_set_changed'],
-    ['a core less', at([['1', '1'], ['1', '1']], 1000), second, 'cpu_set_changed'],
-    ['counters that stand still', first, at([['100', '900']], 31_000), 'not_measured'],
-    ['no counters', first, null, 'not_measured'],
-  ] as const)('%s is no data', (_name, previous, current, reason) => {
-    expect(cpuUsage(previous, current, rules)).toEqual({ reason });
-    expect(measureCpu(previous, current, rules).condition).toMatchObject({ level: 'no_data', reason });
-  });
-
-  it('accepts a sample exactly as old as allowed and a boot time that moved by a minute', () => {
-    expect(cpuUsage({ ...first, at_ms: 31_000 - 600_000 }, second, rules)).toEqual({ value: 90 });
-    expect(cpuUsage(first, at([['190', '910']], 31_000, '1060'), rules)).toEqual({ value: 90 });
-    expect(cpuUsage(first, at([['190', '910']], 31_000, null), rules)).toEqual({ value: 90 });
-  });
-
-  it('the same cores under other names are another set', () => {
-    const renamed = read('node_cpu_seconds_total{cpu="1",mode="user"} 190\nnode_cpu_seconds_total{cpu="1",mode="idle"} 910\n');
-    expect(cpuUsage(first, cpuState(renamed, URL_, 31_000), rules)).toEqual({ reason: 'cpu_set_changed' });
-  });
-
-  it.each(['NaN', '+Inf', '-1'])('a counter of %s gives no state', (value) => {
-    expect(cpuState(read(scrape({ cpu: [['1', value]] })), URL_, 0)).toBeNull();
-  });
-  it('a repeated, unlabelled or missing counter gives no state', () => {
-    const line = 'node_cpu_seconds_total{cpu="0",mode="idle"} 1\n';
-    expect(cpuState(read(line), URL_, 0)).not.toBeNull();
-    for (const text of [line + line, 'node_cpu_seconds_total 1\n', 'node_cpu_seconds_total{cpu="0"} 1\n', scrape({ cpu: [] })]) {
-      expect(cpuState(read(text), URL_, 0)).toBeNull();
-    }
-  });
-
-  it('a state survives JSON, and anything else is not a state', () => {
-    expect(readState(JSON.parse(JSON.stringify(first)))).toEqual(first);
-    const broken: unknown[] = [null, undefined, 1, 'x', [], {}, { ...first, version: 2 }, { ...first, at_ms: NaN }, { ...first, at_ms: -1 }];
-    broken.push({ ...first, at_ms: '1' }, { ...first, boot_s: 'x' }, { ...first, boot_s: NaN }, { ...first, url: 1 }, { ...first, cpu: {} }, { ...first, cpu: [] });
-    broken.push({ ...first, cpu: [['0', 'idle']] }, { ...first, cpu: [['0', 'idle', NaN]] }, { ...first, cpu: [['0', 'idle', -1]] }, { ...first, cpu: [[0, 'idle', 1]] });
-    broken.push({ ...first, cpu: [null] }, { ...first, cpu: Array.from({ length: 40_001 }, () => ['0', 'idle', 1]) });
-    for (const value of broken) expect(readState(value), JSON.stringify(value)?.slice(0, 80)).toBeNull();
   });
 });

@@ -3,6 +3,7 @@ import type net from 'node:net';
 import { runNode } from '../node.ts';
 import type { CheckRun } from '../shared/result.ts';
 import { Monitor } from '../shared/testing/monitor.ts';
+import { OUTCOMES, collidingNumbers } from '../shared/testing/rules.ts';
 import { corrupt, http, listen, loopback, onRequest, random } from '../shared/testing/server.ts';
 import { testCertificate } from '../shared/testing/x509.ts';
 import { NODE_SAMPLE, scrape } from './scrape.ts';
@@ -19,9 +20,11 @@ function check(port: number, timeoutMs: number, secure = false, ca: string | nul
     ca,
     nowMs: 1_700_000_000_000,
     previous: null,
-    rules: { ignoredFsTypes: ['tmpfs'], cpuIdleModes: ['idle'], maxSampleAgeMs: 600_000, onDenied: 'fail' },
+    rules: { ignoredFsTypes: ['tmpfs'], cpuIdleModes: ['idle'], maxSampleAgeMs: 600_000, cpuStepBackS: 0, withoutPreviousSample: 'no_data', outcomes: OUTCOMES },
   });
 }
+/** The normal suite runs a part of the seeded cases, testing/long-fuzz.ts all of them. */
+const share = process.env.LONG === '1' ? 1 : 0.2;
 
 async function one(name: string, timeoutMs: number, behave: (socket: net.Socket) => void, expected?: string): Promise<void> {
   const server = await listen((socket) => onRequest(socket, () => behave(socket)));
@@ -45,7 +48,7 @@ for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
   );
 }
 const tiny = Buffer.from('1\r\na\r\n'.repeat(400_000));
-await one('one-byte chunks', 20_000, (s) => s.end(Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'), tiny])), 'too_large');
+await one('one-byte chunks', 20_000, (s) => s.end(Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'), tiny])), 'bad_response');
 await one('switching protocols', 2000, (s) => s.end('HTTP/1.1 101 X\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nrest'), 'bad_response');
 await one('switching protocols without headers', 2000, (s) => s.end('HTTP/1.1 101 X\r\n\r\n'), 'bad_response|connection_closed|http_status');
 await one('informational flood', 600, (s) => {
@@ -68,11 +71,22 @@ await one('endless body', 10_000, (s) => {
   const more = (): void => {
     while (!s.destroyed && s.write(Buffer.alloc(65_536, '#')));
   };
-  s.write('HTTP/1.1 200 OK\r\n\r\n');
+  s.write('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nfffffff\r\n');
   s.on('drain', more);
   more();
-}, 'too_large');
-await one('huge content-length', 2000, (s) => s.write('HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n'), 'too_large');
+}, 'bad_response');
+// ---- texts of the target that would fill few buckets if they were keys ----
+const numbers = collidingNumbers(40_000);
+// Texts of 16,384 characters and more are hashed by their length alone: as long as a label can be, several times in one process.
+const long = http(200, Array.from({ length: 600 }, (_v, i) => `node_filesystem_size_bytes{device="${'d'.repeat(4096)}",fstype="x",mountpoint="${`${i}-`.padStart(4096, 'm')}"} 1\n`).join(''));
+for (let i = 0; i < 4; i += 1) await one(`long labels ${i}`, 5000, (s) => s.end(long), 'no_data');
+await one('labels that are too long', 5000, (s) => s.end(http(200, `node_x{a="${'x'.repeat(20_000)}"} 1\n`.repeat(300))), 'bad_response');
+const series = (metric: string, label: string) => numbers.map((n) => `${metric}{device="d",fstype="x",${label}="${n}"} 1\n`).join('');
+await one('colliding mount points', 5000, (s) => s.end(http(200, series('node_filesystem_size_bytes', 'mountpoint'))), 'no_data');
+await one('colliding cpu names', 5000, (s) => s.end(http(200, numbers.slice(0, 8000).map((n) => `node_cpu_seconds_total{cpu="${n}",mode="${n}"} 1\n`).join(''))), 'no_data');
+await one('colliding header names', 5000, (s) => s.end(`HTTP/1.1 200 OK\r\n${numbers.slice(0, 1500).map((n) => `${n}: x\r\n`).join('')}Content-Length: 0\r\n\r\n`), 'bad_response');
+await one('many labels', 5000, (s) => s.end(http(200, `m{${Array.from({ length: 64 }, (_v, i) => `a${i}="${'x'.repeat(900)}"`).join(',')}} 1\n`.repeat(130))), 'bad_response');
+await one('huge content-length', 300, (s) => s.write('HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n'), 'timeout');
 await one('data behind the answer', 2000, (s) => s.end(Buffer.concat([http(200, body), http(200, body), Buffer.from('garbage')])), 'no_data|connection_closed|bad_response');
 await one('silent', 150, () => undefined, 'timeout');
 await one('closed at once', 2000, (s) => s.end(), 'connection_closed');
@@ -90,7 +104,7 @@ for (const framing of ['length', 'close', 'chunked'] as const) {
           else if (end === 'rst') s.resetAndDestroy();
           else setTimeout(() => s.resetAndDestroy(), 60).unref();
         });
-      }, framing === 'close' && end !== 'fin' ? 'connection_closed' : end === 'rst' ? 'no_data|connection_closed' : 'no_data');
+      }, framing === 'close' ? (end === 'rst' ? 'bad_response|connection_closed' : 'bad_response') : end === 'rst' ? 'no_data|connection_closed' : 'no_data');
     }
   }
 }
@@ -101,7 +115,6 @@ await one('cut inside a chunk', 2000, (s) => s.end(`HTTP/1.1 200 OK\r\nTransfer-
 // ---- seeded: changed bytes of good answers ----
 const good = [
   http(200, body),
-  Buffer.from(`HTTP/1.1 200 OK\r\n\r\n${body}`),
   Buffer.from(`HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A: b\r\n\r\n${body.length.toString(16)}\r\n${body}\r\n0\r\n\r\n`),
 ];
 let answer: Buffer = Buffer.alloc(0);
@@ -112,7 +125,7 @@ const fuzzed = await listen((socket) =>
     else socket.end(answer);
   }),
 );
-for (let i = 0; i < 1200; i += 1) {
+for (let i = 0; i < 1200 * share; i += 1) {
   answer = corrupt(good[i % good.length] ?? Buffer.alloc(0), pick);
   end = pick(4);
   await monitor.run(`seed ${seed} case ${i}`, () => check(fuzzed.port, 400));
@@ -126,7 +139,7 @@ const inPlace = (tbs: Buffer): Buffer => {
   for (let i = 0; i <= pick(3); i += 1) changed[changed.length - 1 - pick(60)] = pick(256);
   return changed;
 };
-for (let i = 0; i < 400; i += 1) {
+for (let i = 0; i < 400 * share; i += 1) {
   const certificate = testCertificate({ dns: ['node.test'], mutate: (tbs) => (i === 0 ? tbs : i % 4 === 0 ? corrupt(tbs, pick) : inPlace(tbs)) });
   let server;
   try {
@@ -149,6 +162,6 @@ const noise = await listen((socket) => {
     socket.end(Buffer.concat([Buffer.from([type, 3, 3, size >> 8, size & 0xff]), bytes]));
   });
 });
-for (let i = 0; i < 100; i += 1) await monitor.run(`handshake ${seed}/${i}`, () => check(noise.port, 1000, true, ca));
+for (let i = 0; i < 100 * share; i += 1) await monitor.run(`handshake ${seed}/${i}`, () => check(noise.port, 1000, true, ca));
 await noise.close();
 monitor.report();

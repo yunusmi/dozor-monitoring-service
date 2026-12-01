@@ -11,10 +11,13 @@ export interface Target {
 
 /**
  * Address approval: resolves the name and returns the IP address the checker may connect to, or rejects. It is called for
- * every connection, also for addresses the target itself named (Kafka brokers). A refused address and an unknown name
- * give the same code, so that a check cannot be used to explore the network.
+ * every connection, also for addresses the target itself named (Kafka brokers).
+ *
+ * null: the policy refuses the address. That says nothing about the target (`address_refused`, OutcomeRules.addressRefused).
+ * A rejection or anything that is not an address is a name that does not resolve: the target fails (`address_unavailable`).
+ * Who shows the result to a user outside has to make the two look the same (T-032).
  */
-export type ApproveAddress = (target: Target, signal: AbortSignal) => Promise<string>;
+export type ApproveAddress = (target: Target, signal: AbortSignal) => Promise<string | null>;
 
 export interface RunOptions {
   /** Total time of the run: address approval, DNS, TCP, TLS, login and all requests. Integer, 1..600000. */
@@ -78,6 +81,16 @@ export class Scope {
     else this.outer?.addEventListener('abort', this.onOuterAbort, { once: true });
   }
 
+  /** The deadline or the abort has come, or the run is closed: nothing new may be started. */
+  get ended(): boolean {
+    return this.over;
+  }
+
+  /** Lets the event loop turn between two pieces of work, so that the deadline and the abort can come; then throws. */
+  turn(): Promise<void> {
+    return this.race(new Promise<void>((resolve) => setImmediate(resolve)));
+  }
+
   remainingMs(): number {
     return Math.max(0, Math.floor(this.deadline - performance.now()));
   }
@@ -102,9 +115,13 @@ export class Scope {
   }
 
   /** A connected (and, with TLS, verified) socket. `cancelled` gives up a single attempt without ending the run. */
-  async connect(target: Target, settings: TlsSettings | null, cancelled?: AbortSignal): Promise<net.Socket> {
+  async connect(wanted: Target, settings: TlsSettings | null, cancelled?: AbortSignal): Promise<net.Socket> {
+    const givenUp = (): boolean => this.over || cancelled?.aborted === true;
+    if (givenUp()) throw new CheckFailure('aborted');
+    // One name for the approval, for SNI and for the certificate: the root dot is not part of it.
+    const target: Target = { host: wanted.host.replace(/\.$/, ''), port: wanted.port };
     const address = await this.approved(target);
-    if (this.over || cancelled?.aborted === true) throw new CheckFailure('aborted');
+    if (givenUp()) throw new CheckFailure('aborted');
     // The address is an IP literal: no second DNS lookup can replace what was approved.
     const socket =
       settings === null
@@ -136,13 +153,14 @@ export class Scope {
       if (this.over && error instanceof CheckFailure) throw error;
       throw new CheckFailure('address_unavailable');
     }
+    if (address === null) throw new CheckFailure('address_refused');
     // An empty or non-literal answer would make Node resolve a name of its own.
     if (typeof address !== 'string' || net.isIP(address) === 0) throw new CheckFailure('address_unavailable');
     return address;
   }
 
   private connectTls(address: string, target: Target, settings: TlsSettings): tls.TLSSocket {
-    const name = target.host.replace(/\.$/, '');
+    const name = target.host;
     let socket: tls.TLSSocket;
     try {
       socket = tls.connect({
@@ -152,6 +170,8 @@ export class Scope {
         ...(settings.ca === null ? {} : { ca: settings.ca }),
         // Explicit: otherwise NODE_TLS_REJECT_UNAUTHORIZED of the process would decide.
         rejectUnauthorized: true,
+        // Question for the owner: with TLS 1.2 the server may choose a DHE key exchange with a large group, which costs time of
+        // the main thread before its certificate is looked at. Not changed here: it needs a list of ciphers or TLS 1.3 only.
         minVersion: 'TLSv1.2',
         // The certificate must be of the configured name, not of the approved address. It runs inside a socket event,
         // where a throw (a certificate that cannot be read) would end the process.

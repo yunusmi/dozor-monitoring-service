@@ -7,8 +7,8 @@ import { KafkaConnection } from './connection.ts';
 import type { GroupListing, GroupState, KafkaReader } from './reader.ts';
 import type { Credentials, Mechanism } from './sasl.ts';
 import { SaltedPasswords, authenticate, mechanismName } from './sasl.ts';
-import type { Call, Committed, Metadata, Offset, OffsetRequest, TopicMetadata } from './wire.ts';
-import { API, apiVersions, describeGroups, findCoordinator, listGroups, listOffsets, metadata, offsetFetch, saslAuthenticate, saslHandshake } from './wire.ts';
+import type { Call, CommittedTopic, Metadata, OffsetRequest, OffsetTopic, TopicMetadata } from './wire.ts';
+import { API, Budget, apiVersions, describeGroups, listGroups, listOffsets, metadata, offsetFetch, saslAuthenticate, saslHandshake } from './wire.ts';
 
 export interface ClusterSettings {
   readonly bootstrap: readonly Target[];
@@ -17,16 +17,19 @@ export interface ClusterSettings {
 }
 
 export const MAX_BROKERS = 100;
+const ERROR_UNSUPPORTED_MECHANISM = 33;
+const ERROR_UNSUPPORTED_VERSION = 35;
 const ERROR_SASL_FAILED = 58;
-const ERROR_GROUP_AUTHORIZATION = 30;
-const ERROR_CLUSTER_AUTHORIZATION = 31;
 /** Attempts that share the time before the last one: the first broker must not use all of it. */
 const MAX_SLICES = 4;
 
 export class Cluster implements KafkaReader {
   private readonly scope: Scope;
   private readonly settings: ClusterSettings;
-  private readonly salted = new SaltedPasswords();
+  private readonly salted: SaltedPasswords;
+  /** One for all connections of the run. */
+  private readonly budget = new Budget();
+  private last: Promise<void> = Promise.resolve();
   private readonly addresses = new Map<number, Target>();
   private readonly brokers = new Map<number, Promise<KafkaConnection>>();
   private first: KafkaConnection | null = null;
@@ -34,6 +37,7 @@ export class Cluster implements KafkaReader {
   constructor(scope: Scope, settings: ClusterSettings) {
     this.scope = scope;
     this.settings = settings;
+    this.salted = new SaltedPasswords(() => scope.ended);
   }
 
   async cluster(): Promise<Metadata> {
@@ -50,28 +54,28 @@ export class Cluster implements KafkaReader {
     return (await this.ask(await this.bootstrap(), metadata, names)).topics;
   }
 
-  async groupsOf(broker: number): Promise<readonly GroupListing[]> {
-    const { error, groups } = await this.ask(await this.broker(broker), listGroups, null);
-    if (error === ERROR_CLUSTER_AUTHORIZATION || error === ERROR_GROUP_AUTHORIZATION) throw new CheckFailure('forbidden');
-    if (error !== 0) throw new CheckFailure('bad_response', { what: 'groups', error });
-    return groups;
-  }
-
-  async coordinatorOf(groupId: string): Promise<{ readonly error: number; readonly nodeId: number }> {
-    return this.ask(await this.bootstrap(), findCoordinator, groupId);
+  async groupsOf(broker: number): Promise<{ readonly error: number; readonly groups: readonly GroupListing[] }> {
+    return this.ask(await this.broker(broker), listGroups, null);
   }
 
   async states(broker: number, groupIds: readonly string[]): Promise<readonly GroupState[]> {
     return (await this.ask(await this.broker(broker), describeGroups, groupIds)).groups;
   }
 
-  async committed(broker: number, groupId: string): Promise<{ readonly error: number; readonly offsets: readonly Committed[] }> {
+  async committed(broker: number, groupId: string): Promise<{ readonly error: number; readonly topics: readonly CommittedTopic[] }> {
     return this.ask(await this.broker(broker), offsetFetch, groupId);
   }
 
-  async offsets(broker: number, request: OffsetRequest): Promise<readonly Offset[]> {
+  async offsets(broker: number, request: OffsetRequest): Promise<readonly OffsetTopic[]> {
     return this.ask(await this.broker(broker), listOffsets, request);
   }
+
+  /** One after another: eight large answers at once would otherwise be read in one go. */
+  private readonly turn = (): Promise<void> => {
+    const next = this.last.then(() => this.scope.turn());
+    this.last = next.catch(() => undefined);
+    return next;
+  };
 
   /** Half of what is left: a silent broker leaves time for what can be learned from the others. */
   private limit(): number {
@@ -131,7 +135,7 @@ export class Cluster implements KafkaReader {
       return await this.scope.within(
         ms,
         (async () => {
-          const connection = new KafkaConnection(await this.scope.connect(target, this.settings.tls, given.signal));
+          const connection = new KafkaConnection(await this.scope.connect(target, this.settings.tls, given.signal), this.budget, this.turn);
           await this.handshake(connection);
           return connection;
         })(),
@@ -144,7 +148,9 @@ export class Cluster implements KafkaReader {
 
   private async handshake(connection: KafkaConnection): Promise<void> {
     const { error, apis } = await connection.call(apiVersions, null);
-    if (error !== 0) throw new CheckFailure('unsupported', { what: 'api_versions' });
+    // Only the two codes that say so are a matter of versions and mechanisms; anything else is a broker that does not work.
+    if (error !== 0) throw new CheckFailure(error === ERROR_UNSUPPORTED_VERSION ? 'unsupported' : 'bad_response', { what: 'api_versions' });
+    if (apis.length === 0) throw new CheckFailure('bad_response', { what: 'api_versions' });
     const { sasl } = this.settings;
     for (const api of Object.values(API)) {
       const isSasl = api.key === API.saslHandshake.key || api.key === API.saslAuthenticate.key;
@@ -155,7 +161,7 @@ export class Cluster implements KafkaReader {
     }
     if (sasl === null) return;
     const chosen = await connection.call(saslHandshake, mechanismName(sasl.mechanism));
-    if (chosen.error !== 0) throw new CheckFailure('unsupported', { what: 'sasl' });
+    if (chosen.error !== 0) throw new CheckFailure(chosen.error === ERROR_UNSUPPORTED_MECHANISM ? 'unsupported' : 'bad_response', { what: 'sasl' });
     await authenticate(sasl.mechanism, sasl.credentials, this.salted, async (message) => {
       const answer = await connection.call(saslAuthenticate, message);
       if (answer.error === ERROR_SASL_FAILED) throw new CheckFailure('auth_failed');

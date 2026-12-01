@@ -52,7 +52,7 @@ export function readServerFirst(message: Buffer, clientNonce: string): ServerFir
   // The nonce of the server continues ours, otherwise this is the answer to somebody else.
   if (!nonce.startsWith(clientNonce) || nonce.length === clientNonce.length) throw bad();
   const iterations = Number(count);
-  if (iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) throw new CheckFailure('unsupported', { what: 'scram_iterations' });
+  if (iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) throw new CheckFailure('bad_response', { what: 'scram_iterations' });
   return { nonce, salt: Buffer.from(salt, 'base64'), iterations };
 }
 
@@ -60,12 +60,21 @@ export function readServerFirst(message: Buffer, clientNonce: string): ServerFir
 export class SaltedPasswords {
   private readonly known = new Map<string, Promise<Buffer>>();
   private last: Promise<unknown> = Promise.resolve();
+  private readonly ended: () => boolean;
+
+  /** `ended`: the run is over, what is still waiting is not hashed any more. */
+  constructor(ended: () => boolean) {
+    this.ended = ended;
+  }
 
   get(password: string, salt: Buffer, iterations: number, digest: 'sha256' | 'sha512'): Promise<Buffer> {
     const key = `${digest} ${iterations} ${salt.toString('base64')}`;
     let value = this.known.get(key);
     if (value === undefined) {
-      value = this.last.then(() => derive(Buffer.from(password, 'utf8'), salt, iterations, digest === 'sha256' ? 32 : 64, digest));
+      value = this.last.then(() => {
+        if (this.ended()) throw new CheckFailure('aborted');
+        return derive(Buffer.from(password, 'utf8'), salt, iterations, digest === 'sha256' ? 32 : 64, digest);
+      });
       this.known.set(key, value);
       this.last = value.catch(() => undefined);
     }

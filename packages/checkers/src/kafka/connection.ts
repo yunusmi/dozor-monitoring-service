@@ -3,7 +3,7 @@
 import type { Socket } from 'node:net';
 import { ByteSink } from '../node/shared/bytes.ts';
 import { CheckFailure, networkFailure, toFailure } from '../node/shared/failure.ts';
-import type { Api, Call } from './wire.ts';
+import type { Api, Budget, Call } from './wire.ts';
 import { API, MAX_FRAME_BYTES, frame } from './wire.ts';
 
 /** Pieces of one frame: a peer that sends single bytes is given up long before the size limit. */
@@ -11,7 +11,14 @@ export const MAX_CHUNKS = 65_536;
 
 const ALLOWED: ReadonlyMap<number, number> = new Map(Object.values(API).map((api) => [api.key, api.version]));
 
+/** Answers before the first real one are small: a larger one is not from a Kafka broker, whatever it is. */
+export const MAX_HANDSHAKE_BYTES = 65_536;
+const HANDSHAKE: readonly Api[] = ['apiVersions', 'saslHandshake', 'saslAuthenticate'];
+
+const HEAD_BYTES = 8;
+
 interface Waiting {
+  readonly api: Api;
   readonly correlationId: number;
   readonly resolve: (body: Buffer) => void;
   readonly reject: (failure: CheckFailure) => void;
@@ -19,18 +26,24 @@ interface Waiting {
 
 export class KafkaConnection {
   private readonly socket: Socket;
+  private readonly budget: Budget;
+  private readonly turn: () => Promise<void>;
   private waiting: Waiting | null = null;
   private failure: CheckFailure | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private lastId = 0;
-  private readonly sizeBytes = Buffer.alloc(4);
-  private sizeRead = 0;
+  /** Size and correlation id. */
+  private readonly head = Buffer.alloc(HEAD_BYTES);
+  private headRead = 0;
   private body: ByteSink | null = null;
   private bodySize = 0;
   private chunks = 0;
 
-  constructor(socket: Socket) {
+  /** `turn`: the answers of all connections of a run are read one at a time, with a turn of the event loop between them. */
+  constructor(socket: Socket, budget: Budget, turn: () => Promise<void>) {
     this.socket = socket;
+    this.budget = budget;
+    this.turn = turn;
     if (socket.destroyed) this.fail(new CheckFailure('connection_closed'));
     // Everything here runs inside socket events, where a throw ends the process.
     socket.on('data', (chunk: Buffer) => {
@@ -63,8 +76,9 @@ export class KafkaConnection {
   call<Request, Response>(call: Call<Request, Response>, request: Request): Promise<Response> {
     const answer = this.queue.then(async () => {
       const body = await this.exchange(call.api, call.request(request));
+      await this.turn();
       try {
-        return call.read(body);
+        return call.read(body, this.budget);
       } catch (error) {
         // An answer that cannot be read leaves nothing to trust on this connection.
         const failure = toFailure(error);
@@ -83,7 +97,7 @@ export class KafkaConnection {
         return;
       }
       this.lastId += 1;
-      this.waiting = { correlationId: this.lastId, resolve, reject };
+      this.waiting = { api, correlationId: this.lastId, resolve, reject };
       this.send(frame(api, this.lastId, body));
     });
   }
@@ -100,36 +114,45 @@ export class KafkaConnection {
   private receive(chunk: Buffer): void {
     let at = 0;
     this.chunks += 1;
-    if (this.chunks > MAX_CHUNKS) throw new CheckFailure('too_large', { what: 'chunks' });
+    if (this.chunks > MAX_CHUNKS) throw new CheckFailure('bad_response', { what: 'chunks' });
     while (at < chunk.length) {
       // Nothing was asked for: there is nothing this could be the answer to.
       if (this.waiting === null) throw new CheckFailure('bad_response', { what: 'unexpected' });
       if (this.body === null) {
-        const part = chunk.subarray(at, at + 4 - this.sizeRead);
-        part.copy(this.sizeBytes, this.sizeRead);
-        this.sizeRead += part.length;
+        const part = chunk.subarray(at, at + HEAD_BYTES - this.headRead);
+        part.copy(this.head, this.headRead);
+        this.headRead += part.length;
         at += part.length;
-        if (this.sizeRead < 4) return;
-        this.bodySize = this.sizeBytes.readInt32BE(0);
-        if (this.bodySize < 4) throw new CheckFailure('bad_response', { what: 'frame' });
-        if (this.bodySize > MAX_FRAME_BYTES) throw new CheckFailure('too_large', { what: 'frame' });
-        this.body = new ByteSink(this.bodySize);
+        if (this.headRead >= 4 && this.head.readInt32BE(0) < 4) throw new CheckFailure('bad_response', { what: 'frame' });
+        if (this.headRead < HEAD_BYTES) return;
+        this.start(this.waiting);
       }
       const { body } = this;
+      if (body === null) continue;
       const part = chunk.subarray(at, at + this.bodySize - body.length);
       body.push(part);
       at += part.length;
-      if (body.length === this.bodySize) this.complete(body.bytes());
+      if (body.length === this.bodySize) this.complete(this.waiting, body.bytes());
     }
   }
 
-  private complete(bytes: Buffer): void {
-    const { waiting } = this;
+  private start(waiting: Waiting): void {
+    const size = this.head.readInt32BE(0);
+    // Before the size is judged: the greeting of another service read as a size is not a large answer of a broker.
+    if (this.head.readInt32BE(4) !== waiting.correlationId) throw new CheckFailure('bad_response', { what: 'correlation' });
+    if (HANDSHAKE.includes(waiting.api) && size > MAX_HANDSHAKE_BYTES) throw new CheckFailure('bad_response', { what: 'handshake' });
+    if (size > MAX_FRAME_BYTES) throw new CheckFailure('too_large', { what: 'frame' });
+    this.budget.takeBytes(size);
+    this.bodySize = size - 4;
+    this.body = new ByteSink(this.bodySize);
+    if (this.bodySize === 0) this.complete(waiting, Buffer.alloc(0));
+  }
+
+  private complete(waiting: Waiting, bytes: Buffer): void {
     this.body = null;
-    this.sizeRead = 0;
+    this.headRead = 0;
     this.chunks = 0;
-    if (waiting === null || bytes.readInt32BE(0) !== waiting.correlationId) throw new CheckFailure('bad_response', { what: 'correlation' });
     this.waiting = null;
-    waiting.resolve(bytes.subarray(4));
+    waiting.resolve(bytes);
   }
 }

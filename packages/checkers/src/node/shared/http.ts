@@ -23,21 +23,26 @@ export interface HttpRequest {
   readonly tls: TlsSettings;
   readonly headers: Readonly<Record<string, string>>;
   readonly maxBodyBytes: number;
+  /** Whether these first bytes are those of the answer that was asked for; asked when there are more than maxBodyBytes. */
+  readonly begins: (start: Buffer) => boolean;
 }
 
 export const MAX_HEADER_BYTES = 32_768;
 /** Pieces of a body: 8 MiB in network segments are some 6000. */
 export const MAX_CHUNKS = 65_536;
 
-/** Values by lower-case name; a name sent more than once has more than one value. */
+const NEEDED = ['content-encoding', 'content-length', 'transfer-encoding', 'date'];
+
+/** Values of the headers that are looked at; one sent more than once has more than one. Other names never become a key. */
 export function headerMap(raw: readonly string[]): ReadonlyMap<string, readonly string[]> {
   const map = new Map<string, string[]>();
   for (let i = 0; i + 1 < raw.length; i += 2) {
-    const name = (raw[i] ?? '').toLowerCase();
-    const value = raw[i + 1] ?? '';
+    const sent = (raw[i] ?? '').toLowerCase();
+    const name = NEEDED.find((n) => n === sent);
+    if (name === undefined) continue;
     const values = map.get(name);
-    if (values === undefined) map.set(name, [value]);
-    else values.push(value);
+    if (values === undefined) map.set(name, [raw[i + 1] ?? '']);
+    else values.push(raw[i + 1] ?? '');
   }
   return map;
 }
@@ -50,14 +55,14 @@ function parseDate(values: readonly string[] | undefined): number | null {
 }
 
 /** What makes an answer unusable before its body is read. */
-function refusal(status: number, headers: ReadonlyMap<string, readonly string[]>, maxBodyBytes: number): CheckFailure | null {
+function refusal(status: number, headers: ReadonlyMap<string, readonly string[]>): CheckFailure | null {
   if (status >= 300 && status < 400) return new CheckFailure('redirect_refused', { status });
   if (headers.get('content-encoding')?.some((v) => v.toLowerCase() !== 'identity') === true) {
     return new CheckFailure('bad_response', { what: 'encoding' });
   }
-  if (headers.get('content-length')?.some((v) => Number(v) > maxBodyBytes) === true) {
-    return new CheckFailure('too_large', { max_bytes: maxBodyBytes });
-  }
+  // A body that ends with the connection cannot be told from one that was cut: half of a page would look complete.
+  const chunked = headers.get('transfer-encoding')?.some((v) => v.trim().toLowerCase() === 'chunked') === true;
+  if (!chunked && headers.get('content-length') === undefined) return new CheckFailure('bad_response', { what: 'framing' });
   return null;
 }
 
@@ -83,8 +88,7 @@ function exchange(socket: Socket, request: HttpRequest): Promise<HttpAnswer> {
           fail(toFailure(error));
         }
       };
-    // Before node:http gets the socket: behind a close-delimited body a reset must be seen as a reset, because node
-    // finishes the message on any error.
+    // Before node:http gets the socket: node finishes the message on any error, so a reset must be seen here first.
     socket.on(
       'error',
       guarded((error: Error) => fail(networkFailure(error))),
@@ -93,17 +97,27 @@ function exchange(socket: Socket, request: HttpRequest): Promise<HttpAnswer> {
     const read = (res: IncomingMessage): void => {
       const status = res.statusCode ?? 0;
       const headers = headerMap(res.rawHeaders);
-      const refused = refusal(status, headers, request.maxBodyBytes);
+      // The status comes before the size: the large error page of a proxy is an error, not a limit of the checker.
+      if (status !== 200 && !(status >= 300 && status < 400)) {
+        done = true;
+        resolve({ status, body: Buffer.alloc(0), serverNowMs: null });
+        socket.destroy();
+        return;
+      }
+      const refused = refusal(status, headers);
       if (refused !== null) throw refused;
       const sink = new ByteSink(request.maxBodyBytes);
       let chunks = 0;
       const onData = guarded((chunk: Buffer) => {
         chunks += 1;
-        if (chunks > MAX_CHUNKS || !sink.push(chunk)) {
-          // The parser goes on with what it has read already: from here on nothing is called any more.
-          res.removeListener('data', onData);
-          throw new CheckFailure('too_large', { max_bytes: request.maxBodyBytes });
-        }
+        const full = !sink.push(chunk);
+        if (chunks <= MAX_CHUNKS && !full) return;
+        // The parser goes on with what it has read already: from here on nothing is called any more.
+        res.removeListener('data', onData);
+        if (full) sink.push(chunk.subarray(0, request.maxBodyBytes - sink.length));
+        // Only the beginning of the right answer makes its size a limit of the checker. Anything else is a wrong answer.
+        if (full && request.begins(sink.bytes())) throw new CheckFailure('too_large', { max_bytes: request.maxBodyBytes });
+        throw new CheckFailure('bad_response', { what: full ? 'size' : 'chunks' });
       });
       res.on('data', onData);
       res.on(

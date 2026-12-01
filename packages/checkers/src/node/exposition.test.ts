@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, parseExposition, parseValue } from './exposition.ts';
+import { LIMITS, beginsLikeScrape, parseExposition, parseValue } from './exposition.ts';
 import { CheckFailure } from './shared/failure.ts';
 
 const parse = (text: string, ...wanted: string[]) => parseExposition(Buffer.from(text), new Set(wanted.length > 0 ? wanted : ['m']));
@@ -92,7 +92,11 @@ describe('limits (exactly at the limit is accepted)', () => {
   const labels = (n: number): string => `m{${Array.from({ length: n }, (_v, i) => `l${i}="x"`).join(',')}} 1\n`;
   it('labels', () => {
     expect(refused(labels(LIMITS.labels))[0]).toBe('accepted');
-    expect(refused(labels(LIMITS.labels + 1))).toEqual(['too_large', 'labels']);
+    expect(refused(labels(LIMITS.labels + 1))).toEqual(['bad_response', 'labels']);
+  });
+  it('length of a label value', () => {
+    expect(refused(`m{a="${'x'.repeat(LIMITS.labelValue)}"} 1\n`)[0]).toBe('accepted');
+    expect(refused(`m{a="${'x'.repeat(LIMITS.labelValue + 1)}"} 1\n`)).toEqual(['bad_response', 'label']);
   });
   it('samples', () => {
     expect(refused('m 1\n'.repeat(LIMITS.samples))[0]).toBe('accepted');
@@ -100,12 +104,23 @@ describe('limits (exactly at the limit is accepted)', () => {
   });
   it('lines', () => {
     expect(refused('\n'.repeat(LIMITS.lines))[0]).toBe('accepted');
-    expect(refused('\n'.repeat(LIMITS.lines + 1))).toEqual(['too_large', 'lines']);
+    // Only behind a wanted metric it is the right page that is too long.
+    expect(refused(`m 1\n${'\n'.repeat(LIMITS.lines)}`)).toEqual(['too_large', 'lines']);
+    expect(refused('\n'.repeat(LIMITS.lines + 1))).toEqual(['bad_response', 'lines']);
   });
   it('length of a line', () => {
     expect(refused(`#${'a'.repeat(LIMITS.lineLength - 1)}\n`)[0]).toBe('accepted');
-    expect(refused(`#${'a'.repeat(LIMITS.lineLength)}\n`)).toEqual(['too_large', 'line']);
+    expect(refused(`#${'a'.repeat(LIMITS.lineLength)}\n`)).toEqual(['bad_response', 'line']);
   });
+  it.each([
+    ['a page of a node', 'go_x 1\nnode_boot_time_seconds 1\nnode_cpu_seco', true],
+    ['a page of something else', 'go_x 1\nup 1\n', false],
+    ['HTML', '<html>\n<body>\n', false],
+    ['a broken line behind good ones', 'node_x 1\n<p>\n', false],
+    ['only the cut line is of a node', 'go_x 1\nnode_x 1', false],
+    ['nothing', '', false],
+    ['one long line', 'a'.repeat(100_000), false],
+  ])('%s: whether it begins like the answer that was asked for', (_name, text, expected) => expect(beginsLikeScrape(Buffer.from(text))).toBe(expected));
   it('length of a name', () => {
     expect(refused(`${'a'.repeat(LIMITS.nameLength)} 1\n`)[0]).toBe('accepted');
     expect(refused(`${'a'.repeat(LIMITS.nameLength + 1)} 1\n`)).toEqual(['bad_response', 'name']);

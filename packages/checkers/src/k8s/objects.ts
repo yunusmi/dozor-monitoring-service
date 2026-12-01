@@ -1,6 +1,7 @@
 // The few fields of Kubernetes objects the check needs. Anything malformed makes the whole list unusable. Pure.
 import { CheckFailure } from '../node/shared/failure.ts';
 import { isRecord } from '../node/shared/result.ts';
+import { textOf } from './json.ts';
 
 export interface Container {
   readonly name: string;
@@ -57,6 +58,11 @@ function count(value: unknown, what: string): number {
   return value;
 }
 
+function required(value: unknown, what: string): number {
+  if (value === undefined) throw bad(what);
+  return count(value, what);
+}
+
 function timeOf(value: unknown): number | null {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value)) return null;
   const ms = Date.parse(value);
@@ -72,7 +78,7 @@ export function readList(document: unknown, kind: string): List {
   // Go writes an empty list as [] or as null.
   const items = list.items === null ? [] : list.items;
   if (!Array.isArray(items)) throw bad('items');
-  return { items: items as readonly unknown[], next: next === undefined || next === '' ? null : next };
+  return { items: items as readonly unknown[], next: next === undefined || next === '' ? null : textOf(next) };
 }
 
 function readContainer(value: unknown): Container {
@@ -82,7 +88,8 @@ function readContainer(value: unknown): Container {
   const reason = (of: unknown): unknown => (isRecord(of) ? of.reason : undefined);
   return {
     name: text(status.name, 'container'),
-    restarts: count(status.restartCount, 'restartCount'),
+    // Always sent, also when it is zero: a missing one is not zero.
+    restarts: required(status.restartCount, 'restartCount'),
     crashLoop: reason(state.waiting) === 'CrashLoopBackOff',
     oomKilled: reason(state.terminated) === 'OOMKilled' || reason(last.terminated) === 'OOMKilled',
     runningSinceMs: isRecord(state.running) ? timeOf(state.running.startedAt) : null,
@@ -95,7 +102,7 @@ function statuses(value: unknown): Container[] {
   return (value as readonly unknown[]).map(readContainer);
 }
 
-export function readPod(value: unknown): Pod {
+export function readPod(value: unknown, ephemeral: 'ignore' | 'count'): Pod {
   const pod = record(value, 'pod');
   const metadata = record(pod.metadata, 'metadata');
   const status = record(pod.status, 'status');
@@ -103,16 +110,22 @@ export function readPod(value: unknown): Pod {
   if (!PHASES.has(phase)) throw bad('phase');
   const conditions = status.conditions ?? [];
   if (!Array.isArray(conditions)) throw bad('conditions');
-  const containers = [...statuses(status.initContainerStatuses), ...statuses(status.containerStatuses)];
+  const main = statuses(status.containerStatuses);
+  const containers = [
+    ...statuses(status.initContainerStatuses),
+    ...main,
+    ...(ephemeral === 'count' ? statuses(status.ephemeralContainerStatuses) : []),
+  ];
   const ran = phase === 'Running' || phase === 'Unknown' || phase === 'Succeeded';
   return {
     uid: text(metadata.uid, 'uid', 128),
-    name: text(metadata.name, 'name'),
+    name: textOf(text(metadata.name, 'name')),
     phase,
     ready: (conditions as readonly unknown[]).some((c) => isRecord(c) && c.type === 'Ready' && c.status === 'True'),
     terminating: metadata.deletionTimestamp !== undefined && metadata.deletionTimestamp !== null,
     createdMs: timeOf(metadata.creationTimestamp),
-    containers: containers.length === 0 && ran ? null : containers,
+    // A pod that ran has statuses of its own containers; those of init containers do not replace them.
+    containers: main.length === 0 && ran ? null : containers,
   };
 }
 
@@ -125,7 +138,7 @@ export function readDeployment(value: unknown): Deployment {
   if (spec.replicas === undefined) throw bad('replicas');
   return {
     uid: text(metadata.uid, 'uid', 128),
-    name: text(metadata.name, 'name'),
+    name: textOf(text(metadata.name, 'name')),
     desired: count(spec.replicas, 'replicas'),
     ready: count(status.readyReplicas, 'readyReplicas'),
   };

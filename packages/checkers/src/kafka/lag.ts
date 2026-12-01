@@ -1,8 +1,11 @@
 // Consumer lag of one group. Offsets are 64-bit and stay bigint; what is not known makes the group unknown, it never
 // counts as zero. Pure.
+//
+// The work of a group is proportional to the offsets it has committed, never to groups x partitions: what concerns all
+// partitions of a topic is summed up once, when the topic is sealed. Nothing the cluster chose (ids, names) is a key here:
+// partitions are positions 0..n-1 in typed arrays, topics are positions in a list.
 import { evaluateThreshold } from '@dozor/core/checks';
 import type { ConditionLevel } from '../node/shared/result.ts';
-import type { Committed } from './wire.ts';
 
 export interface LagRules {
   /** Committed offset below the start of the log (the records are deleted): count them as lag, or only what is left. */
@@ -11,29 +14,121 @@ export interface LagRules {
   readonly missingOffset: 'no_data' | 'earliest';
 }
 
-export interface LogRange {
-  readonly start: bigint;
-  readonly end: bigint;
+const NONE = -1n;
+
+/** Why a partition is not known. `offset_error` is also the state of a partition nobody answered for. */
+export const REASONS = ['offset_error', 'no_leader', 'leader_unavailable', 'offset_invalid'] as const;
+export type Reason = (typeof REASONS)[number];
+const KNOWN = REASONS.length;
+
+type PartitionLag = { readonly lag: bigint; readonly expired: boolean } | { readonly reason: string };
+
+/** Lag of a committed offset in a log that is known. */
+export function partitionLag(committed: bigint, start: bigint, end: bigint, rules: Pick<LagRules, 'expiredOffsets'>): PartitionLag {
+  if (committed < 0n) return { reason: 'offset_invalid' };
+  // The log was cut or created again: the difference would be negative and look like "no lag".
+  if (committed > end) return { reason: 'offset_ahead' };
+  const expired = committed < start;
+  return { lag: end - (expired && rules.expiredOffsets === 'clamp' ? start : committed), expired };
 }
 
-/** What is known about one partition: its log, or why it is not known. */
-export type PartitionLog = LogRange | { readonly reason: string };
+/** The log of every partition of one topic, and sums over them. */
+export class TopicLog {
+  readonly name: string;
+  readonly size: number;
+  readonly starts: BigInt64Array;
+  readonly ends: BigInt64Array;
+  /** Index in REASONS, or KNOWN. */
+  private readonly states: Uint8Array;
+  /** Number of the last group (plus one) that had a row for the partition. */
+  private readonly seen: Uint32Array;
+  private readonly counts = new Uint32Array(REASONS.length);
+  /** Known partitions that hold records, and all their records: what a group without offsets would have to read. */
+  readable = 0;
+  records = 0n;
 
-export interface TopicLog {
-  readonly kind: 'present';
-  readonly partitions: ReadonlyMap<number, PartitionLog>;
+  constructor(name: string, size: number) {
+    this.name = name;
+    this.size = size;
+    this.starts = new BigInt64Array(size);
+    this.ends = new BigInt64Array(size);
+    this.states = new Uint8Array(size);
+    this.seen = new Uint32Array(size);
+  }
+
+  unknown(partition: number, reason: Reason): void {
+    this.states[partition] = REASONS.indexOf(reason);
+  }
+
+  set(partition: number, start: bigint, end: bigint): void {
+    const valid = start >= 0n && end >= start;
+    this.states[partition] = valid ? KNOWN : REASONS.indexOf('offset_invalid');
+    this.starts[partition] = start;
+    this.ends[partition] = end;
+  }
+
+  isKnown(partition: number): boolean {
+    return this.states[partition] === KNOWN;
+  }
+
+  recordsOf(partition: number): bigint {
+    return (this.ends[partition] ?? 0n) - (this.starts[partition] ?? 0n);
+  }
+
+  /** true the first time this group has a row for the partition. */
+  mark(partition: number, group: number): boolean {
+    if (this.seen[partition] === group + 1) return false;
+    this.seen[partition] = group + 1;
+    return true;
+  }
+
+  /** After the last `set`: the sums. */
+  seal(): void {
+    this.counts.fill(0);
+    this.readable = 0;
+    this.records = 0n;
+    for (let p = 0; p < this.size; p += 1) {
+      const state = this.states[p] ?? 0;
+      if (state !== KNOWN) this.counts[state] = (this.counts[state] ?? 0) + 1;
+      else if (this.recordsOf(p) > 0n) {
+        this.readable += 1;
+        this.records += this.recordsOf(p);
+      }
+    }
+  }
+
+  forUnknown(note: (reason: Reason, count: number) => void): void {
+    REASONS.forEach((reason, i) => {
+      const count = this.counts[i] ?? 0;
+      if (count > 0) note(reason, count);
+    });
+  }
 }
+
 /** deleted: the broker says it does not exist; unknown: it is not shown to this account, or its state cannot be read. */
 export type TopicState = TopicLog | { readonly kind: 'deleted' } | { readonly kind: 'unknown'; readonly reason: string };
+
+/** Committed rows of one group: position of the topic, partition, offset, error (0 or 1). */
+export interface Rows {
+  readonly topics: Uint32Array;
+  readonly partitions: Int32Array;
+  readonly offsets: BigInt64Array;
+  readonly errors: Uint8Array;
+  /** Topics whose name cannot be asked about. */
+  readonly unreadableTopics: number;
+}
 
 export interface TopicLag {
   readonly topic: string;
   readonly lag: bigint;
 }
 
+export const SHOWN_TOPICS = 5;
+
 export interface GroupLag {
   /** Lag of all partitions that are known. */
   readonly lag: bigint;
+  /** The topics with the largest lag. */
   readonly topics: readonly TopicLag[];
   /** Partitions (or topics) that are not known, by reason. */
   readonly unknown: ReadonlyMap<string, number>;
@@ -44,74 +139,80 @@ export interface GroupLag {
   readonly empty: boolean;
 }
 
-const NONE = -1n;
-
-type PartitionLag = { readonly lag: bigint; readonly expired: boolean } | { readonly reason: string };
-
-/** `committed` -1: no offset. */
-export function partitionLag(committed: bigint, log: PartitionLog, rules: LagRules): PartitionLag {
-  if ('reason' in log) return log;
-  const { start, end } = log;
-  if (start < 0n || end < start || committed < NONE) return { reason: 'offset_invalid' };
-  if (committed === NONE) {
-    // Nothing was ever written, or everything is deleted: there is nothing to lag behind.
-    if (start === end) return { lag: 0n, expired: false };
-    return rules.missingOffset === 'earliest' ? { lag: end - start, expired: false } : { reason: 'offset_missing' };
-  }
-  // The log was cut or created again: the difference would be negative and look like "no lag".
-  if (committed > end) return { reason: 'offset_ahead' };
-  const expired = committed < start;
-  return { lag: end - (expired && rules.expiredOffsets === 'clamp' ? start : committed), expired };
+interface Sum {
+  readonly log: TopicLog;
+  lag: bigint;
+  /** What is left of the partitions with records, and of these records, when the rows are taken away. */
+  readable: number;
+  records: bigint;
 }
 
-export function groupLag(offsets: readonly Committed[], topicState: (topic: string) => TopicState, rules: LagRules): GroupLag {
+/** `group`: position of the group in the run, so that a partition sent twice is seen. */
+export function groupLag(group: number, rows: Rows, states: readonly TopicState[], rules: LagRules): GroupLag {
   const unknown = new Map<string, number>();
   const note = (reason: string, n = 1): void => void unknown.set(reason, (unknown.get(reason) ?? 0) + n);
-  const topics = new Map<string, Map<number, bigint>>();
-  for (const { topic, partition, offset, error } of offsets) {
-    if (error !== 0) {
-      note('offset_error');
-      continue;
-    }
-    const partitions = topics.get(topic) ?? new Map<number, bigint>();
-    topics.set(topic, partitions);
-    if (partitions.has(partition)) note('offset_invalid');
-    partitions.set(partition, offset);
-  }
-
-  const result: TopicLag[] = [];
-  let total = 0n;
+  if (rows.unreadableTopics > 0) note('topic_unreadable', rows.unreadableTopics);
+  const sums = new Map<number, Sum | null>();
   let deletedTopics = 0;
   let expired = 0;
   let consumed = 0;
-  for (const [topic, committed] of topics) {
-    // Only -1: the group was never there.
-    if ([...committed.values()].every((offset) => offset === NONE)) continue;
-    const state = topicState(topic);
-    if (state.kind === 'deleted') {
-      deletedTopics += 1;
+
+  for (let i = 0; i < rows.topics.length; i += 1) {
+    const position = rows.topics[i] ?? 0;
+    let sum = sums.get(position);
+    if (sum === undefined) {
+      const state = states[position] ?? { kind: 'unknown', reason: 'topic_unreadable' };
+      sum = state instanceof TopicLog ? { log: state, lag: 0n, readable: state.readable, records: state.records } : null;
+      sums.set(position, sum);
+      if (!(state instanceof TopicLog) && state.kind === 'deleted') deletedTopics += 1;
+      else consumed += 1;
+      if (state instanceof TopicLog) state.forUnknown(note);
+      else if (state.kind === 'unknown') note(state.reason);
+    }
+    if (sum === null) continue;
+    const { log } = sum;
+    const partition = rows.partitions[i] ?? -1;
+    const offset = rows.offsets[i] ?? NONE;
+    const failed = rows.errors[i] !== 0;
+    if (partition < 0 || partition >= log.size) {
+      if (failed || offset !== NONE) note('partition_missing');
       continue;
     }
-    consumed += 1;
-    if (state.kind === 'unknown') {
-      note(state.reason);
+    if (!log.mark(partition, group)) {
+      note('offset_invalid');
       continue;
     }
-    let lag = 0n;
-    for (const [partition, log] of state.partitions) {
-      const part = partitionLag(committed.get(partition) ?? NONE, log, rules);
-      if ('reason' in part) note(part.reason);
-      else {
-        lag += part.lag;
-        if (part.expired) expired += 1;
-      }
+    if (!log.isKnown(partition)) continue;
+    // Without an offset it stays among the partitions nobody has read.
+    if (!failed && offset === NONE) continue;
+    const records = log.recordsOf(partition);
+    if (records > 0n) {
+      sum.readable -= 1;
+      sum.records -= records;
     }
-    for (const [partition, offset] of committed) if (offset !== NONE && !state.partitions.has(partition)) note('partition_missing');
-    total += lag;
-    result.push({ topic, lag });
+    const start = log.starts[partition] ?? 0n;
+    const part = failed ? { reason: 'offset_error' } : partitionLag(offset, start, log.ends[partition] ?? 0n, rules);
+    if ('reason' in part) note(part.reason);
+    else {
+      sum.lag += part.lag;
+      if (part.expired) expired += 1;
+    }
   }
-  result.sort((a, b) => (a.lag < b.lag ? 1 : a.lag > b.lag ? -1 : 0));
-  return { lag: total, topics: result, unknown, deletedTopics, expired, empty: consumed === 0 && unknown.size === 0 };
+
+  let total = 0n;
+  const top: TopicLag[] = [];
+  for (const sum of sums.values()) {
+    if (sum === null) continue;
+    if (sum.readable > 0) {
+      if (rules.missingOffset === 'earliest') sum.lag += sum.records;
+      else note('offset_missing', sum.readable);
+    }
+    total += sum.lag;
+    const at = top.findIndex((t) => t.lag < sum.lag);
+    top.splice(at === -1 ? top.length : at, 0, { topic: sum.log.name, lag: sum.lag });
+    if (top.length > SHOWN_TOPICS) top.pop();
+  }
+  return { lag: total, topics: top, unknown, deletedTopics, expired, empty: consumed === 0 && unknown.size === 0 };
 }
 
 export interface Threshold {

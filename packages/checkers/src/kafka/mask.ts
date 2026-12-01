@@ -14,7 +14,7 @@ export function maskMatcher(rawMask: string, maxSteps: number = MAX_STEPS): (val
     let mark = 0;
     while (v < value.length) {
       steps += 1;
-      if (steps > maxSteps) throw new CheckFailure('too_large', { what: 'groups' });
+      if (steps > maxSteps) throw new CheckFailure('too_large', { what: 'run', limit: 'mask' });
       if (mask[m] === '*') {
         star = m;
         mark = v;

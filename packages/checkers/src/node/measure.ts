@@ -1,8 +1,9 @@
 // Disk, memory and CPU of a node-exporter scrape (G2: every partition, MemAvailable, all cores). Pure.
+import { createHash } from 'node:crypto';
 import { evaluateThreshold } from '@dozor/core/checks';
 import type { Sample } from './exposition.ts';
-import type { Condition, Json } from './shared/result.ts';
-import { condition, isRecord, safeName, worst } from './shared/result.ts';
+import type { Condition, Json, OutcomeRules } from './shared/result.ts';
+import { condition, isRecord, safeName, unknownLevel, worst } from './shared/result.ts';
 
 export type Scrape = ReadonlyMap<string, readonly Sample[]>;
 export type Levels = readonly [warning: number, critical: number | null];
@@ -10,6 +11,7 @@ export type Levels = readonly [warning: number, critical: number | null];
 export const METRICS: ReadonlySet<string> = new Set([
   'node_filesystem_size_bytes',
   'node_filesystem_avail_bytes',
+  'node_filesystem_device_error',
   'node_memory_MemTotal_bytes',
   'node_memory_MemAvailable_bytes',
   'node_cpu_seconds_total',
@@ -52,11 +54,14 @@ interface Disk {
   readonly mountpoint: string;
   readonly sizes: number[];
   readonly avails: number[];
+  readonly errors: number[];
 }
 
 function readDisk(disk: Disk): DiskReading {
   const [size] = disk.sizes;
   const [avail] = disk.avails;
+  // The exporter could not read the file system (I/O error, hung mount): it sends this metric and leaves the others out.
+  if (disk.errors.some((value) => value !== 0)) return { kind: 'missing', reason: 'device_error' };
   if (disk.sizes.length > 1 || disk.avails.length > 1) return { kind: 'missing', reason: 'duplicate' };
   // A pseudo file system has no size: nothing to fill up.
   if (size === 0 && (avail === 0 || avail === undefined)) return { kind: 'empty' };
@@ -67,15 +72,18 @@ function readDisk(disk: Disk): DiskReading {
 /** Every file system except those of `ignoredFsTypes`; used = size minus what an ordinary user may still write. */
 export function measureDisk(scrape: Scrape, levels: Levels, ignoredFsTypes: ReadonlySet<string>): Measured {
   const disks = new Map<string, Disk>();
-  const collect = (metric: string, list: 'sizes' | 'avails'): void => {
+  // The keys never look like a number (V8 does not seed the hash of those) and are shorter than 16,384 characters (longer
+  // ones are hashed by their length alone): three label values of at most 4096.
+  const collect = (metric: string, list: 'sizes' | 'avails' | 'errors'): void => {
     for (const { labels, value } of scrape.get(metric) ?? []) {
       const fstype = labels.get('fstype') ?? '';
       if (ignoredFsTypes.has(fstype)) continue;
       const mountpoint = labels.get('mountpoint') ?? '';
-      const key = JSON.stringify([labels.get('device') ?? '', mountpoint, fstype]);
+      const device = labels.get('device') ?? '';
+      const key = `${device.length}:${mountpoint.length}:${device}${mountpoint}${fstype}`;
       let disk = disks.get(key);
       if (disk === undefined) {
-        disk = { mountpoint, sizes: [], avails: [] };
+        disk = { mountpoint, sizes: [], avails: [], errors: [] };
         disks.set(key, disk);
       }
       disk[list].push(value);
@@ -83,6 +91,7 @@ export function measureDisk(scrape: Scrape, levels: Levels, ignoredFsTypes: Read
   };
   collect('node_filesystem_size_bytes', 'sizes');
   collect('node_filesystem_avail_bytes', 'avails');
+  collect('node_filesystem_device_error', 'errors');
 
   const rows: { readonly name: string | null; readonly value: number | null; readonly level: Level }[] = [];
   let missing = 0;
@@ -138,83 +147,106 @@ export function measureMemory(scrape: Scrape, levels: Levels): Measured {
 }
 
 // ---- CPU ----
-const MAX_CPU_SERIES = 40_000;
+/** 1024 cores with 8 modes: some 180 KB of state. */
+export const MAX_CPU_SERIES = 8192;
 /** Boot time is computed by the exporter and moves a little with the clock of the host. */
 const BOOT_TOLERANCE_S = 60;
+/** Linux lets these two step back a little; the caller says by how much. */
+const LOOSE_MODES: ReadonlySet<string> = new Set(['idle', 'iowait']);
 
-/** Counters of one scrape; the caller keeps it and passes it back with the next run. */
+const digest = (text: string): string => createHash('sha256').update(text).digest('base64url');
+
+/**
+ * Counters of one scrape; the caller keeps it and passes it back with the next run. It holds numbers and digests only: the
+ * url may carry a token, and labels are texts of the target. A digest hides a long random secret; a short or guessable one
+ * can be found by trying, so the state is still not for everybody's eyes.
+ */
 export interface NodeState {
-  readonly version: 1;
-  readonly url: string;
+  readonly version: 2;
+  /** Digest of the url. */
+  readonly target: string;
+  /** Digest of all (cpu, mode) pairs in order. */
+  readonly series: string;
   readonly at_ms: number;
   readonly boot_s: number | null;
-  /** `[cpu, mode, seconds]` */
-  readonly cpu: readonly (readonly [string, string, number])[];
+  /** Seconds of every series, in the same order. */
+  readonly seconds: readonly number[];
 }
 
-const seriesKey = (cpu: string, mode: string): string => JSON.stringify([cpu, mode]);
+export interface CpuSample {
+  readonly state: NodeState;
+  /** Mode of every series, in the same order. */
+  readonly modes: readonly string[];
+}
 
-/** The CPU counters of a scrape, null when they are missing or broken (then there is nothing to keep either). */
-export function cpuState(scrape: Scrape, url: string, nowMs: number): NodeState | null {
+/** The CPU counters of a scrape, or why there are none (then there is nothing to keep either). */
+export function cpuSample(scrape: Scrape, url: string, nowMs: number): CpuSample | 'not_measured' | 'too_large' {
   const samples = scrape.get('node_cpu_seconds_total') ?? [];
-  if (samples.length === 0 || samples.length > MAX_CPU_SERIES) return null;
-  const seen = new Set<string>();
-  const cpu: [string, string, number][] = [];
+  if (samples.length > MAX_CPU_SERIES) return 'too_large';
+  const rows: { readonly key: string; readonly mode: string; readonly value: number }[] = [];
   for (const { labels, value } of samples) {
-    const name = labels.get('cpu');
+    const cpu = labels.get('cpu');
     const mode = labels.get('mode');
-    if (name === undefined || mode === undefined || name.length > 32 || mode.length > 32 || !amount(value)) return null;
-    const key = seriesKey(name, mode);
-    if (seen.has(key)) return null;
-    seen.add(key);
-    cpu.push([name, mode, value]);
+    if (cpu === undefined || mode === undefined || cpu.length > 32 || mode.length > 32 || !amount(value)) return 'not_measured';
+    rows.push({ key: JSON.stringify([cpu, mode]), mode, value });
   }
+  rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  if (rows.length === 0 || rows.some((row, i) => row.key === rows[i + 1]?.key)) return 'not_measured';
   const boot = only(scrape, 'node_boot_time_seconds');
-  return { version: 1, url, at_ms: nowMs, boot_s: amount(boot) ? boot : null, cpu };
+  return {
+    state: {
+      version: 2,
+      target: digest(url),
+      series: digest(rows.map((r) => r.key).join('\n')),
+      at_ms: nowMs,
+      boot_s: amount(boot) ? boot : null,
+      seconds: rows.map((r) => r.value),
+    },
+    modes: rows.map((r) => r.mode),
+  };
 }
 
 /** A state as the caller kept it: anything that is not exactly one is null. */
 export function readState(value: unknown): NodeState | null {
-  if (!isRecord(value) || value.version !== 1 || typeof value.url !== 'string') return null;
-  const { at_ms, boot_s, cpu, url } = value;
+  if (!isRecord(value) || value.version !== 2) return null;
+  const { target, series, at_ms, boot_s, seconds } = value;
+  if (typeof target !== 'string' || target.length > 64 || typeof series !== 'string' || series.length > 64) return null;
   if (typeof at_ms !== 'number' || !Number.isSafeInteger(at_ms) || at_ms < 0) return null;
   if (boot_s !== null && (typeof boot_s !== 'number' || !amount(boot_s))) return null;
-  if (!Array.isArray(cpu) || cpu.length === 0 || cpu.length > MAX_CPU_SERIES) return null;
-  const rows: [string, string, number][] = [];
-  for (const row of cpu as readonly unknown[]) {
-    if (!Array.isArray(row) || row.length !== 3) return null;
-    const [name, mode, seconds] = row as readonly unknown[];
-    if (typeof name !== 'string' || typeof mode !== 'string' || typeof seconds !== 'number' || !amount(seconds)) return null;
-    rows.push([name, mode, seconds]);
-  }
-  return { version: 1, url, at_ms, boot_s, cpu: rows };
+  if (!Array.isArray(seconds) || seconds.length === 0 || seconds.length > MAX_CPU_SERIES) return null;
+  const numbers = (seconds as readonly unknown[]).filter((s): s is number => typeof s === 'number' && amount(s));
+  return numbers.length === seconds.length ? { version: 2, target, series, at_ms, boot_s, seconds: numbers } : null;
 }
 
 export interface CpuRules {
   readonly levels: Levels;
   readonly idleModes: ReadonlySet<string>;
   readonly maxSampleAgeMs: number;
+  /** How far a counter of idle or iowait may step back and still count as standing still; 0: not at all. */
+  readonly toleranceS: number;
 }
 
+export type CpuUsage = { readonly value: number } | { readonly reason: string };
+
 /** Use of all cores between two scrapes, or the reason why it cannot be told. */
-export function cpuUsage(previous: NodeState | null, current: NodeState | null, rules: CpuRules): { readonly value: number } | { readonly reason: string } {
-  if (current === null) return { reason: 'not_measured' };
-  if (previous === null || previous.url !== current.url) return { reason: 'no_previous_sample' };
-  const age = current.at_ms - previous.at_ms;
+export function cpuUsage(previous: NodeState | null, current: CpuSample | 'not_measured' | 'too_large', rules: CpuRules): CpuUsage {
+  if (typeof current === 'string') return { reason: current };
+  const { state, modes } = current;
+  if (previous === null || previous.target !== state.target) return { reason: 'no_previous_sample' };
+  const age = state.at_ms - previous.at_ms;
   if (age <= 0 || age > rules.maxSampleAgeMs) return { reason: 'previous_sample_unusable' };
-  if (previous.boot_s !== null && current.boot_s !== null && Math.abs(previous.boot_s - current.boot_s) > BOOT_TOLERANCE_S) {
+  if (previous.boot_s !== null && state.boot_s !== null && Math.abs(previous.boot_s - state.boot_s) > BOOT_TOLERANCE_S) {
     return { reason: 'counter_reset' };
   }
-  const before = new Map(previous.cpu.map(([cpu, mode, seconds]) => [seriesKey(cpu, mode), seconds]));
-  if (before.size !== current.cpu.length) return { reason: 'cpu_set_changed' };
+  if (previous.series !== state.series || previous.seconds.length !== state.seconds.length) return { reason: 'cpu_set_changed' };
   let idle = 0;
   let total = 0;
   let idleSeries = 0;
-  for (const [cpu, mode, seconds] of current.cpu) {
-    const earlier = before.get(seriesKey(cpu, mode));
-    if (earlier === undefined) return { reason: 'cpu_set_changed' };
-    const delta = seconds - earlier;
-    if (delta < 0) return { reason: 'counter_reset' };
+  for (const [i, seconds] of state.seconds.entries()) {
+    const mode = modes[i] ?? '';
+    let delta = seconds - (previous.seconds[i] ?? Number.NaN);
+    if (delta < 0 && LOOSE_MODES.has(mode) && -delta <= rules.toleranceS) delta = 0;
+    if (!(delta >= 0)) return { reason: 'counter_reset' };
     total += delta;
     if (rules.idleModes.has(mode)) {
       idle += delta;
@@ -227,8 +259,8 @@ export function cpuUsage(previous: NodeState | null, current: NodeState | null, 
   return { value: Math.min(100, Math.max(0, value)) };
 }
 
-export function measureCpu(previous: NodeState | null, current: NodeState | null, rules: CpuRules): Measured {
-  const usage = cpuUsage(previous, current, rules);
-  if ('reason' in usage) return { condition: condition('cpu', 'no_data', usage.reason), payload: null };
-  return { condition: thresholdCondition('cpu', usage.value, rules.levels), payload: { used_pct: round2(usage.value) } };
+export function judgeCpu(usage: CpuUsage, levels: Levels, outcomes: OutcomeRules): Measured {
+  if ('reason' in usage) return { condition: condition('cpu', unknownLevel(usage.reason, outcomes), usage.reason), payload: null };
+  return { condition: thresholdCondition('cpu', usage.value, levels), payload: { used_pct: round2(usage.value) } };
 }
+

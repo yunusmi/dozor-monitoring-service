@@ -31,8 +31,59 @@ export interface CheckRun<State = null> {
   readonly state: State | null;
 }
 
-/** Q-59: what a target that answers 401 or 403 to everything means. There is no default. */
-export type DeniedOutcome = 'fail' | 'no_data';
+/** no_data never alerts (core), fail does. */
+export type UnknownOutcome = 'fail' | 'no_data';
+
+/** Q-59: what it means when a target cannot be judged. Product decisions of the owner: there are no defaults. */
+export interface OutcomeRules {
+  /** 401, 403 to everything, refused credentials (an expired token would go unnoticed with no_data). */
+  readonly denied: UnknownOutcome;
+  /** A part of what the check needs may not be read (Kubernetes, Kafka). */
+  readonly partlyDenied: UnknownOutcome;
+  /** The policy of the checker refuses the address; also of brokers a cluster advertises. */
+  readonly addressRefused: UnknownOutcome;
+  /** A part of the cluster cannot be reached or understood, and what is known of the rest is fine (Kafka). */
+  readonly partlyUnreachable: UnknownOutcome;
+  /** The target is larger than the limits of the checker. */
+  readonly overLimit: UnknownOutcome;
+  /** A protocol version, SASL mechanism or text the checker does not support. */
+  readonly unsupported: UnknownOutcome;
+}
+
+/** What a failure code means under the rules; null for codes that are not a matter of rules. */
+function ruleOf(code: string, rules: OutcomeRules): UnknownOutcome | null {
+  if (code === 'address_refused') return rules.addressRefused;
+  if (code === 'too_large') return rules.overLimit;
+  if (code === 'unsupported') return rules.unsupported;
+  return null;
+}
+
+/** Reasons of a condition that could not be judged because a part of the target does not answer, or answers nonsense. */
+const UNREACHABLE: ReadonlySet<string> = new Set([
+  'address_unavailable',
+  'bad_response',
+  'connection_closed',
+  'connection_refused',
+  'connect_failed',
+  'coordinator_unavailable',
+  'internal_error',
+  'leader_unavailable',
+  'timeout',
+  'tls_failed',
+  'tls_verify_failed',
+  'unreachable',
+]);
+
+/** Level of a condition that could not be judged because of `reason`. */
+export function unknownLevel(reason: string, rules: OutcomeRules): 'failed' | 'no_data' {
+  let rule = ruleOf(reason, rules);
+  if (reason === 'forbidden' || reason === 'topic_forbidden') rule = rules.partlyDenied;
+  else if (reason === 'auth_failed') rule = rules.denied;
+  else if (UNREACHABLE.has(reason)) rule = rules.partlyUnreachable;
+  // A list that expires again and again is an answer of the server.
+  else if (reason === 'list_expired') rule = 'fail';
+  return rule === 'fail' ? 'failed' : 'no_data';
+}
 
 const RANK: Readonly<Record<ConditionLevel, number>> = { ok: 0, no_data: 1, warning: 2, failed: 3, critical: 4 };
 
@@ -49,10 +100,12 @@ export function outcomeOf(level: ConditionLevel): Outcome {
 
 const elapsedSince = (startedAt: number): number => Math.max(0, Math.min(600_000, Math.round(performance.now() - startedAt)));
 
-export function failedRun<State>(error: unknown, startedAt: number, onDenied: DeniedOutcome): CheckRun<State> {
+/** `rules`: null as long as the rules themselves are not read (then only the caller can be wrong, which is no_data). */
+export function failedRun<State>(error: unknown, startedAt: number, rules: OutcomeRules | null): CheckRun<State> {
   const failure = toFailure(error);
   const denied = failure.code === 'auth_failed' || failure.code === 'forbidden';
-  const noData = denied ? onDenied === 'no_data' : failure.isNoData;
+  const rule = rules === null ? null : denied ? rules.denied : ruleOf(failure.code, rules);
+  const noData = rule === null ? failure.isNoData : rule === 'no_data';
   return {
     outcome: noData ? 'no_data' : 'fail',
     level: noData ? 'no_data' : 'failed',
@@ -101,4 +154,18 @@ export function oneOf<T extends string>(field: string, value: unknown, allowed: 
 export function intOption(field: string, value: unknown, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new CheckFailure('options_invalid', { field });
   return value;
+}
+
+export const unknownOutcome = (field: string, value: unknown): UnknownOutcome => oneOf(field, value, ['fail', 'no_data']);
+
+export function readOutcomes(raw: unknown): OutcomeRules {
+  if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'outcomes' });
+  return {
+    denied: unknownOutcome('denied', raw.denied),
+    partlyDenied: unknownOutcome('partlyDenied', raw.partlyDenied),
+    addressRefused: unknownOutcome('addressRefused', raw.addressRefused),
+    partlyUnreachable: unknownOutcome('partlyUnreachable', raw.partlyUnreachable),
+    overLimit: unknownOutcome('overLimit', raw.overLimit),
+    unsupported: unknownOutcome('unsupported', raw.unsupported),
+  };
 }

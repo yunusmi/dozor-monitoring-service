@@ -4,6 +4,8 @@ import { CONFIGS } from '@dozor/contracts/checks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeOptions, NodeRules } from './node.ts';
 import { MAX_BODY_BYTES, nodeConfigProblem, runNode } from './node.ts';
+import type { OutcomeRules } from './shared/result.ts';
+import { OUTCOMES } from './shared/testing/rules.ts';
 import { clientSockets, http, listen, loopback, onRequest, timers } from './shared/testing/server.ts';
 import type { TestServer } from './shared/testing/server.ts';
 import { testCertificate } from './shared/testing/x509.ts';
@@ -19,7 +21,15 @@ async function serve(answer: (head: string, socket: net.Socket) => void, certifi
   return server.port;
 }
 
-const rules: NodeRules = { ignoredFsTypes: ['tmpfs'], cpuIdleModes: ['idle'], maxSampleAgeMs: 600_000, onDenied: 'fail' };
+const rules: NodeRules = {
+  ignoredFsTypes: ['tmpfs'],
+  cpuIdleModes: ['idle'],
+  maxSampleAgeMs: 600_000,
+  cpuStepBackS: 0,
+  withoutPreviousSample: 'no_data',
+  outcomes: OUTCOMES,
+};
+const withOutcomes = (change: Partial<OutcomeRules>): Partial<NodeOptions> => ({ rules: { ...rules, outcomes: { ...OUTCOMES, ...change } } });
 const options = (extra: Partial<NodeOptions> = {}): NodeOptions => ({
   timeoutMs: 3000,
   approve: loopback().approve,
@@ -62,9 +72,15 @@ describe('config', () => {
     expect(await runNode(value, options())).toMatchObject({ outcome: 'no_data', error: { code: 'config_invalid' } });
   });
 
-  it.each([
+  const broken: readonly (readonly [string, object])[] = [
     ['rules', { rules: undefined }],
-    ['onDenied', { rules: { ...rules, onDenied: undefined } }],
+    ['outcomes', { rules: { ...rules, outcomes: undefined } }],
+    ...Object.keys(OUTCOMES).map((name) => [name, { rules: { ...rules, outcomes: { ...OUTCOMES, [name]: undefined } } }] as const),
+    ['cpuStepBackS', { rules: { ...rules, cpuStepBackS: undefined } }],
+    ['cpuStepBackS', { rules: { ...rules, cpuStepBackS: NaN } }],
+    ['cpuStepBackS', { rules: { ...rules, cpuStepBackS: -1 } }],
+    ['cpuStepBackS', { rules: { ...rules, cpuStepBackS: 10.01 } }],
+    ['withoutPreviousSample', { rules: { ...rules, withoutPreviousSample: undefined } }],
     ['ignoredFsTypes', { rules: { ...rules, ignoredFsTypes: undefined } }],
     ['ignoredFsTypes', { rules: { ...rules, ignoredFsTypes: [1] } }],
     ['cpuIdleModes', { rules: { ...rules, cpuIdleModes: [] } }],
@@ -78,10 +94,11 @@ describe('config', () => {
     ['approve', { approve: undefined }],
     ['ca', { ca: 'not a certificate' }],
     ['ca', { ca: undefined }],
-  ])('option %s has no default', async (field, change) => {
+  ];
+  it.each(broken)('option %s has no default', async (field, change) => {
     // Options of a caller that does not check types.
-    const broken = { ...options(), ...change } as unknown as NodeOptions;
-    expect(await runNode(NODE_SAMPLE, broken)).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field } } });
+    const unchecked: NodeOptions = { ...options(), ...change };
+    expect(await runNode(NODE_SAMPLE, unchecked)).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field } } });
   });
 });
 
@@ -113,10 +130,14 @@ describe('a scrape', () => {
     expect(await run(port)).toMatchObject({ outcome: 'fail', level: 'critical', error: null });
   });
 
-  it('a page without node metrics is no data in every condition', async () => {
-    const port = await serve((_head, s) => s.end(http(200, 'up 1\n')));
+  it('metrics of another service on the port: node-exporter is gone, that is a failure', async () => {
+    const port = await serve((_head, s) => s.end(http(200, 'up 1\ngo_goroutines 8\n')));
+    expect(await run(port)).toMatchObject({ outcome: 'fail', state: null, error: { code: 'bad_response', params: { what: 'not_node_exporter' } } });
+  });
+  it('a page with only some of the metrics is no data in the others', async () => {
+    const port = await serve((_head, s) => s.end(http(200, 'node_boot_time_seconds 1\n')));
     const result = await run(port);
-    expect(result).toMatchObject({ outcome: 'no_data', state: null });
+    expect(result).toMatchObject({ outcome: 'no_data', state: null, error: null });
     expect(result.conditions.every((c) => c.level === 'no_data' && c.reason !== null)).toBe(true);
   });
 
@@ -154,7 +175,16 @@ describe('a scrape', () => {
     ['a page of HTML', http(200, '<html></html>\n'), 'bad_response', 'fail'],
     ['an empty page', http(200, ''), 'bad_response', 'fail'],
     ['not HTTP', Buffer.from('220 smtp ready\r\n'), 'bad_response', 'fail'],
-    ['a body over the limit', http(200, Buffer.alloc(MAX_BODY_BYTES + 1, '\n')), 'too_large', 'no_data'],
+    // Only the right answer can be too large. Everything else is a failure of the target, whatever its size.
+    ['a scrape over the limit', http(200, scrape() + '# filler\n'.repeat(Math.ceil(MAX_BODY_BYTES / 9))), 'too_large', 'no_data'],
+    ['a scrape over the limit in one chunk', Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n900000\r\n'), Buffer.from(scrape()), Buffer.alloc(0x900000, '#\n')]), 'too_large', 'no_data'],
+    ['a large page of HTML', http(200, '<p>\n'.repeat(MAX_BODY_BYTES / 2)), 'bad_response', 'fail'],
+    ['a large page of another service', http(200, 'up 1\n'.repeat(MAX_BODY_BYTES / 4)), 'bad_response', 'fail'],
+    ['a large error page of a proxy', http(502, Buffer.alloc(MAX_BODY_BYTES + 1, 'x')), 'http_status', 'fail'],
+    ['an error page that announces a huge size', Buffer.from('HTTP/1.1 503 X\r\nContent-Length: 99999999999\r\n\r\n'), 'http_status', 'fail'],
+    ['a compressed error page', http(504, 'x', { 'Content-Encoding': 'gzip' }), 'http_status', 'fail'],
+    ['an error page without a size', Buffer.from('HTTP/1.0 500 X\r\n\r\ntext'), 'http_status', 'fail'],
+    ['a header without end', Buffer.from(`HTTP/1.1 200 OK\r\nX: ${'a'.repeat(70_000)}\r\n\r\n`), 'bad_response', 'fail'],
   ])('%s', async (_name, answer, code, outcome) => {
     const hook = loopback();
     const port = await serve((_head, s) => s.end(answer));
@@ -180,9 +210,58 @@ describe('a scrape', () => {
     [403, 'forbidden'],
   ])('%i is what the caller says it is (Q-59)', async (status, code) => {
     const port = await serve((_head, s) => s.end(http(status, '')));
-    for (const onDenied of ['fail', 'no_data'] as const) {
-      expect(await run(port, { rules: { ...rules, onDenied } })).toMatchObject({ outcome: onDenied, error: { code } });
+    for (const denied of ['fail', 'no_data'] as const) {
+      expect(await run(port, withOutcomes({ denied }))).toMatchObject({ outcome: denied, error: { code } });
     }
+  });
+  it('a page over the limit and a refused address are what the caller says they are (Q-59)', async () => {
+    const port = await serve((_head, s) => s.end(http(200, scrape() + '# filler\n'.repeat(Math.ceil(MAX_BODY_BYTES / 9)))));
+    for (const outcome of ['fail', 'no_data'] as const) {
+      expect(await run(port, withOutcomes({ overLimit: outcome }))).toMatchObject({ outcome, error: { code: 'too_large' } });
+      const refused = { ...withOutcomes({ addressRefused: outcome }), approve: () => Promise.resolve(null) };
+      expect(await run(port, refused)).toMatchObject({ outcome, error: { code: 'address_refused' } });
+    }
+  });
+  it('a name that does not resolve is a failure of the target, whatever the rules say', async () => {
+    const approve = (): Promise<string> => Promise.reject(new Error('ENOTFOUND'));
+    for (const outcome of ['fail', 'no_data'] as const) {
+      const extra = { ...withOutcomes({ addressRefused: outcome, overLimit: outcome, unsupported: outcome, denied: outcome, partlyUnreachable: outcome }), approve };
+      expect(await run(9100, extra)).toMatchObject({ outcome: 'fail', error: { code: 'address_unavailable' } });
+    }
+  });
+  it('more CPU series than the state takes are what the caller says they are, and nothing is kept', async () => {
+    const cpu = Array.from({ length: 4097 }, () => ['1', '1'] as const);
+    const port = await serve((_head, s) => s.end(http(200, scrape({ cpu }))));
+    const result = await run(port);
+    expect(result.state).toBeNull();
+    expect(result.conditions[2]).toMatchObject({ name: 'cpu', level: 'no_data', reason: 'too_large' });
+    expect((await run(port, withOutcomes({ overLimit: 'fail' }))).conditions[2]).toMatchObject({ level: 'failed', reason: 'too_large' });
+  });
+  it('the first run without the CPU, when the caller says so (Q-59); a broken CPU is never left out', async () => {
+    const skip: Partial<NodeOptions> = { rules: { ...rules, withoutPreviousSample: 'skip_cpu' } };
+    let body = scrape();
+    const port = await serve((_head, s) => s.end(http(200, body)));
+    const first = await run(port, skip);
+    expect(first).toMatchObject({ outcome: 'ok', conditions: [{ name: 'disk' }, { name: 'memory' }] });
+    expect(first.state).not.toBeNull();
+    body = scrape({ cpu: [] });
+    expect(await run(port, skip)).toMatchObject({ outcome: 'no_data' });
+  });
+  it('a state holds no url and no text of the target', async () => {
+    const port = await serve((_head, s) => s.end(http(200, 'node_cpu_seconds_total{cpu="leaked-cpu",mode="leaked-mode"} 1\n')));
+    const result = await runNode(config(port, '/metrics?token=secret-in-url'), options());
+    expect(result.state).toMatchObject({ version: 2, seconds: [1] });
+    expect(JSON.stringify(result)).not.toMatch(/secret-in-url|leaked|node\.test|metrics/);
+  });
+  it.each([
+    ['closed', ''],
+    ['closed, HTTP/1.0', 'Connection: close\r\n'],
+  ])('a body that ends with the connection is refused: half of a page would look complete (%s)', async (_name, header) => {
+    // Cut at a line end, the full disk is behind the cut.
+    const whole = scrape({ disks: [['/', '100', '90'], ['/data', '100', '1']] });
+    const half = whole.slice(0, whole.indexOf('node_filesystem_size_bytes', whole.indexOf('"/"} 90')));
+    const port = await serve((_head, s) => s.end(`HTTP/1.1 200 OK\r\n${header}\r\n${half}`));
+    expect(await run(port)).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'framing' } } });
   });
 });
 
@@ -326,6 +405,16 @@ describe('one deadline and abort for everything', () => {
     const hook = loopback();
     const result = await runNode(config(9100), options({ signal: AbortSignal.abort(), approve: hook.approve }));
     expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'aborted' } });
+    expect(hook.asked).toEqual([]);
+  });
+
+  it('the approval and the certificate see one name, without the root dot', async () => {
+    const certificate = testCertificate({ dns: ['node.test'] });
+    const port = await serve((_head, s) => s.end(http(200, scrape())), certificate);
+    const hook = loopback();
+    const result = await runNode({ ...NODE_SAMPLE, url: `https://node.test.:${port}/` }, options({ ca: certificate.cert, approve: hook.approve }));
+    expect(result.error).toBeNull();
+    expect(hook.asked).toEqual([{ host: 'node.test', port }]);
   });
 
   it('leaves no listener on the signal of the caller', async () => {

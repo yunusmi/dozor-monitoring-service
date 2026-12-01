@@ -92,9 +92,25 @@ describe('between runs', () => {
     for (let i = 0; i < 400; i += 1) state = trackRestarts(state, [pod([i])], 's', T0 + i * 1000, T0).state;
     const [tracked] = state?.containers ?? [];
     expect(tracked?.events.length).toBe(64);
+    // The merged record covers all its restarts, from the first run on.
+    expect(tracked?.events[0]?.slice(0, 2)).toEqual([T0, T0 + 336_000]);
     // Merging loses the moments, not the restarts.
     expect(tracked?.events.reduce((sum, e) => sum + e[2], 0)).toBe(399);
     expect(readState(state, 's', T0 + 1e9)).not.toBeNull();
+  });
+  it('the state of the largest cluster that restarts all the time is below 1 MB, and no restart is lost', () => {
+    let state: K8sState | null = null;
+    const base = 1_700_000_000_000;
+    for (let run = 0; run < 20; run += 1) {
+      const pods = Array.from({ length: MAX_CONTAINERS / 100 }, (_v, i) => pod(Array.from({ length: 100 }, () => 1_000_000 + run), { uid: `pod-${i}` }));
+      const result = trackRestarts(readState(state, 's', base + run * 30_000), pods, 's', base + run * 30_000, null);
+      state = result.state;
+      // 19 restarts of each of 100 containers: the records are merged, the sum stays.
+      if (run === 19) expect(result.pods.get('pod-0')).toMatchObject({ lower: 1900 });
+    }
+    expect(state?.containers).toHaveLength(MAX_CONTAINERS);
+    expect(JSON.stringify(state).length).toBeLessThan(1_000_000);
+    expect(readState(JSON.parse(JSON.stringify(state)), 's', base + 1e9)).toEqual(state);
   });
 });
 
@@ -112,7 +128,7 @@ describe('a state of the caller', () => {
     null, 1, 'x', [], {}, { ...state, version: 2 }, { ...state, at_ms: NaN }, { ...state, at_ms: -1 }, { ...state, containers: null },
     { ...state, containers: [null] }, { ...state, containers: [{ ...container, count: -1 }] }, { ...state, containers: [{ ...container, count: 1.5 }] },
     { ...state, containers: [{ ...container, since_ms: -8e15 }] }, { ...state, containers: [{ ...container, since_ms: T0 + MIN + 1 }] },
-    { ...state, containers: [{ ...container, id: 1 }] }, { ...state, containers: [{ ...container, events: {} }] },
+    { ...state, containers: [{ ...container, id: 1 }] }, { ...state, containers: [{ ...container, id: '123' }] }, { ...state, containers: [{ ...container, id: 'x'.repeat(23) }] }, { ...state, containers: [{ ...container, events: {} }] },
     { ...state, containers: [{ ...container, events: [[1, 2]] }] }, { ...state, containers: [{ ...container, events: [[2, 1, 1]] }] },
     { ...state, containers: [{ ...container, events: [[1, now, 1]] }] }, { ...state, containers: [{ ...container, events: [[1, 2, -1]] }] },
     { ...state, containers: [{ ...container, events: Array.from({ length: 65 }, () => [1, 2, 1]) }] },

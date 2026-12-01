@@ -3,10 +3,14 @@ import { JsonPayload } from '@dozor/contracts/common';
 import { afterEach, describe, expect, it } from 'vitest';
 import { clientSockets, http, loopback } from '../node/shared/testing/server.ts';
 import { testCertificate } from '../node/shared/testing/x509.ts';
+import type { OutcomeRules } from '../node/shared/result.ts';
+import { collidingNumbers } from '../node/shared/testing/rules.ts';
 import { LIMITS, parseJson } from './json.ts';
 import type { K8sOptions, K8sRules } from './k8s.ts';
-import { MAX_PAGES, MAX_PAGE_BYTES, PAGE_SIZE, k8sAccessProblem, k8sConfigProblem, runK8s } from './k8s.ts';
+import { MAX_PAGES, MAX_PAGE_BYTES, MAX_RUN_BYTES, PAGE_SIZE, k8sAccessProblem, k8sConfigProblem, runK8s } from './k8s.ts';
 import type { Answer, Api, PodOptions } from './testing/api.ts';
+import { MAX_CONTAINERS } from './restarts.ts';
+import { RULES } from './testing/rules.ts';
 import { DEPLOYMENTS, K8S_SAMPLE, PODS, SERVER_NOW, TOKEN, answers, api, deployment, list, pod } from './testing/api.ts';
 
 const certificate = testCertificate({ dns: ['k8s.test'] });
@@ -20,7 +24,8 @@ async function serve(answer: Answer): Promise<Api> {
   return server;
 }
 
-const rules: K8sRules = { minReadyPct: 100, restartScope: 'pod', withoutDeployments: 'pods', scaledToZero: 'ok', onDenied: 'fail' };
+const rules = RULES;
+const withOutcomes = (change: Partial<OutcomeRules>): Partial<K8sOptions> => ({ rules: { ...rules, outcomes: { ...rules.outcomes, ...change } } });
 const options = (port: number, extra: Partial<K8sOptions> = {}): K8sOptions => ({
   timeoutMs: 5000,
   approve: loopback().approve,
@@ -91,13 +96,16 @@ describe('config and options', () => {
     expect(sockets).toEqual([]);
   });
 
-  it.each(['minReadyPct', 'restartScope', 'withoutDeployments', 'scaledToZero', 'onDenied'])('rule %s has no default', async (field) => {
+  it.each(Object.keys(rules))('rule %s has no default', async (field) => {
     const broken = options(1, { rules: { ...rules, [field]: undefined } });
     expect(await runK8s(K8S_SAMPLE, broken)).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field } } });
   });
   it.each([
     ['minReadyPct', { rules: { ...rules, minReadyPct: 0 } }],
     ['minReadyPct', { rules: { ...rules, minReadyPct: 101 } }],
+    ['deploymentSelector', { rules: { ...rules, deploymentSelector: 'a=b&limit=1' } }],
+    ['deploymentSelector', { rules: { ...rules, deploymentSelector: 'a'.repeat(1025) } }],
+    ['denied', { rules: { ...rules, outcomes: { ...rules.outcomes, denied: 'x' } } }],
     ['nowMs', { nowMs: NaN }],
     ['timeoutMs', { timeoutMs: 1.5 }],
     ['rules', { rules: undefined }],
@@ -123,6 +131,11 @@ describe('requests', () => {
     }
     expect(JSON.stringify(result)).not.toContain(TOKEN);
     expect(JSON.stringify(result)).not.toMatch(/k8s\.test|127\.0\.0\.1|text of the server/);
+  });
+
+  it('deployments have a selector of their own when the caller says so (Q-59)', async () => {
+    const { server } = await run(answers(twoReady, []), { rules: { ...rules, deploymentSelector: 'tier in (web)' } });
+    expect(server.asked.map((a) => a.query.get('labelSelector'))).toEqual(['app=api', 'tier in (web)']);
   });
 
   it('a path prefix of the API server is kept', async () => {
@@ -179,6 +192,20 @@ describe('ready replicas', () => {
   it('every deployment counts for itself', async () => {
     expect(await ready([deployment('big', 1000, 1000), deployment('small', 1, 0)], { minReadyPct: 90 })).toMatchObject({ level: 'failed', params: { failing: 1 } });
   });
+  it('or all deployments together, when the caller says so (Q-59)', async () => {
+    const both = [deployment('big', 99, 99), deployment('small', 1, 0)];
+    expect(await ready(both, { minReadyPct: 99, readyScope: 'total' })).toMatchObject({ level: 'ok', params: { ready: 99, desired: 100, failing: 0 } });
+    expect(await ready(both, { minReadyPct: 100, readyScope: 'total' })).toMatchObject({ level: 'failed', params: { failing: 1 } });
+    expect(await ready([deployment('big', 1, 9), deployment('small', 1, 0)], { readyScope: 'total' })).toMatchObject({ level: 'failed', params: { ready: 1, desired: 2 } });
+  });
+  it.each([
+    ['failedPods', { phase: 'Failed', ready: 'False' }],
+    ['succeededPods', { phase: 'Succeeded', ready: 'False' }],
+    ['terminatingPods', { deleted: true, ready: 'False' }],
+  ] as const)('%s are what the caller says (Q-59)', async (rule, o) => {
+    expect(await ready([], { [rule]: 'count' }, [pod('a'), pod('b', o)])).toMatchObject({ level: 'failed', params: { ready: 1, desired: 2 } });
+    expect(await ready([], { [rule]: 'ignore' }, [pod('a'), pod('b', o)])).toMatchObject({ level: 'ok', params: { ready: 1, desired: 1 } });
+  });
   it('more ready pods than wanted are not credit for others', async () => {
     expect(await ready([deployment('a', 1, 3)])).toMatchObject({ level: 'ok', params: { ready: 1, desired: 1 } });
   });
@@ -224,6 +251,33 @@ describe('restarts and CrashLoopBackOff', () => {
     expect(levels(exact)).toMatchObject({ restarts: 'ok' });
     expect(exact.outcome).toBe('ok');
   });
+  it('exactly the limit fails when the caller says so (Q-59)', async () => {
+    expect(levels(await twice([p('a', 0)], [p('a', 3)], { restartsAtLimit: 'fails' }))).toMatchObject({ restarts: 'threshold' });
+    expect(levels(await twice([p('a', 0)], [p('a', 2)], { restartsAtLimit: 'fails' }))).toMatchObject({ restarts: 'ok' });
+  });
+  it('restarts of ephemeral containers are what the caller says (Q-59)', async () => {
+    const debug = pod('a');
+    const status = debug.status as Record<string, unknown>;
+    const withDebug = { ...debug, status: { ...status, ephemeralContainerStatuses: [{ name: 'debug', restartCount: 0, state: { waiting: { reason: 'CrashLoopBackOff' } } }] } };
+    const ask = async (ephemeralContainers: 'count' | 'ignore') => levels((await run(answers([withDebug], []), { rules: { ...rules, ephemeralContainers } })).result);
+    expect(await ask('count')).toMatchObject({ crash_loop: 'crash_loop' });
+    expect(await ask('ignore')).toMatchObject({ crash_loop: 'ok' });
+  });
+  it.each(['Running', 'Unknown', 'Succeeded'])('statuses of init containers do not replace those of a pod that ran (%s)', async (phase) => {
+    const { result } = await run(answers([pod('a', { phase, init: [0], restarts: [] })], [deployment('api', 1, 1)]), { rules: { ...rules, succeededPods: 'count' } });
+    expect(levels(result)).toEqual({ ready_replicas: 'ok', restarts: 'statuses_missing', crash_loop: 'statuses_missing' });
+  });
+  it('a waiting pod has no statuses of its own yet, only those of init containers', async () => {
+    const { result } = await run(answers([pod('a', { phase: 'Pending', init: [0], restarts: [] })], [deployment('api', 1, 1)]));
+    expect(levels(result)).toMatchObject({ restarts: 'ok', crash_loop: 'ok' });
+  });
+  it('more containers than the state takes: restarts are what the caller says, nothing is kept, the rest is judged', async () => {
+    const many = Array.from({ length: Math.ceil((MAX_CONTAINERS + 1) / 100) }, (_v, i) => pod(`p${i}`, { restarts: Array.from({ length: 100 }, () => 0) }));
+    const { result } = await run(answers(many, [deployment('api', 1, 1)]));
+    expect(result.state).toBeNull();
+    expect(levels(result)).toEqual({ ready_replicas: 'ok', restarts: 'too_large', crash_loop: 'ok' });
+    expect((await run(answers(many, []), withOutcomes({ overLimit: 'fail' }))).result.conditions.find((c) => c.name === 'restarts')?.level).toBe('failed');
+  });
   it('per pod or in total is what the caller says', async () => {
     const before = [p('a', 0), p('b', 0)];
     const after = [p('a', 2), p('b', 2)];
@@ -254,7 +308,7 @@ describe('restarts and CrashLoopBackOff', () => {
     const { result } = await run(answers([pod('ok'), pod('bad', { waiting: 'CrashLoopBackOff' })], [deployment('api', 2, 2)]));
     expect(result).toMatchObject({ outcome: 'fail', payload: { pods: { crash_loop: ['bad'] } } });
     expect(result.conditions.find((c) => c.name === 'crash_loop')).toMatchObject({ level: 'failed', reason: 'crash_loop', params: { pods: 1 } });
-    const init = pod('bad', { init: [1], waiting: 'CrashLoopBackOff', restarts: [] });
+    const init = pod('bad', { phase: 'Pending', init: [1], waiting: 'CrashLoopBackOff', restarts: [] });
     expect(levels((await run(answers([init], []))).result)).toMatchObject({ crash_loop: 'crash_loop' });
   });
   it.each(['ContainerCreating', 'ImagePullBackOff', 'crashloopbackoff'])('%s is not CrashLoopBackOff', async (waiting) => {
@@ -277,6 +331,15 @@ describe('missing and partial data', () => {
       expect(result.outcome).toBe('no_data');
       expect(levels(result)).toEqual({ ready_replicas: 'nothing_selected', restarts: 'nothing_selected', crash_loop: 'nothing_selected' });
     }
+  });
+
+  it('nothing selected is a failure when the caller says so (Q-59)', async () => {
+    const { result } = await run(({ path }) => list(path === PODS ? 'PodList' : 'DeploymentList', []), { rules: { ...rules, nothingSelected: 'fail' } });
+    expect(result.conditions.map((c) => [c.level, c.reason])).toEqual([['failed', 'nothing_selected'], ['failed', 'nothing_selected'], ['failed', 'nothing_selected']]);
+  });
+  it('a part that may not be read is a failure when the caller says so (Q-59)', async () => {
+    const { result } = await run(({ path }) => (path === PODS ? list('PodList', twoReady) : http(403, '')), withOutcomes({ partlyDenied: 'fail' }));
+    expect(result).toMatchObject({ outcome: 'fail', conditions: [{ name: 'ready_replicas', level: 'failed', reason: 'forbidden' }, { level: 'ok' }, { level: 'ok' }] });
   });
 
   it('deployments may not be read: pods are judged, readiness is not known', async () => {
@@ -311,8 +374,8 @@ describe('missing and partial data', () => {
     [401, 'auth_failed'],
     [403, 'forbidden'],
   ])('%i to everything is what the caller says it is (Q-59)', async (status, code) => {
-    for (const onDenied of ['fail', 'no_data'] as const) {
-      expect((await run(() => http(status, ''), { rules: { ...rules, onDenied } })).result).toMatchObject({ outcome: onDenied, error: { code } });
+    for (const denied of ['fail', 'no_data'] as const) {
+      expect((await run(() => http(status, ''), withOutcomes({ denied }))).result).toMatchObject({ outcome: denied, error: { code } });
     }
   });
   it.each([400, 404, 410, 429, 500, 503])('%i is a failure of the target', async (status) => {
@@ -346,7 +409,7 @@ describe('pages', () => {
     expect(result.payload).toMatchObject({ pods: { total: 101 } });
     expect(n).toBe(4);
   });
-  it('a token that expires again and again ends, without data', async () => {
+  it('a token that expires again and again ends, as a failure of the server', async () => {
     let n = 0;
     const { result } = await run(
       only(({ query }) => {
@@ -355,21 +418,37 @@ describe('pages', () => {
       }),
     );
     expect(levels(result)).toEqual({ ready_replicas: 'ok', restarts: 'list_expired', crash_loop: 'list_expired' });
+    expect(result.outcome).toBe('fail');
     expect(n).toBe(4);
   });
   it('exactly the limit of pages is read, one more is too large: no data', async () => {
     const pages = (last: number): Answer =>
       only(({ query }) => {
-        const n = Number(query.get('continue') ?? '0');
-        return list('PodList', page(n * 10, 10), n + 1 < last ? String(n + 1) : undefined);
+        const n = Number(query.get('continue')?.slice(1) ?? '0');
+        return list('PodList', page(n * 10, 10), n + 1 < last ? `c${n + 1}` : undefined);
       });
     expect((await run(pages(MAX_PAGES))).result.payload).toMatchObject({ pods: { total: MAX_PAGES * 10 } });
     expect(levels((await run(pages(MAX_PAGES + 1))).result)).toMatchObject({ ready_replicas: 'ok', restarts: 'too_large', crash_loop: 'too_large' });
   });
+  it('a server that does not know the limit of a page is a limit of the checker', async () => {
+    const answer = only(() => list('PodList', page(0, PAGE_SIZE + 1)));
+    expect(levels((await run(answer)).result)).toMatchObject({ ready_replicas: 'ok', restarts: 'too_large', crash_loop: 'too_large' });
+    expect((await run(answer, withOutcomes({ overLimit: 'fail' }))).result.outcome).toBe('fail');
+  });
+  it('the bytes of all pages, kinds and repeated lists together are limited', async () => {
+    let sent = 0;
+    const big = 'x'.repeat(MAX_PAGE_BYTES - 1000);
+    const { server, result } = await run(({ path, query }) => {
+      sent += 1;
+      return { ...list(path === PODS ? 'PodList' : 'DeploymentList', [], query.get('continue') === null ? 'c' : `c${sent}`), filler: big };
+    }, { timeoutMs: 20_000 });
+    // Six answers are 48 MB and nothing is left, neither for this list nor for the other one.
+    expect(server.asked.length).toBeLessThanOrEqual(Math.ceil(MAX_RUN_BYTES / MAX_PAGE_BYTES) + 2);
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'too_large' } });
+  });
   it.each([
     ['the same token again', only(() => list('PodList', [pod('a')], 'same'))],
     ['the same pod on two pages', only(({ query }) => list('PodList', [pod('a')], query.get('continue') === null ? 'c' : undefined))],
-    ['more objects than asked for', only(() => list('PodList', page(0, PAGE_SIZE + 1)))],
     ['a token that is not text', only(() => ({ ...list('PodList', []), metadata: { continue: 1 } }))],
     ['a token of unbounded length', only(() => list('PodList', [], 'x'.repeat(4097)))],
   ])('%s is a bad answer', async (_name, answer) => {
@@ -397,6 +476,7 @@ describe('malformed answers', () => {
     ['conditions that are text', list('PodList', [{ ...p, status: { ...status, conditions: 'x' } }])],
     ['statuses that are text', list('PodList', [{ ...p, status: { ...status, containerStatuses: 'x' } }])],
     ['too many statuses', list('PodList', [pod('a', { restarts: Array.from({ length: 201 }, () => 0) })])],
+    ['no restarts', list('PodList', [container({ restartCount: undefined })])],
     ['restarts as text', list('PodList', [container({ restartCount: '1' })])],
     ['negative restarts', list('PodList', [container({ restartCount: -1 })])],
     ['fractional restarts', list('PodList', [container({ restartCount: 1.5 })])],
@@ -427,10 +507,22 @@ describe('malformed answers', () => {
     expect((await run(({ path }) => (path === PODS ? http(200, body) : list('DeploymentList', [])))).result.error?.code).toBe('bad_response');
   });
   it('a body over the limit, announced or not, is too large: no data for pods only', async () => {
-    for (const head of [http(200, Buffer.alloc(MAX_PAGE_BYTES + 1, ' ')), Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\n\r\n'), Buffer.alloc(MAX_PAGE_BYTES + 1, ' ')])]) {
+    const body = Buffer.concat([Buffer.from('{\n  "kind": "PodList",'), Buffer.alloc(MAX_PAGE_BYTES, ' ')]);
+    const chunked = Buffer.concat([Buffer.from(`HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${body.length.toString(16)}\r\n`), body, Buffer.from('\r\n0\r\n\r\n')]);
+    for (const head of [http(200, body), chunked]) {
       const { result } = await run(({ path }) => (path === PODS ? head : list('DeploymentList', [deployment('a', 1, 1)])));
       expect(levels(result)).toMatchObject({ ready_replicas: 'ok', restarts: 'too_large' });
     }
+  });
+  it.each([
+    ['a large page of HTML', http(200, Buffer.alloc(MAX_PAGE_BYTES + 1, '<p>')), 'bad_response'],
+    ['a large document of another kind', http(200, Buffer.concat([Buffer.from('{"kind":"ConfigMapList"'), Buffer.alloc(MAX_PAGE_BYTES, ' ')])), 'bad_response'],
+    ['a list of something else with too many values', http(200, `{"kind":"Other","items":[${'1,'.repeat(LIMITS.values)}1]}`), 'bad_response'],
+    ['a large error page of a proxy', http(502, Buffer.alloc(MAX_PAGE_BYTES + 1, 'x')), 'http_status'],
+    ['a large page instead of an expired list', http(410, Buffer.alloc(MAX_PAGE_BYTES + 1, 'x')), 'http_status'],
+    ['an error page that announces a huge size', Buffer.from('HTTP/1.1 503 X\r\nContent-Length: 99999999999\r\n\r\n'), 'http_status'],
+  ])('%s is a failure of the target, not a limit of the checker', async (_name, answer, code) => {
+    expect((await run(() => answer)).result).toMatchObject({ outcome: 'fail', error: { code } });
   });
   it('a name that is not a name, or that reflects the token, is not shown', async () => {
     const { result } = await run(answers([pod('a', { waiting: 'CrashLoopBackOff' }), pod(`x-${TOKEN}`, { waiting: 'CrashLoopBackOff' })], [deployment('<b>', 1, 0)]));
@@ -441,32 +533,92 @@ describe('malformed answers', () => {
     const many = Array.from({ length: 100 }, (_v, i) => pod(`p${i}`, { waiting: 'CrashLoopBackOff', ageMs: 60_000, restarts: [9] }));
     const { result } = await run(answers(many, Array.from({ length: 100 }, (_v, i) => deployment(`d${i}`, 5, 0))));
     expect(JsonPayload.safeParse(result.payload).success).toBe(true);
-    const payload = result.payload as { pods: { crash_loop: unknown[]; restarts: unknown[] }; deployments: { not_ready: unknown[] } };
-    expect([payload.pods.crash_loop.length, payload.pods.restarts.length, payload.deployments.not_ready.length]).toEqual([20, 20, 20]);
+    const payload = result.payload as { pods: { crash_loop: unknown[] }; restarts: unknown[]; deployments: { not_ready: unknown[] } };
+    expect([payload.pods.crash_loop.length, payload.restarts.length, payload.deployments.not_ready.length]).toEqual([20, 20, 20]);
   });
 });
 
 describe('JSON', () => {
   const code = (body: string | Buffer): string => {
     try {
-      parseJson(Buffer.from(body));
+      parseJson(Buffer.from(body), 'PodList');
     } catch (error) {
       return error instanceof Error ? error.message : 'other';
     }
     return 'ok';
   };
   it('counts values and depth before it parses, exactly', () => {
-    const items = (n: number) => `[${'1,'.repeat(n - 1)}1]`;
+    // The object, the comma behind its kind and the array are three of the values.
+    const items = (n: number, kind = 'PodList') => `{"kind": "${kind}","items":[${'1,'.repeat(n - 3)}1]}`;
     expect(code(items(LIMITS.values))).toBe('ok');
     expect(code(items(LIMITS.values + 1))).toBe('too_large');
+    expect(code(items(LIMITS.values + 1, 'Other'))).toBe('bad_response');
     expect(code('['.repeat(LIMITS.depth) + ']'.repeat(LIMITS.depth))).toBe('ok');
-    expect(code('['.repeat(LIMITS.depth + 1) + ']'.repeat(LIMITS.depth + 1))).toBe('too_large');
-    expect(code('['.repeat(1_000_000))).toBe('too_large');
+    expect(code('['.repeat(LIMITS.depth + 1) + ']'.repeat(LIMITS.depth + 1))).toBe('bad_response');
+    expect(code('['.repeat(1_000_000))).toBe('bad_response');
   });
+  it('a key is bounded, exactly; a long value is not', () => {
+    const of = (n: number, after = '') => `{"${'k'.repeat(n)}"${after}:1}`;
+    expect([of(LIMITS.key), of(LIMITS.key + 1), of(LIMITS.key + 1, ' \n\t'), `{"a":"${'v'.repeat(300_000)}"}`].map(code)).toEqual(['ok', 'bad_response', 'bad_response', 'ok']);
+  });
+  it('several answers with long texts do not add up', () => {
+    // Texts of 16,384 characters and more are hashed by their length alone, so they must never become keys.
+    const times = Array.from({ length: 12 }, (_v, run) => {
+      const body = Buffer.from(JSON.stringify(Array.from({ length: 200 }, (_w, i) => `${run}-${i}-`.padEnd(16_400, 'x'))));
+      const start = performance.now();
+      parseJson(body, 'PodList');
+      return performance.now() - start;
+    });
+    expect(Math.max(...times.slice(6)), JSON.stringify(times.map(Math.round))).toBeLessThan(Math.max(300, Math.max(...times.slice(0, 6)) * 4));
+  });
+  it.each([
+    ['texts', (n: readonly string[]) => JSON.stringify(n)],
+    ['keys', (n: readonly string[]) => JSON.stringify(Object.fromEntries(n.map((k) => [k, 0])))],
+    ['texts of 16 digits', (n: readonly string[]) => JSON.stringify(n.map((k) => k.padStart(16, '1')))],
+  ])('%s that look like numbers do not reach the string table as such', (_name, make) => {
+    const numbers = collidingNumbers(60_000);
+    const body = Buffer.from(make(numbers));
+    const control = Buffer.from(make(numbers.map((n) => `x${n.slice(1)}`)));
+    const time = (work: () => unknown): number => {
+      const start = performance.now();
+      work();
+      return performance.now() - start;
+    };
+    const plain = time(() => parseJson(control, 'PodList'));
+    // Before: 2 s. Now the same as texts that do not look like numbers, with room for a slow machine.
+    expect(time(() => parseJson(body, 'PodList'))).toBeLessThan(Math.max(300, plain * 10));
+  });
+  it('many small answers do not add up: the string table keeps nothing that collides', () => {
+    // Strings that are new in every answer. Kept in the table as numbers they cost 18 ms first and 236 ms in the seventh.
+    const times = Array.from({ length: 40 }, (_v, run) => {
+      const body = Buffer.from(JSON.stringify(Array.from({ length: 2050 }, (_w, i) => String((run * 2050 + i) * 65_536).slice(0, 10))));
+      const start = performance.now();
+      parseJson(body, 'PodList');
+      return performance.now() - start;
+    });
+    const total = times.reduce((sum, t) => sum + t, 0);
+    expect(total, JSON.stringify(times.map(Math.round))).toBeLessThan(800);
+  });
+  it('a name and a token of digits are read as they were sent', async () => {
+    const answer: Answer = ({ path, query }) => {
+      if (path !== PODS) return list('DeploymentList', [deployment('42', 1, 0)]);
+      return query.get('continue') === null ? list('PodList', [pod('007', { waiting: 'CrashLoopBackOff' })], '1234567890') : list('PodList', [pod('a')]);
+    };
+    const { server, result } = await run(answer);
+    expect(server.asked.map((a) => a.query.get('continue'))).toEqual([null, '1234567890', null]);
+    expect(result.payload).toMatchObject({ pods: { total: 2, crash_loop: ['007'] }, deployments: { not_ready: [{ name: '42' }] } });
+  });
+  it('a digit string is told apart from every other one, longer ones and texts with digits stay as they are', () => {
+    const texts = ['0', '1', '10', '01', '9'.repeat(16), '9'.repeat(17), '', '1a', 'a1', '-1', '1.5', ' 1'];
+    expect(parseJson(Buffer.from(JSON.stringify(texts)), 'PodList')).toEqual(['A', 'B', 'B0', 'A1', `J${'9'.repeat(15)}`, '9'.repeat(17), '', '1a', 'a1', '-1', '1.5', ' 1']);
+    expect(parseJson(Buffer.from('{"1":1,"a":"\\"1","b\\\\":"12"}'), 'PodList')).toEqual({ B: 1, a: '"1', 'b\\': 'B2' });
+  });
+  it.each(['"\\u0031"', '["\\u0031\\u0032"]', '{"1\\u0032":0}', '"\\u003112"'])('%s: a number written with escapes is refused', (text) => expect(code(text)).toBe('bad_response'));
+  it.each(['"\\u0041"', '"1\\n"', '"\\u0031a"', `"${'\\u0031'.repeat(17)}"`])('%s: other escapes are not', (text) => expect(code(text)).toBe('ok'));
   it('does not count what is inside a string', () => {
     const text = JSON.stringify({ a: `${'[,{\\"'.repeat(LIMITS.values)}` });
     expect(code(text)).toBe('ok');
-    expect(parseJson(Buffer.from('{"a":"\\\\","b":["\\"[["]}'))).toEqual({ a: '\\', b: ['"[['] });
+    expect(parseJson(Buffer.from('{"a":"\\\\","b":["\\"[["]}'), 'PodList')).toEqual({ a: '\\', b: ['"[['] });
   });
 });
 

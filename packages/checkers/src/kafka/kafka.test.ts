@@ -1,17 +1,21 @@
 import { CONFIGS } from '@dozor/contracts/checks';
 import { JsonPayload } from '@dozor/contracts/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CheckFailure } from '../node/shared/failure.ts';
+import type { OutcomeRules } from '../node/shared/result.ts';
 import { clientSockets, listen, loopback, timers } from '../node/shared/testing/server.ts';
 import type { TestServer } from '../node/shared/testing/server.ts';
 import { testCertificate } from '../node/shared/testing/x509.ts';
-import { KafkaConnection } from './connection.ts';
-import { LIMITS } from './inspect.ts';
+import { KafkaConnection, MAX_HANDSHAKE_BYTES } from './connection.ts';
+import { LIMITS, key } from './inspect.ts';
 import type { KafkaOptions, KafkaRules } from './kafka.ts';
 import { kafkaConfigProblem, kafkaCredentialsProblem, runKafka } from './kafka.ts';
-import { MAX_ITERATIONS, MIN_ITERATIONS } from './sasl.ts';
+import type { KafkaReader } from './reader.ts';
+import { MAX_ITERATIONS, MIN_ITERATIONS, SaltedPasswords } from './sasl.ts';
 import type { Broker, FakeCluster, FakeGroup, FakePartition, Override } from './testing/broker.ts';
 import { KAFKA_SAMPLE, bodies, kafka, response } from './testing/broker.ts';
-import { API, MAX_FRAME_BYTES, Writer, apiVersions, metadata } from './wire.ts';
+import { RULES } from './testing/rules.ts';
+import { API, Budget, MAX_FRAME_BYTES, RUN_LIMITS, Writer, apiVersions, metadata } from './wire.ts';
 
 const brokers: Broker[] = [];
 const servers: TestServer[] = [];
@@ -20,18 +24,11 @@ afterEach(async () => {
   for (const server of servers.splice(0)) await server.close();
 });
 
-const rules: KafkaRules = {
-  minBrokers: 1,
-  atThreshold: 'fails',
-  criticalLag: null,
-  underReplicated: 'report',
-  expiredOffsets: 'count',
-  missingOffset: 'no_data',
-  groupsWithoutOffsets: 'no_data',
-  authWithoutSasl: 'refuse',
-  allowPlainWithoutTls: false,
-  onDenied: 'fail',
-};
+const rules = RULES;
+const withOutcomes = (change: Partial<OutcomeRules>): Partial<KafkaOptions> => ({ rules: { ...rules, outcomes: { ...rules.outcomes, ...change } } });
+/** The head of an answer that is larger than the checker takes. */
+const tooLarge = (id: number): Buffer => new Writer().int32(MAX_FRAME_BYTES + 1).int32(id).done();
+const noTurn =(): Promise<void> => Promise.resolve();
 const options = (extra: Partial<KafkaOptions> = {}): KafkaOptions => ({ timeoutMs: 4000, approve: loopback().approve, tls: null, credentials: null, rules, ...extra });
 const config = (broker: Pick<Broker, 'bootstrap'>, extra: object = {}): object => ({ brokers: broker.bootstrap.slice(0, 1), groups: 'events-*', max_lag: 5000, ...extra });
 const withRules = (change: Partial<KafkaRules>): Partial<KafkaOptions> => ({ rules: { ...rules, ...change } });
@@ -142,13 +139,14 @@ describe('read only', () => {
       for (const f of metadata) expect(f.body.at(-1)).toBe(0);
     }
   });
-  it('an exact group name asks for its coordinator', async () => {
-    const { broker } = await run({}, {}, { groups: 'events-a' });
-    expect([...new Set(broker.frames.map((f) => f.key))].sort((a, b) => a - b)).toEqual([2, 3, 9, 10, 15, 18]);
+  it('an exact group name is looked up in the lists as well: FindCoordinator would create the offsets topic', async () => {
+    const { broker, result } = await run({}, {}, { groups: 'events-a' });
+    expect(result.outcome).toBe('ok');
+    expect([...new Set(broker.frames.map((f) => f.key))].sort((a, b) => a - b)).toEqual([2, 3, 9, 15, 16, 18]);
   });
   it('there is no call for anything that changes the cluster', () => {
     // produce 0, commit 8, join 11, heartbeat 12, leave 13, sync 14, create 19, delete 20, records 21, producer 22, configs 33, groups 42
-    expect(Object.values(API).map((a) => a.key).sort((a, b) => a - b)).toEqual([2, 3, 9, 10, 15, 16, 17, 18, 36]);
+    expect(Object.values(API).map((a) => a.key).sort((a, b) => a - b)).toEqual([2, 3, 9, 15, 16, 17, 18, 36]);
   });
   it('the transport refuses other bytes, whatever the caller asked for', async () => {
     const broker = await cluster();
@@ -156,7 +154,7 @@ describe('read only', () => {
       const net = await import('node:net');
       const socket = net.connect(broker.ports[0] ?? 0, '127.0.0.1');
       await new Promise((resolve) => socket.once('connect', resolve));
-      const connection = new KafkaConnection(socket);
+      const connection = new KafkaConnection(socket, new Budget(), noTurn);
       const spy = vi.spyOn(socket, 'write');
       // A request of another kind, put behind a name of the list: the table is what decides.
       const forged = { ...API, metadata: { key: 19, version: 2 } }.metadata;
@@ -190,7 +188,58 @@ describe('brokers (K1)', () => {
     await broker.servers[2]?.close();
     const result = await runKafka(config(broker), options(withRules({ minBrokers: 3 })));
     expect(result).toMatchObject({ outcome: 'fail', payload: { brokers: { listed: 3, available: 2 } } });
-    expect(reasons(result)).toEqual({ brokers: 'too_few', leaders: 'ok', lag: 'groups_unknown' });
+    expect(reasons(result)).toEqual({ brokers: 'too_few', leaders: 'ok', lag: 'connection_refused' });
+  });
+  // The broker answered: a limit of the checker or a state that passes is not "broker down".
+  const answering: readonly (readonly [string, Override, string])[] = [
+    ['an answer over the limit', (f) => (f.key === 16 ? { raw: tooLarge(f.correlationId) } : null), 'brokers_unknown'],
+    ['an unknown error code', (f) => (f.key === 16 ? bodies.listGroups([], 42) : null), 'ok'],
+    ['offsets over the limit', (f) => (f.key === 9 ? { raw: tooLarge(f.correlationId) } : null), 'brokers_unknown'],
+    ['a coordinator that is loading (14)', (f) => (f.key === 16 ? bodies.listGroups([], 14) : null), 'ok'],
+    ['a coordinator that is not available (15)', (f) => (f.key === 16 ? bodies.listGroups([], 15) : null), 'ok'],
+    ['another coordinator (16)', (f) => (f.key === 16 ? bodies.listGroups([], 16) : null), 'ok'],
+    ['lists that may not be read (30)', (f) => (f.key === 16 ? bodies.listGroups([], 30) : null), 'ok'],
+  ];
+  it.each(answering)('%s is not a broker that is down', async (_name, override, expected) => {
+    const { result } = await run({}, {}, {}, override);
+    expect(result.outcome).toBe('no_data');
+    expect(reasons(result)).toMatchObject({ brokers: expected });
+    expect(find(result, 'brokers')?.params).toMatchObject({ available: 1 });
+    expect(find(result, 'lag')?.level).toBe('no_data');
+  });
+  it('a broker in doubt is no matter when there are enough others', async () => {
+    const { result } = await run({ nodes: 2 }, {}, {}, (f) => (f.key === 16 && f.node === 2 ? { raw: tooLarge(f.correlationId) } : null));
+    expect(find(result, 'brokers')).toMatchObject({ level: 'ok', params: { available: 2, unknown: 1, min: 1 } });
+  });
+  it('a doubt follows its own rule', async () => {
+    const override: Override = (f) => (f.key === 16 ? { raw: tooLarge(f.correlationId) } : null);
+    const { result } = await run({}, withOutcomes({ overLimit: 'fail' }), {}, override);
+    expect(result.conditions.filter((c) => c.level === 'failed').map((c) => [c.name, c.reason])).toEqual([['brokers', 'brokers_unknown'], ['lag', 'too_large']]);
+  });
+  // What answers there is not a broker, or not one that works. In doubt it is a failure, no rule makes it quiet.
+  const broken: readonly (readonly [string, Override])[] = [
+    ['an answer that cannot be read', (f) => (f.key === 16 ? Buffer.alloc(3) : null)],
+    ['another service', (f) => (f.key === 16 ? { raw: Buffer.from('HTTP/1.1 400 Bad Request\r\n\r\n') } : null)],
+    ['a large size with the number of another answer', (f) => (f.key === 16 ? { raw: tooLarge(f.correlationId + 1) } : null)],
+    ['an endless answer in pieces', (f) => (f.key === 16 ? { raw: new Writer().int32(-5).int32(f.correlationId).done() } : null)],
+  ];
+  it.each(broken)('%s is a broker that is down', async (_name, override) => {
+    const quiet: OutcomeRules = { denied: 'no_data', partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' };
+    const { result } = await run({}, withRules({ outcomes: quiet }), {}, override);
+    expect(result.outcome).toBe('fail');
+    expect(reasons(result)).toMatchObject({ brokers: 'too_few', lag: 'bad_response' });
+  });
+  it('enough brokers, and one that does not answer: what its groups say is what the caller says (Q-59)', async () => {
+    const closed: Override = (f, socket) => {
+      if (f.node !== 2) return null;
+      socket.destroy();
+      return 'silent';
+    };
+    for (const partlyUnreachable of ['fail', 'no_data'] as const) {
+      const { result } = await run({ nodes: 2 }, withOutcomes({ partlyUnreachable }), {}, closed);
+      expect(result.outcome).toBe(partlyUnreachable);
+      expect(reasons(result)).toEqual({ brokers: 'ok', leaders: 'ok', lag: 'connection_closed' });
+    }
   });
   it('a silent broker does not use the time of the others', async () => {
     const { result } = await run({ nodes: 3, groups: { 'events-a': { offsets: [['orders', 0, 0n]] } }, topics: { orders: [{ end: 9000n }] } }, { timeoutMs: 1500 }, {}, (f) =>
@@ -198,6 +247,28 @@ describe('brokers (K1)', () => {
     );
     expect(result).toMatchObject({ outcome: 'fail', error: null });
     expect(reasons(result)).toMatchObject({ lag: 'threshold' });
+    // It does not answer: it is not available.
+    expect(find(result, 'brokers')?.params).toMatchObject({ available: 2, listed: 3, unknown: 0 });
+  });
+  it('after the abort nothing more is asked', async () => {
+    const controller = new AbortController();
+    let asked = 0;
+    const reader: KafkaReader = {
+      cluster: () => Promise.resolve({ brokers: Array.from({ length: 100 }, (_v, nodeId) => ({ nodeId, host: 'b', port: 1 })), topics: [] }),
+      topics: () => Promise.resolve([]),
+      groupsOf: () => {
+        asked += 1;
+        if (asked === 10) controller.abort();
+        return Promise.reject(new Error('no'));
+      },
+      states: () => Promise.resolve([]),
+      committed: () => Promise.resolve({ error: 0, topics: [] }),
+      offsets: () => Promise.resolve([]),
+    };
+    const result = await runKafka({ brokers: ['k:1'], groups: '*', max_lag: 1 }, options({ signal: controller.signal }), () => reader);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(result.error?.code).toBe('aborted');
+    expect(asked).toBeLessThanOrEqual(10 + LIMITS.parallel);
   });
   it('the next configured broker is used when the first one does not answer', async () => {
     const closed = await listen(() => undefined);
@@ -231,12 +302,36 @@ describe('addresses named by the cluster', () => {
     const inside = await listen(() => undefined);
     servers.push(inside);
     const broker = await cluster({ advertised: () => ({ host: '169.254.169.254', port: inside.port }) });
-    const approve: KafkaOptions['approve'] = (t) => (t.host === 'b1' ? Promise.resolve('127.0.0.1') : Promise.reject(new Error(`refused ${t.host}`)));
-    const result = await runKafka(config(broker), options({ approve, ...withRules({ minBrokers: 1 }) }));
+    const refuse: KafkaOptions['approve'] = (t) => Promise.resolve(t.host === 'b1' ? '127.0.0.1' : null);
+    // Q-59: whether the policy of the checker is a failure of the cluster.
+    for (const addressRefused of ['fail', 'no_data'] as const) {
+      const result = await runKafka(config(broker), options({ approve: refuse, ...withOutcomes({ addressRefused }) }));
+      expect(result.outcome).toBe(addressRefused);
+      expect(reasons(result)).toEqual({ brokers: 'brokers_unknown', leaders: 'ok', lag: 'address_refused' });
+      expect(JSON.stringify(result)).not.toContain('169.254');
+    }
+    // A name that does not resolve is a broker that is down, whatever the rules say.
+    const unresolved: KafkaOptions['approve'] = (t) => (t.host === 'b1' ? Promise.resolve('127.0.0.1') : Promise.reject(new Error(`unknown ${t.host}`)));
+    const result = await runKafka(config(broker), options({ approve: unresolved }));
     expect(result.outcome).toBe('fail');
     expect(reasons(result)).toEqual({ brokers: 'too_few', leaders: 'ok', lag: 'address_unavailable' });
     expect(inside.connections()).toBe(0);
-    expect(JSON.stringify(result)).not.toContain('169.254');
+  });
+  it('after the abort the approval is not asked any more', async () => {
+    const controller = new AbortController();
+    const broker = await cluster({ nodes: 1, advertised: (_n, port) => ({ host: 'b1', port }) });
+    const asked: boolean[] = [];
+    const many: Override = (f) => (f.key === 3 ? bodies.metadata(Array.from({ length: 100 }, (_v, i) => ({ nodeId: i, host: `h${i}`, port: broker.ports[0] ?? 1 })), []) : null);
+    const first = await cluster({}, many);
+    const approve: KafkaOptions['approve'] = (t, signal) => {
+      asked.push(signal.aborted);
+      if (t.host === 'h3') controller.abort();
+      return Promise.resolve('127.0.0.1');
+    };
+    expect((await runKafka(config(first), options({ approve, signal: controller.signal }))).error?.code).toBe('aborted');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked.length).toBeGreaterThan(3);
+    expect(asked).not.toContain(true);
   });
   it.each([
     ['', 9092],
@@ -255,9 +350,7 @@ describe('addresses named by the cluster', () => {
     expect(hook.asked).toHaveLength(1);
     expect(reasons(result)).toMatchObject({ lag: 'address_unavailable' });
   });
-  it('coordinators and leaders that are not in the list of brokers are not asked', async () => {
-    const coordinator = await run({}, {}, { groups: 'events-a' }, (f) => (f.key === 10 ? bodies.findCoordinator(0, 99) : null));
-    expect(reasons(coordinator.result)).toMatchObject({ lag: 'bad_response' });
+  it('leaders that are not in the list of brokers are not asked', async () => {
     const leader = await run({ topics: { orders: [{ leader: 99 }] } });
     expect(reasons(leader.result)).toMatchObject({ lag: 'leader_unavailable' });
   });
@@ -300,18 +393,46 @@ describe('partitions', () => {
     // The same replica named twice is one replica.
     expect(await ask('fail', topics({ end: 100n, replicas: [1, 2], isr: [1, 1] }))).toMatchObject({ outcome: 'fail' });
   });
-  it.each([
-    ['the same topic twice', [['a', 0, []], ['a', 0, []]] as const],
-    ['the same partition twice', [['a', 0, [{}, {}].map(() => ({}))]] as const],
-  ])('%s is a bad answer', async (name, list) => {
-    const body = bodies.metadata([{ nodeId: 1, host: 'b1', port: 1 }], list);
-    // Both partitions get the number 0.
-    if (name.includes('partition')) body.writeInt32BE(0, body.length - 28);
+  it('the same topic twice is a bad answer', async () => {
+    const body = bodies.metadata([{ nodeId: 1, host: 'b1', port: 1 }], [['a', 0, []], ['a', 0, []]]);
     expect((await run({}, {}, {}, (f) => (f.key === 3 ? body : null))).result.error?.code).toBe('bad_response');
+  });
+  const replicas = Array.from({ length: LIMITS.replicas + 1 }, (_v, i) => i);
+  it.each([
+    ['the same number twice', [{ end: 1n }, { id: 0, end: 1n }]],
+    ['a number that is too large', [{ end: 1n }, { id: 2, end: 1n }]],
+    ['a negative number', [{ id: -1, end: 1n }]],
+    ['the largest number', [{ id: 2_147_483_647, end: 1n }]],
+    ['more replicas than a partition can have', [{ end: 1n, replicas, isr: [1] }]],
+    ['more replicas in sync than a partition can have', [{ end: 1n, isr: replicas }]],
+  ])('partitions with %s are not understood: no data, and none of them is asked about', async (_name, partitions) => {
+    const { broker, result } = await run({ topics: { orders: partitions }, groups: { 'events-a': { offsets: [['orders', 0, 1n]] } } });
+    expect(result.outcome).toBe('no_data');
+    expect(reasons(result)).toMatchObject({ leaders: 'topic_unreadable', lag: 'topic_unreadable' });
+    expect(broker.frames.some((f) => f.key === API.listOffsets.key)).toBe(false);
+  });
+  it('exactly the limit of partitions is read, one more is too large: no data', async () => {
+    const of = (n: number) => bodies.metadata([{ nodeId: 1, host: 'b1', port: 1 }], [['a', 0, Array.from({ length: n }, () => ({ replicas: [], isr: [] }))]]);
+    const ask = async (n: number) => {
+      const body = of(n);
+      return (await run({ groups: {} }, {}, {}, (f) => (f.key === 3 ? body : null))).result;
+    };
+    expect(await ask(LIMITS.partitions)).toMatchObject({ error: null, payload: { partitions: { total: LIMITS.partitions } } });
+    expect(await ask(LIMITS.partitions + 1)).toMatchObject({ outcome: 'no_data', error: { code: 'too_large', params: { what: 'partitions' } } });
+  });
+  it('a name is never a key that looks like a number', () => {
+    for (const name of ['0', '65536', '4294967294', '']) expect(key(name)).toMatch(/^\D/);
+    expect(new Set(['a', '1', 'n:1', ':1'].map(key)).size).toBe(4);
+  });
+  it('the order of the partitions does not matter', async () => {
+    const partitions = [{ id: 1, end: 7n }, { id: 0, end: 5n }];
+    const value = { topics: { orders: partitions }, groups: { 'events-a': { offsets: [['orders', 0, 0n], ['orders', 1, 0n]] as const } } };
+    expect((await run(value)).result).toMatchObject({ outcome: 'ok', payload: { groups: [{ lag: '12' }] } });
   });
   it('too many topics is a limit of the checker: no data', async () => {
     const many = Object.fromEntries(Array.from({ length: LIMITS.topics + 1 }, (_v, i) => [`t${i}`, []]));
     expect((await run({ topics: many })).result).toMatchObject({ outcome: 'no_data', error: { code: 'too_large', params: { what: 'topics' } } });
+    expect((await run({ topics: many }, withOutcomes({ overLimit: 'fail' }))).result).toMatchObject({ outcome: 'fail' });
   });
 });
 
@@ -358,7 +479,9 @@ describe('lag', () => {
     ['an error of the offset', { ...orders(5n), groups: { 'events-a': { offsets: [['orders', 0, 5n, 3]] as const } } }, 'offset_error'],
     ['an error of the leader', { topics: { orders: [{ end: 5n, offsetError: 6 }] }, ...at(5n) }, 'offset_error'],
     ['an end that is not known', { ...orders(-1n), ...at(5n) }, 'offset_invalid'],
-    ['a dead group', { ...orders(5n), ...at(5n, { state: 'Dead' }) }, 'group_dead'],
+    ['a dead group', { ...orders(5n), groups: { 'events-a': { state: 'Dead', offsets: [] } } }, 'group_dead'],
+    ['a dead group with offsets -1', { ...orders(5n), ...at(-1n, { state: 'Dead' }) }, 'group_dead'],
+    ['only an error instead of an offset', { ...orders(5n), groups: { 'events-a': { offsets: [['orders', 0, -1n, 29]] as const } } }, 'offset_error'],
     ['a group without offsets', { ...orders(5n), groups: { 'events-a': { offsets: [] } } }, 'no_offsets'],
     ['a group that may not be read', { ...orders(5n), ...at(5n, { error: 30 }) }, 'forbidden'],
     ['a coordinator that moved', { ...orders(5n), ...at(5n, { error: 16 }) }, 'coordinator_error'],
@@ -366,6 +489,23 @@ describe('lag', () => {
     ['no group of the mask', { ...orders(5n), groups: { other: { offsets: [['orders', 0, 5n]] as const } } }, 'no_groups'],
   ])('%s: no data, named', async (_name, value, reason) => {
     expect(await lag(value)).toMatchObject({ level: 'no_data', reason });
+  });
+  it('"Dead" with offsets is a group of the new consumer protocol: it is judged', async () => {
+    expect(await lag({ ...orders(999_999n), ...at(0n, { state: 'Dead' }) })).toMatchObject({ level: 'failed', reason: 'threshold' });
+    expect(await lag({ ...orders(5n), ...at(5n, { state: 'Dead' }) })).toMatchObject({ level: 'ok' });
+  });
+  it('no group of the mask is a failure when the caller says so (Q-59)', async () => {
+    expect(await lag({ groups: {} }, { noGroups: 'fail' })).toMatchObject({ level: 'failed', reason: 'no_groups' });
+  });
+  it('what may not be read is a failure when the caller says so (Q-59), whatever other reason came first', async () => {
+    const outcomes = { ...rules.outcomes, partlyDenied: 'fail' } as const;
+    const groups = { 'events-a': { offsets: [] }, 'events-b': { error: 30, offsets: [] } };
+    expect(await lag({ ...orders(5n), groups }, { outcomes })).toMatchObject({ level: 'failed', reason: 'forbidden' });
+    expect(await lag({ ...orders(5n), groups })).toMatchObject({ level: 'no_data' });
+  });
+  it('an error of one offset is not a missing offset that counts from the start', async () => {
+    const value = { topics: { orders: [{ end: 5n }, { end: 1_000_000n }] }, groups: { 'events-a': { offsets: [['orders', 0, 5n], ['orders', 1, 1_000_000n, 29]] as const } } };
+    expect(await lag(value, { missingOffset: 'earliest' })).toMatchObject({ level: 'no_data', reason: 'offset_error' });
   });
   it('an unknown part does not hide a known lag over the threshold', async () => {
     const value = { topics: { orders: [{ end: 9000n }, { leader: -1 }] }, ...at(0n) };
@@ -382,7 +522,7 @@ describe('lag', () => {
   });
   it.each([
     ['of 256 characters', `events-${'x'.repeat(249)}`],
-    ['that is not UTF-8', 'events-�'],
+    ['that is not UTF-8', `events-${String.fromCharCode(0xfffd)}`],
   ])('a group id %s cannot be asked for: no data', async (_name, id) => {
     const { broker, result } = await run({ ...orders(5n), groups: { [id]: { offsets: [['orders', 0, 5n]] } } });
     expect(reasons(result)).toMatchObject({ lag: 'unsupported' });
@@ -401,6 +541,16 @@ describe('lag', () => {
     const { result } = await run({ ...orders(5n), groups });
     expect(result).toMatchObject({ outcome: 'ok', payload: { groups: [{ deleted_topics: 1 }] } });
   });
+  it('more topics than were asked about are no answer', async () => {
+    const groups = { 'events-a': { offsets: [['orders', 0, 5n], ['gone', 0, 1n]] as const } };
+    let asked = 0;
+    const { result } = await run({ ...orders(5n), groups }, {}, {}, (f) => {
+      if (f.key !== 3) return null;
+      asked += 1;
+      return asked === 1 ? null : bodies.metadata([], [['gone', 3, []], ['other', 3, []]]);
+    });
+    expect(reasons(result)).toMatchObject({ lag: 'bad_response' });
+  });
   it('the choices of the caller', async () => {
     const missing = { topics: { orders: [{ end: 5n }, { end: 6000n, start: 500n }] }, ...at(5n) };
     expect(await lag(missing, { missingOffset: 'earliest' })).toMatchObject({ level: 'failed' });
@@ -410,11 +560,18 @@ describe('lag', () => {
     expect(await lag(expired, { expiredOffsets: 'count' })).toMatchObject({ level: 'failed' });
     expect(await lag(expired, { expiredOffsets: 'clamp' })).toMatchObject({ level: 'ok' });
   });
-  it('an exact name does not need the list of groups', async () => {
-    expect(await lag({ ...orders(5000n), ...at(0n) }, {}, { groups: 'events-a' })).toMatchObject({ level: 'failed' });
-    expect(await lag({ ...orders(5n), ...at(5n) }, {}, { groups: 'nobody' })).toMatchObject({ level: 'no_data', reason: 'group_dead' });
-    const refused: Override = (f) => (f.key === 10 ? bodies.findCoordinator(30, -1) : null);
-    expect(reasons((await run({}, {}, { groups: 'events-a' }, refused)).result)).toMatchObject({ lag: 'forbidden' });
+  it('an exact name that was found does not depend on the other brokers, one that was not does', async () => {
+    const closed: Override = (f, socket) => {
+      if (f.node !== 2) return null;
+      socket.destroy();
+      return 'silent';
+    };
+    const value = { nodes: 2, ...orders(5n), ...at(5n) };
+    const ask = async (groups: string) => find((await run(value, {}, { groups }, closed)).result, 'lag');
+    expect(await ask('events-a')).toMatchObject({ level: 'ok' });
+    expect(await ask('events-*')).toMatchObject({ level: 'no_data', reason: 'connection_closed' });
+    expect(await ask('nobody')).toMatchObject({ level: 'no_data', reason: 'connection_closed' });
+    expect(await lag({ ...orders(5n), ...at(5n) }, {}, { groups: 'nobody' })).toMatchObject({ level: 'no_data', reason: 'no_groups' });
   });
   it('committed offsets are read before the ends of the logs', async () => {
     const { broker } = await run();
@@ -423,12 +580,25 @@ describe('lag', () => {
   });
   it('the list of groups may not be read', async () => {
     expect(reasons((await run({}, {}, {}, (f) => (f.key === 16 ? bodies.listGroups([], 31) : null))).result)).toMatchObject({ lag: 'forbidden', brokers: 'ok' });
-    expect(reasons((await run({}, {}, {}, (f) => (f.key === 16 ? bodies.listGroups([], 15) : null))).result)).toMatchObject({ lag: 'bad_response' });
+    expect(reasons((await run({}, {}, {}, (f) => (f.key === 16 ? bodies.listGroups([], 15) : null))).result)).toMatchObject({ lag: 'coordinator_loading' });
   });
   it('exactly the limit of groups is read, one more is too large: no data', async () => {
     const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_v, i) => [`events-${i}`, { offsets: [['orders', 0, 5n]] as const }]));
     expect((await run({ ...orders(5n), groups: many(LIMITS.groups) })).result.outcome).toBe('ok');
-    expect((await run({ ...orders(5n), groups: many(LIMITS.groups + 1) })).result).toMatchObject({ outcome: 'no_data', error: { code: 'too_large', params: { what: 'groups' } } });
+    expect((await run({ ...orders(5n), groups: many(LIMITS.groups + 1) })).result).toMatchObject({ outcome: 'no_data', error: { code: 'too_large', params: { what: 'run', limit: 'groups' } } });
+  });
+  it('a mask that costs too much ends the run, it is not a property of a broker', async () => {
+    const groups = Object.fromEntries(Array.from({ length: 2000 }, (_v, i) => [`${'a'.repeat(250)}${i}`, { offsets: [] }]));
+    const { result } = await run({ groups }, {}, { groups: `*${'a'.repeat(120)}b` });
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'too_large', params: { what: 'run', limit: 'mask' } } });
+  });
+  it('the answers of all brokers and groups together are limited: the run ends, it does not fill the memory', async () => {
+    const rows = Array.from({ length: 200_000 }, (_v, i) => ['orders', i, 1n] as const);
+    const body = bodies.offsetFetch(rows);
+    const groups = Object.fromEntries(Array.from({ length: 60 }, (_v, i) => [`events-${i}`, { offsets: [] }]));
+    const { broker, result } = await run({ groups }, { timeoutMs: 20_000 }, {}, (f) => (f.key === 9 ? body : null));
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'too_large', params: { what: 'run' } } });
+    expect(broker.frames.filter((f) => f.key === 9).length).toBeLessThanOrEqual(Math.ceil(RUN_LIMITS.bytes / body.length) + LIMITS.parallel);
   });
   it('offsets of more partitions than one request takes', async () => {
     const n = LIMITS.batchPartitions + 5;
@@ -437,8 +607,25 @@ describe('lag', () => {
     expect((await run({ topics, groups })).result).toMatchObject({ payload: { groups: [{ lag: String(n) }] } });
   });
   it('offsets of a partition sent twice are a bad answer of that leader', async () => {
-    const twice: Override = (f) => (f.key === 2 ? bodies.listOffsets([['orders', [[0, 0, 5n], [0, 0, 5n]]]]) : null);
-    expect(reasons((await run({ ...orders(5n), ...at(5n) }, {}, {}, twice)).result)).toMatchObject({ lag: 'leader_unavailable' });
+    const value = { topics: { orders: [{ end: 5n }, { end: 5n }] }, ...at(5n) };
+    const answers = [
+      [['orders', [[0, 0, 5n], [0, 0, 5n]]]],
+      [['orders', [[0, 0, 5n]]], ['orders', [[0, 0, 5n]]]],
+      // Nobody asked for these.
+      [['orders', [[7, 0, 5n]]]],
+      [['other', [[0, 0, 5n]]]],
+      [['orders', [[0, 0, 5n], [1, 0, 5n], [2, 0, 5n]]]],
+    ] as const;
+    for (const answer of answers) {
+      const { result } = await run(value, {}, {}, (f) => (f.key === 2 ? bodies.listOffsets(answer) : null));
+      expect(reasons(result)).toMatchObject({ lag: 'leader_unavailable', brokers: 'too_few' });
+    }
+  });
+  it('an answer without some of the partitions leaves them unknown', async () => {
+    const value = { topics: { orders: [{ end: 5n }, { end: 5n }] }, groups: { 'events-a': { offsets: [['orders', 0, 5n], ['orders', 1, 5n]] as const } } };
+    const { result } = await run(value, {}, {}, (f) => (f.key === 2 ? bodies.listOffsets([['orders', [[1, 0, 5n]]]]) : null));
+    expect(result.payload).toMatchObject({ groups: [{ lag: '0', unknown: { offset_error: 1 } }] });
+    expect(reasons(result)).toMatchObject({ lag: 'offset_error' });
   });
   it('the payload is bounded, fits the contract and shows no text of the server', async () => {
     const groups = Object.fromEntries(Array.from({ length: 100 }, (_v, i) => [`events-\u0007${i}`, { offsets: Array.from({ length: 30 }, (_w, t) => [`t${t}`, 0, 0n] as const) }]));
@@ -470,11 +657,28 @@ describe('SASL', () => {
     expect(broker.frames).toEqual([]);
     expect((await ask(true)).outcome).toBe('ok');
   });
+  it.each(['scram-sha-256', 'scram-sha-512'])('%s without TLS only when the caller allows it', async (mechanism) => {
+    const broker = await cluster({ user });
+    const ask = (allowScramWithoutTls: boolean) => runKafka(config(broker, sasl(mechanism)), options({ credentials, ...withRules({ allowScramWithoutTls, allowPlainWithoutTls: true }) }));
+    expect(await ask(false)).toMatchObject({ outcome: 'no_data', error: { code: 'plaintext_refused' } });
+    expect(broker.frames).toEqual([]);
+    expect((await ask(true)).outcome).toBe('ok');
+  });
+  it('what is waiting to be hashed when the run is over is not hashed', async () => {
+    let ended = false;
+    const salted = new SaltedPasswords(() => ended);
+    const work = Array.from({ length: 50 }, (_v, i) => salted.get('password', Buffer.from(`salt ${i}`), MAX_ITERATIONS, 'sha512').then(() => 'hashed', String));
+    await work[0];
+    ended = true;
+    const results = await Promise.all(work);
+    expect(results.filter((r) => r === 'hashed').length).toBeLessThanOrEqual(2);
+    expect(results.at(-1)).toBe('CheckFailure: aborted');
+  });
   it.each(['plain', 'scram-sha-256', 'scram-sha-512'])('%s: wrong password', async (mechanism) => {
-    for (const onDenied of ['fail', 'no_data'] as const) {
-      const extra = { credentials: { ...credentials, password: 'wrong-password' }, ...withRules({ allowPlainWithoutTls: true, onDenied }) };
+    for (const denied of ['fail', 'no_data'] as const) {
+      const extra = { credentials: { ...credentials, password: 'wrong-password' }, ...withRules({ allowPlainWithoutTls: true, outcomes: { ...rules.outcomes, denied } }) };
       const { result } = await run({ user }, extra, sasl(mechanism));
-      expect(result).toMatchObject({ outcome: onDenied, error: { code: 'auth_failed', params: {} } });
+      expect(result).toMatchObject({ outcome: denied,error: { code: 'auth_failed', params: {} } });
       expect(JSON.stringify(result)).not.toMatch(/wrong|password|mon/);
     }
   });
@@ -487,10 +691,10 @@ describe('SASL', () => {
   it.each([
     [MIN_ITERATIONS, undefined],
     [MAX_ITERATIONS, undefined],
-    [MIN_ITERATIONS - 1, 'unsupported'],
-    [MAX_ITERATIONS + 1, 'unsupported'],
-    [2_147_483_647, 'unsupported'],
-    [9_999_999_999, 'unsupported'],
+    [MIN_ITERATIONS - 1, 'bad_response'],
+    [MAX_ITERATIONS + 1, 'bad_response'],
+    [2_147_483_647, 'bad_response'],
+    [9_999_999_999, 'bad_response'],
   ])('%i iterations', async (iterations, code) => {
     // Above the limit the fake never hashes either: it waits for a proof that must not come.
     const { broker, result } = await run({ user, scram: { iterations } }, { credentials }, sasl('scram-sha-256'));
@@ -517,6 +721,8 @@ describe('SASL', () => {
   it('a mechanism the broker does not have', async () => {
     const { result } = await run({ user }, { credentials }, sasl('scram-sha-256'), (f) => (f.key === 17 ? bodies.saslHandshake(33) : null));
     expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'unsupported', params: { what: 'sasl' } } });
+    const loud = await run({ user }, { credentials, ...withOutcomes({ unsupported: 'fail' }) }, sasl('scram-sha-256'), (f) => (f.key === 17 ? bodies.saslHandshake(33) : null));
+    expect(loud.result.outcome).toBe('fail');
   });
   it('a broker that wants a login, and the check has none', async () => {
     expect((await run({ user })).result).toMatchObject({ outcome: 'fail', error: { code: 'connection_closed' } });
@@ -562,7 +768,11 @@ describe('protocol', () => {
     expect((await run({ versions })).result.outcome).toBe('ok');
   });
   it('a broker that does not answer the question about versions', async () => {
-    expect((await run({}, {}, {}, (f) => (f.key === 18 ? bodies.apiVersions(undefined, 35) : null))).result.error).toMatchObject({ code: 'unsupported' });
+    const ask = async (body: Buffer) => (await run({}, {}, {}, (f) => (f.key === 18 ? body : null))).result;
+    expect((await ask(bodies.apiVersions(undefined, 35))).error).toMatchObject({ code: 'unsupported' });
+    // Not a question of versions: in doubt it is a failure.
+    expect(await ask(bodies.apiVersions(undefined, -1))).toMatchObject({ outcome: 'fail', error: { code: 'bad_response' } });
+    expect(await ask(bodies.apiVersions([]))).toMatchObject({ outcome: 'fail', error: { code: 'bad_response' } });
   });
   const raw = (make: (id: number) => Buffer): Override => (f) => (f.key === 18 ? { raw: make(f.correlationId) } : null);
   it.each([
@@ -570,11 +780,28 @@ describe('protocol', () => {
     ['a frame of size 0', raw(() => new Writer().int32(0).done()), 'bad_response'],
     ['a frame of size 3', raw(() => new Writer().int32(3).int32(0).done()), 'bad_response'],
     ['a negative size', raw(() => new Writer().int32(-1).done()), 'bad_response'],
-    ['a size over the limit', raw(() => new Writer().int32(MAX_FRAME_BYTES + 1).done()), 'too_large'],
+    ['a size over the limit', raw((id) => new Writer().int32(MAX_FRAME_BYTES + 1).int32(id).done()), 'bad_response'],
+    ['a first answer that is larger than any broker sends', raw((id) => new Writer().int32(MAX_HANDSHAKE_BYTES + 1).int32(id).done()), 'bad_response'],
     ['a second frame nobody asked for', raw((id) => Buffer.concat([response(id, bodies.apiVersions()), response(id + 1, Buffer.alloc(4))])), 'bad_response'],
-    ['an HTTP server', raw(() => Buffer.from('HTTP/1.1 400 Bad Request\r\n\r\n')), 'too_large'],
-  ])('%s', async (_name, override, code) => {
-    expect((await run({}, {}, {}, override)).result.error?.code).toBe(code);
+    ['an HTTP server', raw(() => Buffer.from('HTTP/1.1 400 Bad Request\r\n\r\n')), 'bad_response'],
+    ['an SMTP server', raw(() => Buffer.from('220 mail ready\r\n')), 'bad_response'],
+    ['an SSH server', raw(() => Buffer.from('SSH-2.0-OpenSSH_9.6\r\n')), 'bad_response'],
+    ['a TLS alert', raw(() => Buffer.from([0x15, 3, 3, 0, 2, 2, 70, 0])), 'bad_response'],
+  ])('%s: a failure of the target, no limit of the checker and no question of versions', async (_name, override, code) => {
+    const { result } = await run({}, {}, {}, override);
+    expect(result).toMatchObject({ outcome: 'fail', error: { code } });
+  });
+  it('a first answer exactly at the limit is read', async () => {
+    const extra = (MAX_HANDSHAKE_BYTES - 4 - bodies.apiVersions().length) / 6;
+    const versions = [...Object.values(API).map((a) => [a.key, 0, 99] as const), [0, 0, 9] as const, [1, 0, 13] as const];
+    const body = bodies.apiVersions([...versions, ...Array.from({ length: Math.floor(extra) }, () => [0, 0, 1] as const)]);
+    expect(body.length + 4).toBeGreaterThan(MAX_HANDSHAKE_BYTES - 6);
+    expect((await run({}, {}, {}, (f) => (f.key === 18 ? body : null))).result.outcome).toBe('ok');
+  });
+  it('a mechanism the broker answers about with another error is a failure', async () => {
+    const extra = { credentials: { username: 'u', password: 'p' } };
+    const { result } = await run({}, extra, { sasl: 'scram-sha-256', auth: { secret: 'a' } }, (f) => (f.key === 17 ? bodies.saslHandshake(-1) : null));
+    expect(result).toMatchObject({ outcome: 'fail', error: { code: 'bad_response' } });
   });
   it('a frame in single bytes is put together', async () => {
     const drip: Override = (f, socket) => {
@@ -602,12 +829,32 @@ describe('protocol', () => {
       const net = await import('node:net');
       const socket = net.connect(broker.ports[0] ?? 0, '127.0.0.1');
       await new Promise((resolve) => socket.once('connect', resolve));
-      const connection = new KafkaConnection(socket);
+      const connection = new KafkaConnection(socket, new Budget(), noTurn);
       const call = () => connection.call(apiVersions, null).then(() => 'answered', String);
       return [await call(), await call(), connection.failed];
     });
     expect(result).toEqual(['CheckFailure: bad_response', 'CheckFailure: bad_response', true]);
     expect(sockets.map((s) => s.destroyed)).toEqual([true]);
+  });
+  it('every frame is charged to the run before it is stored, and every answer waits for its turn', async () => {
+    const broker = await cluster();
+    const net = await import('node:net');
+    const open = async (budget: Budget, turn: () => Promise<void>): Promise<[KafkaConnection, () => void]> => {
+      const socket = net.connect(broker.ports[0] ?? 0, '127.0.0.1');
+      await new Promise((resolve) => socket.once('connect', resolve));
+      return [new KafkaConnection(socket, budget, turn), () => void socket.destroy()];
+    };
+    const size = bodies.apiVersions().length + 4;
+    let turns = 0;
+    const turn = (): Promise<void> => {
+      turns += 1;
+      return Promise.resolve();
+    };
+    const [connection, close] = await open(new Budget({ bytes: 2 * size, elements: 1000 }), turn);
+    const call = () => connection.call(apiVersions, null).then(() => 'answered', (e: unknown) => (e instanceof CheckFailure ? e.params.what : 'other'));
+    expect([await call(), await call(), await call()]).toEqual(['answered', 'answered', 'run']);
+    expect(turns).toBe(2);
+    close();
   });
   it('a broker that was given up is closed before the run ends', async () => {
     const bad = await cluster({}, raw(() => new Writer().int32(0).done()));

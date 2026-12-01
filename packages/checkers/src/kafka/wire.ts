@@ -9,12 +9,14 @@
 // Fixed versions: all exist from Kafka 1.0 on; a broker that does not offer one is reported as unsupported.
 import { CheckFailure } from '../node/shared/failure.ts';
 
-/** Everything that may ever be sent. There is no call that produces, commits, joins, creates or deletes. */
+/**
+ * Everything that may ever be sent. There is no call that produces, commits, joins, creates or deletes, and none that does
+ * so on the side: FindCoordinator is missing because a fresh cluster creates its offsets topic when it is asked.
+ */
 export const API = {
   listOffsets: { key: 2, version: 2 },
   metadata: { key: 3, version: 5 },
   offsetFetch: { key: 9, version: 3 },
-  findCoordinator: { key: 10, version: 1 },
   describeGroups: { key: 15, version: 1 },
   listGroups: { key: 16, version: 1 },
   saslHandshake: { key: 17, version: 1 },
@@ -27,49 +29,88 @@ export const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 /** All elements of all arrays of one answer. */
 export const MAX_ELEMENTS = 700_000;
 
+/** Of one run: all answers of all brokers together. One broker can be asked many times, and all of them can be one host. */
+export const RUN_LIMITS = { bytes: 32 * 1024 * 1024, elements: 2_000_000 } as const;
+
+export class Budget {
+  private bytes: number;
+  private elements: number;
+
+  constructor(limits: { readonly bytes: number; readonly elements: number } = RUN_LIMITS) {
+    this.bytes = limits.bytes;
+    this.elements = limits.elements;
+  }
+
+  takeBytes(count: number): void {
+    this.bytes -= count;
+    if (this.bytes < 0) throw new CheckFailure('too_large', { what: 'run' });
+  }
+
+  takeElements(count: number): void {
+    this.elements -= count;
+    if (this.elements < 0) throw new CheckFailure('too_large', { what: 'run' });
+  }
+}
+
 const bad = (what: string): CheckFailure => new CheckFailure('bad_response', { what });
 
 // ---- writing ----
 export class Writer {
-  private readonly parts: Buffer[] = [];
+  private buffer = Buffer.allocUnsafe(256);
+  private used = 0;
 
-  private fixed(size: number, write: (buffer: Buffer) => void): this {
-    const buffer = Buffer.alloc(size);
-    write(buffer);
-    this.parts.push(buffer);
-    return this;
+  /** Position of `size` new bytes. */
+  private take(size: number): number {
+    const at = this.used;
+    this.used += size;
+    if (this.used > this.buffer.length) {
+      const grown = Buffer.allocUnsafe(Math.max(this.used, this.buffer.length * 2));
+      this.buffer.copy(grown, 0, 0, at);
+      this.buffer = grown;
+    }
+    return at;
   }
 
   int8(value: number): this {
-    return this.fixed(1, (b) => b.writeInt8(value));
+    const at = this.take(1);
+    this.buffer.writeInt8(value, at);
+    return this;
   }
   int16(value: number): this {
-    return this.fixed(2, (b) => b.writeInt16BE(value));
+    const at = this.take(2);
+    this.buffer.writeInt16BE(value, at);
+    return this;
   }
   int32(value: number): this {
-    return this.fixed(4, (b) => b.writeInt32BE(value));
+    const at = this.take(4);
+    this.buffer.writeInt32BE(value, at);
+    return this;
   }
   int64(value: bigint): this {
-    return this.fixed(8, (b) => b.writeBigInt64BE(value));
+    const at = this.take(8);
+    this.buffer.writeBigInt64BE(value, at);
+    return this;
   }
   string(value: string): this {
-    const bytes = Buffer.from(value, 'utf8');
-    this.int16(bytes.length);
-    this.parts.push(bytes);
+    const size = Buffer.byteLength(value, 'utf8');
+    this.int16(size);
+    const at = this.take(size);
+    this.buffer.write(value, at, 'utf8');
     return this;
   }
   bytes(value: Buffer): this {
     this.int32(value.length);
-    this.parts.push(value);
+    const at = this.take(value.length);
+    value.copy(this.buffer, at);
     return this;
   }
-  array<T>(items: readonly T[], write: (writer: this, item: T) => void): this {
+  array<T>(items: readonly T[], write: (writer: this, item: T, index: number) => void): this {
     this.int32(items.length);
-    for (const item of items) write(this, item);
+    items.forEach((item, index) => write(this, item, index));
     return this;
   }
   done(): Buffer {
-    return Buffer.concat(this.parts);
+    return Buffer.from(this.buffer.subarray(0, this.used));
   }
 }
 
@@ -77,11 +118,13 @@ export class Writer {
 /** Every length is compared with what is there before anything is allocated. */
 export class Reader {
   private readonly buffer: Buffer;
+  private readonly budget: Budget;
   private at = 0;
   private elements = 0;
 
-  constructor(buffer: Buffer) {
+  constructor(buffer: Buffer, budget: Budget) {
     this.buffer = buffer;
+    this.budget = budget;
   }
 
   private take(size: number): number {
@@ -114,6 +157,10 @@ export class Reader {
     if (value === null) throw bad('string');
     return value;
   }
+  skipString(): void {
+    const size = this.int16();
+    if (size !== -1) this.take(size);
+  }
   bytes(): Buffer {
     const size = this.int32();
     // No bytes at all and an empty list of them mean the same here.
@@ -127,6 +174,7 @@ export class Reader {
     if (count < 0 || count > Math.floor((this.buffer.length - this.at) / min)) throw bad('array');
     this.elements += count;
     if (this.elements > MAX_ELEMENTS) throw new CheckFailure('too_large', { what: 'elements' });
+    this.budget.takeElements(count);
     const items: T[] = [];
     for (let i = 0; i < count; i += 1) items.push(read(this));
     return items;
@@ -136,8 +184,8 @@ export class Reader {
   }
 }
 
-function decode<T>(body: Buffer, read: (reader: Reader) => T): T {
-  const reader = new Reader(body);
+function decode<T>(body: Buffer, budget: Budget, read: (reader: Reader) => T): T {
+  const reader = new Reader(body, budget);
   const value = read(reader);
   reader.end();
   return value;
@@ -170,14 +218,14 @@ export interface Metadata {
 export interface Call<Request, Response> {
   readonly api: Api;
   readonly request: (value: Request) => Buffer;
-  readonly read: (body: Buffer) => Response;
+  readonly read: (body: Buffer, budget: Budget) => Response;
 }
 
 export const apiVersions: Call<null, { error: number; apis: { key: number; min: number; max: number }[] }> = {
   api: 'apiVersions',
   request: () => Buffer.alloc(0),
-  read: (body) =>
-    decode(body, (r) => ({
+  read: (body, budget) =>
+    decode(body, budget, (r) => ({
       error: r.int16(),
       apis: r.array(6, (a) => ({ key: a.int16(), min: a.int16(), max: a.int16() })),
     })),
@@ -186,17 +234,17 @@ export const apiVersions: Call<null, { error: number; apis: { key: number; min: 
 export const saslHandshake: Call<string, { error: number; mechanisms: string[] }> = {
   api: 'saslHandshake',
   request: (mechanism) => new Writer().string(mechanism).done(),
-  read: (body) => decode(body, (r) => ({ error: r.int16(), mechanisms: r.array(2, (a) => a.string()) })),
+  read: (body, budget) => decode(body, budget, (r) => ({ error: r.int16(), mechanisms: r.array(2, (a) => a.string()) })),
 };
 
 /** The error message of the broker is skipped: it is never shown. */
 export const saslAuthenticate: Call<Buffer, { error: number; bytes: Buffer }> = {
   api: 'saslAuthenticate',
   request: (bytes) => new Writer().bytes(bytes).done(),
-  read: (body) =>
-    decode(body, (r) => {
+  read: (body, budget) =>
+    decode(body, budget, (r) => {
       const error = r.int16();
-      r.nullableString();
+      r.skipString();
       return { error, bytes: r.bytes() };
     }),
 };
@@ -213,15 +261,15 @@ export const metadata: Call<readonly string[] | null, Metadata> = {
     else writer.array(topics, (w, topic) => w.string(topic));
     return writer.int8(0).done();
   },
-  read: (body) =>
-    decode(body, (r) => {
+  read: (body, budget) =>
+    decode(body, budget, (r) => {
       r.int32();
       const brokers = r.array(12, (b) => {
         const broker = { nodeId: b.int32(), host: b.string(), port: b.int32() };
-        b.nullableString();
+        b.skipString();
         return broker;
       });
-      r.nullableString();
+      r.skipString();
       r.int32();
       const topics = r.array(9, (t) => {
         const error = t.int16();
@@ -241,8 +289,8 @@ export const metadata: Call<readonly string[] | null, Metadata> = {
 export const listGroups: Call<null, { error: number; groups: { groupId: string; protocolType: string }[] }> = {
   api: 'listGroups',
   request: () => Buffer.alloc(0),
-  read: (body) =>
-    decode(body, (r) => {
+  read: (body, budget) =>
+    decode(body, budget, (r) => {
       r.int32();
       return { error: r.int16(), groups: r.array(4, (g) => ({ groupId: g.string(), protocolType: g.string() })) };
     }),
@@ -251,18 +299,18 @@ export const listGroups: Call<null, { error: number; groups: { groupId: string; 
 export const describeGroups: Call<readonly string[], { groups: { error: number; groupId: string; state: string }[] }> = {
   api: 'describeGroups',
   request: (ids) => new Writer().array(ids, (w, id) => w.string(id)).done(),
-  read: (body) =>
-    decode(body, (r) => {
+  read: (body, budget) =>
+    decode(body, budget, (r) => {
       r.int32();
       return {
         groups: r.array(14, (g) => {
           const group = { error: g.int16(), groupId: g.string(), state: g.string() };
-          g.string();
-          g.string();
+          g.skipString();
+          g.skipString();
           g.array(14, (m) => {
-            m.string();
-            m.string();
-            m.string();
+            m.skipString();
+            m.skipString();
+            m.skipString();
             m.bytes();
             m.bytes();
           });
@@ -272,44 +320,33 @@ export const describeGroups: Call<readonly string[], { groups: { error: number; 
     }),
 };
 
-export const findCoordinator: Call<string, { error: number; nodeId: number }> = {
-  api: 'findCoordinator',
-  request: (groupId) => new Writer().string(groupId).int8(0).done(),
-  read: (body) =>
-    decode(body, (r) => {
-      r.int32();
-      const error = r.int16();
-      r.nullableString();
-      const nodeId = r.int32();
-      r.string();
-      r.int32();
-      return { error, nodeId };
-    }),
-};
-
-export interface Committed {
-  readonly topic: string;
+export interface CommittedRow {
   readonly partition: number;
   readonly offset: bigint;
   readonly error: number;
 }
+export interface CommittedTopic {
+  readonly topic: string;
+  readonly rows: readonly CommittedRow[];
+}
 
 /** Offsets of every topic the group has committed to. */
-export const offsetFetch: Call<string, { error: number; offsets: Committed[] }> = {
+export const offsetFetch: Call<string, { error: number; topics: readonly CommittedTopic[] }> = {
   api: 'offsetFetch',
   request: (groupId) => new Writer().string(groupId).int32(-1).done(),
-  read: (body) =>
-    decode(body, (r) => {
+  read: (body, budget) =>
+    decode(body, budget, (r) => {
       r.int32();
-      const topics = r.array(6, (t) => {
-        const topic = t.string();
-        return t.array(16, (p) => {
-          const value = { topic, partition: p.int32(), offset: p.int64() };
-          p.nullableString();
-          return { ...value, error: p.int16() };
-        });
-      });
-      return { error: r.int16(), offsets: topics.flat() };
+      const topics = r.array(6, (t) => ({
+        topic: t.string(),
+        rows: t.array(16, (p) => {
+          const partition = p.int32();
+          const offset = p.int64();
+          p.skipString();
+          return { partition, offset, error: p.int16() };
+        }),
+      }));
+      return { error: r.int16(), topics };
     }),
 };
 
@@ -318,15 +355,18 @@ export interface OffsetRequest {
   readonly kind: OffsetKind;
   readonly topics: readonly { readonly topic: string; readonly partitions: readonly number[] }[];
 }
-export interface Offset {
-  readonly topic: string;
+export interface OffsetRow {
   readonly partition: number;
   readonly error: number;
   readonly offset: bigint;
 }
+export interface OffsetTopic {
+  readonly topic: string;
+  readonly rows: readonly OffsetRow[];
+}
 
 /** Read uncommitted: the end is the high watermark, what consumer tools compare with. */
-export const listOffsets: Call<OffsetRequest, Offset[]> = {
+export const listOffsets: Call<OffsetRequest, readonly OffsetTopic[]> = {
   api: 'listOffsets',
   request: ({ kind, topics }) =>
     new Writer()
@@ -336,20 +376,18 @@ export const listOffsets: Call<OffsetRequest, Offset[]> = {
         w.string(t.topic).array(t.partitions, (p, partition) => p.int32(partition).int64(kind === 'latest' ? -1n : -2n));
       })
       .done(),
-  read: (body) =>
-    decode(body, (r) => {
+  read: (body, budget) =>
+    decode(body, budget, (r) => {
       r.int32();
-      return r
-        .array(6, (t) => {
-          const topic = t.string();
-          return t.array(22, (p) => {
-            const partition = p.int32();
-            const error = p.int16();
-            p.int64();
-            return { topic, partition, error, offset: p.int64() };
-          });
-        })
-        .flat();
+      return r.array(6, (t) => ({
+        topic: t.string(),
+        rows: t.array(22, (p) => {
+          const partition = p.int32();
+          const error = p.int16();
+          p.int64();
+          return { partition, error, offset: p.int64() };
+        }),
+      }));
     }),
 };
 

@@ -10,6 +10,8 @@ import { API, Writer } from '../wire.ts';
 export const KAFKA_SAMPLE = { brokers: ['k1:9092', 'k2:9092'], sasl: 'plain', auth: { secret: 'kafka-auth' }, groups: 'events-*', max_lag: 5000 };
 
 export interface FakePartition {
+  /** Its number when it is not its position. */
+  readonly id?: number;
   readonly error?: number;
   readonly leader?: number;
   readonly replicas?: readonly number[];
@@ -68,25 +70,26 @@ export const bodies = {
   },
   metadata: (brokers: readonly { nodeId: number; host: string; port: number }[], topics: readonly (readonly [string, number, readonly FakePartition[]])[]): Buffer =>
     new Writer()
-      .int32(0)
-      .array(brokers, (w, b) => w.int32(b.nodeId).string(b.host).int32(b.port).int16(-1))
+      // Throttle time, rack and offline replicas are not empty: a wrong size of one of them would show.
+      .int32(250)
+      .array(brokers, (w, b, i) => (i % 2 === 0 ? w.int32(b.nodeId).string(b.host).int32(b.port).string('rack-a') : w.int32(b.nodeId).string(b.host).int32(b.port).int16(-1)))
       .string('cluster')
       .int32(1)
       .array(topics, (w, [name, error, partitions]) => {
         w.int16(error).string(name).int8(0);
-        w.array(partitions, (p, value) => {
+        w.array(partitions, (p, value, index) => {
           const replicas = value.replicas ?? [1];
           p.int16(value.error ?? 0)
-            .int32(Math.max(0, partitions.indexOf(value)))
+            .int32(value.id ?? index)
             .int32(value.leader ?? 1)
             .array(replicas, (x, id) => x.int32(id))
             .array(value.isr ?? replicas, (x, id) => x.int32(id))
-            .array([], () => undefined);
+            .array(index % 2 === 0 ? [8, 9] : [], (x, id) => x.int32(id));
         });
       })
       .done(),
   listGroups: (groups: readonly (readonly [string, string])[], error = 0): Buffer =>
-    new Writer().int32(0).int16(error).array(groups, (w, [id, type]) => w.string(id).string(type)).done(),
+    new Writer().int32(250).int16(error).array(groups, (w, [id, type]) => w.string(id).string(type)).done(),
   describeGroups: (groups: readonly (readonly [string, string, number])[]): Buffer =>
     new Writer()
       .int32(0)
@@ -95,12 +98,15 @@ export const bodies = {
         w.array(state === 'Stable' ? ['m1'] : [], (m, name) => m.string(name).string('client').string('/10.0.0.1').bytes(Buffer.from('meta')).bytes(Buffer.alloc(0)));
       })
       .done(),
-  findCoordinator: (error: number, nodeId: number): Buffer => new Writer().int32(0).int16(error).int16(-1).int32(nodeId).string('host').int32(9092).done(),
   offsetFetch: (offsets: FakeGroup['offsets'], error = 0): Buffer => {
     const topics = new Map<string, FakeGroup['offsets'][number][]>();
-    for (const row of offsets) topics.set(row[0], [...(topics.get(row[0]) ?? []), row]);
+    for (const row of offsets) {
+      const rows = topics.get(row[0]);
+      if (rows === undefined) topics.set(row[0], [row]);
+      else rows.push(row);
+    }
     return new Writer()
-      .int32(0)
+      .int32(250)
       .array([...topics], (w, [topic, rows]) => {
         w.string(topic).array(rows, (p, [, partition, offset, code]) => p.int32(partition).int64(offset).string('').int16(code ?? 0));
       })
@@ -192,7 +198,8 @@ export async function kafka(cluster: FakeCluster, override: Override = () => nul
       else {
         session.sasl = (m) => {
           const [, name, password] = m.split('\0');
-          return { error: name === cluster.user?.name && password === cluster.user?.password ? 0 : 58, text: '' };
+          // Bytes nobody needs: the answer of PLAIN may hold some.
+          return { error: name === cluster.user?.name && password === cluster.user?.password ? 0 : 58, text: 'v=welcome' };
         };
       }
       return bodies.saslHandshake(['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512'].includes(mechanism) ? 0 : 33);
@@ -218,8 +225,6 @@ export async function kafka(cluster: FakeCluster, override: Override = () => nul
         return bodies.listGroups(Object.entries(cluster.groups).filter(([, g]) => coordinatorOf(g) === node).map(([id, g]) => [id, g.type ?? 'consumer']));
       case API.describeGroups.key:
         return bodies.describeGroups((input.list(input.string) ?? []).map((id) => [id, cluster.groups[id]?.state ?? (cluster.groups[id] === undefined ? 'Dead' : 'Stable'), 0]));
-      case API.findCoordinator.key:
-        return bodies.findCoordinator(0, coordinatorOf(cluster.groups[input.string()] ?? { offsets: [] }));
       case API.offsetFetch.key: {
         const group = cluster.groups[input.string()];
         return bodies.offsetFetch(group?.offsets ?? [], group?.error ?? 0);

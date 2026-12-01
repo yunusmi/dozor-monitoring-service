@@ -13,18 +13,33 @@ export interface ChildResult {
 export interface ChildReport {
   readonly cases: number;
   readonly outcomes: Readonly<Record<string, number>>;
-  /** Longest time the event loop did not turn, ms. */
+  /** Longest time the event loop did not turn in a case, ms, and the case. */
   readonly blockedMs: number;
-  /** Growth of the resident memory over the start, MiB. */
+  readonly blockedBy: string;
+  /** Largest growth of the resident memory in a case, MiB, and the case. */
   readonly grownMiB: number;
+  readonly grownBy: string;
+  readonly slowestMs: number;
+  readonly slowestBy: string;
+  readonly totalMs: number;
   readonly openSockets: number;
   readonly timers: number;
   readonly notes: readonly string[];
 }
 
+/** Bounds of every hostile case. A machine under load is slower, a product of sizes is slower by orders of magnitude. */
+export const LIMITS = { blockedMs: 1500, grownMiB: 450 } as const;
+
+/** The report of a child that ended by itself and without any error output; everything else throws. */
+export function childReport(result: ChildResult): ChildReport {
+  if (result.code !== 0 || result.killed || result.stderr !== '') throw new Error(`child: ${JSON.stringify(result).slice(0, 4000)}`);
+  return JSON.parse(result.stdout) as ChildReport;
+}
+
 export function runChild(script: URL, deadlineMs: number, env: Readonly<Record<string, string>> = {}): Promise<ChildResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', fileURLToPath(script)], {
+    // A heap far below the usual default: what one target makes the process keep must fit several times.
+    const child = spawn(process.execPath, ['--max-old-space-size=512', '--disable-warning=ExperimentalWarning', '--experimental-strip-types', fileURLToPath(script)], {
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

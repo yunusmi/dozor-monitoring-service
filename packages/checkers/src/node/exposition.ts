@@ -13,10 +13,12 @@ export const LIMITS = {
   lineLength: 65_536,
   labels: 64,
   nameLength: 1024,
+  /** PATH_MAX of Linux. V8 hashes texts of 16,384 characters and more by their length alone. */
+  labelValue: 4096,
   samples: 50_000,
 } as const;
 
-const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d{1,9})?$/;
+const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,9})?$/;
 const SPECIAL = /^[+-]?inf(?:inity)?$/i;
 const TIMESTAMP = /^-?\d{1,19}$/;
 const MAX_NUMBER_LENGTH = 400;
@@ -90,6 +92,7 @@ class Line {
     }
     result += this.text.slice(from, this.at);
     this.at += 1;
+    if (result.length > LIMITS.labelValue) throw bad('label');
     return result;
   }
 
@@ -108,7 +111,7 @@ class Line {
       const value = this.labelValue();
       if (labels.has(name)) throw bad('label');
       labels.set(name, value);
-      if (labels.size > LIMITS.labels) throw new CheckFailure('too_large', { what: 'labels' });
+      if (labels.size > LIMITS.labels) throw bad('labels');
       this.blanks();
       if (this.code() === 44) this.at += 1;
       else if (this.code() !== 125) throw bad('label');
@@ -143,8 +146,19 @@ class Line {
   }
 }
 
-/** Wanted metrics of a scrape. A metric that is not there has no entry. */
-export function parseExposition(body: Buffer, wanted: ReadonlySet<string>): ReadonlyMap<string, readonly Sample[]> {
+/** The beginning of a page of node-exporter: lines that are all good, and one of the metrics of a node among them. */
+export function beginsLikeScrape(start: Buffer): boolean {
+  // The last line is cut, so it is not looked at.
+  const end = start.lastIndexOf(0x0a);
+  try {
+    return parseExposition(start.subarray(0, end + 1), null).size > 0;
+  } catch (error) {
+    return error instanceof CheckFailure && error.code === 'too_large';
+  }
+}
+
+/** Wanted metrics of a scrape (null: only the first metric of a node, whichever it is). A metric that is not there has no entry. */
+export function parseExposition(body: Buffer, wanted: ReadonlySet<string> | null): ReadonlyMap<string, readonly Sample[]> {
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
@@ -159,10 +173,11 @@ export function parseExposition(body: Buffer, wanted: ReadonlySet<string>): Read
   for (let start = 0; start < text.length; ) {
     const end = text.indexOf('\n', start);
     lines += 1;
-    if (lines > LIMITS.lines) throw new CheckFailure('too_large', { what: 'lines' });
-    if (end - start > LIMITS.lineLength) throw new CheckFailure('too_large', { what: 'line' });
+    // Too many good lines are a limit of the checker, a line that no exporter writes is a wrong answer.
+    if (lines > LIMITS.lines) throw found.size > 0 ? new CheckFailure('too_large', { what: 'lines' }) : bad('lines');
+    if (end - start > LIMITS.lineLength) throw bad('line');
     const parsed = new Line(text, start, end).sample();
-    if (parsed !== null && wanted.has(parsed.name)) {
+    if (parsed !== null && (wanted === null ? parsed.name.startsWith('node_') && found.size === 0 : wanted.has(parsed.name))) {
       kept += 1;
       if (kept > LIMITS.samples) throw new CheckFailure('too_large', { what: 'samples' });
       const list = found.get(parsed.name);

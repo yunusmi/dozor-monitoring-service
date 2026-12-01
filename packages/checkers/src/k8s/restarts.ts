@@ -8,14 +8,19 @@ import type { Pod } from './objects.ts';
 export const WINDOW_MS = 600_000;
 /** Clocks of nodes and of the API server: a container that runs longer than the window plus this did not restart in it. */
 const CLOCK_SKEW_MS = 60_000;
-export const MAX_CONTAINERS = 20_000;
+/** Together they keep the state below 1 MB whatever the cluster does: 5000 containers, 10,000 records of restarts. */
+export const MAX_CONTAINERS = 5000;
 const MAX_EVENTS = 64;
+const MAX_ALL_EVENTS = 10_000;
 
 /** `[after, until, restarts]`: they happened after one run and until the next one. */
 type Restart = readonly [number, number, number];
 
 interface Tracked {
-  /** Digest of the pod uid and the container name: names of the target (it may reflect the token) are not stored. */
+  /**
+   * Digest of the pod uid and the container name: names of the target (it may reflect the token) are not stored. A digest
+   * hides a long random token; a short or guessable one could be found by trying, also behind a digest.
+   */
   readonly id: string;
   readonly count: number;
   /** The counter is known without a gap since this run. */
@@ -47,7 +52,7 @@ function readEvent(value: unknown): Restart | null {
 function readTracked(value: unknown): Tracked | null {
   if (!isRecord(value)) return null;
   const { id, count, since_ms, events } = value;
-  if (typeof id !== 'string' || id.length > 64 || !isCount(count) || !isCount(since_ms)) return null;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(id) || !isCount(count) || !isCount(since_ms)) return null;
   if (!Array.isArray(events) || events.length > MAX_EVENTS) return null;
   const read: Restart[] = [];
   for (const item of events as readonly unknown[]) {
@@ -74,10 +79,16 @@ export function readState(value: unknown, scope: string, nowMs: number): K8sStat
 
 const idOf = (pod: string, name: string): string => createHash('sha256').update(JSON.stringify([pod, name])).digest('base64url').slice(0, 22);
 
-function bounded(events: readonly Restart[]): readonly Restart[] {
-  if (events.length <= MAX_EVENTS) return events;
-  const [a, b, ...rest] = events;
-  return a === undefined || b === undefined ? events : bounded([[Math.min(a[0], b[0]), Math.max(a[1], b[1]), a[2] + b[2]], ...rest]);
+/** The oldest records become one: their moments get less exact (a wider range), the number of restarts stays. */
+function bounded(events: readonly Restart[], max: number): readonly Restart[] {
+  if (events.length <= max) return events;
+  const merged = events.slice(0, events.length - max + 1);
+  const first: Restart = [
+    Math.min(...merged.map((e) => e[0])),
+    Math.max(...merged.map((e) => e[1])),
+    merged.reduce((sum, e) => sum + e[2], 0),
+  ];
+  return [first, ...events.slice(events.length - max + 1)];
 }
 
 export interface Restarts {
@@ -97,6 +108,8 @@ export function trackRestarts(previous: K8sState | null, pods: readonly Pod[], s
   const from = nowMs - WINDOW_MS;
   const ranges = new Map<string, Range>();
   const containers: Tracked[] = [];
+  const total = pods.reduce((sum, p) => sum + (p.containers?.length ?? 0), 0);
+  const maxEvents = Math.min(MAX_EVENTS, Math.max(1, Math.floor(MAX_ALL_EVENTS / Math.max(1, total))));
   for (const pod of pods) {
     if (pod.containers === null) continue;
     let lower = 0;
@@ -108,7 +121,7 @@ export function trackRestarts(previous: K8sState | null, pods: readonly Pod[], s
       // A counter that went back has started again from zero.
       const delta = last === undefined ? 0 : restarts >= last.count ? restarts - last.count : restarts;
       const events = (last?.events ?? []).filter((e) => e[1] > from);
-      const kept = delta > 0 && usable !== null ? bounded([...events, [usable.at_ms, nowMs, delta]]) : events;
+      const kept = delta > 0 && usable !== null ? bounded([...events, [usable.at_ms, nowMs, delta]], maxEvents) : bounded(events, maxEvents);
       const since_ms = last?.since_ms ?? nowMs;
       containers.push({ id, count: restarts, since_ms, events: kept });
 

@@ -83,11 +83,12 @@
 |---|---|---|---|---|---|---|
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
-| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🔍 IN_REVIEW | 0fec78d on feat/T-072-data2 (one commit, no key in its history, checked by the orchestrator): 492 tests, 13 of 13 integration tests on the stand, gate GREEN in the branch (agent's report); RabbitMQ m… |  |
+| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | merged; lint, typecheck and tests of @dozor/checkers run on main after the merge; integration 13 of 13 on the stand (agent's report); no PgBouncer, no real TLS broker; VERIFIED waits for a full gate … |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074, T-032 | ⬜ TODO |  |  |
+| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | ⬜ TODO |  |  |
 
 ## Phase 6 — Reliability and platform
 
@@ -180,7 +181,7 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-41** Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?
 - **Q-45** Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine? Also (T-026 round 2): a stack of 3 toasts (the prototype replaces the current one); the shape cue on by default; the last timeline line (the mockup shows it);…
 - **Q-46** API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report); /me/orgs and who is on call now: the web foundation guesses their shape
-- **Q-47** Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics?
+- **Q-47** Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics…
 - **Q-48** Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email Also: mask shows the last 4 characters, Telegram webhook secret at least 32, IP addresses and names are not hidden in logs, limits of redaction
 - **Q-53** Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: par…
 - **Q-54** API rights: who edits notification routes, templates and the digest (now admin, alert rules are engineer); may engineers see the names of secrets (now admin only); what a repeated idempotency key returns for an operation whose answer is not stored

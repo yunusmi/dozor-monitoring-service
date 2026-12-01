@@ -1,0 +1,128 @@
+// Check of a Kafka cluster (DATA_MODEL `kafka`, K1).
+import { CONFIGS } from '@dozor/contracts/checks';
+import { parseConfig, problemOf } from '../node/shared/config.ts';
+import { CheckFailure } from '../node/shared/failure.ts';
+import type { CheckRun, DeniedOutcome } from '../node/shared/result.ts';
+import { failedRun, finishedRun, intOption, isRecord, oneOf } from '../node/shared/result.ts';
+import type { RunOptions, Scope, Target, TlsSettings } from '../node/shared/scope.ts';
+import { assertCa, inScope } from '../node/shared/scope.ts';
+import type { ClusterSettings } from './cluster.ts';
+import { Cluster } from './cluster.ts';
+import type { InspectRules } from './inspect.ts';
+import { inspect } from './inspect.ts';
+import type { KafkaReader } from './reader.ts';
+import type { Credentials } from './sasl.ts';
+import { readCredentials } from './sasl.ts';
+
+const Config = CONFIGS.kafka('res');
+
+/** Nothing here has a default: what the documents do not say, or say differently, is stated by the caller (Q-59). */
+export interface KafkaRules extends InspectRules {
+  /** K1 "brokers available less than". The contract has no key for it. */
+  readonly minBrokers: number;
+  /**
+   * Lag exactly at the threshold. `fails`: BUSINESS_LOGIC 3, "more or equal" (the document comes first); `passes`: K1,
+   * "lag of the group more than".
+   */
+  readonly atThreshold: 'fails' | 'passes';
+  /** Second level of G2 (50 000); null: one level with the severity of the check. The contract has no key for it. */
+  readonly criticalLag: number | null;
+  /** Partitions with fewer replicas in sync than they should have: K1 does not list them. */
+  readonly underReplicated: 'fail' | 'warning' | 'report';
+  readonly expiredOffsets: 'count' | 'clamp';
+  readonly missingOffset: 'no_data' | 'earliest';
+  readonly groupsWithoutOffsets: 'no_data' | 'ignore';
+  /** The contract allows `auth` without `sasl` and does not say what it means. */
+  readonly authWithoutSasl: 'refuse' | 'ignore';
+  /** SASL PLAIN sends the password as it is. */
+  readonly allowPlainWithoutTls: boolean;
+  /** Q-59: the broker refuses the credentials. */
+  readonly onDenied: DeniedOutcome;
+}
+
+export interface KafkaOptions extends RunOptions {
+  /** The contract has no keys for TLS. null: plain TCP. */
+  readonly tls: TlsSettings | null;
+  /** Value of the secret of `auth`; its text format is not decided, so the caller splits it. null: no `sasl`. */
+  readonly credentials: Credentials | null;
+  readonly rules: KafkaRules;
+}
+
+/** How a cluster is read; the tests put another reader here, and another client library could. */
+export type OpenReader = (scope: Scope, settings: ClusterSettings) => KafkaReader;
+const openCluster: OpenReader = (scope, settings) => new Cluster(scope, settings);
+
+function target(broker: string): Target {
+  const colon = broker.lastIndexOf(':');
+  return { host: broker.slice(0, colon).replace(/^\[|\]$/g, ''), port: Number(broker.slice(colon + 1)) };
+}
+
+function readConfig(raw: unknown, authWithoutSasl: unknown) {
+  const config = parseConfig(Config, raw);
+  if (config.sasl !== undefined && config.auth === undefined) throw new CheckFailure('config_invalid', { field: 'auth' });
+  if (config.sasl === undefined && config.auth !== undefined && oneOf('authWithoutSasl', authWithoutSasl, ['refuse', 'ignore']) === 'refuse') {
+    throw new CheckFailure('config_invalid', { field: 'sasl' });
+  }
+  return config;
+}
+
+/** The answers the run would give, to be asked when a check or a secret is saved. */
+export const kafkaConfigProblem = (raw: unknown, rules: Pick<KafkaRules, 'authWithoutSasl'>): CheckFailure | null =>
+  problemOf(() => readConfig(raw, rules.authWithoutSasl));
+export const kafkaCredentialsProblem = (raw: unknown): CheckFailure | null => problemOf(() => readCredentials(raw));
+
+function readRules(raw: unknown): KafkaRules {
+  if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'rules' });
+  if (typeof raw.allowPlainWithoutTls !== 'boolean') throw new CheckFailure('options_invalid', { field: 'allowPlainWithoutTls' });
+  return {
+    minBrokers: intOption('minBrokers', raw.minBrokers, 0, 1000),
+    atThreshold: oneOf('atThreshold', raw.atThreshold, ['fails', 'passes']),
+    criticalLag: raw.criticalLag === null ? null : intOption('criticalLag', raw.criticalLag, 0, Number.MAX_SAFE_INTEGER - 1),
+    underReplicated: oneOf('underReplicated', raw.underReplicated, ['fail', 'warning', 'report']),
+    expiredOffsets: oneOf('expiredOffsets', raw.expiredOffsets, ['count', 'clamp']),
+    missingOffset: oneOf('missingOffset', raw.missingOffset, ['no_data', 'earliest']),
+    groupsWithoutOffsets: oneOf('groupsWithoutOffsets', raw.groupsWithoutOffsets, ['no_data', 'ignore']),
+    authWithoutSasl: oneOf('authWithoutSasl', raw.authWithoutSasl, ['refuse', 'ignore']),
+    allowPlainWithoutTls: raw.allowPlainWithoutTls,
+    onDenied: oneOf('onDenied', raw.onDenied, ['fail', 'no_data']),
+  };
+}
+
+function readTls(raw: unknown): TlsSettings | null {
+  if (raw === null) return null;
+  if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'tls' });
+  const { ca } = raw;
+  if (ca !== null && typeof ca !== 'string') throw new CheckFailure('options_invalid', { field: 'ca' });
+  assertCa(ca);
+  return { ca };
+}
+
+export async function runKafka(rawConfig: unknown, options: KafkaOptions, open: OpenReader = openCluster): Promise<CheckRun> {
+  const startedAt = performance.now();
+  let onDenied: DeniedOutcome = 'fail';
+  try {
+    const rules = readRules(options.rules);
+    onDenied = rules.onDenied;
+    const tls = readTls(options.tls);
+    const config = readConfig(rawConfig, rules.authWithoutSasl);
+    let sasl: ClusterSettings['sasl'] = null;
+    if (config.sasl !== undefined) {
+      sasl = { mechanism: config.sasl, credentials: readCredentials(options.credentials) };
+      if (config.sasl === 'plain' && tls === null && !rules.allowPlainWithoutTls) throw new CheckFailure('plaintext_refused', { field: 'sasl' });
+    }
+    if (rules.criticalLag !== null && rules.criticalLag < config.max_lag) throw new CheckFailure('options_invalid', { field: 'criticalLag' });
+    const bootstrap = [...new Set(config.brokers)].map(target);
+    const secrets = sasl === null ? [] : [sasl.credentials.password];
+    const { conditions, payload } = await inScope(options, (scope) =>
+      inspect(open(scope, { bootstrap, tls, sasl }), {
+        groups: config.groups,
+        threshold: { maxLag: config.max_lag, criticalLag: rules.criticalLag, atThreshold: rules.atThreshold },
+        rules,
+        secrets,
+      }),
+    );
+    return finishedRun(conditions, payload, startedAt, null);
+  } catch (error) {
+    return failedRun(error, startedAt, onDenied);
+  }
+}

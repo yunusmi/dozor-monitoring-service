@@ -3133,7 +3133,7 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
@@ -3148,8 +3148,10 @@
         "second and last fix attempt",
         "79ba718 on the branch: R1, N1 (narrower than ordered: any 2xx at QUIT would bring I1 back), N2, N4, N5; 786 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report)"
       ],
-      "review": "round 2: no critical; R1 blocks (a race at the final answer over TLS), N1, N2, N4 not blocking",
-      "blockers": [],
+      "review": "diff check: product code accepted; B1 tests only (three fake servers read the end of the body per chunk, one run was red 785 of 786); no further review needed, only a green run",
+      "blockers": [
+        "retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner"
+      ],
       "retries": 2,
       "claimedBy": "agent-T-029",
       "claimedAt": "2026-12-01T13:48:32.778Z"

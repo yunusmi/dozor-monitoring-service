@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "name": "my-project roadmap",
+  "branch": "main",
+  "limits": {
+    "maxConcurrentAgents": 4,
+    "retryBudget": 2
+  },
+  "statuses": [
+    "TODO",
+    "IN_PROGRESS",
+    "IN_REVIEW",
+    "CHANGES_REQUESTED",
+    "VERIFIED",
+    "CONFIGURED",
+    "BLOCKED",
+    "FAILED",
+    "NOT_APPLICABLE"
+  ],
+  "legacyVerified": [],
+  "markdown": {
+    "phases": {
+      "1": "Phase 1"
+    },
+    "path": "TASKS.md",
+    "scope": "open"
+  },
+  "questions": [],
+  "tasks": [
+    {
+      "id": "T-001",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Example task - replace or delete",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/example/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "Describe a verifiable criterion",
+        "Checks (gate) are green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-002",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Guard: cover PowerShell and Git Bash drive paths",
+      "agent": "claude",
+      "model": "opus",
+      "deps": [],
+      "owns": [
+        ".claude/hooks/**",
+        ".claude/settings.json",
+        ".claude/harness.config.json"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "PowerShell tool goes through the guard",
+        "/c/... paths resolve on Windows",
+        "no new failing harness tests"
+      ],
+      "evidence": [
+        "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "claude",
+      "claimedAt": "2026-12-01T08:27:19.309Z"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+# AI agentic harness (local state)
+.claude/state/
+.claude/settings.local.json

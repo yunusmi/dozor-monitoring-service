@@ -1,0 +1,11 @@
+{
+  "name": "dozor",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "test": "pnpm -r --if-present run test",
+    "harness:test": "node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs"
+  }
+}

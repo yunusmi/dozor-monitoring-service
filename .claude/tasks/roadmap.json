@@ -78,7 +78,7 @@
     },
     {
       "id": "Q-09",
-      "text": "Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says \"45 days\". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks",
+      "text": "Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says \"45 days\". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks With fixed 2-day bars the strip has 45 or 46 bars depending on the day",
       "status": "open"
     },
     {
@@ -222,7 +222,7 @@
     },
     {
       "id": "Q-37",
-      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted?",
+      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted? Minimum coverage for a forecast?",
       "status": "open"
     },
     {
@@ -726,7 +726,8 @@
       "evidence": [
         "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge",
         "round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK",
-        "round 2 fixes merged (c095b25): gate GREEN in the branch, core 546 of 546 in the gate; 885 generated mutants, 45 survivors listed; check-diff 12 files OK"
+        "round 2 fixes merged (c095b25): gate GREEN in the branch, core 546 of 546 in the gate; 885 generated mutants, 45 survivors listed; check-diff 12 files OK",
+        "review round 3: accepted at c095b25, nothing critical or important; VERIFIED waits for a green gate on main (red because of the wall-clock test of T-016)"
       ],
       "review": "round 2: changes requested, 1 important (forecast of a rolling window), minors",
       "blockers": [],
@@ -2914,7 +2915,8 @@
         "core has lint and typecheck scripts and both are green",
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
         "no behaviour changes: existing tests untouched except imports",
-        "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json"
+        "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json",
+        "follow-up of the T-015 review: typed errors for undefined analytics input and out-of-range dates, no wall-clock assertion in forecast.test.ts"
       ],
       "evidence": [],
       "review": null,

@@ -566,7 +566,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -578,7 +578,8 @@
         "repeat delay after the last level is an explicit parameter (Q-19)"
       ],
       "evidence": [
-        "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN"
+        "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN",
+        "round 1 fixes merged (ef4ac7a), check-diff OK"
       ],
       "review": "round 1: 1 critical (accepted swap may have no effect), I1-I12",
       "blockers": [],
@@ -599,14 +600,15 @@
       "owns": [
         "packages/core/src/notify/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "backoff 30s*2^(n-1), 60 min expiry, attempt limit as a parameter; routes event x channel; quiet hours except critical; only_on_shift; safe template renderer with variables of N5",
         "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
         "unit tests"
       ],
       "evidence": [
-        "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge"
+        "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge",
+        "round 1 fixes merged (09c4868), check-diff OK"
       ],
       "review": "round 1: no critical, I1-I14 (self-closing tags, unverified contacts, fail-open checks, silent decisions)",
       "blockers": [],
@@ -659,7 +661,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "host rewrite {service} with matched flag, no regex injection",
         "slug rules",
@@ -668,7 +670,8 @@
         "unit tests"
       ],
       "evidence": [
-        "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN"
+        "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN",
+        "round 1 fixes merged (d2165df), check-diff OK"
       ],
       "review": "round 1: 1 critical (env_scope and org-wide objects), I1-I9",
       "blockers": [],

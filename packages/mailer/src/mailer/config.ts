@@ -20,7 +20,10 @@ export interface MailerTimeouts {
   readonly greetingTimeoutMs: number;
   /** Silence from the server after which the connection is dropped. */
   readonly idleTimeoutMs: number;
-  /** Waiting for the server to answer QUIT before the socket is destroyed. */
+  /**
+   * Waiting for the server to answer QUIT before the socket is destroyed. A result, a refusal of the complete message included, is
+   * known only after that, so a server that never answers QUIT adds this time to every send.
+   */
   readonly closeTimeoutMs: number;
 }
 
@@ -32,7 +35,7 @@ export interface MailerLimits {
    * counted before anything is parsed; one byte more ends the dialogue. A normal dialogue is under 2 KiB.
    */
   readonly maxServerResponseBytes: number;
-  /** The largest `text` and the largest `html`, in UTF-8 bytes each. */
+  /** The largest `text` and the largest `html`, in UTF-8 bytes each, at most `MAX_BODY_BYTES`. */
   readonly maxBodyBytes: number;
 }
 
@@ -56,6 +59,8 @@ export interface MailerConfig {
 
 export const MAX_TIMEOUT_MS = 600_000;
 export const MAX_SERVER_BYTES = 65_536;
+/** The ceiling of `maxBodyBytes`: a body is encoded in one go, so its size is the time the process is blocked. */
+export const MAX_BODY_BYTES = 1_000_000;
 const MAX_CA_LENGTH = 64 * 1024;
 const MAX_CREDENTIAL_LENGTH = 512;
 
@@ -147,7 +152,7 @@ function readConfig(input: unknown): MailerConfig {
   const limits: MailerLimits = Object.freeze({
     maxConcurrentSends: intIn(prop(l, 'maxConcurrentSends', 'limits.maxConcurrentSends'), 1, 100, 'limits.maxConcurrentSends'),
     maxServerResponseBytes: intIn(prop(l, 'maxServerResponseBytes', 'limits.maxServerResponseBytes'), 512, MAX_SERVER_BYTES, 'limits.maxServerResponseBytes'),
-    maxBodyBytes: intIn(prop(l, 'maxBodyBytes', 'limits.maxBodyBytes'), 1, 5_000_000, 'limits.maxBodyBytes'),
+    maxBodyBytes: intIn(prop(l, 'maxBodyBytes', 'limits.maxBodyBytes'), 1, MAX_BODY_BYTES, 'limits.maxBodyBytes'),
   });
 
   return Object.freeze({

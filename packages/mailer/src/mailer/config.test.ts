@@ -127,7 +127,7 @@ describe('validateConfig', () => {
     expect(refusedField({ ...base, port: 1 })).toBeUndefined();
     expect(refusedField({ ...base, port: 65535 })).toBeUndefined();
     expect(refusedField(withTimeouts({ totalTimeoutMs: 600_000, connectTimeoutMs: 600_000, greetingTimeoutMs: 1, idleTimeoutMs: 1, closeTimeoutMs: 1 }))).toBeUndefined();
-    expect(refusedField(withLimits({ maxConcurrentSends: 100, maxServerResponseBytes: 512, maxBodyBytes: 5_000_000 }))).toBeUndefined();
+    expect(refusedField(withLimits({ maxConcurrentSends: 100, maxServerResponseBytes: 512, maxBodyBytes: 1_000_000 }))).toBeUndefined();
   });
 
   it('allows plain text on loopback addresses only', () => {

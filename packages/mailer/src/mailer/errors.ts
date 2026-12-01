@@ -7,6 +7,9 @@ export type Outcome =
   /**
    * The message body was (or may have been) transferred and the answer was lost or never came. The mail may have been
    * delivered: do not send it again blindly. The caller keeps the same Message-ID for every attempt of one notification.
+   * Also unknown, although the server may have meant it: any answer before the final dot (a 5xx "over quota" in mid-body), and any
+   * result when QUIT is answered out of step. If every mail is unknown, look at what the server answers to QUIT: after a success
+   * anything but one 2xx reply, after a refusal anything but 221, makes the result unknown.
    */
   | 'unknown';
 
@@ -14,7 +17,9 @@ export type Outcome =
  * What the failure is about, whatever its outcome:
  * - `message`: this message or this recipient; another message may pass.
  * - `server`: the mail server, the way to it, or our configuration and account on it (an expired certificate, a refused password,
- *   a relay that refuses this client). Every message fails the same way until somebody repairs it.
+ *   a relay that refuses this client). It may concern other messages too, but it is a hint and not a finding: some servers refuse
+ *   one recipient with the same answer (x.7.x at RCPT is also a policy of the recipient or greylisting). It must not stop the mail
+ *   of others on the basis of one recipient: whoever can choose an address could silence everybody.
  * - `local`: this process (closed, busy, aborted, a bug); the server was not at fault.
  */
 export type Scope = 'message' | 'server' | 'local';

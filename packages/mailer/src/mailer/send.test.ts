@@ -774,7 +774,7 @@ describe('the total deadline', () => {
   it('the total time includes building the message', async () => {
     const fake = await server();
     const tiny = { totalTimeoutMs: 1, connectTimeoutMs: 1, greetingTimeoutMs: 1, idleTimeoutMs: 1, closeTimeoutMs: 1 };
-    const error = await failure(mailer(testConfig(fake.port, { timeouts: tiny, limits: { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 5_000_000 } })).send(testMessage({ text: 'ж'.repeat(2_000_000) })));
+    const error = await failure(mailer(testConfig(fake.port, { timeouts: tiny, limits: { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 1_000_000 } })).send(testMessage({ text: 'ж'.repeat(500_000), html: 'ж'.repeat(500_000) })));
     expect(error).toMatchObject({ code: 'timeout', outcome: 'temporary', stage: 'connect' });
     expect(fake.connections()).toBe(0);
   });

@@ -10,7 +10,7 @@ import { checkMessage, type MailMessage } from './message.ts';
 import { buildRaw, sendOnce, systemResolver, type Resolver, type SendResult } from './send.ts';
 
 export { isPlainAddress } from './address.ts';
-export { validateConfig, isLoopbackIp, MAX_SERVER_BYTES, MAX_TIMEOUT_MS } from './config.ts';
+export { validateConfig, isLoopbackIp, MAX_BODY_BYTES, MAX_SERVER_BYTES, MAX_TIMEOUT_MS } from './config.ts';
 export type { MailerConfig, MailerLimits, MailerTimeouts, TlsMode } from './config.ts';
 export { MailerError } from './errors.ts';
 export type { MailerErrorCode, Outcome, Scope, Stage } from './errors.ts';
@@ -34,7 +34,8 @@ export interface Mailer {
    * Sends one message to one recipient. Rejects with a `MailerError` only; its `outcome` tells whether sending again is safe
    * (`temporary`), pointless (`permanent`) or unknown (`unknown`: the body was sent and the answer is missing, so the mail may
    * be delivered. Retry with the same `messageId` or not at all). Its `scope` tells a failure of this message or recipient from
-   * one of the server or its configuration, which every other message meets too.
+   * one of the server or its configuration, which other messages may meet too (a hint: never stop the mail of others on the
+   * basis of one recipient).
    */
   send(message: MailMessage, options?: SendOptions): Promise<SendResult>;
   /** Refuses new sends, aborts the running ones and resolves when all their sockets and timers are gone. */

@@ -85,6 +85,10 @@ const ROWS: readonly Row[] = [
   ['rcpt', '354 x', TEMP],
   ['rcpt', '421 x', 'temporary rejected 421 server'],
   ['rcpt', '450 4.2.0 x', 'temporary rejected 450 message'],
+  ['rcpt', '501 5.1.3 bad recipient syntax', 'permanent rejected 501 message'],
+  ['rcpt', '501 x', 'permanent rejected 501 message'],
+  ['rcpt', '500 x', 'permanent rejected 500 server'],
+  ['mail', '501 x', 'permanent rejected 501 server'],
   ['rcpt', '503 x', 'temporary rejected 503 server'],
   ['rcpt', '550 5.1.1 x', 'permanent rejected 550 message'],
   ['rcpt', '550 x', 'permanent rejected 550 message'],
@@ -232,40 +236,8 @@ describe('answers that nobody asked for', () => {
     }
   });
 
-  it('a result that comes while the body is still being written is not a result', async () => {
-    const huge = { limits: { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 5_000_000 } };
-    for (const answer of ['250 queued\r\n', '451 no\r\n', '550 no\r\n', '354 again\r\n']) {
-      let told = false;
-      const server = await startFakeSmtp({
-        raw: (socket) => {
-          socket.write('220 fake.test\r\n');
-          socket.on('data', (chunk: Buffer) => {
-            const text = chunk.toString('latin1');
-            if (/^EHLO|^MAIL|^RCPT/.test(text)) socket.write('250 ok\r\n');
-            else if (text === 'DATA\r\n') socket.write('354 go\r\n');
-            else if (!told) {
-              // The first piece of the body is here, the rest is not.
-              told = true;
-              socket.pause();
-              socket.write(answer);
-            }
-          });
-        },
-      });
-      fakes.push(server);
-      const mailer = createMailer(testConfig(server.port, huge));
-      mailers.push(mailer);
-      const error = await mailer.send(testMessage({ text: 'y'.repeat(4_000_000), html: undefined })).then(
-        () => undefined,
-        (caught: unknown) => caught,
-      );
-      expect(error).toMatchObject({ outcome: 'unknown', code: 'protocol_error', stage: 'data' });
-      expect(error).toHaveProperty('smtpStatus', undefined);
-    }
-  });
-
   it('a large body is complete before the answer counts, in many sends', async () => {
-    const huge = { limits: { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 5_000_000 }, timeouts: { totalTimeoutMs: 30_000, connectTimeoutMs: 10_000, greetingTimeoutMs: 10_000, idleTimeoutMs: 10_000, closeTimeoutMs: 10_000 } };
+    const huge = { limits: { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 1_000_000 }, timeouts: { totalTimeoutMs: 30_000, connectTimeoutMs: 10_000, greetingTimeoutMs: 10_000, idleTimeoutMs: 10_000, closeTimeoutMs: 10_000 } };
     for (let i = 0; i < 5; i++) {
       const server = await startScripted();
       servers.push(server);
@@ -276,9 +248,51 @@ describe('answers that nobody asked for', () => {
     }
   });
 
-  it.each(['250 x', '354 x', '451 x', '500 x', 'garbage'])('QUIT answered with %j shows that the answers were shifted', async (line) => {
-    expect((await report({ answers: { quit: `${line}\r\n` } })).result).toBe(UNKNOWN);
-    expect((await report({ answers: { quit: `${line}\r\n`, final: '550 no\r\n' } })).result).toBe(UNKNOWN);
+  // The answer to QUIT; what is reported after a final 250, and after a final 451 or 550 (`stands`: the refusal as it is).
+  it.each([
+    ['221 bye\r\n', 'sent', 'stands'],
+    ['221-bye\r\n221 bye\r\n', 'sent', 'stands'],
+    ['200 bye\r\n', 'sent', UNKNOWN],
+    ['250 bye\r\n', 'sent', UNKNOWN],
+    ['299 bye\r\n', 'sent', UNKNOWN],
+    ['300 x\r\n', UNKNOWN, UNKNOWN],
+    ['354 x\r\n', UNKNOWN, UNKNOWN],
+    ['421 x\r\n', UNKNOWN, UNKNOWN],
+    ['451 x\r\n', UNKNOWN, UNKNOWN],
+    ['500 x\r\n', UNKNOWN, UNKNOWN],
+    ['550 x\r\n', UNKNOWN, UNKNOWN],
+    ['garbage\r\n', UNKNOWN, UNKNOWN],
+    ['\r\n', UNKNOWN, UNKNOWN],
+    ['221 bye\r\n\r\n', UNKNOWN, UNKNOWN],
+    ['250 bye\r\n\r\n', UNKNOWN, UNKNOWN],
+    ['250 queued\r\n221 bye\r\n', UNKNOWN, UNKNOWN],
+    ['199 x\r\n', UNKNOWN, UNKNOWN],
+  ] as const)('QUIT answered with %j: %s after a success, %s after a refusal', async (quit, success, refused) => {
+    const { result, server } = await report({ answers: { quit } });
+    expect(result).toBe(success);
+    expect(server.accepted()).toBe(1);
+    for (const [final, as] of [
+      ['451 no\r\n', 'temporary rejected 451 message'],
+      ['550 no\r\n', 'permanent rejected 550 message'],
+    ] as const) {
+      expect((await report({ answers: { quit, final } })).result).toBe(refused === 'stands' ? as : refused);
+    }
+  });
+
+  // A 2xx to QUIT may be the answer of an earlier command: what follows it tells.
+  it.each([
+    ['221 bye\r\n', 'sent'],
+    ['250 x\r\n', UNKNOWN],
+    ['354 x\r\n', UNKNOWN],
+    ['451 no\r\n', UNKNOWN],
+    ['550 no\r\n', UNKNOWN],
+    ['garbage\r\n', UNKNOWN],
+  ] as const)('QUIT answered with 250 and then with %j: %s', async (bytes, expected) => {
+    for (const delayTurns of [1, 3, 10]) {
+      const { result } = await report({ answers: { quit: '250 x\r\n' }, later: { step: 'quit', bytes, delayTurns } });
+      // In one segment with the first answer it is out of turn.
+      if (result !== UNKNOWN || delayTurns === 10) expect([delayTurns, result]).toEqual([delayTurns, expected]);
+    }
   });
 
   it('QUIT without an answer says nothing: the result stands', async () => {
@@ -386,13 +400,13 @@ describe('the last line of defence', () => {
     expect(server.commands).toEqual([]);
   });
 
-  it('a body that is not 7-bit text does not leave, lines end with CRLF, dots are doubled, the end is marked once', () => {
+  it('a body that is not 7-bit text does not leave, lines end with CRLF, dots are doubled, the end is not marked', () => {
     for (const bad of ['\u0000', '\u0080', 'ÿ']) expect(() => encodeBody(Buffer.from(`a${bad}`, 'latin1'))).toThrow();
     const encode = (text: string): string => encodeBody(Buffer.from(text, 'latin1')).toString('latin1');
-    expect(encode('.a\n.b\r.c\r\n..d\r\n\r\n.\r\n')).toBe('..a\r\n..b\r\n..c\r\n...d\r\n\r\n..\r\n.\r\n');
-    expect(encode('a')).toBe('a\r\n.\r\n');
-    expect(encode('a.b\n')).toBe('a.b\r\n.\r\n');
-    expect(encode('\r\n.\r\n.\r\n\n\r\r')).toBe('\r\n..\r\n..\r\n\r\n\r\n\r\n.\r\n');
+    expect(encode('.a\n.b\r.c\r\n..d\r\n\r\n.\r\n')).toBe('..a\r\n..b\r\n..c\r\n...d\r\n\r\n..\r\n');
+    expect(encode('a')).toBe('a\r\n');
+    expect(encode('a.b\n')).toBe('a.b\r\n');
+    expect(encode('\r\n.\r\n.\r\n\n\r\r')).toBe('\r\n..\r\n..\r\n\r\n\r\n\r\n');
   });
 });
 

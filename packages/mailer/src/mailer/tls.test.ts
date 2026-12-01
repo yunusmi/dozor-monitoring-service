@@ -211,7 +211,7 @@ describe('the TLS connection itself', () => {
 
   it('large bodies are complete before the answer counts, over TLS too', async () => {
     const m = material();
-    const limits = { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 5_000_000 };
+    const limits = { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 1_000_000 };
     const timeouts = { totalTimeoutMs: 30_000, connectTimeoutMs: 10_000, greetingTimeoutMs: 10_000, idleTimeoutMs: 10_000, closeTimeoutMs: 10_000 };
     for (const mode of ['tls', 'starttls'] as const) {
       const scripted = await startScripted(mode === 'tls' ? { implicitTls: m } : { startTls: m, extensions: ['STARTTLS'] });

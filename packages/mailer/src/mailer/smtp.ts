@@ -18,11 +18,14 @@ type Step = 'greeting' | 'ehlo' | 'starttls' | 'auth' | 'mail' | 'rcpt' | 'data'
 
 /** Does the refusal speak about this message or recipient, or about the server, its state or our account on it? */
 function scopeOf(step: Step, reply: Reply): Scope {
+  // 501 at RCPT is about the address of one recipient.
+  if (step === 'rcpt' && reply.status === 501) return 'message';
   if (SERVER_STATUS.has(reply.status)) return 'server';
   const [, subject, detail] = /^[245]\.([0-9]{1,3})\.([0-9]{1,3})(?: |$)/.exec(reply.lines[0] ?? '') ?? [];
   // 552 and x.3.4 at MAIL: the announced size is too large. Any other answer there is about the sender, that is our configuration.
   if (step === 'mail') return reply.status === 552 || (subject === '3' && detail === '4') ? 'message' : 'server';
-  // x.7.x at RCPT is how a relay says that this client may not send through it ("relay access denied").
+  // x.7.x at RCPT is how a relay says that this client may not send through it ("relay access denied"). Only a hint: a policy of
+  // the recipient and greylisting say the same.
   if (step === 'rcpt') return subject === '7' ? 'server' : 'message';
   return step === 'data' || step === 'final' ? 'message' : 'server';
 }
@@ -69,13 +72,14 @@ function readExtensions(reply: Reply): Extensions {
   return { startTls, auth, size };
 }
 
-/** The body as it goes over the wire: CRLF line ends, dots doubled at the start of a line, closed by the final dot. */
+/** The body as it goes over the wire: CRLF line ends, dots doubled at the start of a line, the last line ended, no final dot. */
 export function encodeBody(raw: Buffer): Buffer {
   const source = raw.toString('latin1');
-  // Nothing but 7-bit text leaves: the composer encodes the rest, 8BITMIME and SMTPUTF8 are not used.
-  if (/[\0\x80-\xff]/.test(source)) throw new Error('the message is not 7-bit text');
+  // Nothing but 7-bit text leaves: the composer encodes the rest, 8BITMIME and SMTPUTF8 are not used. Should it ever fail to, the
+  // same message fails the same way again: permanent.
+  if (/[\0\x80-\xff]/.test(source)) throw new DialogueError({ code: 'internal_error', outcome: 'permanent' });
   const text = source.replace(/\r\n|\r|\n/g, '\r\n').replace(/(^|\r\n)\./g, '$1..');
-  return Buffer.from(`${text}${text.endsWith('\r\n') ? '' : '\r\n'}.\r\n`, 'latin1');
+  return Buffer.from(text.endsWith('\r\n') ? text : `${text}\r\n`, 'latin1');
 }
 
 const base64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64');
@@ -121,10 +125,15 @@ async function open(wire: Wire, config: MailerConfig, resolve: () => Promise<str
  * Says goodbye and checks that the answers were not shifted: a server in step answers QUIT with 221. Any other answer belongs
  * to an earlier command, so the answer taken for the decision about the message was not that decision. No answer at all (the
  * connection closed, the time was up) says nothing and changes nothing.
+ * After a success some servers say goodbye with another 2xx. That may also be the answer of an earlier command, so it counts only
+ * when nothing but the real goodbye follows it: in a shifted dialogue the decision about the message would still come.
  */
-async function inStep(wire: Wire, config: MailerConfig): Promise<boolean> {
+async function inStep(wire: Wire, config: MailerConfig, final: Reply): Promise<boolean> {
   try {
-    const reply = await wire.command('QUIT', config.timeouts.closeTimeoutMs);
+    let reply = await wire.command('QUIT', config.timeouts.closeTimeoutMs);
+    if (final.status === 250 && reply.status >= 200 && reply.status <= 299 && reply.status !== 221) {
+      reply = await wire.reply(config.timeouts.closeTimeoutMs);
+    }
     return reply.status === 221 && !wire.violated;
   } catch {
     return !wire.violated;
@@ -156,9 +165,11 @@ export async function deliver(
 
   progress.stage = 'data';
   progress.bodyStarted = true;
+  // A byte of the server during the body is out of turn. The final dot is a command of its own: its reply is awaited before the dot
+  // leaves, because over TLS Node reports a write as finished only after the answer to it may have come.
   await wire.write(body, idle);
-  const final = await wire.reply(idle);
+  const final = await wire.command('.', idle);
   // 250 is a success, 4xx and 5xx are refusals, and neither counts unless the dialogue was in step up to its end.
-  if (!(await inStep(wire, config))) throw new DialogueError({ code: 'protocol_error', outcome: 'temporary' });
+  if (!(await inStep(wire, config, final))) throw new DialogueError({ code: 'protocol_error', outcome: 'temporary' });
   expect('final', final, 250);
 }

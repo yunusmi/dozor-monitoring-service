@@ -55,24 +55,19 @@ export function localDayNumber(ms: number, timeZone: string): number {
   return floorDiv(ms + zoneOffsetMs(ms, timeZone), DAY);
 }
 
-/** Minutes since local midnight (0..1439), by the wall clock. */
-export function localMinuteOfDay(ms: number, timeZone: string): number {
-  return Math.floor(mod(ms + zoneOffsetMs(ms, timeZone), DAY) / MINUTE);
-}
-
 /** Local weekday of a day number, 0 = Sunday. */
 export function weekdayOfDay(day: number): number {
   return mod(day + 4, 7); // 1970-01-01 was a Thursday
 }
 
 /**
- * The instant at which the wall clock of the zone shows `minuteOfDay` on local day `day`.
+ * The instant at which the wall clock of the zone shows `msOfDay` (ms since local midnight) on local day `day`.
  * A time that happens twice (clocks go back) resolves to the first occurrence;
  * a time that does not exist (clocks go forward) resolves to the same offset as before the jump,
  * i.e. the first instant after the gap shifted by the gap length (02:30 becomes 03:30).
  */
-export function localToUtc(day: number, minuteOfDay: number, timeZone: string): number {
-  const guess = day * DAY + minuteOfDay * MINUTE;
+export function localToUtc(day: number, msOfDay: number, timeZone: string): number {
+  const guess = day * DAY + msOfDay;
   const before = zoneOffsetMs(guess - DAY, timeZone);
   const after = zoneOffsetMs(guess + DAY, timeZone);
   let best: number | null = null;
@@ -83,15 +78,20 @@ export function localToUtc(day: number, minuteOfDay: number, timeZone: string): 
   return best ?? guess - before;
 }
 
-/** "HH:MM" to minutes; "24:00" is accepted only when allowEndOfDay is set. Null when malformed. */
+/**
+ * "HH:MM" or "HH:MM:SS" (what a SQL `time` column prints) to ms since midnight; "24:00" only with allowEndOfDay.
+ * Null when malformed: callers must treat that as an error, never as midnight.
+ */
 export function parseClock(text: string, allowEndOfDay = false): number | null {
-  const m = /^(\d{2}):(\d{2})$/.exec(text);
+  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
-  if (min > 59) return null;
-  if (h === 24 && min === 0 && allowEndOfDay) return 1440;
-  return h <= 23 ? h * 60 + min : null;
+  const sec = Number(m[3] ?? '0');
+  if (min > 59 || sec > 59) return null;
+  const ms = ((h * 60 + min) * 60 + sec) * 1000;
+  if (h === 24) return allowEndOfDay && min === 0 && sec === 0 ? DAY : null;
+  return h <= 23 ? ms : null;
 }
 
 /** "YYYY-MM-DD" to a day number, null when malformed or not a real date. */

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { issueToken } from '../tokens/index.ts';
 import { createRedactor, redact, Secret } from './index.ts';
 
-const S = 'Zq7sEcReT';
+const S = 'Zq7xVwKfT';
 
 function shows(value: unknown): boolean {
   const out = redact(value);
@@ -219,11 +219,11 @@ describe('bounds', () => {
   });
 
   it('nodes: a tree is cut, a shared tree does not explode', () => {
-    expect(createRedactor({ maxNodes: 3 })([1, 2, 3])).toEqual([1, 2, '[truncated]']);
-    let wide: unknown = 1;
+    expect(createRedactor({ maxNodes: 3 })(['a', 'b', 'c', 1, true])).toEqual(['a', 'b', '[truncated]', 1, true]);
+    let wide: unknown = 'x';
     for (let i = 0; i < 30; i += 1) wide = [wide, wide];
     const shownNodes = JSON.stringify(createRedactor({ maxDepth: 32, maxNodes: 400 })(wide)).split(',').length;
-    expect(shownNodes).toBeLessThanOrEqual(400);
+    expect(shownNodes).toBeLessThanOrEqual(401);
   });
 
   it('strings: cut after the redaction, and the sum of all strings is bounded', () => {

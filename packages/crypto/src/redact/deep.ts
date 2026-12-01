@@ -35,11 +35,19 @@ interface State {
   /** Characters scanned and character visits made so far. */
   chars: number;
   steps: number;
+  /** Above zero inside an error: the reserve may be used. */
+  errors: number;
 }
 
 /** Bounds of one call over all its strings: the time of a call follows from them. */
 export const MAX_SCANNED_CHARS = 65_536;
 export const MAX_STEPS = 6_000_000;
+/** Kept back for errors: the reason of a log record must survive whatever else is in it. */
+export const RESERVE_CHARS = 16_384;
+const RESERVE_STEPS = 2_000_000;
+const RESERVE_NODES = 64;
+/** Message and stack fit into the reserve. */
+const MAX_ERROR_TEXT = 8_192;
 const MAX_KEY_CHARS = 128;
 const UNSERIALIZABLE = '[unserializable]';
 const MODEL = '[model]';
@@ -78,14 +86,24 @@ function cut(text: string, max: number): string {
 }
 
 function scan(text: string, max: number, state: State): string {
-  state.chars += Math.min(text.length, MAX_TEXT_LENGTH);
-  if (state.chars > MAX_SCANNED_CHARS || state.steps > MAX_STEPS) return TRUNCATED;
-  const result = redactTextMetered(text);
+  const isInError = state.errors > 0;
+  const length = Math.min(text.length, isInError ? MAX_ERROR_TEXT : MAX_TEXT_LENGTH);
+  const maxChars = MAX_SCANNED_CHARS - (isInError ? 0 : RESERVE_CHARS);
+  const maxSteps = MAX_STEPS - (isInError ? 0 : RESERVE_STEPS);
+  if (state.chars + length > maxChars || state.steps > maxSteps) return TRUNCATED;
+  state.chars += length;
+  const result = redactTextMetered(text, length);
   state.steps += result.steps;
   return cut(result.text, max);
 }
 
+/** A name that cannot hold a secret: short, or only letters. It costs nothing, so that a large record keeps its structure. */
+function isPlainKey(key: string): boolean {
+  return /^(?:[A-Za-z0-9_$-]{1,12}|[A-Za-z][A-Za-z_]{0,31})$/.test(key);
+}
+
 function shownKey(key: string, state: State): string {
+  if (isPlainKey(key)) return key;
   return key.length > MAX_KEY_CHARS ? TRUNCATED : scan(key, MAX_KEY_CHARS, state);
 }
 
@@ -163,7 +181,7 @@ function isSerializedBuffer(target: object): boolean {
 function redactObject(
   target: object, depth: number, limits: Limits, state: State, parentKey: string, isError: boolean,
 ): Record<string, unknown> | string {
-  const shape = databaseShape(target, parentKey, isError);
+  const shape = databaseShape(target, parentKey, isError, ownData);
   if (shape.isModel) return MODEL;
   if (isSerializedBuffer(target)) return '[binary]';
   const out: Record<string, unknown> = {};
@@ -176,7 +194,7 @@ function redactObject(
   for (const [index, key] of keys.entries()) {
     const value = values[index];
     const isObject = typeof value === 'object' && value !== null && !types.isProxy(value);
-    const action = fieldAction(key, shape, { isObject, isList: isObject && Array.isArray(value), isText: typeof value === 'string' });
+    const action = fieldAction(key, shape, { isObject, isList: isObject && Array.isArray(value), text: value });
     let shown: unknown;
     if (pem[index] === true || (pairRole(key) === 'value' && hides(rule, value))) shown = REDACTED;
     else if (action === 'hide' && !isContentless(value)) shown = REDACTED;
@@ -212,6 +230,13 @@ function domException(target: object): { readonly name: unknown; readonly messag
 }
 
 function redactError(error: object, depth: number, limits: Limits, state: State, parentKey: string): Record<string, unknown> | string {
+  state.errors += 1;
+  const out = errorFields(error, depth, limits, state, parentKey);
+  state.errors -= 1;
+  return out;
+}
+
+function errorFields(error: object, depth: number, limits: Limits, state: State, parentKey: string): Record<string, unknown> | string {
   const fields = redactObject(error, depth, limits, state, parentKey, true);
   if (typeof fields === 'string') return fields;
   const dom = domException(error);
@@ -296,18 +321,24 @@ function redactSpecial(target: object, limits: Limits, state: State): string | u
 }
 
 function walk(value: unknown, depth: number, limits: Limits, state: State, parentKey = ''): unknown {
-  state.nodes += 1;
-  if (state.nodes > limits.maxNodes) return TRUNCATED;
+  // Numbers and flags are free: they hold no secrets and their number is bounded by the containers around them.
   switch (typeof value) {
-    case 'string':
-      return scan(value, limits.maxString, state);
-    case 'bigint':
-      return String(value);
     case 'number':
       return Number.isFinite(value) ? value : String(value);
     case 'boolean':
     case 'undefined':
       return value;
+    case 'bigint':
+      return value > -(2n ** 64n) && value < 2n ** 64n ? String(value) : '[bigint]';
+    default:
+  }
+  if (value === null) return null;
+  const isError = state.errors > 0 || types.isNativeError(value);
+  state.nodes += 1;
+  if (state.nodes > limits.maxNodes + (isError ? RESERVE_NODES : 0)) return TRUNCATED;
+  switch (typeof value) {
+    case 'string':
+      return scan(value, limits.maxString, state);
     case 'symbol':
       return '[symbol]';
     case 'function':
@@ -342,7 +373,7 @@ export function createRedactor(options: RedactOptions = {}): Redactor {
   };
   return (value) => {
     try {
-      return walk(value, 0, limits, { ancestors: new Set(), nodes: 0, chars: 0, steps: 0 });
+      return walk(value, 0, limits, { ancestors: new Set(), nodes: 0, chars: 0, steps: 0, errors: 0 });
     } catch {
       // Logging must not break the caller, and the error could quote the value. The marker is the report.
       return UNSERIALIZABLE;

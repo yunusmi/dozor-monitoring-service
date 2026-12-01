@@ -3,7 +3,7 @@ import { inspect } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { redact, redactText } from './index.ts';
 
-const S = 'Zq7sEcReT';
+const S = 'Zq7xVwKfT';
 
 /** A pg DatabaseError as Sequelize decorates it. */
 function pgError(): Error {
@@ -66,11 +66,11 @@ describe('Sequelize errors', () => {
     ['DatabaseError', () => Object.assign(new Error('x'), { name: 'SequelizeDatabaseError', parent: pgError(), original: pgError(), sql: pgError().message, parameters: { login: S } })],
     ['pg error', pgError],
     ['pg error as a plain object', () => plain(pgError())],
-    ['pg error with only detail and where under parent', () => ({ parent: { detail: `some ${S}`, where: S }, original: { detail: S } })],
+    ['pg error with only detail and where under parent', () => ({ parent: { detail: `some ${S}`, where: S }, original: { detail: S, where: 'x' } })],
     ['as a cause', () => new Error('x', { cause: uniqueError(NEVER) })],
     ['in a log record', () => ({ level: 50, err: uniqueError(NEVER), req: { id: 1 } })],
     ['ValidationErrorItem', () => item(NEVER)],
-    ['ValidationErrorItem without an instance', () => ({ message: 'x', path: 'login', value: S })],
+    ['ValidationErrorItem without an instance', () => ({ message: 'x', path: 'login', value: S, validatorKey: 'len', validatorName: 'len' })],
     ['ValidationErrorItem in a plain list', () => ({ errors: [item(NEVER)] })],
     ['ForeignKeyConstraintError', () => Object.assign(new Error('x'), { fields: { owner: S }, table: 't', value: S, index: 'i', reltype: 'parent' })],
     ['ForeignKeyConstraintError as a plain object', () => ({ message: 'x', fields: { owner: S }, table: 't', value: S, index: 'i', reltype: 'parent' })],
@@ -128,7 +128,7 @@ describe('the same errors printed as text', () => {
     ['escaped JSON', JSON.stringify(JSON.stringify(plain(pgError())))],
     ['inspect of an item', inspect(item(() => S), { depth: 20 })],
     ['JSON of an item', JSON.stringify(item(() => S))],
-    ['inspect of a model', inspect(model(() => S), { depth: 20 }).replace(/zq7secret: '[^']*'/, '')],
+    ['inspect of a model', inspect(model(() => S), { depth: 20 }).replace(/zq7xvwkft: '[^']*'/, '')],
     ['JSON of model data', JSON.stringify({ dataValues: { name: S } })],
     ['the log line of Sequelize', `Executing (default): INSERT INTO "users" ("login") VALUES ($1) RETURNING "id"; "${S}"`],
     ['the log line with bind', `Executed (default): UPDATE "users" SET "login"=$1; bind: ["${S}"]`],

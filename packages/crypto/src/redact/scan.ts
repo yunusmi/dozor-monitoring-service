@@ -32,6 +32,8 @@ export class Scan {
   constructor(
     readonly text: string,
     readonly meter: Meter,
+    /** The end of the original text is missing. */
+    readonly isCut = false,
   ) {}
 
   add(start: number, end: number): void {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { redact, redactText } from './index.ts';
 import { redactSql } from './database.ts';
 
-const S = 'Zq7sEcReT';
+const S = 'Zq7xVwKfT';
 const lines = (...parts: string[]): string => parts.join('\n');
 const pemLines = ['-----BEGIN PRIVATE KEY-----', `MIIB${S}`, S, '-----END PRIVATE KEY-----'];
 
@@ -104,7 +104,7 @@ describe('database error texts', () => {
   it.each([
     lines('Failed query: insert into "users" ("name") values ($1)', `params: ${S},x`),
     lines('Failed query: insert into "users" ("name") values ($1)', `params: a,`, `${S},x`, stack),
-    lines(`params: a`, '    at forged (/x.ts:1:1)', S, stack),
+    lines('update t set a = $1', 'params: a', '    at forged (/x.ts:1:1)', S, stack),
     `DETAIL:  parameters: $1 = '1', $2 = '${S}'`,
     `unnamed portal with parameters: $1 = '${S}'`,
     `insert into t values (?) - bindings: ["${S}"]`,
@@ -174,6 +174,9 @@ describe('aligned output and tables', () => {
     `password -> ${S}`,
     `password → "${S} x"`,
     `secret -> '${S}'`,
+    `login failed: password -> ${S} at once`,
+    `set (password)=${S}`,
+    `fn(token) = ${S}`,
     lines(' id | password | name', '----+----------+------', `  1 | ${S} | anna`, `  2 | x | ${S}`),
     lines('-[ RECORD 1 ]-', 'id       | 1', `password | ${S}`),
     lines('NAME     TOKEN     AGE', `one      ${S}   5d`, `two      ${S}   6d`),
@@ -273,6 +276,7 @@ describe('private keys as lines', () => {
   });
 
   it('what follows END and other PEM blocks stay', () => {
+    expect(redact([pemLines.join('\n'), 'after'])).toEqual(['[redacted]', 'after']);
     expect(redact(['a', ...pemLines, 'after'])).toEqual(['a', '[redacted]', '[redacted]', '[redacted]', '[redacted]', 'after']);
     const certificate = ['-----BEGIN CERTIFICATE-----', 'MIIBabc', '-----END CERTIFICATE-----'];
     expect(redact(certificate)).toEqual(certificate);

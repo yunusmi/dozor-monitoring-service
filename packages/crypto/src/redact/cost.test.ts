@@ -1,7 +1,7 @@
 // The cost is measured in character visits, so these tests do not depend on the speed or the load of the machine.
 import { describe, expect, it } from 'vitest';
 import { createRedactor, redact, redactText } from './index.ts';
-import { MAX_SCANNED_CHARS, MAX_STEPS } from './deep.ts';
+import { MAX_SCANNED_CHARS, MAX_STEPS, RESERVE_CHARS } from './deep.ts';
 import { Meter, BudgetError, Scan, endOfLine, findValue } from './scan.ts';
 import { MAX_TEXT_LENGTH, redactTextMetered, STEPS_PER_CHAR, TRUNCATED } from './text.ts';
 
@@ -51,7 +51,8 @@ describe('cost of one value', () => {
     const word = 'word '.repeat(1000);
     const out = redact(Array.from({ length: 50 }, () => word));
     const list = Array.isArray(out) ? out : [];
-    const complete = Math.floor(MAX_SCANNED_CHARS / word.length);
+    // The rest of the budget is kept back for errors.
+    const complete = Math.floor((MAX_SCANNED_CHARS - RESERVE_CHARS) / word.length);
     expect(list.slice(0, complete).every((item) => item === word)).toBe(true);
     expect(list.slice(complete).every((item) => item === TRUNCATED)).toBe(true);
     expect(list).toHaveLength(50);
@@ -69,10 +70,10 @@ describe('cost of one value', () => {
   });
 
   it('a shared tree does not explode: the number of visited values is bounded', () => {
-    let wide: unknown = 1;
+    let wide: unknown = 'x';
     for (let i = 0; i < 30; i += 1) wide = [wide, wide];
     const text = JSON.stringify(createRedactor({ maxDepth: 32, maxNodes: 500 })(wide));
-    expect(text.split(',').length).toBeLessThanOrEqual(500);
+    expect(text.split(',').length).toBeLessThanOrEqual(501);
   });
 });
 

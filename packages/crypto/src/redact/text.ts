@@ -18,8 +18,8 @@ const DECODE_LEVELS = 3;
 export const STEPS_PER_CHAR = 200;
 const BASE_STEPS = 20_000;
 
-function detect(text: string, meter: Meter): Span[] {
-  const scan = new Scan(text, meter);
+function detect(text: string, meter: Meter, isCut: boolean): Span[] {
+  const scan = new Scan(text, meter, isCut);
   valueSpans(scan);
   namedSpans(scan);
   databaseSpans(scan);
@@ -44,29 +44,32 @@ export interface TextResult {
   readonly steps: number;
 }
 
-export function redactTextMetered(text: string): TextResult {
+/** Never throws. `maxLength`: longer text is cut before the scan. */
+export function redactTextMetered(text: string, maxLength = MAX_TEXT_LENGTH): TextResult {
   let input = text;
   let suffix = '';
-  if (text.length > MAX_TEXT_LENGTH) {
+  const isCut = text.length > maxLength;
+  if (isCut) {
     // A word cut in the middle is not recognisable any more (a connection string before its `@`), so it is dropped.
-    let end = MAX_TEXT_LENGTH;
+    let end = maxLength;
     while (end > 0 && !/\s/.test(text.charAt(end - 1))) end -= 1;
     input = text.slice(0, end);
     suffix = TRUNCATED;
   }
   const meter = new Meter(BASE_STEPS + input.length * STEPS_PER_CHAR);
   try {
-    const spans = detect(input, meter);
+    const spans = detect(input, meter, isCut);
     let view: View | null = null;
     for (let level = 0; level < DECODE_LEVELS; level += 1) {
       view = decodeView(input, view, meter);
       if (view === null) break;
-      for (const span of detect(view.text, meter)) spans.push(toOriginal(view, span));
+      for (const span of detect(view.text, meter, isCut)) spans.push(toOriginal(view, span));
     }
     return { text: replaceSpans(input, spans) + suffix, steps: meter.steps };
   } catch (error) {
-    if (error instanceof BudgetError) return { text: TRUNCATED, steps: meter.steps };
-    throw error;
+    // Anything else is a defect of a detector. The text was not checked to the end, so nothing of it may be shown, and an
+    // exception out of a logger would hide the event itself.
+    return { text: error instanceof BudgetError ? TRUNCATED : REDACTED, steps: meter.steps };
   }
 }
 

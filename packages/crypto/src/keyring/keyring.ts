@@ -156,7 +156,8 @@ function isText(key: Uint8Array): boolean {
 /** Patterns a random key has with a probability of at most about 2^-35: a placeholder, a padded or a typed password. */
 function isWeak(key: Uint8Array): boolean {
   if (new Set(key).size < 16) return true;
-  if ([1, 2, 4, 8].some((lag) => isArithmetic(key, lag))) return true;
+  // Counters of bytes, of 16, 32 and 64-bit words: every one of them is arithmetic in every eighth byte.
+  if (isArithmetic(key, 8)) return true;
   // Quadratic: the differences are a counter.
   const differences = key.map((byte, i) => byte - (key[i - 1] ?? 0)).subarray(1);
   if (isArithmetic(differences, 1)) return true;

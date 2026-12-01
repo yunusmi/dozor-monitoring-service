@@ -96,7 +96,7 @@ describe('parseKeyring', () => {
     ['a short key padded in front', `k1:active:${b64(indexes.map((i) => (i >= 6 ? (i * 73 + (i % 5) * 31 + 7) % 251 : 9)))}`, 'weak_key', 1],
     ['a period of 17', `k1:active:${b64(indexes.map((i) => ((i % 17) * 73 + (i % 17) ** 3 + 7) % 256))}`, 'weak_key', 1],
     ['a period of 26', `k1:active:${b64(indexes.map((i) => ((i % 26) * 73 + (i % 26) ** 3 + 7) % 256))}`, 'weak_key', 1],
-    ['a palindrome', `k1:active:${b64(indexes.map((i) => (Math.min(i, 31 - i) * 73 + Math.min(i, 31 - i) ** 3) % 256))}`, 'weak_key', 1],
+    ['a palindrome', `k1:active:${b64(indexes.map((i) => [12, 200, 7, 91, 33, 250, 64, 145, 18, 77, 222, 101, 5, 168, 49, 130][Math.min(i, 31 - i)] ?? 0))}`, 'weak_key', 1],
     ['sorted bytes', `k1:active:${b64(indexes.map((i) => i * 8 - (i % 3)).sort((p, q) => p - q))}`, 'weak_key', 1],
     ['bytes sorted down', `k1:active:${b64(indexes.map((i) => i * 8 - (i % 3) + 2).sort((p, q) => q - p))}`, 'weak_key', 1],
     ['16-bit counter', `k1:active:${b64(indexes.map((i) => (i % 2 ? i >> 1 : 7)))}`, 'weak_key', 1],

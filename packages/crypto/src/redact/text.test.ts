@@ -6,7 +6,7 @@ import { generateTelegramSecretToken, generateWebhookSecret } from '../hmac/inde
 import { MAX_TEXT_LENGTH, redactText } from './index.ts';
 import { isHarmlessCode, keyRule } from './keys.ts';
 
-const S = 'Zq7sEcReT';
+const S = 'Zq7xVwKfT';
 const pem = (label: string): string => [`-----BEGIN ${label}-----`, 'MIIB' + S, S.repeat(3), `-----END ${label}-----`].join('\n');
 
 describe('tokens of this service', () => {

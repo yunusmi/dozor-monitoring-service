@@ -74,6 +74,11 @@ export function isHarmlessCode(value: string): boolean {
   return /^(?:[A-Za-z]{1,32}(?:[_.-][A-Za-z]{1,32}){0,8}|[0-9A-Z]{5}|[0-9]{1,5})$/.test(value);
 }
 
+/** Unmistakably a one-time code or a long random one, whatever stands around it. */
+export function isOneTimeCode(value: string): boolean {
+  return /^[0-9]{6,10}$/.test(value) || (value.length >= 16 && /^[A-Za-z0-9_-]+$/.test(value) && /[0-9]/.test(value));
+}
+
 /** Options of known commands whose value is a password: `mysql -pVALUE`, `redis-cli -a VALUE`. */
 const COMMAND_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['mysql', ['-p']],

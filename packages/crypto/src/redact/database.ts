@@ -1,6 +1,6 @@
 // Database errors (Sequelize, pg) quote the data of the row: the query with its literals, the parameters, the failing row,
 // the key that collided, the model instance.
-import { endOfLine, endOfQuoted, endOfWord, findSeparators, findValue, type Scan } from './scan.ts';
+import { endOfLine, endOfWord, findSeparators, findValue, type Scan } from './scan.ts';
 import { REDACTED } from './secret.ts';
 
 /** Where the trailing stack (`    at ...` lines to the very end) starts: parameters may contain line ends, a stack may not. */
@@ -18,7 +18,9 @@ function startOfStack(scan: Scan, from: number): number {
 }
 
 /** PostgreSQL logs (`parameters: $1 = 'a'`), query builders (`params: a,b`, `bindings: [...]`, `bind: [...]`). */
-const PARAMETERS = /\b(?:params|parameters|bindings|bind variables|replacements)\\{0,8}["']?\s{0,4}[:=]|\bbind\\{0,8}["']?\s{0,4}[:=]\s{0,4}[[{]/i;
+const PARAMETERS = /\b(params|parameters|bindings|bind variables|bind|replacements)\\{0,8}["']?\s{0,4}[:=]/gi;
+/** `invalid parameters: name is required`: an explanation, not a list of values. */
+const EXPLAINED = /\b(?:invalid|missing|unknown|bad|wrong|illegal|required|unexpected|unsupported|too many|too few|of the|the)\s{1,4}$/i;
 const FAILING_ROW = /\bfailing row contains\s{0,4}\(/i;
 const KEY_DETAIL = /\bKey \([^\n]{0,200}?\)\s{0,4}=\s{0,4}\(/;
 const KEY_DETAIL_END = /\) (?:already exists|is not present|is still referenced|conflicts with|is duplicated)/g;
@@ -27,18 +29,73 @@ const QUERY =
   /\b(?:insert\s{1,4}into|update\s{1,4}\S{1,128}\s{1,4}set|alter\s{1,4}(?:user|role)|create\s{1,4}(?:user|role))\b|\bExecut(?:ing|ed) \(|\b(?:SELECT|DELETE)\s/i;
 /** The log line of Sequelize: the bound values follow the query after a semicolon. */
 const EXECUTING = /\bExecut(?:ing|ed) \([^()\n]{1,64}\):/;
-/** Printed errors of Sequelize and pg: their fields carry data under ordinary names. */
-const PRINTED_ERROR = /Sequelize[A-Z]|validatorKey|validatorName|\bseverity\\{0,8}["']?\s{0,4}[:=]|\bsqlState\b/;
+/** Printed errors of Sequelize and pg: their fields carry data under ordinary names. Two different marks make an error. */
+const PRINTED_MARKS: readonly RegExp[] = [
+  /\bSequelize[A-Z][A-Za-z]{0,64}Error\b/,
+  /\bSequelize[A-Z]/,
+  /\bvalidatorKey\b/,
+  /\bvalidatorName\b/,
+  /\bseverity\\{0,8}["']?\s{0,4}[:=]\s{0,4}\\{0,8}["']?(?:ERROR|FATAL|PANIC|WARNING|NOTICE)\b/,
+  /\bcode\\{0,8}["']?\s{0,4}[:=]\s{0,4}\\{0,8}["']?[0-9A-Z]{5}\b/,
+  /\b(?:sqlState|internalQuery|internalPosition)\b/,
+  /\broutine\\{0,8}["']?\s{0,4}[:=]/,
+];
 const ERROR_FIELDS: ReadonlySet<string> = new Set([
   'sql', 'parameters', 'bind', 'detail', 'where', 'internalquery', 'fields', 'value', 'instance', 'record', 'origin_value',
 ]);
 
+/** Words after which a quote opens a literal although there is no space: `LIKE'x'`. */
+const BEFORE_LITERAL = /(?:^|[^A-Za-z0-9_])(?:values|in|i?like|and|or|not|select|then|else|when|as|from|by|set|password|escape|is|e|n|b|x)$/i;
+
+/** `don't`, `it's`, `users' rights`: an apostrophe of a sentence does not open a literal. */
+function isApostrophe(text: string, index: number): boolean {
+  const before = text.slice(Math.max(0, index - 12), index);
+  if (!/\p{L}$/u.test(before) || BEFORE_LITERAL.test(before)) return false;
+  const after = text.slice(index + 1, index + 4);
+  return /^(?:t|s|re|ve|ll|d|m)(?![\p{L}\p{N}_'])/iu.test(after) || (/s$/i.test(before) && /^[\s.,;:!?)]/.test(after));
+}
+
+/** The closing quote of a literal, -1 without one. A backslash before a quote stops the search there. */
+function literalEnd(text: string, quote: number): number {
+  let end = text.indexOf("'", quote + 1);
+  while (end !== -1 && text.charAt(end - 1) !== '\\' && text.charAt(end + 1) === "'") end = text.indexOf("'", end + 2);
+  return end;
+}
+
 function literalSpans(scan: Scan, from: number): void {
   const { text } = scan;
   for (let quote = text.indexOf("'", from); quote !== -1; ) {
-    const end = endOfQuoted(scan, quote, 0);
+    scan.meter.tick(16);
+    if (isApostrophe(text, quote)) {
+      quote = text.indexOf("'", quote + 1);
+      continue;
+    }
+    const end = literalEnd(text, quote);
+    scan.meter.tick((end === -1 ? text.length : end) - quote);
+    // Without an end, or with a backslash before the end (an escaped quote in one dialect, the last character in another), it is
+    // not known where the literal ends.
+    if (end === -1 || text.charAt(end - 1) === '\\') {
+      scan.add(quote + 1, startOfStack(scan, quote + 1));
+      return;
+    }
     scan.add(quote + 1, end);
     quote = text.indexOf("'", end + 1);
+  }
+}
+
+function parameterSpans(scan: Scan, hasQuery: boolean): void {
+  const { text } = scan;
+  for (const match of scan.match(PARAMETERS)) {
+    const start = match.index + match[0].length;
+    const next = text.slice(start, start + 16).trimStart();
+    const isNumbered = /^\\{0,4}["']?\$[0-9]/.test(next);
+    // An object under `params` may be the parameters of a route.
+    const opening = (match[1] ?? '').toLowerCase() === 'params' ? /^\\{0,4}[["']/ : /^\\{0,4}[[{"']/;
+    const isData = opening.test(next) && !EXPLAINED.test(text.slice(Math.max(0, match.index - 24), match.index));
+    const isList = (match[1] ?? '').toLowerCase() !== 'bind' || /^[[{]/.test(next);
+    if (!isNumbered && !(isList && (hasQuery || isData))) continue;
+    scan.add(start, startOfStack(scan, start));
+    return;
   }
 }
 
@@ -46,10 +103,13 @@ export function databaseSpans(scan: Scan): void {
   const { text } = scan;
   scan.meter.tick(text.length * 8);
 
-  for (const pattern of [PARAMETERS, FAILING_ROW]) {
-    const match = pattern.exec(text);
-    if (match === null) continue;
-    const start = match.index + match[0].length;
+  const query = QUERY.exec(text);
+  const hasQuery = query !== null && isQueryText(text, query.index);
+  parameterSpans(scan, hasQuery);
+
+  const row = FAILING_ROW.exec(text);
+  if (row !== null) {
+    const start = row.index + row[0].length;
     scan.add(start, startOfStack(scan, start));
   }
 
@@ -75,8 +135,7 @@ export function databaseSpans(scan: Scan): void {
     scan.add(from + first.index + 1, last > first.index ? from + last : from + line.length);
   }
 
-  const query = QUERY.exec(text);
-  if (query !== null && isQueryText(text, query.index)) literalSpans(scan, query.index);
+  if (hasQuery) literalSpans(scan, query.index);
 
   const executing = EXECUTING.exec(text);
   if (executing !== null) {
@@ -84,7 +143,7 @@ export function databaseSpans(scan: Scan): void {
     if (semicolon !== -1) scan.add(semicolon + 1, startOfStack(scan, semicolon + 1));
   }
 
-  if (PRINTED_ERROR.test(text)) {
+  if (PRINTED_MARKS.filter((mark) => mark.test(text)).length >= 2) {
     covered = 0;
     for (const separator of findSeparators(scan)) {
       if (separator.index < covered || !ERROR_FIELDS.has(separator.key.toLowerCase())) continue;
@@ -115,31 +174,63 @@ export function redactSql(sql: string): string {
 
 /** Names of bound values. `params` may also be the parameters of a route: only a list of them is data of a query. */
 const BOUND = new Set(['parameters', 'bind', 'binds', 'bindings', 'replacements']);
-/** Own names that mark an object as an error of pg or Sequelize, also when it is a plain copy. */
-const ERROR_MARKS = ['sql', 'parent', 'original', 'severity', 'constraint', 'routine', 'validatorKey', 'instance', 'reltype'] as const;
 const DETAIL = new Set(['detail', 'where', 'internalQuery', 'value', 'input', 'record']);
+/** Own names that only errors of pg and Sequelize have. */
+const MARK_NAMES = [
+  'sql', 'routine', 'constraint', 'schema', 'internalQuery', 'internalPosition', 'reltype', 'validatorKey', 'validatorName', 'validatorArgs', 'parameters',
+] as const;
+const SEVERITIES = new Set(['ERROR', 'FATAL', 'PANIC', 'WARNING', 'NOTICE', 'DEBUG', 'INFO', 'LOG']);
 
-/** What an object is for this module; `hasOwn` must not run code of the object. */
+/** What an object is for this module. */
 export interface DatabaseShape {
   readonly isModel: boolean;
   readonly isDatabaseError: boolean;
   readonly hasQueryText: boolean;
 }
 
-export function databaseShape(target: object, parentKey: string, isError: boolean): DatabaseShape {
+export function isSqlText(value: unknown): boolean {
+  return typeof value === 'string' && /^\s{0,64}(?:select|insert|update|delete|with|merge|alter|create|drop|call|copy|begin|explain)\s/i.test(value);
+}
+
+/** `read` gives own data properties and must not run code of the object. */
+export function databaseShape(target: object, parentKey: string, isError: boolean, read: (target: object, key: string) => unknown): DatabaseShape {
   const has = (key: string): boolean => Object.hasOwn(target, key);
+  const text = (key: string): string => {
+    const value = read(target, key);
+    return typeof value === 'string' ? value : '';
+  };
+  const isObject = (key: string): boolean => {
+    const value = read(target, key);
+    return typeof value === 'object' && value !== null;
+  };
+  const isNested = parentKey === 'parent' || parentKey === 'original';
+  // One mark is not enough: checks and incidents have a severity, a constraint, a parent, a path and a value, too.
+  const marks = [
+    ...MARK_NAMES.map(has),
+    isError,
+    isNested,
+    isNested && has('detail') && has('where'),
+    has('table') && has('index'),
+    SEVERITIES.has(text('severity')),
+    /^[0-9A-Z]{5}$/.test(text('code')),
+    isError && text('name').startsWith('Sequelize'),
+    isObject('parent') && isObject('original'),
+    has('instance') && has('path') && has('value'),
+    isObject('record') && has('errors'),
+    isError && isObject('record'),
+  ].filter(Boolean).length;
   return {
     isModel: has('dataValues') || has('_previousDataValues'),
-    isDatabaseError: isError || parentKey === 'parent' || parentKey === 'original' || ERROR_MARKS.some(has) || (has('path') && has('value')),
-    hasQueryText: has('text') || has('sql') || has('query'),
+    isDatabaseError: marks >= 2,
+    hasQueryText: has('sql') || isSqlText(read(target, 'text')) || isSqlText(read(target, 'query')),
   };
 }
 
 export type FieldAction = 'keep' | 'hide' | 'sql' | 'values-only';
 
-/** What to do with a field of an object. `isObject`, `isList`: the value is an object, an array. */
-export function fieldAction(key: string, shape: DatabaseShape, value: { isObject: boolean; isList: boolean; isText: boolean }): FieldAction {
-  if ((key === 'sql' || key === 'query') && value.isText) return 'sql';
+/** What to do with a field of an object. `isObject`, `isList`: the value is an object, an array; `text`: the value itself. */
+export function fieldAction(key: string, shape: DatabaseShape, value: { isObject: boolean; isList: boolean; text: unknown }): FieldAction {
+  if (key === 'sql' ? typeof value.text === 'string' : key === 'query' && isSqlText(value.text)) return 'sql';
   if (BOUND.has(key)) return 'hide';
   if (key === 'params' && value.isList) return 'hide';
   if (key === 'values' && value.isList && shape.hasQueryText) return 'hide';

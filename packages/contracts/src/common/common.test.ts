@@ -132,8 +132,10 @@ describe('bounded json payloads', () => {
   });
   it('stay within depth, size, key and string bounds, exactly at the limit', () => {
     const nest = (depth: number): unknown => (depth <= 1 ? 1 : { a: nest(depth - 1) });
-    expect(JsonPayload.safeParse({ a: nest(JSON_LIMITS.depth - 1) }).success).toBe(true);
-    expect(JsonPayload.safeParse({ a: nest(JSON_LIMITS.depth) }).success).toBe(false);
+    // the numbers are literal on purpose: a changed limit must be noticed here (documents of 8 levels fit, 9 do not)
+    expect(JSON_LIMITS.depth).toBe(8);
+    expect(JsonPayload.safeParse({ a: nest(7) }).success).toBe(true);
+    expect(JsonPayload.safeParse({ a: nest(8) }).success).toBe(false);
     const keys = (n: number): Record<string, number> => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${String(i)}`, i]));
     expect(JsonPayload.safeParse(keys(JSON_LIMITS.keysPerObject)).success).toBe(true);
     expect(JsonPayload.safeParse(keys(JSON_LIMITS.keysPerObject + 1)).success).toBe(false);

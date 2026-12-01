@@ -2199,7 +2199,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "TLS and CA",
         "read-only commands",
@@ -2209,7 +2209,8 @@
       ],
       "evidence": [
         "6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not",
-        "rework by opus on a new branch feat/T-072-data2 from main (the old branch holds a private key in its history and is never merged)"
+        "rework by opus on a new branch feat/T-072-data2 from main (the old branch holds a private key in its history and is never merged)",
+        "0fec78d on feat/T-072-data2 (one commit, no key in its history, checked by the orchestrator): 492 tests, 13 of 13 integration tests on the stand, gate GREEN in the branch (agent's report); RabbitMQ management was read with the documented dev admin"
       ],
       "review": "round 1: 2 critical (a hostile Postgres server kills or freezes the process; configs of the contract are rejected), I1-I13",
       "blockers": [],

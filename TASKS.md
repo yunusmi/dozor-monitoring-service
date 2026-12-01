@@ -83,7 +83,7 @@
 |---|---|---|---|---|---|---|
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
-| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🟡 IN_PROGRESS | rework by opus on a new branch feat/T-072-data2 from main (the old branch holds a private key in its history and is never merged) |  |
+| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🔍 IN_REVIEW | 0fec78d on feat/T-072-data2 (one commit, no key in its history, checked by the orchestrator): 492 tests, 13 of 13 integration tests on the stand, gate GREEN in the branch (agent's report); RabbitMQ m… |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |

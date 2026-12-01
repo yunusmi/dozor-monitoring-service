@@ -337,6 +337,11 @@
       "id": "Q-58",
       "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages). Also: an incident whose service has left the environment is closed to limited members, so a dev-only engineer on call cannot acknowledge it (T-017, reading 1): wanted?",
       "status": "open"
+    },
+    {
+      "id": "Q-59",
+      "status": "open",
+      "text": "Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured"
     }
   ],
   "tasks": [
@@ -1056,7 +1061,8 @@
         "Q-10, Q-32, Q-34, Q-39 as answered: regional hosts, anchor_date, handoff_dow 1..7",
         "review round 2 fixed, each with a regression test: JsonPayload bounded before recursion (depth 10,000 does not throw), Url returned as sent or refused, BaseUrl is an allow list without credentials, SimulateResponse cap derived from LIMITS, member leave endpoint, \"signed in, no company\" level, status page domain for owner and admin only, region to host map (ru.dozor.dev, eu.dozor.dev), toClient keeps the types",
         "N1 notification rules of a member need viewer, not user; N2 JsonPayload refuses an own __proto__ key at every level; N3 the client schema of a JsonPayload requires a plain object; the header of round2.test.ts corrected; a type guard for known variants",
-        "from T-034: refuse Host, Content-Length, Transfer-Encoding and the other connection headers, header values outside latin-1 or with control characters; json_path at most 256 characters with the core grammar; the `..` rule of core for paths; a DNS name is not an IP address; expect_cidr is a real CIDR without host bits, of the family of the type, A and AAAA only"
+        "from T-034: refuse Host, Content-Length, Transfer-Encoding and the other connection headers, header values outside latin-1 or with control characters; json_path at most 256 characters with the core grammar; the `..` rule of core for paths; a DNS name is not an IP address; expect_cidr is a real CIDR without host bits, of the family of the type, A and AAAA only",
+        "contract gaps found by T-073: kafka tls, ca, minimum brokers, critical lag, format of auth; k8s api address, token, ca, ready percent, namespace without . and ..; node ca"
       ],
       "evidence": [
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
@@ -2210,7 +2216,8 @@
       "acceptance": [
         "K1 and G2 conditions",
         "kafkajs is hidden behind an own interface so that it can be replaced",
-        "tests on fixtures"
+        "tests on fixtures",
+        "HTTP over node:http, not undici (T-034, C1); parameters of Q-59 have no defaults"
       ],
       "evidence": [],
       "review": null,

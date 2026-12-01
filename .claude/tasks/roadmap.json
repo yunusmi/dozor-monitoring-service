@@ -266,7 +266,7 @@
     },
     {
       "id": "Q-45",
-      "text": "Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine?",
+      "text": "Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine? Also (T-026 round 2): a stack of 3 toasts (the prototype replaces the current one); the shape cue on by default; the last timeline line (the mockup shows it); banner and sidebar gaps; which handoff colours that fail contrast may be retuned (complete list in the T-026 report); the light theme has no accent-2 ramp.",
       "status": "open"
     },
     {
@@ -1134,22 +1134,25 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
         "keyboard and focus ring",
         "tests",
         "tokens.css is parsed by a real CSS parser and a browser in tests: the comment with */ in line 2 ended early and dropped every token (found by T-027)",
-        "the React lint rules of T-020 are green on packages/ui"
+        "the React lint rules of T-020 are green on packages/ui",
+        "review round 2: N1 browser tests and CI, N2 Avatar.active kept, N3 modals do not swallow native events, N4 and N5 several modals, N6 code input completes once, N7 inner gaps, N8 tooltip Escape, N9 and N10 browser harness (own temp folder, sandbox on, no network, no PATH injection), N11 no wall-clock guards, N12 complete contrast list, N13 menu links"
       ],
       "evidence": [
         "merged 8effa15: 219 tests, lint and typecheck green in the branch, check-diff OK; not seen in a browser",
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
         "d0b833d on the branch: B0, I1-I13 and minors; 455 tests, Chromium tests, gate GREEN in the branch, check-diff 91 files OK (agent's report); tests not run against the old code"
       ],
-      "review": "round 1: C1 (token test did not load after T-020, already fixed in 3455d4b's parent), I1-I13: dimmed card and dialog content, focus and scroll of modals, code input, states by colour, contrast gaps",
-      "blockers": [],
+      "review": "round 2: N1 critical (CI), N2-N13 important",
+      "blockers": [
+        "a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner"
+      ],
       "retries": 1,
       "claimedBy": "agent-T-026",
       "claimedAt": "2026-12-01T11:27:40.408Z"
@@ -3122,7 +3125,8 @@
         "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded",
         "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it",
         "follow-ups of T-021: health checks the function entry and role memberships; db.sh does not delete a vhost it did not create; README warns that down -v hits every slot; docker.sharedContainerPrefixes protects dozor-dev; does a changed inline config recreate a running container",
-        "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1"
+        "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
+        "CI installs the browser the ui tests need, or they are a separate job (T-026 N1)"
       ],
       "evidence": [],
       "review": null,

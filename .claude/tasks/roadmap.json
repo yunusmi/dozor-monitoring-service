@@ -294,7 +294,7 @@
       "id": "Q-50",
       "text": "Reset the local dev volume dozor-dev_pgdata (created today by the T-021 agent, no product data): the new init runs only on an empty volume",
       "status": "answered",
-      "answer": "Owner, 2026-12-01: yes, delete the one local volume dozor-dev_pgdata"
+      "answer": "Owner, 2026-12-01: yes, delete the one local volume dozor-dev_pgdata. Done: deleted after checking label, date and that nothing used it"
     },
     {
       "id": "Q-51",
@@ -303,7 +303,7 @@
     },
     {
       "id": "Q-52",
-      "text": "Notifications, choices of T-014 to confirm: a broken stored routing strategy falls back to union; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future (clock difference) is sent and reported; values of clock skew, maximum wait, maximum steps and delay",
+      "text": "Notifications, choices of T-014 to confirm: a broken stored routing strategy falls back to union; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future (clock difference) is sent and reported; values of clock skew, maximum wait, maximum steps and delay; constants of the template renderer (500,000 units, source 10,000, depth 5, subject 200)",
       "status": "open"
     }
   ],
@@ -707,7 +707,8 @@
       "evidence": [
         "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge",
         "round 1 fixes merged (09c4868), check-diff OK",
-        "3b3e3e0 on the branch (merge waits for the running gate): 584 core tests; NO green gate (cut by the executor's own timeout); mutation partial, template.ts and tz.ts none"
+        "3b3e3e0 on the branch (merge waits for the running gate): 584 core tests; NO green gate (cut by the executor's own timeout); mutation partial, template.ts and tz.ts none",
+        "review round 3: one small fix (B1) and a green gate, then accepted with a diff check of template.ts"
       ],
       "review": "round 2: changes requested, no critical: I8 not fixed, N1-N3 (fail closed loses critical alerts)",
       "blockers": [],
@@ -1601,7 +1602,8 @@
         "webhook HMAC and SSRF protection",
         "outbox relay publishes with confirms; retries are next_retry_at in Postgres; a lost broker loses nothing",
         "outbox poll (from T-014): pending AND (next_retry_at is null OR <= now OR created_at > now + skew OR last_attempt_at > now + skew); now comes from Postgres; the `store` of a decision is always written, `problems` are always logged; an unrenderable template has a built-in text",
-        "webhookSecretProblem before use; Sequelize logQueryParameters stays off"
+        "webhookSecretProblem before use; Sequelize logQueryParameters stays off",
+        "integration test: a wait after a clock step back ends because `store` is written; templates are normalised to LF on save"
       ],
       "evidence": [],
       "review": null,

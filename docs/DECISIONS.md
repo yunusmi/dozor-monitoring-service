@@ -12,5 +12,6 @@
 | 2026-12-01 | Until Q-02 is answered executors follow the .md documents over the mockups; open questions are parameters | working rule, not a product decision | orchestrator, technical |
 | 2026-12-01 | Exact NestJS package list, esbuild, @astrojs/node and @types approved; T-005 may be reworked (I1-I3); the stray file x...HEAD removed with the owner's yes | asked in chat | owner |
 | 2026-12-01 | Agents never edit the harness: T-002, T-005, T-007 are done by the orchestrator in the main session; limit raised to 10 so that they do not take slots of product agents | guard rule G-HARNESS; the owner allowed more agents if they do not interfere | orchestrator, technical |
+| 2026-12-01 | With confirmations off, commands the guard cannot verify are denied (G-INDIRECT, G-HARNESS-ENV, G-GIT-CONFIG); the leftovers .claude/scratch_fix.cjs and worktree agent-af50125504401de56 removed | asked in chat | owner |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-26).

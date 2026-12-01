@@ -59,8 +59,10 @@ Deploy to production · production migrations · deleting data/files · force-pu
 Part of these rules is enforced technically: `.claude/settings.json` (deny/ask lists), the PreToolUse guard
 `.claude/hooks/guard.mjs` (rules `G-*`, configured in `.claude/harness.config.json`), and the Stop-hook gate (`gate.mjs`).
 A refusal is not a reason to look for a workaround: describe to the owner what you need and why. Reading secrets, ssh/scp,
-production operations, stopping shared containers, pushes to protected branches and force-push are denied; other pushes,
-`reset --hard` and edits of `.claude/*` ask for confirmation.
+production operations, stopping shared containers, pushes to protected branches and force-push are denied. Confirmations are switched off
+(`guard.askMode: "allow"`): other pushes, `reset --hard` and edits of `.claude/*` by the main session pass; subagents may not change the
+harness; commands the guard cannot verify (eval, `curl | bash`, computed program names, harness overrides, `git config` of aliases,
+remotes and hooks) are denied for everybody.
 The guard is a heuristic, not a sandbox. If it breaks and blocks everything, the owner fixes `.claude/settings.json` or
 `.claude/hooks/` (or temporarily empties the `hooks` section) and runs the harness tests.
 

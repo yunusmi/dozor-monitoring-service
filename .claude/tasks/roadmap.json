@@ -212,7 +212,7 @@
     },
     {
       "id": "Q-35",
-      "text": "Heartbeat: does /start satisfy \"no signal by cron + grace\", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: \"first\" is blind for */5, \"both\" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps",
+      "text": "Heartbeat: does /start satisfy \"no signal by cron + grace\", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: \"first\" is blind for */5, \"both\" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps May maxRunMs be unlimited together with own_fires or whole_run (a hung job then never alerts)?",
       "status": "open"
     },
     {
@@ -583,7 +583,8 @@
         "core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge",
         "round 1 fixes merged (6dc6368): 329 core tests in the branch, check-diff OK, gate GREEN",
         "owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED",
-        "cdadf6e on the branch (merge waits for the running gate): 610 of 611 core tests, the failing one is the wall-clock test removed by T-016"
+        "cdadf6e on the branch (merge waits for the running gate): 610 of 611 core tests, the failing one is the wall-clock test removed by T-016",
+        "review round 3: accepted at cdadf6e; VERIFIED waits for the merge and a green gate"
       ],
       "review": "round 2: changes requested, no critical: N-1, N-2 (what a started run covers), N-3 (cost of DST days)",
       "blockers": [],
@@ -1309,7 +1310,8 @@
         "survives restart",
         "results land in check_results with location",
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
-        "a message redelivered or delivered twice does not run a check or write a result twice"
+        "a message redelivered or delivered twice does not run a check or write a result twice",
+        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error"
       ],
       "evidence": [],
       "review": null,
@@ -2938,7 +2940,8 @@
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
         "no behaviour changes: existing tests untouched except imports",
         "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json",
-        "follow-up of the T-015 review: typed errors for undefined analytics input and out-of-range dates, no wall-clock assertion in forecast.test.ts"
+        "follow-up of the T-015 review: typed errors for undefined analytics input and out-of-range dates, no wall-clock assertion in forecast.test.ts",
+        "toReversed() and other ES2023 in core against the browser target"
       ],
       "evidence": [],
       "review": null,

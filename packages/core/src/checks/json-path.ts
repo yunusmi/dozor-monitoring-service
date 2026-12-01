@@ -1,11 +1,11 @@
 // A small safe JSONPath subset: `$`, `.name`, `[0]`, `['name']`; the prototype spelling `body.status` is also accepted.
+// No recursion over the document, no eval: the cost is bounded by the path length.
 export type PathSegment = string | number;
 
-const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_SEGMENTS = 32;
 const MAX_PATH_LENGTH = 256;
 const NAME = /^[A-Za-z_][A-Za-z0-9_-]*/;
-const INDEX = /^\[(\d{1,9})\]/;
+const INDEX = /^\[(0|[1-9]\d{0,8})\]/; // no leading zeros: [01] is ambiguous
 const QUOTED = /^\[(?:'([^'\\]*)'|"([^"\\]*)")\]/;
 
 export function parseJsonPath(path: string): readonly PathSegment[] | null {
@@ -35,7 +35,6 @@ export function parseJsonPath(path: string): readonly PathSegment[] | null {
         rest = rest.slice(quoted[0].length);
       } else return null;
     } else return null;
-    if (typeof key === 'string' && FORBIDDEN_KEYS.has(key)) return null;
     segments.push(key);
   }
   return segments;
@@ -43,7 +42,8 @@ export function parseJsonPath(path: string): readonly PathSegment[] | null {
 
 export type JsonLookup = { readonly found: true; readonly value: unknown } | { readonly found: false };
 
-// Reads only own properties and array elements, never the prototype chain.
+// Reads only own data properties and array elements, never the prototype chain or accessors: `$.constructor` on
+// an ordinary object is "not found", while a JSON body that really has a "constructor" key is readable.
 export function lookupJsonPath(root: unknown, segments: readonly PathSegment[]): JsonLookup {
   let current: unknown = root;
   for (const seg of segments) {
@@ -52,8 +52,9 @@ export function lookupJsonPath(root: unknown, segments: readonly PathSegment[]):
       current = current[seg];
     } else {
       if (typeof current !== 'object' || current === null || Array.isArray(current)) return { found: false };
-      if (FORBIDDEN_KEYS.has(seg) || !Object.hasOwn(current, seg)) return { found: false };
-      current = (current as Readonly<Record<string, unknown>>)[seg];
+      const descriptor = Object.getOwnPropertyDescriptor(current, seg);
+      if (descriptor === undefined || !('value' in descriptor)) return { found: false };
+      current = descriptor.value;
     }
   }
   return { found: true, value: current };

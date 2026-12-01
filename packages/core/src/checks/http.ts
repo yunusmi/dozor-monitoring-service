@@ -3,12 +3,24 @@ import { evaluateJsonPath } from './json-path.ts';
 
 export type JsonScalar = string | number | boolean | null;
 
-// checks.config for kind=http, field `expect` (DATA_MODEL). status: 200, [200, 204] or '2xx'.
+// checks.config for kind=http, field `expect` (DATA_MODEL).
 export interface HttpExpect {
   readonly status: number | readonly number[] | string;
   readonly json_path?: string;
   readonly equals?: JsonScalar;
   readonly max_ms?: number;
+}
+
+// Open product question Q-36: none of these has a default, the caller states the rule.
+export interface HttpRules {
+  // single: `status` is one number; single_list_class: also a list `[200, 204]` and a class `'2xx'`
+  readonly statusForms: 'single' | 'single_list_class';
+  // true: the text "1" or "true" (as typed in a form) equals the number 1 or the boolean true
+  readonly looseTextEquality: boolean;
+  // exists: a json_path without `equals` only requires the value to exist; reject: such a config is invalid
+  readonly jsonPathWithoutEquals: 'exists' | 'reject';
+  // inclusive: elapsed <= max_ms is fine; strict: elapsed < max_ms
+  readonly maxMsBound: 'inclusive' | 'strict';
 }
 
 export type JsonBody = { readonly valid: true; readonly value: unknown } | { readonly valid: false };
@@ -19,6 +31,7 @@ export type HttpOutcome =
   | { readonly kind: 'network_error'; readonly code: string | null };
 
 // `text` is the literal error text of BUSINESS_LOGIC 3 when there is one; `key` + `params` are for i18n.
+// `params.actual` and `params.path` come from the monitored service's response: customer data, not trusted text.
 export interface CheckError {
   readonly key: string;
   readonly text: string | null;
@@ -33,6 +46,7 @@ export interface HttpCondition {
   readonly ok: boolean | null;
   // null for json_path: the value only has to exist
   readonly expected: string | number | null;
+  // For json_path this is a short description of a value from the response (customer data, at most ~200 characters).
   readonly actual: string | number | null;
 }
 
@@ -42,35 +56,43 @@ export interface HttpEvaluation {
   readonly conditions: readonly HttpCondition[];
 }
 
-export function statusMatches(expected: HttpExpect['status'], actual: number): boolean {
+export function statusMatches(expected: HttpExpect['status'], actual: number, forms: HttpRules['statusForms']): boolean {
   if (typeof expected === 'number') return expected === actual;
+  if (forms === 'single') return false;
   if (typeof expected === 'string') {
     const m = /^([1-5])xx$/.exec(expected);
     return m !== null && Math.floor(actual / 100) === Number(m[1]);
   }
-  return expected.includes(actual);
+  return Array.isArray(expected) && expected.includes(actual);
 }
 
 export function describeStatus(expected: HttpExpect['status']): string {
   return typeof expected === 'object' ? expected.join(',') : String(expected);
 }
 
-function scalarEquals(expected: JsonScalar, actual: unknown): boolean {
+function scalarEquals(expected: JsonScalar, actual: unknown, loose: boolean): boolean {
   if (expected === actual) return true;
-  // forms send text: "200" equals 200, "true" equals true
   return (
-    typeof expected === 'string' && (typeof actual === 'number' || typeof actual === 'boolean') && String(actual) === expected
+    loose && typeof expected === 'string' && (typeof actual === 'number' || typeof actual === 'boolean') && String(actual) === expected
   );
 }
 
-function show(value: unknown): string {
-  const s = JSON.stringify(value);
-  if (s === undefined) return String(value);
-  return s.length > 200 ? `${s.slice(0, 200)}...` : s;
+const MAX_SHOWN = 200;
+
+// A bounded description of any JSON value. Never serializes a container (a body nested thousands of levels deep or
+// tens of megabytes must neither throw nor be walked), and cuts long strings before they are quoted.
+export function describeValue(value: unknown): string {
+  if (typeof value === 'string') {
+    const cut = value.length > MAX_SHOWN;
+    return `${JSON.stringify(cut ? value.slice(0, MAX_SHOWN) : value)}${cut ? '...' : ''}`;
+  }
+  if (Array.isArray(value)) return `[array of ${value.length}]`;
+  if (typeof value === 'object' && value !== null) return '[object]';
+  return String(value);
 }
 
-export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome): HttpEvaluation {
-  const expectedValue = expect.json_path === undefined || expect.equals === undefined ? null : show(expect.equals);
+export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome, rules: HttpRules): HttpEvaluation {
+  const expectedValue = expect.json_path === undefined || expect.equals === undefined ? null : describeValue(expect.equals);
 
   if (outcome.kind !== 'response') {
     const conditions: HttpCondition[] = [
@@ -88,7 +110,7 @@ export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome): Ht
   const conditions: HttpCondition[] = [];
   let error: CheckError | null = null;
 
-  const statusOk = statusMatches(expect.status, outcome.status);
+  const statusOk = statusMatches(expect.status, outcome.status, rules.statusForms);
   conditions.push({ kind: 'status', ok: statusOk, expected: describeStatus(expect.status), actual: outcome.status });
   if (!statusOk) {
     error = {
@@ -102,7 +124,9 @@ export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome): Ht
     let ok = false;
     let actual: string | null = null;
     let failure: CheckError | null = null;
-    if (!outcome.body.valid) {
+    if (expect.equals === undefined && rules.jsonPathWithoutEquals === 'reject') {
+      failure = { key: 'checks.http.equals_missing', text: null, params: { path: expect.json_path } };
+    } else if (!outcome.body.valid) {
       failure = { key: 'checks.http.body_not_json', text: null, params: { path: expect.json_path } };
     } else {
       const found = evaluateJsonPath(outcome.body.value, expect.json_path);
@@ -111,8 +135,8 @@ export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome): Ht
       } else if (!found.found) {
         failure = { key: 'checks.http.json_path_missing', text: null, params: { path: expect.json_path } };
       } else {
-        actual = show(found.value);
-        ok = expect.equals === undefined ? true : scalarEquals(expect.equals, found.value);
+        actual = describeValue(found.value);
+        ok = expect.equals === undefined ? true : scalarEquals(expect.equals, found.value, rules.looseTextEquality);
         if (!ok) {
           failure = {
             key: 'checks.http.json_path_mismatch',
@@ -127,7 +151,7 @@ export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome): Ht
   }
 
   if (expect.max_ms !== undefined) {
-    const ok = outcome.elapsedMs <= expect.max_ms;
+    const ok = rules.maxMsBound === 'inclusive' ? outcome.elapsedMs <= expect.max_ms : outcome.elapsedMs < expect.max_ms;
     conditions.push({ kind: 'max_ms', ok, expected: expect.max_ms, actual: outcome.elapsedMs });
     if (!ok) {
       error ??= { key: 'checks.http.too_slow', text: null, params: { elapsedMs: outcome.elapsedMs, maxMs: expect.max_ms } };

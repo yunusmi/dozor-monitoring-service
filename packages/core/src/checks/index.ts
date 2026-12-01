@@ -5,6 +5,7 @@ export { parseJsonPath, lookupJsonPath, evaluateJsonPath } from './json-path.ts'
 export type {
   JsonScalar,
   HttpExpect,
+  HttpRules,
   JsonBody,
   HttpOutcome,
   CheckError,
@@ -12,7 +13,7 @@ export type {
   HttpCondition,
   HttpEvaluation,
 } from './http.ts';
-export { evaluateHttpResult, statusMatches, describeStatus } from './http.ts';
+export { evaluateHttpResult, statusMatches, describeStatus, describeValue } from './http.ts';
 export type {
   ThresholdMetric,
   ThresholdDirection,
@@ -23,15 +24,14 @@ export type {
 export { THRESHOLD_METRICS, thresholdDirection, evaluateThreshold, validateThresholds } from './thresholds.ts';
 export type { SslEvaluation } from './ssl.ts';
 export { sslDaysLeft, evaluateSsl } from './ssl.ts';
-export type { CronSchedule, CronParseResult } from './cron.ts';
-export { parseCron, nextFire, previousFire, isValidTimeZone } from './cron.ts';
+export type { CronSchedule, CronParseResult, DstPolicy } from './cron.ts';
+export { parseCron, nextFire, previousFire, isValidTimeZone, canonicalTimeZone, canEverFire } from './cron.ts';
 export type { HeartbeatState, HeartbeatEvents, HeartbeatInput, HeartbeatEvaluation } from './heartbeat.ts';
 export { evaluateHeartbeat } from './heartbeat.ts';
 export type { TimeoutBounds, HeartbeatConfig } from './config.ts';
 export {
   MIN_INTERVAL_S,
   MAX_PATH_LENGTH,
-  DEFAULT_TIMEOUT_BOUNDS,
   validateHttpPath,
   validateInterval,
   validateTimeout,

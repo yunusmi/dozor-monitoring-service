@@ -1,66 +1,80 @@
 import type { Issue, Validation } from './types.ts';
 import { validationOf } from './types.ts';
-import type { HttpExpect } from './http.ts';
+import type { HttpExpect, HttpRules } from './http.ts';
 import { parseJsonPath } from './json-path.ts';
-import { isValidTimeZone, parseCron } from './cron.ts';
+import { canEverFire, isValidTimeZone, parseCron } from './cron.ts';
 
 export const MIN_INTERVAL_S = 30;
 export const MAX_PATH_LENGTH = 2048;
 
+const isInt = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
+
 export function validateHttpPath(path: string): Validation {
   const issues: Issue[] = [];
-  if (!path.startsWith('/')) issues.push({ key: 'checks.config.path_must_start_with_slash', params: {} });
-  // "//host" would be read as a protocol-relative URL
-  else if (path.startsWith('//')) issues.push({ key: 'checks.config.path_double_slash', params: {} });
+  if (typeof path !== 'string' || !path.startsWith('/')) {
+    issues.push({ key: 'checks.config.path_must_start_with_slash', params: {} });
+    return validationOf(issues);
+  }
+  // "//host" is read as a protocol-relative URL
+  if (path.startsWith('//')) issues.push({ key: 'checks.config.path_double_slash', params: {} });
   if (path.length > MAX_PATH_LENGTH) issues.push({ key: 'checks.config.path_too_long', params: { max: MAX_PATH_LENGTH } });
-  if (/[\s\u0000-\u001f\u007f#]/.test(path)) issues.push({ key: 'checks.config.path_bad_characters', params: {} });
+  // backslash: "/\host" is read as "//host" by browsers and many HTTP clients; controls and whitespace split headers
+  if (/[\s\u0000-\u001f\u007f-\u009f\\#]/.test(path)) issues.push({ key: 'checks.config.path_bad_characters', params: {} });
   return validationOf(issues);
 }
 
 // Heartbeat checks run by cron, so their interval is not validated here.
 export function validateInterval(intervalS: number): Validation {
-  if (!Number.isInteger(intervalS) || intervalS < MIN_INTERVAL_S) {
-    return validationOf([{ key: 'checks.config.interval_too_short', params: { min: MIN_INTERVAL_S, value: intervalS } }]);
+  if (!isInt(intervalS) || intervalS < MIN_INTERVAL_S) {
+    return validationOf([{ key: 'checks.config.interval_too_short', params: { min: MIN_INTERVAL_S, value: Number.isFinite(intervalS) ? intervalS : null } }]);
   }
   return { ok: true };
 }
 
+// Open product question Q-36: the bounds are not in the spec, so there is no default.
 export interface TimeoutBounds {
   readonly minMs: number;
-  // timeout may take at most this part of the interval, so a run ends before the next one starts
+  // timeout may take at most this part of the interval (0 < fraction <= 1)
   readonly maxIntervalFraction: number;
 }
 
-// Not fixed by the spec (only "5 s by default, interval 30 s"); change here or pass your own.
-export const DEFAULT_TIMEOUT_BOUNDS: TimeoutBounds = { minMs: 1000, maxIntervalFraction: 0.9 };
-
-export function validateTimeout(
-  timeoutMs: number,
-  intervalS: number,
-  bounds: TimeoutBounds = DEFAULT_TIMEOUT_BOUNDS,
-): Validation {
+export function validateTimeout(timeoutMs: number, intervalS: number, bounds: TimeoutBounds): Validation {
+  if (!Number.isFinite(bounds.minMs) || !(bounds.maxIntervalFraction > 0 && bounds.maxIntervalFraction <= 1)) {
+    throw new RangeError('invalid timeout bounds');
+  }
+  if (!validateInterval(intervalS).ok) {
+    return validationOf([{ key: 'checks.config.interval_too_short', params: { min: MIN_INTERVAL_S, value: Number.isFinite(intervalS) ? intervalS : null } }]);
+  }
   const maxMs = Math.floor(intervalS * 1000 * bounds.maxIntervalFraction);
-  if (!Number.isInteger(timeoutMs) || timeoutMs < bounds.minMs || timeoutMs > maxMs) {
-    return validationOf([{ key: 'checks.config.timeout_out_of_bounds', params: { value: timeoutMs, minMs: bounds.minMs, maxMs } }]);
+  if (!isInt(timeoutMs) || timeoutMs < bounds.minMs || timeoutMs > maxMs) {
+    return validationOf([
+      { key: 'checks.config.timeout_out_of_bounds', params: { value: Number.isFinite(timeoutMs) ? timeoutMs : null, minMs: bounds.minMs, maxMs } },
+    ]);
   }
   return { ok: true };
 }
 
-export function validateHttpExpect(expect: HttpExpect): Validation {
+export function validateHttpExpect(expect: HttpExpect, rules: HttpRules): Validation {
   const issues: Issue[] = [];
-  const s = expect.status;
-  const okCode = (n: number): boolean => Number.isInteger(n) && n >= 100 && n <= 599;
-  const statusOk =
-    typeof s === 'number' ? okCode(s) : typeof s === 'string' ? /^[1-5]xx$/.test(s) : s.length > 0 && s.every(okCode);
+  const s: unknown = expect.status; // runtime data from JSON: may be missing
+  const okCode = (n: unknown): boolean => isInt(n) && n >= 100 && n <= 599;
+  let statusOk: boolean;
+  if (okCode(s)) statusOk = true;
+  else if (rules.statusForms === 'single') statusOk = false;
+  else if (typeof s === 'string') statusOk = /^[1-5]xx$/.test(s);
+  else statusOk = Array.isArray(s) && s.length > 0 && s.every(okCode);
   if (!statusOk) issues.push({ key: 'checks.config.expect_status_invalid', params: {} });
-  if (expect.json_path !== undefined && parseJsonPath(expect.json_path) === null) {
-    issues.push({ key: 'checks.config.json_path_invalid', params: { path: expect.json_path } });
-  }
-  if (expect.json_path === undefined && expect.equals !== undefined) {
+  if (expect.json_path !== undefined) {
+    if (typeof expect.json_path !== 'string' || parseJsonPath(expect.json_path) === null) {
+      issues.push({ key: 'checks.config.json_path_invalid', params: { path: String(expect.json_path) } });
+    } else if (expect.equals === undefined && rules.jsonPathWithoutEquals === 'reject') {
+      issues.push({ key: 'checks.config.equals_required', params: {} });
+    }
+  } else if (expect.equals !== undefined) {
     issues.push({ key: 'checks.config.equals_without_json_path', params: {} });
   }
-  if (expect.max_ms !== undefined && (!Number.isInteger(expect.max_ms) || expect.max_ms <= 0)) {
-    issues.push({ key: 'checks.config.max_ms_invalid', params: { value: expect.max_ms } });
+  if (expect.max_ms !== undefined && (!isInt(expect.max_ms) || expect.max_ms <= 0)) {
+    issues.push({ key: 'checks.config.max_ms_invalid', params: { value: Number.isFinite(expect.max_ms) ? expect.max_ms : null } });
   }
   return validationOf(issues);
 }
@@ -75,9 +89,10 @@ export function validateHeartbeatConfig(config: HeartbeatConfig): Validation {
   const issues: Issue[] = [];
   const parsed = parseCron(config.cron);
   if (!parsed.ok) issues.push(parsed.error);
-  if (!isValidTimeZone(config.tz)) issues.push({ key: 'checks.config.time_zone_invalid', params: { tz: config.tz } });
-  if (!Number.isInteger(config.grace_min) || config.grace_min < 0) {
-    issues.push({ key: 'checks.config.grace_invalid', params: { value: config.grace_min } });
+  else if (!canEverFire(parsed.schedule)) issues.push({ key: 'checks.cron.never_fires', params: { value: config.cron } });
+  if (!isValidTimeZone(config.tz)) issues.push({ key: 'checks.config.time_zone_invalid', params: { tz: typeof config.tz === 'string' ? config.tz.slice(0, 64) : null } });
+  if (!isInt(config.grace_min) || config.grace_min < 0) {
+    issues.push({ key: 'checks.config.grace_invalid', params: { value: Number.isFinite(config.grace_min) ? config.grace_min : null } });
   }
   return validationOf(issues);
 }

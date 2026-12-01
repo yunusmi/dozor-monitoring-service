@@ -92,7 +92,8 @@ describe('C2: guard.askMode "allow" and subagents', () => {
   for (const c of ['echo x > .claude/settings.json', 'npm install x && echo x > .claude/settings.json', 'git reset --hard; echo x > .claude/settings.json',
     'eval true; echo x > .claude/settings.json', 'git push origin feat/x; echo x > .claude/settings.json', 'cd .claude && echo x > settings.json', '$c; cp x .claude/hooks/guard.mjs']) {
     it(`subagent: deny ← ${c}`, () => assert.equal(run('Bash', c, { agent_id: 'a1' }), 2));
-    it(`main session: passes ← ${c}`, () => assert.equal(run('Bash', c, {}), 0));
+    const blind = /eval|^\$c/.test(c); // unverifiable commands are denied for everybody
+    it(`main session: ${blind ? 'deny' : 'passes'} ← ${c}`, () => assert.equal(run('Bash', c, {}), blind ? 2 : 0));
   }
   it('subagent: deny ← PowerShell', () => assert.equal(run('PowerShell', 'git reset --hard; Set-Content .claude/settings.json x', { agent_id: 'a1' }), 2));
   it('subagent: other confirmations pass', () => assert.equal(run('Bash', 'git push origin feat/x', { agent_id: 'a1' }), 0));

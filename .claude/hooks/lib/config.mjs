@@ -37,7 +37,7 @@ export const DEFAULTS = Object.freeze({
   agents: {
     reviewerType: 'reviewer',
   },
-  // askMode: 'ask' = "ask" decisions go to a human; 'allow' = the owner opted out of confirmations (deny rules still apply).
+  // askMode: 'ask' = "ask" decisions go to a human; 'allow' = the owner opted out of confirmations (deny rules still apply, and commands the guard cannot verify are denied).
   guard: {
     askMode: 'ask',
   },

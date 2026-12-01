@@ -8,6 +8,10 @@
 // Any guard error → exit 2 (fail-closed), including an invalid .claude/harness.config.json.
 // This is a heuristic, not a sandbox: it protects against agent mistakes.
 
+// "Ask" rules that exist because the guard cannot see what will run or whether its own checks are switched off.
+// Without a human to ask they are denials: letting them through would void every deny rule.
+const UNVERIFIABLE = new Set(['G-INDIRECT', 'G-HARNESS-ENV', 'G-GIT-CONFIG']);
+
 import { evaluate } from './lib/policy.mjs';
 import { loadConfig } from './lib/config.mjs';
 
@@ -41,11 +45,13 @@ process.stdin.on('end', () => {
     deny(`[G-FAIL] internal guard error (${err && err.message ? err.message : err})`);
   }
   if (result.decision === 'deny') deny(`[${result.rule}] ${result.reason}`);
-  // guard.askMode = "allow": the owner opted out of confirmations, every "ask" passes silently.
+  // guard.askMode = "allow": the owner opted out of confirmations, every other "ask" passes silently.
   // Exception: subagents still may not rewrite the harness itself (denied, never a prompt).
   if (result.decision === 'ask' && config.guard.askMode === 'allow') {
     const harness = result.rules.find((r) => r === 'G-HARNESS' || r === 'G-HARNESS-ENV');
     if (harness && input.agent_id) deny(`[${harness}] Subagents may not change the harness (${result.reason})`);
+    const blind = result.rules.find((r) => UNVERIFIABLE.has(r));
+    if (blind) deny(`[${blind}] the guard cannot verify this command, and confirmations are switched off (guard.askMode "allow"): write it without eval, piped shells, computed program names and harness overrides`);
     process.exit(0);
   }
   // In auto mode an "ask" from a hook is decided by a classifier, not a human; in dontAsk it is a silent denial.

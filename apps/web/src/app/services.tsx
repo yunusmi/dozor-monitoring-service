@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { ApiClient } from './api/client';
+import type { ChannelLike } from './api/realtime';
 import type { FeatureRegistry } from './features/registry';
 import type { SessionBootstrap } from './session/types';
 import type { SessionState, SessionStore } from './session/store';
@@ -10,6 +11,8 @@ export interface AppServices {
   readonly session: SessionStore;
   readonly bootstrap: SessionBootstrap;
   readonly registry: FeatureRegistry;
+  /** Cross-tab messages about the session (sign-in, sign-out, another account); absent where BroadcastChannel is. */
+  readonly createChannel?: ((name: string) => ChannelLike) | undefined;
 }
 
 export const AppServicesContext = createContext<AppServices | null>(null);

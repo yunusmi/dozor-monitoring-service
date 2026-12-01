@@ -14,6 +14,7 @@ import { useTheme } from '../theme/ThemeProvider';
 
 /** Items to switch the environment of the current company and then the company itself; the current one carries a check mark. */
 function useScopeItems(): MenuItem[] {
+  const t = appMessages.useT();
   const { session } = useServices();
   const state = useSession();
   const items: MenuItem[] = [];
@@ -22,7 +23,7 @@ function useScopeItems(): MenuItem[] {
     const current = state.environment?.id === env.id;
     items.push({
       id: `env:${env.id}`,
-      label: <span className="app-menu-label">{mark(current)}<Cube size={15} aria-hidden="true" />{env.name}</span>,
+      label: <span className="app-menu-label">{mark(current)}<Cube size={15} aria-hidden="true" />{env.name}{current && <span className="dz-sr-only"> ({t('current')})</span>}</span>,
       onSelect: () => { if (state.company) session.select(state.company.id, env.id); },
     });
   }
@@ -31,7 +32,7 @@ function useScopeItems(): MenuItem[] {
       const current = state.company?.id === company.id;
       items.push({
         id: `company:${company.id}`,
-        label: <span className="app-menu-label">{mark(current)}<Buildings size={15} aria-hidden="true" />{company.name}</span>,
+        label: <span className="app-menu-label">{mark(current)}<Buildings size={15} aria-hidden="true" />{company.name}{current && <span className="dz-sr-only"> ({t('current')})</span>}</span>,
         onSelect: () => { session.select(company.id, null); },
       });
     }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerEvent } from './contracts';
 import { ENV, FakeSocket, ORG, OTHER_ENV, SERVICE, serviceState } from './fakes';
-import { DEFAULT_BACKOFF, SocketClient, backoffDelay } from './socket';
+import { DEFAULT_BACKOFF, STABLE_OPEN_MS, SocketClient, backoffDelay } from './socket';
 
 describe('backoffDelay', () => {
   it('grows exponentially, is capped, and stays within [half, full] of the step (jitter)', () => {
@@ -26,7 +26,8 @@ describe('SocketClient', () => {
   let events: ServerEvent[];
   let resyncs: number;
   let statuses: string[];
-  let unauth: number;
+  let rejected: number;
+  let errors: unknown[];
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -34,7 +35,8 @@ describe('SocketClient', () => {
     events = [];
     resyncs = 0;
     statuses = [];
-    unauth = 0;
+    rejected = 0;
+    errors = [];
   });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -47,7 +49,8 @@ describe('SocketClient', () => {
       onEvent: (e) => events.push(e),
       onResync: () => { resyncs += 1; },
       onStatus: (s) => statuses.push(s),
-      onUnauthenticated: () => { unauth += 1; },
+      onRejected: () => { rejected += 1; },
+      onError: (e) => errors.push(e),
       random: () => 1,
     });
   }
@@ -86,7 +89,7 @@ describe('SocketClient', () => {
     expect(events).toHaveLength(1);
   });
 
-  it('reconnects with growing delays and resets the delay after a successful open', () => {
+  it('reconnects with growing delays', () => {
     const c = client();
     c.start();
     sockets[0]?.drop();
@@ -100,21 +103,48 @@ describe('SocketClient', () => {
     expect(sockets).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(3);
-    sockets[2]?.open();
-    sockets[2]?.drop();
-    vi.advanceTimersByTime(1000);
-    expect(sockets).toHaveLength(4);
   });
 
-  it('asks for a resync after a reconnect, not after the first open', () => {
+  // CHANGED (was: "resets the delay after a successful open"): a server that accepts and then closes at once, in a loop (1013,
+  // a deploy, a rejected subscribe), made the old client reconnect every second forever. The delay now starts over only after the
+  // connection has STAYED open for stableMs.
+  it('an open that is closed again at once does not reset the delay; one that stays open for the stable period does', () => {
     const c = client();
     c.start();
     sockets[0]?.open();
-    expect(resyncs).toBe(0);
+    sockets[0]?.drop();
+    vi.advanceTimersByTime(1000);
+    expect(sockets).toHaveLength(2);
+    sockets[1]?.open();
+    sockets[1]?.drop();
+    vi.advanceTimersByTime(1999);
+    expect(sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(3);
+    sockets[2]?.open();
+    sockets[2]?.drop();
+    vi.advanceTimersByTime(3999);
+    expect(sockets).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(4);
+    sockets[3]?.open();
+    vi.advanceTimersByTime(STABLE_OPEN_MS);
+    sockets[3]?.drop();
+    vi.advanceTimersByTime(1000);
+    expect(sockets).toHaveLength(5);
+  });
+
+  // CHANGED (was: "asks for a resync after a reconnect, not after the first open"): data is loaded BEFORE the socket opens, so
+  // anything that happened in between is unknown after the very first open too.
+  it('asks for a resync after EVERY open, the first one included', () => {
+    const c = client();
+    c.start();
+    sockets[0]?.open();
+    expect(resyncs).toBe(1);
     sockets[0]?.drop();
     vi.advanceTimersByTime(1000);
     sockets[1]?.open();
-    expect(resyncs).toBe(1);
+    expect(resyncs).toBe(2);
     expect(JSON.parse(sockets[1]?.sent[0] ?? 'null')).toMatchObject({ type: 'subscribe' });
   });
 
@@ -151,15 +181,55 @@ describe('SocketClient', () => {
     expect(sockets).toHaveLength(2);
   });
 
-  it('a session-gone close code stops reconnecting and reports it once', () => {
-    const c = client();
+  // CHANGED (was: "a session-gone close code ... reports onUnauthenticated"): 1008 and 4403 mean "refused for this org or env", not
+  // "no session"; the owner re-probes the session instead of signing the account out.
+  it('the refusal codes 1008, 4401 and 4403 stop reconnecting and report a refusal once (no sign-out)', () => {
+    for (const code of [1008, 4401, 4403]) {
+      rejected = 0;
+      sockets = [];
+      const c = client();
+      c.start();
+      sockets[0]?.open();
+      sockets[0]?.drop(code);
+      vi.advanceTimersByTime(120_000);
+      expect(sockets, String(code)).toHaveLength(1);
+      expect(rejected, String(code)).toBe(1);
+      expect(c.getStatus()).toBe('idle');
+    }
+  });
+
+  it('other close codes (1006, 1013, 1001) keep reconnecting', () => {
+    for (const code of [1006, 1013, 1001]) {
+      sockets = [];
+      const c = client();
+      c.start();
+      sockets[0]?.drop(code);
+      vi.advanceTimersByTime(1000);
+      expect(sockets, String(code)).toHaveLength(2);
+      c.stop();
+    }
+  });
+
+  it('a createSocket that throws is reported and the reconnect goes on (it does not end the client)', () => {
+    let attempts = 0;
+    const c = new SocketClient({
+      url: 'ws://x/ws', orgId: ORG, envIds: [ENV], random: () => 1, onEvent: () => undefined, onResync: () => undefined,
+      onError: (e) => errors.push(e),
+      createSocket: (url) => {
+        attempts += 1;
+        if (attempts < 3) throw new SyntaxError('bad url');
+        const s = new FakeSocket(url);
+        sockets.push(s);
+        return s;
+      },
+    });
     c.start();
-    sockets[0]?.open();
-    sockets[0]?.drop(4401);
-    vi.advanceTimersByTime(120_000);
+    expect(errors).toHaveLength(1);
+    vi.advanceTimersByTime(1000);
+    expect(errors).toHaveLength(2);
+    vi.advanceTimersByTime(2000);
     expect(sockets).toHaveLength(1);
-    expect(unauth).toBe(1);
-    expect(c.getStatus()).toBe('idle');
+    expect(c.getStatus()).toBe('connecting');
   });
 
   it('start() twice does not open two sockets', () => {

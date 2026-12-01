@@ -76,7 +76,7 @@ export function buildRouter({ services, history, loginPath }: BuildRouterOptions
           getParentRoute: () => (layout === 'shell' ? shell : bare),
           path: r.path,
           staticData: { title: r.title },
-          beforeLoad: () => requireAccess(services, r.access),
+          beforeLoad: ({ location }) => requireAccess(services, r.access, location, { loginPath: login }),
           component: lazyRouteComponent(r.component),
         }),
       );

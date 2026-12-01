@@ -10,6 +10,7 @@ export const FAKE_SNAPSHOT: SessionSnapshot = {
       slug: 'acme',
       timezone: 'Europe/Moscow',
       role: 'owner',
+      unrestrictedScope: true,
       environments: [
         { id: 'e-prod', key: 'production', name: 'production' },
         { id: 'e-stage', key: 'staging', name: 'staging' },
@@ -21,6 +22,7 @@ export const FAKE_SNAPSHOT: SessionSnapshot = {
       slug: 'padelapp',
       timezone: 'Europe/Berlin',
       role: 'viewer',
+      unrestrictedScope: false,
       environments: [{ id: 'e-padel-prod', key: 'production', name: 'production' }],
     },
   ],
@@ -33,12 +35,16 @@ export interface FakeBootstrapOptions {
   signedOut?: boolean;
   /** Fails with this error instead. */
   error?: Error;
+  /** The on-call request fails with this. */
+  onCallError?: Error;
   /** Delay in ms (abortable). */
   delayMs?: number;
 }
 
 export interface FakeBootstrap extends SessionBootstrap {
   loads: number;
+  /** What the next load answers; tests change it to play a sign-in, a sign-out or another account. */
+  state: FakeBootstrapOptions;
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -53,15 +59,19 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBootstrap {
   const fake: FakeBootstrap = {
     loads: 0,
+    state: { ...options },
     async load(signal) {
       fake.loads += 1;
-      await wait(options.delayMs ?? 0, signal);
-      if (options.error) throw options.error;
-      if (options.signedOut === true) throw new ApiError({ code: 'unauthenticated', status: 401, message: 'no session' });
-      return options.snapshot ?? FAKE_SNAPSHOT;
+      const state = fake.state;
+      await wait(state.delayMs ?? 0, signal);
+      if (state.error) throw state.error;
+      if (state.signedOut === true) throw new ApiError({ code: 'unauthenticated', status: 401, message: 'no session' });
+      return state.snapshot ?? FAKE_SNAPSHOT;
     },
     loadOnCall() {
-      return Promise.resolve(options.onCall === undefined ? { name: 'Аня Ковалёва', until: '2026-12-04T07:00:00Z' } : options.onCall);
+      if (fake.state.onCallError) return Promise.reject(fake.state.onCallError);
+      const onCall = fake.state.onCall;
+      return Promise.resolve(onCall === undefined ? { name: 'Аня Ковалёва', until: '2026-12-04T07:00:00Z' } : onCall);
     },
   };
   return fake;

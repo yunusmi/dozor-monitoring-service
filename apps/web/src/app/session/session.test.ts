@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../api/client';
 import { ApiError, NetworkError } from '../api/errors';
@@ -237,6 +238,31 @@ describe('http bootstrap', () => {
     expect(() => parseCompanies({ items: [{ ...companies.items[0], role: '' }] })).toThrow(ApiError);
     expect(() => parseCompanies({ items: [{ ...companies.items[0], environments: [{ id: 'e' }] }] })).toThrow(ApiError);
     expect(parseCompanies({ items: [] })).toEqual([]);
+  });
+
+  // I8: only an explicit null means "every environment"; everything else is a limited scope (fails closed)
+  it('env_scope: null is unrestricted; a list, a missing key, undefined and garbage are all limited', () => {
+    const scope = (extra: Record<string, unknown>) => parseCompanies({ items: [{ ...companies.items[0], ...extra }] })[0]?.unrestrictedScope;
+    expect(scope({ env_scope: null })).toBe(true);
+    expect(scope({ env_scope: [] })).toBe(false);
+    expect(scope({ env_scope: ['3f2b8e0a-5c1d-4e7a-9b6f-1a2b3c4d5e6f'] })).toBe(false);
+    expect(scope({ env_scope: undefined })).toBe(false);
+    expect(scope({ env_scope: 'all' })).toBe(false);
+    expect(scope({ env_scope: 0 })).toBe(false);
+    const withoutKey = Object.fromEntries(Object.entries({ ...companies.items[0], env_scope: null }).filter(([k]) => k !== 'env_scope'));
+    expect(parseCompanies({ items: [withoutKey] })[0]?.unrestrictedScope).toBe(false);
+  });
+
+  it('canAccess and canWithRole honour the scope flag', () => {
+    const c = FAKE_SNAPSHOT.companies[0];
+    if (c === undefined) throw new Error('fixture');
+    const state = (unrestrictedScope: boolean) => ({ status: 'authenticated', snapshot: FAKE_SNAPSHOT, company: { ...c, role: 'admin', unrestrictedScope }, environment: null }) as const;
+    const access = { kind: 'role', minRole: 'admin', unrestrictedScope: true } as const;
+    expect(canAccess(access, state(true))).toBe(true);
+    expect(canAccess(access, state(false))).toBe(false);
+    expect(canAccess({ kind: 'role', minRole: 'admin' }, state(false))).toBe(true);
+    expect(canWithRole('admin', state(false), true)).toBe(false);
+    expect(canWithRole('admin', state(true), true)).toBe(true);
   });
 
   it('an unknown role string is kept as is (and then denied by hasRole)', () => {

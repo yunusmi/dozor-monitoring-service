@@ -29,8 +29,15 @@ export function backoffDelay(attempt: number, backoff: BackoffOptions, random: (
   return Math.round(exp / 2 + (exp / 2) * r);
 }
 
-/** Close codes after which reconnecting cannot help: the session is gone (policy violation / app-defined 4401, 4403). */
-const AUTH_CLOSE_CODES: ReadonlySet<number> = new Set([1008, 4401, 4403]);
+/**
+ * Close codes after which reconnecting cannot help until the access is looked at again: 1008 policy violation, and the app codes
+ * 4401/4403 (not in the contracts or API.md yet: open question Q-46). They do NOT mean "the session is gone": the account may merely
+ * have lost this company or environment. The owner of the client re-probes the session (`onRejected`), it does not sign out.
+ */
+const REJECT_CLOSE_CODES: ReadonlySet<number> = new Set([1008, 4401, 4403]);
+
+/** An open connection counts as healthy (the backoff starts over) only after this long: a server that accepts and then closes must not be hammered. */
+export const STABLE_OPEN_MS = 20_000;
 
 export interface SocketClientOptions {
   url: string;
@@ -38,11 +45,15 @@ export interface SocketClientOptions {
   envIds: readonly string[];
   createSocket: (url: string) => SocketLike;
   onEvent: (event: ServerEvent) => void;
-  /** The connection came back after a loss: events in the gap are lost, so everything is refetched. Not called for a clean first open. */
+  /** The connection is open and subscribed: events between the last data load (or the last connection) and now are unknown, so refetch. EVERY open calls it. */
   onResync: () => void;
   onStatus?: (status: SocketStatus) => void;
-  onUnauthenticated?: () => void;
+  /** The server refused this client (close code 1008/4401/4403): the socket stays stopped; the caller re-probes the session. */
+  onRejected?: () => void;
+  /** An error the client survived (createSocket threw): reported, then the reconnect goes on. */
+  onError?: (error: unknown) => void;
   backoff?: BackoffOptions;
+  stableMs?: number;
   random?: () => number;
 }
 
@@ -51,7 +62,7 @@ export class SocketClient {
   private socket: SocketLike | null = null;
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private everOpened = false;
+  private stableTimer: ReturnType<typeof setTimeout> | undefined;
   private stopped = true;
   private status: SocketStatus = 'idle';
   private readonly envIds: ReadonlySet<string>;
@@ -72,6 +83,7 @@ export class SocketClient {
     this.stopped = true;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    this.clearStable();
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -85,6 +97,11 @@ export class SocketClient {
     return this.status;
   }
 
+  private clearStable(): void {
+    if (this.stableTimer !== undefined) clearTimeout(this.stableTimer);
+    this.stableTimer = undefined;
+  }
+
   private setStatus(status: SocketStatus): void {
     if (this.status === status) return;
     this.status = status;
@@ -93,17 +110,28 @@ export class SocketClient {
 
   private connect(): void {
     this.setStatus('connecting');
-    const socket = this.opts.createSocket(this.opts.url);
+    let socket: SocketLike;
+    try {
+      socket = this.opts.createSocket(this.opts.url);
+    } catch (error) {
+      // A throwing constructor (blocked by the browser, a malformed URL) must not end the reconnecting for good.
+      this.opts.onError?.(error);
+      this.schedule();
+      return;
+    }
     this.socket = socket;
     socket.onopen = () => {
       if (this.socket !== socket) return;
       socket.send(JSON.stringify({ type: 'subscribe', org_id: this.opts.orgId, env_ids: [...this.envIds] }));
-      // Events of the gap are lost: after a reconnect, and also when the very first open needed several attempts.
-      const missedSomething = this.everOpened || this.attempt > 0;
-      this.attempt = 0;
       this.setStatus('open');
-      if (missedSomething) this.opts.onResync();
-      this.everOpened = true;
+      // The backoff starts over only for a connection that STAYS open; one the server closes at once keeps growing the delay.
+      this.clearStable();
+      this.stableTimer = setTimeout(() => {
+        this.stableTimer = undefined;
+        this.attempt = 0;
+      }, this.opts.stableMs ?? STABLE_OPEN_MS);
+      // Anything that happened between the last data load (or the last connection) and this open is unknown: every open resyncs.
+      this.opts.onResync();
     };
     socket.onmessage = (message) => {
       if (this.socket === socket) this.handle(message.data);
@@ -114,10 +142,11 @@ export class SocketClient {
     socket.onclose = (event) => {
       if (this.socket !== socket) return;
       this.socket = null;
-      if (AUTH_CLOSE_CODES.has(event.code)) {
+      this.clearStable();
+      if (REJECT_CLOSE_CODES.has(event.code)) {
         this.stopped = true;
         this.setStatus('idle');
-        this.opts.onUnauthenticated?.();
+        this.opts.onRejected?.();
         return;
       }
       this.schedule();

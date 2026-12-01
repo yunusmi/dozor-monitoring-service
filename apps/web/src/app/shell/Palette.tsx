@@ -1,7 +1,7 @@
 import { Dialog } from '@dozor/ui/dialog';
 import { Input } from '@dozor/ui/input';
 import { useNavigate } from '@tanstack/react-router';
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { appMessages } from '../i18n/app-messages';
 import { useRefT } from '../i18n/useRefT';
 import { canAccess, canWithRole } from '../session/access';
@@ -41,11 +41,11 @@ export function usePaletteItems(): PaletteItem[] {
       if (cmd.action.kind === 'navigate') {
         const target = cmd.action.to;
         const route = registry.routes.find((r) => r.path === target);
-        if (route === undefined || !canAccess(route.access, state) || !canWithRole(cmd.minRole, state)) continue;
+        if (route === undefined || !canAccess(route.access, state) || !canWithRole(cmd.minRole, state, cmd.unrestrictedScope === true)) continue;
         seenTargets.add(target);
         items.push({ id: cmd.id, label: refT(cmd.label), keywords: cmd.keywords === undefined ? '' : refT(cmd.keywords), run: go(target) });
       } else {
-        if (!canWithRole(cmd.minRole, state) || cmd.minRole === undefined) continue;
+        if (!canWithRole(cmd.minRole, state, cmd.unrestrictedScope === true) || cmd.minRole === undefined) continue;
         items.push({ id: cmd.id, label: refT(cmd.label), keywords: cmd.keywords === undefined ? '' : refT(cmd.keywords), run: cmd.action.run });
       }
     }
@@ -67,6 +67,19 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const listId = useId();
   const results = useMemo(() => filterItems(items, query), [items, query]);
   const active = results[Math.min(index, Math.max(0, results.length - 1))];
+
+  // closed from outside (Ctrl+K again, a route change): the next opening starts empty
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      setIndex(0);
+    }
+  }, [open]);
+  // the active option stays visible in a long list
+  const activeId = active === undefined ? undefined : `${listId}-${active.id}`;
+  useEffect(() => {
+    if (activeId !== undefined) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId]);
 
   const close = (): void => {
     setQuery('');
@@ -105,7 +118,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
         aria-expanded="true"
         aria-controls={listId}
         aria-autocomplete="list"
-        aria-activedescendant={active === undefined ? undefined : `${listId}-${active.id}`}
+        aria-activedescendant={activeId}
         autoComplete="off"
         value={query}
         onChange={(e) => { setQuery(e.target.value); setIndex(0); }}

@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { App, createQueryClient, type RealtimeConfig } from './App';
 import { ApiClient } from './api/client';
 import type { CsrfStrategy } from './api/csrf';
-import { browserChannel, browserLocks, browserVisibility } from './api/realtime';
+import { browserChannel, browserLocks, browserVisibility, type ChannelLike } from './api/realtime';
 import { browserSocket } from './api/socket';
 import { appMessages } from './i18n/app-messages';
 import type { TimeZonePolicy } from './i18n/format';
@@ -30,6 +30,13 @@ export interface BootOptions {
   /** Absolute ws(s) URL, or null for no live updates. */
   wsUrl: string | null;
   history?: RouterHistory;
+  /** Tests: replaces the network. */
+  fetch?: typeof fetch;
+  /** Tests: replaces BroadcastChannel (cross-tab session messages and live updates). Default: the browser's. */
+  createChannel?: ((name: string) => ChannelLike) | undefined;
+  /** Tests: replaces the browser parts of the live connection (socket, locks, visibility); `wsUrl` must be set. */
+  realtime?: Partial<RealtimeConfig>;
+  loadTimeoutMs?: number;
   loginPath?: string | null;
 }
 
@@ -43,18 +50,20 @@ export interface BootResult {
 
 /** Wires the long-lived objects together and starts the session bootstrap. Everything is injected, so tests build the same app. */
 export async function createApp(options: BootOptions): Promise<BootResult> {
-  const registry = await loadFeatures(options.loaders, { strict: options.strict, appBundle: appMessages });
+  const registry = await loadFeatures(options.loaders, { strict: options.strict, appBundle: appMessages, ...(options.loadTimeoutMs === undefined ? {} : { loadTimeoutMs: options.loadTimeoutMs }) });
   const queryClient = createQueryClient();
 
   let session: SessionStore | null = null;
   const api = new ApiClient({
     baseUrl: options.apiBase,
     csrf: options.csrf,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
     onUnauthenticated: () => { session?.markSignedOut(); },
   });
   const bootstrap = options.bootstrap ?? createHttpBootstrap({ client: api, companiesPath: options.companiesPath });
   session = new SessionStore(bootstrap);
-  const services: AppServices = { api, session, bootstrap, registry };
+  const createChannel = 'createChannel' in options ? options.createChannel : browserChannel();
+  const services: AppServices = { api, session, bootstrap, registry, createChannel };
   const router = buildRouter({ services, ...(options.history ? { history: options.history } : {}), ...(options.loginPath !== undefined ? { loginPath: options.loginPath } : {}) });
 
   const wsUrl = options.wsUrl;
@@ -67,7 +76,7 @@ export async function createApp(options: BootOptions): Promise<BootResult> {
           locks: browserLocks(),
           createChannel: browserChannel(),
           visibility: browserVisibility(),
-          onUnauthenticated: () => { session.markSignedOut(); },
+          ...options.realtime,
         };
 
   void session.load();

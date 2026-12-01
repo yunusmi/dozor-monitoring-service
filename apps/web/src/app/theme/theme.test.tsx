@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -70,6 +70,18 @@ describe('ThemeProvider', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('follows a change made in another tab (storage event), and ignores other keys and garbage values', () => {
+    render(<ThemeProvider><Probe /></ThemeProvider>);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'light' })); });
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(screen.getByTestId('theme').textContent).toBe('light');
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: 'dark' })); });
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'purple' })); });
+    expect(screen.getByTestId('theme').textContent).toBe('light');
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'dark' })); });
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
   });
 
   it('useTheme outside the provider is a programming error', () => {

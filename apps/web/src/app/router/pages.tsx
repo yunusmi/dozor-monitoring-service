@@ -7,7 +7,7 @@ import { useRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { appMessages } from '../i18n/app-messages';
 import { reportError } from '../report';
-import { useServices } from '../services';
+import { useServices, useSessionState } from '../services';
 import { ForbiddenError, SessionLoadError, SignedOutError } from './guards';
 
 /** X8: the boundaries. They sit INSIDE the shell when a screen fails (the rest of the app keeps working). */
@@ -28,7 +28,17 @@ export function NotFoundPage() {
 
 export function ForbiddenPage() {
   const t = appMessages.useT();
-  return <EmptyState icon={<Lock size={28} />} titleLevel={2} title={t('forbiddenTitle')} description={t('forbiddenText')} />;
+  const state = useSessionState();
+  // A signed-in account that belongs to no company yet is not "missing a role": it has to create or join one.
+  const noCompany = state.status === 'authenticated' && state.company === null;
+  return (
+    <EmptyState
+      icon={<Lock size={28} />}
+      titleLevel={2}
+      title={t(noCompany ? 'noCompanyTitle' : 'forbiddenTitle')}
+      description={t(noCompany ? 'noCompanyText' : 'forbiddenText')}
+    />
+  );
 }
 
 export function SignedOutPage() {

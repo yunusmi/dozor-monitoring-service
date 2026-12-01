@@ -57,6 +57,12 @@ function placeholdersOfMessage(message: Message): Set<string> {
   return new Set(texts.flatMap((t) => placeholdersOf(t)));
 }
 
+function isMessage(value: unknown): value is Message {
+  if (typeof value === 'string') return true;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  return 'other' in value && Object.values(value).every((v) => typeof v === 'string');
+}
+
 function isPluralForms(message: Message): message is PluralForms {
   return typeof message !== 'string';
 }
@@ -75,10 +81,15 @@ export function validateBundle(bundle: MessageBundle): string[] {
   const enKeys = new Set(Object.keys(bundle.en));
   for (const k of ruKeys) if (!enKeys.has(k)) problems.push(`"${k}" has no en translation`);
   for (const k of enKeys) if (!ruKeys.has(k)) problems.push(`"${k}" has no ru translation`);
+  const broken = new Set<string>();
   for (const locale of LOCALES) {
-    for (const [key, message] of Object.entries(bundle[locale])) {
+    for (const [key, message] of Object.entries<unknown>(bundle[locale])) {
       const where = `${locale}:${key}`;
-      if (isPluralForms(message)) {
+      if (!isMessage(message)) {
+        // undefined, null, a number, an object without "other": one bad value must be a finding, never a crash of the whole app
+        problems.push(`${where}: must be a text or a plural object of texts`);
+        broken.add(key);
+      } else if (isPluralForms(message)) {
         const forms = Object.keys(message);
         for (const form of forms) if (!(PLURAL_CATEGORIES as readonly string[]).includes(form)) problems.push(`${where}: unknown plural form "${form}"`);
         for (const need of REQUIRED_PLURALS[locale]) if (!forms.includes(need)) problems.push(`${where}: plural form "${need}" is required`);
@@ -92,7 +103,7 @@ export function validateBundle(bundle: MessageBundle): string[] {
   for (const key of ruKeys) {
     const ru = bundle.ru[key];
     const en = bundle.en[key];
-    if (ru === undefined || en === undefined) continue;
+    if (ru === undefined || en === undefined || broken.has(key)) continue;
     const a = [...placeholdersOfMessage(ru)].sort().join(',');
     const b = [...placeholdersOfMessage(en)].sort().join(',');
     if (a !== b) problems.push(`"${key}": placeholders differ between ru {${a}} and en {${b}}`);

@@ -16,7 +16,15 @@ export type { MessageRef };
  * profile); `role`: a signed-in member with at least `minRole` in the CURRENT company.
  * The role comes from the server (session bootstrap); the client check only hides and routes, the API enforces it again.
  */
-export type RouteAccess = { readonly kind: 'public' } | { readonly kind: 'signed-in' } | { readonly kind: 'role'; readonly minRole: Role };
+export type RouteAccess =
+  | { readonly kind: 'public' }
+  | { readonly kind: 'signed-in' }
+  | {
+      readonly kind: 'role';
+      readonly minRole: Role;
+      /** Only members without an environment restriction (env_scope null) may open it: environments, SLO, policies, schedules, status pages (Q-39, Q-51). */
+      readonly unrestrictedScope?: boolean;
+    };
 
 export interface FeatureRoute {
   /** Unique across all features, e.g. `incidents.list`. */
@@ -66,6 +74,8 @@ export interface FeatureCommand {
   readonly action: CommandAction;
   /** Hidden for roles below this one. Required for `run` commands (deny by default); `navigate` commands inherit the route's access. */
   readonly minRole?: Role;
+  /** Hidden from members with a limited environment scope. */
+  readonly unrestrictedScope?: boolean;
 }
 
 export interface FeatureModule {

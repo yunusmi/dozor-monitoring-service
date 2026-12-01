@@ -1,6 +1,7 @@
 import { IconRailItem, SidebarItem } from '@dozor/ui/shell';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useMemo, type MouseEvent } from 'react';
+import { Boundary } from '../Boundary';
 import { appMessages } from '../i18n/app-messages';
 import { useRefT } from '../i18n/useRefT';
 import type { RegisteredNav } from '../features/registry';
@@ -15,12 +16,17 @@ export interface NavModel {
   readonly settingsMode: boolean;
 }
 
-/** Longest `to` that is the path itself or a parent of it; `/` only matches `/`. */
+/**
+ * Longest `to` that is the path itself or a parent of it; `/` only matches `/`. On an equal `to` the settings entry wins: the page is
+ * then a settings page, and the sidebar must switch to the settings menu (G1-G4).
+ */
 export function activeEntry(entries: readonly RegisteredNav[], pathname: string): RegisteredNav | null {
   let best: RegisteredNav | null = null;
   for (const e of entries) {
     const hit = e.to === '/' ? pathname === '/' : pathname === e.to || pathname.startsWith(`${e.to}/`);
-    if (hit && (best === null || e.to.length > best.to.length)) best = e;
+    if (!hit) continue;
+    const better = best === null || e.to.length > best.to.length || (e.to.length === best.to.length && e.section === 'settings' && best.section !== 'settings');
+    if (better) best = e;
   }
   return best;
 }
@@ -62,12 +68,21 @@ export interface NavItemProps {
   onNavigate?: () => void;
 }
 
-export function NavItem({ entry, active, variant, onNavigate }: NavItemProps) {
+/** A feature's badge hook or label throwing costs that one entry its badge, never the whole shell. */
+export function NavItem(props: NavItemProps) {
+  return (
+    <Boundary fallback={<NavItemView {...props} badge={false} />}>
+      <NavItemView {...props} badge />
+    </Boundary>
+  );
+}
+
+function NavItemView({ entry, active, variant, onNavigate, badge }: NavItemProps & { badge: boolean }) {
   const refT = useRefT();
   const t = appMessages.useT();
   const click = useLinkClick(onNavigate);
-  const count = entry.useBadge?.();
-  const hasBadge = count !== undefined && count > 0;
+  const count = badge ? entry.useBadge?.() : undefined;
+  const hasBadge = count !== undefined && Number.isFinite(count) && count > 0;
   const label = refT(entry.label);
   if (variant === 'rail') {
     return (

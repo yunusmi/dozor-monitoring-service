@@ -9,6 +9,15 @@ export type SessionState =
 
 export const SCOPE_STORAGE_KEY = 'dozor.scope';
 
+/** Merely touching `localStorage` throws a SecurityError when site data is blocked; that must not end the app before it starts. */
+export function safeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
 interface StoredScope {
   companyId: string;
   envId: string | null;
@@ -48,10 +57,12 @@ export class SessionStore {
   private generation = 0;
   private controller: AbortController | null = null;
   private waiters: Array<() => void> = [];
+  /** When the last bootstrap succeeded (ms); the focus re-probe uses it. */
+  lastLoadedAt = 0;
 
   constructor(
     private readonly bootstrap: SessionBootstrap,
-    private readonly storage: Storage | null = typeof localStorage === 'undefined' ? null : localStorage,
+    private readonly storage: Storage | null = safeLocalStorage(),
   ) {}
 
   getState = (): SessionState => this.state;
@@ -80,6 +91,7 @@ export class SessionStore {
       const snapshot = await this.bootstrap.load(controller.signal);
       if (generation !== this.generation) return;
       this.snapshot = snapshot;
+      this.lastLoadedAt = Date.now();
       this.applySnapshot(readScope(this.storage));
     } catch (error) {
       if (generation !== this.generation || isAbort(error) || controller.signal.aborted) return;

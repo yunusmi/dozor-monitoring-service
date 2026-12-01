@@ -54,6 +54,15 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+function isBundle(v: unknown): v is MessageBundle {
+  return isRecord(v) && typeof v['ns'] === 'string' && isRecord(v['ru']) && isRecord(v['en']);
+}
+
+/** The shape was checked field by field in validateFeature; this tells the type system what that check established. */
+function isFeature(v: unknown): v is FeatureModule {
+  return isRecord(v) && typeof v['id'] === 'string' && Array.isArray(v['i18n']) && v['i18n'].every(isBundle);
+}
+
 function isRef(v: unknown): v is MessageRef {
   return isRecord(v) && typeof v['ns'] === 'string' && typeof v['key'] === 'string';
 }
@@ -89,14 +98,15 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
   if (!Array.isArray(i18n) || i18n.length === 0) {
     problems.push('i18n: at least one message bundle (ru and en) is required');
   } else {
-    for (const b of i18n as unknown[]) {
+    for (const b of i18n) {
       if (!isRecord(b) || typeof b['ns'] !== 'string' || !isRecord(b['ru']) || !isRecord(b['en'])) {
         problems.push('i18n: a bundle must come from defineMessages(ns, {ru, en})');
         continue;
       }
       if (b['ns'] === APP_NAMESPACE) problems.push(`i18n: namespace "${APP_NAMESPACE}" is reserved`);
       if (bundles.has(b['ns'])) problems.push(`i18n: namespace "${b['ns']}" is declared twice`);
-      const bundle = b as unknown as MessageBundle;
+      if (!isBundle(b)) continue;
+      const bundle = b;
       for (const p of validateBundle(bundle)) problems.push(`i18n ${bundle.ns}: ${p}`);
       bundles.set(bundle.ns, bundle);
     }
@@ -112,7 +122,7 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
       problems.push(`${name} must be an array`);
       return [];
     }
-    return v as unknown[];
+    return v;
   };
 
   const routePaths = new Set<string>();
@@ -140,6 +150,9 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
     } else if (access['kind'] !== 'public' && access['kind'] !== 'signed-in') problems.push(`${where}: unknown access kind "${String(access['kind'])}"`);
     if (typeof r['component'] !== 'function') problems.push(`${where}: component must be a lazy loader () => import(...)`);
     if (r['layout'] !== undefined && r['layout'] !== 'shell' && r['layout'] !== 'bare') problems.push(`${where}: layout must be shell or bare`);
+    // a public page inside the shell would need a session to show, and the sign-in page itself would redirect to itself
+    if (isRecord(access) && access['kind'] === 'public' && r['layout'] === 'shell') problems.push(`${where}: a public route cannot use the shell layout`);
+    if (isRecord(access) && access['kind'] === 'role' && access['unrestrictedScope'] !== undefined && typeof access['unrestrictedScope'] !== 'boolean') problems.push(`${where}: access.unrestrictedScope must be true or false`);
     const t = refProblem(`${where} title`, r['title'], bundles);
     if (t !== null) problems.push(t);
   }
@@ -151,6 +164,8 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
     }
     const where = `navigation ${String(n['id'])}`;
     idProblem(where, n['id']);
+    if (seenLocal.has(`n:${String(n['id'])}`)) problems.push(`${where}: duplicate navigation id inside the feature`);
+    seenLocal.add(`n:${String(n['id'])}`);
     if (n['section'] !== 'product' && n['section'] !== 'settings') problems.push(`${where}: section must be product or settings`);
     if (typeof n['icon'] !== 'function' && !(isRecord(n['icon']) && '$$typeof' in n['icon'])) problems.push(`${where}: icon must be a component`);
     if (typeof n['order'] !== 'number' || !Number.isFinite(n['order'])) problems.push(`${where}: order must be a finite number`);
@@ -167,6 +182,9 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
     }
     const where = `command ${String(c['id'])}`;
     idProblem(where, c['id']);
+    if (seenLocal.has(`c:${String(c['id'])}`)) problems.push(`${where}: duplicate command id inside the feature`);
+    seenLocal.add(`c:${String(c['id'])}`);
+    if (c['unrestrictedScope'] !== undefined && typeof c['unrestrictedScope'] !== 'boolean') problems.push(`${where}: unrestrictedScope must be true or false`);
     const l = refProblem(`${where} label`, c['label'], bundles);
     if (l !== null) problems.push(l);
     if (c['keywords'] !== undefined) {
@@ -184,7 +202,7 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
     if (c['minRole'] !== undefined && !isRole(c['minRole'])) problems.push(`${where}: minRole must be one of ${ROLES.join(', ')}`);
   }
 
-  return problems.length > 0 ? { feature: null, problems } : { feature: f as unknown as FeatureModule, problems };
+  return problems.length > 0 || !isFeature(f) ? { feature: null, problems } : { feature: f, problems };
 }
 
 export interface BuildOptions {
@@ -219,7 +237,15 @@ export function buildRegistry(candidates: readonly Candidate[], options: BuildOp
       failures.push({ featureId: c.dir, problems: [`feature.ts failed to load: ${message}`], cause: c.result.error });
       continue;
     }
-    const { feature, problems } = validateFeature(c.dir, c.result.module, options.appBundle);
+    let validated: ReturnType<typeof validateFeature>;
+    try {
+      validated = validateFeature(c.dir, c.result.module, options.appBundle);
+    } catch (error) {
+      // A malformed feature (a getter that throws, an exotic value) is that feature's failure, never the whole panel's.
+      failures.push({ featureId: c.dir, problems: [`the feature could not be checked: ${error instanceof Error ? error.message : String(error)}`], cause: error });
+      continue;
+    }
+    const { feature, problems } = validated;
     if (feature === null) {
       failures.push({ featureId: c.dir, problems });
       continue;
@@ -280,9 +306,23 @@ export type ModuleLoaders = Readonly<Record<string, () => Promise<unknown>>>;
 const FEATURE_PATH = /\/features\/([^/]+)\/feature\.ts$/;
 
 /** Loads every `features/<dir>/feature.ts` (the value of import.meta.glob) and builds the registry; one failing import is isolated. */
-export async function loadFeatures(loaders: ModuleLoaders, options: BuildOptions): Promise<FeatureRegistry> {
+/** One import that never settles (a stuck chunk request) must not leave the panel blank: after this long the feature counts as failed. */
+export const DEFAULT_LOAD_TIMEOUT_MS = 10_000;
+
+function withTimeout(load: () => Promise<unknown>, ms: number, dir: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { reject(new Error(`loading ${dir}/feature.ts took longer than ${ms} ms`)); }, ms);
+    Promise.resolve()
+      .then(load)
+      .then(resolve, reject)
+      .finally(() => { clearTimeout(timer); });
+  });
+}
+
+export async function loadFeatures(loaders: ModuleLoaders, options: BuildOptions & { loadTimeoutMs?: number }): Promise<FeatureRegistry> {
   const entries = Object.entries(loaders);
-  const settled = await Promise.allSettled(entries.map(async ([, load]) => load()));
+  const timeout = options.loadTimeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS;
+  const settled = await Promise.allSettled(entries.map(([path, load]) => withTimeout(load, timeout, FEATURE_PATH.exec(path)?.[1] ?? path)));
   const candidates: Candidate[] = entries.map(([path, ], i) => {
     const dir = FEATURE_PATH.exec(path)?.[1] ?? path;
     const s = settled[i];

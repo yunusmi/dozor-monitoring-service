@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appMessages } from '../i18n/app-messages';
 import { defineMessages } from '../i18n/messages';
 import { setErrorSink } from '../report';
@@ -36,9 +36,9 @@ describe('discovery', () => {
 
   it('loads every feature.ts matched by a glob, with routes, navigation and messages merged, and sorted navigation', async () => {
     const registry = await loadFeatures(fixtureLoaders, { strict: true, appBundle: appMessages });
-    expect(registry.features.map((f) => f.id).sort()).toEqual(['incidents', 'login', 'team']);
-    expect(registry.routes.map((r) => r.path).sort()).toEqual(['/incidents', '/incidents/boom', '/login', '/settings/members']);
-    expect(registry.navigation.map((n) => n.id)).toEqual(['incidents.nav', 'team.nav']);
+    expect(registry.features.map((f) => f.id).sort()).toEqual(['flaky', 'incidents', 'login', 'reports', 'team']);
+    expect(registry.routes.map((r) => r.path).sort()).toEqual(['/flaky', '/incidents', '/incidents/$incidentId', '/incidents/boom', '/login', '/reports', '/settings/environments', '/settings/members', '/welcome']);
+    expect(registry.navigation.map((n) => n.id)).toEqual(['incidents.nav', 'reports.nav', 'flaky.nav', 'team.nav', 'team.nav-envs']);
     expect(registry.bundles.has('incidents')).toBe(true);
     expect(registry.bundles.has('app')).toBe(true);
     expect(registry.routes.find((r) => r.id === 'login.page')?.layout).toBe('bare');
@@ -179,6 +179,83 @@ describe('access is explicit (deny by default)', () => {
     expect(() => build([ok('alpha', f)])).toThrow(/needs minRole/);
     const g = feature('alpha', { commands: [{ id: 'alpha.run', label: m.ref('title'), minRole: 'engineer', action: { kind: 'run', run: () => undefined } }] });
     expect(build([ok('alpha', g)]).commands).toHaveLength(1);
+  });
+});
+
+// I9: one feature with a broken value must be THAT feature's failure, never a crash of the registry (and so a blank panel).
+describe('one broken feature never takes the registry down', () => {
+  const good = feature('good');
+  let restoreSink = setErrorSink(() => undefined);
+  beforeEach(() => { restoreSink = setErrorSink(() => undefined); });
+  afterEach(() => { setErrorSink(restoreSink); });
+
+  it('a message value that is undefined, null, a number or a plural without "other" is a finding of that feature only', () => {
+    for (const bad of [undefined, null, 5, {}, { one: 1, other: 'x' }, ['x']]) {
+      const broken = { ns: 'broken', ru: { a: bad, b: 'Б' }, en: { a: 'A', b: 'B' } };
+      const registry = build([ok('broken', feature('broken', { i18n: [broken as never] })), ok('good', good)], false);
+      expect(registry.features.map((f) => f.id), JSON.stringify(bad) ?? 'undefined').toEqual(['good']);
+      expect(registry.failures).toHaveLength(1);
+      expect(registry.failures[0]?.problems.join(), JSON.stringify(bad) ?? 'undefined').toMatch(/must be a text or a plural object/);
+    }
+    expect(() => build([ok('broken', feature('broken', { i18n: [{ ns: 'broken', ru: { a: undefined }, en: { a: 'A' } } as never] }))])).toThrowError(FeatureRegistryError);
+  });
+
+  it('a feature whose fields throw when read (a getter) is isolated', () => {
+    const evil = {
+      get id(): string { throw new Error('getter exploded'); },
+      i18n: [],
+    };
+    const registry = build([{ dir: 'evil', result: { ok: true, module: { default: evil } } }, ok('good', good)], false);
+    expect(registry.features.map((f) => f.id)).toEqual(['good']);
+    expect(registry.failures[0]?.problems.join()).toMatch(/getter exploded/);
+  });
+
+  it('a bundle that is not an object, a route that is null and a navigation list that is a string are findings, not crashes', () => {
+    const f = { id: 'weird', i18n: [null, 7], routes: [null], navigation: 'x', commands: [undefined] };
+    const result = validateFeature('weird', { default: f }, appMessages);
+    expect(result.feature).toBeNull();
+    expect(result.problems.length).toBeGreaterThan(3);
+  });
+
+  it('a loader that never settles fails that feature after the timeout; the rest of the panel starts', async () => {
+    vi.useFakeTimers();
+    try {
+      const loaders = {
+        '../features/good/feature.ts': () => Promise.resolve({ default: good }),
+        '../features/stuck/feature.ts': () => new Promise<never>(() => undefined),
+      };
+      const pending = loadFeatures(loaders, { strict: false, appBundle: appMessages, loadTimeoutMs: 5000 });
+      const reported: unknown[] = [];
+      const previous = setErrorSink((e) => reported.push(e));
+      await vi.advanceTimersByTimeAsync(5000);
+      const registry = await pending;
+      setErrorSink(previous);
+      expect(registry.features.map((f) => f.id)).toEqual(['good']);
+      expect(registry.failures[0]?.problems.join()).toMatch(/took longer than 5000 ms/);
+      expect(reported).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a public route cannot use the shell layout (for /login that is a redirect loop)', () => {
+    const m = messagesOf('alpha');
+    const f = feature('alpha', { routes: [{ id: 'alpha.login', path: '/login', access: { kind: 'public' }, layout: 'shell', title: m.ref('title'), component: page }], navigation: [], commands: [] });
+    expect(() => build([ok('alpha', f)])).toThrow(/public route cannot use the shell layout/);
+  });
+
+  it('duplicate navigation ids and duplicate command ids INSIDE one feature are detected', () => {
+    const m = messagesOf('alpha');
+    const nav = { id: 'alpha.nav', section: 'product', label: m.ref('title'), icon: Icon, to: '/alpha', order: 1 } as const;
+    expect(() => build([ok('alpha', feature('alpha', { navigation: [nav, { ...nav, order: 2 }] }))])).toThrow(/duplicate navigation id/);
+    const cmd = { id: 'alpha.go', label: m.ref('title'), action: { kind: 'navigate', to: '/alpha' } } as const;
+    expect(() => build([ok('alpha', feature('alpha', { commands: [cmd, cmd] }))])).toThrow(/duplicate command id/);
+  });
+
+  it('the scope flag must be a boolean', () => {
+    const m = messagesOf('alpha');
+    const route = { id: 'alpha.home', path: '/alpha', access: { kind: 'role', minRole: 'admin', unrestrictedScope: 'yes' }, title: m.ref('title'), component: page };
+    expect(() => build([ok('alpha', feature('alpha', { routes: [route as never], navigation: [], commands: [] }))])).toThrow(/unrestrictedScope must be true or false/);
   });
 });
 

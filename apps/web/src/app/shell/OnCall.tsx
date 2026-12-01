@@ -5,13 +5,32 @@ import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { Translate } from '@phosphor-icons/react/dist/ssr/Translate';
 import { useQuery } from '@tanstack/react-query';
 import { queryKey } from '../api/keys';
+import { Boundary } from '../Boundary';
 import { useI18n, useFormat } from '../i18n/context';
 import { appMessages } from '../i18n/app-messages';
 import { useServices, useSession } from '../services';
 import { useTheme } from '../theme/ThemeProvider';
 
-/** "Сейчас дежурит" block at the bottom of the sidebar and of the drawer. */
+/** "Сейчас дежурит" block at the bottom of the sidebar and of the drawer. A failure inside it costs the block, not the panel. */
 export function OnCall() {
+  return (
+    <Boundary fallback={<OnCallFallback />}>
+      <OnCallBlock />
+    </Boundary>
+  );
+}
+
+function OnCallFallback() {
+  const t = appMessages.useT();
+  return (
+    <div className="app-oncall">
+      <span className="app-oncall-title">{t('onCall')}</span>
+      <span className="app-oncall-none">{t('onCallError')}</span>
+    </div>
+  );
+}
+
+function OnCallBlock() {
   const t = appMessages.useT();
   const format = useFormat();
   const { bootstrap } = useServices();
@@ -23,21 +42,26 @@ export function OnCall() {
     enabled,
   });
   const person = query.data ?? null;
+  // An invalid date from the server must not throw out of render.
+  const until = (() => {
+    if (person?.until === null || person?.until === undefined) return null;
+    try {
+      return format.date(person.until, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    } catch {
+      return null;
+    }
+  })();
   return (
     <div className="app-oncall">
       <span className="app-oncall-title">{t('onCall')}</span>
       {person === null ? (
-        <span className="app-oncall-none">{query.isPending && enabled ? t('loading') : t('onCallNobody')}</span>
+        <span className="app-oncall-none">{query.isPending && enabled ? t('loading') : query.isError ? t('onCallError') : t('onCallNobody')}</span>
       ) : (
         <div className="app-oncall-person">
           <Avatar name={person.name} size="sm" active decorative />
           <span className="app-oncall-text">
             <span>{person.name}</span>
-            {person.until !== null && (
-              <span className="app-oncall-until">
-                {t('onCallUntil', { time: format.date(person.until, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) })}
-              </span>
-            )}
+            {until !== null && <span className="app-oncall-until">{t('onCallUntil', { time: until })}</span>}
           </span>
         </div>
       )}

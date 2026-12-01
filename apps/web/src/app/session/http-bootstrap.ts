@@ -55,7 +55,9 @@ export function parseCompanies(raw: unknown): SessionCompany[] {
     const timezone = str(item['timezone']);
     const role = str(item['role']);
     if (id === null || name === null || slug === null || timezone === null || role === null) throw invalid('company');
-    return { id, name, slug, timezone, role, environments: item['environments'].map(parseEnvironment) };
+    // `env_scope: null` is the only spelling of "every environment"; anything else, also a missing key, is a limited scope.
+    const unrestrictedScope = 'env_scope' in item && item['env_scope'] === null;
+    return { id, name, slug, timezone, role, unrestrictedScope, environments: item['environments'].map(parseEnvironment) };
   });
 }
 

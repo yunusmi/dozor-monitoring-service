@@ -29,6 +29,11 @@ export interface SessionCompany {
   readonly timezone: string;
   /** As sent by the server; compare with hasRole(), never with `===`. */
   readonly role: string;
+  /**
+   * true only when the server said `env_scope: null` (every environment). A list, a missing or an unparsable value is LIMITED:
+   * a limited member must not edit environments, SLO, policies, schedules or status pages (Q-39, Q-51). Fails closed.
+   */
+  readonly unrestrictedScope: boolean;
   /** Only the environments this member may see (env_scope is applied by the server). */
   readonly environments: readonly SessionEnvironment[];
 }

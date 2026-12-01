@@ -10,9 +10,12 @@ export class ApiError extends Error {
   readonly field: string | undefined;
   /** The code exactly as sent (for logs), when it is not in the known list. */
   readonly rawCode: string | undefined;
+  /** An unsafe request whose outcome is unknown (a 2xx answer that did not parse): retry it with the SAME Idempotency-Key. */
+  readonly mayHaveBeenApplied: boolean;
 
-  constructor(init: { code: ApiErrorCode; status: number; message: string; field?: string | undefined; rawCode?: string | undefined }) {
-    super(init.message);
+  constructor(init: { code: ApiErrorCode; status: number; message: string; field?: string | undefined; rawCode?: string | undefined; mayHaveBeenApplied?: boolean; cause?: unknown }) {
+    super(init.message, init.cause === undefined ? undefined : { cause: init.cause });
+    this.mayHaveBeenApplied = init.mayHaveBeenApplied ?? false;
     this.name = 'ApiError';
     this.code = init.code;
     this.status = init.status;
@@ -23,19 +26,24 @@ export class ApiError extends Error {
 
 /** The request never got an answer: offline, DNS, connection reset, CORS. */
 export class NetworkError extends Error {
-  constructor(cause: unknown) {
+  /** An unsafe request may have reached the server before the connection failed. */
+  readonly mayHaveBeenApplied: boolean;
+  constructor(cause: unknown, mayHaveBeenApplied = false) {
     super('network error', { cause });
     this.name = 'NetworkError';
+    this.mayHaveBeenApplied = mayHaveBeenApplied;
   }
 }
 
 /** Own timeout elapsed (the caller did not abort). */
 export class TimeoutError extends Error {
   readonly timeoutMs: number;
-  constructor(timeoutMs: number) {
+  readonly mayHaveBeenApplied: boolean;
+  constructor(timeoutMs: number, mayHaveBeenApplied = false) {
     super(`request timed out after ${timeoutMs} ms`);
     this.name = 'TimeoutError';
     this.timeoutMs = timeoutMs;
+    this.mayHaveBeenApplied = mayHaveBeenApplied;
   }
 }
 

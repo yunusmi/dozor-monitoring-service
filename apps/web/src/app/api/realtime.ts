@@ -2,15 +2,18 @@
 //
 // Choice (documented because it is a trade-off): the tab that holds the Web Lock `dozor-ws:<org>` is the LEADER. Only the leader
 // opens the socket; it forwards "what became stale" over a BroadcastChannel and the other tabs invalidate their own query caches.
+// The leader subscribes to EVERY environment the user may see in that company (the caller passes them all), not to its own tab's
+// environment: another tab may show another environment and has no socket of its own.
 // Why not a socket per tab: N tabs = N subscriptions and N times the server load for the same events, and every tab would
 // refetch the same data. Why not SharedWorker: not available on Android Chrome / some mobile browsers.
 // A hidden tab keeps the socket for `hiddenGraceMs`, then steps down (closes the socket, releases the lock) so that a background
 // tab does not hold a connection; another visible tab takes over. When a tab becomes visible again after the grace period, or a
-// new leader connects, everything is refetched, because events in the gap are lost.
-// Without Web Locks (old browsers) every tab keeps its own socket: correct, only less efficient.
+// connection (re)opens, everything is refetched, because events in the gap are lost. Resyncs are throttled so that a server that
+// accepts and closes in a loop cannot make every tab refetch everything every few seconds.
+// Without Web Locks (old browsers) or when the lock call fails, a tab keeps its own socket: correct, only less efficient.
 import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvent } from './contracts';
-import { InvalidationBatcher, resourcesForEvent, type Invalidation } from './invalidation';
+import { InvalidationBatcher, isHighVolume, resourcesForEvent, type Invalidation } from './invalidation';
 import { SocketClient, type SocketLike, type SocketStatus } from './socket';
 
 export interface LockManagerLike {
@@ -32,6 +35,7 @@ export interface VisibilityLike {
 export interface RealtimeOptions {
   queryClient: QueryClient;
   orgId: string;
+  /** All environments of the company that this user may see. */
   envIds: readonly string[];
   url: string;
   createSocket: (url: string) => SocketLike;
@@ -40,22 +44,35 @@ export interface RealtimeOptions {
   visibility: VisibilityLike;
   hiddenGraceMs?: number;
   batchWindowMs?: number;
+  slowWindowMs?: number;
+  resyncMinMs?: number;
+  stableMs?: number;
   onStatus?: (status: SocketStatus) => void;
-  onUnauthenticated?: () => void;
+  /** The server refused the subscription: the owner re-probes the session. */
+  onRejected?: () => void;
+  /** An error that was survived (a failing lock call, a throwing socket constructor). */
+  onError?: (error: unknown) => void;
   random?: () => number;
 }
 
 export const DEFAULT_HIDDEN_GRACE_MS = 60_000;
+export const DEFAULT_RESYNC_MIN_MS = 10_000;
 
-type Message = { kind: 'invalidate'; resources: string[] | 'all'; envId: string | null };
+interface Message {
+  kind: 'invalidate';
+  resources: string[] | 'all';
+  envId: string | null;
+  slow: boolean;
+}
 
 function isMessage(value: unknown): value is Message {
-  if (typeof value !== 'object' || value === null || !('kind' in value) || !('resources' in value) || !('envId' in value)) return false;
-  const { kind, resources, envId } = value;
+  if (typeof value !== 'object' || value === null || !('kind' in value) || !('resources' in value) || !('envId' in value) || !('slow' in value)) return false;
+  const { kind, resources, envId, slow } = value;
   return (
     kind === 'invalidate' &&
     (resources === 'all' || (Array.isArray(resources) && resources.every((r) => typeof r === 'string'))) &&
-    (envId === null || typeof envId === 'string')
+    (envId === null || typeof envId === 'string') &&
+    typeof slow === 'boolean'
   );
 }
 
@@ -65,30 +82,51 @@ export interface Realtime {
 }
 
 export function startRealtime(opts: RealtimeOptions): Realtime {
-  const batcher = new InvalidationBatcher(opts.queryClient, opts.orgId, opts.batchWindowMs);
+  const batcher = new InvalidationBatcher(opts.queryClient, opts.orgId, opts.batchWindowMs, opts.slowWindowMs);
   const channel = opts.createChannel?.(`dozor-ws:${opts.orgId}`) ?? null;
   const grace = opts.hiddenGraceMs ?? DEFAULT_HIDDEN_GRACE_MS;
+  const resyncMin = opts.resyncMinMs ?? DEFAULT_RESYNC_MIN_MS;
   let leader = false;
-  let everLed = false;
   let stopped = false;
   let socket: SocketClient | null = null;
   let release: (() => void) | null = null;
   let waiting: AbortController | null = null;
   let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+  let resyncTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastResync = Number.NEGATIVE_INFINITY;
   let hiddenSince: number | null = opts.visibility.isHidden() ? Date.now() : null;
 
   const local = (inv: Invalidation): void => { batcher.add(inv); };
   const shared = (inv: Invalidation): void => {
     local(inv);
-    const message: Message = { kind: 'invalidate', resources: inv.resources === 'all' ? 'all' : [...inv.resources], envId: inv.envId };
+    const message: Message = { kind: 'invalidate', resources: inv.resources === 'all' ? 'all' : [...inv.resources], envId: inv.envId, slow: inv.slow === true };
     channel?.postMessage(message);
+  };
+
+  /** Refetch everything, at most once per `resyncMin`; a request inside the interval is delayed to its end (not dropped). */
+  const requestResync = (): void => {
+    const wait = lastResync + resyncMin - Date.now();
+    if (wait <= 0) {
+      lastResync = Date.now();
+      shared({ resources: 'all', envId: null });
+    } else if (resyncTimer === undefined) {
+      resyncTimer = setTimeout(() => {
+        resyncTimer = undefined;
+        lastResync = Date.now();
+        if (!stopped) shared({ resources: 'all', envId: null });
+      }, wait);
+    }
   };
 
   if (channel) {
     channel.onmessage = (event) => {
-      if (isMessage(event.data)) local({ resources: event.data.resources === 'all' ? 'all' : new Set(event.data.resources), envId: event.data.envId });
+      if (isMessage(event.data)) {
+        local({ resources: event.data.resources === 'all' ? 'all' : new Set(event.data.resources), envId: event.data.envId, slow: event.data.slow });
+      }
     };
   }
+
+  const report = (error: unknown): void => { opts.onError?.(error); };
 
   const openSocket = (): void => {
     socket = new SocketClient({
@@ -97,22 +135,30 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
       envIds: opts.envIds,
       createSocket: opts.createSocket,
       random: opts.random ?? Math.random,
+      ...(opts.stableMs === undefined ? {} : { stableMs: opts.stableMs }),
       onStatus: (s) => opts.onStatus?.(s),
-      onUnauthenticated: () => opts.onUnauthenticated?.(),
+      onRejected: () => { opts.onRejected?.(); },
+      onError: report,
       onEvent: (event: ServerEvent) => {
         const resources = resourcesForEvent(event.type);
-        if (resources.length > 0) shared({ resources: new Set(resources), envId: event.env_id });
+        if (resources.length > 0) shared({ resources: new Set(resources), envId: event.env_id, slow: isHighVolume(event.type) });
       },
-      onResync: () => { shared({ resources: 'all', envId: null }); },
+      onResync: requestResync,
     });
     socket.start();
   };
 
-  const becomeLeader = (resync: boolean): Promise<void> => {
+  const becomeLeader = (): Promise<void> => {
     leader = true;
-    // Events between the previous leader's last message and now are unknown: refetch once. Not at a cold start with a free lock.
-    if (resync) shared({ resources: 'all', envId: null });
-    openSocket();
+    try {
+      openSocket();
+    } catch (error) {
+      // Never stay "leader" without a socket: the next takeover (or this tab, later) must be able to connect.
+      report(error);
+      leader = false;
+      socket = null;
+      return Promise.resolve();
+    }
     return new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -126,6 +172,12 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
     release = null;
   };
 
+  /** The lock call itself failed: do not leave the tab without live updates, keep an own socket. */
+  const ownSocket = (error: unknown): void => {
+    report(error);
+    if (!stopped && !leader) void becomeLeader();
+  };
+
   const queued = (): void => {
     const controller = new AbortController();
     waiting = controller;
@@ -134,12 +186,10 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
       ?.request(name, { signal: controller.signal }, async () => {
         waiting = null;
         if (stopped || (opts.visibility.isHidden() && hiddenSince !== null && Date.now() - hiddenSince >= grace)) return;
-        everLed = true;
-        // Another tab led until now: what it received after our last data is unknown.
-        await becomeLeader(true);
+        await becomeLeader();
       })
       .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+        if (!(error instanceof DOMException && error.name === 'AbortError')) ownSocket(error);
       })
       .finally(() => {
         if (waiting === controller) waiting = null;
@@ -149,27 +199,24 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
   const acquire = (): void => {
     if (stopped || leader || waiting !== null) return;
     if (!opts.locks) {
-      void becomeLeader(everLed);
-      everLed = true;
+      void becomeLeader();
       return;
     }
-    // Free lock: lead at once (no refetch at a cold start). Taken: wait in line for it.
+    // Free lock: lead at once. Taken: wait in line for it. (The socket's own open resyncs, so no refetch is needed here.)
     waiting = new AbortController();
     opts.locks
       .request(`dozor-ws:${opts.orgId}`, { ifAvailable: true }, async (lock) => {
         waiting = null;
+        if (stopped) return;
         if (lock === null) {
           queued();
           return;
         }
-        if (stopped) return;
-        const resync = everLed;
-        everLed = true;
-        await becomeLeader(resync);
+        await becomeLeader();
       })
       .catch((error: unknown) => {
         waiting = null;
-        throw error;
+        ownSocket(error);
       });
   };
 
@@ -203,6 +250,7 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
       stopped = true;
       unsubscribe();
       if (hiddenTimer !== undefined) clearTimeout(hiddenTimer);
+      if (resyncTimer !== undefined) clearTimeout(resyncTimer);
       waiting?.abort();
       stepDown();
       batcher.dispose();
@@ -223,7 +271,11 @@ export function browserVisibility(): VisibilityLike {
 }
 
 export function browserLocks(): LockManagerLike | undefined {
-  return typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : undefined;
+  try {
+    return typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function browserChannel(): ((name: string) => ChannelLike) | undefined {

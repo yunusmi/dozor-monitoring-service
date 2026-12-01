@@ -1,6 +1,6 @@
 // The ONLY file of the web app that imports @dozor/contracts (the tests of this directory may too, to compare with it).
 // When the package changes, only this file changes. Everything else in the app imports from here.
-import { ERROR_CODES, toClient } from '@dozor/contracts/common';
+import { ERROR_CODES, IdempotencyKey, toClient } from '@dozor/contracts/common';
 import { Me } from '@dozor/contracts/me';
 import { WS_EVENT_TYPES, parseServerEvent } from '@dozor/contracts/ws';
 
@@ -34,4 +34,9 @@ const CLIENT_ME = toClient(Me);
 export function parseMeResponse(raw: unknown): unknown {
   const parsed = CLIENT_ME.safeParse(raw);
   return parsed.success ? parsed.data : null;
+}
+
+/** The Idempotency-Key of a POST exactly as the contract defines it (8-255 printable ASCII characters). */
+export function isValidIdempotencyKey(key: string): boolean {
+  return IdempotencyKey.safeParse(key).success;
 }

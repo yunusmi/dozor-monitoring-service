@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient, isValidIdempotencyKey, type ApiClientOptions } from './client';
 import { MissingCsrfTokenError, csrfHeaders, readCookie } from './csrf';
+import { keyIsSettled } from './action-key';
 import { AbortedError, ApiError, NetworkError, TimeoutError, apiErrorFrom, isApiError, isRetryable } from './errors';
 
 afterEach(() => {
@@ -28,7 +30,7 @@ function setup(respond: (args: FetchArgs) => Response | Promise<Response>, extra
     csrf: { strategy: 'double-submit', cookieName: 'dozor_csrf', headerName: 'X-CSRF-Token' },
     fetch: fetchFn,
     cookies: () => 'a=1; dozor_csrf=tok%20en',
-    newId: () => 'idem-1',
+    newId: () => 'idem-key-0001',
     ...extra,
   });
   return { client, calls };
@@ -39,6 +41,7 @@ function headersOf(call: FetchArgs | undefined): Record<string, string> {
 }
 
 const identity = (raw: unknown): unknown => raw;
+const KEY = 'action-key-0001';
 
 describe('ApiClient requests', () => {
   it('sends a GET with the cookie session, no CSRF header, no Idempotency-Key, no tokens', async () => {
@@ -52,25 +55,36 @@ describe('ApiClient requests', () => {
     expect(headers['Authorization']).toBeUndefined();
   });
 
-  it('a POST carries the CSRF token from the cookie and a generated Idempotency-Key', async () => {
+  it('a POST carries the CSRF token from the cookie and the Idempotency-Key it was given', async () => {
     const { client, calls } = setup(() => json(201, { id: 1 }));
-    await client.request({ method: 'POST', path: '/x', body: { a: 1 }, parse: identity });
+    await client.request({ method: 'POST', path: '/x', body: { a: 1 }, idempotencyKey: KEY, parse: identity });
     const headers = headersOf(calls[0]);
     expect(headers['X-CSRF-Token']).toBe('tok en');
-    expect(headers['Idempotency-Key']).toBe('idem-1');
+    expect(headers['Idempotency-Key']).toBe(KEY);
     expect(headers['Content-Type']).toBe('application/json');
     expect(calls[0]?.init.body).toBe('{"a":1}');
   });
 
-  it('keeps the caller-supplied Idempotency-Key and rejects an invalid one before sending', async () => {
+  it('the key must satisfy the CONTRACT schema (8-255 printable ASCII): shorter, longer, spaces and non-ASCII are rejected before sending', async () => {
     const { client, calls } = setup(() => json(200, {}));
-    await client.request({ method: 'POST', path: '/x', idempotencyKey: 'my-key', parse: identity });
-    expect(headersOf(calls[0])['Idempotency-Key']).toBe('my-key');
-    await expect(client.request({ method: 'POST', path: '/x', idempotencyKey: 'bad key', parse: identity })).rejects.toBeInstanceOf(RangeError);
-    await expect(client.request({ method: 'POST', path: '/x', idempotencyKey: 'k'.repeat(256), parse: identity })).rejects.toBeInstanceOf(RangeError);
-    expect(calls).toHaveLength(1);
-    expect(isValidIdempotencyKey('k'.repeat(255))).toBe(true);
-    expect(isValidIdempotencyKey('')).toBe(false);
+    const table: Array<[string, boolean]> = [
+      ['', false], ['a', false], ['ab', false], ['1234567', false], ['12345678', true], ['k'.repeat(255), true], ['k'.repeat(256), false],
+      ['has space-1', false], ['tab\tkey-0001', false], ['\u043a\u043b\u044e\u0447-000001', false], ['~!@#$%^&*()-_=+', true],
+    ];
+    for (const [key, ok] of table) {
+      expect(isValidIdempotencyKey(key), JSON.stringify(key)).toBe(ok);
+      const before = calls.length;
+      const result = client.request({ method: 'POST', path: '/x', idempotencyKey: key, parse: identity });
+      if (ok) await expect(result).resolves.toEqual({});
+      else await expect(result).rejects.toBeInstanceOf(RangeError);
+      expect(calls.length - before).toBe(ok ? 1 : 0);
+    }
+  });
+
+  it('a retry of the same action sends the same key every time', async () => {
+    const { client, calls } = setup(() => json(200, {}));
+    for (let i = 0; i < 3; i += 1) await client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, parse: identity });
+    expect(calls.map((c) => headersOf(c)['Idempotency-Key'])).toEqual([KEY, KEY, KEY]);
   });
 
   it('PUT, PATCH and DELETE get the CSRF header but no Idempotency-Key (POST only)', async () => {
@@ -85,7 +99,7 @@ describe('ApiClient requests', () => {
 
   it('a missing CSRF cookie fails closed: nothing is sent', async () => {
     const { client, calls } = setup(() => json(200, {}), { cookies: () => 'a=1' });
-    await expect(client.request({ method: 'POST', path: '/x', parse: identity })).rejects.toBeInstanceOf(MissingCsrfTokenError);
+    await expect(client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, parse: identity })).rejects.toBeInstanceOf(MissingCsrfTokenError);
     expect(calls).toHaveLength(0);
     await expect(client.request({ path: '/x', parse: identity })).resolves.toEqual({});
   });
@@ -104,7 +118,9 @@ describe('ApiClient requests', () => {
 
   it('a body the parser refuses is an error, not a success', async () => {
     const { client } = setup(() => json(200, { bad: true }));
-    await expect(client.request({ path: '/x', parse: () => { throw new TypeError('shape'); } })).rejects.toThrow('shape');
+    const error = await client.request({ path: '/x', parse: () => { throw new TypeError('shape'); } }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: 'ApiError', code: 'invalid_response', mayHaveBeenApplied: false });
+    expect(error instanceof Error ? error.cause : null).toMatchObject({ message: 'shape' });
   });
 
   it('a 200 that is not JSON is invalid_response', async () => {
@@ -200,6 +216,30 @@ describe('401 without loops', () => {
     expect(onUnauthenticated).toHaveBeenCalledTimes(2);
   });
 
+  it('a LATE 401 of the old session does not sign the new session out', async () => {
+    const onUnauthenticated = vi.fn();
+    const releases: Array<() => void> = [];
+    const { client } = setup(
+      () => new Promise<Response>((resolve) => { releases.push(() => { resolve(unauth()); }); }),
+      { onUnauthenticated },
+    );
+    const slow = client.request({ path: '/slow', parse: identity }).catch(() => undefined);
+    const fast = client.request({ path: '/fast', parse: identity }).catch(() => undefined);
+    releases[1]?.();
+    await fast;
+    expect(onUnauthenticated).toHaveBeenCalledTimes(1);
+    client.resetSession();
+    // the user signed in again; now the slow request of the OLD session comes back with its 401
+    releases[0]?.();
+    await slow;
+    expect(onUnauthenticated).toHaveBeenCalledTimes(1);
+    // a request that starts after the sign-in and gets a 401 does count
+    const fresh = client.request({ path: '/fresh', parse: identity }).catch(() => undefined);
+    releases[2]?.();
+    await fresh;
+    expect(onUnauthenticated).toHaveBeenCalledTimes(2);
+  });
+
   it('never retries a 401 by itself (one fetch per request)', async () => {
     const { client, calls } = setup(unauth, { onUnauthenticated: () => undefined });
     await client.request({ path: '/x', parse: identity }).catch(() => undefined);
@@ -209,7 +249,7 @@ describe('401 without loops', () => {
   it('a 401 with another code (wrong password) is an ordinary error and does not fire the handler', async () => {
     const onUnauthenticated = vi.fn();
     const { client } = setup(() => json(401, { error: { code: 'invalid_credentials', message: 'x' } }), { onUnauthenticated });
-    await expect(client.request({ method: 'POST', path: '/auth/login', parse: identity })).rejects.toMatchObject({ code: 'invalid_credentials' });
+    await expect(client.request({ method: 'POST', path: '/auth/login', idempotencyKey: KEY, parse: identity })).rejects.toMatchObject({ code: 'invalid_credentials' });
     expect(onUnauthenticated).not.toHaveBeenCalled();
   });
 
@@ -228,12 +268,70 @@ describe('401 without loops', () => {
   });
 });
 
+describe('outcome of an unsafe request that is not known', () => {
+  const hang = ({ init }: FetchArgs): Promise<Response> =>
+    new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => { reject(new DOMException('aborted', 'AbortError')); });
+    });
+
+  it('a POST that times out, loses the connection or gets an unreadable 2xx answer MAY have been applied; a GET never', async () => {
+    vi.useFakeTimers();
+    const slow = setup(hang);
+    const timedOut = slow.client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, timeoutMs: 100, parse: identity }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await timedOut).toMatchObject({ name: 'TimeoutError', mayHaveBeenApplied: true });
+    const getTimedOut = slow.client.request({ path: '/x', timeoutMs: 100, parse: identity }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await getTimedOut).toMatchObject({ name: 'TimeoutError', mayHaveBeenApplied: false });
+    vi.useRealTimers();
+
+    const offline = setup(() => { throw new TypeError('Failed to fetch'); });
+    expect(await offline.client.request({ method: 'DELETE', path: '/x', parse: identity }).catch((e: unknown) => e)).toMatchObject({ name: 'NetworkError', mayHaveBeenApplied: true });
+    expect(await offline.client.request({ path: '/x', parse: identity }).catch((e: unknown) => e)).toMatchObject({ mayHaveBeenApplied: false });
+
+    const unreadable = setup(() => json(201, { surprise: true }));
+    const error = await unreadable.client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, parse: () => { throw new TypeError('shape'); } }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: 'ApiError', code: 'invalid_response', mayHaveBeenApplied: true });
+    expect(error instanceof Error ? error.cause : null).toBeInstanceOf(TypeError);
+  });
+
+  it('keyIsSettled: renew the key only when the action is known to be over', () => {
+    expect(keyIsSettled()).toBe(true);
+    expect(keyIsSettled(new ApiError({ code: 'validation_failed', status: 422, message: 'm' }))).toBe(true);
+    expect(keyIsSettled(new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'm' }))).toBe(false);
+    expect(keyIsSettled(new ApiError({ code: 'internal', status: 500, message: 'm' }))).toBe(false);
+    expect(keyIsSettled(new ApiError({ code: 'invalid_response', status: 201, message: 'm', mayHaveBeenApplied: true }))).toBe(false);
+    expect(keyIsSettled(new TimeoutError(1, true))).toBe(false);
+    expect(keyIsSettled(new NetworkError(new Error('x'), true))).toBe(false);
+  });
+});
+
+describe('browsers without AbortSignal.any', () => {
+  it('the request still works and still aborts', async () => {
+    const original = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
+    try {
+      const { client } = setup(({ init }) => new Promise<Response>((resolve, reject) => {
+        init.signal?.addEventListener('abort', () => { reject(new DOMException('aborted', 'AbortError')); });
+        setTimeout(() => { resolve(json(200, { ok: 1 })); }, 20);
+      }));
+      await expect(client.request({ path: '/x', parse: identity })).resolves.toEqual({ ok: 1 });
+      const controller = new AbortController();
+      const pending = client.request({ path: '/x', signal: controller.signal, parse: identity }).catch((e: unknown) => e);
+      controller.abort();
+      expect(await pending).toBeInstanceOf(AbortedError);
+    } finally {
+      if (original) Object.defineProperty(AbortSignal, 'any', original);
+    }
+  });
+});
+
 describe('no tokens in browser storage', () => {
   it('the client never touches localStorage or sessionStorage', async () => {
     const get = vi.spyOn(Storage.prototype, 'getItem');
     const set = vi.spyOn(Storage.prototype, 'setItem');
     const { client } = setup(() => json(200, {}));
-    await client.request({ method: 'POST', path: '/x', parse: identity });
+    await client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, parse: identity });
     expect(get).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
     get.mockRestore();

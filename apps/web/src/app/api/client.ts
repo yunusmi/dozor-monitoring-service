@@ -1,10 +1,11 @@
-import { csrfHeaders, type CsrfStrategy } from './csrf';
+import { isValidIdempotencyKey } from './contracts';
+import { csrfHeaders, isSafeMethod, type CsrfStrategy } from './csrf';
 import { AbortedError, ApiError, NetworkError, TimeoutError, apiErrorFrom } from './errors';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface ApiClientOptions {
-  /** `/api/v1`: same origin, so the session cookie is SameSite and there is no CORS. */
+  /** `/api/v1`: same origin, so the session cookie is SameSite and there is no CORS. A host (region) is the caller's parameter. */
   baseUrl: string;
   /** No default on purpose, see csrf.ts. */
   csrf: CsrfStrategy;
@@ -18,40 +19,58 @@ export interface ApiClientOptions {
   newId?: () => string;
 }
 
-export interface RequestOptions<T> {
-  method?: HttpMethod;
+interface BaseRequest<T> {
   path: string;
   query?: Readonly<Record<string, string | number | boolean | undefined>>;
   body?: unknown;
   signal?: AbortSignal | undefined;
   timeoutMs?: number;
-  /** POST only; generated when absent. The caller keeps and reuses it when the user retries the same action. */
-  idempotencyKey?: string;
-  /** Validates the body (e.g. `Schema.parse` of the contracts). */
+  /** Validates the body (e.g. the tolerant client schema of the contracts). */
   parse: (raw: unknown) => T;
   /** 401 on this call is an ordinary answer (login, bootstrap), not a lost session: no global handler. */
   skipUnauthenticatedHandler?: boolean;
 }
 
-export const DEFAULT_TIMEOUT_MS = 15_000;
-/** Idempotency-Key: printable ASCII, up to 255 characters (contracts primitives). */
-const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
+/**
+ * A POST MUST bring its Idempotency-Key: one key per user ACTION, kept across retries of that action (see useActionKey).
+ * A key made per call would run the action twice after a timeout, a lost connection or an answer that did not parse.
+ */
+export type RequestOptions<T> =
+  | (BaseRequest<T> & { method?: 'GET' | 'PUT' | 'PATCH' | 'DELETE' })
+  | (BaseRequest<T> & { method: 'POST'; idempotencyKey: string });
 
-export function isValidIdempotencyKey(key: string): boolean {
-  return IDEMPOTENCY_KEY.test(key);
+export const DEFAULT_TIMEOUT_MS = 15_000;
+
+export { isValidIdempotencyKey };
+
+/** AbortSignal.any with a fallback for browsers without it. */
+function anySignal(signals: readonly AbortSignal[]): AbortSignal {
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([...signals]);
+  const controller = new AbortController();
+  for (const s of signals) {
+    if (s.aborted) {
+      controller.abort();
+      break;
+    }
+    s.addEventListener('abort', () => { controller.abort(); }, { once: true });
+  }
+  return controller.signal;
 }
 
 export class ApiClient {
   private readonly opts: ApiClientOptions;
   private unauthenticatedFired = false;
+  /** Bumped when a session starts: a 401 that belongs to an OLDER session must not sign the new one out. */
+  private epoch = 0;
 
   constructor(options: ApiClientOptions) {
     this.opts = options;
   }
 
-  /** The session is established again (sign-in): the next 401 may fire the handler. */
+  /** The session is established again (sign-in): the next 401 of THIS session may fire the handler; late 401s of the old one may not. */
   resetSession(): void {
     this.unauthenticatedFired = false;
+    this.epoch += 1;
   }
 
   newIdempotencyKey(): string {
@@ -60,6 +79,7 @@ export class ApiClient {
 
   async request<T>(options: RequestOptions<T>): Promise<T> {
     const method = options.method ?? 'GET';
+    const unsafe = !isSafeMethod(method);
     const timeoutMs = options.timeoutMs ?? this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (!(timeoutMs > 0) || !Number.isFinite(timeoutMs)) throw new RangeError('timeoutMs must be a positive finite number');
     if (options.signal?.aborted === true) throw new AbortedError();
@@ -71,18 +91,18 @@ export class ApiClient {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(options.body);
     }
-    if (method === 'POST') {
-      const key = options.idempotencyKey ?? this.newIdempotencyKey();
-      if (!isValidIdempotencyKey(key)) throw new RangeError('invalid Idempotency-Key');
-      headers['Idempotency-Key'] = key;
+    if (options.method === 'POST') {
+      if (!isValidIdempotencyKey(options.idempotencyKey)) throw new RangeError('invalid Idempotency-Key');
+      headers['Idempotency-Key'] = options.idempotencyKey;
     }
 
     const url = this.url(options.path, options.query);
+    const epoch = this.epoch;
     const timeout = new AbortController();
     const timer = setTimeout(() => { timeout.abort(); }, timeoutMs);
-    const signal = AbortSignal.any(options.signal === undefined ? [timeout.signal] : [options.signal, timeout.signal]);
 
     try {
+      const signal = anySignal(options.signal === undefined ? [timeout.signal] : [options.signal, timeout.signal]);
       let response: Response;
       try {
         response = await (this.opts.fetch ?? fetch)(url, {
@@ -95,53 +115,61 @@ export class ApiClient {
           signal,
         });
       } catch (error) {
-        throw this.classify(error, options.signal, timeout.signal, timeoutMs);
+        throw this.classify(error, options.signal, timeout.signal, timeoutMs, unsafe);
       }
-      const parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs);
+      const parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs, unsafe);
       if (!response.ok) {
         const err = apiErrorFrom(response.status, parsed);
         if (response.status === 401 && err.code === 'unauthenticated' && options.skipUnauthenticatedHandler !== true) {
-          this.fireUnauthenticated();
+          this.fireUnauthenticated(epoch);
         }
         throw err;
       }
-      return options.parse(parsed);
+      try {
+        return options.parse(parsed);
+      } catch (error) {
+        // A 2xx the client cannot read: for an unsafe request the action may well have happened.
+        if (error instanceof ApiError) throw error;
+        throw new ApiError({ code: 'invalid_response', status: response.status, message: 'the answer did not match the contract', mayHaveBeenApplied: unsafe, cause: error });
+      }
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private classify(error: unknown, caller: AbortSignal | undefined, own: AbortSignal, timeoutMs: number): Error {
+  private classify(error: unknown, caller: AbortSignal | undefined, own: AbortSignal, timeoutMs: number, unsafe: boolean): Error {
     if (caller?.aborted === true) return new AbortedError();
-    if (own.aborted) return new TimeoutError(timeoutMs);
-    return new NetworkError(error);
+    if (own.aborted) return new TimeoutError(timeoutMs, unsafe);
+    return new NetworkError(error, unsafe);
   }
 
-  private fireUnauthenticated(): void {
+  private fireUnauthenticated(epoch: number): void {
+    // A 401 of an older session (a slow request that started before the user signed in again) says nothing about this one.
+    if (epoch !== this.epoch) return;
     // Once: ten parallel queries that all get 401 must not trigger ten redirects, and a failing sign-in page must not loop.
     if (this.unauthenticatedFired) return;
     this.unauthenticatedFired = true;
     this.opts.onUnauthenticated?.();
   }
 
-  private async readBody(response: Response, caller: AbortSignal | undefined, own: AbortSignal, timeoutMs: number): Promise<unknown> {
+  private async readBody(response: Response, caller: AbortSignal | undefined, own: AbortSignal, timeoutMs: number, unsafe: boolean): Promise<unknown> {
     if (response.status === 204 || response.status === 205) return undefined;
     let text: string;
     try {
       text = await response.text();
     } catch (error) {
-      throw this.classify(error, caller, own, timeoutMs);
+      throw this.classify(error, caller, own, timeoutMs, unsafe);
     }
     if (text === '') return undefined;
     try {
       return JSON.parse(text) as unknown;
     } catch {
       if (!response.ok) return undefined;
-      throw new ApiError({ code: 'invalid_response', status: response.status, message: 'response is not JSON' });
+      throw new ApiError({ code: 'invalid_response', status: response.status, message: 'response is not JSON', mayHaveBeenApplied: unsafe });
     }
   }
 
-  private url(path: string, query: RequestOptions<unknown>['query']): string {
+  private url(path: string, query: BaseRequest<unknown>['query']): string {
     if (!path.startsWith('/')) throw new RangeError('path must start with "/"');
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined) params.set(k, String(v));

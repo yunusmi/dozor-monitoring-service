@@ -1,9 +1,15 @@
 import { render, type RenderResult } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { createApp, type BootOptions, type BootResult } from '../boot';
 import type { ModuleLoaders } from '../features/registry';
-import { createFakeBootstrap, FAKE_SNAPSHOT, type FakeBootstrapOptions } from '../session/fake';
+import { setErrorSink } from '../report';
+import { createFakeBootstrap, FAKE_SNAPSHOT, type FakeBootstrap, type FakeBootstrapOptions } from '../session/fake';
 import type { SessionCompany, SessionSnapshot } from '../session/types';
+
+/** Errors that the app survived (a throwing badge of the flaky fixture, a failed feature): collected, not thrown into the test runner. */
+export const reportedErrors: unknown[] = [];
+setErrorSink((e) => { reportedErrors.push(e); });
 
 export const fixtureLoaders: ModuleLoaders = import.meta.glob('./fixtures/features/*/feature.ts');
 
@@ -54,15 +60,19 @@ export interface TestAppOptions {
   width?: number;
   fake?: FakeBootstrapOptions;
   boot?: Partial<BootOptions>;
+  /** React StrictMode (double effects), as in main.tsx. */
+  strictMode?: boolean;
 }
 
 export interface TestApp extends RenderResult {
   app: BootResult;
   viewport: Viewport;
+  fake: FakeBootstrap;
 }
 
 export async function renderApp(options: TestAppOptions = {}): Promise<TestApp> {
   const viewport = installViewport(options.width ?? 1440);
+  const fake = createFakeBootstrap(options.fake);
   const app = await createApp({
     loaders: fixtureLoaders,
     strict: true,
@@ -70,11 +80,13 @@ export async function renderApp(options: TestAppOptions = {}): Promise<TestApp> 
     csrf: { strategy: 'none' },
     timeZonePolicy: 'profile-first',
     companiesPath: '/me/orgs',
-    bootstrap: createFakeBootstrap(options.fake),
+    bootstrap: fake,
     wsUrl: null,
+    // no cross-tab channel unless a test brings one
+    createChannel: undefined,
     history: createMemoryHistory({ initialEntries: [options.path ?? '/incidents'] }),
     ...options.boot,
   });
-  const result = render(app.element);
-  return { ...result, app, viewport };
+  const result = render(options.strictMode === true ? <StrictMode>{app.element}</StrictMode> : app.element);
+  return { ...result, app, viewport, fake };
 }

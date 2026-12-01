@@ -1,9 +1,9 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENV, FakeChannelHub, FakeLocks, FakeSocket, FakeVisibility, ORG, OTHER_ENV, SERVICE, serviceState } from './fakes';
 import { InvalidationBatcher } from './invalidation';
 import { queryKey } from './keys';
-import { startRealtime, type Realtime } from './realtime';
+import { startRealtime, type Realtime, type RealtimeOptions } from './realtime';
 
 const scope = { orgId: ORG, envId: ENV } as const;
 const keys = {
@@ -16,9 +16,13 @@ const keys = {
   foreign: ['something-else', ORG, ENV, 'services'],
 };
 
+function seed(qc: QueryClient): void {
+  for (const key of Object.values(keys)) qc.setQueryData(key, { fresh: true });
+}
+
 function seededClient(): QueryClient {
   const qc = new QueryClient();
-  for (const key of Object.values(keys)) qc.setQueryData(key, { fresh: true });
+  seed(qc);
   return qc;
 }
 
@@ -29,6 +33,12 @@ function stale(qc: QueryClient): string[] {
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
+/** The refetch that every open triggers (events of the gap) is not what these tests look at: let it happen, then start clean. */
+async function afterOpenResync(qcs: QueryClient[]): Promise<void> {
+  await vi.advanceTimersByTimeAsync(300);
+  for (const qc of qcs) seed(qc);
+}
+
 describe('InvalidationBatcher', () => {
   it('invalidates only matching org, env (or company-wide) and resource, and only after the window', async () => {
     const qc = seededClient();
@@ -36,7 +46,6 @@ describe('InvalidationBatcher', () => {
     batcher.add({ resources: new Set(['services']), envId: ENV });
     expect(stale(qc)).toEqual([]);
     await vi.advanceTimersByTimeAsync(250);
-    // services of this env and the company-wide key; not another env, not another org, not another resource, not a foreign key root
     expect(stale(qc).sort()).toEqual(['companyWide', 'services']);
   });
 
@@ -75,23 +84,105 @@ describe('InvalidationBatcher', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(stale(qc)).toEqual([]);
   });
+
+  it('a high-volume event waits the long window; a normal event that arrives later pulls the flush forward', async () => {
+    const qc = seededClient();
+    const batcher = new InvalidationBatcher(qc, ORG, 250, 3000);
+    batcher.add({ resources: new Set(['services']), envId: ENV, slow: true });
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(stale(qc)).toEqual([]);
+    batcher.add({ resources: new Set(['incidents']), envId: ENV });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(stale(qc).sort()).toEqual(['companyWide', 'incidents', 'services']);
+  });
 });
 
-interface Tab {
-  qc: QueryClient;
-  rt: Realtime;
-  visibility: FakeVisibility;
+// C2: with an event every 100 ms and an API that needs 400 ms, the old batcher cancelled the running refetch at every flush:
+// 17 started, 16 aborted, 0 completed, the screen never changed.
+describe('a steady stream of events does not starve the refetch (real QueryClient, an active observer, a slow queryFn)', () => {
+  function observed(durationMs: number) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+    const stats = { started: 0, aborted: 0, completed: 0, version: 0 };
+    const observer = new QueryObserver(qc, {
+      queryKey: keys.services,
+      queryFn: ({ signal }) =>
+        new Promise<{ version: number }>((resolve) => {
+          stats.started += 1;
+          const timer = setTimeout(() => { stats.completed += 1; stats.version += 1; resolve({ version: stats.version }); }, durationMs);
+          signal.addEventListener('abort', () => { stats.aborted += 1; clearTimeout(timer); });
+        }),
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    return { qc, stats, observer, unsubscribe };
+  }
+
+  it('refetches complete while events keep coming, and nothing is aborted', async () => {
+    const { qc, stats, observer, unsubscribe } = observed(400);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(stats.completed).toBe(1);
+    const batcher = new InvalidationBatcher(qc, ORG, 250, 3000);
+    for (let t = 0; t < 6000; t += 100) {
+      batcher.add({ resources: new Set(['services']), envId: ENV });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stats.aborted).toBe(0);
+    expect(stats.completed).toBeGreaterThanOrEqual(5);
+    expect(observer.getCurrentResult().data).toEqual({ version: stats.completed });
+    batcher.dispose();
+    unsubscribe();
+  });
+
+  it('an event that arrives while a fetch runs still causes ONE more fetch afterwards (that fetch may have read older data)', async () => {
+    const { qc, stats, unsubscribe } = observed(400);
+    await vi.advanceTimersByTimeAsync(400);
+    const batcher = new InvalidationBatcher(qc, ORG, 100, 3000);
+    batcher.add({ resources: new Set(['services']), envId: ENV });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(stats.started).toBe(2);
+    // the second fetch is running; a new event comes in the middle of it
+    batcher.add({ resources: new Set(['services']), envId: ENV });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(stats.started).toBe(2);
+    expect(stats.aborted).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    // the first refetch, the one the event interrupted nothing of, and ONE trailing refetch for the event that came mid-fetch
+    expect(stats.started).toBe(3);
+    expect(stats.completed).toBe(3);
+    batcher.dispose();
+    unsubscribe();
+  });
+
+  it('check.result events are applied lazily: five seconds of them cost two fetches, not twenty', async () => {
+    const { qc, stats, unsubscribe } = observed(50);
+    await vi.advanceTimersByTimeAsync(50);
+    const batcher = new InvalidationBatcher(qc, ORG, 250, 3000);
+    for (let t = 0; t < 5000; t += 100) {
+      batcher.add({ resources: new Set(['services']), envId: ENV, slow: true });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(stats.started - 1).toBeLessThanOrEqual(3);
+    batcher.dispose();
+    unsubscribe();
+  });
+});
+
+function base(qc: QueryClient, sockets: FakeSocket[], extra: Partial<RealtimeOptions> = {}): RealtimeOptions {
+  return {
+    queryClient: qc, orgId: ORG, envIds: [ENV], url: 'ws://x', visibility: new FakeVisibility(), random: () => 0,
+    createSocket: (u) => { const s = new FakeSocket(u); sockets.push(s); return s; },
+    ...extra,
+  };
 }
 
 describe('startRealtime: events invalidate the right queries', () => {
-  it('a service.state event makes services and overview stale in this env, nothing else', async () => {
+  it('a service.state event makes services stale in this env and the company-wide key, nothing else', async () => {
     const qc = seededClient();
     const sockets: FakeSocket[] = [];
-    const rt = startRealtime({
-      queryClient: qc, orgId: ORG, envIds: [ENV], url: 'ws://x', visibility: new FakeVisibility(), random: () => 0,
-      createSocket: (u) => { const s = new FakeSocket(u); sockets.push(s); return s; },
-    });
+    const rt = startRealtime(base(qc, sockets));
     sockets[0]?.open();
+    await afterOpenResync([qc]);
     sockets[0]?.receive(serviceState());
     await vi.advanceTimersByTimeAsync(300);
     expect(stale(qc).sort()).toEqual(['companyWide', 'services']);
@@ -101,11 +192,9 @@ describe('startRealtime: events invalidate the right queries', () => {
   it('an unknown event type invalidates nothing and does not break the connection', async () => {
     const qc = seededClient();
     const sockets: FakeSocket[] = [];
-    const rt = startRealtime({
-      queryClient: qc, orgId: ORG, envIds: [ENV], url: 'ws://x', visibility: new FakeVisibility(),
-      createSocket: (u) => { const s = new FakeSocket(u); sockets.push(s); return s; },
-    });
+    const rt = startRealtime(base(qc, sockets));
     sockets[0]?.open();
+    await afterOpenResync([qc]);
     sockets[0]?.receive({ type: 'brand.new', org_id: ORG, env_id: ENV, at: '2026-12-01T10:00:00.000Z', data: {} });
     await vi.advanceTimersByTimeAsync(300);
     expect(stale(qc)).toEqual([]);
@@ -113,15 +202,24 @@ describe('startRealtime: events invalidate the right queries', () => {
     rt.stop();
   });
 
-  it('after a reconnect everything of the org is refetched (events in the gap are lost)', async () => {
+  // CHANGED (was: "after the first open nothing is stale"): data is loaded before the socket opens, so the first open must resync.
+  it('the very first open refetches everything: an incident opened between the data load and the socket open must show', async () => {
     const qc = seededClient();
     const sockets: FakeSocket[] = [];
-    const rt = startRealtime({
-      queryClient: qc, orgId: ORG, envIds: [ENV], url: 'ws://x', visibility: new FakeVisibility(), random: () => 0,
-      createSocket: (u) => { const s = new FakeSocket(u); sockets.push(s); return s; },
-    });
+    const rt = startRealtime(base(qc, sockets));
+    await vi.advanceTimersByTimeAsync(1500);
     sockets[0]?.open();
     await vi.advanceTimersByTimeAsync(300);
+    expect(stale(qc).sort()).toEqual(['agents', 'companyWide', 'incidents', 'otherEnvServices', 'services']);
+    rt.stop();
+  });
+
+  it('after a reconnect everything of the org is refetched again (events in the gap are lost)', async () => {
+    const qc = seededClient();
+    const sockets: FakeSocket[] = [];
+    const rt = startRealtime(base(qc, sockets, { resyncMinMs: 1000 }));
+    sockets[0]?.open();
+    await afterOpenResync([qc]);
     expect(stale(qc)).toEqual([]);
     sockets[0]?.drop();
     await vi.advanceTimersByTimeAsync(1000);
@@ -131,15 +229,34 @@ describe('startRealtime: events invalidate the right queries', () => {
     rt.stop();
   });
 
+  // I3: a server that accepts and closes in a loop must not make every tab refetch everything on every connection.
+  it('resyncs are throttled: a flapping connection costs one full refetch per interval, and the last request is not lost', async () => {
+    const qc = seededClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    const sockets: FakeSocket[] = [];
+    const rt = startRealtime(base(qc, sockets, { resyncMinMs: 10_000 }));
+    // random() = 0 gives the delays 500, 1000, 2000, 4000, 8000 ms between the six connections (about 15.5 s in all)
+    const delays = [500, 1000, 2000, 4000, 8000, 0];
+    for (let i = 0; i < 6; i += 1) {
+      sockets[i]?.open();
+      sockets[i]?.drop();
+      await vi.advanceTimersByTimeAsync(delays[i] ?? 0);
+    }
+    expect(sockets).toHaveLength(6);
+    await vi.advanceTimersByTimeAsync(40_000);
+    // six opens, but only: the first at once, one delayed to the end of its interval, and the last one's own request
+    expect(spy.mock.calls.length).toBe(3);
+    expect(stale(qc).length).toBeGreaterThan(0);
+    rt.stop();
+  });
+
   it('stop() closes the socket and the channel; later events do nothing', async () => {
     const qc = seededClient();
     const hub = new FakeChannelHub();
     const sockets: FakeSocket[] = [];
-    const rt = startRealtime({
-      queryClient: qc, orgId: ORG, envIds: [ENV], url: 'ws://x', visibility: new FakeVisibility(), createChannel: hub.create,
-      createSocket: (u) => { const s = new FakeSocket(u); sockets.push(s); return s; },
-    });
+    const rt = startRealtime(base(qc, sockets, { createChannel: hub.create }));
     sockets[0]?.open();
+    await afterOpenResync([qc]);
     rt.stop();
     expect(sockets[0]?.closedWith).toBe(1000);
     sockets[0]?.receive(serviceState());
@@ -147,17 +264,36 @@ describe('startRealtime: events invalidate the right queries', () => {
     expect(stale(qc)).toEqual([]);
     rt.stop();
   });
+
+  it('a refusal of the subscription is handed to the owner (to re-probe the session), the socket stays stopped', async () => {
+    const qc = seededClient();
+    const sockets: FakeSocket[] = [];
+    const onRejected = vi.fn();
+    const rt = startRealtime(base(qc, sockets, { onRejected }));
+    sockets[0]?.open();
+    sockets[0]?.drop(4403);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(onRejected).toHaveBeenCalledTimes(1);
+    expect(sockets).toHaveLength(1);
+    rt.stop();
+  });
 });
 
+interface Tab {
+  qc: QueryClient;
+  rt: Realtime;
+  visibility: FakeVisibility;
+}
+
 describe('startRealtime: several tabs, one socket', () => {
-  function tabs(count: number, options: { locks: FakeLocks | undefined; hub: FakeChannelHub; sockets: FakeSocket[] }): Tab[] {
+  function tabs(count: number, options: { locks: FakeLocks | undefined; hub: FakeChannelHub; sockets: FakeSocket[]; envIds?: string[] }): Tab[] {
     return Array.from({ length: count }, () => {
       const visibility = new FakeVisibility();
       const qc = seededClient();
       const rt = startRealtime({
-        queryClient: qc, orgId: ORG, envIds: [ENV], url: 'ws://x', visibility, random: () => 0,
+        ...base(qc, options.sockets, { visibility }),
+        envIds: options.envIds ?? [ENV],
         locks: options.locks, createChannel: options.hub.create, hiddenGraceMs: 60_000,
-        createSocket: (u) => { const s = new FakeSocket(u); options.sockets.push(s); return s; },
       });
       return { qc, rt, visibility };
     });
@@ -165,24 +301,47 @@ describe('startRealtime: several tabs, one socket', () => {
 
   it('three tabs open exactly one socket; its event invalidates all three caches', async () => {
     const sockets: FakeSocket[] = [];
-    const [a, b, c] = tabs(3, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
+    const all = tabs(3, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
+    const [a, b, c] = all;
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets).toHaveLength(1);
     expect([a?.rt.isLeader(), b?.rt.isLeader(), c?.rt.isLeader()]).toEqual([true, false, false]);
     sockets[0]?.open();
+    await afterOpenResync(all.map((t) => t.qc));
     sockets[0]?.receive(serviceState());
     await vi.advanceTimersByTimeAsync(300);
-    for (const tab of [a, b, c]) expect(stale(tab?.qc ?? new QueryClient()).sort()).toEqual(['companyWide', 'services']);
-    for (const tab of [a, b, c]) tab?.rt.stop();
+    for (const tab of all) expect(stale(tab.qc).sort()).toEqual(['companyWide', 'services']);
+    for (const tab of all) tab.rt.stop();
+  });
+
+  // C1: the leader used to subscribe only to ITS tab's environment, so a tab on another environment never got an update.
+  it('tab A on production (leader) and tab B on staging: one socket subscribed to BOTH environments, and an event of staging reaches B', async () => {
+    const sockets: FakeSocket[] = [];
+    const all = tabs(2, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets, envIds: [ENV, OTHER_ENV] });
+    const [a, b] = all;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    sockets[0]?.open();
+    expect(JSON.parse(sockets[0]?.sent[0] ?? 'null')).toEqual({ type: 'subscribe', org_id: ORG, env_ids: [ENV, OTHER_ENV] });
+    await afterOpenResync(all.map((t) => t.qc));
+    sockets[0]?.receive(serviceState({ env_id: OTHER_ENV }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(stale(b?.qc ?? new QueryClient())).toContain('otherEnvServices');
+    expect(stale(a?.qc ?? new QueryClient())).toContain('otherEnvServices');
+    expect(stale(b?.qc ?? new QueryClient())).not.toContain('services');
+    a?.rt.stop();
+    b?.rt.stop();
   });
 
   it('the event is applied once per tab, not twice (no duplicates through the channel)', async () => {
     const sockets: FakeSocket[] = [];
-    const [a, b] = tabs(2, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
-    const spyA = vi.spyOn(a?.qc ?? new QueryClient(), 'invalidateQueries');
-    const spyB = vi.spyOn(b?.qc ?? new QueryClient(), 'invalidateQueries');
+    const all = tabs(2, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
+    const [a, b] = all;
     await vi.advanceTimersByTimeAsync(0);
     sockets[0]?.open();
+    await afterOpenResync(all.map((t) => t.qc));
+    const spyA = vi.spyOn(a?.qc ?? new QueryClient(), 'invalidateQueries');
+    const spyB = vi.spyOn(b?.qc ?? new QueryClient(), 'invalidateQueries');
     sockets[0]?.receive(serviceState());
     await vi.advanceTimersByTimeAsync(300);
     expect(spyA).toHaveBeenCalledTimes(1);
@@ -191,15 +350,20 @@ describe('startRealtime: several tabs, one socket', () => {
     b?.rt.stop();
   });
 
-  it('when the leader tab closes, another tab takes over, opens a socket and refetches everything', async () => {
+  it('when the leader tab closes, another tab takes over; its socket open refetches everything', async () => {
     const sockets: FakeSocket[] = [];
     const [a, b] = tabs(2, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
     await vi.advanceTimersByTimeAsync(0);
     sockets[0]?.open();
+    await afterOpenResync([a?.qc ?? new QueryClient(), b?.qc ?? new QueryClient()]);
     a?.rt.stop();
     await vi.advanceTimersByTimeAsync(300);
     expect(sockets).toHaveLength(2);
     expect(b?.rt.isLeader()).toBe(true);
+    // the new socket is not open yet: nothing is refetched BEFORE it opens (that would be a refetch of data older than the gap)
+    expect(stale(b?.qc ?? new QueryClient())).toEqual([]);
+    sockets[1]?.open();
+    await vi.advanceTimersByTimeAsync(11_000);
     expect(stale(b?.qc ?? new QueryClient()).length).toBeGreaterThan(3);
     b?.rt.stop();
   });
@@ -226,6 +390,7 @@ describe('startRealtime: several tabs, one socket', () => {
     const [a] = tabs(1, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
     await vi.advanceTimersByTimeAsync(0);
     sockets[0]?.open();
+    await afterOpenResync([a?.qc ?? new QueryClient()]);
     a?.visibility.set(true);
     await vi.advanceTimersByTimeAsync(30_000);
     a?.visibility.set(false);
@@ -238,9 +403,11 @@ describe('startRealtime: several tabs, one socket', () => {
 
   it('a tab that was hidden longer than the grace period refetches everything when it is shown again', async () => {
     const sockets: FakeSocket[] = [];
-    const [a, b] = tabs(2, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
+    const all = tabs(2, { locks: new FakeLocks(), hub: new FakeChannelHub(), sockets });
+    const [a, b] = all;
     await vi.advanceTimersByTimeAsync(0);
     sockets[0]?.open();
+    await afterOpenResync(all.map((t) => t.qc));
     b?.visibility.set(true);
     await vi.advanceTimersByTimeAsync(61_000);
     expect(stale(b?.qc ?? new QueryClient())).toEqual([]);
@@ -257,13 +424,10 @@ describe('startRealtime: several tabs, one socket', () => {
     const hub = new FakeChannelHub();
     const visibility = new FakeVisibility();
     visibility.hidden = true;
-    const qc = seededClient();
-    const rt = startRealtime({
-      queryClient: qc, orgId: ORG, envIds: [ENV], url: 'ws://x', visibility, locks, createChannel: hub.create, hiddenGraceMs: 1000,
-      createSocket: (u) => { const s = new FakeSocket(u); sockets.push(s); return s; },
-    });
+    const rt = startRealtime({ ...base(seededClient(), sockets, { visibility }), locks, createChannel: hub.create, hiddenGraceMs: 1000 });
     await vi.advanceTimersByTimeAsync(2000);
     expect(rt.isLeader()).toBe(false);
+    expect(sockets).toHaveLength(0);
     rt.stop();
   });
 
@@ -282,11 +446,61 @@ describe('startRealtime: several tabs, one socket', () => {
     const sockets: FakeSocket[] = [];
     const [a] = tabs(1, { locks: new FakeLocks(), hub, sockets });
     await vi.advanceTimersByTimeAsync(0);
-    spy.postMessage({ kind: 'invalidate', resources: 5, envId: 1 });
+    spy.postMessage({ kind: 'invalidate', resources: 5, envId: 1, slow: false });
+    spy.postMessage({ kind: 'invalidate', resources: 'all', envId: null });
     spy.postMessage('x');
     spy.postMessage(null);
     await vi.advanceTimersByTimeAsync(300);
     expect(stale(a?.qc ?? new QueryClient())).toEqual([]);
     a?.rt.stop();
+  });
+});
+
+// I9 and minor 8, 9: nothing in the live connection may take the panel down or leave the tab without updates for good.
+describe('startRealtime survives failures', () => {
+  it('a lock call that fails falls back to an own socket and reports the error', async () => {
+    const sockets: FakeSocket[] = [];
+    const errors: unknown[] = [];
+    const locks = { request: () => Promise.reject(new Error('locks are broken')) };
+    const rt = startRealtime({ ...base(seededClient(), sockets), locks, createChannel: new FakeChannelHub().create, onError: (e) => errors.push(e) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(errors).toHaveLength(1);
+    expect(sockets).toHaveLength(1);
+    expect(rt.isLeader()).toBe(true);
+    rt.stop();
+  });
+
+  it('a socket constructor that throws is reported and the tab keeps trying (it is not left a "leader" without a socket)', async () => {
+    let attempts = 0;
+    const sockets: FakeSocket[] = [];
+    const errors: unknown[] = [];
+    const rt = startRealtime({
+      ...base(seededClient(), sockets, { onError: (e) => errors.push(e) }),
+      createSocket: (u) => {
+        attempts += 1;
+        if (attempts === 1) throw new TypeError('blocked');
+        const s = new FakeSocket(u);
+        sockets.push(s);
+        return s;
+      },
+    });
+    expect(errors).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sockets).toHaveLength(1);
+    rt.stop();
+  });
+
+  it('stop() right after a start while the lock is taken leaves no waiting request behind', async () => {
+    const locks = new FakeLocks();
+    const sockets: FakeSocket[] = [];
+    const first = startRealtime({ ...base(seededClient(), sockets), locks });
+    await vi.advanceTimersByTimeAsync(0);
+    const second = startRealtime({ ...base(seededClient(), sockets), locks });
+    second.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    first.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    expect(second.isLeader()).toBe(false);
   });
 });

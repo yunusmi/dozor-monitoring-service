@@ -991,7 +991,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -999,7 +999,9 @@
         "values never logged",
         "HMAC-SHA256 signing and constant-time verification for outgoing webhooks and Telegram/heartbeat tokens"
       ],
-      "evidence": [],
+      "evidence": [
+        "merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

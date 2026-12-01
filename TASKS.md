@@ -17,10 +17,10 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
+| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🔍 IN_REVIEW | cdadf6e on the branch (merge waits for the running gate): 610 of 611 core tests, the failing one is the wall-clock test removed by T-016 |  |
 | T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered | critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: block lifted; Q-42 and Q-44 answered | a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
-| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (09c4868), check-diff OK |  |
+| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🔍 IN_REVIEW | 3b3e3e0 on the branch (merge waits for the running gate): 584 core tests; NO green gate (cut by the executor's own timeout); mutation partial, template.ts and tz.ts none |  |
 | T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🔍 IN_REVIEW | review round 3: accepted at c095b25, nothing critical or important; VERIFIED waits for a green gate on main (red because of the wall-clock test of T-016) |  |
 | T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🔍 IN_REVIEW | round 2 fixes and Q-34, Q-39 merged (a0f7ef4): 558 core tests, gate GREEN in the branch, 413 of 421 mutants killed; check-diff 15 files OK |  |
 | T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK |  |
@@ -36,7 +36,7 @@
 | T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016 | ⬜ TODO |  |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⬜ TODO |  |  |
-| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
+| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🔍 IN_REVIEW | 832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times |  |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
 | T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030, T-031 | ⬜ TODO |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
@@ -181,4 +181,5 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-46** API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report)
 - **Q-47** Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics?
 - **Q-48** Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email
-- **Q-51** To confirm (T-016): SLO and maintenance are denied to members with a limited scope; environments are company-level, so a limited admin may not edit them; viewing org-wide objects by a limited member is denied too; is an invite usable after the inviter lost the right to invite; are host names with _ allowed
+- **Q-51** To confirm (T-016): SLO and maintenance are denied to members with a limited scope; environments are company-level, so a limited admin may not edit them; viewing org-wide objects by a limited member is denied too; is an invite usable after the inviter lost the right to invite; are host names with _ allowed; a service that lives in dev and prod: may a dev-only member see it (data of dev only)?
+- **Q-52** Notifications, choices of T-014 to confirm: a broken stored routing strategy falls back to union; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future (clock difference) is sent and reported; values of clock skew, maximum wait, maximum steps and delay

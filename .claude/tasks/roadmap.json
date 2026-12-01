@@ -298,7 +298,12 @@
     },
     {
       "id": "Q-51",
-      "text": "To confirm (T-016): SLO and maintenance are denied to members with a limited scope; environments are company-level, so a limited admin may not edit them; viewing org-wide objects by a limited member is denied too; is an invite usable after the inviter lost the right to invite; are host names with _ allowed",
+      "text": "To confirm (T-016): SLO and maintenance are denied to members with a limited scope; environments are company-level, so a limited admin may not edit them; viewing org-wide objects by a limited member is denied too; is an invite usable after the inviter lost the right to invite; are host names with _ allowed; a service that lives in dev and prod: may a dev-only member see it (data of dev only)?",
+      "status": "open"
+    },
+    {
+      "id": "Q-52",
+      "text": "Notifications, choices of T-014 to confirm: a broken stored routing strategy falls back to union; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future (clock difference) is sent and reported; values of clock skew, maximum wait, maximum steps and delay",
       "status": "open"
     }
   ],
@@ -565,7 +570,7 @@
       "owns": [
         "packages/core/src/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
         "two-level thresholds incl. inverted SSL",
@@ -577,7 +582,8 @@
       "evidence": [
         "core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge",
         "round 1 fixes merged (6dc6368): 329 core tests in the branch, check-diff OK, gate GREEN",
-        "owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED"
+        "owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED",
+        "cdadf6e on the branch (merge waits for the running gate): 610 of 611 core tests, the failing one is the wall-clock test removed by T-016"
       ],
       "review": "round 2: changes requested, no critical: N-1, N-2 (what a started run covers), N-3 (cost of DST days)",
       "blockers": [],
@@ -690,7 +696,7 @@
       "owns": [
         "packages/core/src/notify/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "backoff 30s*2^(n-1), 60 min expiry, attempt limit as a parameter; routes event x channel; quiet hours except critical; only_on_shift; safe template renderer with variables of N5",
         "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
@@ -698,7 +704,8 @@
       ],
       "evidence": [
         "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge",
-        "round 1 fixes merged (09c4868), check-diff OK"
+        "round 1 fixes merged (09c4868), check-diff OK",
+        "3b3e3e0 on the branch (merge waits for the running gate): 584 core tests; NO green gate (cut by the executor's own timeout); mutation partial, template.ts and tz.ts none"
       ],
       "review": "round 2: changes requested, no critical: I8 not fixed, N1-N3 (fail closed loses critical alerts)",
       "blockers": [],
@@ -959,7 +966,8 @@
         "hypertable, aggregates and retention as plain SQL in sequelize-cli migrations; bulk inserts of results bounded",
         "schedules.anchor_date date not null, handoff_dow 1..7 (Q-32)",
         "Q-49 variant a, FIRST step is a proof on the stand: security-barrier views by app.org_id made from one template, no rights of the app role on the hypertable, chunks, aggregates and materialization tables, no USAGE on _timescaledb_internal, leaky functions cannot see foreign rows, a view without app.org_id returns nothing; compression, retention and aggregates work; if the proof fails, stop and report",
-        "a catalog test reads every grant in the database and fails when the app role gets access to the table, a chunk or an internal table, also for chunks created later"
+        "a catalog test reads every grant in the database and fails when the app role gets access to the table, a chunk or an internal table, also for chunks created later",
+        "outbox (from T-014): status, attempts, max_attempts, created_at; nullable due_at, next_retry_at, last_attempt_at, retry_delay_ms bigint; next_retry_at is NULL on insert"
       ],
       "evidence": [],
       "review": null,
@@ -1259,13 +1267,15 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
         "tests against local servers"
       ],
-      "evidence": [],
+      "evidence": [
+        "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1583,7 +1593,8 @@
         "no duplicates with two instances",
         "expiry without sending",
         "webhook HMAC and SSRF protection",
-        "outbox relay publishes with confirms; retries are next_retry_at in Postgres; a lost broker loses nothing"
+        "outbox relay publishes with confirms; retries are next_retry_at in Postgres; a lost broker loses nothing",
+        "outbox poll (from T-014): pending AND (next_retry_at is null OR <= now OR created_at > now + skew OR last_attempt_at > now + skew); now comes from Postgres; the `store` of a decision is always written, `problems` are always logged; an unrenderable template has a built-in text"
       ],
       "evidence": [],
       "review": null,
@@ -2977,7 +2988,8 @@
       "status": "TODO",
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
-        "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded"
+        "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded",
+        "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it"
       ],
       "evidence": [],
       "review": null,

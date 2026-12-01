@@ -3133,7 +3133,7 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
@@ -3145,7 +3145,8 @@
         "215513a on the branch: 297 tests, Mailpit 2 of 2 on the stand, gate GREEN in the branch (agent's report)",
         "rework by opus",
         "310ea8e on the branch: own SMTP dialogue on node:net and node:tls (nodemailer only composes), C1, I1-I4, M1-M9; 730 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report); went on after one shell parse error",
-        "second and last fix attempt"
+        "second and last fix attempt",
+        "79ba718 on the branch: R1, N1 (narrower than ordered: any 2xx at QUIT would bring I1 back), N2, N4, N5; 786 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report)"
       ],
       "review": "round 2: no critical; R1 blocks (a race at the final answer over TLS), N1, N2, N4 not blocking",
       "blockers": [],

@@ -115,7 +115,7 @@ describe('headers', () => {
 
   it.each([
     'Host', 'host', 'HOST', 'Connection', 'Keep-Alive', 'Proxy-Connection', 'Proxy-Authorization', 'TE', 'Trailer', 'Transfer-Encoding',
-    'Content-Length', 'Upgrade', 'Expect', 'HTTP2-Settings',
+    'Content-Length', 'Upgrade', 'Expect', 'HTTP2-Settings', '__proto__',
   ])('refuses %s', (name) => {
     expect(keys([header(name)])).toEqual(['checks.config.header_forbidden']);
   });

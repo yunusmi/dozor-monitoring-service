@@ -17,6 +17,7 @@ const MAX_TOTAL = 8192;
 const FORBIDDEN: ReadonlySet<string> = new Set([
   'host', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'proxy-authenticate', 'te', 'trailer',
   'transfer-encoding', 'content-length', 'upgrade', 'expect', 'http2-settings',
+  '__proto__', // not a header: assigned to an object it would be lost silently
 ]);
 
 // Their value is a secret even if the caller has not marked it.

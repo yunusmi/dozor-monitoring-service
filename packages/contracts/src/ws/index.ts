@@ -1,9 +1,9 @@
 // WebSocket `wss://dozor.dev/ws`: a client subscribes to a company and its environments; the server pushes events and
 // the client invalidates the matching query (API.md). Events carry ids and the new state, not whole documents.
 import { z } from 'zod';
-import { AgentStatusValue, CheckKind, IncidentStatus, ServiceState, Severity, Timestamp, Uuid, text } from '../common/index.ts';
+import { toClient, LIMITS, AgentStatusValue, CheckKind, IncidentStatus, ServiceState, Severity, Timestamp, Uuid, text } from '../common/index.ts';
 
-export const MAX_WS_ENVS = 100;
+export const MAX_WS_ENVS = LIMITS.environments;
 export const SubscribeMessage = z.strictObject({ type: z.literal('subscribe'), org_id: Uuid, env_ids: z.array(Uuid).max(MAX_WS_ENVS) });
 export const UnsubscribeMessage = z.strictObject({ type: z.literal('unsubscribe'), org_id: Uuid });
 export const WsClientMessage = z.discriminatedUnion('type', [SubscribeMessage, UnsubscribeMessage]);
@@ -48,8 +48,11 @@ export const WsServerEvent = z.discriminatedUnion('type', [
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEvent>;
 
+// Known types only (checked before): an unknown variant must not make a broken known event look valid.
+const CLIENT_EVENT = toClient(WsServerEvent, { unknownVariants: false });
+
 export type ParsedServerEvent =
-  | { readonly ok: true; readonly event: WsServerEvent }
+  | { readonly ok: true; readonly event: unknown }
   /** A newer server may send an event type this client does not know: skip it, do not drop the connection. */
   | { readonly ok: false; readonly reason: 'unknown_type' | 'invalid' };
 
@@ -61,6 +64,7 @@ export function parseServerEvent(raw: unknown): ParsedServerEvent {
     return { ok: false, reason: 'invalid' };
   }
   if (!KNOWN.has(raw.type)) return { ok: false, reason: 'unknown_type' };
-  const parsed = WsServerEvent.safeParse(raw);
+  // A client reads with the open schema: an enum value added later is kept, it does not fail the event.
+  const parsed = CLIENT_EVENT.safeParse(raw);
   return parsed.success ? { ok: true, event: parsed.data } : { ok: false, reason: 'invalid' };
 }

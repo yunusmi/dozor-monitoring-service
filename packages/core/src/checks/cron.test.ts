@@ -53,6 +53,15 @@ test('parse errors carry a key and parameters', () => {
   assert.equal(bad('1-2-3 * * * *'), 'checks.cron.bad_field');
   assert.equal(bad('1/2/3 * * * *'), 'checks.cron.bad_field');
   assert.equal(bad('* * * foo *'), 'checks.cron.bad_field');
+  assert.equal(bad(`${'0,'.repeat(300)}0 * * * *`), 'checks.cron.too_long');
+  assert.equal(parseCron(`${'0,'.repeat(251)}00 * * * *`).ok, true); // exactly 512 characters
+  assert.equal(bad(`${'0,'.repeat(252)}0 * * * *`), 'checks.cron.too_long'); // 513
+  for (const v of [undefined, null, 5, {}, []]) {
+    const p = parseCron(v as unknown as string);
+    assert.equal(!p.ok && p.error.key, 'checks.cron.not_a_string');
+  }
+  const long = parseCron(`${'x'.repeat(400)} * * * *`);
+  assert.equal(!long.ok && String(long.error.params['value']).length, 64);
   const r = parseCron('99 * * * *');
   assert.deepEqual(!r.ok && r.error.params, { field: 'minute', value: '99', min: 0, max: 59 });
 });
@@ -107,7 +116,7 @@ test('time zones: fixed offsets and half-hour zones', () => {
   assert.equal(isValidTimeZone('Mars/Base'), false);
 });
 
-test('DST gap: a wall time that does not exist fires at the first instant after the gap', () => {
+test('DST gap (shift): a wall time that does not exist fires later by the length of the jump', () => {
   // New York, 8 Mar 2026: 02:00 EST jumps to 03:00 EDT
   const daily = sched('30 2 * * *');
   const start = utc(2026, 3, 8, 5); // 00:00 EST

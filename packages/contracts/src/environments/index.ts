@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EnvKey, NONE, Name, QueryFlag, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { EnvKey, LIMITS, NONE, Name, QueryFlag, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
 
 export const Environment = z.object({
   id: Uuid,
@@ -36,12 +36,16 @@ export const CopyPreviewItem = z.object({
 });
 export const CopyPreview = z.object({ items: list(CopyPreviewItem, 1000) });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'environments.list', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(Environment, 100), summary: 'Environments' }),
-  defineEndpoint({ ...NONE, id: 'environments.create', method: 'POST', path: '/api/v1/environments', auth: USER, body: CreateEnvironmentRequest, response: Environment, summary: 'Create an environment' }),
-  defineEndpoint({
+/** Environments */
+export const environmentsList = defineEndpoint({ ...NONE, id: 'environments.list', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(Environment, LIMITS.environments), summary: 'Environments' });
+
+/** Create an environment */
+export const environmentsCreate = defineEndpoint({ ...NONE, id: 'environments.create', minRole: 'admin', method: 'POST', path: '/api/v1/environments', auth: USER, body: CreateEnvironmentRequest, response: Environment, summary: 'Create an environment' });
+
+/** Copy an environment with host rewriting; dry_run=true returns the preview */
+export const environmentsCopy = defineEndpoint({
     ...NONE,
-    id: 'environments.copy',
+    id: 'environments.copy', minRole: 'admin',
     method: 'POST',
     path: '/api/v1/environments/{id}/copy',
     auth: USER,
@@ -49,7 +53,9 @@ export const endpoints = [
     query: CopyEnvironmentQuery,
     body: CopyEnvironmentRequest,
     // dry_run=true answers 200 with the preview and creates nothing; otherwise 201 with the new environment.
-    response: z.union([Environment, CopyPreview]),
+    response: Environment,
+    alsoResponds: [{ status: 200, contentType: 'application/json', schema: CopyPreview, binary: false }],
     summary: 'Copy an environment with host rewriting; dry_run=true returns the preview',
-  }),
-] as const;
+  });
+
+export const endpoints = [environmentsList, environmentsCreate, environmentsCopy] as const;

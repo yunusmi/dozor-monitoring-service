@@ -21,3 +21,5 @@ paths:
 - Migrations are reversible; procedure - skill `database-migration`.
 - Heavy work runs off the request path (queue/worker); no N+1 queries.
 - Logs never contain secrets or personal data.
+- Database access is Sequelize; schema changes only through sequelize-cli migrations with a working `down`, never `sequelize.sync()`.
+- A tenant query without a transaction with `app.org_id` is a defect, whatever RLS does.

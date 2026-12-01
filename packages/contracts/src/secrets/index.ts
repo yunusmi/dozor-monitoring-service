@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { NONE, NoContent, SecretName, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { LIMITS, NONE, SecretValue, NoContent, SecretName, Timestamp, USER, Uuid, defineEndpoint, list } from '../common/index.ts';
 
 export const SECRET_TYPES = ['password', 'login', 'token', 'ca_cert'] as const;
 export const SecretType = z.enum(SECRET_TYPES);
-export const MAX_SECRET_VALUE_LENGTH = 65_536;
-export const MAX_SECRET_ENVS = 100;
+/** One value per environment plus the default (`null`). */
+export const MAX_SECRET_ENVS = LIMITS.environments + 1;
 
 /**
  * A secret as the API shows it. There is deliberately no field for the value: it is write-only. `value_env_ids`
@@ -20,7 +20,7 @@ export const Secret = z.object({
 });
 
 /** Write-only: the value of a secret for an environment (`null` = default). */
-export const SecretValueInput = z.strictObject({ env_id: Uuid.nullable(), value: text(MAX_SECRET_VALUE_LENGTH, 1) });
+export const SecretValueInput = z.strictObject({ env_id: Uuid.nullable(), value: SecretValue });
 export const CreateSecretRequest = z.strictObject({
   name: SecretName,
   type: SecretType,
@@ -34,9 +34,16 @@ export const UpdateSecretRequest = z.strictObject({
 
 const IdParams = z.strictObject({ id: Uuid });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'secrets.list', method: 'GET', path: '/api/v1/secrets', auth: USER, response: list(Secret, 1000), summary: 'Secrets (names and types, never values)' }),
-  defineEndpoint({ ...NONE, id: 'secrets.create', method: 'POST', path: '/api/v1/secrets', auth: USER, body: CreateSecretRequest, response: Secret, summary: 'Create a secret; the value is write-only' }),
-  defineEndpoint({ ...NONE, id: 'secrets.update', method: 'PATCH', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, body: UpdateSecretRequest, response: Secret, summary: 'Change a secret or replace its values' }),
-  defineEndpoint({ ...NONE, id: 'secrets.delete', method: 'DELETE', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, response: NoContent, status: 204, summary: 'Delete a secret' }),
-] as const;
+/** Secrets (names and types, never values) */
+export const secretsList = defineEndpoint({ ...NONE, id: 'secrets.list', minRole: 'admin', method: 'GET', path: '/api/v1/secrets', auth: USER, response: list(Secret, 1000), summary: 'Secrets (names and types, never values)' });
+
+/** Create a secret; the value is write-only */
+export const secretsCreate = defineEndpoint({ ...NONE, id: 'secrets.create', minRole: 'admin', method: 'POST', path: '/api/v1/secrets', auth: USER, body: CreateSecretRequest, response: Secret, summary: 'Create a secret; the value is write-only' });
+
+/** Change a secret or replace its values */
+export const secretsUpdate = defineEndpoint({ ...NONE, id: 'secrets.update', minRole: 'admin', method: 'PATCH', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, body: UpdateSecretRequest, response: Secret, summary: 'Change a secret or replace its values' });
+
+/** Delete a secret */
+export const secretsDelete = defineEndpoint({ ...NONE, id: 'secrets.delete', minRole: 'admin', method: 'DELETE', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, response: NoContent, status: 204, summary: 'Delete a secret' });
+
+export const endpoints = [secretsList, secretsCreate, secretsUpdate, secretsDelete] as const;

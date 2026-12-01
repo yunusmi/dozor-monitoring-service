@@ -11,7 +11,10 @@ export const Template = z.object({
   updated_at: Timestamp.nullable(),
 });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'templates.get', method: 'GET', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, response: Template, summary: 'Message template of an event for a channel type' }),
-  defineEndpoint({ ...NONE, id: 'templates.put', method: 'PUT', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, body: PutTemplateRequest, response: Template, summary: 'Replace a message template' }),
-] as const;
+/** Message template of an event for a channel type */
+export const templatesGet = defineEndpoint({ ...NONE, id: 'templates.get', method: 'GET', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, response: Template, summary: 'Message template of an event for a channel type' });
+
+/** Replace a message template */
+export const templatesPut = defineEndpoint({ ...NONE, id: 'templates.put', minRole: 'admin', method: 'PUT', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, body: PutTemplateRequest, response: Template, summary: 'Replace a message template' });
+
+export const endpoints = [templatesGet, templatesPut] as const;

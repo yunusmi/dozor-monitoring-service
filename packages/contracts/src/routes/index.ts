@@ -8,7 +8,10 @@ export const Routes = (m: Mode) => obj(m, { routes: z.array(Route(m)).max(MAX_RO
 export const RoutesRequest = Routes('req');
 export const RoutesResponse = Routes('res');
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'routes.get', method: 'GET', path: '/api/v1/routes', auth: USER, response: RoutesResponse, summary: 'Routing matrix' }),
-  defineEndpoint({ ...NONE, id: 'routes.put', method: 'PUT', path: '/api/v1/routes', auth: USER, body: RoutesRequest, response: RoutesResponse, summary: 'Replace the routing matrix' }),
-] as const;
+/** Routing matrix */
+export const routesGet = defineEndpoint({ ...NONE, id: 'routes.get', method: 'GET', path: '/api/v1/routes', auth: USER, response: RoutesResponse, summary: 'Routing matrix' });
+
+/** Replace the routing matrix */
+export const routesPut = defineEndpoint({ ...NONE, id: 'routes.put', minRole: 'admin', method: 'PUT', path: '/api/v1/routes', auth: USER, body: RoutesRequest, response: RoutesResponse, summary: 'Replace the routing matrix' });
+
+export const endpoints = [routesGet, routesPut] as const;

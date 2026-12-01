@@ -1,5 +1,7 @@
 // Company slug: Latin letters, digits and single hyphens. Used in addresses, so it follows DNS label rules.
 
+import { dropZeroWidth } from './text.ts';
+
 export const SLUG_MIN_LENGTH = 3;
 export const SLUG_MAX_LENGTH = 40;
 
@@ -12,16 +14,19 @@ export const DEFAULT_RESERVED_SLUGS: readonly string[] = Object.freeze([
   'admin', 'agent', 'agents', 'api', 'app', 'assets', 'auth', 'billing', 'blog', 'cdn', 'dashboard', 'docs', 'dozor',
   'ftp', 'hb', 'heartbeat', 'help', 'internal', 'login', 'logout', 'mail', 'oauth', 'root', 'signup', 'smtp',
   'static', 'status', 'support', 'system', 'web', 'ws', 'www',
-  // first segments of the API (API.md)
-  'alert-rules', 'analytics', 'checks', 'deploys', 'digest', 'environments', 'imports', 'incidents', 'invites',
-  'maintenance', 'me', 'orgs', 'public', 'routes', 'schedules', 'secrets', 'services', 'status-pages', 'templates',
+  // pages of the panel and the site next to the company address
+  'account', 'onboarding', 'register', 'settings', 'sign-in', 'sign-out', 'sign-up', 'signin', 'signout',
+  // first segments of the API (API.md); slug.test.ts compares them with the list of endpoints
+  'alert-rules', 'analytics', 'channels', 'checks', 'deploys', 'digest', 'environments', 'escalation-policies', 'imports',
+  'incidents', 'invites', 'maintenance', 'me', 'orgs', 'public', 'routes', 'schedules', 'secrets', 'services', 'slos',
+  'status-pages', 'swap-requests', 'templates',
 ]);
 
 const TRANSLIT: Readonly<Record<string, string>> = {
-  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm',
-  н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch',
-  ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', і: 'i', ї: 'yi', є: 'ye', ґ: 'g',
-  ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', đ: 'd', ł: 'l', þ: 'th',
+  'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e', 'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+  'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'shch',
+  'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya', 'і': 'i', 'ї': 'yi', 'є': 'ye', 'ґ': 'g',
+  'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 'ł': 'l', 'þ': 'th',
 };
 
 export type SlugError = 'slug_too_short' | 'slug_too_long' | 'slug_invalid_chars' | 'slug_reserved';
@@ -33,13 +38,13 @@ export function slugify(name: string): string {
   let out = '';
   // NFKC first: compatibility forms (fullwidth, ligatures) become plain letters and "й" stays one letter.
   // Lower-casing comes after it ("ẞ" -> "ß"), then transliteration, then NFKD splits accents off Latin letters.
-  for (const ch of name.normalize('NFKC').toLowerCase()) {
+  for (const ch of dropZeroWidth(name.normalize('NFKC')).toLowerCase()) {
     const t = TRANSLIT[ch];
     out += t === undefined ? ch : t;
   }
   return out
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, SLUG_MAX_LENGTH)

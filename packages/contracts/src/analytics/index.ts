@@ -17,6 +17,7 @@ export const Analytics = z.object({
   oncall_load: list(OncallLoad, 1000),
 });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'analytics.get', method: 'GET', path: '/api/v1/analytics', auth: userOrToken('metrics:read'), query: AnalyticsQuery, response: Analytics, summary: 'Incident analytics for a period' }),
-] as const;
+/** Incident analytics for a period */
+export const analyticsGet = defineEndpoint({ ...NONE, id: 'analytics.get', method: 'GET', path: '/api/v1/analytics', auth: userOrToken('metrics:read'), query: AnalyticsQuery, response: Analytics, summary: 'Incident analytics for a period' });
+
+export const endpoints = [analyticsGet] as const;

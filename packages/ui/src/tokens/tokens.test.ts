@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Reads the CSS files: in jsdom import.meta.url is not a file URL.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { blend, contrastRatio, parseHex, type Rgb } from './contrast';

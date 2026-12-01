@@ -3177,7 +3177,8 @@
         "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it",
         "follow-ups of T-021: health checks the function entry and role memberships; db.sh does not delete a vhost it did not create; README warns that down -v hits every slot; docker.sharedContainerPrefixes protects dozor-dev; does a changed inline config recreate a running container",
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
-        "CI installs the browser the ui tests need, or they are a separate job (T-026 N1)"
+        "CI installs the browser the ui tests need, or they are a separate job (T-026 N1)",
+        "astro check with CI=1 and a closed stdin prints an ERROR and exits 0: the exit code alone is no proof, the gate looks for the success line of the checker"
       ],
       "evidence": [],
       "review": null,

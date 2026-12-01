@@ -186,7 +186,7 @@ describe('SessionStore', () => {
 });
 
 describe('http bootstrap', () => {
-  const me = { id: 'u', email: 'a@b.c', name: null, locale: 'ru', timezone: 'Europe/Moscow', mfa_enabled: false };
+  const me = { id: '3f2b8e0a-5c1d-4e7a-9b6f-1a2b3c4d5e6f', email: 'a@b.c', name: null, locale: 'ru', timezone: 'Europe/Moscow', mfa_enabled: false, created_at: '2026-12-01T10:00:00.000Z' };
   const companies = { items: [{ id: 'c', name: 'Acme', slug: 'acme', timezone: 'UTC', role: 'admin', environments: [{ id: 'e', key: 'production', name: 'production' }] }] };
 
   function clientReturning(answers: Record<string, unknown>) {
@@ -208,6 +208,11 @@ describe('http bootstrap', () => {
     expect(result.user.email).toBe('a@b.c');
     expect(result.companies[0]?.role).toBe('admin');
     expect(calls).toEqual([{ path: '/me', skip: true }, { path: '/x/companies', skip: undefined }]);
+  });
+
+  it('a /me answer the contract does not accept is an error, not a half-filled session', async () => {
+    const { client } = clientReturning({ '/me': { ...me, id: 42 }, '/c': companies });
+    await expect(createHttpBootstrap({ client, companiesPath: '/c' }).load(new AbortController().signal)).rejects.toBeInstanceOf(ApiError);
   });
 
   it('a 401 on /me reaches the store as ApiError(unauthenticated)', async () => {

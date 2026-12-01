@@ -1,4 +1,4 @@
-import { parseServerEvent, type ServerEvent } from './contracts';
+import { parseServerEvent, toServerEvent, type ServerEvent } from './contracts';
 
 /** What the client needs from a WebSocket; the browser's WebSocket fits. */
 export interface SocketLike {
@@ -152,7 +152,11 @@ export class SocketClient {
       this.ignored += 1;
       return;
     }
-    const event = parsed.event;
+    const event = toServerEvent(parsed.event);
+    if (event === null) {
+      this.ignored += 1;
+      return;
+    }
     if (event.org_id !== this.opts.orgId) return;
     if (event.env_id !== null && !this.envIds.has(event.env_id)) return;
     this.opts.onEvent(event);

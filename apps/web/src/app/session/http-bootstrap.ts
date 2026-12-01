@@ -1,4 +1,5 @@
 import type { ApiClient } from '../api/client';
+import { parseMeResponse } from '../api/contracts';
 import { ApiError } from '../api/errors';
 import type { SessionBootstrap, SessionCompany, SessionEnvironment, SessionUser } from './types';
 
@@ -63,7 +64,7 @@ export function createHttpBootstrap(options: HttpBootstrapOptions): SessionBoots
   return {
     async load(signal) {
       // The session probe: its 401 is the answer "not signed in", not a lost session, so it does not fire the global handler.
-      const user = await client.request({ path: '/me', signal, parse: parseUser, skipUnauthenticatedHandler: true });
+      const user = await client.request({ path: '/me', signal, parse: (raw) => parseUser(parseMeResponse(raw)), skipUnauthenticatedHandler: true });
       const companies = await client.request({ path: companiesPath, signal, parse: parseCompanies });
       return { user, companies };
     },

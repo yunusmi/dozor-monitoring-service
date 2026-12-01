@@ -54,6 +54,7 @@
     ],
     "rootConfigFiles": [
       "package.json",
+      ".npmrc",
       "pnpm-lock.yaml",
       "package-lock.json",
       "yarn.lock",
@@ -70,6 +71,7 @@
     "noCheck": [
       "docs/**",
       "design/**",
+      "design_handoffs/**",
       "**/*.png",
       "**/*.jpg",
       "**/*.jpeg",

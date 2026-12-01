@@ -1,4 +1,4 @@
-export { runRedis, parseInfo, evaluateRedis, classifyRedisError } from './redis.ts';
+export { runRedis, parseInfo, evaluateRedis, classifyRedisError, REDIS_CODE_SUBJECTS, REDIS_NOT_A_VERDICT } from './redis.ts';
 export type {
   RedisSecrets,
   RedisPolicy,

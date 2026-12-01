@@ -2,7 +2,8 @@
 // reaches the driver. Nothing a server sends may throw, loop or allocate inside a driver.
 import { Socket } from 'node:net';
 
-export type Violation = 'bad_response' | 'response_too_large' | 'auth_unsupported';
+// too_costly: correct, but the computation it asks for is above a limit of the checker.
+export type Violation = 'bad_response' | 'response_too_large' | 'auth_unsupported' | 'too_costly';
 
 // Thrown by a guard. It carries a code and no text of the server.
 export class GuardError extends Error {

@@ -282,9 +282,12 @@ export function spawnable(full, platform = process.platform) {
   return [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${full.join(' ')}"`], { windowsVerbatimArguments: true }];
 }
 
+// cmd.exe looks in the current directory before PATH: a pnpm.cmd inside a workspace must not replace the real one.
+const CMD_ENV = { NoDefaultCurrentDirectoryInExePath: '1' };
+
 function hasBinary(cmd, args = ['--version']) {
   const [file, a, o] = spawnable([cmd, ...args]);
-  return spawnSync(file, a, { encoding: 'utf8', ...o }).status === 0;
+  return spawnSync(file, a, { encoding: 'utf8', env: { ...process.env, ...CMD_ENV }, ...o }).status === 0;
 }
 
 /** Workspace task checks (turbo when turbo.json exists, else the package scripts of each affected workspace). */
@@ -401,7 +404,7 @@ function execCheck(ch, fake) {
   // Uncovered paths are always red — before the fake branch, the fake runner never greens them.
   if (ch.uncovered) return { name: ch.name, cmd: '', ok: false, note: ch.note, durationMs: 0 };
   if (fake) return { name: ch.name, cmd: shown, ok: fake === 'pass', durationMs: 0 };
-  const env = { ...process.env, ...(ch.env || {}) };
+  const env = { ...process.env, ...(ch.env || {}), ...CMD_ENV };
   let full = ch.cmd;
   // pnpm may only be reachable through corepack.
   if (full[0] === 'pnpm' && !hasBinary('pnpm')) full = ['corepack', 'pnpm', ...full.slice(1)];

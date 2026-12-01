@@ -814,3 +814,16 @@ test('gate: the package manager really starts (a green script is green, a red on
   assert.match(gate(0), /OK +npm run test \(@x\/web\)/);
   assert.match(gate(1), /FAIL +npm run test \(@x\/web\)/);
 });
+
+test('gate: a package manager planted in the workspace does not replace the real one', { skip: process.platform !== 'win32' }, () => {
+  const { dir, w } = repo();
+  for (const f of ['turbo.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) rmSync(join(dir, f));
+  w('package-lock.json', '{}');
+  w('package.json', '{"name":"root","workspaces":["apps/*","packages/*"]}');
+  w('apps/web/package.json', JSON.stringify({ name: '@x/web', scripts: { test: 'node -e process.exit(1)' } }));
+  w('apps/web/npm.cmd', '@exit /b 0\r\n');
+  const env = { ...process.env, GATE_FAKE_RUNNER: '' };
+  for (const k of Object.keys(env)) if (/^NoDefaultCurrentDirectoryInExePath$/i.test(k)) delete env[k];
+  const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env });
+  assert.match(r.stdout, /FAIL +npm run test \(@x\/web\)/);
+});

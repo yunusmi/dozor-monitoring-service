@@ -343,16 +343,17 @@ export async function dumpCatalog(client: Client): Promise<string[]> {
     `SELECT 'relation ' || concat_ws(' ', n.nspname, c.relname, c.relkind, pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
             c.relpersistence, c.relacl::text, c.reloptions::text) AS line
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE ${userSchema('n.nspname')} AND ${notExtension('pg_class', 'c.oid')} AND c.relname !~ '^SequelizeMeta'`,
+      WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'c') AND ${userSchema('n.nspname')} AND ${notExtension('pg_class', 'c.oid')}
+        AND c.relname !~ '^SequelizeMeta'`,
     `SELECT 'column ' || concat_ws(' ', n.nspname, c.relname, t.attnum, t.attname, format_type(t.atttypid, t.atttypmod), t.attnotnull,
             t.attidentity, t.attgenerated, t.attisdropped, t.attcollation::regcollation, t.attacl::text, pg_get_expr(d.adbin, d.adrelid)) AS line
        FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
        LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = t.attnum
-      WHERE t.attnum > 0 AND ${userSchema('n.nspname')} AND ${notExtension('pg_class', 'c.oid')} AND c.relname !~ '^SequelizeMeta'`,
+      WHERE t.attnum > 0 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c') AND ${userSchema('n.nspname')} AND ${notExtension('pg_class', 'c.oid')} AND c.relname !~ '^SequelizeMeta'`,
     `SELECT 'constraint ' || concat_ws(' ', conrelid::regclass, conname, contype, condeferrable, convalidated, pg_get_constraintdef(oid)) AS line
        FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0 AND conrelid::regclass::text !~ 'SequelizeMeta'`,
     `SELECT 'index ' || pg_get_indexdef(i.indexrelid) AS line FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
-       JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname !~ '^SequelizeMeta' AND ${notExtension('pg_class', 'c.oid')}`,
+       JOIN pg_namespace n ON n.oid = c.relnamespace WHERE ${userSchema('n.nspname')} AND c.relname !~ '^SequelizeMeta' AND ${notExtension('pg_class', 'c.oid')}`,
     `SELECT 'policy ' || concat_ws(' ', tablename, policyname, permissive, roles::text, cmd, qual, with_check) AS line FROM pg_policies`,
     `SELECT 'trigger ' || concat_ws(' ', pg_get_triggerdef(t.oid), t.tgenabled) AS line FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname = 'public'`,
@@ -369,7 +370,7 @@ export async function dumpCatalog(client: Client): Promise<string[]> {
     `SELECT 'rule ' || pg_get_ruledef(r.oid) AS line FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class
        JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND ${notExtension('pg_class', 'c.oid')}`,
     `SELECT 'extension ' || concat_ws(' ', extname, extversion, extnamespace::regnamespace) AS line FROM pg_extension`,
-    `SELECT 'event trigger ' || evtname AS line FROM pg_event_trigger`,
+    `SELECT 'event trigger ' || evtname AS line FROM pg_event_trigger e WHERE ${notExtension('pg_event_trigger', 'e.oid')}`,
   ];
   const lines: string[] = [];
   for (const query of queries) {

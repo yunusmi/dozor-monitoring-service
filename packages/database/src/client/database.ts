@@ -248,7 +248,7 @@ class Engine<M> {
     const notHere = (): never => {
       throw new DbError('forbidden_statement');
     };
-    Object.assign(transaction, { connection: lease, commit: notHere, rollback: notHere, afterCommit: notHere });
+    Object.assign(transaction, { connection: lease.handle, commit: notHere, rollback: notHere, afterCommit: notHere });
     this.#transactions.add(transaction);
 
     let stop: (error: DbError) => void = () => undefined;
@@ -295,14 +295,17 @@ class Engine<M> {
       finish('commit');
       const committed = await lease.internal('COMMIT');
       if (committed.command !== 'COMMIT') throw new DbError('aborted_transaction');
+      lease.detach();
       await this.#release(client);
       return result;
     } catch (error) {
       disarm();
       finish('rollback');
       // A statement may still be running: the connection is closed, never reused. The server rolls back.
-      if (interrupted || lease.pending > 0) await this.#destroy(client);
-      else await this.#rollback(lease, client);
+      if (interrupted || lease.pending > 0) {
+        lease.detach();
+        await this.#destroy(client);
+      } else await this.#rollback(lease, client);
       throw error;
     }
   }
@@ -311,9 +314,11 @@ class Engine<M> {
     try {
       await lease.internal('ROLLBACK');
     } catch {
+      lease.detach();
       await this.#destroy(client);
       return;
     }
+    lease.detach();
     await this.#release(client);
   }
 
@@ -347,13 +352,14 @@ class Engine<M> {
       savepoint: async (fn) => {
         savepoints += 1;
         const name = `dozor_${savepoints}`;
-        await lease.internal(`SAVEPOINT ${name}`);
+        await lease.whileOpen(`SAVEPOINT ${name}`);
         try {
           const result = await fn();
-          await lease.internal(`RELEASE SAVEPOINT ${name}`);
+          await lease.whileOpen(`RELEASE SAVEPOINT ${name}`);
           return result;
         } catch (error) {
-          if (lease.open) await lease.internal(`ROLLBACK TO SAVEPOINT ${name}`);
+          // A closed scope is rolled back as a whole, there is nothing to undo here.
+          await lease.whileOpen(`ROLLBACK TO SAVEPOINT ${name}`).catch(() => undefined);
           throw outgoingError(error);
         }
       },

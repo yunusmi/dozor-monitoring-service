@@ -1,0 +1,287 @@
+// Support of the database tests. Only the dev stand and only slot databases can ever be reached from here.
+import { spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
+import pg from 'pg';
+import { type CoreModels, defineCoreModels } from '../../models/core/index.ts';
+import { type AreaAccess, mergeAreas } from '../catalog.ts';
+import { type AppDatabase, createAppDatabase, createSystemDatabase, type DatabaseOptions, type SystemDatabase, uuidv7 } from '../index.ts';
+
+export const PACKAGE = path.resolve(import.meta.dirname, '..', '..', '..');
+const HOST = '127.0.0.1';
+const PORT = 54329;
+/** Development passwords of infra/dev/README.md: they exist on the local stand only. */
+const PASSWORDS = { dozor_owner: 'dev-only-owner', dozor_app: 'dev-only-app', dozor_system: 'dev-only-system' } as const;
+export type Role = keyof typeof PASSWORDS;
+
+function slots(): readonly string[] {
+  const names = (process.env.DOZOR_IT_DATABASES ?? 'dozor_t022,dozor_t022b').split(',');
+  if (names.length !== 2 || names[0] === names[1] || !names.every((n) => /^dozor_t\d{1,4}[a-z]?$/.test(n))) {
+    throw new Error('DOZOR_IT_DATABASES must name two different slot databases such as dozor_t022,dozor_t022b');
+  }
+  return names;
+}
+export const DATABASES = slots();
+export const MAIN = DATABASES[0] ?? '';
+
+export const params = (role: Role, database: string) => ({ host: HOST, port: PORT, user: role, password: PASSWORDS[role], database });
+
+export async function connect(role: Role, database: string = MAIN): Promise<pg.Client> {
+  const client = new pg.Client({ ...params(role, database), ssl: false, connectionTimeoutMillis: 15_000, statement_timeout: 60_000 });
+  // A connection that dies in a test is reported by the query that needs it.
+  client.on('error', () => undefined);
+  await client.connect();
+  return client;
+}
+
+export async function withClient<T>(role: Role, fn: (client: pg.Client) => Promise<T>, database: string = MAIN): Promise<T> {
+  const client = await connect(role, database);
+  try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}
+
+export const options = (role: Role, change: Partial<DatabaseOptions> = {}, database: string = MAIN): DatabaseOptions => ({
+  ...params(role, database),
+  tls: false,
+  poolMax: 5,
+  acquireTimeoutMs: 15_000,
+  connectTimeoutMs: 15_000,
+  scopeTimeoutMs: 30_000,
+  applicationName: 'dozor-integration',
+  ...change,
+});
+export type App = AppDatabase<CoreModels>;
+export type System = SystemDatabase<CoreModels>;
+export const appDatabase = (change: Partial<DatabaseOptions> = {}, database?: string): App =>
+  createAppDatabase(options('dozor_app', change, database), defineCoreModels);
+export const systemDatabase = (change: Partial<DatabaseOptions> = {}): System =>
+  createSystemDatabase(options('dozor_system', change), defineCoreModels);
+
+/** sequelize-cli exactly as the db:* scripts run it, without any PG* variable and with a complete literal URL. */
+export function cli(
+  database: string,
+  command: string,
+  change: { env?: Record<string, string>; role?: Role } = {},
+): { status: number | null; output: string } {
+  const role = change.role ?? 'dozor_owner';
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:PG|DEBUG$|NODE_ENV$|VITEST|DATABASE_)/.test(key)));
+  const url = `postgresql://${role}:${PASSWORDS[role]}@${HOST}:${PORT}/${database}`;
+  const result = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '../../vitest.workspace.ts', 'sequelize', command],
+    { cwd: PACKAGE, encoding: 'utf8', env: { ...env, DATABASE_MIGRATION_URL: url, ...change.env } },
+  );
+  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+}
+
+export function cliOk(database: string, command: string, env: Record<string, string> = {}): string {
+  const { status, output } = cli(database, command, { env });
+  if (status !== 0) throw new Error(`sequelize-cli ${command} on ${database} failed:\n${output}`);
+  return output;
+}
+
+export const migrationFiles = (): string[] => readdirSync(path.join(PACKAGE, 'migrations')).sort();
+
+/** The declared rights of every area (`src/models/<area>/access.ts`), found by directory. */
+export async function declaredAccess(): Promise<AreaAccess> {
+  const models = path.join(PACKAGE, 'src', 'models');
+  const areas: AreaAccess[] = [];
+  for (const area of readdirSync(models).sort()) {
+    const loaded: { access: AreaAccess } = await import(/* @vite-ignore */ `../../models/${area}/access.ts`);
+    areas.push(loaded.access);
+  }
+  return mergeAreas(areas);
+}
+
+/** Settings of one context for a plain client, inside a transaction that is always rolled back. */
+export async function asContext<T>(client: pg.Client, settings: Record<string, string>, fn: () => Promise<T>): Promise<T> {
+  await client.query('BEGIN');
+  try {
+    for (const [name, value] of Object.entries(settings)) await client.query('SELECT set_config($1, $2, true)', [name, value]);
+    return await fn();
+  } finally {
+    await client.query('ROLLBACK');
+  }
+}
+
+/** The SQLSTATE of the error the work fails with; null when it does not fail. */
+export async function stateOf(work: () => Promise<unknown>): Promise<string | null> {
+  try {
+    await work();
+    return null;
+  } catch (error) {
+    const code: unknown = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+    return typeof code === 'string' ? code : 'no-code';
+  }
+}
+
+/** The error the work fails with. */
+export async function failure(work: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await work();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('expected a failure');
+}
+
+export const hash = (text: string): Buffer => createHash('sha256').update(text).digest();
+export const randomHash = (): Buffer => randomBytes(32);
+/** The frame of an envelope; the content is random, nothing can decrypt it. */
+export const envelope = (): Buffer => Buffer.concat([Buffer.from([1, 2]), Buffer.from('k1'), randomBytes(12 + 20 + 16)]);
+export const inAnHour = (): Date => new Date(Date.now() + 3_600_000);
+const label = (): string => randomBytes(6).toString('hex');
+
+export interface Account {
+  userId: string;
+  email: string;
+  sessionHash: Buffer;
+  refreshHash: Buffer;
+  resetHash: Buffer;
+  pairingHash: Buffer;
+  subject: string;
+}
+
+/** A user with one row in every account table. */
+export async function createAccount(db: App): Promise<Account> {
+  const userId = uuidv7();
+  const account: Account = {
+    userId,
+    email: `${label()}@example.invalid`,
+    sessionHash: randomHash(),
+    refreshHash: randomHash(),
+    resetHash: randomHash(),
+    pairingHash: randomHash(),
+    subject: label(),
+  };
+  const expiresAt = inAnHour();
+  await db.user(userId, async ({ models: m, transaction }) => {
+    await m.User.create({ id: userId, email: account.email, locale: 'ru', timezone: 'Europe/Moscow', name: 'Demo' }, { transaction });
+    await m.UserCredential.create(
+      { userId, passwordHash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA', totpSecretEnc: envelope(), totpEnabledAt: new Date() },
+      { transaction },
+    );
+    await m.UserIdentity.create({ userId, provider: 'github', subject: account.subject }, { transaction });
+    const session = await m.Session.create(
+      { userId, tokenHash: account.sessionHash, tokenExpiresAt: expiresAt, expiresAt, client: 'web', ip: '192.0.2.1' },
+      { transaction },
+    );
+    await m.RefreshToken.create({ userId, sessionId: session.id, tokenHash: account.refreshHash, expiresAt }, { transaction });
+    await m.EmailCode.create(
+      { userId, purpose: 'verify-email', email: account.email, codeMac: `v1.k1.${'A'.repeat(43)}`, expiresAt },
+      { transaction },
+    );
+    await m.PasswordResetToken.create({ userId, tokenHash: account.resetHash, expiresAt }, { transaction });
+    await m.BackupCode.create({ userId, codeHash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA' }, { transaction });
+    await m.PairingCode.create({ userId, tokenHash: account.pairingHash, expiresAt }, { transaction });
+    await m.AccountAuditLog.create({ userId, action: 'auth.login', objectType: 'session', source: 'web' }, { transaction });
+  });
+  return account;
+}
+
+export interface Company {
+  orgId: string;
+  slug: string;
+  owner: Account;
+  envId: string;
+  otherEnvId: string;
+  serviceId: string;
+  otherServiceId: string;
+  checkId: string;
+  heartbeatId: string;
+  heartbeatHash: Buffer;
+  secretId: string;
+  agentId: string;
+  agentHash: Buffer;
+  inviteHash: Buffer;
+  apiTokenHash: Buffer;
+}
+
+/** A company with at least one row in every tenant table. */
+export async function createCompany(db: App, owner?: Account): Promise<Company> {
+  const person = owner ?? (await createAccount(db));
+  const c: Company = {
+    orgId: uuidv7(),
+    slug: `demo-${label()}`,
+    owner: person,
+    envId: uuidv7(),
+    otherEnvId: uuidv7(),
+    serviceId: uuidv7(),
+    otherServiceId: uuidv7(),
+    checkId: uuidv7(),
+    heartbeatId: uuidv7(),
+    heartbeatHash: randomHash(),
+    secretId: uuidv7(),
+    agentId: uuidv7(),
+    agentHash: randomHash(),
+    inviteHash: randomHash(),
+    apiTokenHash: randomHash(),
+  };
+  const { orgId } = c;
+  await db.tenant(orgId, { userId: person.userId }, async ({ models: m, transaction }) => {
+    const t = { transaction };
+    await m.Org.create({ id: orgId, name: 'Demo', slug: c.slug, region: 'eu', timezone: 'Europe/Berlin' }, t);
+    await m.OrgSettings.create({ orgId }, t);
+    await m.Environment.create({ orgId, id: c.envId, name: 'Production', key: 'production', oncallEnabled: true }, t);
+    await m.Environment.create({ orgId, id: c.otherEnvId, name: 'Staging', key: 'staging', oncallEnabled: false, copiedFrom: c.envId }, t);
+    await m.Membership.create({ orgId, userId: person.userId, role: 'owner', scopeKind: 'all', envScope: [] }, t);
+    await m.Invite.create(
+      {
+        orgId,
+        email: 'guest@example.invalid',
+        role: 'engineer',
+        scopeKind: 'list',
+        envScope: [c.otherEnvId],
+        invitedBy: person.userId,
+        tokenHash: c.inviteHash,
+        expiresAt: inAnHour(),
+      },
+      t,
+    );
+    await m.ApiToken.create(
+      {
+        orgId,
+        name: 'CI',
+        tokenHash: c.apiTokenHash,
+        mask: 'dz_ci_****1a2b',
+        scopes: ['deploys:write'],
+        scopeKind: 'list',
+        envScope: [c.envId],
+        createdBy: person.userId,
+      },
+      t,
+    );
+    await m.Agent.create({ orgId, id: c.agentId, name: 'agent-1', tokenHash: c.agentHash, envIds: [c.envId] }, t);
+    await m.AuditLog.create({ orgId, actorType: 'user', actorId: person.userId, action: 'org.create', objectType: 'org', source: 'web' }, t);
+    await m.DomainVerification.create({ orgId, domain: 'example.com', method: 'dns', challenge: 'dozor-verify-0123456789' }, t);
+    await m.Service.create({ orgId, id: c.serviceId, name: 'gateway', type: 'http' }, t);
+    await m.Service.create({ orgId, id: c.otherServiceId, name: 'database', type: 'postgres' }, t);
+    await m.ServiceEnv.create({ orgId, serviceId: c.serviceId, envId: c.envId, baseUrl: 'https://gateway.example.com' }, t);
+    await m.ServiceEnv.create({ orgId, serviceId: c.serviceId, envId: c.otherEnvId, baseUrl: 'https://stage.example.com', enabled: false }, t);
+    await m.ServiceDep.create({ orgId, serviceId: c.serviceId, dependsOnId: c.otherServiceId, source: 'manual', confirmedAt: new Date() }, t);
+    await m.Check.create(
+      { orgId, id: c.checkId, serviceId: c.serviceId, kind: 'http', config: { path: '/health' }, runFrom: ['fra', 'hel'], envIds: [c.envId] },
+      t,
+    );
+    await m.Check.create(
+      {
+        orgId,
+        id: c.heartbeatId,
+        serviceId: c.serviceId,
+        kind: 'heartbeat',
+        config: { cron: '0 2 * * *', tz: 'UTC' },
+        runFrom: [],
+        heartbeatTokenHash: c.heartbeatHash,
+        heartbeatTokenEnc: envelope(),
+      },
+      t,
+    );
+    await m.Secret.create({ orgId, id: c.secretId, name: 'db-password', type: 'password', usedBy: [c.checkId] }, t);
+    await m.SecretValue.create({ orgId, secretId: c.secretId, envId: null, valueEnc: envelope() }, t);
+  });
+  return c;
+}

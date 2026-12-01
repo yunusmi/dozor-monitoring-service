@@ -122,6 +122,7 @@ module.exports = {
   inTransaction,
   migration,
   policy,
+  refuse,
   rls,
   tenantPolicy,
   withoutForce,

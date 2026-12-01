@@ -1,0 +1,593 @@
+// The tenant helper with the real pool: what leaks to the next user of the same connection, between parallel calls, after a failure.
+import { Model, Sequelize, Transaction } from 'sequelize';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { DbError, DatabaseConfigError, type Scope } from '../index.ts';
+import { defineCoreModels } from '../../models/core/index.ts';
+import { createAppDatabase, createSystemDatabase } from '../database.ts';
+import { Lease } from '../lease.ts';
+import { type App, appDatabase, type Company, connect, createCompany, failure, options, systemDatabase } from './support.ts';
+
+const code = async (work: () => Promise<unknown>): Promise<string> => {
+  const error = await failure(work);
+  if (error instanceof DbError || error instanceof DatabaseConfigError) return error.code;
+  throw error;
+};
+const visible = async (scope: Pick<Scope<unknown>, 'query'>): Promise<unknown[]> =>
+  (await scope.query('SELECT DISTINCT org_id FROM services ORDER BY 1')).map((row) => row.org_id);
+const pidOf = async (scope: Pick<Scope<unknown>, 'query'>): Promise<unknown> => (await scope.query('SELECT pg_backend_pid() AS pid'))[0]?.pid;
+/** What a caller can do with the connection of the transaction. */
+const throughHandle = (scope: Pick<Scope<unknown>, 'transaction'>, sql: string): Promise<unknown> =>
+  new Promise((resolve, reject) => {
+    const handle: unknown = Reflect.get(scope.transaction, 'connection');
+    const query: unknown = Reflect.get(handle as object, 'query');
+    if (typeof query !== 'function') throw new Error('no handle');
+    Reflect.apply(query, handle, [sql, (error: Error | null, result: unknown) => (error === null ? resolve(result) : reject(error))]);
+  });
+/** The lease of the scope that starts next: product code cannot get it, the tests use it to break the rules. */
+function captureLease(): { lease: () => Lease } {
+  let captured: Lease | null = null;
+  const original = Lease.prototype.internal;
+  vi.spyOn(Lease.prototype, 'internal').mockImplementation(function (this: Lease, sql, values) {
+    captured = this;
+    return original.call(this, sql, values);
+  });
+  return {
+    lease: () => {
+      if (captured === null) throw new Error('no lease');
+      return captured;
+    },
+  };
+}
+/** What a connection shows when nobody has set anything: a lookup scope whose value matches nothing. */
+const NOBODY = 'nobody@example.invalid';
+
+let a: Company;
+let b: Company;
+let one: App;
+let many: App;
+
+beforeAll(async () => {
+  one = appDatabase({ poolMax: 1 });
+  many = appDatabase({ poolMax: 4 });
+  a = await createCompany(many);
+  b = await createCompany(many);
+});
+afterAll(async () => {
+  await one.close();
+  await many.close();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** The next user of the only connection of the pool: a scope without a company, a company without rows, then B. */
+async function nextUserSeesNothingOfA(): Promise<void> {
+  await one.lookup('email', NOBODY, async (scope) => expect(await visible(scope)).toEqual([]));
+  await one.tenant('0190a000-0000-7000-8000-000000000000', async (scope) => expect(await visible(scope)).toEqual([]));
+  await one.tenant(b.orgId, async (scope) => expect(await visible(scope)).toEqual([b.orgId]));
+}
+
+describe('the next user of the same connection', () => {
+  it('sees nothing after a commit', async () => {
+    const first = await one.tenant(a.orgId, async (scope) => {
+      expect(await visible(scope)).toEqual([a.orgId]);
+      return pidOf(scope);
+    });
+    // Really the same connection, otherwise the test proves nothing.
+    expect(await one.lookup('email', NOBODY, pidOf)).toBe(first);
+    await nextUserSeesNothingOfA();
+  });
+
+  it('sees nothing after an error of the callback, and nothing was written', async () => {
+    const first = await one.tenant(a.orgId, pidOf);
+    const mine = new Error('mine');
+    const name = `lost-${Date.now()}`;
+    const error = await failure(() =>
+      one.tenant(a.orgId, async (scope) => {
+        await scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [a.orgId, name]);
+        throw mine;
+      }),
+    );
+    expect(error).toBe(mine);
+    expect(await one.lookup('email', NOBODY, pidOf)).toBe(first);
+    await nextUserSeesNothingOfA();
+    await one.tenant(a.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
+  });
+
+  it('sees nothing after an error of the database, also when the callback swallowed it', async () => {
+    expect(await code(() => one.tenant(a.orgId, (scope) => scope.query('SELECT 1 / 0')))).toBe('invalid_value');
+    await nextUserSeesNothingOfA();
+    // Postgres answers COMMIT of an aborted transaction with ROLLBACK and no error: the scope must not report success.
+    const swallowed = code(() =>
+      one.tenant(a.orgId, async (scope) => {
+        await scope.query('SELECT 1 / 0').catch(() => undefined);
+        return 'done';
+      }),
+    );
+    expect(await swallowed).toBe('aborted_transaction');
+    await nextUserSeesNothingOfA();
+  });
+
+  it('sees nothing after a timeout while a statement runs', async () => {
+    const started = Date.now();
+    expect(await code(() => one.tenant(a.orgId, { timeoutMs: 300 }, (scope) => scope.query('SELECT pg_sleep(5)')))).toBe('timeout');
+    expect(Date.now() - started).toBeLessThan(4_000);
+    await nextUserSeesNothingOfA();
+  });
+
+  it('sees nothing after a timeout of a callback that does not finish, which can do nothing more', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let late: Promise<unknown> = Promise.resolve();
+    const timedOut = code(() =>
+      one.tenant(a.orgId, { timeoutMs: 200 }, async (scope) => {
+        late = gate.then(async () => ({
+          raw: await failure(() => scope.query('SELECT 1')),
+          model: await failure(() => scope.models.Service.findAll({ transaction: scope.transaction })),
+          driver: await failure(() => throughHandle(scope, 'SELECT 1')),
+        }));
+        await gate;
+      }),
+    );
+    expect(await timedOut).toBe('timeout');
+    await nextUserSeesNothingOfA();
+    // The old callback wakes up while another company uses the pool.
+    await one.tenant(b.orgId, async (scope) => {
+      release();
+      const results = await late;
+      expect(results).toMatchObject({ raw: { code: 'scope_closed' }, driver: { dozorCode: 'scope_closed' } });
+      expect(results).toHaveProperty('model');
+      expect(await visible(scope)).toEqual([b.orgId]);
+    });
+  });
+
+  it('sees nothing after a cancelled callback, before, during and while waiting for the connection', async () => {
+    expect(await code(() => one.tenant(a.orgId, { signal: AbortSignal.abort() }, pidOf))).toBe('cancelled');
+    const during = new AbortController();
+    const running = code(() =>
+      one.tenant(a.orgId, { signal: during.signal }, async (scope) => {
+        during.abort();
+        return scope.query('SELECT pg_sleep(5)');
+      }),
+    );
+    expect(await running).toBe('cancelled');
+    await nextUserSeesNothingOfA();
+    const waiting = new AbortController();
+    let called = false;
+    await one.tenant(b.orgId, async (scope) => {
+      const second = code(() =>
+        one.tenant(a.orgId, { signal: waiting.signal }, async (other) => {
+          called = true;
+          return visible(other);
+        }),
+      );
+      waiting.abort();
+      expect(await visible(scope)).toEqual([b.orgId]);
+      void second.then((result) => expect(result).toBe('cancelled'));
+    });
+    await nextUserSeesNothingOfA();
+    expect(called).toBe(false);
+  });
+
+  it('sees nothing after the connection was killed', async () => {
+    const pid = await one.tenant(a.orgId, pidOf);
+    const other = await connect('dozor_app');
+    try {
+      await other.query('SELECT pg_terminate_backend($1)', [pid]);
+    } finally {
+      await other.end();
+    }
+    // Either the pool has noticed, or this scope reports it. Never data of A.
+    await one.tenant(b.orgId, visible).catch((error: unknown) => expect(error).toBeInstanceOf(DbError));
+    await nextUserSeesNothingOfA();
+  });
+
+  it('sees nothing when the scope before it left an un-awaited statement', async () => {
+    const result = code(() =>
+      one.tenant(a.orgId, (scope) => {
+        void scope.query('SELECT pg_sleep(0.2)').catch(() => undefined);
+        return Promise.resolve('too early');
+      }),
+    );
+    expect(await result).toBe('scope_closed');
+    await nextUserSeesNothingOfA();
+  });
+});
+
+describe('parallel and nested calls', () => {
+  it('two companies at the same time never mix, on few connections', async () => {
+    const jobs = Array.from({ length: 60 }, (_, i) => {
+      const { orgId } = i % 2 === 0 ? a : b;
+      return many.tenant(orgId, async (scope) => {
+        const seen: unknown[] = [];
+        for (let n = 0; n < 4; n += 1) {
+          seen.push(...(await visible(scope)));
+          seen.push(...(await scope.models.Service.findAll({ transaction: scope.transaction, limit: 1 })).map((row) => row.orgId));
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        expect(new Set(seen)).toEqual(new Set([orgId]));
+        return seen.length;
+      });
+    });
+    const counts = await Promise.all(jobs);
+    expect(counts).toEqual(Array.from({ length: 60 }, () => 8));
+  });
+
+  it('parallel statements inside one scope stay in it', async () => {
+    await many.tenant(a.orgId, async (scope) => {
+      const pids = await Promise.all(Array.from({ length: 10 }, () => pidOf(scope)));
+      expect(new Set(pids).size).toBe(1);
+    });
+  });
+
+  it('a nested call for another company has its own transaction and cannot see the outer one', async () => {
+    await many.tenant(a.orgId, async (outer) => {
+      await many.tenant(b.orgId, async (inner) => {
+        expect(await pidOf(inner)).not.toBe(await pidOf(outer));
+        expect(inner.transaction).not.toBe(outer.transaction);
+        expect(await visible(inner)).toEqual([b.orgId]);
+        expect(await visible(outer)).toEqual([a.orgId]);
+        expect(await visible(inner)).toEqual([b.orgId]);
+      });
+      expect(await visible(outer)).toEqual([a.orgId]);
+    });
+  });
+
+  it('a nested call on an exhausted pool is a timeout, never the connection of the outer scope', async () => {
+    const tiny = appDatabase({ poolMax: 1, acquireTimeoutMs: 500 });
+    try {
+      await tiny.tenant(a.orgId, async (outer) => {
+        expect(await code(() => tiny.tenant(b.orgId, visible))).toBe('timeout');
+        expect(await visible(outer)).toEqual([a.orgId]);
+      });
+      await tiny.tenant(b.orgId, async (scope) => expect(await visible(scope)).toEqual([b.orgId]));
+    } finally {
+      await tiny.close();
+    }
+  });
+
+  it('the rollback of the inner call does not touch the outer one, and the other way round', async () => {
+    const name = `outer-${Date.now()}`;
+    await many.tenant(a.orgId, async (outer) => {
+      await outer.models.Service.create({ orgId: a.orgId, name, type: 'http' }, { transaction: outer.transaction });
+      await failure(() => many.tenant(b.orgId, (inner) => inner.query('SELECT 1 / 0')));
+    });
+    await many.tenant(a.orgId, async (scope) => {
+      expect(await scope.models.Service.count({ where: { name }, transaction: scope.transaction })).toBe(1);
+    });
+  });
+});
+
+describe('no way around the helper', () => {
+  it('a model call without the transaction is refused, also inside a scope', async () => {
+    expect(await code(() => many.models.Service.findAll())).toBe('outside_scope');
+    await many.tenant(a.orgId, async (scope) => {
+      expect(await code(() => scope.models.Service.findAll())).toBe('outside_scope');
+      expect(await code(() => scope.models.Service.create({ orgId: a.orgId, name: 'x', type: 'http' }))).toBe('outside_scope');
+      expect(await code(() => scope.models.Service.destroy({ where: {} }))).toBe('outside_scope');
+      expect(await code(() => scope.models.Service.update({ name: 'x' }, { where: {} }))).toBe('outside_scope');
+    });
+  });
+
+  it('the Sequelize instance behind a model gives no connection, no transaction and no schema change', async () => {
+    const instance = many.models.Service.sequelize;
+    if (!(instance instanceof Sequelize)) throw new Error('no instance');
+    expect(await code(() => instance.query('SELECT 1'))).toBe('outside_scope');
+    expect(await code(() => instance.transaction())).toBe('outside_scope');
+    expect(await code(() => instance.transaction(() => Promise.resolve(1)))).toBe('outside_scope');
+    expect(await code(() => instance.authenticate())).toBe('outside_scope');
+    expect(await code(() => instance.sync())).toBe('outside_scope');
+    expect(await code(() => instance.sync({ force: true }))).toBe('outside_scope');
+    expect(await code(() => instance.drop())).toBe('outside_scope');
+    expect(await code(() => instance.truncate())).toBe('outside_scope');
+    expect(await code(() => instance.connectionManager.getConnection({ type: 'write' }))).toBe('outside_scope');
+    for (const model of Object.values(instance.models)) {
+      expect(await code(() => model.sync())).toBe('outside_scope');
+      expect(await code(() => model.drop())).toBe('outside_scope');
+      expect(await code(() => model.truncate())).toBe('outside_scope');
+    }
+  });
+
+  it('a transaction that is not of a scope is refused', async () => {
+    const instance = many.models.Service.sequelize;
+    if (!(instance instanceof Sequelize)) throw new Error('no instance');
+    const forged = new Transaction(instance, {});
+    Object.assign(forged, { connection: { query: () => undefined } });
+    expect(await code(() => many.models.Service.findAll({ transaction: forged }))).toBe('outside_scope');
+  });
+
+  it('the transaction of a finished scope is refused', async () => {
+    const kept = await many.tenant(a.orgId, (scope) => Promise.resolve(scope));
+    await expect(kept.models.Service.findAll({ transaction: kept.transaction })).rejects.toThrow(/commit has been called|scope_closed/);
+    expect(await code(() => kept.query('SELECT 1'))).toBe('scope_closed');
+    expect(await code(() => kept.savepoint(() => Promise.resolve(1)))).toBe('scope_closed');
+    expect(await failure(() => throughHandle(kept, 'SELECT 1'))).toMatchObject({ dozorCode: 'scope_closed' });
+  });
+
+  it('nothing kept from a finished scope can touch the next user of the connection', async () => {
+    const captured = captureLease();
+    const kept = await one.tenant(a.orgId, (scope) => Promise.resolve(scope));
+    const lease = captured.lease();
+    vi.restoreAllMocks();
+    await one.tenant(b.orgId, async (scope) => {
+      expect(await code(() => kept.savepoint(() => Promise.resolve(1)))).toBe('scope_closed');
+      expect(await code(() => kept.query('SELECT 1'))).toBe('scope_closed');
+      expect(await code(() => lease.internal('ROLLBACK'))).toBe('scope_closed');
+      expect(await visible(scope)).toEqual([b.orgId]);
+    });
+  });
+
+  it('the transaction of one scope inside another one stays in its own company', async () => {
+    await many.tenant(a.orgId, async (outer) => {
+      await many.tenant(b.orgId, async (inner) => {
+        const rows = await inner.models.Service.findAll({ transaction: outer.transaction });
+        expect(new Set(rows.map((row) => row.orgId))).toEqual(new Set([a.orgId]));
+      });
+    });
+  });
+
+  it('the callback cannot commit, roll back or reach the driver', async () => {
+    await many.tenant(a.orgId, async (scope) => {
+      expect(await code(async () => scope.transaction.commit())).toBe('forbidden_statement');
+      expect(await code(async () => scope.transaction.rollback())).toBe('forbidden_statement');
+      expect(await code(async () => Promise.resolve(scope.transaction.afterCommit(() => undefined)))).toBe('forbidden_statement');
+      const connection: unknown = Reflect.get(scope.transaction, 'connection');
+      expect(Object.keys(connection as object)).toEqual(['uuid', 'query']);
+      expect(await visible(scope)).toEqual([a.orgId]);
+    });
+  });
+
+  it('CLS and a global transaction are not used; a process that switches CLS on is refused', async () => {
+    const cls = new Map<string, unknown>();
+    const namespace = {
+      bind: () => undefined,
+      run: (fn: (context: unknown) => void) => {
+        fn(cls);
+      },
+      get: (key: string) => cls.get(key),
+      set: (key: string, value: unknown) => cls.set(key, value),
+    };
+    Sequelize.useCLS(namespace);
+    try {
+      expect(await code(() => many.tenant(a.orgId, visible))).toBe('cls_enabled');
+      expect(() => createAppDatabase(options('dozor_app'), defineCoreModels)).toThrow(DatabaseConfigError);
+      expect(cls.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(Sequelize, '_cls');
+    }
+    await many.tenant(a.orgId, async (scope) => expect(await visible(scope)).toEqual([a.orgId]));
+  });
+
+  it('wrong context values are refused before any connection is used', async () => {
+    for (const value of ['', ' ', 'x', `${a.orgId}' OR '1'='1`, `${a.orgId}\n`, a.orgId.slice(1), `{${a.orgId}}`, '%']) {
+      expect(await code(() => many.tenant(value, visible))).toBe('invalid_context');
+      expect(await code(() => many.user(value, visible))).toBe('invalid_context');
+      expect(await code(() => many.tenant(a.orgId, { userId: value }, visible))).toBe('invalid_context');
+    }
+    for (const value of [undefined, null, 0, {}, [a.orgId]]) {
+      expect(await code(() => Reflect.apply(many.tenant, many, [value, visible]))).toBe('invalid_context');
+      expect(await code(() => Reflect.apply(many.user, many, [value, visible]))).toBe('invalid_context');
+    }
+    // `userId: undefined` is "no account", null and others are a mistake.
+    expect(await code(() => Reflect.apply(many.tenant, many, [a.orgId, { userId: null }, visible]))).toBe('invalid_context');
+    expect(await code(() => many.lookup('hash', Buffer.alloc(31), visible))).toBe('invalid_context');
+    expect(await code(() => many.lookup('hash', Buffer.alloc(0), visible))).toBe('invalid_context');
+    expect(await code(() => many.lookup('email', '', visible))).toBe('invalid_context');
+    expect(await code(() => many.lookup('email', 'a'.repeat(255), visible))).toBe('invalid_context');
+    expect(await code(() => many.lookup('email', 'a\u0000@b', visible))).toBe('invalid_context');
+    expect(await code(() => Reflect.apply(many.lookup, many, ['identity', { provider: 'x', subject: '1' }, visible]))).toBe('invalid_context');
+    expect(await code(() => Reflect.apply(many.lookup, many, ['nothing', 'x', visible]))).toBe('invalid_context');
+    for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 30_001]) {
+      expect(await code(() => many.tenant(a.orgId, { timeoutMs }, visible))).toBe('invalid_timeout');
+    }
+  });
+
+  it('an id in capital letters is the same company', async () => {
+    await many.tenant(a.orgId.toUpperCase(), async (scope) => expect(await visible(scope)).toEqual([a.orgId]));
+  });
+});
+
+describe('a raw query cannot leave the context', () => {
+  const statements = [
+    ['set_config', `SELECT set_config('app.org_id', $1, true)`],
+    ['set_config as a name', `SELECT "set_config"('app.org_id', $1, true)`],
+    ['set_config in capitals', `SELECT pg_catalog.SET_CONFIG('app.org_id', $1, false)`],
+    ['set_config in a condition', `SELECT * FROM services WHERE set_config('app.org_id', $1, true) IS NOT NULL`],
+    ['set_config with comments', `SELECT /* */ set_config/**/('app.org_id', $1, true)`],
+    ['unicode escapes', `SELECT U&"set\\005fconfig"('app.org_id', $1, true)`],
+    ['SQL given as text', `SELECT query_to_xml('select set_config(''app.org_id'', ''x'', true)', true, true, '')`],
+    ['SQL given as text to the text search', `SELECT * FROM ts_stat('SELECT to_tsvector(set_config(''app.org_id'', ''x'', true))')`],
+    ['SET', `SET LOCAL app.org_id = '0190a000-0000-7000-8000-000000000000'`],
+    ['SET SESSION', `SET SESSION app.org_id = '0190a000-0000-7000-8000-000000000000'`],
+    ['RESET', 'RESET app.org_id'],
+    ['RESET ALL', 'RESET ALL'],
+    ['DISCARD', 'DISCARD ALL'],
+    ['COMMIT', 'COMMIT'],
+    ['COMMIT after a comment', '/* x */ -- y\nCOMMIT'],
+    ['ROLLBACK', 'ROLLBACK'],
+    ['END', 'END'],
+    ['ABORT', 'ABORT'],
+    ['BEGIN', 'BEGIN'],
+    ['a foreign savepoint', 'SAVEPOINT x'],
+    ['SET ROLE', 'SET ROLE dozor_owner'],
+    ['DO', `DO $$ BEGIN PERFORM set_config('app.org_id', 'x', true); END $$`],
+    ['PREPARE', 'PREPARE p AS SELECT 1'],
+    ['EXECUTE', 'EXECUTE p'],
+    ['COPY', 'COPY services TO STDOUT'],
+    ['LISTEN', 'LISTEN x'],
+    ['TRUNCATE', 'TRUNCATE services'],
+    ['two statements', 'SELECT 1; SELECT 2'],
+    ['two statements, the second is COMMIT', 'SELECT 1; COMMIT'],
+    ['a hidden second statement', `SELECT 'a'';' ; COMMIT`],
+    ['other queries', 'SELECT * FROM pg_stat_activity'],
+    ['large objects', 'SELECT lo_create(0)'],
+    ['nothing', ''],
+    ['only a comment', '-- x'],
+    ['an open literal', `SELECT 'x`],
+  ] as const;
+
+  it.each(statements)('refused: %s', async (_name, sql) => {
+    const values = sql.includes('$1') ? [b.orgId] : [];
+    await one.tenant(a.orgId, async (scope) => {
+      expect(await code(() => scope.query(sql, values))).toBe('forbidden_statement');
+      // The same through Sequelize.
+      const instance = scope.models.Service.sequelize;
+      if (instance instanceof Sequelize && sql !== '') {
+        const error = await failure(() => instance.query(sql, { transaction: scope.transaction, bind: values }));
+        expect(String(error)).toMatch(/forbidden_statement/);
+      }
+      expect(await visible(scope)).toEqual([a.orgId]);
+    });
+    await nextUserSeesNothingOfA();
+  });
+
+  it('the server itself refuses two statements in one message', async () => {
+    const captured = captureLease();
+    await one.tenant(a.orgId, async () => {
+      expect(await failure(() => captured.lease().internal('SELECT 1; SELECT 2'))).toMatchObject({ sqlState: '42601' });
+    }).catch((error: unknown) => {
+      expect(error).toMatchObject({ code: 'aborted_transaction' });
+    });
+    await nextUserSeesNothingOfA();
+  });
+
+  it('a context that changed all the same is never committed', async () => {
+    const name = `stolen-${Date.now()}`;
+    const captured = captureLease();
+    const result = code(() =>
+      one.tenant(a.orgId, async (scope) => {
+        await captured.lease().internal(`SELECT set_config('app.org_id', $1, true)`, [b.orgId]);
+        await scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [b.orgId, name]);
+      }),
+    );
+    expect(await result).toBe('context_changed');
+    await one.tenant(b.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
+    await nextUserSeesNothingOfA();
+  });
+
+  it('a session-level setting left behind is overwritten by the next scope', async () => {
+    const tiny = appDatabase({ poolMax: 1 });
+    try {
+      const captured = captureLease();
+      await tiny.tenant(a.orgId, async () => {
+        for (const [setting, value] of [['app.org_id', a.orgId], ['app.lookup_hash', a.agentHash.toString('hex')]]) {
+          await captured.lease().internal(`SELECT set_config('${String(setting)}', $1, false)`, [value]);
+          // The local value goes back to the expected one, the session-level one stays.
+          await captured.lease().internal(`SELECT set_config('${String(setting)}', $1, true)`, [setting === 'app.org_id' ? value : '']);
+        }
+      });
+      await tiny.lookup('email', NOBODY, async (scope) => expect(await visible(scope)).toEqual([]));
+      await tiny.user(b.owner.userId, async (scope) => {
+        expect(await visible(scope)).toEqual([]);
+        expect(await scope.query('SELECT 1 FROM agents')).toEqual([]);
+      });
+    } finally {
+      await tiny.close();
+    }
+  });
+
+  it('a value that looks like a statement is only a value', async () => {
+    const name = `x'; SELECT set_config('app.org_id', '${b.orgId}', true); --`;
+    await one.tenant(a.orgId, async ({ models, transaction, query }) => {
+      const created = await models.Service.create({ orgId: a.orgId, name, type: 'http' }, { transaction });
+      expect((await models.Service.findOne({ where: { name }, transaction }))?.id).toBe(created.id);
+      expect(await query('SELECT 1 FROM services WHERE name = $1', [name])).toHaveLength(1);
+      await created.destroy({ transaction });
+    });
+    await nextUserSeesNothingOfA();
+  });
+});
+
+describe('savepoints', () => {
+  it('a failed part is undone, the context and the rest stay', async () => {
+    await one.tenant(a.orgId, async (scope) => {
+      const t = { transaction: scope.transaction };
+      const name = `sp-${Date.now()}`;
+      await scope.models.Service.create({ orgId: a.orgId, name, type: 'http' }, t);
+      const error = await failure(() => scope.savepoint(() => scope.models.Service.create({ orgId: a.orgId, name, type: 'http' }, t)));
+      expect(error).toMatchObject({ name: 'DbError', code: 'unique_violation', constraint: 'services_name_key' });
+      expect(await visible(scope)).toEqual([a.orgId]);
+      expect(await scope.models.Service.count({ where: { name }, ...t })).toBe(1);
+      expect(await scope.savepoint(() => Promise.resolve('kept'))).toBe('kept');
+    });
+    await nextUserSeesNothingOfA();
+  });
+
+  it('a nested transaction of Sequelize is a savepoint of the same scope', async () => {
+    await one.tenant(a.orgId, async (scope) => {
+      const instance = scope.models.Service.sequelize;
+      if (!(instance instanceof Sequelize)) throw new Error('no instance');
+      await instance.transaction({ transaction: scope.transaction }, async (nested) => {
+        expect(new Set((await scope.models.Service.findAll({ transaction: nested })).map((r) => r.orgId))).toEqual(new Set([a.orgId]));
+      });
+      expect(await visible(scope)).toEqual([a.orgId]);
+    });
+    await nextUserSeesNothingOfA();
+  });
+});
+
+describe('roles', () => {
+  it('the app client refuses any other role, above all one that bypasses RLS', async () => {
+    for (const role of ['dozor_owner', 'dozor_system'] as const) {
+      const wrong = createAppDatabase(options(role), defineCoreModels);
+      try {
+        let called = false;
+        const run = wrong.tenant(a.orgId, () => {
+          called = true;
+          return Promise.resolve(1);
+        });
+        expect(await code(() => run)).toBe('wrong_role');
+        expect(called).toBe(false);
+      } finally {
+        await wrong.close();
+      }
+    }
+  });
+
+  it('the system client refuses the app role and works with its own', async () => {
+    const wrong = createSystemDatabase(options('dozor_app'), defineCoreModels);
+    try {
+      expect(await code(() => wrong.system(() => Promise.resolve(1)))).toBe('wrong_role');
+    } finally {
+      await wrong.close();
+    }
+    const system = systemDatabase();
+    try {
+      const rows = await system.system(({ models, transaction }) =>
+        models.Check.findAll({ attributes: ['orgId', 'id', 'kind'], where: { orgId: [a.orgId, b.orgId] }, transaction }),
+      );
+      expect(new Set(rows.map((row) => row.orgId))).toEqual(new Set([a.orgId, b.orgId]));
+      expect(await code(() => system.system(({ models, transaction }) => models.Check.findAll({ transaction })))).toBe('permission_denied');
+      expect(await code(() => system.system(({ query }) => query('SELECT 1 FROM users')))).toBe('permission_denied');
+    } finally {
+      await system.close();
+    }
+  });
+
+  it('two clients in one process have their own model classes', async () => {
+    const system = systemDatabase();
+    try {
+      expect(system.models.Service).not.toBe(many.models.Service);
+      expect(Object.getPrototypeOf(many.models.Service)).toBe(Model);
+      expect(many.models.Service.sequelize).not.toBe(system.models.Service.sequelize);
+    } finally {
+      await system.close();
+    }
+  });
+});
+
+describe('logging', () => {
+  it('nothing is printed, whatever happens', async () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    const out = vi.spyOn(process.stdout, 'write');
+    const err = vi.spyOn(process.stderr, 'write');
+    await many.tenant(a.orgId, visible);
+    await failure(() => many.tenant(a.orgId, ({ query }) => query('SELECT $1::uuid', ['secret-value'])));
+    await failure(() => many.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query('SELECT pg_sleep(1)')));
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    expect(out).not.toHaveBeenCalled();
+    expect(err).not.toHaveBeenCalled();
+  });
+});

@@ -10,7 +10,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures |  |
-| T-005 | Gate: wrong EMPTY_TREE hash, committed files are skipped in a single-commit repo (found during T-004) | claude | T-004 | 🟡 IN_PROGRESS | gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped | fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005 |
+| T-005 | Gate: wrong EMPTY_TREE hash, committed files are skipped in a single-commit repo (found during T-004) | claude | T-004 | 🔍 IN_REVIEW | round 1 fixes I1-I3, M5: harness scripts 124/124; 4 of the 5 new tests fail on the previous gate.mjs (the fifth pins existing behaviour) | fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005 |
 | T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🟡 IN_PROGRESS | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 
@@ -18,7 +18,6 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-010 | Workspace skeleton without third-party dependencies | orchestrator |  | ⚙️ CONFIGURED | owner, 2026-12-01: start the agents now; gate GREEN at da2e9cc; final reviewer confirmation is still running and decides VERIFIED |  |
 | T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS |  |  |
 | T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS |  |  |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🟡 IN_PROGRESS |  |  |
@@ -139,7 +138,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 
-Closed: 3 — `tasks.mjs render --scope all`
+Closed: 4 — `tasks.mjs render --scope all`
 
 ## Open questions
 

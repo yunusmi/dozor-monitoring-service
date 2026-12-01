@@ -303,7 +303,7 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "EMPTY_TREE is the real git empty tree",
         "a failed git diff is not treated as no changes",
@@ -313,7 +313,8 @@
         "upstream equal to HEAD is not a base (I3)"
       ],
       "evidence": [
-        "gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped"
+        "gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped",
+        "round 1 fixes I1-I3, M5: harness scripts 124/124; 4 of the 5 new tests fail on the previous gate.mjs (the fifth pins existing behaviour)"
       ],
       "review": null,
       "blockers": [
@@ -373,7 +374,7 @@
         "packages/core/scripts/**",
         "packages/core/src/smoke/**"
       ],
-      "status": "CONFIGURED",
+      "status": "VERIFIED",
       "acceptance": [
         "pnpm -r test runs node:test on TypeScript without dependencies",
         "the gate covers packages/core",
@@ -383,13 +384,25 @@
         "pnpm install: no packages; pnpm run test (@dozor/core) starts and is covered by the gate; gate GREEN",
         "runner: 1 real TypeScript test green; 12 red cases exit 1 (no tests, no src, failing, syntax error, enum, empty file, only skipped, empty suite, spec name, domain without tests, loose file, process.exit in a test)",
         "round 2 fixes: run-tests.test.mjs 28 cases (3 green, 25 red) pass; mutations of the runner are caught",
-        "owner, 2026-12-01: start the agents now; gate GREEN at da2e9cc; final reviewer confirmation is still running and decides VERIFIED"
+        "owner, 2026-12-01: start the agents now; gate GREEN at da2e9cc; final reviewer confirmation is still running and decides VERIFIED",
+        "gate GREEN; run-tests.test.mjs 29/29"
       ],
-      "review": "round 2: changes requested (narrow) - R1 misnamed tests green, R2 process.exit mid-run green",
+      "review": "round 3: accepted by the independent reviewer at c9dbf60; N1-N3 fixed after it with a regression test",
       "blockers": [],
       "retries": 2,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-01T10:30:44.241Z"
+      "claimedAt": "2026-12-01T10:30:44.241Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "dd41ea868796cec352e6e20bbb1b2de100d49e1676d1083257d86672af30ab07",
+          "head": "a9580a9f79b3d8dafd908e2afd1778cbfe3e66d5",
+          "at": "2026-12-01T11:04:14.477Z"
+        },
+        "waived": null,
+        "review": "round 3: accepted by the independent reviewer at c9dbf60; N1-N3 fixed after it with a regression test",
+        "skipped": [],
+        "at": "2026-12-01T11:04:14.885Z"
+      }
     },
     {
       "id": "T-011",

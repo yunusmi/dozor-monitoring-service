@@ -3266,7 +3266,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "N1: a queue list whose count differs from the items received is refused, with a test",
         "N2: discarded timers are counted in the payload",
@@ -3281,8 +3281,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-018",
+      "claimedAt": "2026-12-01T14:46:21.636Z"
     }
   ]
 }

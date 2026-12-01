@@ -335,7 +335,7 @@
     },
     {
       "id": "Q-58",
-      "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages)",
+      "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages). Also: an incident whose service has left the environment is closed to limited members, so a dev-only engineer on call cannot acknowledge it (T-017, reading 1): wanted?",
       "status": "open"
     }
   ],
@@ -1307,7 +1307,8 @@
         "POST /checks/test does not tell a refused internal address from a name that does not exist",
         "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)",
         "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58",
-        "connect only to the normalised value of core, with the resolved address checked; host[:port] gets its own core check (T-024 round 3)"
+        "connect only to the normalised value of core, with the resolved address checked; host[:port] gets its own core check (T-024 round 3)",
+        "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)"
       ],
       "evidence": [],
       "review": null,
@@ -3183,7 +3184,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "view of org-wide objects allowed to limited members, change denied",
         "view of services, checks and incidents needs at least one environment in scope and returns which ones are visible; change needs all (before and after)",
@@ -3194,7 +3195,8 @@
         "review round 1 fixed, with regression tests: a check list is a non-empty subset of the environments of its service, for create, move, delete and view (T1); new environments in `after` belong to the company, invite, member and token scopes too (T2); incidents carry the service environments; token scopes tied to the kind of object (T4); shared denials frozen (T5); contract comments (T6); a scope of only deleted environments sees nothing (T3)"
       ],
       "evidence": [
-        "999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core has no lint script yet"
+        "999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core has no lint script yet",
+        "f07af9c on the branch: T1-T8 fixed, 948 + 29 core tests, gate GREEN in the branch (agent's report); round 2 running"
       ],
       "review": "round 1: 2 important (T1 access bypass through the service of a check, T2 foreign environments), no critical",
       "blockers": [],

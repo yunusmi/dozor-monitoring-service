@@ -88,7 +88,7 @@
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074, T-032 | ⬜ TODO |  |  |
-| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | 🟡 IN_PROGRESS | second and last fix attempt |  |
+| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | ⚙️ CONFIGURED | merged 104fe19; lint, typecheck and 761 tests of @dozor/checkers green on main; VERIFIED waits for a full gate on main |  |
 
 ## Phase 6 — Reliability and platform
 

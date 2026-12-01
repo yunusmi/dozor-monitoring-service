@@ -3298,7 +3298,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "N1: a queue list whose count differs from the items received is refused, with a test",
         "N2: discarded timers are counted in the payload",
@@ -3314,9 +3314,11 @@
       "evidence": [
         "5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests with the dev admin beyond the brief",
         "22004fa on the branch: B1 with a seeded-hash prefix (bounds alone were not enough: the string table accumulates over answers), I1, I3, m1-m3; 631 tests and one more group, integration 13 of 13, gate GREEN in the branch (agent's report)",
-        "second and last fix attempt"
+        "second and last fix attempt",
+        "965043a: K1, K2, n1; the orchestrator read the product diff (the reviewer said a diff check is enough)",
+        "merged 104fe19; lint, typecheck and 761 tests of @dozor/checkers green on main; VERIFIED waits for a full gate on main"
       ],
-      "review": "round 2: B1, I1, m1-m3 fixed; K1 (very long keys) and K2 (real failures in non-verdict codes) block; afterwards a diff check by the orchestrator is enough",
+      "review": "accepted: K1 and K2 by the orchestrator's diff check after two reviewer rounds",
       "blockers": [],
       "retries": 2,
       "claimedBy": "agent-T-018",

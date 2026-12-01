@@ -264,6 +264,11 @@
       "id": "Q-45",
       "text": "Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine?",
       "status": "open"
+    },
+    {
+      "id": "Q-46",
+      "text": "API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report)",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -922,7 +927,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "CONFIGURED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -932,9 +937,9 @@
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED"
       ],
-      "review": null,
+      "review": "round 1: no critical, 25 important (types, response compatibility, audit payloads, secrets walker, shapes)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-024",
       "claimedAt": "2026-12-01T11:27:40.322Z"
     },

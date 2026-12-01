@@ -24,10 +24,12 @@ describe('auth requests', () => {
     expect(mk('12345a')).toBe(false);
   });
   it('second factor: a code or a backup code, not both and not neither', () => {
-    expect(MfaRequest.safeParse({ code: '123456' }).success).toBe(true);
-    expect(MfaRequest.safeParse({ backup_code: 'abcd-efgh' }).success).toBe(true);
-    expect(MfaRequest.safeParse({ code: '123456', backup_code: 'abcd-efgh' }).success).toBe(false);
-    expect(MfaRequest.safeParse({}).success).toBe(false);
-    expect(MfaRequest.safeParse({ code: '12' }).success).toBe(false);
+    const ticket = 'ticket-from-login';
+    expect(MfaRequest.safeParse({ ticket, code: '123456' }).success).toBe(true);
+    expect(MfaRequest.safeParse({ ticket, backup_code: 'abcd-efgh' }).success).toBe(true);
+    expect(MfaRequest.safeParse({ ticket, code: '123456', backup_code: 'abcd-efgh' }).success).toBe(false);
+    expect(MfaRequest.safeParse({ ticket }).success).toBe(false);
+    expect(MfaRequest.safeParse({ code: '123456' }).success).toBe(false); // no ticket: the first factor is not proven
+    expect(MfaRequest.safeParse({ ticket, code: '12' }).success).toBe(false);
   });
 });

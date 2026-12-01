@@ -8,6 +8,7 @@ import {
   EnvScope,
   IanaTimeZone,
   JsonPayload,
+  LIMITS,
   NONE,
   Name,
   NewPassword,
@@ -38,15 +39,23 @@ export const Org = z.object({
   created_at: Timestamp,
 });
 
-export const MAX_ENVIRONMENTS_AT_CREATE = 20;
+export const MAX_ENVIRONMENTS_AT_CREATE = LIMITS.environments;
+/** The owner is never assigned by an invite or a role change (ownership is transferred, which API.md does not describe). */
+export const AssignableRole = z.enum(['admin', 'engineer', 'viewer']);
 export const OrgEnvironmentInput = z.strictObject({ name: Name, key: EnvKey });
 /** `POST /orgs`: the region is chosen once and cannot be changed afterwards (it is absent from the update body). */
-export const CreateOrgRequest = z.strictObject({
-  name: Name,
-  region: Region,
-  timezone: IanaTimeZone,
-  environments: z.array(OrgEnvironmentInput).min(1).max(MAX_ENVIRONMENTS_AT_CREATE),
-});
+export const PRODUCTION_KEY = 'production';
+export const CreateOrgRequest = z
+  .strictObject({
+    name: Name,
+    region: Region,
+    timezone: IanaTimeZone,
+    environments: z.array(OrgEnvironmentInput).min(1).max(MAX_ENVIRONMENTS_AT_CREATE),
+  })
+  .check(
+    z.refine((o) => o.environments.some((e) => e.key === PRODUCTION_KEY), { message: 'production is mandatory', path: ['environments'] }),
+    z.refine((o) => new Set(o.environments.map((e) => e.key)).size === o.environments.length, { message: 'environment keys must be unique', path: ['environments'] }),
+  );
 export const UpdateOrgRequest = z.strictObject({
   name: Name.optional(),
   timezone: IanaTimeZone.optional(),
@@ -64,12 +73,12 @@ export const Member = z.object({
   teams: list(text(80), 20),
 });
 export const UpdateMemberRequest = z.strictObject({
-  role: Role.optional(),
+  role: AssignableRole.optional(),
   env_scope: EnvScope.optional(),
   teams: z.array(text(80, 1)).max(20).optional(),
 });
 
-export const InviteRequest = z.strictObject({ email: Email, role: Role, env_scope: EnvScope.optional() });
+export const InviteRequest = z.strictObject({ email: Email, role: AssignableRole, env_scope: EnvScope.optional() });
 export const Invite = z.object({
   id: Uuid,
   email: Email,
@@ -124,14 +133,22 @@ export const AuditQuery = z.strictObject({
   format: z.enum(AUDIT_FORMATS).default('json'),
 });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'orgs.create', method: 'POST', path: '/api/v1/orgs', auth: USER, body: CreateOrgRequest, response: Org, summary: 'Create a company' }),
-  defineEndpoint({ ...NONE, id: 'orgs.get', method: 'GET', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, response: Org, summary: 'Company' }),
-  defineEndpoint({ ...NONE, id: 'orgs.update', method: 'PATCH', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, body: UpdateOrgRequest, response: Org, summary: 'Change company settings' }),
-  defineEndpoint({ ...NONE, id: 'orgs.members.list', method: 'GET', path: '/api/v1/orgs/{org}/members', auth: USER, params: OrgParams, response: list(Member, 1000), summary: 'Members' }),
-  defineEndpoint({
+/** Create a company */
+export const orgsCreate = defineEndpoint({ ...NONE, id: 'orgs.create', method: 'POST', path: '/api/v1/orgs', auth: USER, body: CreateOrgRequest, response: Org, summary: 'Create a company' });
+
+/** Company */
+export const orgsGet = defineEndpoint({ ...NONE, id: 'orgs.get', method: 'GET', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, response: Org, summary: 'Company' });
+
+/** Change company settings */
+export const orgsUpdate = defineEndpoint({ ...NONE, id: 'orgs.update', minRole: 'admin', method: 'PATCH', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, body: UpdateOrgRequest, response: Org, summary: 'Change company settings' });
+
+/** Members */
+export const orgsMembersList = defineEndpoint({ ...NONE, id: 'orgs.members.list', method: 'GET', path: '/api/v1/orgs/{org}/members', auth: USER, params: OrgParams, response: list(Member, 1000), summary: 'Members' });
+
+/** Change role, environment scope, teams of a member */
+export const orgsMembersUpdate = defineEndpoint({
     ...NONE,
-    id: 'orgs.members.update',
+    id: 'orgs.members.update', minRole: 'admin',
     method: 'PATCH',
     path: '/api/v1/orgs/{org}/members/{user}',
     auth: USER,
@@ -139,10 +156,12 @@ export const endpoints = [
     body: UpdateMemberRequest,
     response: Member,
     summary: 'Change role, environment scope, teams of a member',
-  }),
-  defineEndpoint({
+  });
+
+/** Remove a member */
+export const orgsMembersRemove = defineEndpoint({
     ...NONE,
-    id: 'orgs.members.remove',
+    id: 'orgs.members.remove', minRole: 'admin',
     method: 'DELETE',
     path: '/api/v1/orgs/{org}/members/{user}',
     auth: USER,
@@ -150,11 +169,15 @@ export const endpoints = [
     response: NoContent,
     status: 204,
     summary: 'Remove a member',
-  }),
-  defineEndpoint({ ...NONE, id: 'orgs.invites.create', method: 'POST', path: '/api/v1/orgs/{org}/invites', auth: USER, params: OrgParams, body: InviteRequest, response: Invite, summary: 'Invite by email (link valid for 7 days)' }),
-  defineEndpoint({
+  });
+
+/** Invite by email (link valid for 7 days) */
+export const orgsInvitesCreate = defineEndpoint({ ...NONE, id: 'orgs.invites.create', minRole: 'admin', method: 'POST', path: '/api/v1/orgs/{org}/invites', auth: USER, params: OrgParams, body: InviteRequest, response: Invite, summary: 'Invite by email (link valid for 7 days)' });
+
+/** Accept an invite: creates the account */
+export const invitesAccept = defineEndpoint({
     ...NONE,
-    id: 'invites.accept',
+    id: 'invites.accept', storeResponse: false,
     method: 'POST',
     path: '/api/v1/invites/{token}/accept',
     auth: PUBLIC,
@@ -163,12 +186,18 @@ export const endpoints = [
     response: SessionResponse,
     status: 200,
     summary: 'Accept an invite: creates the account',
-  }),
-  defineEndpoint({ ...NONE, id: 'orgs.apiTokens.list', method: 'GET', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, response: list(ApiToken, 500), summary: 'API tokens (without values)' }),
-  defineEndpoint({ ...NONE, id: 'orgs.apiTokens.create', method: 'POST', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, body: CreateApiTokenRequest, response: CreatedApiToken, summary: 'Create an API token; the value is shown once' }),
-  defineEndpoint({
+  });
+
+/** API tokens (without values) */
+export const orgsApiTokensList = defineEndpoint({ ...NONE, id: 'orgs.apiTokens.list', minRole: 'admin', method: 'GET', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, response: list(ApiToken, 500), summary: 'API tokens (without values)' });
+
+/** Create an API token; the value is shown once */
+export const orgsApiTokensCreate = defineEndpoint({ ...NONE, id: 'orgs.apiTokens.create', minRole: 'admin', storeResponse: false, method: 'POST', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, body: CreateApiTokenRequest, response: CreatedApiToken, summary: 'Create an API token; the value is shown once' });
+
+/** Revoke an API token */
+export const orgsApiTokensRevoke = defineEndpoint({
     ...NONE,
-    id: 'orgs.apiTokens.revoke',
+    id: 'orgs.apiTokens.revoke', minRole: 'admin',
     method: 'DELETE',
     path: '/api/v1/orgs/{org}/api-tokens/{id}',
     auth: USER,
@@ -176,28 +205,35 @@ export const endpoints = [
     response: NoContent,
     status: 204,
     summary: 'Revoke an API token',
-  }),
-  defineEndpoint({
+  });
+
+/** Audit log; format=csv exports */
+export const orgsAudit = defineEndpoint({
     ...NONE,
-    id: 'orgs.audit',
+    id: 'orgs.audit', minRole: 'admin',
     method: 'GET',
     path: '/api/v1/orgs/{org}/audit',
     auth: USER,
     params: OrgParams,
     query: AuditQuery,
-    // format=csv answers with text/csv (a string body), otherwise a page of entries.
-    response: z.union([Page(AuditEntry), text(10_000_000)]),
+    // format=csv answers with text/csv instead of the page of entries.
+    response: Page(AuditEntry),
+    alsoResponds: [{ status: 200, contentType: 'text/csv', schema: text(10_000_000), binary: false }],
     summary: 'Audit log; format=csv exports',
-  }),
-  defineEndpoint({
+  });
+
+/** Export all company data as a zip of JSON files */
+export const orgsExport = defineEndpoint({
     ...NONE,
-    id: 'orgs.export',
+    id: 'orgs.export', minRole: 'owner',
     method: 'GET',
     path: '/api/v1/orgs/{org}/export',
     auth: USER,
     params: OrgParams,
-    response: text(268_435_456),
+    response: z.string().max(268_435_456).meta({ format: 'binary' }),
     contentType: 'application/zip',
+    binary: true,
     summary: 'Export all company data as a zip of JSON files',
-  }),
-] as const;
+  });
+
+export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, invitesAccept, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport] as const;

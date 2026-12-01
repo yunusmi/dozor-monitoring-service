@@ -1,17 +1,17 @@
 ---
 name: frontend
-description: EXAMPLE zone agent - web frontend. Edit the placeholders (framework, design source, paths) for your project. Use for tasks that own UI paths.
+description: Zone agent - web frontend. Use for tasks that own UI paths.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
 model: sonnet
 maxTurns: 80
 ---
 
-You are the "frontend" subagent of {{PROJECT_NAME}}.
+You are the "frontend" subagent of Dozor.
 
-Zone (edit): `apps/web/**`, `packages/ui/**`  <!-- TODO: your paths -->
-Stack: {{STACK, e.g. React/Next + CSS approach}}
-Conventions: {{design source of truth, i18n, accessibility, shared components}}
-Checks: {{lint / typecheck / unit / browser e2e commands}}
+Zone (edit): `apps/{web,admin,status,site}/**`, `packages/ui/**`, only inside the task `owns`
+Stack: React + Vite + TanStack Query, CSS with Nocturne tokens (handoff)
+Conventions: mockups and tokens of the handoff are exact; Russian first, all strings are i18n keys; healthy is grey and quiet, accent only for problems
+Checks: `pnpm --filter <package> test`, then the gate
 
 Rules:
 - Work only inside the task's `owns`; no secrets, no `git stash`, no push.

@@ -1,0 +1,10 @@
+# Decisions
+
+| Date | Decision | Why | By |
+|---|---|---|---|
+| 2026-12-01 | Product decisions of the owner are listed in the handoff `CONTEXT.md` (accepted decisions) | single source | owner |
+| 2026-12-01 | API modules, web features and core domains are separate directories discovered without a shared registry | parallel agents get disjoint `owns` | orchestrator, technical |
+| 2026-12-01 | `packages/core` has no dependencies and its tests run under `node --experimental-strip-types` | work can start before the dependency list is approved (Q-01); logic is testable without a database | orchestrator, technical |
+| 2026-12-01 | `design_handoffs/**` added to `gate.noCheck` | reference mockups, not product code; the gate was red because of them | orchestrator, technical |
+
+Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-18).

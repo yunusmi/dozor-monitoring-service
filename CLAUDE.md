@@ -4,27 +4,34 @@
 > procedures in skills `.claude/skills/*`.
 
 ## What this is
-{{ONE_LINE_DESCRIPTION}}
+Dozor: free closed multi-tenant monitoring + on-call service (web, iOS, Android). A check fails -> incident (flapping guard, grouping
+by dependency) -> alert to the on-call person -> escalation by policy -> public status page. UI language: Russian first, English via i18n keys.
+Product spec: `design_handoffs/design_handoff_dozor/` (README, BUSINESS_LOGIC, DATA_MODEL, API, mockups). It is not in git: subagents in
+worktrees read it by the absolute path of the main checkout.
 
 ## Where to start (read selectively)
-1. The status file (e.g. `docs/STATUS.md`) - where we are now.
+1. The status file `docs/STATUS.md` - where we are now.
 2. Your task: `node scripts/harness/tasks.mjs render` or look it up in `.claude/tasks/roadmap.json`. Work only on tasks.
-3. The decisions log (e.g. `docs/DECISIONS.md`) and architecture docs for the area you touch.
+3. The decisions log `docs/DECISIONS.md` and the spec for the area you touch.
 4. A subagent receives a brief with the task and paths from the orchestrator - no need to re-read everything.
 
 ## Repository map
 | Path | What |
 |---|---|
-| `apps/api` | {{fill in}} |
-| `apps/web` | {{fill in}} |
-| `packages/*` | {{fill in}} |
+| `apps/api` | REST, WebSocket, agent gateway; modules are discovered by directory (planned) |
+| `apps/worker` | scheduler, cloud checks, incident engine, escalation, notifier (planned) |
+| `apps/agent` | agent in the customer network, outgoing WSS only (planned) |
+| `apps/{web,admin,status,site}` | panel, operator panel, public status page, landing and docs (planned) |
+| `apps/ios`, `apps/android` | native apps (planned) |
+| `packages/core` | pure domain logic, no dependencies, no I/O |
+| `packages/*` | `contracts` (zod), `database` (schema, migrations, RLS), `checkers`, `crypto`, `ui` (planned) |
 | `.claude/` · `scripts/harness/` | agent harness: settings, hooks, agents, rules, skills, tracker `tasks/roadmap.json` · tracker/usage/gate CLIs |
 
 ## Commands (from the repo root)
-- install / dev: {{fill in}}
-- checks: {{lint · typecheck · test}} · harness tests: `node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs`
+- install: `pnpm install` · dev stand: after T-021
+- checks: `pnpm test` (lint and typecheck appear with T-020) · harness tests: `node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs`
 - gate: `node scripts/harness/gate.mjs run`
-- migrations: {{fill in}}
+- migrations: after T-022
 
 ## Working rules
 - Before a task: set it to IN_PROGRESS (`node scripts/harness/tasks.mjs claim T-NNN --agent <name>`). When done: IN_REVIEW,

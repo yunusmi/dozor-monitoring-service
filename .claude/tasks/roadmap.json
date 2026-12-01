@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "my-project roadmap",
+  "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
     "maxConcurrentAgents": 4,
@@ -20,12 +20,112 @@
   "legacyVerified": [],
   "markdown": {
     "phases": {
-      "1": "Phase 1"
+      "1": "Harness and preparation",
+      "2": "Foundation",
+      "3": "Incidents and notifications",
+      "4": "On-call and settings",
+      "5": "Agent and checks",
+      "6": "Reliability and platform",
+      "7": "Public: status page, landing, docs",
+      "8": "iOS",
+      "9": "Android",
+      "10": "Launch"
     },
     "path": "TASKS.md",
     "scope": "open"
   },
-  "questions": [],
+  "questions": [
+    {
+      "id": "Q-01",
+      "text": "New dependencies (CLAUDE.md requires an explicit yes): list in docs/DEPENDENCIES.md. Blocks T-020 and everything after it",
+      "status": "open"
+    },
+    {
+      "id": "Q-02",
+      "text": "Until answered otherwise: where mockups contradict BUSINESS_LOGIC / DATA_MODEL / API, the .md documents win. Confirm?",
+      "status": "open"
+    },
+    {
+      "id": "Q-03",
+      "text": "G2 sets escalation to 30 min, R2 and prototypes use policy levels 5/10/15 min. Is the G2 value only a default for a new policy?",
+      "status": "open"
+    },
+    {
+      "id": "Q-04",
+      "text": "G2 calls flapping \"failures in a row\", BUSINESS_LOGIC says N of the last M (not necessarily consecutive). Which one?",
+      "status": "open"
+    },
+    {
+      "id": "Q-05",
+      "text": "Heartbeat URL: /hb/{token} (X5, BUSINESS_LOGIC) or /api/v1/heartbeat/{token} (API.md)? Deploys: /api/deploys (G4) or /api/v1/deploys (API.md)?",
+      "status": "open"
+    },
+    {
+      "id": "Q-06",
+      "text": "O1 promises \"no limits on checks\", BUSINESS_LOGIC 12 limits unverified domains to 20 checks, one per 5 min. Which text is correct?",
+      "status": "open"
+    },
+    {
+      "id": "Q-07",
+      "text": "M1 has \"own server\" login and docs have Self-hosted, but self-hosted is out of scope. Remove from the apps?",
+      "status": "open"
+    },
+    {
+      "id": "Q-08",
+      "text": "CPU critical threshold: none (G2) or 98% (DATA_MODEL, prototype 2)? MFA backup codes: 10 (BUSINESS_LOGIC) or 8 (A4)?",
+      "status": "open"
+    },
+    {
+      "id": "Q-09",
+      "text": "Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says \"45 days\". One bar = 2 days?",
+      "status": "open"
+    },
+    {
+      "id": "Q-10",
+      "text": "Two data regions with one login: users and sessions are global. Where do they live and how is a request routed to the region of the org?",
+      "status": "open"
+    },
+    {
+      "id": "Q-11",
+      "text": "Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?",
+      "status": "open"
+    },
+    {
+      "id": "Q-12",
+      "text": "Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region",
+      "status": "open"
+    },
+    {
+      "id": "Q-13",
+      "text": "AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)",
+      "status": "open"
+    },
+    {
+      "id": "Q-14",
+      "text": "X2 \"Sign-in only via\" (SSO enforcement) is drawn, but SSO is planned for later. Hide in v1?",
+      "status": "open"
+    },
+    {
+      "id": "Q-15",
+      "text": "iOS cannot be built or tested on this Windows machine (needs macOS and an Apple developer account with the Critical Alerts entitlement). Who builds it?",
+      "status": "open"
+    },
+    {
+      "id": "Q-16",
+      "text": "Severity raise Warning -> Critical on an open incident (I1 INC-144): not described in BUSINESS_LOGIC. Same incident, immediate notification?",
+      "status": "open"
+    },
+    {
+      "id": "Q-17",
+      "text": "Domain dozor.dev and store names are not verified (CONTEXT.md). Email provider, APNs and FCM accounts: which?",
+      "status": "open"
+    },
+    {
+      "id": "Q-18",
+      "text": "Should design_handoffs/ (about 22 MB with screenshots) be committed? Not committed for now",
+      "status": "open"
+    }
+  ],
   "tasks": [
     {
       "id": "T-001",
@@ -38,12 +138,14 @@
       "owns": [
         "apps/api/src/example/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "Describe a verifiable criterion",
         "Checks (gate) are green"
       ],
-      "evidence": [],
+      "evidence": [
+        "example task, replaced by the Dozor roadmap"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -121,7 +223,8 @@
       "status": "IN_REVIEW",
       "acceptance": [
         "gate and tracker tests pass on Windows without weakening",
-        "LF enforced"
+        "LF enforced",
+        "gate can start pnpm/npm on Windows (found during T-010)"
       ],
       "evidence": [
         "gate GREEN; node --test: 1998 tests, 1996 pass, 0 fail, 2 skipped (macOS-only); fresh clone with autocrlf=true: all files LF, validate ok"
@@ -159,6 +262,2172 @@
       "blockers": [
         "fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005"
       ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-006",
+      "phase": 1,
+      "priority": "P0",
+      "title": "Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies)",
+      "agent": "orchestrator",
+      "model": "opus",
+      "deps": [],
+      "owns": [
+        "CLAUDE.md",
+        ".claude/agents/**",
+        ".claude/rules/**",
+        "docs/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "no {{...}} placeholders left",
+        "docs/STATUS.md, docs/DECISIONS.md, docs/DEPENDENCIES.md exist",
+        "zones match the real layout"
+      ],
+      "evidence": [
+        "no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-01T10:30:44.149Z"
+    },
+    {
+      "id": "T-010",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Workspace skeleton without third-party dependencies",
+      "agent": "orchestrator",
+      "model": "opus",
+      "deps": [],
+      "owns": [
+        "package.json",
+        "pnpm-workspace.yaml",
+        "pnpm-lock.yaml",
+        "tsconfig.base.json",
+        ".npmrc",
+        "packages/core/package.json",
+        "packages/core/tsconfig.json",
+        "packages/core/README.md",
+        ".gitignore"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "pnpm -r test runs node:test on TypeScript without dependencies",
+        "the gate covers packages/core"
+      ],
+      "evidence": [
+        "pnpm install: no packages; pnpm run test (@dozor/core) starts and is covered by the gate; gate GREEN"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-01T10:30:44.241Z"
+    },
+    {
+      "id": "T-011",
+      "phase": 2,
+      "priority": "P0",
+      "title": "core/checks: assertions, thresholds, cron and heartbeat deadline, jitter",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-010"
+      ],
+      "owns": [
+        "packages/core/src/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
+        "two-level thresholds incl. inverted SSL",
+        "cron with timezone and grace incl. DST",
+        "deterministic jitter",
+        "unit tests for edges"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-012",
+      "phase": 2,
+      "priority": "P0",
+      "title": "core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-010"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
+        "ack idempotent and atomic as a decision",
+        "recovery only when something closed",
+        "maintenance suppression",
+        "agent no_data never alerts",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-013",
+      "phase": 2,
+      "priority": "P0",
+      "title": "core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-010"
+      ],
+      "owns": [
+        "packages/core/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "overrides beat layers",
+        "offsets, handoff time and DST",
+        "timeline segments for R1",
+        "escalation levels with repeat and cancel on ack",
+        "simulate matches R2",
+        "swap request rules",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-014",
+      "phase": 2,
+      "priority": "P0",
+      "title": "core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-010"
+      ],
+      "owns": [
+        "packages/core/src/notify/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "backoff 30s*2^(n-1), 5 attempts, 60 min expiry",
+        "routes event x channel",
+        "quiet hours except critical",
+        "only_on_shift",
+        "safe template renderer with variables of N5",
+        "HMAC signature",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-015",
+      "phase": 2,
+      "priority": "P1",
+      "title": "core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-010"
+      ],
+      "owns": [
+        "packages/core/src/slo/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "99.5% over 30 days = 216 min",
+        "multi-window burn alerts",
+        "90-day strip states",
+        "noisy checks and on-call load",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-016",
+      "phase": 2,
+      "priority": "P1",
+      "title": "core/config: environment copy rewrite, slug, RBAC matrix, dependency graph",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-010"
+      ],
+      "owns": [
+        "packages/core/src/config/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "host rewrite {service} with matched flag, no regex injection",
+        "slug rules",
+        "role matrix of BUSINESS_LOGIC 1 with env_scope",
+        "cycle detection and root-cause path",
+        "unit tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-020",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-010"
+      ],
+      "owns": [
+        "package.json",
+        "pnpm-workspace.yaml",
+        "pnpm-lock.yaml",
+        "turbo.json",
+        "tsconfig.base.json",
+        "eslint.config.mjs",
+        ".prettierrc.json",
+        "apps/*/package.json",
+        "apps/*/tsconfig.json",
+        "packages/*/package.json",
+        "packages/*/tsconfig.json"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only dependencies approved in Q-01",
+        "all packages declared up front so later tasks do not touch the lockfile",
+        "lint, typecheck and test run through turbo"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-021",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-020"
+      ],
+      "owns": [
+        "dev.compose.yml",
+        ".env.example",
+        ".github/workflows/ci.yml",
+        "infra/dev/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "docker compose up gives working Postgres 16 + Timescale and Redis",
+        "CI runs lint, typecheck, test",
+        "no secrets"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-022",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Database: access, environments, services, checks, secrets, agents + RLS",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-020",
+        "T-021"
+      ],
+      "owns": [
+        "packages/database/src/schema/core/**",
+        "packages/database/migrations/0001*",
+        "packages/database/src/client/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
+        "RLS with FORCE and tests that another org sees nothing",
+        "up-down-up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-023",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-022"
+      ],
+      "owns": [
+        "packages/database/src/schema/ops/**",
+        "packages/database/migrations/0002*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "hypertable, continuous aggregates and retention",
+        "one_open_per_check index",
+        "outbox",
+        "swap_requests, heartbeat_runs, ack_tokens",
+        "RLS tests",
+        "up-down-up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-024",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Contracts: zod schemas of the REST, WebSocket and agent protocols",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-020"
+      ],
+      "owns": [
+        "packages/contracts/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every endpoint of API.md has request/response schemas",
+        "one file per domain with subpath exports",
+        "check config per kind as a discriminated union"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-025",
+      "phase": 2,
+      "priority": "P0",
+      "title": "API foundation: Fastify app, module autoload, tenant transaction, errors, audit, idempotency, rate limit",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-022",
+        "T-024"
+      ],
+      "owns": [
+        "apps/api/src/app/**",
+        "apps/api/src/main.ts",
+        "apps/api/test/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "modules are discovered by directory, no shared registry",
+        "SET LOCAL app.org_id per request",
+        "error format {error:{code,message,field}}",
+        "audit_log on every mutation",
+        "Idempotency-Key",
+        "starts with DATABASE_URL and ENCRYPTION_KEY only"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-026",
+      "phase": 2,
+      "priority": "P0",
+      "title": "UI kit: Nocturne tokens, light theme, components",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-020"
+      ],
+      "owns": [
+        "packages/ui/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "tokens equal _ds/styles.css and dozor-theme.css",
+        "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
+        "keyboard and focus ring",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-027",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-024",
+        "T-026"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/web/src/main.tsx",
+        "apps/web/index.html",
+        "apps/web/vite.config.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
+        "env switcher",
+        "theme in localStorage",
+        "ru/en keys per feature",
+        "features discovered by glob, no shared registry"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-028",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-020"
+      ],
+      "owns": [
+        "packages/crypto/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "random nonce, AAD bound to org and secret id",
+        "rotation with key id",
+        "tamper tests",
+        "values never logged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-030",
+      "phase": 2,
+      "priority": "P0",
+      "title": "API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-025",
+        "T-028"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/**",
+        "apps/api/src/modules/me/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "API.md authentication section",
+        "argon2id",
+        "lockout 5 tries 15 min",
+        "one-time backup codes",
+        "enumeration-safe answers",
+        "security review"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-031",
+      "phase": 2,
+      "priority": "P0",
+      "title": "API orgs: company, members, roles, invites, API tokens, audit, export",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "role matrix and env_scope enforced on the server",
+        "last owner cannot leave",
+        "token hash and scopes",
+        "audit filters and CSV"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-032",
+      "phase": 2,
+      "priority": "P0",
+      "title": "API services: environments, copy with dry run, services, envs, deps, graph, checks, test check",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025",
+        "T-016"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "API.md section",
+        "SSL check auto-created per https host",
+        "dependency cycles rejected",
+        "POST /checks/test protected from SSRF"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-033",
+      "phase": 2,
+      "priority": "P0",
+      "title": "API secrets",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025",
+        "T-028"
+      ],
+      "owns": [
+        "apps/api/src/modules/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "write-only values, per-environment values, used_by",
+        "CA expiry"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-034",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-020",
+        "T-011"
+      ],
+      "owns": [
+        "packages/checkers/src/cloud/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "phases dns/tcp/tls/ttfb",
+        "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
+        "tests against local servers"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-035",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Worker foundation: BullMQ, scheduler with jitter and leader lock, cloud check worker, result writer",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023",
+        "T-034"
+      ],
+      "owns": [
+        "apps/worker/src/app/**",
+        "apps/worker/src/scheduler/**",
+        "apps/worker/src/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no duplicate runs with two instances",
+        "survives restart",
+        "results land in check_results with location"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-036",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Web auth: O1, A1-A6",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-030"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "screens match mockups in both themes",
+        "validation of README",
+        "loading and error states",
+        "a11y"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-037",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Web onboarding: O2-O4",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-031",
+        "T-032"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "prototype 2 behaviour: http:// rejected, next blocked until one check passes, agent can be skipped"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-038",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Web overview A1 with W1-W2",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-032"
+      ],
+      "owns": [
+        "apps/web/src/features/overview/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "KPI, incident banner, service table with strips",
+        "empty and error states X7, X8",
+        "live updates"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-039",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Web services: S2, S3, S5, K4, K6",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-032"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "groups, wizard with live address checks, tabs",
+        "empty states"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-040",
+      "phase": 2,
+      "priority": "P0",
+      "title": "Web endpoint form S4 and check forms G1, K1",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-032"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "save only after a successful test, any edit resets it",
+        "path must start with /",
+        "all check kinds"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-041",
+      "phase": 2,
+      "priority": "P1",
+      "title": "Web environments S1 and copy dialog",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-032"
+      ],
+      "owns": [
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "preview with matched flag from dry_run",
+        "unique name"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-042",
+      "phase": 2,
+      "priority": "P1",
+      "title": "Web secrets S6",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-033"
+      ],
+      "owns": [
+        "apps/web/src/features/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "values never shown after saving"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-050",
+      "phase": 3,
+      "priority": "P0",
+      "title": "Incident engine: results to incidents in one transaction with outbox",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-012",
+        "T-035"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "closing by the database on every successful run",
+        "unique open incident",
+        "grouping by dependency",
+        "parallel result race tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-051",
+      "phase": 3,
+      "priority": "P0",
+      "title": "Escalation timers and on-call resolver",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-013",
+        "T-050"
+      ],
+      "owns": [
+        "apps/worker/src/escalation/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ack cancels all timers in one transaction",
+        "escalated is set before sending",
+        "restart-safe",
+        "race tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-052",
+      "phase": 3,
+      "priority": "P0",
+      "title": "Notifier: outbox relay, retries, email, webhook",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-014",
+        "T-050"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/**",
+        "apps/worker/src/notifier/email/**",
+        "apps/worker/src/notifier/webhook/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no duplicates with two instances",
+        "expiry without sending",
+        "webhook HMAC and SSRF protection"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-053",
+      "phase": 3,
+      "priority": "P0",
+      "title": "Telegram channel: messages, topics, callback buttons",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-052"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/telegram/**",
+        "apps/api/src/modules/telegram/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ack from a button",
+        "webhook secret verified",
+        "\"bot removed\" becomes a banner"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-054",
+      "phase": 3,
+      "priority": "P0",
+      "title": "Push channel: APNs critical, FCM data, one-time ack tokens",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-052"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/**",
+        "apps/api/src/modules/push/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one-time token bound to incident and user",
+        "no real sends in tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-055",
+      "phase": 3,
+      "priority": "P0",
+      "title": "API incidents",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025",
+        "T-012"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "API.md section",
+        "state-changing calls idempotent",
+        "env_scope"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-056",
+      "phase": 3,
+      "priority": "P0",
+      "title": "WebSocket gateway",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "all events of API.md",
+        "org and env isolation tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-057",
+      "phase": 3,
+      "priority": "P0",
+      "title": "Web incidents: I1, A2, W4, N2 block",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-055"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "prototype 1 behaviour",
+        "countdown from escalate_at",
+        "sticky actions on phones"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-058",
+      "phase": 3,
+      "priority": "P1",
+      "title": "Janitor, digest, shift reminders",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-052"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "orphans closed after 7 days",
+        "digest at configured time and timezone"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-060",
+      "phase": 4,
+      "priority": "P0",
+      "title": "API on-call: schedules, overrides, swaps, policies, simulate",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025",
+        "T-013"
+      ],
+      "owns": [
+        "apps/api/src/modules/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "API.md section",
+        "both sides notified of a swap"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-061",
+      "phase": 4,
+      "priority": "P0",
+      "title": "API alert rules, channels, routes, templates, digest, personal rules",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025",
+        "T-014"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "threshold validation",
+        "per-environment override",
+        "channel test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-062",
+      "phase": 4,
+      "priority": "P0",
+      "title": "Web on-call R1 and override dialog",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-060"
+      ],
+      "owns": [
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "14-day layers, now line, drag-and-drop with a keyboard alternative"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-063",
+      "phase": 4,
+      "priority": "P0",
+      "title": "Web escalation policy R2",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-060"
+      ],
+      "owns": [
+        "apps/web/src/features/policies/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "live simulation equals the server"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-064",
+      "phase": 4,
+      "priority": "P0",
+      "title": "Web settings G2, G3, G4, N5",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-061"
+      ],
+      "owns": [
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "dirty state",
+        "save blocked on invalid thresholds",
+        "template preview is safe"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-065",
+      "phase": 4,
+      "priority": "P0",
+      "title": "Web team: T1, T2, X2, X3",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-031"
+      ],
+      "owns": [
+        "apps/web/src/features/team/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "role-aware UI",
+        "token shown once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-066",
+      "phase": 4,
+      "priority": "P1",
+      "title": "Web profile X1, sessions, desktop notifications M13",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-030",
+        "T-061"
+      ],
+      "owns": [
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "QR pairing",
+        "notifications only on shift"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-067",
+      "phase": 4,
+      "priority": "P1",
+      "title": "Web search X6, empty states X7, errors X8",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027"
+      ],
+      "owns": [
+        "apps/web/src/features/search/**",
+        "apps/web/src/features/states/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "keyboard control",
+        "role-aware actions"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-070",
+      "phase": 5,
+      "priority": "P0",
+      "title": "Agent gateway: WSS, tokens, config.sync, offline incident",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-025",
+        "T-033"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "agent receives only its checks and secrets",
+        "60 s offline gives one incident and no_data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-071",
+      "phase": 5,
+      "priority": "P0",
+      "title": "Agent: connection, scheduler, result buffer, discovery with consent",
+      "agent": "implementer",
+      "model": "opus",
+      "deps": [
+        "T-024",
+        "T-028"
+      ],
+      "owns": [
+        "apps/agent/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "outgoing connections only",
+        "reconnect with backoff",
+        "buffered results keep their time",
+        "secrets only in memory"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-072",
+      "phase": 5,
+      "priority": "P0",
+      "title": "Checkers: Postgres, Redis, RabbitMQ",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-020",
+        "T-011"
+      ],
+      "owns": [
+        "packages/checkers/src/postgres/**",
+        "packages/checkers/src/redis/**",
+        "packages/checkers/src/rabbitmq/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "TLS and CA",
+        "read-only commands",
+        "timeouts",
+        "tests in containers"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-073",
+      "phase": 5,
+      "priority": "P0",
+      "title": "Checkers: Kafka, Kubernetes, node-exporter",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-020",
+        "T-011"
+      ],
+      "owns": [
+        "packages/checkers/src/kafka/**",
+        "packages/checkers/src/k8s/**",
+        "packages/checkers/src/node/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "K1 and G2 conditions",
+        "tests on fixtures"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-074",
+      "phase": 5,
+      "priority": "P0",
+      "title": "Heartbeat receiver and runs",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025",
+        "T-011"
+      ],
+      "owns": [
+        "apps/api/src/modules/heartbeat/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "start, finish, fail",
+        "constant-time token lookup",
+        "rate limit"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-075",
+      "phase": 5,
+      "priority": "P1",
+      "title": "Agent packaging: Docker, Helm, binary, signed update",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-071"
+      ],
+      "owns": [
+        "apps/agent/build/**",
+        "infra/agent/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "sha256 and signature verified",
+        "runs as non-root"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-076",
+      "phase": 5,
+      "priority": "P1",
+      "title": "Web agents T3, heartbeat X5, dependency graph K2",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-070",
+        "T-074"
+      ],
+      "owns": [
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/graph/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "graph has a list alternative for screen readers"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-080",
+      "phase": 6,
+      "priority": "P1",
+      "title": "API SLO, deploys, analytics, maintenance",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025",
+        "T-015"
+      ],
+      "owns": [
+        "apps/api/src/modules/slo/**",
+        "apps/api/src/modules/deploys/**",
+        "apps/api/src/modules/analytics/**",
+        "apps/api/src/modules/maintenance/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "burn-rate numbers equal core/slo",
+        "deploy linked to incidents within 30 min"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-081",
+      "phase": 6,
+      "priority": "P1",
+      "title": "Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-080"
+      ],
+      "owns": [
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/analytics/**",
+        "apps/web/src/features/deploys/**",
+        "apps/web/src/features/maintenance/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "charts readable in both themes with text alternatives"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-082",
+      "phase": 6,
+      "priority": "P2",
+      "title": "AI summary and postmortem draft",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/modules/ai/**",
+        "apps/worker/src/ai/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only data of this incident",
+        "untrusted content isolated",
+        "company switch",
+        "blocked by Q-13"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-083",
+      "phase": 6,
+      "priority": "P2",
+      "title": "Web postmortem N3",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-082"
+      ],
+      "owns": [
+        "apps/web/src/features/postmortem/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "draft, review, published",
+        "export"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-084",
+      "phase": 6,
+      "priority": "P2",
+      "title": "Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/imports/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "dry run then apply",
+        "file limits",
+        "SSRF protection"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-085",
+      "phase": 6,
+      "priority": "P2",
+      "title": "Web import Q3 and integrations",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-084"
+      ],
+      "owns": [
+        "apps/web/src/features/imports/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "found, mapped, skipped shown before applying"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-086",
+      "phase": 6,
+      "priority": "P2",
+      "title": "Anti-abuse, domain ownership, super-admin API and health Q4, Q5",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-031",
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/admin/**",
+        "apps/api/src/modules/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "separate operator role",
+        "suspicious sign-ups flagged",
+        "unverified domain limits"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-087",
+      "phase": 6,
+      "priority": "P2",
+      "title": "Operator panel Q4, Q5",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-086",
+        "T-026"
+      ],
+      "owns": [
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "separate app, no tenant session reuse"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-090",
+      "phase": 7,
+      "priority": "P1",
+      "title": "Status pages API, public API, badge, subscriptions, domain verification",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/src/modules/status/**",
+        "apps/api/src/modules/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "cache 30 s",
+        "double opt-in",
+        "RSS",
+        "unsubscribe",
+        "no internal data leaks"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-091",
+      "phase": 7,
+      "priority": "P1",
+      "title": "Public status page C1, Q1, EN5",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-090",
+        "T-026"
+      ],
+      "owns": [
+        "apps/status/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "server-rendered",
+        "works without JS",
+        "both languages and themes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-092",
+      "phase": 7,
+      "priority": "P1",
+      "title": "Web status page editor P1",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027",
+        "T-090"
+      ],
+      "owns": [
+        "apps/web/src/features/status/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "live preview",
+        "CNAME state"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-093",
+      "phase": 7,
+      "priority": "P2",
+      "title": "Landing L1 and docs Q2",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-026"
+      ],
+      "owns": [
+        "apps/site/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "adaptive",
+        "no pricing",
+        "no invented claims"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-094",
+      "phase": 7,
+      "priority": "P2",
+      "title": "Terraform provider and OpenAPI",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "packages/openapi/src/**",
+        "terraform/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "resources of Q2",
+        "managed_by mark"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-100",
+      "phase": 8,
+      "priority": "P1",
+      "title": "iOS foundation: project, tokens, API client, auth, M1",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-030",
+        "T-055"
+      ],
+      "owns": [
+        "apps/ios/Core/**",
+        "apps/ios/Features/Auth/**",
+        "apps/ios/project.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "builds on macOS CI",
+        "keychain",
+        "blocked by Q-15"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-101",
+      "phase": 8,
+      "priority": "P1",
+      "title": "iOS alert B1, incident B2, incidents M2, offline queue",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-100"
+      ],
+      "owns": [
+        "apps/ios/Features/Incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "slider ack",
+        "queued actions are idempotent"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-102",
+      "phase": 8,
+      "priority": "P1",
+      "title": "iOS services M3-M4, on-call B3, M6, profile M5",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-100"
+      ],
+      "owns": [
+        "apps/ios/Features/Services/**",
+        "apps/ios/Features/OnCall/**",
+        "apps/ios/Features/Profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "screens match the mockups"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-103",
+      "phase": 8,
+      "priority": "P1",
+      "title": "iOS critical alerts, actions, Live Activity, M7-M9",
+      "agent": "mobile",
+      "model": "opus",
+      "deps": [
+        "T-101",
+        "T-054"
+      ],
+      "owns": [
+        "apps/ios/Notifications/**",
+        "apps/ios/LiveActivity/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ack from a notification without opening the app"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-104",
+      "phase": 8,
+      "priority": "P2",
+      "title": "iOS widgets M10, watch M11, iPad M12",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-101"
+      ],
+      "owns": [
+        "apps/ios/Widgets/**",
+        "apps/ios/Watch/**",
+        "apps/ios/Pad/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "screens match the mockups"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-110",
+      "phase": 9,
+      "priority": "P1",
+      "title": "Android foundation: Gradle, tokens, API client, auth",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-030",
+        "T-055"
+      ],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/core/**",
+        "apps/android/app/src/main/java/dev/dozor/auth/**",
+        "apps/android/*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "debug build talks only to the local backend",
+        "needs a JDK on this machine"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-111",
+      "phase": 9,
+      "priority": "P1",
+      "title": "Android incidents D3, D4, offline queue",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-110"
+      ],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "bottom sheet, system back"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-112",
+      "phase": 9,
+      "priority": "P1",
+      "title": "Android critical alert D1, D2, channels D5",
+      "agent": "mobile",
+      "model": "opus",
+      "deps": [
+        "T-110",
+        "T-054"
+      ],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/alerts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "full-screen intent, DND bypass, notification actions"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-113",
+      "phase": 9,
+      "priority": "P2",
+      "title": "Android services, on-call, profile, widgets D6",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-110"
+      ],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/services/**",
+        "apps/android/app/src/main/java/dev/dozor/oncall/**",
+        "apps/android/app/src/main/java/dev/dozor/profile/**",
+        "apps/android/app/src/main/java/dev/dozor/widgets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "screens match the mockups"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-120",
+      "phase": 10,
+      "priority": "P1",
+      "title": "E2E: prototype 1 and prototype 2 scenarios",
+      "agent": "qa",
+      "model": "sonnet",
+      "deps": [
+        "T-057",
+        "T-037",
+        "T-062",
+        "T-063"
+      ],
+      "owns": [
+        "e2e/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "Playwright on a local stand, 3 viewports, both themes, a11y"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-121",
+      "phase": 10,
+      "priority": "P1",
+      "title": "Security review of the whole service",
+      "agent": "reviewer",
+      "model": "opus",
+      "deps": [
+        "T-030",
+        "T-031",
+        "T-032",
+        "T-033",
+        "T-070"
+      ],
+      "owns": [
+        "docs/security/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "tenant isolation, SSRF, auth, secrets, public forms"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-122",
+      "phase": 10,
+      "priority": "P1",
+      "title": "Production images, compose, backups, runbook (deploy is run by the owner)",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-120"
+      ],
+      "owns": [
+        "infra/prod/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no secrets in images",
+        "backup and restore rehearsed locally",
+        "rollback plan"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

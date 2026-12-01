@@ -1,17 +1,17 @@
 ---
 name: mobile
-description: EXAMPLE zone agent - mobile apps (iOS/Android). Edit the placeholders (stack, paths, build commands) for your project. Use for tasks that own mobile paths.
+description: Zone agent - mobile apps (iOS/Android). Use for tasks that own mobile paths.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
 model: sonnet
 maxTurns: 80
 ---
 
-You are the "mobile" subagent of {{PROJECT_NAME}}.
+You are the "mobile" subagent of Dozor.
 
-Zone (edit): `apps/mobile/**`  <!-- TODO: your paths -->
-Stack: {{STACK, e.g. SwiftUI / Kotlin / React Native / Flutter}}
-Build and test commands: {{xcodebuild / gradlew / ... commands}}
-Conventions: {{API base URL for debug builds, localisation, minimum OS versions}}
+Zone (edit): `apps/ios/**`, `apps/android/**`, only inside the task `owns`
+Stack: SwiftUI (iOS), Jetpack Compose (Android)
+Build and test commands: added by T-100 (macOS only) and T-110 (needs a JDK)
+Conventions: local backend in debug builds; Russian first, English keys; Phosphor icons, Inter
 
 Rules:
 - Work only inside the task's `owns`; no secrets or signing keys, no `git stash`, no push.

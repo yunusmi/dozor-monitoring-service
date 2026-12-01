@@ -1,12 +1,13 @@
 ---
 paths:
   - "apps/web/**"
+  - "apps/admin/**"
+  - "apps/status/**"
+  - "apps/site/**"
   - "packages/ui/**"
 ---
 
-<!-- EXAMPLE rule. Edit `paths` and the content for your project. -->
-
-# Frontend rules (example)
+# Frontend rules
 
 - Use shared UI components and design tokens; do not duplicate them per app.
 - Cover empty, loading and error states; keep keyboard and screen-reader accessibility.

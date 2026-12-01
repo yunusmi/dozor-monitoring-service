@@ -1,14 +1,20 @@
 ---
 paths:
   - "apps/api/**"
+  - "apps/worker/**"
+  - "apps/agent/**"
+  - "packages/core/**"
+  - "packages/contracts/**"
   - "packages/database/**"
+  - "packages/checkers/**"
+  - "packages/crypto/**"
 ---
 
-<!-- EXAMPLE rule. Edit `paths` and the content for your project. The file is loaded automatically
-     when Claude works with files matching `paths`; keep each rules file short and specific. -->
+# Backend rules
 
-# Backend rules (example)
-
+- `packages/core` is pure: no I/O, no clock, no dependencies; domains do not import each other (see its README).
+- Every tenant table has `org_id` and RLS; notifications go through the outbox in the same transaction as the state change.
+- A URL or host that comes from a user is an SSRF risk: check the resolved address, also after redirects.
 - Public API changes are additive only; released clients keep working.
 - Validation schemas are the single source of truth for request validation.
 - Errors use the project's typed error class; no swallowed `catch`.

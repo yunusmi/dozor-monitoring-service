@@ -30,7 +30,7 @@
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
 | T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | ⬜ TODO |  |  |
-| T-025 | API foundation: Fastify app, module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024 | ⬜ TODO |  |  |
+| T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024 | ⬜ TODO |  |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⬜ TODO |  |  |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⬜ TODO |  |  |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⬜ TODO |  |  |
@@ -141,7 +141,6 @@ Closed: 2 — `tasks.mjs render --scope all`
 
 ## Open questions
 
-- **Q-01** New dependencies (CLAUDE.md requires an explicit yes): list in docs/DEPENDENCIES.md. Blocks T-020 and everything after it
 - **Q-02** Until answered otherwise: where mockups contradict BUSINESS_LOGIC / DATA_MODEL / API, the .md documents win. Confirm?
 - **Q-03** G2 sets escalation to 30 min, R2 and prototypes use policy levels 5/10/15 min. Is the G2 value only a default for a new policy?
 - **Q-04** G2 calls flapping "failures in a row", BUSINESS_LOGIC says N of the last M (not necessarily consecutive). Which one?

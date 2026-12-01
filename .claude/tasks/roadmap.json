@@ -38,7 +38,8 @@
     {
       "id": "Q-01",
       "text": "New dependencies (CLAUDE.md requires an explicit yes): list in docs/DEPENDENCIES.md. Blocks T-020 and everything after it",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: yes to the whole list in docs/DEPENDENCIES.md; then: NestJS on Express with TypeScript instead of Fastify. Anything beyond the list is asked separately"
     },
     {
       "id": "Q-02",
@@ -655,7 +656,7 @@
       "id": "T-025",
       "phase": 2,
       "priority": "P0",
-      "title": "API foundation: Fastify app, module autoload, tenant transaction, errors, audit, idempotency, rate limit",
+      "title": "API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit",
       "agent": "backend",
       "model": "opus",
       "deps": [
@@ -674,7 +675,8 @@
         "error format {error:{code,message,field}}",
         "audit_log on every mutation",
         "Idempotency-Key",
-        "starts with DATABASE_URL and ENCRYPTION_KEY only"
+        "starts with DATABASE_URL and ENCRYPTION_KEY only",
+        "Nest with platform-express; constructor injection through explicit @Inject tokens (no emitDecoratorMetadata, so Vitest needs no extra compiler); zod validation pipe from @dozor/contracts"
       ],
       "evidence": [],
       "review": null,
@@ -1303,7 +1305,8 @@
       "status": "TODO",
       "acceptance": [
         "all events of API.md",
-        "org and env isolation tests"
+        "org and env isolation tests",
+        "Nest WebSocket gateway on the ws adapter"
       ],
       "evidence": [],
       "review": null,

@@ -1,12 +1,12 @@
-# Dependency list for approval (Q-01)
+# Dependency list (Q-01): approved by the owner on 2026-12-01
 
-CLAUDE.md requires the owner's explicit "yes" for every new dependency. Nothing below is installed yet.
+CLAUDE.md requires the owner's explicit "yes" for every new dependency. The list below is approved; a package beyond it needs a separate yes.
 "handoff" = named in the handoff (README or the architecture mockup), "proposal" = chosen by the orchestrator.
 
 | Area | Packages | Source |
 |---|---|---|
 | Build | turbo, typescript, eslint, typescript-eslint, prettier, vitest, tsx, @types/node | turbo: handoff; rest: proposal |
-| API | fastify, @fastify/websocket, @fastify/cookie, @fastify/rate-limit, zod | fastify, zod: handoff; plugins: proposal |
+| API | @nestjs/{common,core,platform-express,websockets,platform-ws,throttler,testing}, express, cookie-parser, reflect-metadata, rxjs, their @types, zod | NestJS + Express: owner, 2026-12-01 (replaces Fastify of the handoff; the packages mirror the replaced Fastify plugins); zod: handoff |
 | Database | drizzle-orm, drizzle-kit, pg, @types/pg | drizzle: handoff; pg: proposal |
 | Queues | bullmq, ioredis | bullmq: handoff; ioredis: proposal (required by BullMQ) |
 | Auth | @node-rs/argon2, otpauth | proposal |

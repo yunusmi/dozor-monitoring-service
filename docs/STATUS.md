@@ -5,5 +5,5 @@
 ## Checkpoint
 - Integration branch: `main` (local). Nothing is pushed without the owner's request.
 - The session that created the roadmap ran WITHOUT project hooks and deny rules (`--setting-sources=user`): the rules are followed by hand.
-- Waiting for the owner: Q-01 (dependencies) blocks T-020 and everything after it; Q-13 blocks T-082; Q-15 blocks iOS. All questions: `TASKS.md`.
-- T-005 is BLOCKED; lifting a block is the owner's call.
+- Waiting for the owner: Q-13 blocks T-082; Q-15 blocks iOS. All questions: `TASKS.md`.
+- T-005: the owner allowed lifting the block once its review is accepted.

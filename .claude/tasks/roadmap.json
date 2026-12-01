@@ -1127,7 +1127,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1137,7 +1137,9 @@
         "works with the reworked contracts (parseServerEvent returns unknown)",
         "the workaround plugin for tokens.css is removed after T-026"
       ],
-      "evidence": [],
+      "evidence": [
+        "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

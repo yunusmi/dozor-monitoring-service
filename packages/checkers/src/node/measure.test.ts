@@ -90,6 +90,12 @@ describe('disk: every partition', () => {
     expect(measureDisk(read(scrape({ disks: [['/', '100', '90']] }) + failing('1', 'tmpfs')), [80, 95], ignored).condition.level).toBe('ok');
   });
 
+  it('file systems are told apart by device, mount point and type, however these are cut', () => {
+    const line = (device: string, mountpoint: string, fstype: string) =>
+      ['size', 'avail'].map((m) => `node_filesystem_${m}_bytes{device="${device}",mountpoint="${mountpoint}",fstype="${fstype}"} 1\n`).join('');
+    const text = line('a', 'bc', 'd') + line('ab', 'c', 'd') + line('a', 'b', 'cd') + line('', 'abc', 'd');
+    expect(measureDisk(read(text), [80, 95], ignored).payload).toMatchObject({ total: 4, not_measured: 0 });
+  });
   it('a pseudo file system without a size is not a partition; nothing at all is no data', () => {
     expect(disk([['/proc/x', '0', '0'], ['/', '100', '50']]).payload).toMatchObject({ total: 1 });
     expect(disk([['/proc/x', '0', '0']]).condition).toMatchObject({ level: 'no_data', reason: 'no_filesystems' });

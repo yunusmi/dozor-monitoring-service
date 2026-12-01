@@ -6,7 +6,7 @@ import type { OutcomeRules } from '../node/shared/result.ts';
 import { clientSockets, listen, loopback, timers } from '../node/shared/testing/server.ts';
 import type { TestServer } from '../node/shared/testing/server.ts';
 import { testCertificate } from '../node/shared/testing/x509.ts';
-import { KafkaConnection, MAX_HANDSHAKE_BYTES } from './connection.ts';
+import { KafkaConnection, MAX_CHUNKS, MAX_HANDSHAKE_BYTES } from './connection.ts';
 import { LIMITS, key } from './inspect.ts';
 import type { KafkaOptions, KafkaRules } from './kafka.ts';
 import { kafkaConfigProblem, kafkaCredentialsProblem, runKafka } from './kafka.ts';
@@ -215,6 +215,11 @@ describe('brokers (K1)', () => {
     const override: Override = (f) => (f.key === 16 ? { raw: tooLarge(f.correlationId) } : null);
     const { result } = await run({}, withOutcomes({ overLimit: 'fail' }), {}, override);
     expect(result.conditions.filter((c) => c.level === 'failed').map((c) => [c.name, c.reason])).toEqual([['brokers', 'brokers_unknown'], ['lag', 'too_large']]);
+    // The offsets of one group that are too large, with enough other brokers.
+    const offsets: Override = (f) => (f.key === 9 ? { raw: tooLarge(f.correlationId) } : null);
+    const group = await run({ nodes: 2 }, withOutcomes({ overLimit: 'fail' }), {}, offsets);
+    expect(reasons(group.result)).toEqual({ brokers: 'ok', leaders: 'ok', lag: 'too_large' });
+    expect(group.result.outcome).toBe('fail');
   });
   // What answers there is not a broker, or not one that works. In doubt it is a failure, no rule makes it quiet.
   const broken: readonly (readonly [string, Override])[] = [
@@ -779,6 +784,7 @@ describe('protocol', () => {
     ['another correlation id', raw((id) => response(id + 1, bodies.apiVersions())), 'bad_response'],
     ['a frame of size 0', raw(() => new Writer().int32(0).done()), 'bad_response'],
     ['a frame of size 3', raw(() => new Writer().int32(3).int32(0).done()), 'bad_response'],
+    ['an answer without a body', raw((id) => new Writer().int32(4).int32(id).done()), 'bad_response'],
     ['a negative size', raw(() => new Writer().int32(-1).done()), 'bad_response'],
     ['a size over the limit', raw((id) => new Writer().int32(MAX_FRAME_BYTES + 1).int32(id).done()), 'bad_response'],
     ['a first answer that is larger than any broker sends', raw((id) => new Writer().int32(MAX_HANDSHAKE_BYTES + 1).int32(id).done()), 'bad_response'],
@@ -790,6 +796,19 @@ describe('protocol', () => {
   ])('%s: a failure of the target, no limit of the checker and no question of versions', async (_name, override, code) => {
     const { result } = await run({}, {}, {}, override);
     expect(result).toMatchObject({ outcome: 'fail', error: { code } });
+  });
+  it('a frame in more pieces than any network makes is given up long before its end', async () => {
+    const net = await import('node:net');
+    const socket = new net.Socket();
+    const connection = new KafkaConnection(socket, new Budget(), noTurn);
+    const answer = connection.call(metadata, null).then(() => 'answered', (e: unknown) => (e instanceof CheckFailure ? e.params.what : 'other'));
+    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    socket.emit('data', new Writer().int32(MAX_FRAME_BYTES).int32(1).done());
+    for (let i = 1; i < MAX_CHUNKS; i += 1) socket.emit('data', Buffer.from([0]));
+    expect(connection.failed).toBe(false);
+    socket.emit('data', Buffer.from([0]));
+    expect([connection.failed, await answer]).toEqual([true, 'chunks']);
   });
   it('a first answer exactly at the limit is read', async () => {
     const extra = (MAX_HANDSHAKE_BYTES - 4 - bodies.apiVersions().length) / 6;

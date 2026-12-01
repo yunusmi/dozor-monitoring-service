@@ -5,7 +5,7 @@ import { clientSockets, http, loopback } from '../node/shared/testing/server.ts'
 import { testCertificate } from '../node/shared/testing/x509.ts';
 import type { OutcomeRules } from '../node/shared/result.ts';
 import { collidingNumbers } from '../node/shared/testing/rules.ts';
-import { LIMITS, parseJson } from './json.ts';
+import { LIMITS, beginsLikeList, parseJson } from './json.ts';
 import type { K8sOptions, K8sRules } from './k8s.ts';
 import { MAX_PAGES, MAX_PAGE_BYTES, MAX_RUN_BYTES, PAGE_SIZE, k8sAccessProblem, k8sConfigProblem, runK8s } from './k8s.ts';
 import type { Answer, Api, PodOptions } from './testing/api.ts';
@@ -557,6 +557,16 @@ describe('JSON', () => {
     expect(code('['.repeat(LIMITS.depth + 1) + ']'.repeat(LIMITS.depth + 1))).toBe('bad_response');
     expect(code('['.repeat(1_000_000))).toBe('bad_response');
   });
+  it.each([
+    ['{"kind":"PodList",', true],
+    [' \n{ "apiVersion": "v1", "kind": \n"PodList"', true],
+    ['{"kind":"PodListX"', false],
+    ['{"kind":"DeploymentList"', false],
+    ['<p>"kind":"PodList"', false],
+    ['["kind":"PodList"', false],
+    [`{"a":"${'x'.repeat(600)}","kind":"PodList"`, false],
+    ['', false],
+  ])('%s: whether it begins like the list that was asked for', (text, expected) => expect(beginsLikeList(Buffer.from(text), 'PodList')).toBe(expected));
   it('a key is bounded, exactly; a long value is not', () => {
     const of = (n: number, after = '') => `{"${'k'.repeat(n)}"${after}:1}`;
     expect([of(LIMITS.key), of(LIMITS.key + 1), of(LIMITS.key + 1, ' \n\t'), `{"a":"${'v'.repeat(300_000)}"}`].map(code)).toEqual(['ok', 'bad_response', 'bad_response', 'ok']);

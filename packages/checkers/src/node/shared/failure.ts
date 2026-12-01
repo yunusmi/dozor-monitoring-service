@@ -13,6 +13,7 @@ export type FailureCode =
   | 'forbidden'
   | 'http_status'
   | 'internal_error'
+  | 'list_expired'
   | 'options_invalid'
   | 'plaintext_refused'
   | 'redirect_refused'
@@ -29,6 +30,7 @@ const NO_DATA_CODES: ReadonlySet<FailureCode> = new Set<FailureCode>([
   'aborted',
   'config_invalid',
   'internal_error',
+  'list_expired',
   'options_invalid',
   'plaintext_refused',
   'secret_missing',

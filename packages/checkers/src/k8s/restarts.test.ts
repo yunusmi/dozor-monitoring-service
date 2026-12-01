@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import type { Pod } from './objects.ts';
+import { MAX_CONTAINERS, WINDOW_MS, readState, trackRestarts } from './restarts.ts';
+import type { K8sState, Range } from './restarts.ts';
+
+const T0 = 1_000_000_000;
+const MIN = 60_000;
+const OLD = 24 * 60 * MIN;
+
+interface Options {
+  readonly createdMs?: number | null;
+  readonly runningSinceMs?: number | null;
+  readonly uid?: string;
+}
+const pod = (restarts: readonly number[], o: Options = {}): Pod => ({
+  uid: o.uid ?? 'p',
+  name: 'p',
+  phase: 'Running',
+  ready: true,
+  terminating: false,
+  createdMs: o.createdMs === undefined ? T0 - OLD : o.createdMs,
+  containers: restarts.map((n, i) => ({ name: `c${i}`, restarts: n, crashLoop: false, oomKilled: false, runningSinceMs: o.runningSinceMs ?? null })),
+});
+
+/** Runs at the given minutes; the last range is the result. */
+function observe(runs: readonly (readonly [minute: number, pod: Pod])[], serverNow: boolean = true): Range | undefined {
+  let state: K8sState | null = null;
+  let last: Range | undefined;
+  for (const [minute, p] of runs) {
+    const now = T0 + minute * MIN;
+    const result = trackRestarts(readState(JSON.parse(JSON.stringify(state)), 's', now), [p], 's', now, serverNow ? now : null);
+    state = result.state;
+    last = result.pods.get('p');
+  }
+  return last;
+}
+
+describe('the first run', () => {
+  it('an old pod: anything up to its counter is possible', () => expect(observe([[0, pod([7])]])).toEqual({ lower: 0, upper: 7 }));
+  it('an old pod that never restarted: nothing is possible', () => expect(observe([[0, pod([0])]])).toEqual({ lower: 0, upper: 0 }));
+  it('a container that runs longer than the window did not restart in it', () => {
+    expect(observe([[0, pod([7], { runningSinceMs: T0 - WINDOW_MS - MIN - 1 })]])).toEqual({ lower: 0, upper: 0 });
+    expect(observe([[0, pod([7], { runningSinceMs: T0 - WINDOW_MS - MIN })]])).toEqual({ lower: 0, upper: 7 });
+  });
+  it('a pod created inside the window: exactly its counter', () => {
+    expect(observe([[0, pod([4, 1], { createdMs: T0 - WINDOW_MS + 1 })]])).toEqual({ lower: 5, upper: 5 });
+    expect(observe([[0, pod([4], { createdMs: T0 - WINDOW_MS })]])).toEqual({ lower: 0, upper: 4 });
+  });
+  it('a creation time in the future or an unknown one says nothing', () => {
+    expect(observe([[0, pod([4], { createdMs: T0 + 1 })]])).toEqual({ lower: 0, upper: 4 });
+    expect(observe([[0, pod([4], { createdMs: null })]])).toEqual({ lower: 0, upper: 4 });
+  });
+  it('without the time of the server its timestamps are not used', () => {
+    expect(observe([[0, pod([4], { createdMs: T0 - MIN, runningSinceMs: T0 - OLD })]], false)).toEqual({ lower: 0, upper: 4 });
+  });
+});
+
+describe('between runs', () => {
+  it('counts the difference, for all containers of the pod', () => {
+    expect(observe([[0, pod([5, 1])], [1, pod([7, 2])]])).toEqual({ lower: 3, upper: 9 });
+  });
+  it('is exact after the whole window was observed', () => {
+    const runs = Array.from({ length: 11 }, (_v, i) => [i, pod([5 + (i >= 5 ? 2 : 0)])] as const);
+    expect(observe(runs)).toEqual({ lower: 2, upper: 2 });
+  });
+  it('an old restart leaves the window: certain until its earliest, possible until its latest moment', () => {
+    const runs = (last: number) => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].filter((m) => m <= last).map((m) => [m, pod([m >= 2 ? 3 : 0])] as const);
+    expect(observe(runs(11))).toEqual({ lower: 3, upper: 3 });
+    expect(observe(runs(12))).toEqual({ lower: 0, upper: 0 });
+    // The restarts happened between minute 0 and minute 2; at minute 11 they may be older than the window.
+    expect(observe([[0, pod([0])], [2, pod([3])], [5, pod([3])], [11, pod([3])]])).toEqual({ lower: 0, upper: 3 });
+    expect(observe([[0, pod([0])], [2, pod([3])], [5, pod([3])], [12, pod([3])]])).toEqual({ lower: 0, upper: 0 });
+  });
+  it('a counter that went back has started from zero', () => expect(observe([[0, pod([9])], [1, pod([2])]])).toEqual({ lower: 2, upper: 2 }));
+  it('a gap of exactly the window is used, a longer one is not', () => {
+    expect(observe([[0, pod([5])], [10, pod([8])]])).toEqual({ lower: 3, upper: 3 });
+    expect(observe([[0, pod([5])], [10.001, pod([8])]])).toEqual({ lower: 0, upper: 8 });
+  });
+  it('a new pod of the same name is another pod', () => {
+    const first = trackRestarts(null, [pod([5])], 's', T0, T0);
+    const second = trackRestarts(first.state, [pod([1], { uid: 'q' })], 's', T0 + MIN, T0 + MIN);
+    expect(second.pods.get('q')).toEqual({ lower: 0, upper: 1 });
+    expect(second.state.containers).toHaveLength(1);
+    expect(second.state.containers[0]?.id).not.toBe(first.state.containers[0]?.id);
+  });
+  it('a pod without statuses is not known', () => {
+    expect(trackRestarts(null, [{ ...pod([]), containers: null }], 's', T0, T0).pods.size).toBe(0);
+    expect(trackRestarts(null, [pod([])], 's', T0, T0).pods.get('p')).toEqual({ lower: 0, upper: 0 });
+  });
+  it('the state stays bounded when a container restarts all the time', () => {
+    let state: K8sState | null = null;
+    for (let i = 0; i < 400; i += 1) state = trackRestarts(state, [pod([i])], 's', T0 + i * 1000, T0).state;
+    const [tracked] = state?.containers ?? [];
+    expect(tracked?.events.length).toBe(64);
+    // Merging loses the moments, not the restarts.
+    expect(tracked?.events.reduce((sum, e) => sum + e[2], 0)).toBe(399);
+    expect(readState(state, 's', T0 + 1e9)).not.toBeNull();
+  });
+});
+
+describe('a state of the caller', () => {
+  const state = trackRestarts(trackRestarts(null, [pod([1])], 's', T0, T0).state, [pod([3])], 's', T0 + MIN, T0).state;
+  const now = T0 + 2 * MIN;
+  const [container] = state.containers;
+  it('survives JSON', () => expect(readState(JSON.parse(JSON.stringify(state)), 's', now)).toEqual(state));
+  it('of another scope, of the same moment or from the future is not used', () => {
+    expect(readState(state, 'other', now)).toBeNull();
+    expect(readState(state, 's', T0 + MIN)).toBeNull();
+    expect(readState(state, 's', T0)).toBeNull();
+  });
+  const broken: readonly unknown[] = [
+    null, 1, 'x', [], {}, { ...state, version: 2 }, { ...state, at_ms: NaN }, { ...state, at_ms: -1 }, { ...state, containers: null },
+    { ...state, containers: [null] }, { ...state, containers: [{ ...container, count: -1 }] }, { ...state, containers: [{ ...container, count: 1.5 }] },
+    { ...state, containers: [{ ...container, since_ms: -8e15 }] }, { ...state, containers: [{ ...container, since_ms: T0 + MIN + 1 }] },
+    { ...state, containers: [{ ...container, id: 1 }] }, { ...state, containers: [{ ...container, events: {} }] },
+    { ...state, containers: [{ ...container, events: [[1, 2]] }] }, { ...state, containers: [{ ...container, events: [[2, 1, 1]] }] },
+    { ...state, containers: [{ ...container, events: [[1, now, 1]] }] }, { ...state, containers: [{ ...container, events: [[1, 2, -1]] }] },
+    { ...state, containers: [{ ...container, events: Array.from({ length: 65 }, () => [1, 2, 1]) }] },
+    { ...state, containers: Array.from({ length: MAX_CONTAINERS + 1 }, () => container) },
+  ];
+  it.each(broken.map((v, i) => [i, v] as const))('broken %i is refused', (_i, value) => expect(readState(value, 's', now)).toBeNull());
+});

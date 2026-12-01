@@ -10,6 +10,7 @@ import { NetworkPolicy, createNetworkPolicy } from './policy.ts';
 import { makePki } from './testing/certs.ts';
 import { FakeDns, HTTP_OPTIONS, LOCAL, ManualClock, MapDialer, OTHER, PUBLIC, WWW, listen, listenRaw, makeEnv, openConnections, stopServers, countedSignal, waitFor } from './testing/fakes.ts';
 import type { ProbeEnv } from './types.ts';
+import { exchange } from './wire.ts';
 
 const OPTIONS = HTTP_OPTIONS;
 
@@ -547,6 +548,20 @@ describe('redirects', () => {
 });
 
 describe('hostile servers', () => {
+  it.each([[15_000, true], [17_000, false]])('response headers of %i bytes: accepted %s', async (size, accepted) => {
+    const port = await listenRaw((socket) => void socket.once('data', () => socket.end(`HTTP/1.1 200 OK\r\nx-a: ${'b'.repeat(size)}\r\nContent-Length: 0\r\n\r\n`)));
+    const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
+    expect(result).toMatchObject(accepted ? { kind: 'response', ok: true } : { kind: 'failed', code: 'HPE_HEADER_OVERFLOW' });
+  });
+
+  it('the connection ends at the limit, before anybody decodes or closes', async () => {
+    const port = await listenRaw((socket) => void socket.once('data', () => socket.write(`HTTP/1.1 200 OK\r\n\r\n${'x'.repeat(200)}`)));
+    const socket = await nodeDialer.dial({ address: '127.0.0.1', family: 4, port, signal: new AbortController().signal });
+    const answer = await exchange(socket, { method: 'GET', path: '/', headers: [['Host', 'a']], maxBytes: 100 }, () => undefined);
+    expect(await answer.body).toMatchObject({ truncated: true, bytes: Buffer.from('x'.repeat(100)) });
+    expect(socket.destroyed).toBe(true);
+  });
+
   it('a slow drip ends at the timeout', async () => {
     let sent = 0;
     const result = await checkLocal(

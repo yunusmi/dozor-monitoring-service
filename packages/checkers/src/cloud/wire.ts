@@ -30,10 +30,6 @@ export interface WireResponse {
 
 export const MAX_RESPONSE_HEADERS = 16_384;
 
-// Content-Length or chunked: the end of the body is known without the end of the connection.
-const isFramed = (res: IncomingMessage): boolean =>
-  res.headers['content-length'] !== undefined || res.headers['transfer-encoding'] !== undefined || res.statusCode === 204 || res.statusCode === 304;
-
 function collect(res: IncomingMessage, socket: Socket, maxBytes: number, onError: (listener: (error: Error) => void) => void): Promise<WireBody> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -51,12 +47,10 @@ function collect(res: IncomingMessage, socket: Socket, maxBytes: number, onError
       if (res.complete) resolve({ bytes: Buffer.concat(chunks), truncated: false });
       else reject(new NetworkError('ECONNRESET'));
     });
-    const fail = (error: Error): void => {
-      // a reset behind a complete framed body takes nothing away; behind any other body it may hide the rest of it
-      if (!(res.complete && isFramed(res))) reject(error);
-    };
-    onError(fail);
-    res.on('error', fail);
+    // A framed body that is complete has settled before a later reset can arrive; behind any other body a reset may hide
+    // the rest of it, so every error is a failure.
+    onError(reject);
+    res.on('error', reject);
     res.on('close', () => reject(new NetworkError('ECONNRESET')));
   });
   // nobody reads the body of a redirect
@@ -82,10 +76,7 @@ export function exchange(socket: Socket, request: WireRequest, onHeaders: () => 
       for (const fail of bodyFailed) fail(error);
     });
     req.on('close', () => reject(new NetworkError('ECONNRESET')));
-    req.on('upgrade', (_res, upgraded) => {
-      reject(new NetworkError('ERR_UNEXPECTED_UPGRADE'));
-      upgraded.destroy();
-    });
+    req.on('upgrade', () => reject(new NetworkError('ERR_UNEXPECTED_UPGRADE')));
     req.on('response', (res) => {
       onHeaders();
       resolve({

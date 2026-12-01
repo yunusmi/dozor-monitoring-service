@@ -144,6 +144,22 @@ describe('the cost has a bound', () => {
     expect(steps(() => void redactor.value('a'.repeat(10_000_000)))).toBeLessThan(5000 * 8);
   });
 
+  it('of the cleaning: no step reads the whole body', () => {
+    let longest = 0;
+    const replace = Object.getOwnPropertyDescriptor(String.prototype, 'replace')?.value as (this: string, ...args: unknown[]) => string;
+    String.prototype.replace = function (this: string, ...args: unknown[]): string {
+      longest = Math.max(longest, this.length);
+      return replace.apply(this, args);
+    };
+    try {
+      new Redactor(['tok_0123456789abcdef']).preview('a'.repeat(1_000_000), true, 1000);
+    } finally {
+      String.prototype.replace = replace;
+    }
+    expect(longest).toBeGreaterThan(1000);
+    expect(longest).toBeLessThan(20_000);
+  });
+
   it('of the secrets: too much to search for hides everything', () => {
     expect(new Redactor(['x'.repeat(4000)]).preview('the body', true, 100)).toBe('the body');
     expect(new Redactor(Array.from({ length: 50 }, (_, i) => `${i}${'x'.repeat(4000)}`)).preview('the body', true, 100)).toBe(REDACTED);
@@ -222,6 +238,10 @@ describe('spellings of single characters', () => {
 
   it('leaves other escapes as they are', () => {
     expect(redactor.preview('a &lt;b&gt; \\u0041 %41 &#65; &unknown; \\n', true, 100)).toBe('a &lt;b&gt; \\u0041 %41 &#65; &unknown; \\n');
+  });
+
+  it('a secret inside the beginning of a longer one is found', () => {
+    expect(new Redactor(['abcdefgh', 'cdef']).preview('abcdefx', true, 100)).toBe(`ab${REDACTED}x`);
   });
 
   it('overlapping secrets are one redaction', () => {

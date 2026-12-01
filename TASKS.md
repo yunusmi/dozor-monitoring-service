@@ -23,7 +23,7 @@
 | T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (09c4868), check-diff OK |  |
 | T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
 | T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (d2165df), check-diff OK |  |
-| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED |  |
+| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK |  |
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🟡 IN_PROGRESS | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |

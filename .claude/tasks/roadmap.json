@@ -794,7 +794,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -809,7 +809,8 @@
       ],
       "evidence": [
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
-        "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED"
+        "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED",
+        "round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK"
       ],
       "review": "round 1: changes requested, I1 (turbo cache can hide a red result) to I8",
       "blockers": [],

@@ -18,5 +18,6 @@
 | 2026-12-01 | An incident closes when the failure is no longer confirmed by the required number of locations (Q-43). A critical failure inside an acknowledged or less severe incident wakes once per newly failed check, without repeats (Q-28). The block of T-012 is lifted, one more round by a stronger model | asked in chat | owner |
 | 2026-12-01 | On-call: the newer override wins, manual or swap (Q-44). Heartbeat token: hash plus encrypted copy (Q-42). The block of T-013 is lifted | asked in chat | owner |
 | 2026-12-01 | Review budget: a third round by a stronger model is allowed in advance for T-011, T-014, T-015, T-016 if critical findings remain; after the third round the owner is asked again | asked in chat | owner |
+| 2026-12-01 | Apps bundle the @dozor/* workspace sources with esbuild into one CJS file (dist/main.cjs, dist/agent.cjs); native or optional modules stay external and are the only ones installed in the image; no TypeScript at run time | Node 22 does not strip types under node_modules; proven by T-020 with a bundle run outside the workspace | orchestrator, technical |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-44).

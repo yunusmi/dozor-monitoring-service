@@ -35,6 +35,7 @@ export const UpdateSecretRequest = z.strictObject({
 const IdParams = z.strictObject({ id: Uuid });
 
 /** Secrets (names and types, never values) */
+// minRole 'admin' of this endpoint is provisional: a product question for the owner (Q-54), not decided here.
 export const secretsList = defineEndpoint({ ...NONE, id: 'secrets.list', minRole: 'admin', method: 'GET', path: '/api/v1/secrets', auth: USER, response: list(Secret, 1000), summary: 'Secrets (names and types, never values)' });
 
 /** Create a secret; the value is write-only */

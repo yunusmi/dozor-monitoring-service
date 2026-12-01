@@ -32,6 +32,9 @@ export function userOrToken(...scopes: readonly ApiTokenScope[]): readonly AuthM
   return [...USER, { kind: 'api_token', scopes }];
 }
 
+/** `user`: a signed-in person who may have no company yet (create a company, own account); then the four roles. */
+export type MinRole = Role | 'user';
+
 export type SuccessStatus = 200 | 201 | 202 | 204;
 export type ResponseContentType = 'application/json' | 'text/csv' | 'image/svg+xml' | 'application/zip';
 
@@ -85,7 +88,9 @@ export interface Endpoint<
   /** The call writes `audit_log`. */
   readonly audited: boolean;
   /** The lowest role that may call it (owner > admin > engineer > viewer); null when no user role applies (public, agent, token in the path). */
-  readonly minRole: Role | null;
+  readonly minRole: MinRole | null;
+  /** Body fields that need a higher role than the endpoint itself (e.g. the custom domain of a status page: admin). */
+  readonly fieldRoles: Readonly<Record<string, MinRole>>;
   readonly deprecated: boolean;
   readonly summary: string;
 }
@@ -117,7 +122,8 @@ export interface EndpointDef<
   readonly storeResponse?: boolean;
   readonly audited?: boolean;
   /** Default: viewer for a user endpoint, null for public, agent, path-token and action-token ones. */
-  readonly minRole?: Role;
+  readonly minRole?: MinRole;
+  readonly fieldRoles?: Readonly<Record<string, MinRole>>;
   readonly deprecated?: boolean;
   readonly summary: string;
 }
@@ -153,6 +159,7 @@ export function defineEndpoint<
     idempotent,
     storeResponse: def.storeResponse ?? idempotent,
     audited: def.audited ?? def.method !== 'GET',
+    fieldRoles: def.fieldRoles ?? {},
     minRole: def.minRole ?? (def.auth.some((a) => a.kind === 'session' || a.kind === 'bearer') ? 'viewer' : null),
     deprecated: def.deprecated ?? false,
     summary: def.summary,

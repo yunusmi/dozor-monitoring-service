@@ -42,8 +42,17 @@ export function children(node: Node): { readonly name: string; readonly schema: 
       return [{ name: '', schema: d['left'] }, { name: '', schema: d['right'] }];
     case 'record':
       return [{ name: '', schema: d['keyType'] }, { name: '', schema: d['valueType'] }];
-    case 'tuple':
-      return asList(d['items']).map((schema) => ({ name: '', schema }));
+    case 'tuple': {
+      const out = asList(d['items']).map((schema) => ({ name: '', schema }));
+      // a variadic tail (`z.tuple([a], rest)`) is a schema too
+      if (d['rest'] !== undefined && d['rest'] !== null) out.push({ name: '', schema: d['rest'] });
+      return out;
+    }
+    case 'lazy': {
+      // z.lazy(): the schema it resolves to is walked (the walk of a recursive schema stops at the first revisit)
+      const getter = d['getter'];
+      return typeof getter === 'function' ? [{ name: '', schema: Reflect.apply(getter, undefined, []) as unknown }] : [];
+    }
     case 'pipe':
       return [{ name: '', schema: d['in'] }, { name: '', schema: d['out'] }];
     case 'optional':
@@ -66,7 +75,6 @@ export function children(node: Node): { readonly name: string; readonly schema: 
     case 'never':
     case 'transform':
     case 'template_literal':
-    case 'lazy': // z.json(): bounded by the check of the record that holds it
       return [];
     default:
       // An unknown node type must not pass silently: a walker that skips it would miss a secret or a bound.
@@ -75,13 +83,25 @@ export function children(node: Node): { readonly name: string; readonly schema: 
 }
 
 /** Depth-first visit of every node; `path` is a dotted description for messages. */
-export function walk(schema: unknown, visit: (node: Node, path: string, propertyName: string) => void, path = '$', name = ''): void {
+export function walk(
+  schema: unknown,
+  visit: (node: Node, path: string, propertyName: string) => void,
+  path = '$',
+  name = '',
+  seen: Set<unknown> = new Set(),
+): void {
+  if (schema === undefined || schema === null) return;
   const node = nodeOf(schema);
-  if (node === null) return;
+  // Something that is not a schema must not be skipped silently: it could hide a secret or a missing bound.
+  if (node === null) throw new TypeError(`schema-walk: not a schema at ${path}`);
+  if (seen.has(node.def)) return;
+  seen.add(node.def);
   visit(node, path, name);
   for (const child of children(node)) {
-    walk(child.schema, visit, child.name === '' ? `${path}[]` : `${path}.${child.name}`, child.name);
+    walk(child.schema, visit, child.name === '' ? `${path}[]` : `${path}.${child.name}`, child.name, seen);
   }
+  // the same schema object may legitimately sit in two places: only a cycle must stop the walk
+  seen.delete(node.def);
 }
 
 export function isStrictObject(node: Node): boolean {
@@ -120,4 +140,31 @@ export function boundsOf(node: Node): Bounds {
     if (kind === 'less_than' && typeof d['value'] === 'number') max = d['value'];
   }
   return { maxLength, min, max };
+}
+
+/** True when a string node carries a regex check whose source is `pattern`. */
+function hasPattern(node: Node, pattern: RegExp): boolean {
+  const checks = node.def['checks'];
+  for (const check of Array.isArray(checks) ? checks : []) {
+    const d = rec(rec(rec(check)?.['_zod'])?.['def']);
+    const p = d?.['pattern'];
+    if (d?.['check'] === 'string_format' && d['format'] === 'regex' && p instanceof RegExp && p.source === pattern.source) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether an object node is a secret REFERENCE: `{secret: name}` or `{k, secret, prefix?}` where `secret` is a string
+ * that must match the secret-name pattern and is at most 100 long. An object with a plain `secret: string` is not a
+ * reference: that field could hold the value itself.
+ */
+export function isSecretReference(node: Node, secretNamePattern: RegExp): boolean {
+  if (node.type !== 'object') return false;
+  const shape = rec(node.def['shape']) ?? {};
+  const keys = Object.keys(shape).sort().join(',');
+  if (keys !== 'secret' && keys !== 'k,secret' && keys !== 'k,prefix,secret') return false;
+  const field = unwrap(shape['secret']);
+  if (field === null || field.type !== 'string') return false;
+  const max = boundsOf(field).maxLength;
+  return max !== undefined && max <= 100 && hasPattern(field, secretNamePattern);
 }

@@ -2,7 +2,8 @@
 //  - request objects are strict (an unknown key is an error), response objects tolerate additions (older mobile
 //    clients keep working when the server adds a field);
 //  - every string, array, record and number has an upper bound;
-//  - no transforms or pipes, so that the schemas convert to JSON Schema / OpenAPI both ways.
+//  - transforms are used only where a query string must become a number (qInt); they convert to JSON Schema as their
+//    input, and a schema never rewrites a string value (no trimming, no URL normalising).
 import { z } from 'zod';
 
 export const Uuid = z.uuid();
@@ -92,19 +93,63 @@ export const Port = z.int().min(1).max(65535);
 
 /** True when a URL string carries user[:password]@ before the host. */
 export function hasUserinfo(s: string): boolean {
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*@/.test(s)) return true;
+  return /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*@/.test(s);
+}
+
+// Whitespace, controls, C1, backslash and invisible characters. The URL parser would strip some of them silently
+// ("http://a\nb.com/" becomes "http://ab.com/"), so a value that has one is refused, never repaired.
+const URL_FORBIDDEN = /[\u0000-\u0020\u007f-\u00a0\\\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u2064\u2066-\u206f\u3000\ufeff]/;
+export const MAX_URL_LENGTH = 2048;
+
+/**
+ * A strict http(s) URL, as the same text that was sent: no whitespace or control character, no backslash, no userinfo,
+ * no percent-encoding in the authority, a host and a port other than 0. `httpsOnly` also refuses http://.
+ */
+export function isStrictHttpUrl(raw: string, httpsOnly = false): boolean {
+  if (raw.length === 0 || raw.length > MAX_URL_LENGTH || URL_FORBIDDEN.test(raw) || !isCleanText(raw)) return false;
+  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(raw)?.[1];
+  if (authority === undefined || authority === '' || authority.includes('@') || authority.includes('%')) return false;
+  let url: URL;
   try {
-    const u = new URL(s);
-    return u.username !== '' || u.password !== '';
+    url = new URL(raw);
   } catch {
     return false;
   }
+  if (url.protocol !== 'https:' && (httpsOnly || url.protocol !== 'http:')) return false;
+  return url.hostname !== '' && url.port !== '0';
 }
-/** http(s) URL, validated and returned exactly as sent (no normalisation), without userinfo. */
-export const Url = z
-  .url({ protocol: /^https?$/ })
-  .max(2048)
-  .check(z.refine((u) => !hasUserinfo(u) && isCleanText(u), { message: 'a URL must not carry credentials' }));
+/**
+ * The address of a service: `host[:port]` (DNS name, IPv4, IPv6 in brackets with an optional port, or bare) or a strict
+ * http(s) URL. A connection string, another scheme, credentials, spaces, control characters: refused.
+ */
+export function isBaseAddress(raw: string): boolean {
+  if (raw.length === 0 || raw.length > MAX_URL_LENGTH) return false;
+  if (raw.includes('://')) return isStrictHttpUrl(raw);
+  let host = raw;
+  let port: string | null = null;
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    if (end < 0) return false;
+    host = raw.slice(1, end);
+    const rest = raw.slice(end + 1);
+    if (rest !== '') {
+      if (!rest.startsWith(':')) return false;
+      port = rest.slice(1);
+    }
+  } else {
+    const i = raw.lastIndexOf(':');
+    if (i >= 0 && raw.indexOf(':') === i) {
+      host = raw.slice(0, i);
+      port = raw.slice(i + 1);
+    }
+  }
+  if (port !== null && !(/^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) return false;
+  return Hostname.safeParse(host).success;
+}
+
+/** http(s) URL, validated and kept exactly as sent (it is a plain string, nothing is normalised). */
+export const Url = z.string().max(MAX_URL_LENGTH).check(z.refine((u) => isStrictHttpUrl(u), { message: 'not a plain http(s) URL without credentials' }));
+export const HttpsUrl = z.string().max(MAX_URL_LENGTH).check(z.refine((u) => isStrictHttpUrl(u, true), { message: 'not a plain https URL without credentials' }));
 
 export const REGIONS = ['ru', 'eu'] as const;
 export const Region = z.enum(REGIONS);
@@ -169,7 +214,9 @@ export const SERVICE_TYPES = ['http', 'postgres', 'redis', 'rabbitmq', 'kafka', 
 export const ServiceType = z.enum(SERVICE_TYPES);
 
 export const SECRET_NAME_MAX = 100;
-export const SecretName = text(SECRET_NAME_MAX, 1).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
+/** The shape of a secret name; the secret walker of the tests recognises a reference by it. */
+export const SECRET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const SecretName = text(SECRET_NAME_MAX, 1).regex(SECRET_NAME_PATTERN);
 /** A reference to a secret by name: `{secret: "db-password"}`. The value never travels in a config. */
 export const SecretRef = z.strictObject({ secret: SecretName });
 export type SecretRef = z.infer<typeof SecretRef>;
@@ -257,31 +304,62 @@ export function boundedRecord<V extends z.ZodType>(value: V, maxKeys = 100): z.Z
 /** Bounds of a stored JSON document (audit diff, AI summary with sources, event data). */
 export const JSON_LIMITS = { depth: 8, nodes: 5000, keysPerObject: 200, itemsPerArray: 1000, stringLength: 20_000, keyLength: 100 } as const;
 
-/** True when the value is JSON within JSON_LIMITS: finite numbers, clean strings, bounded depth, size and keys. */
-export function isBoundedJson(value: unknown): boolean {
-  let nodes = 0;
-  const visit = (v: unknown, depth: number): boolean => {
-    nodes += 1;
-    if (nodes > JSON_LIMITS.nodes || depth > JSON_LIMITS.depth) return false;
-    if (v === null || typeof v === 'boolean') return true;
-    if (typeof v === 'number') return Number.isFinite(v);
-    if (typeof v === 'string') return v.length <= JSON_LIMITS.stringLength && isCleanText(v);
-    if (Array.isArray(v)) return v.length <= JSON_LIMITS.itemsPerArray && v.every((x: unknown) => visit(x, depth + 1));
-    if (typeof v === 'object') {
-      const entries = Object.entries(v);
-      return (
-        entries.length <= JSON_LIMITS.keysPerObject &&
-        entries.every(([k, x]) => k.length >= 1 && k.length <= JSON_LIMITS.keyLength && isCleanText(k) && visit(x, depth + 1))
-      );
-    }
-    return false;
-  };
-  return visit(value, 1);
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue };
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
 }
 
-/** A JSON object of arbitrary shape within JSON_LIMITS (real documents: audit diffs, AI summaries with sources). */
-export const JsonPayload = z.record(z.string().max(JSON_LIMITS.keyLength), z.json()).check(z.refine(isBoundedJson, { message: 'JSON document out of bounds' }));
-export type JsonPayload = z.infer<typeof JsonPayload>;
+/**
+ * True when the value is a JSON object within JSON_LIMITS: finite numbers, clean strings, bounded depth, node count,
+ * keys and array length. It walks with its own stack (no recursion, so no stack overflow at any depth) and counts
+ * every node when it is queued, so the work is at most JSON_LIMITS.nodes steps whatever the input holds: a value
+ * with 100,000 keys or 10,000 levels is refused after a few hundred reads.
+ */
+export function isBoundedJsonObject(value: unknown): value is JsonObject {
+  if (!isPlainObject(value)) return false;
+  let nodes = 1;
+  const stack: { readonly v: unknown; readonly depth: number }[] = [{ v: value, depth: 1 }];
+  const push = (v: unknown, depth: number): boolean => {
+    nodes += 1;
+    if (nodes > JSON_LIMITS.nodes || depth > JSON_LIMITS.depth) return false;
+    stack.push({ v, depth });
+    return true;
+  };
+  for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
+    const { v, depth } = item;
+    if (v === null || typeof v === 'boolean') continue;
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) return false;
+    } else if (typeof v === 'string') {
+      if (v.length > JSON_LIMITS.stringLength || !isCleanText(v)) return false;
+    } else if (Array.isArray(v)) {
+      if (v.length > JSON_LIMITS.itemsPerArray) return false;
+      for (let i = 0; i < v.length; i++) if (!push(v[i], depth + 1)) return false;
+    } else if (isPlainObject(v)) {
+      let keys = 0;
+      for (const k in v) {
+        if (!Object.hasOwn(v, k)) continue;
+        keys += 1;
+        if (keys > JSON_LIMITS.keysPerObject || k.length === 0 || k.length > JSON_LIMITS.keyLength || !isCleanText(k)) return false;
+        if (!push(v[k], depth + 1)) return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * A JSON object of arbitrary shape within JSON_LIMITS (real documents: audit diffs, AI summaries with sources).
+ * The bounds are checked first and iteratively; the value is never walked by a recursive parser.
+ */
+export const JsonPayload = z.unknown().refine((v): v is JsonObject => isBoundedJsonObject(v), { message: 'JSON document out of bounds' });
+export type JsonPayload = JsonObject;
 
 /** Rolled-up state of a service in an environment (dots on the map, WebSocket service.state). The list is derived from the screens. */
 export const SERVICE_STATES = ['ok', 'warning', 'critical', 'no_data', 'maintenance'] as const;

@@ -134,7 +134,7 @@ export const AuditQuery = z.strictObject({
 });
 
 /** Create a company */
-export const orgsCreate = defineEndpoint({ ...NONE, id: 'orgs.create', method: 'POST', path: '/api/v1/orgs', auth: USER, body: CreateOrgRequest, response: Org, summary: 'Create a company' });
+export const orgsCreate = defineEndpoint({ ...NONE, id: 'orgs.create', minRole: 'user', method: 'POST', path: '/api/v1/orgs', auth: USER, body: CreateOrgRequest, response: Org, summary: 'Create a company' });
 
 /** Company */
 export const orgsGet = defineEndpoint({ ...NONE, id: 'orgs.get', method: 'GET', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, response: Org, summary: 'Company' });
@@ -236,4 +236,7 @@ export const orgsExport = defineEndpoint({
     summary: 'Export all company data as a zip of JSON files',
   });
 
-export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, invitesAccept, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport] as const;
+/** Leave the company: any member; "not the last owner" is a rule of core, the API answers with an error */
+export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
+
+export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, invitesAccept, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsLeave] as const;

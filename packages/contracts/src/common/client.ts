@@ -18,6 +18,39 @@ function unionOf(options: readonly z.ZodType[]): z.ZodType {
   return z.union([a, b, ...rest]);
 }
 
+type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
+type OpenString<T extends string> = [IsUnion<T>] extends [true] ? string : T;
+/** What a client reads where a newer server may send an object variant it does not know. */
+export type UnknownVariant = { readonly [key: string]: unknown };
+type OpenMap<T, L extends boolean> = { [K in keyof T]: Open<T[K], L> };
+type OpenMixed<T, L extends boolean> = T extends string
+  ? string
+  : T extends number | boolean | null | undefined
+    ? T
+    : T extends readonly (infer U)[]
+      ? Open<U, L>[]
+      : T extends object
+        ? OpenMap<T, L>
+        : T;
+/**
+ * The type of a value parsed by the open (client) schema: an enum (a union of two or more string literals) is a
+ * string; a single literal stays (it is a discriminator); numbers, booleans and null are unchanged; objects and
+ * arrays are opened recursively. With `L = true` a union of objects also admits an UnknownVariant.
+ */
+export type Open<T, L extends boolean = false> = [T] extends [string]
+  ? OpenString<T>
+  : [T] extends [number | boolean | null | undefined]
+    ? T
+    : [T] extends [readonly (infer U)[]]
+      ? Open<U, L>[]
+      : [T] extends [object]
+        ? L extends true
+          ? [IsUnion<T>] extends [true]
+            ? OpenMap<T, L> | UnknownVariant
+            : OpenMap<T, L>
+          : OpenMap<T, L>
+        : OpenMixed<T, L>;
+
 export interface ClientOptions {
   /** Keep an unknown variant of a discriminated union as a loose object (default true). */
   readonly unknownVariants?: boolean;
@@ -38,6 +71,8 @@ function knownValues(optionList: unknown, discriminator: string): Set<string> {
 }
 
 /** Derives the client-parse schema. An unknown schema kind throws: silence here would hide a gap. */
+export function toClient<S extends z.ZodType>(schema: S, options: { readonly unknownVariants: false }): z.ZodType<Open<z.output<S>>>;
+export function toClient<S extends z.ZodType>(schema: S, options?: ClientOptions): z.ZodType<Open<z.output<S>, true>>;
 export function toClient(schema: z.ZodType, options: ClientOptions = {}): z.ZodType {
   const node = nodeOf(schema);
   if (node === null) throw new TypeError('toClient: not a zod schema');

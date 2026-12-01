@@ -83,33 +83,33 @@ export const UserRulesResponse = z.object({ rules: list(UserRule('res'), 10) });
 
 
 /** Current user */
-export const meGet = defineEndpoint({ ...NONE, id: 'me.get', method: 'GET', path: '/api/v1/me', auth: USER, response: Me, summary: 'Current user' });
+export const meGet = defineEndpoint({ ...NONE, id: 'me.get', minRole: 'user', method: 'GET', path: '/api/v1/me', auth: USER, response: Me, summary: 'Current user' });
 
 /** Change name, time zone, language */
-export const meUpdate = defineEndpoint({ ...NONE, id: 'me.update', method: 'PATCH', path: '/api/v1/me', auth: USER, body: UpdateMeRequest, response: Me, summary: 'Change name, time zone, language' });
+export const meUpdate = defineEndpoint({ ...NONE, id: 'me.update', minRole: 'user', method: 'PATCH', path: '/api/v1/me', auth: USER, body: UpdateMeRequest, response: Me, summary: 'Change name, time zone, language' });
 
 /** Active sessions */
-export const meSessionsList = defineEndpoint({ ...NONE, id: 'me.sessions.list', method: 'GET', path: '/api/v1/me/sessions', auth: USER, response: list(SessionInfo, 200), summary: 'Active sessions' });
+export const meSessionsList = defineEndpoint({ ...NONE, id: 'me.sessions.list', minRole: 'user', method: 'GET', path: '/api/v1/me/sessions', auth: USER, response: list(SessionInfo, 200), summary: 'Active sessions' });
 
 /** Sign a session out */
-export const meSessionsRevoke = defineEndpoint({ ...NONE, id: 'me.sessions.revoke', method: 'DELETE', path: '/api/v1/me/sessions/{id}', auth: USER, params: z.strictObject({ id: Uuid }), response: NoContent, status: 204, summary: 'Sign a session out' });
+export const meSessionsRevoke = defineEndpoint({ ...NONE, id: 'me.sessions.revoke', minRole: 'user', method: 'DELETE', path: '/api/v1/me/sessions/{id}', auth: USER, params: z.strictObject({ id: Uuid }), response: NoContent, status: 204, summary: 'Sign a session out' });
 
 /** Start TOTP setup */
-export const meMfaSetup = defineEndpoint({ ...NONE, id: 'me.mfa.setup', storeResponse: false, method: 'POST', path: '/api/v1/me/mfa/setup', auth: USER, response: MfaSetupResponse, status: 200, summary: 'Start TOTP setup' });
+export const meMfaSetup = defineEndpoint({ ...NONE, id: 'me.mfa.setup', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/mfa/setup', auth: USER, response: MfaSetupResponse, status: 200, summary: 'Start TOTP setup' });
 
 /** Confirm TOTP, get the backup codes once */
-export const meMfaEnable = defineEndpoint({ ...NONE, id: 'me.mfa.enable', storeResponse: false, method: 'POST', path: '/api/v1/me/mfa/enable', auth: USER, body: MfaEnableRequest, response: MfaEnableResponse, status: 200, summary: 'Confirm TOTP, get the backup codes once' });
+export const meMfaEnable = defineEndpoint({ ...NONE, id: 'me.mfa.enable', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/mfa/enable', auth: USER, body: MfaEnableRequest, response: MfaEnableResponse, status: 200, summary: 'Confirm TOTP, get the backup codes once' });
 
 /** Register a push device */
-export const meDevicesRegister = defineEndpoint({ ...NONE, id: 'me.devices.register', method: 'POST', path: '/api/v1/me/devices', auth: USER, body: RegisterDeviceRequest, response: Device, summary: 'Register a push device' });
+export const meDevicesRegister = defineEndpoint({ ...NONE, id: 'me.devices.register', minRole: 'user', method: 'POST', path: '/api/v1/me/devices', auth: USER, body: RegisterDeviceRequest, response: Device, summary: 'Register a push device' });
 
 /** QR payload to sign in to the mobile app */
-export const mePairingCode = defineEndpoint({ ...NONE, id: 'me.pairingCode', storeResponse: false, method: 'POST', path: '/api/v1/me/pairing-code', auth: USER, response: PairingCode, status: 200, summary: 'QR payload to sign in to the mobile app' });
+export const mePairingCode = defineEndpoint({ ...NONE, id: 'me.pairingCode', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/pairing-code', auth: USER, response: PairingCode, status: 200, summary: 'QR payload to sign in to the mobile app' });
 
 /** Personal notification rules */
-export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
+export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', minRole: 'user', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
 
 /** Replace personal notification rules */
-export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
+export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', minRole: 'user', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
 
 export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut] as const;

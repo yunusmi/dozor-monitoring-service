@@ -205,6 +205,21 @@
       "id": "Q-34",
       "text": "Roles for actions the matrix does not mention: environments, audit, company settings, SLO, deploys, postmortem, manual incidents, AI, check test",
       "status": "open"
+    },
+    {
+      "id": "Q-35",
+      "text": "Heartbeat: does /start satisfy \"no signal by cron + grace\", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour?",
+      "status": "open"
+    },
+    {
+      "id": "Q-36",
+      "text": "HTTP conditions: status list or 2xx, json_path without a value, text equality, max_ms strict or inclusive; timeout bounds",
+      "status": "open"
+    },
+    {
+      "id": "Q-37",
+      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -470,7 +485,7 @@
       "owns": [
         "packages/core/src/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
         "two-level thresholds incl. inverted SSL",
@@ -482,9 +497,9 @@
       "evidence": [
         "core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge"
       ],
-      "review": null,
+      "review": "round 1: 1 critical (heartbeat with grace >= period never alerts), I-1 to I-13",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-011",
       "claimedAt": "2026-12-01T10:56:55.559Z"
     },
@@ -594,7 +609,7 @@
       "owns": [
         "packages/core/src/slo/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "99.5% over 30 days = 216 min",
         "multi-window burn alerts",
@@ -606,9 +621,9 @@
       "evidence": [
         "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge"
       ],
-      "review": null,
+      "review": "round 1: no critical, 7 important (component state, no data as 100%, rolling forecast, DST periods, weak tests)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-015",
       "claimedAt": "2026-12-01T10:56:55.962Z"
     },

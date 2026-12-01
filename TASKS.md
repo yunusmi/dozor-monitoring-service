@@ -17,7 +17,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS | core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge |  |
+| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⚙️ CONFIGURED | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
 | T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge |  |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🟡 IN_PROGRESS | core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN |  |
 | T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS | core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge |  |
@@ -36,7 +36,7 @@
 | T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016 | ⬜ TODO |  |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⬜ TODO |  |  |
-| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⬜ TODO |  |  |
+| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
 | T-035 | Worker foundation: BullMQ, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033 | ⬜ TODO |  |  |
 | T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030, T-031 | ⬜ TODO |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
@@ -81,7 +81,7 @@
 |---|---|---|---|---|---|---|
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
-| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⬜ TODO |  |  |
+| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⬜ TODO |  |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |

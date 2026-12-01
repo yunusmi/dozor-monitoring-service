@@ -500,7 +500,7 @@
       "owns": [
         "packages/core/src/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
         "two-level thresholds incl. inverted SSL",
@@ -510,7 +510,9 @@
         "open question Q-08 (CPU critical may be absent) is a parameter"
       ],
       "evidence": [
-        "core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge"
+        "core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge",
+        "round 1 fixes merged (6dc6368): 329 core tests in the branch, check-diff OK, gate GREEN",
+        "owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED"
       ],
       "review": "round 1: 1 critical (heartbeat with grace >= period never alerts), I-1 to I-13",
       "blockers": [],
@@ -1117,7 +1119,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1127,8 +1129,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-034",
+      "claimedAt": "2026-12-01T11:37:10.663Z"
     },
     {
       "id": "T-035",
@@ -1907,7 +1909,7 @@
         "packages/checkers/src/redis/**",
         "packages/checkers/src/rabbitmq/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "TLS and CA",
         "read-only commands",
@@ -1918,8 +1920,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-072",
+      "claimedAt": "2026-12-01T11:37:11.012Z"
     },
     {
       "id": "T-073",

@@ -24,5 +24,7 @@
 | 2026-12-01 | @astrojs/check, eslint-plugin-react and eslint-plugin-react-hooks approved | asked in chat | owner |
 | 2026-12-01 | Check results: Timescale hypertable without RLS, the app role reads only security-barrier views filtered by app.org_id (Q-49 a), to be proven on the stand before T-023 builds on it. The local volume dozor-dev_pgdata may be deleted (Q-50) | RLS on a hypertable excludes compression and aggregates and is bypassed through chunks (proven by T-021) | owner |
 | 2026-12-01 | One heavy process per agent; mutation runs in one thread; at most 8 tasks in progress (was 12) | 48 node processes at 100% CPU made Docker and timing tests unusable | orchestrator, technical |
+| 2026-12-01 | Limited access: what may be seen and changed (Q-51), notification fallbacks and limits (Q-52), see roadmap.json | asked in chat, "as you advise" | owner |
+| 2026-12-01 | Tasks accepted by the review but without a complete gate proof (the YAML check is skipped on this machine) are CONFIGURED, not VERIFIED | the gate proof must not be waived silently | orchestrator, technical |
 
-Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-50).
+Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-52).

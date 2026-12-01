@@ -299,12 +299,14 @@
     {
       "id": "Q-51",
       "text": "To confirm (T-016): SLO and maintenance are denied to members with a limited scope; environments are company-level, so a limited admin may not edit them; viewing org-wide objects by a limited member is denied too; is an invite usable after the inviter lost the right to invite; are host names with _ allowed; a service that lives in dev and prod: may a dev-only member see it (data of dev only)?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01 (\"as you advise\"): 1) SLO and maintenance windows cannot be changed by a member with a limited scope; 2) environments are edited only by owner and admin without a limited scope; 3) org-wide objects (policies, schedules, status pages, SLO, maintenance) may be VIEWED by a limited member, not changed; 4) an invite is not usable after the inviter lost the right to invite; 5) host names with _ only for checks through an agent; 6) a service, check or incident is visible when at least ONE of its environments is in scope, only the data of those environments is shown; changing needs all of them"
     },
     {
       "id": "Q-52",
       "text": "Notifications, choices of T-014 to confirm: a broken stored routing strategy falls back to union; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future (clock difference) is sent and reported; values of clock skew, maximum wait, maximum steps and delay; constants of the template renderer (500,000 units, source 10,000, depth 5, subject 200)",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01 (\"as you advise\"): accepted as implemented: a broken stored routing strategy falls back to union and is reported; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future is sent and reported; renderer constants as they are. Values proposed by the orchestrator: clock skew 60 s, maximum wait 60 min, at most 10 personal steps, delay of a step at most 60 min"
     }
   ],
   "tasks": [
@@ -570,7 +572,7 @@
       "owns": [
         "packages/core/src/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
         "two-level thresholds incl. inverted SSL",
@@ -584,7 +586,8 @@
         "round 1 fixes merged (6dc6368): 329 core tests in the branch, check-diff OK, gate GREEN",
         "owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED",
         "cdadf6e on the branch (merge waits for the running gate): 610 of 611 core tests, the failing one is the wall-clock test removed by T-016",
-        "review round 3: accepted at cdadf6e; VERIFIED waits for the merge and a green gate"
+        "review round 3: accepted at cdadf6e; VERIFIED waits for the merge and a green gate",
+        "accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML)"
       ],
       "review": "round 2: changes requested, no critical: N-1, N-2 (what a started run covers), N-3 (cost of DST days)",
       "blockers": [],
@@ -729,7 +732,7 @@
       "owns": [
         "packages/core/src/slo/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "99.5% over 30 days = 216 min",
         "multi-window burn alerts",
@@ -742,7 +745,8 @@
         "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge",
         "round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK",
         "round 2 fixes merged (c095b25): gate GREEN in the branch, core 546 of 546 in the gate; 885 generated mutants, 45 survivors listed; check-diff 12 files OK",
-        "review round 3: accepted at c095b25, nothing critical or important; VERIFIED waits for a green gate on main (red because of the wall-clock test of T-016)"
+        "review round 3: accepted at c095b25, nothing critical or important; VERIFIED waits for a green gate on main (red because of the wall-clock test of T-016)",
+        "accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML)"
       ],
       "review": "round 2: changes requested, 1 important (forecast of a rolling window), minors",
       "blockers": [],
@@ -763,7 +767,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "host rewrite {service} with matched flag, no regex injection",
         "slug rules",
@@ -775,7 +779,8 @@
       "evidence": [
         "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN",
         "round 1 fixes merged (d2165df), check-diff OK",
-        "round 2 fixes and Q-34, Q-39 merged (a0f7ef4): 558 core tests, gate GREEN in the branch, 413 of 421 mutants killed; check-diff 15 files OK"
+        "round 2 fixes and Q-34, Q-39 merged (a0f7ef4): 558 core tests, gate GREEN in the branch, 413 of 421 mutants killed; check-diff 15 files OK",
+        "accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML)"
       ],
       "review": "round 2: changes requested, no critical: C1 rest (org-wide actions), N1-N5",
       "blockers": [],
@@ -1181,7 +1186,8 @@
       "deps": [
         "T-025",
         "T-029",
-        "T-016"
+        "T-016",
+        "T-017"
       ],
       "owns": [
         "apps/api/src/modules/orgs/**"
@@ -1193,7 +1199,8 @@
         "token hash and scopes",
         "audit filters and CSV",
         "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
-        "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update"
+        "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
+        "an invite is checked against the current rights of the inviter at acceptance (Q-51)"
       ],
       "evidence": [],
       "review": null,
@@ -1213,7 +1220,8 @@
         "T-025",
         "T-016",
         "T-034",
-        "T-033"
+        "T-033",
+        "T-017"
       ],
       "owns": [
         "apps/api/src/modules/services/**"
@@ -1223,7 +1231,8 @@
         "API.md section",
         "SSL check auto-created per https host",
         "dependency cycles rejected",
-        "POST /checks/test protected from SSRF"
+        "POST /checks/test protected from SSRF",
+        "reads are filtered by the visible environments, a partly visible object shows only the data of the environments in scope (Q-51)"
       ],
       "evidence": [],
       "review": null,
@@ -1603,7 +1612,8 @@
         "outbox relay publishes with confirms; retries are next_retry_at in Postgres; a lost broker loses nothing",
         "outbox poll (from T-014): pending AND (next_retry_at is null OR <= now OR created_at > now + skew OR last_attempt_at > now + skew); now comes from Postgres; the `store` of a decision is always written, `problems` are always logged; an unrenderable template has a built-in text",
         "webhookSecretProblem before use; Sequelize logQueryParameters stays off",
-        "integration test: a wait after a clock step back ends because `store` is written; templates are normalised to LF on save"
+        "integration test: a wait after a clock step back ends because `store` is written; templates are normalised to LF on save",
+        "values of Q-52: clock skew 60 s, maximum wait 60 min, at most 10 personal steps, step delay at most 60 min"
       ],
       "evidence": [],
       "review": null,
@@ -1689,7 +1699,8 @@
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
-        "env_scope"
+        "env_scope",
+        "reads are filtered by the visible environments (Q-51)"
       ],
       "evidence": [],
       "review": null,
@@ -1830,7 +1841,8 @@
       "acceptance": [
         "threshold validation",
         "per-environment override",
-        "channel test"
+        "channel test",
+        "the same limits are validated when personal rules are saved (Q-52)"
       ],
       "evidence": [],
       "review": null,
@@ -2930,7 +2942,8 @@
         "T-014",
         "T-015",
         "T-016",
-        "T-020"
+        "T-020",
+        "T-017"
       ],
       "owns": [
         "packages/core/src/**",
@@ -3067,6 +3080,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-017",
+      "phase": 2,
+      "priority": "P0",
+      "title": "core/config: answers to Q-51 (viewing with a limited scope, invites, underscore hosts)",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-016"
+      ],
+      "owns": [
+        "packages/core/src/config/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "view of org-wide objects allowed to limited members, change denied",
+        "view of services, checks and incidents needs at least one environment in scope and returns which ones are visible; change needs all (before and after)",
+        "invite acceptance requires the current right of the inviter",
+        "underscore hosts only for agent checks",
+        "tokens follow the same rules as their creator",
+        "follow-up of the T-016 review: unconfirmed edges do not count in the dependents shown on K2, imports in text.test.ts and README agree"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-017",
+      "claimedAt": "2026-12-01T13:17:25.145Z"
     }
   ]
 }

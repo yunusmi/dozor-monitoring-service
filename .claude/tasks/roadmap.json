@@ -332,6 +332,11 @@
       "id": "Q-57",
       "status": "open",
       "text": "Limited access, readings of T-017 to confirm: a check without its own environments takes those of its service; a visible SLO, maintenance window or status page shows names of services from other environments; who may see members, integrations and agents without changing them (now: not members with a limited scope); emoji joiners allowed in environment names only"
+    },
+    {
+      "id": "Q-58",
+      "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages)",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -1284,7 +1289,8 @@
         "POST /checks/test protected from SSRF",
         "reads are filtered by the visible environments, a partly visible object shows only the data of the environments in scope (Q-51)",
         "POST /checks/test does not tell a refused internal address from a name that does not exist",
-        "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)"
+        "handlers use objectView for services, checks and incidents and filter ALL data, counts included, by its envIds; `before` of canChange is the stored object read in the transaction that writes the change (T-017)",
+        "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58"
       ],
       "evidence": [],
       "review": null,
@@ -1338,7 +1344,8 @@
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
-        "tests against local servers"
+        "tests against local servers",
+        "secret references follow Q-58"
       ],
       "evidence": [
         "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times"
@@ -1602,7 +1609,8 @@
         "closing by the database on every successful run",
         "unique open incident",
         "grouping by dependency",
-        "parallel result race tests"
+        "parallel result race tests",
+        "an incident is created only for a service whose environments the member may change (T-017, T1)"
       ],
       "evidence": [],
       "review": null,
@@ -2132,7 +2140,7 @@
       "priority": "P0",
       "title": "Checkers: Postgres, Redis, RabbitMQ",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-020",
         "T-011"
@@ -2140,21 +2148,24 @@
       "owns": [
         "packages/checkers/src/postgres/**",
         "packages/checkers/src/redis/**",
-        "packages/checkers/src/rabbitmq/**"
+        "packages/checkers/src/rabbitmq/**",
+        "packages/checkers/src/data-shared/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "TLS and CA",
         "read-only commands",
         "timeouts",
-        "tests in containers"
+        "tests in containers",
+        "review round 1 fixed (C1, C2, I1-I13), no private key in the sources or in the history of the branch, configs are exactly those of packages/contracts"
       ],
       "evidence": [
-        "6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not"
+        "6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not",
+        "rework by opus on a new branch feat/T-072-data2 from main (the old branch holds a private key in its history and is never merged)"
       ],
       "review": "round 1: 2 critical (a hostile Postgres server kills or freezes the process; configs of the contract are rejected), I1-I13",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-072",
       "claimedAt": "2026-12-01T11:37:11.012Z"
     },
@@ -3152,21 +3163,22 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "view of org-wide objects allowed to limited members, change denied",
         "view of services, checks and incidents needs at least one environment in scope and returns which ones are visible; change needs all (before and after)",
         "invite acceptance requires the current right of the inviter",
         "underscore hosts only for agent checks",
         "tokens follow the same rules as their creator",
-        "follow-up of the T-016 review: unconfirmed edges do not count in the dependents shown on K2, imports in text.test.ts and README agree"
+        "follow-up of the T-016 review: unconfirmed edges do not count in the dependents shown on K2, imports in text.test.ts and README agree",
+        "review round 1 fixed, with regression tests: a check list is a non-empty subset of the environments of its service, for create, move, delete and view (T1); new environments in `after` belong to the company, invite, member and token scopes too (T2); incidents carry the service environments; token scopes tied to the kind of object (T4); shared denials frozen (T5); contract comments (T6); a scope of only deleted environments sees nothing (T3)"
       ],
       "evidence": [
         "999bd84 on the branch, not merged: 737 core tests (agent's report); gate RED in the branch: @dozor/ui#test, 3 vitest workers did not start, 199 tests pass, cause not proven; needs a clean rerun; core has no lint script yet"
       ],
-      "review": null,
+      "review": "round 1: 2 important (T1 access bypass through the service of a check, T2 foreign environments), no critical",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-017",
       "claimedAt": "2026-12-01T13:17:25.145Z"
     }

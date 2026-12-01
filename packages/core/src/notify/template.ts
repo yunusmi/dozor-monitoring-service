@@ -34,8 +34,10 @@ export const TELEGRAM_MAX_LENGTH = 4096;
 export const MIN_RENDER_LIMIT = 16;
 /** Rendering stops at this size (UTF-16 units of the body, markup included), whatever the limits say. */
 export const MAX_RENDERED_LENGTH = 500_000;
-/** Only this many UTF-16 units of one value are read. */
-export const MAX_VALUE_SOURCE_LENGTH = 500_000;
+/** Of one value min(this, maxValueLength * VALUE_SOURCE_FACTOR) UTF-16 units are read. */
+export const MAX_VALUE_SOURCE_LENGTH = 50_000;
+/** Two units per code point, and as much again for characters that are removed. */
+export const VALUE_SOURCE_FACTOR = 4;
 const MAX_DEPTH = 5;
 
 export type TemplateErrorCode =
@@ -353,13 +355,26 @@ function truthy(v: TemplateValue): boolean {
   return v !== undefined && v !== null && v !== false && v !== '';
 }
 
-function valueText(raw: TemplateValue, maxValueLength: number): string {
+/** Work done on values in one render, in UTF-16 units: the tests prove with it that a value is prepared once. */
+export interface RenderWork {
+  sanitized: number;
+  escaped: number;
+}
+
+function valueText(raw: TemplateValue, maxValueLength: number, work: RenderWork): string {
   if (typeof raw === 'string') {
-    const read = stripUnsafe(raw.slice(0, MAX_VALUE_SOURCE_LENGTH), true);
-    return capCodePoints(raw.length > MAX_VALUE_SOURCE_LENGTH ? `${read}…` : read, maxValueLength);
+    const read = raw.slice(0, Math.min(MAX_VALUE_SOURCE_LENGTH, maxValueLength * VALUE_SOURCE_FACTOR));
+    work.sanitized += read.length;
+    const text = stripUnsafe(read, true);
+    return capCodePoints(raw.length > read.length ? `${text}…` : text, maxValueLength);
   }
   if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
   return '';
+}
+
+interface PreparedValue {
+  readonly text: string;
+  readonly escaped: string;
 }
 
 interface RenderState {
@@ -367,6 +382,9 @@ interface RenderState {
   readonly timeZone: string | null;
   readonly maxValueLength: number;
   readonly problems: TemplateError[];
+  readonly work: RenderWork;
+  /** Values by path, so that a variable costs its size once however often the template repeats it. */
+  readonly prepared: Map<string, PreparedValue>;
   out: string;
   /** The size bound was reached: the rest of the template was not rendered. */
   full: boolean;
@@ -374,6 +392,11 @@ interface RenderState {
 
 /** One code point becomes at most this many UTF-16 units after escaping (&quot;). */
 const MAX_ESCAPED = 6;
+
+function prepare(text: string, s: RenderState): PreparedValue {
+  s.work.escaped += text.length;
+  return { text, escaped: s.escape(text) };
+}
 
 function renderNodes(nodes: readonly Node[], ctx: TemplateContext, s: RenderState): void {
   for (const n of nodes) {
@@ -387,18 +410,22 @@ function renderNodes(nodes: readonly Node[], ctx: TemplateContext, s: RenderStat
       if (Object.hasOwn(ctx, n.path) && truthy(ctx[n.path])) renderNodes(n.children, ctx, s);
     } else {
       const raw = Object.hasOwn(ctx, n.path) ? ctx[n.path] : undefined;
-      let text = valueText(raw, s.maxValueLength);
+      let value = s.prepared.get(n.path);
+      if (!value) {
+        value = prepare(valueText(raw, s.maxValueLength, s.work), s);
+        s.prepared.set(n.path, value);
+      }
       const filter = n.filters[0];
       if (filter !== undefined && raw !== undefined && raw !== null) {
         const f = applyFilter(filter, raw, s.timeZone);
         if (f === null) s.problems.push({ code: 'template.render.filter_input', index: n.index, name: filter });
-        text = f ?? text;
+        if (f !== null) value = prepare(f, s);
       }
-      if (s.escape(text).length > room) {
+      if (value.escaped.length > room) {
         s.full = true;
-        text = capCodePoints(text, Math.floor(room / MAX_ESCAPED));
+        value = prepare(capCodePoints(value.text, Math.floor(room / MAX_ESCAPED)), s);
       }
-      s.out += s.escape(text);
+      s.out += value.escaped;
     }
   }
 }
@@ -548,7 +575,12 @@ function* emailTokens(html: string): Generator<Token, void, undefined> {
  * Validates and renders. An invalid template (unknown variables, broken markup) is an error, never silently printed.
  * Bad data in a valid template never stops the message: it is reported in `problems`.
  */
-export function renderTemplate(source: string, context: TemplateContext, options: RenderOptions): RenderResult {
+export function renderTemplate(
+  source: string,
+  context: TemplateContext,
+  options: RenderOptions,
+  work: RenderWork = { sanitized: 0, escaped: 0 },
+): RenderResult {
   const problems: TemplateError[] = [];
   // a template stored before the check existed: removed before parsing, so nothing unchecked is assembled from the rest
   const unsafe = typeof source === 'string' && source.length <= MAX_TEMPLATE_SOURCE_LENGTH ? firstUnsafe(source) : -1;
@@ -571,6 +603,8 @@ export function renderTemplate(source: string, context: TemplateContext, options
     timeZone: zoneOk ? options.timeZone : null,
     maxValueLength: options.maxValueLength,
     problems,
+    work,
+    prepared: new Map(),
     out: '',
     full: false,
   };

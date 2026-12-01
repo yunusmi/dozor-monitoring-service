@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_RENDERED_LENGTH, MAX_VALUE_SOURCE_LENGTH, MIN_RENDER_LIMIT, TELEGRAM_MAX_LENGTH,
+  MAX_RENDERED_LENGTH, MAX_VALUE_SOURCE_LENGTH, MIN_RENDER_LIMIT, N5_VARIABLES, TELEGRAM_MAX_LENGTH, VALUE_SOURCE_FACTOR,
   checkEmailAddress, decodePunycode, isBlank, renderTemplate, safeSubject, truncateRenderedHtml, validateTemplate,
 } from './index.ts';
 import type { RenderOptions, RenderResult, TemplateChannel, TemplateContext, TemplateValue } from './index.ts';
@@ -246,22 +246,72 @@ describe('the total output is bounded', () => {
     }
   });
   it('a literal that does not fit is dropped whole, and the cut is reported', () => {
-    const head = 'x'.repeat(MAX_RENDERED_LENGTH - 10);
+    const head = 'x'.repeat(MAX_RENDERED_LENGTH / 10 - 1);
+    const ten = '{{cause}}'.repeat(10); // 10 units of room are left
     for (const channel of ['email', 'push'] as const) {
       const o = { limit: big, maxValueLength: big };
-      const fits = render('{{cause}}<b>x</b>yz', { cause: head }, channel, o);
+      const fits = render(`${ten}<b>x</b>yz`, { cause: head }, channel, o);
       assert.deepEqual([text(fits).length, fits.ok && fits.truncated], [MAX_RENDERED_LENGTH, false]);
-      const over = render('{{cause}}<b>x</b>xyz{{cause}}', { cause: head }, channel, o);
-      assert.deepEqual([text(over), over.ok && over.truncated], [`${head}…`, true]);
+      const over = render(`${ten}<b>x</b>xyz{{cause}}`, { cause: head }, channel, o);
+      assert.deepEqual([text(over), over.ok && over.truncated], [`${head.repeat(10)}…`, true]);
     }
-    // a large value in front of which there is room keeps what fits
-    const cut = text(render('{{cause}}', { cause: '"'.repeat(200_000) }, 'email', { limit: big, maxValueLength: big }));
-    assert.equal(cut, `${'&quot;'.repeat(Math.floor(MAX_RENDERED_LENGTH / 6) - 1)}……`);
+    // a value that does not fit keeps as much as certainly fits
+    const value = '"'.repeat(MAX_VALUE_SOURCE_LENGTH);
+    const cut = text(render('{{cause}}{{cause}}', { cause: value }, 'email', { limit: big, maxValueLength: big }));
+    const room = MAX_RENDERED_LENGTH - value.length * 6;
+    assert.equal(cut, `${'&quot;'.repeat(value.length + Math.floor(room / 6) - 1)}……`);
   });
-  it('only the start of an endless value is read', () => {
-    const r = render('{{cause}}', { cause: `${ch(0).repeat(MAX_VALUE_SOURCE_LENGTH - 2)}ab${'c'.repeat(100)}` }, 'push');
-    assert.equal(text(r), 'ab…');
-    assert.equal(text(render('{{cause}}', { cause: `${ch(0).repeat(MAX_VALUE_SOURCE_LENGTH - 2)}ab` }, 'push')), 'ab');
+  it('only the start of an endless value is read, the part follows from maxValueLength', () => {
+    for (const [maxValueLength, read] of [[1000, 1000 * VALUE_SOURCE_FACTOR], [3, 3 * VALUE_SOURCE_FACTOR], [big, MAX_VALUE_SOURCE_LENGTH]] as const) {
+      const show = (cause: string) => text(render('{{cause}}', { cause }, 'push', { maxValueLength }));
+      const pad = ch(0).repeat(read - 2);
+      assert.equal(show(`${pad}ab${'c'.repeat(100)}`), 'ab…');
+      assert.equal(show(`${pad}ab`), 'ab');
+    }
+    // a whole value of wide characters still fits
+    assert.equal(text(render('{{cause}}', { cause: '😀'.repeat(1000) }, 'push', { maxValueLength: 1000, limit: big })), '😀'.repeat(1000));
+  });
+  it('B1: a value is prepared once per render, counted in units, however often and wherever it is repeated', () => {
+    const values = [ch(1).repeat(200_000), '"'.repeat(200_000), '😀'.repeat(50_000), ''];
+    for (const channel of CHANNELS) {
+      for (const cause of values) {
+        for (const maxValueLength of [1, 2000, big]) {
+          const cost = (source: string) => {
+            const work = { sanitized: 0, escaped: 0 };
+            renderTemplate(source, { cause }, opts(channel, { maxValueLength, limit: 100_000 }), work);
+            return work;
+          };
+          const label = `${channel} ${maxValueLength} ${hex(cause.slice(0, 1))}`;
+          const read = Math.min(cause.length, MAX_VALUE_SOURCE_LENGTH, maxValueLength * VALUE_SOURCE_FACTOR);
+          const one = cost('x{{cause}}');
+          assert.equal(one.sanitized, read, label);
+          assert.ok(one.escaped <= read + 1, label);
+          for (const source of ['{{cause}}'.repeat(1000), '{{#cause}}{{cause}}{{/cause}}'.repeat(300), '{{cause | time}}'.repeat(500), 'x{{cause}}{{#cause}}{{#cause}}{{cause | date}}{{/cause}}{{/cause}}']) {
+            const many = cost(`x${source}`);
+            assert.equal(many.sanitized, read, label);
+            // one preparation more at most: the cut at the size bound
+            assert.ok(many.escaped <= 2 * (read + 1), `${label}: ${many.escaped}`);
+          }
+        }
+      }
+    }
+  });
+  it('B1: the total grows with the number of different variables only', () => {
+    const ctx: TemplateContext = Object.fromEntries(N5_VARIABLES.map((v) => [v, ch(1).repeat(1_000_000)]));
+    const cost = (repeat: number) => {
+      const work = { sanitized: 0, escaped: 0 };
+      renderTemplate(`x${N5_VARIABLES.map((v) => `{{${v}}}`).join('').repeat(repeat)}`, ctx, opts('push', { maxValueLength: big }), work);
+      return work;
+    };
+    assert.deepEqual(cost(1), { sanitized: N5_VARIABLES.length * MAX_VALUE_SOURCE_LENGTH, escaped: N5_VARIABLES.length });
+    assert.deepEqual(cost(40), cost(1));
+  });
+  it('B1: prepared values are not mixed up between variables, filters and renders', () => {
+    const at = Date.parse('2026-06-01T23:30Z');
+    const source = '{{cause}}|{{env.name}}|{{cause}}|{{incident.started_at | date}}|{{incident.started_at}}|{{incident.started_at | time}}|{{incident.started_at | date}}';
+    const run = (cause: string, channel: TemplateChannel) => text(render(source, { cause, 'env.name': '<e>', 'incident.started_at': at }, channel));
+    assert.equal(run('a&', 'telegram'), `a&amp;|&lt;e&gt;|a&amp;|2026-06-01|${at}|23:30|2026-06-01`);
+    assert.equal(run('b&', 'push'), `b&|<e>|b&|2026-06-01|${at}|23:30|2026-06-01`);
   });
 });
 

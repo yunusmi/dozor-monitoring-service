@@ -1,4 +1,5 @@
 export * from './tz.ts';
+export * from './sanitize.ts';
 export * from './outbox.ts';
 export * from './routing.ts';
 export * from './personal.ts';

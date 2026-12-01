@@ -1,6 +1,6 @@
 // Environment name and key rules, and the mandatory production environment.
 
-import { dropZeroWidth, hasInvisibleCharacters } from './text.ts';
+import { dropZeroWidth, hasInvisibleOutsideEmoji } from './text.ts';
 
 export const ENV_NAME_MAX_LENGTH = 40;
 export const ENV_KEY_MIN_LENGTH = 2;
@@ -19,14 +19,14 @@ export type EnvCheck<E extends string> = { readonly ok: true } | { readonly ok: 
 // Production is known by its key; a company has one of them, not both.
 const PRODUCTION_KEYS: readonly string[] = ['prod', 'production'];
 
-/** Comparison form of a name: NFC, surrounding spaces removed, lower case. */
+/** Comparison form of a name: no zero-width characters (an emoji with and without them looks the same), NFC, trimmed, lower case. */
 export function environmentNameKey(name: string): string {
-  return name.normalize('NFC').trim().toLowerCase();
+  return dropZeroWidth(name).normalize('NFC').trim().toLowerCase();
 }
 
 function checkName(name: string, taken: ReadonlySet<string>): EnvCheck<EnvNameError> {
   // Before trimming: trim would silently drop a leading BOM or a no-break space.
-  if (hasInvisibleCharacters(name)) return { ok: false, error: 'env_name_invalid_chars' };
+  if (hasInvisibleOutsideEmoji(name)) return { ok: false, error: 'env_name_invalid_chars' };
   const n = name.normalize('NFC').trim();
   const length = [...n].length;
   if (length === 0) return { ok: false, error: 'env_name_empty' };

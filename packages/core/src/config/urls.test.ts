@@ -4,7 +4,7 @@ import { joinEndpointUrl, parseBaseUrl, parseStrictUrl, sslCheckHosts } from './
 import type { BaseUrlOptions, CheckVia } from './index.ts';
 
 // HTTPS: checks from the cloud; AGENT: checks through an agent.
-const HTTPS: BaseUrlOptions = { via: 'cloud', onboarding: false, allowUnderscoreHosts: false };
+const HTTPS: BaseUrlOptions = { via: 'cloud', onboarding: false };
 const AGENT: BaseUrlOptions = { ...HTTPS, via: 'agent' };
 const cp = (n: number): string => String.fromCodePoint(n);
 const code = (s: string, o = HTTPS) => {
@@ -140,18 +140,21 @@ test('Q-39: IP literals are accepted for checks through an agent, whatever the a
   ]);
 });
 
-test('N7: underscores in hosts are a parameter', () => {
-  const US = { ...HTTPS, allowUnderscoreHosts: true };
+test('Q-51: underscores in hosts are accepted for checks through an agent', () => {
   for (const host of ['my_service.local', '_dmarc.a.b', 'a_.b', 'my_service']) {
-    assert.equal(code(`https://${host}/x`), 'base_url_invalid', host);
-    assert.equal(code(`https://${host}/x`, US), 'ok', host);
+    for (const onboarding of [false, true]) {
+      assert.equal(code(`https://${host}/x`, { via: 'cloud', onboarding }), 'base_url_invalid', host);
+      assert.equal(code(`https://${host}/x`, { via: 'agent', onboarding }), 'ok', host);
+    }
+    for (const via of [undefined, null, '', 'Agent', true] as unknown as CheckVia[]) {
+      assert.equal(code(`https://${host}/x`, { via, onboarding: false }), 'base_url_invalid', String(via));
+    }
   }
-  for (const bad of ['-a_b.c', 'a_b-.c', 'a_b..c', 'a_b.', '*_a.b']) assert.equal(code(`https://${bad}/x`, US), 'base_url_invalid', bad);
-  for (const flag of [undefined, null, 1, 'true'] as unknown as boolean[]) {
-    assert.equal(code('https://a_b.c', { ...HTTPS, allowUnderscoreHosts: flag }), 'base_url_invalid', String(flag));
-  }
+  for (const bad of ['-a_b.c', 'a_b-.c', 'a_b..c', 'a_b.', '*_a.b']) assert.equal(code(`https://${bad}/x`, AGENT), 'base_url_invalid', bad);
+  assert.equal(joinEndpointUrl('https://a_b.c', '/x', HTTPS).ok, false);
+  assert.deepEqual(joinEndpointUrl('https://a_b.c', '/x', AGENT), { ok: true, url: 'https://a_b.c/x' });
   assert.deepEqual(sslCheckHosts(['https://a_b.c'], HTTPS).skipped, [{ input: 'https://a_b.c', reason: 'base_url_invalid' }]);
-  assert.deepEqual(sslCheckHosts(['https://a_b.c'], US).hosts, [{ host: 'a_b.c', port: 443 }]);
+  assert.deepEqual(sslCheckHosts(['https://a_b.c'], AGENT).hosts, [{ host: 'a_b.c', port: 443 }]);
 });
 
 test('Q-39: http and IP literals by where the check runs and by onboarding', () => {
@@ -163,7 +166,7 @@ test('Q-39: http and IP literals by where the check runs and by onboarding', () 
     ['agent', true, 'base_url_https_required', 'ok', 'base_url_https_required'],
   ];
   for (const [via, onboarding, httpName, httpsIp, httpIp] of table) {
-    const o = { via, onboarding, allowUnderscoreHosts: false };
+    const o = { via, onboarding };
     const label = `${via} ${String(onboarding)}`;
     assert.equal(code('http://a.b', o), httpName, label);
     assert.equal(code('https://10.0.0.1', o), httpsIp, label);

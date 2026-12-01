@@ -2428,7 +2428,8 @@
       "acceptance": [
         "server-rendered",
         "works without JS",
-        "both languages and themes"
+        "both languages and themes",
+        "cannot start before Q-38 is answered (@astrojs/check): .astro files are red until then"
       ],
       "evidence": [],
       "review": null,
@@ -2480,7 +2481,8 @@
       "acceptance": [
         "adaptive",
         "no pricing",
-        "no invented claims"
+        "no invented claims",
+        "cannot start before Q-38 is answered (@astrojs/check): .astro files are red until then"
       ],
       "evidence": [],
       "review": null,

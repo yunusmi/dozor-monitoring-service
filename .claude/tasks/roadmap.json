@@ -322,6 +322,11 @@
       "id": "Q-55",
       "text": "Incidents, readings of T-012 to confirm: (1) DIFFERS FROM THE LETTER OF Q-43: a round with a silent location that could still confirm the failure is blind and does not close the incident; (2) the wake of Q-28 is once per check per incident, a check that recovers and fails again does not wake again; (3) an absorbed own incident may be escalated by hand; (4) in an agent-only check any one agent confirms; (5) a manual resolve sends no recovery message; plus the parameters without defaults listed in the T-012 report",
       "status": "open"
+    },
+    {
+      "id": "Q-56",
+      "status": "open",
+      "text": "Does an edit of an escalation policy reach incidents that are already open? A) no: the policy is copied into the incident when it opens (recommended by T-013: no restart edge cases); B) yes, the escalation restarts at level 1 of the edited policy: the incident stores policyVersion and planBase; C) yes, the index continues in the edited policy: a shorter policy ends the escalation silently (advised against). Also: after the plan has ended, may a manual step start it again; who stores the snooze of a person (with Q-40)"
     }
   ],
   "tasks": [
@@ -670,7 +675,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -682,13 +687,15 @@
         "repeat delay after the last level is an explicit parameter (Q-19)",
         "overrides of both kinds ordered by creation, the newer wins (Q-44)",
         "review round 2 fixed (N1-N6, I9, I11); escalation follows the contract of core/incidents: incidents is the only writer",
-        "Q-32 as answered: anchorDate required, ISO weekday 1..7, overrides replace the primary layer only (no dowNumbering, no overridesApplyTo)"
+        "Q-32 as answered: anchorDate required, ISO weekday 1..7, overrides replace the primary layer only (no dowNumbering, no overridesApplyTo)",
+        "the lookup returns null only past the end; a stale or invalid policy is a typed error, never the end of the escalation (the timer stays due); step 2 waits for Q-56"
       ],
       "evidence": [
         "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN",
         "round 1 fixes merged (ef4ac7a), check-diff OK",
         "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered",
-        "step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012"
+        "step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012",
+        "S1 33a620e on the branch, not merged: 831 core tests, gate GREEN in the branch (agent's report); step 2 not started, waits for Q-56"
       ],
       "review": "round 3: step 1 accepted; S1 (simulate can block the process) and step 2 (escalation contract of T-012) remain",
       "blockers": [
@@ -999,7 +1006,8 @@
         "Q-49 variant a, FIRST step is a proof on the stand: security-barrier views by app.org_id made from one template, no rights of the app role on the hypertable, chunks, aggregates and materialization tables, no USAGE on _timescaledb_internal, leaky functions cannot see foreign rows, a view without app.org_id returns nothing; compression, retention and aggregates work; if the proof fails, stop and report",
         "a catalog test reads every grant in the database and fails when the app role gets access to the table, a chunk or an internal table, also for chunks created later",
         "outbox (from T-014): status, attempts, max_attempts, created_at; nullable due_at, next_retry_at, last_attempt_at, retry_delay_ms bigint; next_retry_at is NULL on insert",
-        "schedule_overrides: kind, created_at, swap id that does not need to be a uuid; timestamps reach core/oncall as integer epoch milliseconds"
+        "schedule_overrides: kind, created_at, swap id that does not need to be a uuid; timestamps reach core/oncall as integer epoch milliseconds",
+        "stores what Q-56 decides for the escalation: a policy snapshot per incident, or policyVersion and planBase"
       ],
       "evidence": [],
       "review": null,

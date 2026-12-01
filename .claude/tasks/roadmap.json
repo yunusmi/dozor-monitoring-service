@@ -234,7 +234,7 @@
     },
     {
       "id": "Q-40",
-      "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute; which override wins (newer or narrower)? Also: does a manual override beat an accepted swap made earlier? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members",
+      "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members",
       "status": "open"
     },
     {
@@ -245,13 +245,20 @@
     {
       "id": "Q-42",
       "text": "Heartbeat: keep the token also encrypted so that X5 can show the URL again, or show it once and store only a hash? Affects T-022 and T-074",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: the heartbeat token is stored as a hash for lookup and additionally encrypted, so that X5 can show the URL again"
     },
     {
       "id": "Q-43",
       "text": "When does an incident close (from Q-25)?",
       "status": "answered",
       "answer": "Owner, 2026-12-01: when the failure is no longer confirmed by the required number of locations. A round that confirms the failure never closes"
+    },
+    {
+      "id": "Q-44",
+      "text": "Which override wins: a manual one, a swap, the newer, the narrower (from Q-40)?",
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: the newer decision wins, regardless of manual or swap"
     }
   ],
   "tasks": [
@@ -596,7 +603,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -605,19 +612,28 @@
         "simulate matches R2",
         "swap request rules",
         "unit tests",
-        "repeat delay after the last level is an explicit parameter (Q-19)"
+        "repeat delay after the last level is an explicit parameter (Q-19)",
+        "overrides of both kinds ordered by creation, the newer wins (Q-44)",
+        "review round 2 fixed (N1-N6, I9, I11); escalation follows the contract of core/incidents: incidents is the only writer"
       ],
       "evidence": [
         "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN",
-        "round 1 fixes merged (ef4ac7a), check-diff OK"
+        "round 1 fixes merged (ef4ac7a), check-diff OK",
+        "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered"
       ],
       "review": "round 2: 1 new critical (N1 offsetDays without a bound hangs the process), N2-N6, I9 and I11 rests, escalation contract",
       "blockers": [
         "a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)"
       ],
-      "retries": 1,
+      "retries": 0,
       "claimedBy": "agent-T-013",
-      "claimedAt": "2026-12-01T10:56:55.762Z"
+      "claimedAt": "2026-12-01T10:56:55.762Z",
+      "history": [
+        {
+          "at": "2026-12-01T12:08:09.870Z",
+          "note": "retries reset (was 1) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-014",
@@ -845,7 +861,8 @@
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
         "up-down-up",
-        "grants per table in the migrations, no default privileges for the system role; catalog test: every table in public has ENABLE and FORCE RLS or is on an explicit list"
+        "grants per table in the migrations, no default privileges for the system role; catalog test: every table in public has ENABLE and FORCE RLS or is on an explicit list",
+        "heartbeat tokens: hash for lookup plus envelope with the heartbeat-token purpose, not plaintext in config (Q-42)"
       ],
       "evidence": [],
       "review": null,
@@ -2029,7 +2046,8 @@
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
-        "rate limit"
+        "rate limit",
+        "X5 shows the URL again from the encrypted token; only roles that may see it, audited (Q-42)"
       ],
       "evidence": [],
       "review": null,

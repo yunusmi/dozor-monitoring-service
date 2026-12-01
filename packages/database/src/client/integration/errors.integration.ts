@@ -4,7 +4,7 @@ import { inspect } from 'node:util';
 import { BaseError } from 'sequelize';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DbError, uuidv7 } from '../index.ts';
-import { type App, appDatabase, type Company, createCompany, envelope, failure, randomHash } from './support.ts';
+import { type App, appDatabase, type Company, createCompany, envelope, failure, randomHash, raw, withClient } from './support.ts';
 
 const SECRET = 'S3cr3t-Value-7731';
 
@@ -97,7 +97,7 @@ describe('errors of the database', () => {
       (app) =>
         app.tenant(a.orgId, ({ models, transaction }) => models.Service.create({ ...service(SECRET), orgId: uuidv7() }, { transaction })),
     ],
-    ['timeout', '', (app) => app.tenant(a.orgId, { timeoutMs: 150 }, ({ query }) => query('SELECT pg_sleep(3), $1', [SECRET]))],
+    ['timeout', '', (app) => app.tenant(a.orgId, { timeoutMs: 150 }, ({ query }) => query('SELECT count(*), $1::text FROM generate_series(1, 2000000000)', [SECRET]))],
   ];
 
   it.each(cases)('%s (%s) has a code, names and no values', async (code, constraint, work) => {
@@ -228,9 +228,7 @@ describe('errors of the connection', () => {
     const error = await failure(() =>
       db.tenant(a.orgId, async ({ models, transaction, query }) => {
         await models.Service.create(service(name), { transaction });
-        const pid = (await query('SELECT pg_backend_pid() AS pid'))[0]?.pid;
-        await db.lookup('email', 'nobody@example.invalid', async () => Promise.resolve());
-        const { withClient } = await import('./support.ts');
+        const pid = (await raw({ transaction }, 'SELECT pg_backend_pid() AS pid'))[0]?.pid;
         await withClient('dozor_app', (client) => client.query('SELECT pg_terminate_backend($1)', [pid]));
         return query('SELECT $1::text', [SECRET]);
       }),
@@ -240,5 +238,41 @@ describe('errors of the connection', () => {
     expect(print).not.toHaveBeenCalled();
     print.mockRestore();
     await db.tenant(a.orgId, async ({ models, transaction }) => expect(await models.Service.count({ where: { name }, transaction })).toBe(0));
+  });
+});
+
+describe('a row that is printed', () => {
+  it('has no hash, MAC or envelope in JSON, toJSON, inspect and a template, over every model', async () => {
+    const b = await createCompany(db);
+    const hidden = [b.agentHash, b.apiTokenHash, b.inviteHash, b.heartbeatHash, b.owner.sessionHash, b.owner.refreshHash, b.owner.resetHash, b.owner.pairingHash];
+    const rows: object[] = [];
+    await db.tenant(b.orgId, async ({ models, transaction }) => {
+      rows.push(...(await models.Agent.findAll({ transaction })));
+      rows.push(...(await models.ApiToken.findAll({ transaction })));
+      rows.push(...(await models.Invite.findAll({ transaction })));
+      rows.push(...(await models.SecretValue.findAll({ transaction })));
+      rows.push(...(await models.IdempotencyKey.findAll({ transaction })));
+      const checks = await models.Check.findAll({ transaction });
+      rows.push(...checks);
+      expect(checks.some((check) => check.heartbeatTokenHash?.equals(b.heartbeatHash) === true)).toBe(true);
+    });
+    await db.user(b.owner.userId, async ({ models, transaction }) => {
+      rows.push(...(await models.Session.findAll({ transaction })));
+      rows.push(...(await models.RefreshToken.findAll({ transaction })));
+      rows.push(...(await models.PasswordResetToken.findAll({ transaction })));
+      rows.push(...(await models.PairingCode.findAll({ transaction })));
+      rows.push(...(await models.UserCredential.findAll({ transaction })));
+      rows.push(...(await models.EmailCode.findAll({ transaction })));
+      rows.push(...(await models.BackupCode.findAll({ transaction })));
+    });
+    expect(rows.length).toBeGreaterThanOrEqual(14);
+    for (const row of rows) {
+      const text = `${JSON.stringify(row)} ${inspect(row, { depth: 9, showHidden: false })} ${JSON.stringify({ before: row })}`;
+      expect(text).not.toMatch(/argon2id|"type":"Buffer"|<Buffer|v1\.k1\./);
+      for (const value of hidden) {
+        expect(text).not.toContain(value.toString('hex'));
+        expect(text).not.toContain(value.toString('base64'));
+      }
+    }
   });
 });

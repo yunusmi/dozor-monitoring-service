@@ -1,36 +1,9 @@
-// Reads pg_catalog and compares it with the declared matrix (`src/models/*/access.ts`). Everything that is not declared is a problem:
-// a relation, a grant, a policy, a function, a default privilege, a role membership. Used by the integration tests.
+// Reads pg_catalog and compares it with the declared matrix and the recorded expressions (`src/models/*/area.ts`). Everything that is not
+// declared is a problem: a relation, a grant, a policy, a function, a default privilege, a role membership. Used by the integration tests.
+import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
+import type { AreaAccess, Columns, Grants, Recorded } from './area.ts';
 import { EXTENSION_FUNCTIONS } from './extension-functions.ts';
-
-export type Columns = 'all' | readonly string[];
-export interface Grants {
-  readonly select?: Columns;
-  readonly insert?: Columns;
-  readonly update?: Columns;
-  readonly delete?: true;
-}
-export interface PolicyAccess {
-  readonly command: 'ALL' | 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
-  /** Settings that the USING and WITH CHECK expressions together must read: a policy without its context is an open door. */
-  readonly settings: readonly string[];
-}
-export interface TableAccess {
-  readonly policies: Readonly<Record<string, PolicyAccess>>;
-  readonly app: Grants;
-  readonly system: Grants;
-}
-export interface AreaAccess {
-  readonly tables: Readonly<Record<string, TableAccess>>;
-  /** The only tables without RLS, each with the reason. No grant to anybody. */
-  readonly withoutRls: Readonly<Record<string, string>>;
-  /** Functions of the product. Nobody but the owner may execute them (a trigger function needs no grant). */
-  readonly functions: readonly string[];
-  /** Views: every one is declared, with the grants of the two roles (T-023). */
-  readonly views?: Readonly<Record<string, { readonly app: Grants; readonly system: Grants }>>;
-  /** Other schemas with relations of the product, for example the chunks of a hypertable. No grants there either. */
-  readonly otherSchemas?: readonly string[];
-}
 
 export const PRODUCT_ROLES = ['dozor_owner', 'dozor_app', 'dozor_system'] as const;
 
@@ -66,6 +39,7 @@ export interface FunctionRow {
   definer: boolean;
   config: string[] | null;
   executors: string[];
+  source: string;
 }
 export interface ColumnRow {
   table: string;
@@ -87,6 +61,8 @@ export interface Catalog {
   grants: GrantRow[];
   policies: PolicyRow[];
   functions: FunctionRow[];
+  triggers: { name: string; definition: string; enabled: string }[];
+  views: { name: string; definition: string }[];
   publicExtensionFunctions: string[];
   columns: ColumnRow[];
   roles: RoleRow[];
@@ -101,6 +77,22 @@ const notExtension = (classid: string, oid: string): string =>
   `NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = '${classid}'::regclass AND d.objid = ${oid} AND d.deptype = 'e')`;
 const userSchema = (column: string): string => `${column} NOT IN ('pg_catalog', 'information_schema') AND ${column} !~ '^pg_(toast|temp)'`;
 const grantee = (column: string): string => `CASE ${column} WHEN 0 THEN 'PUBLIC' ELSE pg_get_userbyid(${column})::text END`;
+
+export const sourceHash = (source: string): string => createHash('sha256').update(source.replaceAll('\r\n', '\n')).digest('hex');
+
+/**
+ * Timescale numbers hypertables, chunks and aggregates with sequences that neither a rollback nor up-down-up resets. Names that differ only
+ * there are the same object.
+ */
+export function normaliseTimescale(text: string): string {
+  return text
+    .replaceAll(/\b_hyper_\d+_\d+(?=_|\b)/g, '_hyper_N_N')
+    .replaceAll(/\bcompress_hyper_\d+_\d+(?=_|\b)/g, 'compress_hyper_N_N')
+    .replaceAll(/\b(_materialized_hypertable|_compressed_hypertable|_partial_view|_direct_view)_\d+/g, '$1_N')
+    .replaceAll(/\b\d+_\d+_(?=[A-Za-z_])/g, 'N_N_')
+    .replaceAll(/\bconstraint_\d+\b/g, 'constraint_N')
+    .replaceAll(/\b(cagg_watermark|continuous_agg_invalidation_trigger)\('?\d+'?\)/g, '$1(N)');
+}
 
 /** Any role may read the catalogs. Run it as dozor_owner, with the transaction the caller is in. */
 export async function readCatalog(client: Client): Promise<Catalog> {
@@ -130,11 +122,19 @@ export async function readCatalog(client: Client): Promise<Catalog> {
         FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' ORDER BY 1, 2`),
     functions: await rows<FunctionRow>(`
       SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature, n.nspname::text AS schema,
-             pg_get_userbyid(p.proowner)::text AS owner, p.prosecdef AS definer, p.proconfig AS config,
+             pg_get_userbyid(p.proowner)::text AS owner, p.prosecdef AS definer, p.proconfig AS config, p.prosrc AS source,
              (SELECT coalesce(array_agg(${grantee('a.grantee')} ORDER BY 1), '{}')
                 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee <> p.proowner) AS executors
         FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
        WHERE ${userSchema('n.nspname')} AND ${notExtension('pg_proc', 'p.oid')} ORDER BY 1`),
+    triggers: await rows<Catalog['triggers'][number]>(`
+      SELECT c.relname || '.' || t.tgname AS name, pg_get_triggerdef(t.oid) AS definition, t.tgenabled::text AS enabled
+        FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+       WHERE NOT t.tgisinternal AND n.nspname = 'public' AND ${notExtension('pg_class', 'c.oid')} ORDER BY 1`),
+    views: await rows<Catalog['views'][number]>(`
+      SELECT c.relname::text AS name, coalesce(c.reloptions::text, '') || ' ' || pg_get_viewdef(c.oid) AS definition
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.relkind IN ('v', 'm') AND n.nspname = 'public' AND ${notExtension('pg_class', 'c.oid')} ORDER BY 1`),
     publicExtensionFunctions: (
       await rows<{ f: string }>(`
       SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f
@@ -180,16 +180,6 @@ export async function readCatalog(client: Client): Promise<Catalog> {
   };
 }
 
-export function mergeAreas(areas: readonly AreaAccess[]): AreaAccess {
-  return {
-    tables: Object.fromEntries(areas.flatMap((area) => Object.entries(area.tables))),
-    withoutRls: Object.fromEntries(areas.flatMap((area) => Object.entries(area.withoutRls))),
-    functions: areas.flatMap((area) => area.functions),
-    views: Object.fromEntries(areas.flatMap((area) => Object.entries(area.views ?? {}))),
-    otherSchemas: areas.flatMap((area) => area.otherSchemas ?? []),
-  };
-}
-
 const SENSITIVE = /token|secret|password|passwd|passphrase|credential|private|api_?key|otp|pin(?:_|$)|(?:^|_)code|hmac/;
 const CARRIES_TEXT = /^(?:text|bytea|citext|json|jsonb|character|"char"|xml|name)/;
 
@@ -221,7 +211,12 @@ function expectedGrants(schema: string, name: string, role: string, grants: Gran
 }
 
 /** Everything in the catalog that is not declared, and everything declared that is missing. Empty when they are the same. */
-export function checkCatalog(catalog: Catalog, area: AreaAccess, extensionFunctions: readonly string[] = EXTENSION_FUNCTIONS): string[] {
+export function checkCatalog(
+  catalog: Catalog,
+  area: AreaAccess,
+  recorded: Recorded,
+  extensionFunctions: readonly string[] = EXTENSION_FUNCTIONS,
+): string[] {
   const problems: string[] = [];
   const compare = (what: string, actual: readonly string[], expected: readonly string[]): void => {
     const have = new Set(actual);
@@ -231,36 +226,45 @@ export function checkCatalog(catalog: Catalog, area: AreaAccess, extensionFuncti
   };
   const other = area.otherSchemas ?? [];
   const views = area.views ?? {};
+  const sequences = area.sequences ?? {};
+  const notSecret = area.notSecret ?? {};
 
   // Relations
-  const declared = [...Object.keys(area.tables), ...Object.keys(area.withoutRls), ...Object.keys(views)].map((name) => `public.${name}`);
-  compare('relation', catalog.relations.filter((r) => !other.includes(r.schema)).map((r) => `${r.schema}.${r.name}`), declared);
+  const names = [...Object.keys(area.tables), ...Object.keys(area.withoutRls), ...Object.keys(views), ...Object.keys(sequences)];
+  compare('relation', catalog.relations.filter((r) => !other.includes(r.schema)).map((r) => `${r.schema}.${r.name}`), names.map((name) => `public.${name}`));
   for (const relation of catalog.relations) {
     const name = `${relation.schema}.${relation.name}`;
     if (relation.owner !== 'dozor_owner') problems.push(`${name} is owned by ${relation.owner}`);
     if (relation.schema !== 'public') continue;
-    const isView = views[relation.name] !== undefined;
-    if (!isView && !['r', 'p'].includes(relation.kind)) problems.push(`${name} is not a table (kind ${relation.kind})`);
-    if (isView && relation.kind !== 'v') problems.push(`${name} is not a plain view (kind ${relation.kind})`);
-    if (isView || area.withoutRls[relation.name] !== undefined) continue;
+    const expectedKinds = views[relation.name] !== undefined ? ['v'] : sequences[relation.name] !== undefined ? ['S'] : ['r', 'p'];
+    if (!expectedKinds.includes(relation.kind)) problems.push(`${name} is of kind ${relation.kind}, not ${expectedKinds.join(' or ')}`);
+    if (!expectedKinds.includes('r') || area.withoutRls[relation.name] !== undefined) continue;
     if (!relation.rls) problems.push(`${name} has no ENABLE ROW LEVEL SECURITY`);
     if (!relation.force) problems.push(`${name} has no FORCE ROW LEVEL SECURITY`);
   }
+  for (const name of Object.keys(area.withoutRls)) {
+    if (Object.keys(area.tables[name]?.app ?? {}).length > 0) problems.push(`public.${name} has no RLS and declares grants for dozor_app`);
+  }
 
   // Grants
-  const expected = [
-    ...Object.entries(area.tables).flatMap(([name, t]) => [
-      ...expectedGrants('public', name, 'dozor_app', t.app),
-      ...expectedGrants('public', name, 'dozor_system', t.system),
-    ]),
-    ...Object.entries(views).flatMap(([name, v]) => [
-      ...expectedGrants('public', name, 'dozor_app', v.app),
-      ...expectedGrants('public', name, 'dozor_system', v.system),
-    ]),
-  ];
+  const expected = [...Object.entries(area.tables), ...Object.entries(views)].flatMap(([name, t]) => [
+    ...expectedGrants('public', name, 'dozor_app', t.app),
+    ...expectedGrants('public', name, 'dozor_system', t.system),
+  ]);
+  for (const [name, privileges] of Object.entries(sequences)) {
+    expected.push(...privileges.app.map((p) => `public.${name} ${p} dozor_app`), ...privileges.system.map((p) => `public.${name} ${p} dozor_system`));
+  }
   const grantName = (g: GrantRow): string => `${g.schema}.${g.name}${g.column === null ? '' : `(${g.column})`} ${g.privilege} ${g.grantee}`;
-  compare('grant', catalog.grants.map(grantName), expected);
-  for (const grant of catalog.grants) if (grant.grantable) problems.push(`grant option: ${grantName(grant)}`);
+  const isOther = (g: GrantRow): boolean => other.includes(g.schema);
+  compare('grant', catalog.grants.filter((g) => !isOther(g)).map(grantName), expected);
+  // One direction only: chunks, and the grants Timescale copies to them, exist when there are rows.
+  for (const name of new Set(catalog.grants.filter(isOther).map((g) => normaliseTimescale(grantName(g))))) {
+    if (area.otherGrants?.includes(name) !== true) problems.push(`grant not declared: ${name}`);
+  }
+  for (const grant of catalog.grants) {
+    if (grant.grantable) problems.push(`grant option: ${grantName(grant)}`);
+    if (grant.schema !== 'public' && grant.grantee !== 'dozor_system') problems.push(`grant outside public: ${grantName(grant)}`);
+  }
 
   // Policies
   compare(
@@ -282,22 +286,50 @@ export function checkCatalog(catalog: Catalog, area: AreaAccess, extensionFuncti
         if (expression !== null && !expression.includes(`current_setting('${setting}'`)) problems.push(`policy ${name} does not read ${setting}`);
       }
     }
+    const record = recorded.policies[name];
+    if (record === undefined) problems.push(`policy ${name} is not recorded`);
+    else if (record.using !== policy.using || record.check !== policy.check) {
+      problems.push(`policy ${name} differs from the recorded one: ${JSON.stringify({ using: policy.using, check: policy.check })}`);
+    }
+  }
+  for (const name of Object.keys(recorded.policies)) {
+    if (!catalog.policies.some((p) => `${p.table}.${p.name}` === name)) problems.push(`recorded policy missing: ${name}`);
   }
 
-  // Functions
-  compare('function', catalog.functions.filter((f) => !other.includes(f.schema)).map((f) => f.signature), area.functions);
+  // Functions, triggers, views
+  const ours = catalog.functions.filter((f) => !other.includes(f.schema));
+  compare('function', ours.map((f) => f.signature), area.functions);
   for (const fn of catalog.functions) {
     if (fn.executors.length > 0) problems.push(`function ${fn.signature} is executable by ${fn.executors.join(', ')}`);
     if (fn.definer) problems.push(`function ${fn.signature} is SECURITY DEFINER`);
     if (fn.owner !== 'dozor_owner') problems.push(`function ${fn.signature} is owned by ${fn.owner}`);
     if (fn.config?.some((c) => c.startsWith('search_path=')) !== true) problems.push(`function ${fn.signature} has no pinned search_path`);
   }
+  const sameAsRecorded = (what: string, actual: readonly [string, string][], expectedOnes: Readonly<Record<string, string>>): void => {
+    for (const [name, value] of actual) {
+      if (expectedOnes[name] === undefined) problems.push(`${what} ${name} is not recorded: ${value}`);
+      else if (expectedOnes[name] !== value) problems.push(`${what} ${name} differs from the recorded one: ${value}`);
+    }
+    for (const name of Object.keys(expectedOnes)) if (!actual.some(([n]) => n === name)) problems.push(`recorded ${what} missing: ${name}`);
+  };
+  sameAsRecorded('function', ours.map((f) => [f.signature, sourceHash(f.source)]), recorded.functions);
+  sameAsRecorded('trigger', catalog.triggers.map((t) => [t.name, normaliseTimescale(t.definition)]), recorded.triggers);
+  sameAsRecorded('view', catalog.views.map((v) => [v.name, normaliseTimescale(v.definition)]), recorded.views);
+  for (const trigger of catalog.triggers) if (trigger.enabled !== 'O') problems.push(`trigger ${trigger.name} is not enabled (${trigger.enabled})`);
   compare('extension function executable by PUBLIC', catalog.publicExtensionFunctions, extensionFunctions);
 
   // Columns
   for (const column of catalog.columns) {
-    const problem = plainSecretProblem(column);
+    const where = `${column.table}.${column.column}`;
+    const problem = notSecret[where] === undefined ? plainSecretProblem(column) : null;
     if (problem !== null) problems.push(problem);
+    if (/^time.* with time zone$/.test(column.type) && column.type !== 'timestamp(3) with time zone') {
+      problems.push(`column ${where} is ${column.type}, not timestamptz(3): JavaScript has milliseconds`);
+    }
+    if (column.type.endsWith('without time zone') && column.type.startsWith('timestamp')) problems.push(`column ${where} has no time zone`);
+  }
+  for (const where of Object.keys(notSecret)) {
+    if (!catalog.columns.some((c) => `${c.table}.${c.column}` === where)) problems.push(`column of notSecret missing: ${where}`);
   }
 
   // Roles
@@ -337,23 +369,27 @@ export function checkCatalog(catalog: Catalog, area: AreaAccess, extensionFuncti
   return problems;
 }
 
-/** A text form of the whole schema without oids, to compare before and after. SequelizeMeta belongs to sequelize-cli. */
+/** Tables of the frame and of sequelize-cli: they are not made by a migration. */
+const FRAME = "'^(SequelizeMeta|migration_marks)'";
+
+/** A text form of the whole schema without oids, to compare before and after. */
 export async function dumpCatalog(client: Client): Promise<string[]> {
   const queries = [
     `SELECT 'relation ' || concat_ws(' ', n.nspname, c.relname, c.relkind, pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
             c.relpersistence, c.relacl::text, c.reloptions::text) AS line
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'c') AND ${userSchema('n.nspname')} AND ${notExtension('pg_class', 'c.oid')}
-        AND c.relname !~ '^SequelizeMeta'`,
+        AND c.relname !~ ${FRAME}`,
     `SELECT 'column ' || concat_ws(' ', n.nspname, c.relname, t.attnum, t.attname, format_type(t.atttypid, t.atttypmod), t.attnotnull,
             t.attidentity, t.attgenerated, t.attisdropped, t.attcollation::regcollation, t.attacl::text, pg_get_expr(d.adbin, d.adrelid)) AS line
        FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
        LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = t.attnum
-      WHERE t.attnum > 0 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c') AND ${userSchema('n.nspname')} AND ${notExtension('pg_class', 'c.oid')} AND c.relname !~ '^SequelizeMeta'`,
+      WHERE t.attnum > 0 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c') AND ${userSchema('n.nspname')}
+        AND ${notExtension('pg_class', 'c.oid')} AND c.relname !~ ${FRAME}`,
     `SELECT 'constraint ' || concat_ws(' ', conrelid::regclass, conname, contype, condeferrable, convalidated, pg_get_constraintdef(oid)) AS line
-       FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0 AND conrelid::regclass::text !~ 'SequelizeMeta'`,
+       FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0 AND conrelid::regclass::text !~ '(SequelizeMeta|migration_marks)'`,
     `SELECT 'index ' || pg_get_indexdef(i.indexrelid) AS line FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
-       JOIN pg_namespace n ON n.oid = c.relnamespace WHERE ${userSchema('n.nspname')} AND c.relname !~ '^SequelizeMeta' AND ${notExtension('pg_class', 'c.oid')}`,
+       JOIN pg_namespace n ON n.oid = c.relnamespace WHERE ${userSchema('n.nspname')} AND c.relname !~ ${FRAME} AND ${notExtension('pg_class', 'c.oid')}`,
     `SELECT 'policy ' || concat_ws(' ', tablename, policyname, permissive, roles::text, cmd, qual, with_check) AS line FROM pg_policies`,
     `SELECT 'trigger ' || concat_ws(' ', pg_get_triggerdef(t.oid), t.tgenabled) AS line FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname = 'public'`,
@@ -362,7 +398,7 @@ export async function dumpCatalog(client: Client): Promise<string[]> {
        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE ${userSchema('n.nspname')} AND ${notExtension('pg_proc', 'p.oid')}`,
     `SELECT 'type ' || concat_ws(' ', n.nspname, t.typname, t.typtype, t.typacl::text) AS line
        FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-      WHERE n.nspname = 'public' AND ${notExtension('pg_type', 't.oid')} AND t.typname !~ 'SequelizeMeta'
+      WHERE n.nspname = 'public' AND ${notExtension('pg_type', 't.oid')} AND t.typname !~ '(SequelizeMeta|migration_marks)'
         AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid AND NOT ${notExtension('pg_type', 'e.oid')})`,
     `SELECT 'default ' || concat_ws(' ', pg_get_userbyid(defaclrole), defaclnamespace::regnamespace, defaclobjtype, defaclacl::text) AS line FROM pg_default_acl`,
     `SELECT 'schema ' || concat_ws(' ', nspname, pg_get_userbyid(nspowner), nspacl::text) AS line FROM pg_namespace WHERE nspname !~ '^pg_(toast|temp)'`,
@@ -375,7 +411,8 @@ export async function dumpCatalog(client: Client): Promise<string[]> {
   const lines: string[] = [];
   for (const query of queries) {
     const { rows } = await client.query<{ line: string }>(query);
-    lines.push(...rows.map((row) => row.line));
+    // A chunk is data: how many there are depends on the rows. Their rights are checked by checkCatalog.
+    lines.push(...rows.map((row) => normaliseTimescale(row.line)).filter((line) => !/\b(?:_hyper|compress_hyper)_N_N_\w*chunk/.test(line)));
   }
   return lines.sort();
 }

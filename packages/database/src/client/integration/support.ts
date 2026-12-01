@@ -1,14 +1,14 @@
 // Support of the database tests. Only the dev stand and only slot databases can ever be reached from here.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readdirSync } from 'node:fs';
-import path from 'node:path';
 import pg from 'pg';
+import type { Sequelize } from 'sequelize';
 import { type CoreModels, defineCoreModels } from '../../models/core/index.ts';
-import { type AreaAccess, mergeAreas } from '../catalog.ts';
+import { Lease } from '../lease.ts';
+import { AREAS, PACKAGE } from './areas.ts';
 import { type AppDatabase, createAppDatabase, createSystemDatabase, type DatabaseOptions, type SystemDatabase, uuidv7 } from '../index.ts';
 
-export const PACKAGE = path.resolve(import.meta.dirname, '..', '..', '..');
+export { migrationFiles, PACKAGE } from './areas.ts';
 const HOST = '127.0.0.1';
 const PORT = 54329;
 /** Development passwords of infra/dev/README.md: they exist on the local stand only. */
@@ -54,12 +54,18 @@ export const options = (role: Role, change: Partial<DatabaseOptions> = {}, datab
   applicationName: 'dozor-integration',
   ...change,
 });
+/** The models of every area on one instance; typed access is only to those of core. */
+export function defineAll(sequelize: Sequelize): CoreModels {
+  const models = defineCoreModels(sequelize);
+  for (const { name, area } of AREAS) if (name !== 'core') area.defineModels(sequelize);
+  return models;
+}
 export type App = AppDatabase<CoreModels>;
 export type System = SystemDatabase<CoreModels>;
 export const appDatabase = (change: Partial<DatabaseOptions> = {}, database?: string): App =>
-  createAppDatabase(options('dozor_app', change, database), defineCoreModels);
+  createAppDatabase(options('dozor_app', change, database), defineAll);
 export const systemDatabase = (change: Partial<DatabaseOptions> = {}): System =>
-  createSystemDatabase(options('dozor_system', change), defineCoreModels);
+  createSystemDatabase(options('dozor_system', change), defineAll);
 
 /** sequelize-cli exactly as the db:* scripts run it, without any PG* variable and with a complete literal URL. */
 export function cli(
@@ -84,19 +90,6 @@ export function cliOk(database: string, command: string, env: Record<string, str
   return output;
 }
 
-export const migrationFiles = (): string[] => readdirSync(path.join(PACKAGE, 'migrations')).sort();
-
-/** The declared rights of every area (`src/models/<area>/access.ts`), found by directory. */
-export async function declaredAccess(): Promise<AreaAccess> {
-  const models = path.join(PACKAGE, 'src', 'models');
-  const areas: AreaAccess[] = [];
-  for (const area of readdirSync(models).sort()) {
-    const loaded = (await import(/* @vite-ignore */ `../../models/${area}/access.ts`)) as { access: AreaAccess };
-    areas.push(loaded.access);
-  }
-  return mergeAreas(areas);
-}
-
 /** Settings of one context for a plain client, inside a transaction that is always rolled back. */
 export async function asContext<T>(client: pg.Client, settings: Record<string, string>, fn: () => Promise<T>): Promise<T> {
   await client.query('BEGIN');
@@ -117,6 +110,27 @@ export async function stateOf(work: () => Promise<unknown>): Promise<string | nu
     const code: unknown = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
     return typeof code === 'string' ? code : 'no-code';
   }
+}
+
+const leases = new WeakMap<object, Lease>();
+const originalInternal: unknown = Reflect.get(Lease.prototype, 'internal');
+Object.defineProperty(Lease.prototype, 'internal', {
+  configurable: true,
+  writable: true,
+  value: function (this: Lease, ...args: unknown[]): unknown {
+    leases.set(this.handle, this);
+    return Reflect.apply(originalInternal as () => unknown, this, args);
+  },
+});
+/** The lease behind a scope: product code cannot get it, the tests use it to break the rules. */
+export function leaseOf(scope: { transaction: object }): Lease {
+  const lease = leases.get(Reflect.get(scope.transaction, 'connection') as object);
+  if (lease === undefined) throw new Error('no lease');
+  return lease;
+}
+/** A statement past the filter, on the connection of the scope. */
+export async function raw(scope: { transaction: object }, sql: string, values: readonly unknown[] = []): Promise<Record<string, unknown>[]> {
+  return (await leaseOf(scope).internal(sql, values)).rows;
 }
 
 /** The error the work fails with. */
@@ -179,7 +193,12 @@ export async function createAccount(db: App): Promise<Account> {
     await m.BackupCode.create({ userId, codeHash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA' }, { transaction });
     await m.PairingCode.create({ userId, tokenHash: account.pairingHash, expiresAt }, { transaction });
     await m.AccountAuditLog.create({ userId, action: 'auth.login', objectType: 'session', source: 'web' }, { transaction });
+    await m.AccountIdempotencyKey.create(
+      { userId, keyHash: randomHash(), endpoint: 'orgs.create', requestHash: randomHash(), expiresAt },
+      { transaction },
+    );
   });
+  for (const { area } of AREAS) if (area.fixture !== undefined) await db.user(userId, ({ query }) => area.fixture?.account(query, userId) ?? Promise.resolve());
   return account;
 }
 
@@ -282,6 +301,12 @@ export async function createCompany(db: App, owner?: Account): Promise<Company> 
     );
     await m.Secret.create({ orgId, id: c.secretId, name: 'db-password', type: 'password', usedBy: [c.checkId] }, t);
     await m.SecretValue.create({ orgId, secretId: c.secretId, envId: null, valueEnc: envelope() }, t);
+    await m.IdempotencyKey.create(
+      { orgId, actorType: 'user', actorId: person.userId, keyHash: randomHash(), endpoint: 'services.create', requestHash: randomHash(), expiresAt: inAnHour() },
+      t,
+    );
   });
+  const ids = { orgId, userId: person.userId, envId: c.envId, serviceId: c.serviceId, checkId: c.checkId, agentId: c.agentId };
+  for (const { area } of AREAS) if (area.fixture !== undefined) await db.tenant(orgId, ({ query }) => area.fixture?.company(query, ids) ?? Promise.resolve());
   return c;
 }

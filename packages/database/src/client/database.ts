@@ -1,9 +1,11 @@
 // The only way to the data: a scope, which is one transaction of its own with the settings of one context. See README, "Design".
 import pg from 'pg';
+import { inspect } from 'node:util';
 import { Sequelize, Transaction } from 'sequelize';
 import { DbError, outgoingError, toDbError } from './errors.ts';
 import { Lease, type Row } from './lease.ts';
 import { checkDatabaseOptions, DatabaseConfigError, type DatabaseOptions, debugLoggingEnabled } from './params.ts';
+import { OAUTH_PROVIDERS } from './providers.ts';
 import { isUuid } from './uuid.ts';
 
 /** Transaction-local settings read by the policies. Every scope writes all of them. */
@@ -19,7 +21,6 @@ export type ContextSetting = (typeof CONTEXT_SETTINGS)[number];
 type Context = Readonly<Partial<Record<ContextSetting, string>>>;
 
 export type LookupKind = 'email' | 'hash' | 'identity' | 'public';
-export const OAUTH_PROVIDERS = ['github', 'google'] as const;
 export interface LookupValue {
   readonly email: string;
   /** 32 bytes of SHA-256. */
@@ -119,6 +120,8 @@ function createSequelize(options: DatabaseOptions): Sequelize {
     logging: false as const,
     // Otherwise Sequelize opens one more connection of its own to ask for the version.
     databaseVersion: '16.0.0',
+    // Set at the start of the session (options below), so that DISCARD ALL goes back to them.
+    keepDefaultTimezone: true,
     define: { timestamps: false, freezeTableName: true, schema: 'public' },
     pool: { max: options.poolMax, min: 0, acquire: options.acquireTimeoutMs, idle: 10_000, evict: 1_000 },
     retry: { max: 1 },
@@ -132,10 +135,40 @@ function createSequelize(options: DatabaseOptions): Sequelize {
       idle_in_transaction_session_timeout: options.scopeTimeoutMs,
       query_timeout: options.scopeTimeoutMs + 5_000,
       keepAlive: true,
-      options: '-c search_path=public,pg_temp',
+      clientMinMessages: 'ignore',
+      options: '-c search_path=public,pg_temp -c TimeZone=UTC -c client_min_messages=warning',
     },
   };
   return new Sequelize(settings);
+}
+
+const SECRET_FIELD = /(?:_hash|_enc|_mac|Hash|Enc|Mac)$/;
+
+/**
+ * toJSON, JSON.stringify and printing an instance leave out hashes, MACs and envelopes: an answer, an audit diff or a log made from a
+ * row cannot carry them. Reading one by name (`row.tokenHash`, `get('tokenHash')`) and `raw: true` still give it.
+ */
+function hideSecretColumns(model: Sequelize['models'][string]): void {
+  const hidden = new Set(Object.entries(model.getAttributes()).flatMap(([name, a]) => (SECRET_FIELD.test(a.field ?? name) ? [name] : [])));
+  const plain = (instance: unknown): object => {
+    const get: unknown = Reflect.get(instance as object, 'get');
+    if (typeof get !== 'function') return {};
+    const values: unknown = Reflect.apply(get, instance, [{ plain: true }]);
+    const visible = Object.entries(values as object).filter(([name]) => !hidden.has(name) && !SECRET_FIELD.test(name));
+    return structuredClone(Object.fromEntries(visible));
+  };
+  Object.defineProperties(model.prototype, {
+    toJSON: {
+      value: function (this: unknown) {
+        return plain(this);
+      },
+    },
+    [inspect.custom]: {
+      value: function (this: unknown) {
+        return { [model.name]: plain(this) };
+      },
+    },
+  });
 }
 
 class Engine<M> {
@@ -186,7 +219,10 @@ class Engine<M> {
       truncate: { value: refuse },
       authenticate: { value: refuse },
     });
-    for (const model of Object.values(sequelize.models)) Object.defineProperties(model, { sync: { value: refuse }, drop: { value: refuse } });
+    for (const model of Object.values(sequelize.models)) {
+      Object.defineProperties(model, { sync: { value: refuse }, drop: { value: refuse } });
+      hideSecretColumns(model);
+    }
   }
 
   #isOurs(transaction: unknown): boolean {
@@ -302,8 +338,7 @@ class Engine<M> {
       finish('commit');
       const committed = await lease.internal('COMMIT');
       if (committed.command !== 'COMMIT') throw new DbError('aborted_transaction');
-      lease.detach();
-      await this.#release(client);
+      await this.#giveBack(lease, client);
       return result;
     } catch (error) {
       disarm();
@@ -325,8 +360,23 @@ class Engine<M> {
       await this.#destroy(client);
       return;
     }
+    await this.#giveBack(lease, client);
+  }
+
+  /**
+   * Nothing of the session survives the return to the pool: settings, advisory locks, prepared statements, cursors, LISTEN, temporary
+   * tables and the sequence cache. A connection that cannot be emptied is closed. Never throws: the transaction is already over.
+   */
+  async #giveBack(lease: Lease, client: pg.Client): Promise<void> {
+    let empty = false;
+    try {
+      empty = (await lease.internal('DISCARD ALL')).command === 'DISCARD';
+    } catch {
+      // Reported by nobody: the outcome of the scope is known, only the connection is lost.
+    }
     lease.detach();
-    await this.#release(client);
+    if (empty) await this.#release(client);
+    else await this.#destroy(client);
   }
 
   async #enter(lease: Lease, context: Context, timeoutMs: number): Promise<void> {

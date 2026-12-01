@@ -18,7 +18,7 @@ export async function setup(): Promise<void> {
       async (client) =>
         (await client.query<{ name: string }>(
           `SELECT relname AS name FROM pg_class c WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm', 'S')
-             AND relname <> 'SequelizeMeta' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')`,
+             AND relname NOT IN ('SequelizeMeta') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')`,
         )).rows.map((row) => row.name),
       database,
     );

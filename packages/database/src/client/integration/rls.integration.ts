@@ -1,16 +1,23 @@
 // Isolation of every table, with a plain driver connection: the product client takes no part, only Postgres.
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AreaAccess } from '../catalog.ts';
-import { type Account, type App, appDatabase, asContext, type Company, connect, createAccount, createCompany, declaredAccess, stateOf, withClient } from './support.ts';
-import { access } from '../../models/core/access.ts';
+import { ACCESS } from './areas.ts';
+import { type Account, type App, appDatabase, asContext, type Company, connect, createAccount, createCompany, randomHash, stateOf, withClient } from './support.ts';
 
-const ORG_KEY = (table: string): string => (table === 'orgs' ? 'id' : 'org_id');
-const tables = Object.entries(access.tables).map(([table, rights]) => {
-  const policies = Object.values(rights.policies);
-  const tenant = policies.some((p) => p.settings[0] === 'app.org_id') && table !== 'users';
-  return { table, rights, tenant, key: tenant ? ORG_KEY(table) : table === 'users' ? 'id' : 'user_id' };
-});
+const tables = Object.entries(ACCESS.tables)
+  .filter(([table]) => ACCESS.withoutRls[table] === undefined)
+  .map(([table, rights]) => {
+    const policies = Object.values(rights.policies);
+    // Whose rows they are: the context of the policy that also allows writing, otherwise of the first one.
+    const main = policies.find((p) => p.command === 'ALL' || p.command === 'INSERT') ?? policies[0];
+    const tenant = main?.settings[0] === 'app.org_id';
+    return { table, rights, tenant, key: rights.key ?? (tenant ? 'org_id' : 'user_id') };
+  });
+/** Tables whose rows an account sees without a company: a SELECT policy that reads both settings. */
+const ownReadable = tables.filter((t) => t.tenant && Object.values(t.rights.policies).some((p) => p.command === 'SELECT' && p.settings.includes('app.user_id'))).map((t) => t.table);
+/** Account tables a company may read (the users of its members). */
+const memberReadable = tables.filter((t) => !t.tenant && Object.values(t.rights.policies).some((p) => p.command === 'SELECT' && p.settings[0] === 'app.org_id')).map((t) => t.table);
+const hashLookup = tables.filter((t) => Object.values(t.rights.policies).some((p) => p.settings[0] === 'app.lookup_hash')).map((t) => t.table);
 const tenantTables = tables.filter((t) => t.tenant);
 const accountTables = tables.filter((t) => !t.tenant);
 
@@ -18,14 +25,12 @@ let db: App;
 let app: pg.Client;
 let a: Company;
 let b: Company;
-let area: AreaAccess;
 
 beforeAll(async () => {
   db = appDatabase();
   a = await createCompany(db);
   b = await createCompany(db);
   app = await connect('dozor_app');
-  area = await declaredAccess();
 });
 afterAll(async () => {
   await app.end();
@@ -41,10 +46,9 @@ async function keys(table: string, key: string): Promise<string[]> {
 
 describe('every table', () => {
   it('is covered by this test', () => {
-    expect(tables.map((t) => t.table).sort()).toEqual(Object.keys(access.tables).sort());
-    expect(Object.keys(area.tables)).toEqual(expect.arrayContaining(Object.keys(access.tables)));
-    expect(tenantTables.length).toBe(15);
-    expect(accountTables.length).toBe(10);
+    const expected = Object.keys(ACCESS.tables).filter((table) => ACCESS.withoutRls[table] === undefined);
+    expect(tables.map((t) => t.table).sort()).toEqual(expected.sort());
+    expect(tables.length).toBeGreaterThanOrEqual(27);
   });
 
   it.each(tables)('$table: a query without a context sees nothing', async ({ table, key }) => {
@@ -72,8 +76,8 @@ describe('every table', () => {
       });
     }
     await asContext(app, { 'app.lookup_hash': 'zz' }, async () => {
-      const state = await stateOf(async () => expect(await keys(table, key)).toEqual([]));
-      expect([null, '22023']).toContain(state);
+      // Not hexadecimal: an error exactly where the policy reads it, no rows elsewhere.
+      expect(await stateOf(async () => expect(await keys(table, key)).toEqual([]))).toBe(hashLookup.includes(table) ? '22023' : null);
     });
   });
 
@@ -142,7 +146,7 @@ describe.each(tenantTables)('tenant table $table', ({ table, key, rights }) => {
 
   it('the account context alone shows nothing, except own memberships and companies', async () => {
     await inUser(a.owner.userId, async () => {
-      expect(await keys(table, key)).toEqual(['orgs', 'memberships'].includes(table) ? [a.orgId] : []);
+      expect(await keys(table, key)).toEqual(ownReadable.includes(table) ? [a.orgId] : []);
     });
   });
 });
@@ -154,12 +158,12 @@ describe.each(accountTables)('account table $table', ({ table, key, rights }) =>
   });
 
   it('a company sees nothing of it, only the users rows of its members', async () => {
-    await inOrg(a.orgId, async () => expect(await keys(table, key)).toEqual(table === 'users' ? [a.owner.userId] : []));
+    await inOrg(a.orgId, async () => expect(await keys(table, key)).toEqual(memberReadable.includes(table) ? [a.owner.userId] : []));
   });
 
   it('a company together with an account sees only that account', async () => {
     await asContext(app, { 'app.org_id': a.orgId, 'app.user_id': b.owner.userId }, async () => {
-      const expected = table === 'users' ? [a.owner.userId, b.owner.userId].sort() : [b.owner.userId];
+      const expected = memberReadable.includes(table) ? [a.owner.userId, b.owner.userId].sort() : [b.owner.userId];
       expect((await keys(table, key)).sort()).toEqual(expected);
     });
   });
@@ -291,7 +295,7 @@ describe('dozor_system', () => {
         if (Array.isArray(granted)) {
           expect(await stateOf(() => system.query(`SELECT ${granted.join(', ')} FROM public.${table} LIMIT 1`)), table).toBeNull();
         }
-        expect(await stateOf(() => system.query(`DELETE FROM public.${table}`)), table).toBe('42501');
+        if (rights.system.delete !== true) expect(await stateOf(() => system.query(`DELETE FROM public.${table}`)), table).toBe('42501');
         expect(await stateOf(() => system.query(`TRUNCATE public.${table}`)), table).toBe('42501');
       }
       const { rows } = await system.query<{ org_id: string }>('SELECT DISTINCT org_id FROM public.checks WHERE org_id = ANY ($1)', [[a.orgId, b.orgId]]);
@@ -351,14 +355,8 @@ describe('uniqueness does not reveal other companies', () => {
       [tenantTables.map((t) => t.table)],
     );
     const global = rows.filter((row) => !/\(org_id[,)]/.test(row.def)).map((row) => row.name);
-    expect(global.sort()).toEqual([
-      'agents_token_hash_key',
-      'api_tokens_token_hash_key',
-      'checks_heartbeat_token_hash_key',
-      'invites_token_hash_key',
-      'orgs_pkey',
-      'orgs_slug_key',
-    ]);
+    const declared = Object.keys(ACCESS.globalUnique ?? {});
+    expect(global.sort()).toEqual(declared.sort());
   });
 
   it('every foreign key between tenant tables is composite with org_id, and every ON DELETE is explicit', async () => {
@@ -370,7 +368,71 @@ describe('uniqueness does not reveal other companies', () => {
       expect(def, name).toMatch(/ON DELETE (CASCADE|RESTRICT|SET NULL \(\w+\))/);
       const target = /REFERENCES (?:public\.)?(\w+)\(/.exec(def)?.[1] ?? '';
       if (target === 'orgs' || target === 'users') continue;
-      expect(def, name).toMatch(/^FOREIGN KEY \((org_id|user_id), \w+\) REFERENCES (?:public\.)?\w+\((org_id|user_id), \w+\)/);
+      // Any number of columns, the first is the company or the account on both sides, the same one.
+      const sides = /^FOREIGN KEY \((\w+), [\w, ]+\) REFERENCES (?:public\.)?\w+\((\w+), [\w, ]+\)/.exec(def);
+      expect(['org_id', 'user_id'], name).toContain(sides?.[1]);
+      // memberships is keyed by org_id and user_id, a reference to it starts with org_id like every other.
+      expect(sides?.[2], name).toBe(sides?.[1]);
     }
+  });
+});
+
+describe('tables without RLS', () => {
+  it.each(Object.keys(ACCESS.withoutRls))('%s: the app has no right on it', async (table) => {
+    for (const sql of [`SELECT 1 FROM public."${table}"`, `DELETE FROM public."${table}"`, `INSERT INTO public."${table}" DEFAULT VALUES`]) {
+      expect(await asContext(app, { 'app.org_id': a.orgId }, () => stateOf(() => app.query(sql)))).toBe('42501');
+    }
+  });
+});
+
+describe.each(Object.entries(ACCESS.views ?? {}).map(([view, rights]) => ({ view, key: rights.key ?? 'org_id', readable: rights.app.select !== undefined })))('view $view', ({ view, key, readable }) => {
+  it('shows each company its own rows, nothing without a context, and an error for a malformed one', async () => {
+    const seen = async (): Promise<string[]> => (await app.query<{ k: string }>(`SELECT DISTINCT ${key} AS k FROM public.${view}`)).rows.map((row) => row.k);
+    if (!readable) {
+      expect(await stateOf(seen)).toBe('42501');
+      return;
+    }
+    expect(await seen()).toEqual([]);
+    await inOrg(a.orgId, async () => expect(await seen()).toEqual([a.orgId]));
+    await inOrg(b.orgId, async () => expect(await seen()).toEqual([b.orgId]));
+    await inUser(a.owner.userId, async () => expect(await seen()).toEqual([]));
+    await asContext(app, { 'app.org_id': 'x' }, async () => expect(await stateOf(seen)).toBe('22P02'));
+  });
+});
+
+describe('Idempotency-Key', () => {
+  it('belongs to a company and an actor, or to an account: the same key elsewhere is another key', async () => {
+    const key = randomHash();
+    const put = (c: Company, actorId: string): Promise<string | null> =>
+      inOrg(c.orgId, () =>
+        stateOf(() =>
+          app.query(
+            `INSERT INTO idempotency_keys (org_id, actor_type, actor_id, key_hash, endpoint, request_hash, expires_at) VALUES ($1, 'user', $2, $3, 'x', $3, now())`,
+            [c.orgId, actorId, key],
+          ),
+        ),
+      );
+    await db.tenant(a.orgId, ({ models, transaction }) =>
+      models.IdempotencyKey.create(
+        { orgId: a.orgId, actorType: 'user', actorId: a.owner.userId, keyHash: key, endpoint: 'x', requestHash: key, expiresAt: new Date() },
+        { transaction },
+      ),
+    );
+    expect(await put(a, a.owner.userId)).toBe('23505');
+    expect(await put(a, b.owner.userId)).toBeNull();
+    expect(await put(b, a.owner.userId)).toBeNull();
+  });
+
+  it('an answer exists only for a finished call, a finished call may have none (Q-54)', async () => {
+    const set = (sql: string): Promise<string | null> => inOrg(a.orgId, () => stateOf(() => app.query(`UPDATE idempotency_keys SET ${sql}`)));
+    expect(await set(`response_status = 201, completed_at = now()`)).toBeNull();
+    expect(await set(`response_status = 201, completed_at = now(), response_body = '{"id": 1}'`)).toBeNull();
+    expect(await set(`response_status = 201`)).toBe('23514');
+    expect(await set(`completed_at = now()`)).toBe('23514');
+    expect(await set(`response_body = '{}'`)).toBe('23514');
+    expect(await set(`response_status = 99, completed_at = now()`)).toBe('23514');
+    expect(await set(`key_hash = key_hash`)).toBe('42501');
+    expect(await set(`response_status = 200, completed_at = now(), response_body = to_jsonb(repeat('x', 1048577))`)).toBe('23514');
+    expect(await inOrg(a.orgId, () => stateOf(() => app.query('DELETE FROM idempotency_keys')))).toBeNull();
   });
 });

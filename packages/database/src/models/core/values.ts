@@ -1,14 +1,17 @@
 // Closed lists of the CHECK constraints. An integration test compares them with the catalog, a unit test with @dozor/contracts.
+import { OAUTH_PROVIDERS } from '../../client/providers.ts';
+
+export { OAUTH_PROVIDERS };
 export const LOCALES = ['ru', 'en'] as const;
 export const REGIONS = ['ru', 'eu'] as const;
 export const ROLES = ['owner', 'admin', 'engineer', 'viewer'] as const;
 export const INVITE_ROLES = ['admin', 'engineer', 'viewer'] as const;
 export const SCOPE_KINDS = ['all', 'list'] as const;
-export const OAUTH_PROVIDERS = ['github', 'google'] as const;
 export const SESSION_CLIENTS = ['web', 'ios', 'android'] as const;
 export const EMAIL_CODE_PURPOSES = ['verify-email', 'change-email', 'login'] as const;
 export const AUDIT_SOURCES = ['web', 'ios', 'android', 'api'] as const;
 export const AUDIT_ACTOR_TYPES = ['user', 'token', 'system'] as const;
+export const IDEMPOTENCY_ACTORS = ['user', 'token'] as const;
 export const API_TOKEN_SCOPES = [
   'checks:write',
   'deploys:write',
@@ -54,6 +57,7 @@ export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
   'checks.kind': CHECK_KINDS,
   'checks.severity': SEVERITIES,
   'secrets.type': SECRET_TYPES,
+  'idempotency_keys.actor_type': IDEMPOTENCY_ACTORS,
 };
 
 /** NOT NULL columns the database fills (`now()`): no default in the model, so that the column is not part of the INSERT. */

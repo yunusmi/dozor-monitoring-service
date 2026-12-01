@@ -1,6 +1,6 @@
 // PG* variables of the process must not reach the connection: pg reads them for everything that is not given.
 import { afterEach, describe, expect, it } from 'vitest';
-import { type App, appDatabase, createCompany, MAIN } from './support.ts';
+import { type App, appDatabase, createCompany, MAIN, raw } from './support.ts';
 
 const NOWHERE = {
   PGHOST: '192.0.2.1',
@@ -32,8 +32,8 @@ describe('PG* variables', () => {
     process.env[key] = NOWHERE[key as keyof typeof NOWHERE];
     app = appDatabase({ poolMax: 1 });
     const company = await createCompany(app);
-    const rows = await app.tenant(company.orgId, ({ query }) =>
-      query(`SELECT current_database()::text AS db, current_user::text AS role, current_setting('application_name') AS app,
+    const rows = await app.tenant(company.orgId, (scope) =>
+      raw(scope, `SELECT current_database()::text AS db, current_user::text AS role, current_setting('application_name') AS app,
                     current_setting('search_path') AS path, current_setting('client_encoding') AS encoding,
                     current_setting('row_security') AS rls, current_setting('app.org_id') AS org, 1::int8 AS big, now() AS time`),
     );

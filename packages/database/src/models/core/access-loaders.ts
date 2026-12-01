@@ -53,6 +53,22 @@ export async function loadMember(scope: ModelScope, userId: string, lock: RowLoc
   return { userId: row.userId, role: row.role, envScope: toEnvScope(row), teams: row.teams };
 }
 
+/**
+ * A stored scope without the environments that were deleted since. `null` stays null and a list stays a list, also an empty one: it can only
+ * become narrower. Whether an invite that lost an environment is still accepted is the decision of the caller (Q-62).
+ */
+export async function intersectEnvScope(scope: ModelScope, envScope: EnvScope, lock: RowLock): Promise<EnvScope> {
+  if (envScope === null || envScope.length === 0) return envScope;
+  const rows = await scope.models.Environment.findAll({
+    where: { id: [...envScope] },
+    attributes: ['id'],
+    transaction: scope.transaction,
+    ...lockOf(scope, lock),
+  });
+  const existing = new Set(rows.map((row) => row.id));
+  return envScope.filter((id) => existing.has(id.toLowerCase()));
+}
+
 /** Environments of a service, disabled ones included. Always a list, [] for an unknown service. */
 export async function loadServiceEnvIds(scope: ModelScope, serviceId: string, lock: RowLock): Promise<readonly string[]> {
   const rows = await scope.models.ServiceEnv.findAll({

@@ -1,5 +1,6 @@
 // The declared rights of the core tables. The integration test compares them with pg_catalog: a difference in either direction is red.
-import type { AreaAccess, Grants, PolicyAccess, TableAccess } from '../../client/catalog.ts';
+// INSERT names its columns, so that the times the database fills cannot be written by the application.
+import type { AreaAccess, Columns, Grants, PolicyAccess, TableAccess } from '../../client/area.ts';
 
 const ORG = 'app.org_id';
 const USER = 'app.user_id';
@@ -15,59 +16,98 @@ const tenant = (app: Grants, system: Grants = {}, extra: TableAccess['policies']
   app,
   system,
 });
+/** SELECT of the whole table, INSERT and UPDATE of the named columns. */
+const siu = (inserted: Columns, updated: readonly string[]): Grants => ({ select: 'all', insert: inserted, update: updated });
+const siud = (inserted: Columns, updated: readonly string[]): Grants => ({ ...siu(inserted, updated), delete: true });
+
+const credentials = [
+  'password_hash',
+  'password_changed_at',
+  'failed_password_attempts',
+  'password_locked_until',
+  'totp_secret_enc',
+  'totp_enabled_at',
+  'totp_last_step',
+  'failed_mfa_attempts',
+  'mfa_locked_until',
+];
+const checkColumns = [
+  'service_id',
+  'config',
+  'interval_s',
+  'timeout_ms',
+  'severity',
+  'run_from',
+  'env_ids',
+  'flap_n',
+  'flap_m',
+  'min_locations',
+  'heartbeat_token_hash',
+  'heartbeat_token_enc',
+];
+const keyColumns = ['key_hash', 'endpoint', 'request_hash', 'response_status', 'response_body', 'completed_at', 'expires_at'];
+const answer = ['response_status', 'response_body', 'completed_at'];
 
 export const access: AreaAccess = {
   tables: {
     // ---- accounts ----
-    users: account(
-      { select: 'all', insert: 'all', update: ['email', 'email_verified_at', 'name', 'locale', 'timezone'] },
-      { lookup_email: read('app.lookup_email'), member_read: read(ORG) },
+    users: {
+      ...account(
+        siu(['id', 'email', 'email_verified_at', 'name', 'locale', 'timezone'], ['email', 'email_verified_at', 'name', 'locale', 'timezone']),
+        { lookup_email: read('app.lookup_email'), member_read: read(ORG) },
+      ),
+      key: 'id',
+    },
+    user_credentials: account(siu(['user_id', ...credentials], credentials)),
+    user_identities: account(
+      { select: 'all', insert: ['id', 'user_id', 'provider', 'subject'], delete: true },
+      { lookup_identity: read('app.lookup_identity') },
     ),
-    user_credentials: account({
-      select: 'all',
-      insert: 'all',
-      update: [
-        'password_hash',
-        'password_changed_at',
-        'failed_password_attempts',
-        'password_locked_until',
-        'totp_secret_enc',
-        'totp_enabled_at',
-        'totp_last_step',
-        'failed_mfa_attempts',
-        'mfa_locked_until',
-      ],
-    }),
-    user_identities: account({ select: 'all', insert: 'all', delete: true }, { lookup_identity: read('app.lookup_identity') }),
     sessions: account(
-      {
-        select: 'all',
-        insert: 'all',
-        update: ['token_hash', 'token_expires_at', 'device', 'ip', 'user_agent', 'last_seen_at', 'expires_at', 'revoked_at'],
-      },
+      siu(
+        ['id', 'user_id', 'token_hash', 'token_expires_at', 'client', 'device', 'ip', 'user_agent', 'last_seen_at', 'expires_at', 'revoked_at'],
+        ['token_hash', 'token_expires_at', 'device', 'ip', 'user_agent', 'last_seen_at', 'expires_at', 'revoked_at'],
+      ),
       { lookup_hash: byHash },
     ),
-    refresh_tokens: account({ select: 'all', insert: 'all', update: ['used_at', 'revoked_at', 'replaced_by'] }, { lookup_hash: byHash }),
-    email_codes: account({ select: 'all', insert: 'all', update: ['attempts', 'consumed_at'] }),
-    password_reset_tokens: account({ select: 'all', insert: 'all', update: ['used_at'] }, { lookup_hash: byHash }),
-    backup_codes: account({ select: 'all', insert: 'all', update: ['used_at'], delete: true }),
-    pairing_codes: account({ select: 'all', insert: 'all', update: ['used_at'] }, { lookup_hash: byHash }),
+    refresh_tokens: account(
+      siu(['id', 'user_id', 'session_id', 'token_hash', 'expires_at', 'used_at', 'revoked_at', 'replaced_by'], ['used_at', 'revoked_at', 'replaced_by']),
+      { lookup_hash: byHash },
+    ),
+    email_codes: account(
+      siu(['id', 'user_id', 'purpose', 'email', 'code_mac', 'attempts', 'expires_at', 'consumed_at'], ['attempts', 'consumed_at']),
+    ),
+    password_reset_tokens: account(siu(['id', 'user_id', 'token_hash', 'expires_at', 'used_at'], ['used_at']), { lookup_hash: byHash }),
+    backup_codes: account(siud(['id', 'user_id', 'code_hash', 'used_at'], ['used_at'])),
+    pairing_codes: account(siu(['id', 'user_id', 'token_hash', 'expires_at', 'used_at'], ['used_at']), { lookup_hash: byHash }),
     account_audit_log: {
       policies: { self_read: read(USER), self_append: insert(USER) },
       app: { select: 'all', insert: ['id', 'user_id', 'action', 'object_type', 'object_id', 'diff', 'source'] },
       system: {},
     },
+    account_idempotency_keys: account(siud(['user_id', ...keyColumns], answer)),
     // ---- companies ----
-    orgs: tenant(
-      { select: 'all', insert: 'all', update: ['name', 'timezone', 'ai_enabled', 'deletion_requested_at'] },
-      { select: ['id'] },
-      { own_read: read(ORG, USER) },
-    ),
+    orgs: {
+      ...tenant(
+        siu(
+          ['id', 'name', 'slug', 'region', 'timezone', 'ai_enabled', 'deletion_requested_at'],
+          ['name', 'timezone', 'ai_enabled', 'deletion_requested_at'],
+        ),
+        { select: ['id'] },
+        { own_read: read(ORG, USER) },
+      ),
+      key: 'id',
+    },
     org_settings: tenant(
-      { select: 'all', insert: 'all', update: ['mfa_required', 'sign_in_only', 'raw_retention_days', 'aggregate_retention_days'] },
+      siu(
+        ['org_id', 'mfa_required', 'raw_retention_days', 'aggregate_retention_days'],
+        ['mfa_required', 'raw_retention_days', 'aggregate_retention_days'],
+      ),
       { select: ['org_id', 'raw_retention_days', 'aggregate_retention_days'] },
     ),
-    environments: tenant({ select: 'all', insert: 'all', update: ['name', 'oncall_enabled'], delete: true }, { select: ['org_id', 'id'] }),
+    environments: tenant(siud(['org_id', 'id', 'name', 'key', 'oncall_enabled', 'copied_from'], ['name', 'oncall_enabled']), {
+      select: ['org_id', 'id'],
+    }),
     memberships: {
       policies: {
         tenant_read: read(ORG),
@@ -76,18 +116,30 @@ export const access: AreaAccess = {
         tenant_join: insert(ORG, USER),
         own_read: read(ORG, USER),
       },
-      app: { select: 'all', insert: 'all', update: ['role', 'scope_kind', 'env_scope', 'teams'], delete: true },
+      app: siud(['org_id', 'user_id', 'role', 'scope_kind', 'env_scope', 'teams'], ['role', 'scope_kind', 'env_scope', 'teams']),
       system: {},
     },
-    invites: tenant({ select: 'all', insert: 'all', update: ['token_hash', 'expires_at', 'accepted_at'], delete: true }, {}, { lookup_hash: byHash }),
-    api_tokens: tenant({ select: 'all', insert: 'all', update: ['name', 'last_used_at'], delete: true }, {}, { lookup_hash: byHash }),
+    invites: tenant(
+      siud(
+        ['org_id', 'id', 'email', 'role', 'scope_kind', 'env_scope', 'invited_by', 'token_hash', 'expires_at', 'accepted_at'],
+        ['token_hash', 'expires_at', 'accepted_at'],
+      ),
+      {},
+      { lookup_hash: byHash },
+    ),
+    api_tokens: tenant(
+      siud(
+        ['org_id', 'id', 'name', 'token_hash', 'mask', 'scopes', 'scope_kind', 'env_scope', 'created_by', 'expires_at', 'last_used_at'],
+        ['name', 'last_used_at'],
+      ),
+      {},
+      { lookup_hash: byHash },
+    ),
     agents: tenant(
-      {
-        select: 'all',
-        insert: 'all',
-        update: ['name', 'token_hash', 'version', 'env_ids', 'last_seen_at', 'ip', 'status'],
-        delete: true,
-      },
+      siud(
+        ['org_id', 'id', 'name', 'token_hash', 'version', 'env_ids', 'last_seen_at', 'ip', 'status'],
+        ['name', 'token_hash', 'version', 'env_ids', 'last_seen_at', 'ip', 'status'],
+      ),
       { select: ['org_id', 'id', 'status', 'last_seen_at'], update: ['status'] },
       { lookup_hash: byHash },
     ),
@@ -99,42 +151,35 @@ export const access: AreaAccess = {
       },
       system: {},
     },
-    domain_verifications: tenant({ select: 'all', insert: 'all', update: ['verified_at', 'last_checked_at'], delete: true }),
-    // ---- services ----
-    services: tenant(
-      { select: 'all', insert: 'all', update: ['name', 'owner_team', 'managed_by'], delete: true },
-      { select: ['org_id', 'id', 'type'] },
+    domain_verifications: tenant(
+      siud(['org_id', 'id', 'domain', 'method', 'challenge', 'verified_at', 'last_checked_at'], ['verified_at', 'last_checked_at']),
     ),
-    service_envs: tenant({ select: 'all', insert: 'all', update: ['base_url', 'address_via', 'enabled'], delete: true }, { select: 'all' }),
-    service_deps: tenant({ select: 'all', insert: 'all', update: ['source', 'confirmed_at'], delete: true }),
+    idempotency_keys: tenant(siud(['org_id', 'actor_type', 'actor_id', ...keyColumns], answer)),
+    // ---- services ----
+    services: tenant(siud(['org_id', 'id', 'name', 'type', 'owner_team', 'managed_by'], ['name', 'owner_team', 'managed_by']), {
+      select: ['org_id', 'id', 'type'],
+    }),
+    service_envs: tenant(siud('all', ['base_url', 'address_via', 'enabled']), { select: 'all' }),
+    service_deps: tenant(siud(['org_id', 'service_id', 'depends_on_id', 'source', 'confirmed_at'], ['source', 'confirmed_at'])),
     checks: tenant(
-      {
-        select: 'all',
-        insert: 'all',
-        update: [
-          'service_id',
-          'config',
-          'interval_s',
-          'timeout_ms',
-          'severity',
-          'run_from',
-          'env_ids',
-          'flap_n',
-          'flap_m',
-          'min_locations',
-          'heartbeat_token_hash',
-          'heartbeat_token_enc',
-        ],
-        delete: true,
-      },
+      siud(['org_id', 'id', 'kind', ...checkColumns], checkColumns),
       { select: ['org_id', 'id', 'service_id', 'kind', 'interval_s', 'timeout_ms', 'run_from', 'env_ids', 'updated_at'] },
       { lookup_hash: byHash },
     ),
-    secrets: tenant({ select: 'all', insert: 'all', update: ['name', 'type', 'used_by'], delete: true }),
-    secret_values: tenant({ select: 'all', insert: 'all', update: ['value_enc'], delete: true }),
+    secrets: tenant(siud(['org_id', 'id', 'name', 'type', 'used_by'], ['name', 'type', 'used_by'])),
+    secret_values: tenant(siud(['org_id', 'id', 'secret_id', 'env_id', 'value_enc'], ['value_enc'])),
   },
   withoutRls: {
     SequelizeMeta: 'names of the applied migrations, written by sequelize-cli as dozor_owner; nobody else has a right on it',
+    migration_marks: 'names of the applied migrations, written by the frame in the transaction of each; nobody else has a right on it',
+  },
+  globalUnique: {
+    agents_token_hash_key: 'hash of a random 256-bit token',
+    api_tokens_token_hash_key: 'hash of a random 256-bit token',
+    checks_heartbeat_token_hash_key: 'hash of a random 256-bit token',
+    invites_token_hash_key: 'hash of a random 256-bit token',
+    orgs_pkey: 'the company itself',
+    orgs_slug_key: 'public address of the company',
   },
   functions: [
     'public.check_check_refs()',

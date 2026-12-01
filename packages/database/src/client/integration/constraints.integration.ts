@@ -14,13 +14,14 @@ import {
   findUserIdByEmail,
   findUserIdByIdentity,
   fromEnvScope,
+  intersectEnvScope,
   loadMember,
   loadServiceEnvIds,
   StoredAccessError,
   toEnvScope,
 } from '../../models/core/index.ts';
 import { DbError, uuidv7 } from '../index.ts';
-import { type App, appDatabase, asContext, type Company, connect, createAccount, createCompany, envelope, failure, inAnHour, randomHash, stateOf } from './support.ts';
+import { type App, appDatabase, asContext, type Company, connect, createAccount, createCompany, envelope, failure, inAnHour, randomHash, raw, stateOf } from './support.ts';
 
 let db: App;
 let app: pg.Client;
@@ -196,7 +197,7 @@ describe('stored scope: NULL never means everything', () => {
           models.Membership.update({ role: 'viewer' }, { where: { userId: a.owner.userId }, transaction }),
         )
         .then(() => order.push('demoted'));
-      await scope.query('SELECT pg_sleep(0.3)');
+      await raw(scope, 'SELECT pg_sleep(0.3)');
       order.push('written');
     });
     await demoted;
@@ -256,6 +257,12 @@ describe('checks', () => {
     }
   });
 
+  it('the largest config the contract allows fits', async () => {
+    // 50 headers of 4096 letters outside ASCII: 400 KB, more than 256 KiB.
+    const headers = Array.from({ length: 50 }, (_, i) => ({ k: `X-${i}`, v: 'ж'.repeat(4096) }));
+    expect(await tried('UPDATE checks SET config = $1 WHERE id = $2', [JSON.stringify({ headers }), a.checkId])).toBe('ok');
+  });
+
   it('kind, org_id and id never change', async () => {
     for (const column of ['kind', 'org_id', 'id', 'created_at']) expect(await tried(`UPDATE checks SET ${column} = ${column}`)).toBe('42501');
   });
@@ -283,7 +290,7 @@ describe('heartbeat tokens (Q-42)', () => {
     expect(await insert('heartbeat', Buffer.from('dz_hb_plain'), envelope())).toBe('23514 checks_heartbeat_token_hash_check');
     expect(await insert('heartbeat', randomHash(), Buffer.from(`dz_hb_${'x'.repeat(49)}`))).toBe('23514 checks_heartbeat_token_enc_check');
     expect(await insert('http', null, null, '[]')).toBe('23514 checks_config_check');
-    expect(await insert('http', null, null, JSON.stringify({ x: randomHash().toString('hex').repeat(9_000) }))).toBe('23514 checks_config_check');
+    expect(await insert('http', null, null, JSON.stringify({ x: 'x'.repeat(1_048_576) }))).toBe('23514 checks_config_check');
   });
 
   it('the ping finds its check and its company by the hash', async () => {
@@ -356,6 +363,8 @@ describe('addresses (Q-39)', () => {
     'HTTPS://API.EXAMPLE.COM',
     'https://1.example.com/10.0.0.1',
     'https://example.com/a?next=http://10.0.0.1',
+    'https://example.com/a@b/[x]%20y',
+    'https://example.com#x',
     'db.example.com:5432',
     'db1.example.com:9092,db2.example.com:9092',
     'cache',
@@ -383,6 +392,13 @@ describe('addresses (Q-39)', () => {
     '::1',
     'fe80::1',
     'db.example.com:9092,10.0.0.5:9092',
+    '10.0.0.5:9092,db.example.com:9092',
+    'https://a_b.example.com',
+    'https://example.com_/',
+    'my_db:5432',
+    'https://[::ffff:10.0.0.1]/',
+    'https://0x7f.0.0.1:1',
+    'https://1.2.3.0x4',
   ])('only a check through an agent may use %s', async (url) => {
     expect(await set(url, 'cloud')).toBe(CHECK);
     expect(await set(url, 'agent')).toBe('ok');
@@ -400,8 +416,37 @@ describe('addresses (Q-39)', () => {
     'https://example.com\\@10.0.0.1',
     'https://example.com\n',
     'https://ｅxample.com',
+    'https://10。0。0。1',
     '',
     `https://example.com/${'a'.repeat(2048)}`,
+    'https:///10.0.0.1/',
+    'https:///%31%30.0.0.1',
+    'https:///user:pw@example.com/x',
+    'http:10.0.0.1',
+    'http:/10.0.0.1',
+    'HTTP:/10.0.0.1',
+    'https:10.0.0.1',
+    'https:example.com',
+    'https:/169.254.169.254/latest',
+    'https:/u:p@h.example',
+    'https://',
+    'https://?x',
+    'https://:8080',
+    'https://example.com:99999999',
+    'https://example.com:x',
+    'https://example.com\\x',
+    'https://example.com/\\x',
+    'javascript:alert(1)',
+    'data:text/html,x',
+    'file:///etc/passwd',
+    'db.example.com:5432/name',
+    'db.example.com,',
+    ',db.example.com',
+    'db.example.com:5432:1',
+    '//example.com',
+    '/example.com',
+    'example.com?x',
+    'https://example.com/ж',
   ])('nobody may use %j', async (url) => {
     expect(await set(url, 'cloud')).toBe(CHECK);
     expect(await set(url, 'agent')).toBe(CHECK);
@@ -429,15 +474,19 @@ describe('addresses (Q-39)', () => {
     expect(await other('UPDATE checks SET run_from = $1 WHERE id = $2', [['fra'], a.checkId])).toBeNull();
   });
 
-  it('the two rules hold against each other at the same time', async () => {
+  it.each(['address first', 'check first'])('the two rules hold against each other at the same time, %s', async (order) => {
     const [x, y] = await Promise.all([connect('dozor_app'), connect('dozor_app')]);
     try {
       for (const client of [x, y]) {
         await client.query('BEGIN');
         await client.query(`SELECT set_config('app.org_id', $1, true)`, [a.orgId]);
       }
-      await x.query(`UPDATE service_envs SET address_via = 'agent' WHERE service_id = $1 AND env_id = $2`, [a.serviceId, a.otherEnvId]);
-      const second = stateOf(() => y.query('UPDATE checks SET env_ids = NULL WHERE id = $1', [a.checkId]));
+      const address = (client: pg.Client) =>
+        client.query(`UPDATE service_envs SET address_via = 'agent' WHERE service_id = $1 AND env_id = $2`, [a.serviceId, a.otherEnvId]);
+      const check = (client: pg.Client) => client.query('UPDATE checks SET env_ids = NULL WHERE id = $1', [a.checkId]);
+      const [first, then] = order === 'address first' ? [address, check] : [check, address];
+      await first(x);
+      const second = stateOf(() => then(y));
       await x.query('SELECT pg_sleep(0.2)');
       await x.query('COMMIT');
       expect(await second).toBe('23503');
@@ -480,6 +529,18 @@ describe('environments', () => {
     expect(await tried(`INSERT INTO environments (org_id, id, name, key) VALUES ($1, gen_random_uuid(), 'Development', 'dev')`, [a.orgId])).toBe('23502');
   });
 
+  it('names outside ASCII and joiners of an emoji are compared as well', async () => {
+    const add = (name: string, key: string) =>
+      db.tenant(a.orgId, ({ models, transaction }) => models.Environment.create({ orgId: a.orgId, name, key, oncallEnabled: false }, { transaction }));
+    await add('Прод', 'prod-ru');
+    for (const same of ['прод', 'ПРОД', ' Прод ']) expect(await failure(() => add(same, 'other'))).toMatchObject({ constraint: 'environments_name_key' });
+    await add('Café', 'cafe');
+    expect(await failure(() => add('CAFE\u0301', 'other'))).toMatchObject({ constraint: 'environments_name_key' });
+    await add('Team \u2764\ufe0f', 'heart');
+    expect(await failure(() => add('team \u2764', 'other'))).toMatchObject({ constraint: 'environments_name_key' });
+    await add('Прод 2', 'other');
+  });
+
   it('a copy names a source of the own company', async () => {
     const add = (from: string): Promise<string> =>
       tried(`INSERT INTO environments (org_id, id, name, key, oncall_enabled, copied_from) VALUES ($1, gen_random_uuid(), 'D', 'd1', false, $2)`, [a.orgId, from]);
@@ -489,6 +550,98 @@ describe('environments', () => {
 });
 
 describe('what a deletion does', () => {
+  it('a check can still be edited after one of its environments was deleted', async () => {
+    const edit = async (sql: string, values: unknown[]): Promise<string | null> =>
+      asContext(app, { 'app.org_id': a.orgId }, async () => {
+        await app.query('UPDATE checks SET env_ids = $1, run_from = $2 WHERE id = $3', [[a.envId, a.otherEnvId], ['fra', `agent:${a.agentId}`], a.checkId]);
+        await app.query('DELETE FROM environments WHERE id = $1', [a.otherEnvId]);
+        return stateOf(() => app.query(`UPDATE checks SET ${sql} WHERE id = $1`, [a.checkId, ...values]));
+      });
+    expect(await edit('run_from = $2', [['hel']])).toBeNull();
+    expect(await edit('env_ids = $2', [[a.envId, a.otherEnvId]])).toBeNull();
+    expect(await edit('env_ids = $2', [[a.otherEnvId]])).toBeNull();
+    expect(await edit('env_ids = $2', [[a.envId]])).toBeNull();
+    expect(await edit('env_ids = NULL', [])).toBeNull();
+    // Nothing new gets in through the old element, and nothing is repeated.
+    expect(await edit('env_ids = $2', [[a.envId, a.otherEnvId, b.envId]])).toBe('23503');
+    expect(await edit('env_ids = $2', [[a.envId, a.otherEnvId, uuidv7()]])).toBe('23503');
+    expect(await edit('env_ids = $2', [[a.otherEnvId, a.otherEnvId]])).toBe('23503');
+    expect(await edit('env_ids = $2', [[]])).toBe('23514');
+  });
+
+  it('an element that was removed cannot come back when its environment is gone', async () => {
+    const state = await asContext(app, { 'app.org_id': a.orgId }, async () => {
+      await app.query('UPDATE checks SET env_ids = $1 WHERE id = $2', [[a.envId, a.otherEnvId], a.checkId]);
+      await app.query('DELETE FROM environments WHERE id = $1', [a.otherEnvId]);
+      await app.query('UPDATE checks SET env_ids = $1 WHERE id = $2', [[a.envId], a.checkId]);
+      return stateOf(() => app.query('UPDATE checks SET env_ids = $1 WHERE id = $2', [[a.envId, a.otherEnvId], a.checkId]));
+    });
+    expect(state).toBe('23503');
+  });
+
+  it('a check can move to another service with a deleted environment, not with one the other service does not have', async () => {
+    const move = async (deleted: boolean): Promise<string | null> =>
+      asContext(app, { 'app.org_id': a.orgId }, async () => {
+        await app.query('INSERT INTO service_envs (org_id, service_id, env_id) VALUES ($1, $2, $3)', [a.orgId, a.otherServiceId, a.envId]);
+        await app.query('UPDATE checks SET env_ids = $1 WHERE id = $2', [[a.envId, a.otherEnvId], a.checkId]);
+        if (deleted) await app.query('DELETE FROM environments WHERE id = $1', [a.otherEnvId]);
+        return stateOf(() => app.query('UPDATE checks SET service_id = $1 WHERE id = $2', [a.otherServiceId, a.checkId]));
+      });
+    expect(await move(false)).toBe('23503');
+    expect(await move(true)).toBeNull();
+  });
+
+  it('a check can still be edited after one of its agents was deleted', async () => {
+    const edit = async (list: string[]): Promise<string | null> =>
+      asContext(app, { 'app.org_id': a.orgId }, async () => {
+        await app.query('UPDATE checks SET run_from = $1 WHERE id = $2', [['fra', `agent:${a.agentId}`], a.checkId]);
+        await app.query('DELETE FROM agents WHERE id = $1', [a.agentId]);
+        await app.query('UPDATE checks SET env_ids = NULL WHERE id = $1', [a.checkId]);
+        return stateOf(() => app.query('UPDATE checks SET run_from = $1 WHERE id = $2', [list, a.checkId]));
+      });
+    expect(await edit(['fra', 'hel', `agent:${a.agentId}`])).toBeNull();
+    expect(await edit(['fra'])).toBeNull();
+    expect(await edit(['fra', `agent:${a.agentId}`, `agent:${b.agentId}`])).toBe('23503');
+    expect(await edit([`agent:${a.agentId}`, `agent:${a.agentId}`])).toBe('23503');
+  });
+
+  it('members, agents and secrets can still be edited after a deletion', async () => {
+    await asContext(app, { 'app.org_id': a.orgId }, async () => {
+      await app.query(`UPDATE memberships SET role = 'admin', scope_kind = 'list', env_scope = $1`, [[a.envId, a.otherEnvId]]);
+      await app.query('UPDATE agents SET env_ids = $1', [[a.envId, a.otherEnvId]]);
+      await app.query('UPDATE secrets SET used_by = $1', [[a.checkId, a.heartbeatId]]);
+      await app.query('DELETE FROM environments WHERE id = $1', [a.otherEnvId]);
+      await app.query('DELETE FROM checks WHERE id = $1', [a.heartbeatId]);
+      await app.query('UPDATE memberships SET env_scope = $1', [[a.otherEnvId, a.envId]]);
+      await app.query('UPDATE agents SET env_ids = $1', [[a.otherEnvId]]);
+      await app.query('UPDATE secrets SET used_by = $1', [[a.heartbeatId, a.checkId]]);
+    });
+    for (const [sql, constraint] of [
+      [`UPDATE memberships SET role = 'admin', scope_kind = 'list', env_scope = env_scope || $1::uuid`, 'memberships_env_refs'],
+      ['UPDATE agents SET env_ids = env_ids || $1::uuid', 'agents_env_refs'],
+      ['UPDATE secrets SET used_by = used_by || $1::uuid', 'secrets_used_by_refs'],
+    ] as const) {
+      expect(await tried(sql, [b.envId])).toBe(`23503 ${constraint}`);
+    }
+  });
+
+  it('an invite whose environment was deleted can be read narrower, never wider (what happens then is Q-62)', async () => {
+    await db.tenant(a.orgId, async (scope) => {
+      const { models, transaction } = scope;
+      const stored = toEnvScope((await models.Invite.findOne({ transaction })) ?? { scopeKind: null, envScope: null });
+      expect(await intersectEnvScope(scope, stored, 'share')).toEqual([a.otherEnvId]);
+      await models.Environment.destroy({ where: { id: a.otherEnvId }, transaction });
+      const left = await intersectEnvScope(scope, stored, 'share');
+      expect(left).toEqual([]);
+      // What is left can be stored as a membership: nothing, not everything.
+      await models.Membership.update({ role: 'admin', ...fromEnvScope(left) }, { where: {}, transaction });
+      expect((await loadMember(scope, a.owner.userId, 'none'))?.envScope).toEqual([]);
+      expect(await intersectEnvScope(scope, null, 'none')).toBeNull();
+      expect(await intersectEnvScope(scope, [b.envId, a.envId], 'none')).toEqual([a.envId]);
+      expect(await intersectEnvScope(scope, [], 'none')).toEqual([]);
+    });
+  });
+
   it('an environment takes its addresses and secret values along, copies keep living, lists keep a harmless id', async () => {
     await asContext(app, { 'app.org_id': a.orgId }, async () => {
       await app.query('DELETE FROM environments WHERE id = $1', [a.envId]);
@@ -622,5 +775,75 @@ describe('flows that need both a company and an account', () => {
       ),
     );
     expect(error).toMatchObject({ code: 'foreign_key_violation', constraint: 'refresh_tokens_session_fkey' });
+  });
+});
+
+describe('names and lists', () => {
+  it('a name or key that could be read as an id is refused', async () => {
+    const id = '0190a000-0000-7000-8000-000000000001';
+    expect(await tried('UPDATE services SET name = $1 WHERE id = $2', [id, a.serviceId])).toBe('23514 services_name_check');
+    expect(await tried('UPDATE services SET name = $1 WHERE id = $2', [id.toUpperCase(), a.serviceId])).toBe('23514 services_name_check');
+    const env = `INSERT INTO environments (org_id, id, name, key, oncall_enabled) VALUES ($1, gen_random_uuid(), 'X', $2, false)`;
+    expect(await tried(env, [a.orgId, id])).toBe('23514 environments_key_check');
+    const org = uuidv7();
+    const create = (slug: string): Promise<string | null> =>
+      asContext(app, { 'app.org_id': org }, () =>
+        stateOf(() => app.query(`INSERT INTO orgs (id, name, slug, region, timezone) VALUES ($1, 'x', $2, 'eu', 'UTC')`, [org, slug])),
+      );
+    expect(await create(id)).toBe('23514');
+    expect(await create('0190a000-0000-7000-8000')).toBeNull();
+  });
+
+  it.each([
+    ['services', 'name', 120],
+    ['environments', 'name', 120],
+    ['orgs', 'name', 120],
+    ['agents', 'name', 120],
+    ['api_tokens', 'name', 120],
+    ['services', 'owner_team', 80],
+  ])('%s.%s is bounded as it is stored, and not blank', async (table, column, max) => {
+    const set = (v: string): Promise<string> => tried(`UPDATE ${table} SET ${column} = $1 || substr(id::text, 1, 0) WHERE id = (SELECT id FROM ${table} LIMIT 1)`, [v]);
+    expect(await set('x'.repeat(max))).toBe('ok');
+    expect(await set('x'.repeat(max + 1))).toMatch(/^23514/);
+    expect(await set(`${' '.repeat(max)}x`)).toMatch(/^23514/);
+    for (const blank of ['', ' ', '   ']) expect(await set(blank)).toMatch(/^23514/);
+  });
+
+  it('a team has 1 to 80 characters and is not blank', async () => {
+    const set = (teams: string[]): Promise<string> => tried('UPDATE memberships SET teams = $1', [teams]);
+    expect(await set(['Backend', 'x'.repeat(80), 'Ж'.repeat(80), 'a\nb'])).toBe('ok');
+    for (const bad of ['', ' ', '\t', 'x'.repeat(81), 'x'.repeat(100_000)]) expect(await set(['ok', bad])).toBe('23514 memberships_teams_check');
+  });
+
+  it('a scope of a token is named once', async () => {
+    const add = (scopes: string[]): Promise<string> =>
+      tried(
+        `INSERT INTO api_tokens (org_id, id, name, token_hash, mask, scopes, scope_kind, env_scope) VALUES ($1, gen_random_uuid(), 'x', $2, 'm', $3, 'all', '{}')`,
+        [a.orgId, randomHash(), scopes],
+      );
+    expect(await add(['checks:write', 'deploys:write'])).toBe('ok');
+    expect(await add(['checks:write', 'checks:write'])).toBe('23514 api_tokens_scopes_check');
+  });
+
+  it('times of the database are not written by the application', async () => {
+    for (const [table, columns] of Object.entries({
+      services: ['created_at'],
+      checks: ['created_at', 'updated_at'],
+      secrets: ['created_at', 'updated_at'],
+      environments: ['created_at'],
+      memberships: ['created_at'],
+      idempotency_keys: ['created_at'],
+    })) {
+      for (const column of columns) {
+        expect(await tried(`INSERT INTO ${table} (org_id, ${column}) VALUES ($1, '2000-01-01')`, [a.orgId]), `${table}.${column}`).toBe('42501');
+        expect(await tried(`UPDATE ${table} SET ${column} = '2000-01-01'`), `${table}.${column}`).toBe('42501');
+      }
+    }
+  });
+
+  it('an open question has a column nobody can write (Q-14) and no upper bound that was not decided (Q-62)', async () => {
+    expect(await tried(`UPDATE org_settings SET sign_in_only = 'google'`)).toBe('42501');
+    expect(await tried('UPDATE org_settings SET raw_retention_days = 100000, aggregate_retention_days = 1')).toBe('ok');
+    expect(await tried('UPDATE org_settings SET raw_retention_days = 0')).toBe('23514 org_settings_raw_retention_check');
   });
 });

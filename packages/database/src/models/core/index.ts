@@ -22,6 +22,7 @@ import {
   defineUserCredential,
   defineUserIdentity,
 } from './identity.ts';
+import { defineAccountIdempotencyKey, defineIdempotencyKey } from './idempotency.ts';
 import { defineCheck, defineSecret, defineSecretValue, defineService, defineServiceDep, defineServiceEnv } from './services.ts';
 
 /** The models of one database: a new set of classes per Sequelize instance, never shared between clients. */
@@ -52,6 +53,8 @@ export function defineCoreModels(sequelize: Sequelize) {
     Check: defineCheck(sequelize),
     Secret: defineSecret(sequelize),
     SecretValue: defineSecretValue(sequelize),
+    IdempotencyKey: defineIdempotencyKey(sequelize),
+    AccountIdempotencyKey: defineAccountIdempotencyKey(sequelize),
   };
 }
 export type CoreModels = ReturnType<typeof defineCoreModels>;

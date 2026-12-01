@@ -1,5 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import * as contracts from '@dozor/contracts/common';
 import { OAUTH_PROVIDERS as CONTRACT_OAUTH } from '@dozor/contracts/auth';
 import { AUDIT_ACTOR_TYPES as CONTRACT_ACTORS } from '@dozor/contracts/orgs';
@@ -8,10 +10,12 @@ import { MANAGED_BY as CONTRACT_MANAGED, SERVICE_DEP_SOURCES } from '@dozor/cont
 import { Model, type ModelStatic } from 'sequelize';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createAppDatabase } from '../../client/index.ts';
+import { AREAS, loadMigration, migrationFiles, migrationHash } from '../../client/integration/areas.ts';
 import { access } from './access.ts';
 import { defineCoreModels, fromEnvScope, StoredAccessError, toEnvScope } from './index.ts';
 import * as values from './values.ts';
 
+const loadCommon = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 const read = (...parts: string[]): string => readFileSync(path.join(ROOT, ...parts), 'utf8');
 
@@ -83,6 +87,33 @@ describe('models', () => {
     expect(second.usedBy).toEqual([]);
   });
 
+  it.each(models)('%s prints no hash, MAC or envelope', (_name, model) => {
+    const attributes = Object.entries(model.getAttributes());
+    const secret = attributes.filter(([, a]) => /_(?:hash|enc|mac)$/.test(a.field ?? '')).map(([name]) => name);
+    const instance = model.build(Object.fromEntries(attributes.map(([name]) => [name, `value-of-${name}`])), { raw: true });
+    const plain: unknown = instance.toJSON();
+    expect(Object.keys(plain as object).sort()).toEqual(attributes.map(([name]) => name).filter((name) => !secret.includes(name)).sort());
+    for (const text of [JSON.stringify(instance), JSON.stringify([{ instance }]), inspect(instance), inspect({ instance }, { depth: 5 })]) {
+      for (const name of secret) expect(text).not.toContain(`value-of-${name}`);
+      expect(text).toContain('value-of-');
+    }
+    // Reading by name still works: the code that checks a hash needs it.
+    for (const name of secret) expect(instance.get(name)).toBe(`value-of-${name}`);
+  });
+
+  it('a hash under the name of its column or an alias is left out as well', () => {
+    const instance = db.models.Agent.build({ orgId: '', name: 'x', tokenHash: Buffer.alloc(32), envIds: [] });
+    Reflect.apply(Reflect.get(instance, 'setDataValue') as () => void, instance, ['token_hash', 'plain']);
+    expect(JSON.stringify(instance)).not.toContain('plain');
+    expect(inspect(instance)).not.toContain('plain');
+  });
+
+  it('toJSON is a copy: changing it does not change the row', () => {
+    const instance = db.models.Agent.build({ orgId: '', name: 'x', tokenHash: Buffer.alloc(32), envIds: ['a'] });
+    (instance.toJSON() as { envIds: string[] }).envIds.push('b');
+    expect(instance.envIds).toEqual(['a']);
+  });
+
   it('sync never runs', async () => {
     for (const [, model] of models) await expect(model.sync()).rejects.toMatchObject({ code: 'outside_scope' });
   });
@@ -105,15 +136,34 @@ describe('sources', () => {
     }
   });
 
-  it('every file in migrations/ and seeders/ is .cjs with up and down in one frame', () => {
+  it('every file in migrations/ and seeders/ is .cjs with up and down, a migration under its own name', () => {
     for (const dir of ['migrations', 'seeders']) {
       const entries = readdirSync(path.join(ROOT, dir), { withFileTypes: true });
       expect(entries.length).toBeGreaterThan(0);
       for (const entry of entries) {
         expect(entry.isFile()).toBe(true);
         expect(entry.name).toMatch(/^\d{4}[a-z0-9-]*\.cjs$/);
-        expect(read(dir, entry.name), entry.name).toMatch(/module\.exports = (?:migration\(\{\s+up: \[|\{ up: run\(up\), down: run\(down\) \})/);
+        const module = loadCommon(path.join(ROOT, dir, entry.name)) as Record<string, unknown>;
+        expect([typeof module.up, typeof module.down]).toEqual(['function', 'function']);
+        if (dir === 'migrations') expect(`${String(module.name)}.cjs`).toBe(entry.name);
       }
+    }
+  });
+
+  it.each(migrationFiles())('%s runs exactly what was recorded, also after a change of a shared helper', (file) => {
+    expect(AREAS.filter(({ area }) => area.migrations[file] !== undefined)).toHaveLength(1);
+    expect(AREAS.map(({ area }) => area.migrations[file])).toContain(migrationHash(file));
+  });
+
+  it('every recorded migration exists', () => {
+    expect(AREAS.flatMap(({ area }) => Object.keys(area.migrations)).sort()).toEqual(migrationFiles());
+  });
+
+  it('a migration never lists a table without its schema, and every step is text or a function', () => {
+    for (const file of migrationFiles()) {
+      const { up, down } = loadMigration(file).steps;
+      for (const step of [...up, ...down]) expect(['string', 'function']).toContain(typeof step);
+      expect(down.length).toBeGreaterThan(0);
     }
   });
 

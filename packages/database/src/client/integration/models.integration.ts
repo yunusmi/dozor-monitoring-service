@@ -2,8 +2,7 @@
 import { type DataType, DataTypes, Model, type ModelStatic } from 'sequelize';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
-import { access } from '../../models/core/access.ts';
-import { COLUMN_VALUES, FILLED_BY_DATABASE } from '../../models/core/index.ts';
+import { ACCESS, COLUMN_VALUES, FILLED_BY_DATABASE } from './areas.ts';
 import { type App, appDatabase, type Company, connect, createAccount, createCompany } from './support.ts';
 
 interface Column {
@@ -28,7 +27,7 @@ beforeAll(async () => {
   columns = (
     await owner.query<Column>(
       `SELECT table_name::text AS table, column_name::text AS column, udt_name::text AS type, is_nullable = 'YES' AS nullable, column_default::text AS default
-         FROM information_schema.columns WHERE table_schema = 'public' AND table_name <> 'SequelizeMeta' ORDER BY 1, ordinal_position`,
+         FROM information_schema.columns JOIN information_schema.tables t USING (table_schema, table_name) WHERE t.table_type = 'BASE TABLE' AND table_schema = 'public' AND table_name NOT IN ('SequelizeMeta', 'migration_marks') ORDER BY 1, ordinal_position`,
     )
   ).rows;
   checks = (
@@ -61,6 +60,13 @@ function udt(type: DataType): string {
     [DataTypes.JSONB, 'jsonb'],
     [DataTypes.BLOB, 'bytea'],
     [DataTypes.INET, 'inet'],
+    [DataTypes.SMALLINT, 'int2'],
+    [DataTypes.DECIMAL, 'numeric'],
+    [DataTypes.DOUBLE, 'float8'],
+    [DataTypes.REAL, 'float4'],
+    [DataTypes.TIME, 'time'],
+    [DataTypes.DATEONLY, 'date'],
+    [DataTypes.CIDR, 'cidr'],
   ];
   const key: unknown = Reflect.get(type as object, 'key');
   for (const [known, name] of pairs) if (Reflect.get(known as object, 'key') === key) return name;
@@ -80,7 +86,7 @@ describe('tables', () => {
   it('every table has exactly one model and one entry in the matrix', () => {
     const tables = [...new Set(columns.map((c) => c.table))].sort();
     expect(models.map(([, model]) => String(model.getTableName() instanceof Object ? Reflect.get(model.getTableName() as object, 'tableName') : model.getTableName())).sort()).toEqual(tables);
-    expect(Object.keys(access.tables).sort()).toEqual(tables);
+    expect(Object.keys(ACCESS.tables).sort()).toEqual(tables);
   });
 });
 
@@ -98,7 +104,13 @@ describe.each(models)('%s', (_name, model) => {
     if (column === undefined) throw new Error('no column');
     expect(attribute.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)).toBe(column.column);
     expect(udt(definition.type)).toBe(column.type);
-    const filled = column.default === 'now()';
+    if (column.default?.startsWith('nextval(') === true) {
+      expect(definition.autoIncrement).toBe(true);
+      expect(definition.defaultValue).toBeUndefined();
+      return;
+    }
+    expect(column.default).not.toBe('now()');
+    const filled = column.default === "date_trunc('milliseconds'::text, now())";
     if (filled) {
       expect(FILLED_BY_DATABASE).toContain(column.column);
       expect(column.nullable).toBe(false);
@@ -132,17 +144,27 @@ describe.each(models)('%s', (_name, model) => {
   it('can be read back by the app', async () => {
     const read = async (scope: Parameters<Parameters<App['tenant']>[2]>[0] | Parameters<Parameters<App['user']>[1]>[0]) =>
       model.findAll({ transaction: scope.transaction });
-    const rows = access.tables[table]?.policies.self === undefined && table !== 'account_audit_log'
-      ? await db.tenant(company.orgId, read)
-      : await db.user(company.owner.userId, read);
+    const policies = Object.values(ACCESS.tables[table]?.policies ?? {});
+    if (ACCESS.withoutRls[table] !== undefined) {
+      await expect(db.tenant(company.orgId, read)).rejects.toMatchObject({ code: 'permission_denied' });
+      return;
+    }
+    const ofCompany = policies.find((p) => p.command === 'ALL' || p.command === 'INSERT')?.settings[0] === 'app.org_id';
+    const rows = ofCompany ? await db.tenant(company.orgId, read) : await db.user(company.owner.userId, read);
     expect(rows.length).toBeGreaterThan(0);
     for (const [name, definition] of attributes) {
       if (definition.allowNull === false || definition.type === DataTypes.DATE) {
-        expect(rows[0]?.get(name), name).not.toBeUndefined();
+        // NOT NULL columns have a value, not only a property.
+        const nullable = columns.find((c) => c.table === table && c.column === definition.field)?.nullable;
+        if (nullable === false) expect(rows[0]?.get(name) ?? null, name).not.toBeNull();
+        else expect(rows[0]?.get(name), name).not.toBeUndefined();
       }
       if (udt(definition.type) === 'bytea' && definition.allowNull === false) expect(rows[0]?.get(name)).toBeInstanceOf(Buffer);
       if (udt(definition.type).startsWith('_') && definition.allowNull === false) expect(Array.isArray(rows[0]?.get(name))).toBe(true);
       if (udt(definition.type) === 'timestamptz' && rows[0]?.get(name) !== null) expect(rows[0]?.get(name)).toBeInstanceOf(Date);
+      // The plain form of a row has no hash, MAC or envelope.
+      if (/_(?:hash|enc|mac)$/.test(definition.field ?? '')) expect(rows[0]?.toJSON()).not.toHaveProperty(name);
+      else expect(rows[0]?.toJSON()).toHaveProperty(name);
     }
   });
 });
@@ -156,7 +178,7 @@ describe('closed lists', () => {
       (c) => c.table === table && new RegExp(`^CHECK \\(\\(+(?:cardinality.*)?\\(*${column} (?:= ANY|<@)|^CHECK \\(\\(${column} = '|${column} <@ ARRAY`).test(c.def),
     );
     expect(def?.def, path).toBeDefined();
-    expect(valuesOf(def?.def ?? '').filter((v) => v !== '').sort()).toEqual([...values].sort());
+    expect([...new Set(valuesOf(def?.def ?? ''))].sort()).toEqual([...values].sort());
   });
 
   it('every CHECK that lists values of one column is in the list', () => {
@@ -195,5 +217,41 @@ describe('what the database fills', () => {
 
   it('a table that is created wrong is not repaired: sync does not exist', async () => {
     for (const [, model] of models) await expect(model.sync()).rejects.toMatchObject({ code: 'outside_scope' });
+  });
+});
+
+describe('times', () => {
+  it('have milliseconds: what JavaScript reads finds the row again, and a page goes on exactly behind it', async () => {
+    const entry = (n: number) => ({ orgId: company.orgId, actorType: 'system' as const, action: `page.${n}`, objectType: 'x', source: 'api' as const });
+    for (let n = 0; n < 30; n += 1) await db.tenant(company.orgId, ({ models: m, transaction }) => m.AuditLog.create(entry(n), { transaction }));
+    const all = await db.tenant(company.orgId, ({ models: m, transaction }) => m.AuditLog.findAll({ order: [['at', 'DESC'], ['id', 'DESC']], transaction }));
+    const seen: string[] = [];
+    let cursor: { at: Date; id: string } | null = null;
+    for (;;) {
+      const after: { at: Date; id: string } | null = cursor;
+      const page: Record<string, unknown>[] = await db.tenant(company.orgId, ({ query }) =>
+        after === null
+          ? query('SELECT id, at FROM audit_log ORDER BY at DESC, id DESC LIMIT 3')
+          : query('SELECT id, at FROM audit_log WHERE (at, id) < ($1, $2) ORDER BY at DESC, id DESC LIMIT 3', [after.at, after.id]),
+      );
+      const last = page.at(-1);
+      if (last === undefined) break;
+      seen.push(...page.map((row) => String(row.id)));
+      cursor = { at: last.at as Date, id: String(last.id) };
+    }
+    expect(seen).toEqual(all.map((row) => row.id));
+    const [first] = all;
+    const found = await db.tenant(company.orgId, ({ models: m, transaction }) => m.AuditLog.findOne({ where: { at: first?.at ?? '', id: first?.id ?? '' }, transaction }));
+    expect(found?.id).toBe(first?.id);
+  });
+
+  it('updated_at is equal to what was read, and never in the future', async () => {
+    await db.tenant(company.orgId, async ({ models: m, transaction, query }) => {
+      await m.Org.update({ name: 'Renamed' }, { where: {}, transaction });
+      const org = await m.Org.findOne({ transaction });
+      expect(await m.Org.count({ where: { updatedAt: org?.updatedAt ?? '' }, transaction })).toBe(1);
+      const [row] = await query('SELECT updated_at <= now() AS past, created_at <= now() AS before FROM orgs');
+      expect(row).toEqual({ past: true, before: true });
+    });
   });
 });

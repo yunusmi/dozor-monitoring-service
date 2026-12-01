@@ -13,6 +13,7 @@ export {
   type TenantScope,
   type UserScope,
 } from './database.ts';
+export { type Area, type AreaAccess } from './area.ts';
 export { DbError, type DbErrorCode } from './errors.ts';
 export { type Row } from './lease.ts';
 export { type ConnectionParams, DatabaseConfigError, type DatabaseConfigCode, type DatabaseOptions, parseDatabaseUrl, type TlsParams } from './params.ts';

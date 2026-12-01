@@ -6,7 +6,7 @@ import { CONTEXT_SETTINGS, DbError, DatabaseConfigError, type Scope } from '../i
 import { defineCoreModels } from '../../models/core/index.ts';
 import { createAppDatabase, createSystemDatabase } from '../database.ts';
 import { Lease } from '../lease.ts';
-import { type App, appDatabase, type Company, connect, createCompany, failure, options, systemDatabase } from './support.ts';
+import { type App, appDatabase, type Company, createCompany, failure, leaseOf, MAIN, options, raw, systemDatabase, withClient } from './support.ts';
 
 const code = async (work: () => Promise<unknown>): Promise<string> => {
   const error = await failure(work);
@@ -15,7 +15,9 @@ const code = async (work: () => Promise<unknown>): Promise<string> => {
 };
 const visible = async (scope: Pick<Scope<unknown>, 'query'>): Promise<unknown[]> =>
   (await scope.query('SELECT DISTINCT org_id FROM services ORDER BY 1')).map((row) => row.org_id);
-const pidOf = async (scope: Pick<Scope<unknown>, 'query'>): Promise<unknown> => (await scope.query('SELECT pg_backend_pid() AS pid'))[0]?.pid;
+const pidOf = async (scope: Pick<Scope<unknown>, 'transaction'>): Promise<unknown> => (await raw(scope, 'SELECT pg_backend_pid() AS pid'))[0]?.pid;
+/** A slow statement the filter allows: about the same on every machine, far longer than any timeout here. */
+const SLOW = 'SELECT count(*) FROM generate_series(1, 2000000000)';
 /** What a caller can do with the connection of the transaction. */
 const throughHandle = (scope: Pick<Scope<unknown>, 'transaction'>, sql: string): Promise<unknown> =>
   new Promise((resolve, reject) => {
@@ -24,26 +26,6 @@ const throughHandle = (scope: Pick<Scope<unknown>, 'transaction'>, sql: string):
     if (typeof query !== 'function') throw new Error('no handle');
     Reflect.apply(query, handle, [sql, (error: Error | null, result: unknown) => (error === null ? resolve(result) : reject(error))]);
   });
-/** The lease of the scope that starts next: product code cannot get it, the tests use it to break the rules. */
-function captureLease(): { lease: () => Lease } {
-  let captured: Lease | null = null;
-  const original: unknown = Reflect.get(Lease.prototype, 'internal');
-  if (typeof original !== 'function') throw new Error('no internal');
-  const call = original;
-  vi.spyOn(Lease.prototype, 'internal').mockImplementation(function (this: Lease, ...args) {
-    remember(this);
-    return Reflect.apply(call, this, args) as ReturnType<Lease['internal']>;
-  });
-  function remember(lease: Lease): void {
-    captured = lease;
-  }
-  return {
-    lease: () => {
-      if (captured === null) throw new Error('no lease');
-      return captured;
-    },
-  };
-}
 /** What a connection shows when nobody has set anything: a lookup scope whose value matches nothing. */
 const NOBODY = 'nobody@example.invalid';
 
@@ -116,7 +98,7 @@ describe('the next user of the same connection', () => {
 
   it('sees nothing after a timeout while a statement runs', async () => {
     const started = Date.now();
-    expect(await code(() => one.tenant(a.orgId, { timeoutMs: 300 }, (scope) => scope.query('SELECT pg_sleep(5)')))).toBe('timeout');
+    expect(await code(() => one.tenant(a.orgId, { timeoutMs: 300 }, (scope) => scope.query(SLOW)))).toBe('timeout');
     expect(Date.now() - started).toBeLessThan(4_000);
     await nextUserSeesNothingOfA();
   });
@@ -155,7 +137,7 @@ describe('the next user of the same connection', () => {
     const running = code(() =>
       one.tenant(a.orgId, { signal: during.signal }, async (scope) => {
         during.abort();
-        return scope.query('SELECT pg_sleep(5)');
+        return scope.query(SLOW);
       }),
     );
     expect(await running).toBe('cancelled');
@@ -179,12 +161,7 @@ describe('the next user of the same connection', () => {
 
   it('sees nothing after the connection was killed', async () => {
     const pid = await one.tenant(a.orgId, pidOf);
-    const other = await connect('dozor_app');
-    try {
-      await other.query('SELECT pg_terminate_backend($1)', [pid]);
-    } finally {
-      await other.end();
-    }
+    await withClient('dozor_app', (other) => other.query('SELECT pg_terminate_backend($1)', [pid]));
     // Either the pool has noticed, or this scope reports it. Never data of A.
     await one.tenant(b.orgId, visible).catch((error: unknown) => expect(error).toBeInstanceOf(DbError));
     await nextUserSeesNothingOfA();
@@ -193,7 +170,7 @@ describe('the next user of the same connection', () => {
   it('sees nothing when the scope before it left an un-awaited statement', async () => {
     const result = code(() =>
       one.tenant(a.orgId, (scope) => {
-        void scope.query('SELECT pg_sleep(0.2)').catch(() => undefined);
+        void raw(scope, 'SELECT pg_sleep(0.2)').catch(() => undefined);
         return Promise.resolve('too early');
       }),
     );
@@ -237,15 +214,89 @@ describe('the connection itself after a scope', () => {
     expect(await onRawConnection()).toEqual(clean);
     await failure(() => one.tenant(a.orgId, ({ query }) => query('SELECT 1 / 0')));
     expect(await onRawConnection()).toEqual(clean);
-    await failure(() => one.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query('SELECT pg_sleep(1)')));
+    await failure(() => one.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query(SLOW)));
     expect(await onRawConnection()).toEqual(clean);
     const abort = new AbortController();
-    const cancelled = failure(() => one.tenant(a.orgId, { signal: abort.signal }, ({ query }) => query('SELECT pg_sleep(1)')));
+    const cancelled = failure(() => one.tenant(a.orgId, { signal: abort.signal }, ({ query }) => query(SLOW)));
     setTimeout(() => {
       abort.abort();
     }, 50);
     await cancelled;
     expect(await onRawConnection()).toEqual(clean);
+  });
+
+  /** What survives on a session, seen on the physical connection. */
+  async function leftOnSession(): Promise<Record<string, unknown>> {
+    const manager: unknown = one.models.Service.sequelize?.connectionManager;
+    const pool: unknown = Reflect.get(manager as object, 'pool');
+    const call = (name: string, ...args: unknown[]): unknown => Reflect.apply(Reflect.get(pool as object, name) as (...a: unknown[]) => unknown, pool, args);
+    const client = (await call('acquire')) as pg.Client;
+    try {
+      const one = async (sql: string): Promise<unknown> => (await client.query<{ v: unknown }>(sql)).rows[0]?.v;
+      return {
+        pid: await one('SELECT pg_backend_pid() AS v'),
+        locks: await one(`SELECT count(*)::int AS v FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'`),
+        setting: await one(`SELECT current_setting('statement_timeout') || current_setting('search_path') || current_setting('TimeZone') || coalesce(current_setting('app.planted', true), '') AS v`),
+        temp: await one(`SELECT count(*)::int AS v FROM pg_class WHERE relname = 'planted_temp' AND pg_table_is_visible(oid)`),
+        prepared: await one('SELECT count(*)::int AS v FROM pg_prepared_statements'),
+        cursors: await one(`SELECT count(*)::int AS v FROM pg_cursors WHERE name = 'planted_cursor'`),
+        listen: await one('SELECT count(*)::int AS v FROM pg_listening_channels()'),
+        sequence: await client.query('SELECT lastval()').then(
+          () => 'cached',
+          (error: unknown): unknown => Reflect.get(error as object, 'code'),
+        ),
+      };
+    } finally {
+      call('release', client);
+    }
+  }
+  const emptySession = { locks: 0, setting: '30spublic,pg_tempUTC', temp: 0, prepared: 0, cursors: 0, listen: 0, sequence: '55000' };
+  const planted: [string, string[]][] = [
+    ['an advisory lock', ['SELECT pg_advisory_lock(7022001)', 'SELECT pg_advisory_lock_shared(1, 2)']],
+    ['settings', ["SET statement_timeout = '1h'", 'SET search_path = pg_catalog', "SET TIME ZONE 'Asia/Tokyo'", "SELECT set_config('app.planted', 'x', false)"]],
+    ['a temporary table', ['CREATE TEMP TABLE planted_temp (id int)']],
+    ['a prepared statement', ['PREPARE planted AS SELECT 1']],
+    ['a cursor', ['DECLARE planted_cursor CURSOR WITH HOLD FOR SELECT 1']],
+    ['LISTEN', ['LISTEN planted']],
+    ['the value of a sequence', ["SELECT nextval('public.planted_seq')"]],
+  ];
+
+  it.each(planted)('keeps nothing of %s, after a commit and after a rollback', async (_name, statements) => {
+    // The app has no TEMPORARY right and there is no sequence: both are granted for this test only, in the slot database.
+    await withClient('dozor_owner', async (owner) => {
+      await owner.query(`GRANT TEMPORARY ON DATABASE ${MAIN} TO dozor_app`);
+      await owner.query('CREATE SEQUENCE public.planted_seq; GRANT USAGE ON SEQUENCE public.planted_seq TO dozor_app');
+      try {
+        for (const end of ['commit', 'rollback']) {
+          let pid: unknown;
+          const work = one.tenant(a.orgId, async (scope) => {
+            pid = await pidOf(scope);
+            for (const statement of statements) await raw(scope, statement);
+            if (end === 'rollback') throw new Error('rollback');
+          });
+          await work.catch((error: unknown) => expect(String(error)).toMatch(/rollback/));
+          const { pid: after, ...left } = await leftOnSession();
+          // The same connection, emptied: a closed one would prove nothing about the cleaning.
+          expect(after).toBe(pid);
+          expect(left).toEqual(emptySession);
+        }
+      } finally {
+        await owner.query(`REVOKE TEMPORARY ON DATABASE ${MAIN} FROM dozor_app; DROP SEQUENCE public.planted_seq`);
+      }
+    });
+    // Nobody is blocked: the lock of the migrations is free.
+    await withClient('dozor_owner', async (owner) => expect((await owner.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(7022001) AS ok')).rows[0]?.ok).toBe(true));
+  });
+
+  it('is closed when it cannot be emptied, and the outcome of the scope stays', async () => {
+    const original: unknown = Reflect.get(Lease.prototype, 'internal');
+    const spy = vi.spyOn(Lease.prototype, 'internal').mockImplementation(function (this: Lease, ...args) {
+      if (args[0] === 'DISCARD ALL') return Promise.reject(new DbError('unknown'));
+      return Reflect.apply(original as () => unknown, this, args) as ReturnType<Lease['internal']>;
+    });
+    const first = await one.tenant(a.orgId, pidOf);
+    spy.mockRestore();
+    expect(await one.tenant(a.orgId, pidOf)).not.toBe(first);
   });
 
   it('is not reused after a cancellation, even when nothing runs any more', async () => {
@@ -269,7 +320,7 @@ describe('the connection itself after a scope', () => {
       one.tenant(a.orgId, { timeoutMs: 400 }, async (scope) => {
         first = await pidOf(scope);
         // Many short statements: never idle, and none of them reaches the statement timeout of the server.
-        for (;;) await scope.query('SELECT pg_sleep(0.05)');
+        for (;;) await raw(scope, 'SELECT pg_sleep(0.05)');
       }),
     );
     expect(first).not.toBeNull();
@@ -413,10 +464,11 @@ describe('no way around the helper', () => {
   });
 
   it('nothing kept from a finished scope can touch the next user of the connection', async () => {
-    const captured = captureLease();
-    const kept = await one.tenant(a.orgId, (scope) => Promise.resolve(scope));
-    const lease = captured.lease();
-    vi.restoreAllMocks();
+    const kept = await one.tenant(a.orgId, async (scope) => {
+      await raw(scope, 'SELECT 1');
+      return scope;
+    });
+    const lease = leaseOf(kept);
     await one.tenant(b.orgId, async (scope) => {
       expect(await code(() => kept.savepoint(() => Promise.resolve(1)))).toBe('scope_closed');
       expect(await code(() => kept.query('SELECT 1'))).toBe('scope_closed');
@@ -529,6 +581,30 @@ describe('a raw query cannot leave the context', () => {
     ['a hidden second statement', `SELECT 'a'';' ; COMMIT`],
     ['other queries', 'SELECT * FROM pg_stat_activity'],
     ['large objects', 'SELECT lo_create(0)'],
+    ['a session advisory lock', 'SELECT pg_advisory_lock(7022001)'],
+    ['a shared advisory lock', 'SELECT pg_advisory_lock_shared(1)'],
+    ['an advisory lock of the transaction', 'SELECT pg_advisory_xact_lock(7022001)'],
+    ['an advisory lock without waiting', 'SELECT pg_try_advisory_lock(7022001)'],
+    ['an advisory lock with a qualified name', 'SELECT pg_catalog.pg_advisory_lock(7022001)'],
+    ['an advisory lock with a quoted name', 'SELECT "pg_catalog" . "pg_advisory_lock" (7022001)'],
+    ['an advisory lock in a condition', 'SELECT 1 FROM services WHERE pg_try_advisory_xact_lock(1)'],
+    ['giving all advisory locks back', 'SELECT pg_advisory_unlock_all()'],
+    ['pg_sleep', 'SELECT pg_sleep(1)'],
+    ['pg_sleep as a table', 'SELECT * FROM pg_sleep_for(1)'],
+    ['a sequence', `SELECT nextval('s')`],
+    ['setseed', 'SELECT setseed(0.5)'],
+    ['random', 'SELECT random()'],
+    ['a snapshot', 'SELECT pg_export_snapshot()'],
+    ['a backend', 'SELECT pg_backend_pid()'],
+    ['the settings', 'SELECT current_setting($1)'],
+    ['the locks of others', 'SELECT * FROM pg_locks'],
+    ['the statistics', 'SELECT * FROM "pg_stats"'],
+    ['the catalog', 'SELECT * FROM pg_catalog.pg_class'],
+    ['information_schema', 'SELECT * FROM information_schema.tables'],
+    ['a function of Timescale', `SELECT show_chunks('x')`],
+    ['a job of Timescale', `SELECT add_job('x', '1h')`],
+    ['an estimate over all companies', `SELECT approximate_row_count('services')`],
+    ['a function nobody has listed', 'SELECT some_new_function(1)'],
     ['nothing', ''],
     ['only a comment', '-- x'],
     ['an open literal', `SELECT 'x`],
@@ -550,9 +626,8 @@ describe('a raw query cannot leave the context', () => {
   });
 
   it('the server itself refuses two statements in one message', async () => {
-    const captured = captureLease();
-    await one.tenant(a.orgId, async () => {
-      expect(await failure(() => captured.lease().internal('SELECT 1; SELECT 2'))).toMatchObject({ sqlState: '42601' });
+    await one.tenant(a.orgId, async (scope) => {
+      expect(await failure(() => leaseOf(scope).internal('SELECT 1; SELECT 2'))).toMatchObject({ sqlState: '42601' });
     }).catch((error: unknown) => {
       expect(error).toMatchObject({ code: 'aborted_transaction' });
     });
@@ -561,10 +636,9 @@ describe('a raw query cannot leave the context', () => {
 
   it('a context that changed all the same is never committed', async () => {
     const name = `stolen-${Date.now()}`;
-    const captured = captureLease();
     const result = code(() =>
       one.tenant(a.orgId, async (scope) => {
-        await captured.lease().internal(`SELECT set_config('app.org_id', $1, true)`, [b.orgId]);
+        await raw(scope, `SELECT set_config('app.org_id', $1, true)`, [b.orgId]);
         await scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [b.orgId, name]);
       }),
     );
@@ -576,12 +650,11 @@ describe('a raw query cannot leave the context', () => {
   it('a session-level setting left behind is overwritten by the next scope', async () => {
     const tiny = appDatabase({ poolMax: 1 });
     try {
-      const captured = captureLease();
-      await tiny.tenant(a.orgId, async () => {
+      await tiny.tenant(a.orgId, async (scope) => {
         for (const [setting, value] of [['app.org_id', a.orgId], ['app.lookup_hash', a.agentHash.toString('hex')]]) {
-          await captured.lease().internal(`SELECT set_config('${String(setting)}', $1, false)`, [value]);
+          await raw(scope, `SELECT set_config('${String(setting)}', $1, false)`, [value]);
           // The local value goes back to the expected one, the session-level one stays.
-          await captured.lease().internal(`SELECT set_config('${String(setting)}', $1, true)`, [setting === 'app.org_id' ? value : '']);
+          await raw(scope, `SELECT set_config('${String(setting)}', $1, true)`, [setting === 'app.org_id' ? value : '']);
         }
       });
       await tiny.lookup('email', NOBODY, async (scope) => expect(await visible(scope)).toEqual([]));
@@ -691,7 +764,7 @@ describe('logging', () => {
     const err = vi.spyOn(process.stderr, 'write');
     await many.tenant(a.orgId, visible);
     await failure(() => many.tenant(a.orgId, ({ query }) => query('SELECT $1::uuid', ['secret-value'])));
-    await failure(() => many.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query('SELECT pg_sleep(1)')));
+    await failure(() => many.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query(SLOW)));
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     expect(out).not.toHaveBeenCalled();
     expect(err).not.toHaveBeenCalled();

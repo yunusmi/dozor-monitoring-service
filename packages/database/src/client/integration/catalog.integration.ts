@@ -1,15 +1,15 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type AreaAccess, type Catalog, checkCatalog, readCatalog } from '../catalog.ts';
-import { connect, DATABASES, declaredAccess } from './support.ts';
+import { type Catalog, checkCatalog, readCatalog } from '../catalog.ts';
+import { ACCESS, RECORDED } from './areas.ts';
+import { statementProblem } from '../sql-guard.ts';
+import { connect, DATABASES } from './support.ts';
 
 describe.each(DATABASES.map((database) => ({ database })))('catalog of $database', ({ database }) => {
   let owner: pg.Client;
-  let area: AreaAccess;
 
   beforeAll(async () => {
     owner = await connect('dozor_owner', database);
-    area = await declaredAccess();
   });
   afterAll(async () => {
     await owner.end();
@@ -20,14 +20,14 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
     await owner.query('BEGIN');
     try {
       for (const statement of statements) await owner.query(statement);
-      return checkCatalog(await readCatalog(owner), area);
+      return checkCatalog(await readCatalog(owner), ACCESS, RECORDED);
     } finally {
       await owner.query('ROLLBACK');
     }
   }
 
   it('is exactly the declared one', async () => {
-    expect(checkCatalog(await readCatalog(owner), area)).toEqual([]);
+    expect(checkCatalog(await readCatalog(owner), ACCESS, RECORDED)).toEqual([]);
   });
 
   const cases: [string, string[], RegExp][] = [
@@ -51,6 +51,31 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
     ],
     ['a policy whose WITH CHECK is wider', ['ALTER POLICY tenant ON secrets WITH CHECK (true)'], /secrets\.tenant: USING and WITH CHECK differ/],
     ['a policy for PUBLIC', ['ALTER POLICY tenant ON secrets TO PUBLIC'], /policy secrets\.tenant is for public/],
+    [
+      'a policy that reads its setting and is wider',
+      [`ALTER POLICY tenant ON secrets USING (org_id = current_setting('app.org_id')::uuid OR true) WITH CHECK (org_id = current_setting('app.org_id')::uuid OR true)`],
+      /policy secrets\.tenant differs from the recorded one/,
+    ],
+    [
+      'a lookup policy that also matches other rows',
+      [`ALTER POLICY lookup_hash ON agents USING (token_hash = decode(current_setting('app.lookup_hash', true), 'hex') OR name <> '')`],
+      /policy agents\.lookup_hash differs from the recorded one/,
+    ],
+    [
+      'a weaker trigger body',
+      [`CREATE OR REPLACE FUNCTION public.check_env_refs() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS 'BEGIN RETURN NEW; END'`],
+      /function public\.check_env_refs\(\) differs from the recorded one/,
+    ],
+    ['a dropped trigger', ['DROP TRIGGER checks_refs ON checks'], /recorded trigger missing: checks\.checks_refs/],
+    [
+      'a trigger on fewer columns',
+      ['DROP TRIGGER checks_refs ON checks', 'CREATE TRIGGER checks_refs BEFORE INSERT ON checks FOR EACH ROW EXECUTE FUNCTION check_check_refs()'],
+      /trigger checks\.checks_refs differs from the recorded one/,
+    ],
+    ['a disabled trigger', ['ALTER TABLE checks DISABLE TRIGGER checks_refs'], /trigger checks\.checks_refs is not enabled/],
+    ['a time with microseconds', ['ALTER TABLE agents ADD COLUMN t timestamptz'], /agents\.t is timestamp with time zone, not timestamptz\(3\)/],
+    ['a time without a zone', ['ALTER TABLE agents ADD COLUMN t timestamp(3)'], /agents\.t has no time zone/],
+    ['an INSERT of the whole table', ['GRANT INSERT ON agents TO dozor_app'], /grant not declared: public\.agents INSERT dozor_app/],
     ['a table grant', ['GRANT DELETE ON users TO dozor_app'], /grant not declared: public\.users DELETE dozor_app/],
     ['TRUNCATE', ['GRANT TRUNCATE ON checks TO dozor_app'], /grant not declared: public\.checks TRUNCATE dozor_app/],
     ['UPDATE of the audit log', ['GRANT UPDATE ON audit_log TO dozor_app'], /grant not declared: public\.audit_log UPDATE/],
@@ -100,7 +125,7 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
   });
 
   it('is the declared one again after the mutations', async () => {
-    expect(checkCatalog(await readCatalog(owner), area)).toEqual([]);
+    expect(checkCatalog(await readCatalog(owner), ACCESS, RECORDED)).toEqual([]);
   });
 
   // The roles belong to the whole cluster and are shared with other slots, so these mutations are made on a copy of the catalog.
@@ -117,7 +142,20 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
   it.each(roleCases)('red: %s', async (_name, mutate, problem) => {
     const catalog = await readCatalog(owner);
     mutate(catalog);
-    expect(checkCatalog(catalog, area).join('\n')).toMatch(problem);
+    expect(checkCatalog(catalog, ACCESS, RECORDED).join('\n')).toMatch(problem);
+  });
+
+  it('the filter lets through only listed functions, and of those that keep or change anything none', async () => {
+    const { rows } = await owner.query<{ name: string; volatility: string }>(
+      `SELECT DISTINCT p.proname::text AS name, p.provolatile::text AS volatility FROM pg_proc p WHERE has_function_privilege('dozor_app', p.oid, 'EXECUTE')`,
+    );
+    expect(rows.length).toBeGreaterThan(2_500);
+    const passes = rows.filter(({ name }) => statementProblem(`SELECT ${name}(1)`) === null || statementProblem(`SELECT "${name}"(1)`) === null);
+    expect(passes.length).toBeLessThan(260);
+    const names = [...new Set(passes.filter((row) => row.volatility === 'v').map((row) => row.name))];
+    // Volatile for another reason than an effect: a clock, random ids, the place holders of time_bucket_gapfill, and an internal function
+    // of Timescale with the name of to_timestamp, whose schema the filter refuses.
+    expect(names.sort()).toEqual(['clock_timestamp', 'gen_random_uuid', 'interpolate', 'locf', 'time_bucket_gapfill', 'to_timestamp']);
   });
 
   it('the app and the system role own nothing and can create nothing', async () => {

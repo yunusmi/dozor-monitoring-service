@@ -10,15 +10,15 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | 🔍 IN_REVIEW | node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures |  |
-| T-004 | Harness scripts green on Windows, .gitattributes | claude |  | 🔍 IN_REVIEW | gate GREEN; node --test: 1998 tests, 1996 pass, 0 fail, 2 skipped (macOS-only); fresh clone with autocrlf=true: all files LF, validate ok |  |
+| T-004 | Harness scripts green on Windows, .gitattributes | claude |  | 🔍 IN_REVIEW | I4 fixed: NoDefaultCurrentDirectoryInExePath for both calls; regression test fails without the fix; gate.test.mjs 61/61 |  |
 | T-005 | Gate: wrong EMPTY_TREE hash, committed files are skipped in a single-commit repo (found during T-004) | claude | T-004 | ⛔ BLOCKED | gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped | fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005 |
-| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🔍 IN_REVIEW | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
+| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🟡 IN_PROGRESS | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 
 ## Phase 2 — Foundation
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-010 | Workspace skeleton without third-party dependencies | orchestrator |  | 🔍 IN_REVIEW | pnpm install: no packages; pnpm run test (@dozor/core) starts and is covered by the gate; gate GREEN |  |
+| T-010 | Workspace skeleton without third-party dependencies | orchestrator |  | 🔍 IN_REVIEW | runner: 1 real TypeScript test green; 12 red cases exit 1 (no tests, no src, failing, syntax error, enum, empty file, only skipped, empty suite, spec name, domain without tests, loose file, process.e… |  |
 | T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⬜ TODO |  |  |
 | T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | ⬜ TODO |  |  |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | ⬜ TODO |  |  |
@@ -30,62 +30,64 @@
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
 | T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | ⬜ TODO |  |  |
-| T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024 | ⬜ TODO |  |  |
+| T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⬜ TODO |  |  |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⬜ TODO |  |  |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⬜ TODO |  |  |
-| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028 | ⬜ TODO |  |  |
-| T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025 | ⬜ TODO |  |  |
-| T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016 | ⬜ TODO |  |  |
+| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029 | ⬜ TODO |  |  |
+| T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016 | ⬜ TODO |  |  |
+| T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⬜ TODO |  |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⬜ TODO |  |  |
-| T-035 | Worker foundation: BullMQ, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034 | ⬜ TODO |  |  |
-| T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030 | ⬜ TODO |  |  |
-| T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032 | ⬜ TODO |  |  |
-| T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-032 | ⬜ TODO |  |  |
-| T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-032 | ⬜ TODO |  |  |
-| T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-032 | ⬜ TODO |  |  |
+| T-035 | Worker foundation: BullMQ, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033 | ⬜ TODO |  |  |
+| T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030, T-031 | ⬜ TODO |  |  |
+| T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
+| T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-032, T-055, T-056, T-060, T-035 | ⬜ TODO |  |  |
+| T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-032, T-055, T-060, T-090 | ⬜ TODO |  |  |
+| T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-032, T-033, T-070 | ⬜ TODO |  |  |
 | T-041 | Web environments S1 and copy dialog | frontend | T-027, T-032 | ⬜ TODO |  |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-033 | ⬜ TODO |  |  |
+| T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020 | ⬜ TODO |  |  |
+| T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020 | ⬜ TODO |  |  |
 
 ## Phase 3 — Incidents and notifications
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035 | ⬜ TODO |  |  |
+| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⬜ TODO |  |  |
 | T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⬜ TODO |  |  |
-| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050 | ⬜ TODO |  |  |
-| T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052 | ⬜ TODO |  |  |
-| T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052 | ⬜ TODO |  |  |
-| T-055 | API incidents | backend | T-025, T-012 | ⬜ TODO |  |  |
+| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⬜ TODO |  |  |
+| T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
+| T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
+| T-055 | API incidents | backend | T-025, T-012, T-051 | ⬜ TODO |  |  |
 | T-056 | WebSocket gateway | backend | T-025 | ⬜ TODO |  |  |
-| T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-055 | ⬜ TODO |  |  |
-| T-058 | Janitor, digest, shift reminders | backend | T-052 | ⬜ TODO |  |  |
+| T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-055, T-056, T-051, T-090 | ⬜ TODO |  |  |
+| T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
 
 ## Phase 4 — On-call and settings
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013 | ⬜ TODO |  |  |
-| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014 | ⬜ TODO |  |  |
+| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⬜ TODO |  |  |
+| T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-060 | ⬜ TODO |  |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-060 | ⬜ TODO |  |  |
-| T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-061 | ⬜ TODO |  |  |
+| T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-061, T-032, T-031, T-080 | ⬜ TODO |  |  |
 | T-065 | Web team: T1, T2, X2, X3 | frontend | T-027, T-031 | ⬜ TODO |  |  |
-| T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-030, T-061 | ⬜ TODO |  |  |
+| T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-030, T-061, T-053 | ⬜ TODO |  |  |
 | T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | ⬜ TODO |  |  |
 
 ## Phase 5 — Agent and checks
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033 | ⬜ TODO |  |  |
-| T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028 | ⬜ TODO |  |  |
+| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
+| T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
 | T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⬜ TODO |  |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⬜ TODO |  |  |
-| T-074 | Heartbeat receiver and runs | backend | T-025, T-011 | ⬜ TODO |  |  |
+| T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
-| T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074 | ⬜ TODO |  |  |
+| T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074, T-032 | ⬜ TODO |  |  |
 
 ## Phase 6 — Reliability and platform
 
@@ -95,7 +97,7 @@
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-080 | ⬜ TODO |  |  |
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-082 | ⬜ TODO |  |  |
-| T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032 | ⬜ TODO |  |  |
+| T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⬜ TODO |  |  |
 | T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⬜ TODO |  |  |
@@ -104,11 +106,11 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025 | ⬜ TODO |  |  |
+| T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025, T-055, T-015, T-052 | ⬜ TODO |  |  |
 | T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026 | ⬜ TODO |  |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-090 | ⬜ TODO |  |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026 | ⬜ TODO |  |  |
-| T-094 | Terraform provider and OpenAPI | implementer | T-032 | ⬜ TODO |  |  |
+| T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |
 
 ## Phase 8 — iOS
 
@@ -116,7 +118,7 @@
 |---|---|---|---|---|---|---|
 | T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-030, T-055 | ⬜ TODO |  |  |
 | T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⬜ TODO |  |  |
-| T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100 | ⬜ TODO |  |  |
+| T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-032, T-060, T-061 | ⬜ TODO |  |  |
 | T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⬜ TODO |  |  |
 | T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | ⬜ TODO |  |  |
 
@@ -127,15 +129,15 @@
 | T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-030, T-055 | ⬜ TODO |  |  |
 | T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | ⬜ TODO |  |  |
 | T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | ⬜ TODO |  |  |
-| T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110 | ⬜ TODO |  |  |
+| T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110, T-032, T-060, T-061 | ⬜ TODO |  |  |
 
 ## Phase 10 — Launch
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063 | ⬜ TODO |  |  |
-| T-121 | Security review of the whole service | reviewer | T-030, T-031, T-032, T-033, T-070 | ⬜ TODO |  |  |
-| T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120 | ⬜ TODO |  |  |
+| T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⬜ TODO |  |  |
+| T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
+| T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 
 Closed: 2 — `tasks.mjs render --scope all`
 
@@ -157,4 +159,12 @@ Closed: 2 — `tasks.mjs render --scope all`
 - **Q-15** iOS cannot be built or tested on this Windows machine (needs macOS and an Apple developer account with the Critical Alerts entitlement). Who builds it?
 - **Q-16** Severity raise Warning -> Critical on an open incident (I1 INC-144): not described in BUSINESS_LOGIC. Same incident, immediate notification?
 - **Q-17** Domain dozor.dev and store names are not verified (CONTEXT.md). Email provider, APNs and FCM accounts: which?
-- **Q-18** Should design_handoffs/ (about 22 MB with screenshots) be committed? Not committed for now
+- **Q-18** Should design_handoffs/ (16 MB with screenshots) be committed? Not committed and ignored by git for now
+- **Q-19** R2 simulation repeats the cycle 15 min after the last level, prototype 2 has last delay 0, BUSINESS_LOGIC has no rule. What is the pause before a repeat?
+- **Q-20** Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to "later". With min_locations = 2 and one point no HTTP incident ever opens
+- **Q-21** Which channels win: the routes matrix (BUSINESS_LOGIC 4), the channels of a policy step (R2) or the personal rules (X1, BUSINESS_LOGIC 6)? DATA_MODEL has no place for step channels
+- **Q-22** AI: "similar incidents" as a source and "the model sees only this incident" exclude each other (BUSINESS_LOGIC 11, N2)
+- **Q-23** Deploy link: 30 min after a deploy (BUSINESS_LOGIC 10) or 2 h (N2, EN2)?
+- **Q-24** Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key
+- **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location?
+- **Q-26** Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions

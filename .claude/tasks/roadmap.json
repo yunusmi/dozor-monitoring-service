@@ -123,7 +123,47 @@
     },
     {
       "id": "Q-18",
-      "text": "Should design_handoffs/ (about 22 MB with screenshots) be committed? Not committed for now",
+      "text": "Should design_handoffs/ (16 MB with screenshots) be committed? Not committed and ignored by git for now",
+      "status": "open"
+    },
+    {
+      "id": "Q-19",
+      "text": "R2 simulation repeats the cycle 15 min after the last level, prototype 2 has last delay 0, BUSINESS_LOGIC has no rule. What is the pause before a repeat?",
+      "status": "open"
+    },
+    {
+      "id": "Q-20",
+      "text": "Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to \"later\". With min_locations = 2 and one point no HTTP incident ever opens",
+      "status": "open"
+    },
+    {
+      "id": "Q-21",
+      "text": "Which channels win: the routes matrix (BUSINESS_LOGIC 4), the channels of a policy step (R2) or the personal rules (X1, BUSINESS_LOGIC 6)? DATA_MODEL has no place for step channels",
+      "status": "open"
+    },
+    {
+      "id": "Q-22",
+      "text": "AI: \"similar incidents\" as a source and \"the model sees only this incident\" exclude each other (BUSINESS_LOGIC 11, N2)",
+      "status": "open"
+    },
+    {
+      "id": "Q-23",
+      "text": "Deploy link: 30 min after a deploy (BUSINESS_LOGIC 10) or 2 h (N2, EN2)?",
+      "status": "open"
+    },
+    {
+      "id": "Q-24",
+      "text": "Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key",
+      "status": "open"
+    },
+    {
+      "id": "Q-25",
+      "text": "Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location?",
+      "status": "open"
+    },
+    {
+      "id": "Q-26",
+      "text": "Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions",
       "status": "open"
     }
   ],
@@ -228,11 +268,12 @@
         "gate can start pnpm/npm on Windows (found during T-010)"
       ],
       "evidence": [
-        "gate GREEN; node --test: 1998 tests, 1996 pass, 0 fail, 2 skipped (macOS-only); fresh clone with autocrlf=true: all files LF, validate ok"
+        "gate GREEN; node --test: 1998 tests, 1996 pass, 0 fail, 2 skipped (macOS-only); fresh clone with autocrlf=true: all files LF, validate ok",
+        "I4 fixed: NoDefaultCurrentDirectoryInExePath for both calls; regression test fails without the fix; gate.test.mjs 61/61"
       ],
-      "review": null,
+      "review": "round 1: changes requested - I4: a pnpm.cmd/npm.cmd in the workspace directory is run instead of the real one (false GREEN on Windows); the rest accepted",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "claude",
       "claimedAt": "2026-12-01T08:32:26.007Z"
     },
@@ -281,7 +322,7 @@
         ".claude/rules/**",
         "docs/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no {{...}} placeholders left",
         "docs/STATUS.md, docs/DECISIONS.md, docs/DEPENDENCIES.md exist",
@@ -290,9 +331,9 @@
       "evidence": [
         "no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok"
       ],
-      "review": null,
+      "review": "round 1: changes requested - missing deps, unowned paths, gaps, silent decisions",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-01T10:30:44.149Z"
     },
@@ -313,19 +354,23 @@
         "packages/core/package.json",
         "packages/core/tsconfig.json",
         "packages/core/README.md",
-        ".gitignore"
+        ".gitignore",
+        "packages/core/scripts/**",
+        "packages/core/src/smoke/**"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
         "pnpm -r test runs node:test on TypeScript without dependencies",
-        "the gate covers packages/core"
+        "the gate covers packages/core",
+        "zero tests, a domain without tests, misnamed or only skipped tests are red"
       ],
       "evidence": [
-        "pnpm install: no packages; pnpm run test (@dozor/core) starts and is covered by the gate; gate GREEN"
+        "pnpm install: no packages; pnpm run test (@dozor/core) starts and is covered by the gate; gate GREEN",
+        "runner: 1 real TypeScript test green; 12 red cases exit 1 (no tests, no src, failing, syntax error, enum, empty file, only skipped, empty suite, spec name, domain without tests, loose file, process.exit in a test)"
       ],
-      "review": null,
+      "review": "round 1: changes requested - zero tests are green (T10-1), no typecheck until T-020 (T10-2), tsconfig does not fit core tasks (T10-3), exports point at .ts sources (T10-4)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-01T10:30:44.241Z"
     },
@@ -348,7 +393,8 @@
         "two-level thresholds incl. inverted SSL",
         "cron with timezone and grace incl. DST",
         "deterministic jitter",
-        "unit tests for edges"
+        "unit tests for edges",
+        "open question Q-08 (CPU critical may be absent) is a parameter"
       ],
       "evidence": [],
       "review": null,
@@ -377,7 +423,8 @@
         "recovery only when something closed",
         "maintenance suppression",
         "agent no_data never alerts",
-        "unit tests"
+        "unit tests",
+        "open questions (Q-04 window or consecutive, Q-16 severity raise) are explicit parameters, not defaults"
       ],
       "evidence": [],
       "review": null,
@@ -407,7 +454,8 @@
         "escalation levels with repeat and cancel on ack",
         "simulate matches R2",
         "swap request rules",
-        "unit tests"
+        "unit tests",
+        "repeat delay after the last level is an explicit parameter (Q-19)"
       ],
       "evidence": [],
       "review": null,
@@ -431,12 +479,8 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "backoff 30s*2^(n-1), 5 attempts, 60 min expiry",
-        "routes event x channel",
-        "quiet hours except critical",
-        "only_on_shift",
-        "safe template renderer with variables of N5",
-        "HMAC signature",
+        "backoff 30s*2^(n-1), 60 min expiry, attempt limit as a parameter; routes event x channel; quiet hours except critical; only_on_shift; safe template renderer with variables of N5",
+        "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
         "unit tests"
       ],
       "evidence": [],
@@ -465,7 +509,8 @@
         "multi-window burn alerts",
         "90-day strip states",
         "noisy checks and on-call load",
-        "unit tests"
+        "unit tests",
+        "open question Q-09 (days per bar) is a parameter"
       ],
       "evidence": [],
       "review": null,
@@ -547,13 +592,28 @@
         "packages/ui/package.json",
         "packages/ui/tsconfig.json",
         "packages/openapi/package.json",
-        "packages/openapi/tsconfig.json"
+        "packages/openapi/tsconfig.json",
+        "packages/mailer/package.json",
+        "packages/mailer/tsconfig.json",
+        "vitest.workspace.ts",
+        ".prettierignore",
+        "apps/api/vitest.config.ts",
+        "apps/worker/vitest.config.ts",
+        "apps/agent/vitest.config.ts",
+        "apps/web/vitest.config.ts",
+        "apps/admin/vitest.config.ts",
+        "apps/status/vitest.config.ts",
+        "apps/site/vitest.config.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
-        "lint, typecheck and test run through turbo"
+        "lint, typecheck and test run through turbo",
+        "packages/core stays on node:test under strip-types (its runner is not replaced)",
+        "every package has lint, typecheck and test scripts; a package without tests is red once it has source",
+        "erasableSyntaxOnly for core; experimentalDecorators for apps/api; lint rules: core imports no node built-ins and no other domain",
+        "how apps consume @dozor/core in a built image is decided and demonstrated"
       ],
       "evidence": [],
       "review": null,
@@ -685,7 +745,9 @@
       "model": "opus",
       "deps": [
         "T-022",
-        "T-024"
+        "T-024",
+        "T-023",
+        "T-019"
       ],
       "owns": [
         "apps/api/src/app/**",
@@ -804,7 +866,8 @@
       "model": "opus",
       "deps": [
         "T-025",
-        "T-028"
+        "T-028",
+        "T-029"
       ],
       "owns": [
         "apps/api/src/modules/auth/**",
@@ -834,7 +897,9 @@
       "agent": "backend",
       "model": "opus",
       "deps": [
-        "T-025"
+        "T-025",
+        "T-029",
+        "T-016"
       ],
       "owns": [
         "apps/api/src/modules/orgs/**"
@@ -862,7 +927,9 @@
       "model": "sonnet",
       "deps": [
         "T-025",
-        "T-016"
+        "T-016",
+        "T-034",
+        "T-033"
       ],
       "owns": [
         "apps/api/src/modules/services/**"
@@ -943,7 +1010,9 @@
       "model": "sonnet",
       "deps": [
         "T-023",
-        "T-034"
+        "T-034",
+        "T-028",
+        "T-033"
       ],
       "owns": [
         "apps/worker/src/app/**",
@@ -972,7 +1041,8 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-030"
+        "T-030",
+        "T-031"
       ],
       "owns": [
         "apps/web/src/features/auth/**"
@@ -1001,7 +1071,9 @@
       "deps": [
         "T-027",
         "T-031",
-        "T-032"
+        "T-032",
+        "T-036",
+        "T-070"
       ],
       "owns": [
         "apps/web/src/features/onboarding/**"
@@ -1026,7 +1098,11 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032"
+        "T-032",
+        "T-055",
+        "T-056",
+        "T-060",
+        "T-035"
       ],
       "owns": [
         "apps/web/src/features/overview/**"
@@ -1053,7 +1129,10 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032"
+        "T-032",
+        "T-055",
+        "T-060",
+        "T-090"
       ],
       "owns": [
         "apps/web/src/features/services/**"
@@ -1079,7 +1158,9 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032"
+        "T-032",
+        "T-033",
+        "T-070"
       ],
       "owns": [
         "apps/web/src/features/checks/**"
@@ -1157,7 +1238,8 @@
       "model": "opus",
       "deps": [
         "T-012",
-        "T-035"
+        "T-035",
+        "T-016"
       ],
       "owns": [
         "apps/worker/src/incidents/**"
@@ -1213,7 +1295,8 @@
       "model": "sonnet",
       "deps": [
         "T-014",
-        "T-050"
+        "T-050",
+        "T-029"
       ],
       "owns": [
         "apps/worker/src/notifier/core/**",
@@ -1241,7 +1324,9 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-052"
+        "T-052",
+        "T-025",
+        "T-055"
       ],
       "owns": [
         "apps/worker/src/notifier/telegram/**",
@@ -1268,7 +1353,10 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-052"
+        "T-052",
+        "T-025",
+        "T-055",
+        "T-030"
       ],
       "owns": [
         "apps/worker/src/notifier/push/**",
@@ -1295,7 +1383,8 @@
       "model": "sonnet",
       "deps": [
         "T-025",
-        "T-012"
+        "T-012",
+        "T-051"
       ],
       "owns": [
         "apps/api/src/modules/incidents/**"
@@ -1348,7 +1437,10 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-055"
+        "T-055",
+        "T-056",
+        "T-051",
+        "T-090"
       ],
       "owns": [
         "apps/web/src/features/incidents/**"
@@ -1374,7 +1466,10 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-052"
+        "T-052",
+        "T-013",
+        "T-015",
+        "T-061"
       ],
       "owns": [
         "apps/worker/src/jobs/**"
@@ -1400,7 +1495,8 @@
       "model": "sonnet",
       "deps": [
         "T-025",
-        "T-013"
+        "T-013",
+        "T-052"
       ],
       "owns": [
         "apps/api/src/modules/oncall/**"
@@ -1426,7 +1522,10 @@
       "model": "sonnet",
       "deps": [
         "T-025",
-        "T-014"
+        "T-014",
+        "T-052",
+        "T-053",
+        "T-054"
       ],
       "owns": [
         "apps/api/src/modules/alerting/**"
@@ -1503,7 +1602,10 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-061"
+        "T-061",
+        "T-032",
+        "T-031",
+        "T-080"
       ],
       "owns": [
         "apps/web/src/features/alerting/**"
@@ -1557,7 +1659,8 @@
       "deps": [
         "T-027",
         "T-030",
-        "T-061"
+        "T-061",
+        "T-053"
       ],
       "owns": [
         "apps/web/src/features/profile/**"
@@ -1609,7 +1712,9 @@
       "model": "opus",
       "deps": [
         "T-025",
-        "T-033"
+        "T-033",
+        "T-032",
+        "T-050"
       ],
       "owns": [
         "apps/api/src/modules/agents/**"
@@ -1635,7 +1740,10 @@
       "model": "opus",
       "deps": [
         "T-024",
-        "T-028"
+        "T-028",
+        "T-034",
+        "T-072",
+        "T-073"
       ],
       "owns": [
         "apps/agent/src/**"
@@ -1721,7 +1829,8 @@
       "model": "sonnet",
       "deps": [
         "T-025",
-        "T-011"
+        "T-011",
+        "T-050"
       ],
       "owns": [
         "apps/api/src/modules/heartbeat/**"
@@ -1775,7 +1884,8 @@
       "deps": [
         "T-027",
         "T-070",
-        "T-074"
+        "T-074",
+        "T-032"
       ],
       "owns": [
         "apps/web/src/features/agents/**",
@@ -1912,7 +2022,10 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-032"
+        "T-032",
+        "T-060",
+        "T-061",
+        "T-090"
       ],
       "owns": [
         "apps/api/src/modules/imports/**"
@@ -2016,7 +2129,10 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-025"
+        "T-025",
+        "T-055",
+        "T-015",
+        "T-052"
       ],
       "owns": [
         "apps/api/src/modules/status/**",
@@ -2124,7 +2240,12 @@
       "agent": "implementer",
       "model": "sonnet",
       "deps": [
-        "T-032"
+        "T-032",
+        "T-055",
+        "T-060",
+        "T-061",
+        "T-080",
+        "T-090"
       ],
       "owns": [
         "packages/openapi/src/**",
@@ -2204,7 +2325,10 @@
       "agent": "mobile",
       "model": "sonnet",
       "deps": [
-        "T-100"
+        "T-100",
+        "T-032",
+        "T-060",
+        "T-061"
       ],
       "owns": [
         "apps/ios/Features/Services/**",
@@ -2359,7 +2483,10 @@
       "agent": "mobile",
       "model": "sonnet",
       "deps": [
-        "T-110"
+        "T-110",
+        "T-032",
+        "T-060",
+        "T-061"
       ],
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/services/**",
@@ -2389,7 +2516,20 @@
         "T-057",
         "T-037",
         "T-062",
-        "T-063"
+        "T-063",
+        "T-036",
+        "T-038",
+        "T-039",
+        "T-040",
+        "T-041",
+        "T-051",
+        "T-052",
+        "T-064",
+        "T-065",
+        "T-071",
+        "T-081",
+        "T-091",
+        "T-092"
       ],
       "owns": [
         "e2e/**"
@@ -2410,14 +2550,25 @@
       "phase": 10,
       "priority": "P1",
       "title": "Security review of the whole service",
-      "agent": "reviewer",
+      "agent": "orchestrator",
       "model": "opus",
       "deps": [
         "T-030",
         "T-031",
         "T-032",
         "T-033",
-        "T-070"
+        "T-070",
+        "T-053",
+        "T-054",
+        "T-055",
+        "T-056",
+        "T-071",
+        "T-074",
+        "T-075",
+        "T-082",
+        "T-084",
+        "T-086",
+        "T-090"
       ],
       "owns": [
         "docs/security/**"
@@ -2441,7 +2592,8 @@
       "agent": "implementer",
       "model": "sonnet",
       "deps": [
-        "T-120"
+        "T-120",
+        "T-121"
       ],
       "owns": [
         "infra/prod/**"
@@ -2451,6 +2603,64 @@
         "no secrets in images",
         "backup and restore rehearsed locally",
         "rollback plan"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-019",
+      "phase": 2,
+      "priority": "P0",
+      "title": "core under the toolchain: typecheck, lint, shared time helpers",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-011",
+        "T-012",
+        "T-013",
+        "T-014",
+        "T-015",
+        "T-016",
+        "T-020"
+      ],
+      "owns": [
+        "packages/core/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "tsc --noEmit and ESLint are green on packages/core",
+        "duplicated timezone code of checks and oncall is merged into src/time",
+        "no behaviour changes: existing tests untouched except imports"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-029",
+      "phase": 2,
+      "priority": "P0",
+      "title": "packages/mailer: SMTP sender used by auth, invites and the notifier",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-020"
+      ],
+      "owns": [
+        "packages/mailer/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "sends to Mailpit locally",
+        "header injection is impossible",
+        "addresses are not logged"
       ],
       "evidence": [],
       "review": null,

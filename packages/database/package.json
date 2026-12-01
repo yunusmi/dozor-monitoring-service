@@ -9,19 +9,24 @@
   "scripts": {
     "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
     "typecheck": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts guard && tsc --noEmit",
-    "test": "vitest run --config ../../vitest.workspace.ts"
+    "test": "vitest run --config ../../vitest.workspace.ts",
+    "db:migrate": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts sequelize db:migrate",
+    "db:rollback": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts sequelize db:migrate:undo",
+    "db:seed": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts sequelize db:seed:all",
+    "db:status": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts sequelize db:migrate:status"
   },
   "dependencies": {
     "@dozor/contracts": "workspace:*",
     "@dozor/core": "workspace:*",
-    "drizzle-orm": "0.45.4",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "pg-hstore": "2.3.4",
+    "sequelize": "6.37.8"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",
-    "drizzle-kit": "0.31.11",
     "eslint": "9.39.5",
+    "sequelize-cli": "6.6.5",
     "typescript": "6.0.3",
     "vite": "8.4.0",
     "vitest": "5.1.2"

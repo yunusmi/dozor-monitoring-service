@@ -1,0 +1,8 @@
+// The connection comes only from `--url` of the db:* scripts. The config file holds no connection and throws when it is loaded.
+const path = require('node:path');
+
+module.exports = {
+  config: path.resolve(__dirname, 'config', 'config.cjs'),
+  'migrations-path': path.resolve(__dirname, 'migrations'),
+  'seeders-path': path.resolve(__dirname, 'seeders'),
+};

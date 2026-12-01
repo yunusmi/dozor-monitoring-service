@@ -240,13 +240,12 @@ test('Q-51: viewing opens no company-level data to a limited member, and the gen
 
 // ---- objects in environments ----
 
-const service = (envIds: ObjectEnvs, checkEnvIds: readonly string[] = []) => ({ kind: 'service' as const, envIds, checkEnvIds });
-const inService = <K extends 'check' | 'incident' | 'deploy'>(kind: K) => (envIds: ObjectEnvs, serviceEnvIds: ObjectEnvs) => ({ kind, envIds, serviceEnvIds });
-const check = inService('check');
-const deploy = inService('deploy');
-const incidentOf = inService('incident');
+const service = (envIds: readonly string[], checkEnvIds: readonly string[] = []) => ({ kind: 'service' as const, envIds, checkEnvIds });
+const check = (envIds: ObjectEnvs, serviceEnvIds: readonly string[]) => ({ kind: 'check' as const, envIds, serviceEnvIds });
+const incidentOf = (envIds: ObjectEnvs, serviceEnvIds: readonly string[]) => ({ kind: 'incident' as const, envIds, serviceEnvIds });
+const deploy = (envIds: readonly string[], serviceEnvIds: readonly string[]) => ({ kind: 'deploy' as const, envIds, serviceEnvIds });
 // An incident without a service.
-const incident = (envIds: ObjectEnvs) => incidentOf(envIds, null);
+const incident = (envIds: readonly string[]) => ({ kind: 'incident' as const, envIds, service: 'none' as const });
 const rule = (envIds: ObjectEnvs): ChangedObject => ({ kind: 'rule', envIds });
 const HIDDEN = { visible: false, envIds: [] };
 const shown = (...ids: string[]) => ({ visible: true, envIds: ids });
@@ -261,13 +260,13 @@ test('Q-51: an object is seen with at least one environment in scope, and only t
       assert.deepEqual(objectView(dev, make(['prod']), COMPANY), HIDDEN);
       assert.deepEqual(objectView(dev, make(['stage', 'prod']), COMPANY), HIDDEN);
       assert.deepEqual(objectView(dev, make([]), COMPANY), HIDDEN);
-      assert.deepEqual(objectView(dev, make(null), COMPANY), shown('dev'));
+      assert.deepEqual(objectView(dev, make(COMPANY), COMPANY), shown('dev'));
       assert.deepEqual(objectView(two, make(['prod', 'stage', 'dev']), COMPANY), shown('dev', 'prod'));
-      assert.deepEqual(objectView(two, make(null), COMPANY), shown('dev', 'prod'));
-      assert.deepEqual(objectView(limited(role, []), make(null), COMPANY), HIDDEN);
-      assert.deepEqual(objectView(limited(role, ['gone']), make(null), COMPANY), HIDDEN);
+      assert.deepEqual(objectView(two, make(COMPANY), COMPANY), shown('dev', 'prod'));
+      assert.deepEqual(objectView(limited(role, []), make(COMPANY), COMPANY), HIDDEN);
+      assert.deepEqual(objectView(limited(role, ['gone']), make(COMPANY), COMPANY), HIDDEN);
       assert.deepEqual(objectView(all(role), make(['prod', 'dev']), COMPANY), shown('dev', 'prod'));
-      assert.deepEqual(objectView(all(role), make(null), COMPANY), shown('dev', 'stage', 'prod'));
+      assert.deepEqual(objectView(all(role), make(COMPANY), COMPANY), shown('dev', 'stage', 'prod'));
     }
   }
 });
@@ -293,13 +292,13 @@ test('a check without its own environments has those of its service, for seeing 
   assert.deepEqual(objectView(dev, check(null, ['dev', 'prod']), COMPANY), shown('dev'));
   // Not the environments of the company: the service is in prod only, so there is nothing to see in dev.
   assert.deepEqual(objectView(dev, check(null, ['prod']), COMPANY), HIDDEN);
-  assert.deepEqual(objectView(dev, check(null, null), COMPANY), shown('dev'));
+  assert.deepEqual(objectView(dev, check(null, []), COMPANY), HIDDEN);
   assert.deepEqual(objectView(dev, check(['prod'], ['dev', 'prod']), COMPANY), HIDDEN);
   assert.deepEqual(objectView(dev, check(['dev'], ['dev', 'prod']), COMPANY), shown('dev'));
   const same = (c: ChangedObject): ObjectChange => ({ before: c, after: c });
   assert.equal(canChange(dev, 'checks.manage', same(check(null, ['dev']))), true);
   assert.equal(canChange(dev, 'checks.manage', same(check(null, ['dev', 'prod']))), false);
-  assert.equal(canChange(dev, 'checks.manage', same(check(null, null))), false);
+  assert.equal(canChange(dev, 'checks.manage', same(check(null, []))), false);
   assert.equal(canChange(dev, 'checks.manage', same(check(['dev'], ['dev', 'prod']))), true);
   // Dropping the list makes the check inherit prod.
   assert.equal(canChange(dev, 'checks.manage', { before: check(['dev'], ['dev', 'prod']), after: check(null, ['dev', 'prod']) }), false);
@@ -310,14 +309,14 @@ test('no environment of another company comes back, and an unlimited subject see
   assert.deepEqual(objectView(limited('viewer', ['foreign']), service(['foreign']), COMPANY), HIDDEN);
   assert.deepEqual(objectView(all('viewer'), service(['foreign', 'prod']), COMPANY), shown('prod'));
   assert.deepEqual(objectView(all('viewer'), service([]), COMPANY), { visible: true, envIds: [] });
-  assert.deepEqual(objectView(limited('viewer', ['dev']), service(null), []), HIDDEN);
+  assert.deepEqual(objectView(limited('viewer', ['dev']), service(['dev']), []), HIDDEN);
 });
 
 test('objectView: an unlimited owner sees everything; a malformed scope does not match ids by its letters', () => {
   assert.deepEqual(objectView(all('owner'), service(['dev', 'prod']), COMPANY), shown('dev', 'prod'));
-  assert.deepEqual(objectView(all('owner'), check(null, null), COMPANY), shown('dev', 'stage', 'prod'));
+  assert.deepEqual(objectView(all('owner'), check(null, COMPANY), COMPANY), shown('dev', 'stage', 'prod'));
   for (const envScope of ['invalid', 'i', undefined] as unknown as EnvScope[]) {
-    assert.deepEqual(objectView({ role: 'admin', envScope }, service(null), ['i', 'n', 'invalid']), HIDDEN);
+    assert.deepEqual(objectView({ role: 'admin', envScope }, service(['i', 'n', 'invalid']), ['i', 'n', 'invalid']), HIDDEN);
   }
 });
 
@@ -326,14 +325,14 @@ test('objectView: unknown roles, corrupt owners, malformed scopes, objects and l
     assert.deepEqual(objectView(subject, service(['dev']), COMPANY), HIDDEN, JSON.stringify(subject));
   }
   for (const envScope of [undefined, 'dev', {}, [1], [''], new Array<string>(1)] as unknown as EnvScope[]) {
-    assert.deepEqual(objectView({ role: 'admin', envScope }, service(null), COMPANY), HIDDEN, JSON.stringify(envScope));
+    assert.deepEqual(objectView({ role: 'admin', envScope }, service(COMPANY), COMPANY), HIDDEN, JSON.stringify(envScope));
   }
   const lists = [undefined, 'dev', {}, 0, [1], ['dev', ''], new Array<string>(1)] as unknown as string[][];
   for (const subject of [all('owner'), limited('viewer', ['dev'])]) {
     for (const list of lists) {
       for (const object of [service(list), incident(list), check(list, ['dev']), check(null, list), check(['dev'], list), incidentOf(['dev'], list)]) assert.deepEqual(objectView(subject, object, COMPANY), HIDDEN, JSON.stringify(object));
       assert.deepEqual(objectView(subject, service(['dev']), list), HIDDEN, JSON.stringify(list));
-      assert.deepEqual(objectView(subject, service(null), list), HIDDEN, JSON.stringify(list));
+      assert.deepEqual(objectView(subject, incident(['dev']), list), HIDDEN, JSON.stringify(list));
     }
     // An agent and a secret have environments too, but they are company-level.
     for (const kind of ['agent', 'secret', 'status_page', 'rule', 'deploy', undefined]) {
@@ -352,14 +351,14 @@ test('Q-51: seeing a part gives no right to change, and a change needs the envir
     [{ before: both, after: both }, false],
     [{ before: both, after: service(['dev']) }, false], // taking prod away
     [{ before: service(['dev']), after: both }, false], // widening into prod
-    [{ before: service(['dev']), after: service(null) }, false],
-    [{ before: service(null), after: service(['dev']) }, false],
+    [{ before: service(['dev']), after: service(COMPANY) }, false],
+    [{ before: service(COMPANY), after: service(['dev']) }, false],
     [{ before: service(['dev']), after: service(['dev']) }, true],
-    [{ before: null, after: service(['dev']) }, true],
-    [{ before: null, after: both }, false],
-    [{ before: null, after: service(null) }, false],
-    [{ before: service(['dev']), after: null }, true],
-    [{ before: both, after: null }, false],
+    [{ before: 'new', after: service(['dev']) }, true],
+    [{ before: 'new', after: both }, false],
+    [{ before: 'new', after: service(COMPANY) }, false],
+    [{ before: service(['dev']), after: 'deleted' }, true],
+    [{ before: both, after: 'deleted' }, false],
     [{ before: service(['dev']), after: service([]) }, false],
     [{ before: service([]), after: service(['dev']) }, false],
   ];
@@ -390,8 +389,8 @@ test('T4: every action is about one kind of object, on both sides', () => {
         const own = kind === KIND_OF[action];
         const object = IN_DEV[kind];
         assert.equal(canChange(subject, action, { before: object, after: object }), own, `${action} ${kind}`);
-        assert.equal(canChange(subject, action, { before: null, after: object }), own, `${action} ${kind}`);
-        assert.equal(canChange(subject, action, { before: object, after: null }), own, `${action} ${kind}`);
+        assert.equal(canChange(subject, action, { before: 'new', after: object }), own, `${action} ${kind}`);
+        assert.equal(canChange(subject, action, { before: object, after: 'deleted' }), own, `${action} ${kind}`);
         for (const other of KINDS.filter((k) => k !== kind)) {
           assert.equal(canChange(subject, action, { before: object, after: IN_DEV[other] }), false, `${action} ${kind} ${other}`);
         }
@@ -404,9 +403,9 @@ test('canChange: no sides, malformed sides and actions of the other groups are d
   const good = service(['dev']);
   const badLists = [undefined, 'dev', 0, {}, [1], [''], new Array<string>(1)] as unknown as string[][];
   for (const subject of [all('owner'), limited('engineer', ['dev'])]) {
-    assert.equal(canChange(subject, 'services.manage', { before: null, after: null }), false);
+    assert.equal(canChange(subject, 'services.manage', { before: 'new', after: 'deleted' }), false);
     const cases: [string, ChangedObject, unknown[]][] = [
-      ['services.manage', good, [undefined, { kind: 'agent', envIds: ['dev'] }, { kind: 'service', envIds: ['dev'] }, { kind: 'service', envIds: ['dev'], checkEnvIds: null }, ...badLists.flatMap((l) => [service(l), service(['dev'], l ?? null)])]],
+      ['services.manage', good, [undefined, { kind: 'agent', envIds: ['dev'] }, { kind: 'service', envIds: ['dev'] }, { kind: 'service', envIds: ['dev'], checkEnvIds: null }, ...badLists.flatMap((l) => [service(l), { ...good, checkEnvIds: l }])]],
       ['checks.manage', IN_DEV.check, [undefined, { kind: 'check', envIds: ['dev'] }, ...badLists.flatMap((l) => [check(l, ['dev']), check(['dev'], l), check(null, l)])]],
       ['incidents.ack', IN_DEV.incident, [{ kind: 'incident', envIds: ['dev'] }, ...badLists.flatMap((l) => [incidentOf(l, ['dev']), incidentOf(['dev'], l)])]],
       ['deploys.mark', IN_DEV.deploy, [{ kind: 'deploy', envIds: ['dev'] }, ...badLists.flatMap((l) => [deploy(l, ['dev']), deploy(['dev'], l)])]],
@@ -415,7 +414,7 @@ test('canChange: no sides, malformed sides and actions of the other groups are d
     for (const [action, fine, bad] of cases) {
       assert.equal(canChange(subject, action, { before: fine, after: fine }), true, action);
       for (const object of bad as ChangedObject[]) {
-        for (const change of [{ before: object, after: fine }, { before: fine, after: object }, { before: null, after: object }, { before: object, after: null }, { before: object, after: object }]) {
+        for (const change of [{ before: object, after: fine }, { before: fine, after: object }, { before: 'new' as const, after: object }, { before: object, after: 'deleted' as const }, { before: object, after: object }]) {
           assert.equal(canChange(subject, action, change), false, `${action} ${JSON.stringify(change)}`);
         }
       }
@@ -440,8 +439,9 @@ test('canChange: unknown roles, corrupt owners, malformed scopes and the role it
 
 // ---- T1: an object never gets around the environments of its service ----
 
-const IN_SERVICE: [string, (envIds: ObjectEnvs, serviceEnvIds: ObjectEnvs) => ChangedObject][] = [
-  ['checks.manage', check], ['checks.test', check], ['incidents.create', incidentOf], ['incidents.ack', incidentOf], ['deploys.mark', deploy],
+const IN_SERVICE: [string, (envIds: ObjectEnvs, serviceEnvIds: readonly string[]) => ChangedObject][] = [
+  ['checks.manage', check], ['checks.test', check], ['incidents.create', incidentOf], ['incidents.ack', incidentOf],
+  ['deploys.mark', (envIds, serviceEnvIds) => deploy(envIds as readonly string[], serviceEnvIds)],
 ];
 
 test('T1: nobody puts a check, an incident or a deploy into an environment its service is not in', () => {
@@ -452,20 +452,20 @@ test('T1: nobody puts a check, an incident or a deploy into an environment its s
       const label = `${action} ${JSON.stringify(subject)}`;
       const ok = make(['dev'], ['dev']);
       // create, move, narrow the service under it, no environment at all
-      assert.equal(canChange(subject, action, { before: null, after: make(['dev'], ['prod']) }), false, label);
-      assert.equal(canChange(subject, action, { before: null, after: make(['dev'], []) }), false, label);
-      assert.equal(canChange(subject, action, { before: null, after: make([], ['dev']) }), false, label);
-      assert.equal(canChange(subject, action, { before: null, after: make(['dev', 'prod'], ['dev']) }), false, label);
+      assert.equal(canChange(subject, action, { before: 'new', after: make(['dev'], ['prod']) }), false, label);
+      assert.equal(canChange(subject, action, { before: 'new', after: make(['dev'], []) }), false, label);
+      assert.equal(canChange(subject, action, { before: 'new', after: make([], ['dev']) }), false, label);
+      assert.equal(canChange(subject, action, { before: 'new', after: make(['dev', 'prod'], ['dev']) }), false, label);
       assert.equal(canChange(subject, action, { before: ok, after: make(['dev'], ['prod']) }), false, label);
       assert.equal(canChange(subject, action, { before: ok, after: make([], ['dev']) }), false, label);
       assert.equal(canChange(subject, action, { before: ok, after: make(['dev'], ['dev']) }), true, label);
-      assert.equal(canChange(subject, action, { before: null, after: ok }), true, label);
+      assert.equal(canChange(subject, action, { before: 'new', after: ok }), true, label);
     }
-    // A service in every environment, or none at all, sets no limit.
-    assert.equal(canChange(dev, action, { before: null, after: make(['dev'], null) }), true, action);
-    assert.equal(canChange(dev, action, { before: null, after: make(null, ['dev']) }), true, action);
-    assert.equal(canChange(dev, action, { before: null, after: make(null, ['prod']) }), false, action);
-    assert.equal(canChange(dev, action, { before: null, after: make(null, []) }), false, action);
+    assert.equal(canChange(dev, action, { before: 'new', after: make(['dev'], COMPANY) }), true, action);
+    // A deploy has an environment of its own, it takes over none.
+    assert.equal(canChange(dev, action, { before: 'new', after: make(null, ['dev']) }), action !== 'deploys.mark', action);
+    assert.equal(canChange(dev, action, { before: 'new', after: make(null, ['prod']) }), false, action);
+    assert.equal(canChange(dev, action, { before: 'new', after: make(null, []) }), false, action);
     // Moving into a service the subject does not cover, by inheritance.
     assert.equal(canChange(dev, action, { before: make(null, ['dev']), after: make(null, ['dev', 'prod']) }), false, action);
   }
@@ -476,16 +476,16 @@ test('T1: what is already out of step is closed to limited subjects, kept and re
     const stray = make(['dev'], ['prod']);
     const stray2 = make(['stage', 'dev'], ['prod', 'dev']);
     for (const subject of [limited('engineer', ['dev']), limited('engineer', ['dev', 'stage', 'prod'])]) {
-      for (const after of [stray, make(['prod'], ['prod']), null]) assert.equal(canChange(subject, action, { before: stray, after }), false, action);
+      for (const after of [stray, make(['prod'], ['prod']), 'deleted' as const]) assert.equal(canChange(subject, action, { before: stray, after }), false, action);
     }
     const admin = all('admin');
     assert.equal(canChange(admin, action, { before: stray, after: stray }), true, `${action}: an incident can be closed`);
-    assert.equal(canChange(admin, action, { before: stray, after: null }), true, action);
+    assert.equal(canChange(admin, action, { before: stray, after: 'deleted' }), true, action);
     assert.equal(canChange(admin, action, { before: stray, after: make(['prod'], ['prod']) }), true, action);
     assert.equal(canChange(admin, action, { before: stray2, after: make(['dev', 'stage'], ['dev', 'prod']) }), true, 'the same place in another order');
     // Not a way to another wrong place, nor from a good place to a list of nothing.
     assert.equal(canChange(admin, action, { before: make(null, []), after: make([], []) }), false, action);
-    assert.equal(canChange(admin, action, { before: make(null, []), after: make(null, []) }), true, action);
+    assert.equal(canChange(admin, action, { before: make(null, []), after: make(null, []) }), action !== 'deploys.mark', action);
     assert.equal(canChange(admin, action, { before: stray, after: make(['dev'], ['prod', 'stage']) }), false, action);
     assert.equal(canChange(admin, action, { before: stray, after: make(['dev', 'stage'], ['prod']) }), false, action);
     assert.equal(canChange(admin, action, { before: stray, after: make(['dev'], ['stage']) }), false, action);
@@ -497,21 +497,21 @@ test('T1: a service reaches its checks: deleting or changing it needs their envi
   const dev = limited('engineer', ['dev']);
   const withProd = service(['dev'], ['prod']);
   const wide = service(['dev', 'prod'], ['prod']);
-  for (const after of [null, withProd, service(['dev']), service(['dev'], ['dev'])]) {
+  for (const after of ['deleted' as const, withProd, service(['dev']), service(['dev'], ['dev'])]) {
     assert.equal(canChange(dev, 'services.manage', { before: withProd, after }), false, JSON.stringify(after));
     assert.equal(canChange(limited('engineer', ['dev', 'prod']), 'services.manage', { before: withProd, after }), false, JSON.stringify(after));
     assert.equal(canChange(all('admin'), 'services.manage', { before: withProd, after }), true, JSON.stringify(after));
   }
-  assert.equal(canChange(dev, 'services.manage', { before: service(['dev'], ['dev']), after: null }), true);
-  assert.equal(canChange(limited('engineer', ['dev', 'prod']), 'services.manage', { before: wide, after: null }), true);
+  assert.equal(canChange(dev, 'services.manage', { before: service(['dev'], ['dev']), after: 'deleted' }), true);
+  assert.equal(canChange(limited('engineer', ['dev', 'prod']), 'services.manage', { before: wide, after: 'deleted' }), true);
   // An environment is not taken from a service while a check names it, not even by an administrator.
   for (const subject of [dev, limited('engineer', ['dev', 'prod']), all('admin')]) {
     assert.equal(canChange(subject, 'services.manage', { before: wide, after: service(['dev'], ['prod']) }), false);
-    assert.equal(canChange(subject, 'services.manage', { before: null, after: withProd }), false);
+    assert.equal(canChange(subject, 'services.manage', { before: 'new', after: withProd }), false);
     assert.equal(canChange(subject, 'services.manage', { before: service(['dev']), after: withProd }), false);
   }
   assert.equal(canChange(all('admin'), 'services.manage', { before: wide, after: service(['dev']) }), true);
-  assert.equal(canChange(all('admin'), 'services.manage', { before: null, after: service(null, ['prod']) }), true);
+  assert.equal(canChange(all('admin'), 'services.manage', { before: 'new', after: service(COMPANY, ['prod']) }), true);
   assert.equal(canChange(all('admin'), 'services.manage', { before: withProd, after: service(['dev'], ['stage']) }), false);
 });
 
@@ -521,7 +521,7 @@ test('T1: the view is the intersection with the service', () => {
     assert.deepEqual(objectView(dev, make(['dev'], ['prod']), COMPANY), HIDDEN);
     assert.deepEqual(objectView(dev, make(['dev', 'prod'], ['prod']), COMPANY), HIDDEN);
     assert.deepEqual(objectView(dev, make(['dev', 'prod'], ['dev']), COMPANY), shown('dev'));
-    assert.deepEqual(objectView(dev, make(['dev'], null), COMPANY), shown('dev'));
+    assert.deepEqual(objectView(dev, make(['dev'], COMPANY), COMPANY), shown('dev'));
     assert.deepEqual(objectView(dev, make(null, ['dev', 'prod']), COMPANY), shown('dev'));
     assert.deepEqual(objectView(dev, make(null, ['prod']), COMPANY), HIDDEN);
     assert.deepEqual(objectView(dev, make(['dev'], []), COMPANY), HIDDEN);
@@ -531,27 +531,296 @@ test('T1: the view is the intersection with the service', () => {
   }
 });
 
+// ---- B1: null, undefined and a missing property never widen access ----
+
+// What a query, a join without rows, a forgotten column or a wrong mapping hands over instead of a list.
+const NOT_LISTS: [string, unknown][] = [
+  ['null', null], ['undefined', undefined], ['all', 'all'], ['new', 'new'], ['empty text', ''], ['a text', 'dev'], ['an object', {}], ['zero', 0], ['false', false],
+  ['a set', new Set(['dev'])], ['a hole', new Array<string>(1)], ['null inside', [null]], ['null after an id', ['dev', null]], ['undefined inside', ['dev', undefined]],
+];
+const missing = (object: object, property: string): unknown => Object.fromEntries(Object.entries(object).filter(([key]) => key !== property));
+const broken = (object: object, property: string): [string, unknown][] => [
+  ...NOT_LISTS.map(([name, value]): [string, unknown] => [`${property} ${name}`, { ...object, [property]: value }]),
+  [`${property} missing`, missing(object, property)],
+];
+const EVERYBODY = [limited('engineer', ['dev']), limited('admin', COMPANY), all('engineer'), all('owner')];
+const SOUND: [string, string, ChangedObject][] = [
+  ['services.manage', 'services:write', service(['dev'], ['dev'])],
+  ['checks.manage', 'checks:write', check(['dev'], ['dev'])],
+  ['checks.test', 'checks:write', check(null, ['dev'])],
+  ['incidents.create', 'incidents:write', incidentOf(['dev'], ['dev'])],
+  ['incidents.ack', 'incidents:write', incidentOf(null, ['dev'])],
+  ['incidents.resolve', 'incidents:write', incident(['dev'])],
+  ['deploys.mark', 'deploys:write', deploy(['dev'], ['dev'])],
+  ['rules.manage', 'rules:write', rule(['dev'])],
+];
+// The only places where null means something: the own list of a check and an incident of a service, and of a rule.
+const NULL_IS_FINE = new Set(['check envIds null', 'incident envIds null', 'rule envIds null']);
+
+test('B1: a list that is not one is refused for create, move, delete and view, for every kind and everybody', () => {
+  const token: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope: null, expiresAt: null };
+  let refused = 0;
+  for (const [action, scope, sound] of SOUND) {
+    for (const property of ['envIds', 'serviceEnvIds', 'checkEnvIds', 'service'].filter((p) => p in sound)) {
+      for (const [name, object] of broken(sound, property)) {
+        const bad = object as ChangedObject;
+        const noService = 'service' in sound;
+        if (NULL_IS_FINE.has(`${sound.kind} ${name}`) && !noService) continue;
+        for (const who of EVERYBODY) {
+          const label = `${action} ${name} ${JSON.stringify(who)}`;
+          const changes: ObjectChange[] = [
+            { before: 'new', after: bad }, { before: bad, after: 'deleted' }, { before: sound, after: bad }, { before: bad, after: sound }, { before: bad, after: bad },
+          ];
+          for (const change of changes) {
+            assert.equal(canChange(who, action, change), false, label);
+            assert.equal(tokenCanChange(token, scope, 0, change, who), false, label);
+            refused++;
+          }
+          if (property === 'checkEnvIds') continue; // Not asked for by the view.
+          assert.deepEqual(objectView(who, bad as ViewedObject, COMPANY), HIDDEN, label);
+          for (const reads of ['metrics:read', 'incidents:read']) assert.deepEqual(tokenObjectView(token, reads, 0, bad as ViewedObject, COMPANY, who), HIDDEN, label);
+        }
+      }
+    }
+    for (const who of EVERYBODY) {
+      assert.equal(canChange(who, action, { before: sound, after: sound }), true, `${action} ${JSON.stringify(who)}`);
+      assert.equal(canChange(who, action, { before: 'new', after: sound }), true, `${action} ${JSON.stringify(who)}`);
+    }
+  }
+  assert.ok(refused > 2000, String(refused));
+});
+
+test('B1: a service without rows is in no environment: closed to limited subjects, sound for the others', () => {
+  const dev = limited('engineer', ['dev']);
+  assert.deepEqual(objectView(dev, service([]), COMPANY), HIDDEN);
+  assert.equal(canChange(dev, 'services.manage', { before: service([]), after: service(['dev']) }), false);
+  assert.equal(canChange(all('admin'), 'services.manage', { before: service([]), after: service(['dev']) }), true);
+  for (const object of [check(null, []), check(['dev'], [])]) {
+    assert.deepEqual(objectView(dev, object, COMPANY), HIDDEN);
+    assert.equal(canChange(dev, 'checks.manage', { before: 'new', after: object }), false);
+    assert.equal(canChange(dev, 'checks.manage', { before: check(['dev'], ['dev']), after: object }), false);
+  }
+  for (const object of [incidentOf(null, []), incidentOf(['dev'], [])]) assert.equal(canChange(dev, 'incidents.create', { before: 'new', after: object }), false);
+  assert.equal(canChange(dev, 'deploys.mark', { before: 'new', after: deploy(['dev'], []) }), false);
+});
+
+test('B1: an incident without a service says so, and nothing else may', () => {
+  const dev = limited('engineer', ['dev']);
+  assert.equal(canChange(dev, 'incidents.create', { before: 'new', after: incident(['dev']) }), true);
+  assert.equal(canChange(dev, 'incidents.create', { before: 'new', after: incident(['dev', 'prod']) }), false);
+  assert.deepEqual(objectView(dev, incident(['dev', 'prod']), COMPANY), shown('dev'));
+  for (const who of EVERYBODY) {
+    // There is no service to take the environments from.
+    const nowhere = { kind: 'incident', envIds: null, service: 'none' } as unknown as ChangedObject;
+    assert.equal(canChange(who, 'incidents.create', { before: 'new', after: nowhere }), false);
+    assert.deepEqual(objectView(who, nowhere as ViewedObject, COMPANY), HIDDEN);
+    for (const [action, kind] of [['checks.manage', 'check'], ['deploys.mark', 'deploy']] as const) {
+      for (const rest of [{ service: 'none' }, { service: 'none', serviceEnvIds: ['dev'] }, { serviceEnvIds: 'none' }]) {
+        const object = { kind, envIds: ['dev'], ...rest } as unknown as ChangedObject;
+        assert.equal(canChange(who, action, { before: 'new', after: object }), false, kind);
+        assert.deepEqual(objectView(who, object as ViewedObject, COMPANY), HIDDEN, kind);
+      }
+    }
+    // Both a service and none, or a service that is not known.
+    for (const rest of [{ service: 'none', serviceEnvIds: ['dev'] }, { service: 'none', serviceEnvIds: ['prod'] }, { service: 'none', serviceEnvIds: null }, { service: 'none', serviceEnvIds: undefined }, { service: null }, { service: undefined }, { service: 'x', serviceEnvIds: ['dev'] }, { service: undefined, serviceEnvIds: ['dev'] }, {}]) {
+      const object = { kind: 'incident', envIds: ['dev'], ...rest } as unknown as ChangedObject;
+      assert.equal(canChange(who, 'incidents.create', { before: 'new', after: object }), false, JSON.stringify(rest));
+      assert.deepEqual(objectView(who, object as ViewedObject, COMPANY), HIDDEN, JSON.stringify(rest));
+    }
+    // An empty list of its own is a list of nothing, for everybody.
+    assert.equal(canChange(who, 'incidents.create', { before: 'new', after: incident([]) }), false);
+  }
+});
+
+test('B1: a rule of every environment (null) and of none belongs to unlimited subjects', () => {
+  for (const who of [limited('engineer', ['dev']), limited('admin', COMPANY), all('engineer'), all('owner')]) {
+    const unlimited = who.envScope === null;
+    for (const odd of [rule(null), rule([])]) {
+      for (const change of [{ before: 'new', after: odd }, { before: odd, after: 'deleted' }, { before: odd, after: odd }, { before: rule(['dev']), after: odd }, { before: odd, after: rule(['dev']) }] as ObjectChange[]) {
+        assert.equal(canChange(who, 'rules.manage', change), unlimited, JSON.stringify([who, change]));
+      }
+    }
+  }
+});
+
+test('B1: an object that was not loaded does not pass for a new or a deleted one', () => {
+  const sound = check(['dev'], ['dev']);
+  const token: TokenSubject = { scopes: ['checks:write'], envScope: null, expiresAt: null };
+  const odd = [null, undefined, '', 'deleted', 'none', 0, false, {}, []];
+  for (const who of EVERYBODY) {
+    const ask = (change: unknown) => [canChange(who, 'checks.manage', change as ObjectChange), tokenCanChange(token, 'checks:write', 0, change as ObjectChange, who)];
+    for (const value of odd) {
+      assert.deepEqual(ask({ before: value, after: sound }), [false, false], String(value));
+      assert.deepEqual(ask({ before: value, after: 'deleted' }), [false, false], String(value));
+    }
+    for (const value of [...odd.filter((x) => x !== 'deleted'), 'new']) {
+      assert.deepEqual(ask({ before: sound, after: value }), [false, false], String(value));
+      assert.deepEqual(ask({ before: 'new', after: value }), [false, false], String(value));
+    }
+    for (const change of [{}, { before: sound }, { after: sound }, { before: 'new', after: 'deleted' }]) assert.deepEqual(ask(change), [false, false], JSON.stringify(change));
+    assert.deepEqual(ask({ before: 'new', after: sound }), [true, true]);
+    assert.deepEqual(ask({ before: sound, after: 'deleted' }), [true, true]);
+  }
+});
+
+test('B1: the other inputs where a missing value must not widen: scopes, memberships, contexts', () => {
+  const nothing = [undefined, '', 0, false, {}, 'all', 'dev', new Set(['dev'])] as unknown as EnvScope[];
+  const change: ObjectChange = { before: 'new', after: check(['dev'], ['dev']) };
+  for (const envScope of nothing) {
+    const subject = { role: 'admin', envScope };
+    const token: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope, expiresAt: null };
+    for (const action of ACTIONS) assert.equal(can(subject, action, { envIds: ['dev'], companyEnvIds: COMPANY }), false, action);
+    assert.equal(canChange(subject, 'checks.manage', change), false);
+    assert.deepEqual(objectView(subject, service(['dev']), COMPANY), HIDDEN);
+    assert.deepEqual(visibleEnvironmentIds(subject, COMPANY), []);
+    assert.equal(tokenCan(token, 'checks:write', 0, envs('dev'), all('admin')), false);
+    assert.equal(tokenCanChange(token, 'checks:write', 0, change, all('admin')), false);
+    assert.equal(tokenCanChange({ ...token, envScope: null }, 'checks:write', 0, change, subject), false);
+    assert.deepEqual(validateInvite(all('admin'), 'viewer', envScope, null), ['env_scope_invalid']);
+    assert.deepEqual(validateMemberUpdate(all('admin'), all('viewer'), 'viewer', envScope, 1), ['env_scope_invalid']);
+    assert.deepEqual(validateTokenGrant(all('admin'), ['metrics:read'], envScope, null, 0), [{ code: 'env_scope_invalid' }]);
+    assert.deepEqual(validateInviteAcceptance({ role: 'viewer', envScope, expiresAt: 10, acceptedAt: null }, null, 0, all('admin')), ['env_scope_invalid']);
+    assert.ok(validateOwnershipTransfer(all('owner'), { role: 'admin', envScope }, false).includes('transfer_target_limited'));
+  }
+  // A left join that found no membership: the role is NULL together with the scope.
+  for (const role of [null, undefined] as unknown as string[]) {
+    const absent = { role, envScope: null };
+    for (const action of ACTIONS) assert.equal(can(absent, action, { envIds: ['dev'], companyEnvIds: COMPANY }), false, action);
+    assert.deepEqual(objectView(absent, service(['dev']), COMPANY), HIDDEN);
+    assert.deepEqual(visibleEnvironmentIds(absent, COMPANY), []);
+    assert.equal(canChange(absent, 'checks.manage', change), false);
+    assert.deepEqual(tokenRights({ scopes: [...TOKEN_SCOPES], envScope: null, expiresAt: null }, absent), { scopes: [], envScope: [] });
+    assert.deepEqual(validateMemberLeave(absent, 2), ['target_role_invalid']);
+    assert.deepEqual(validateMemberRemoval(all('admin'), absent, false, 1), ['target_role_invalid']);
+    assert.deepEqual(validateInviteAcceptance({ role: 'viewer', envScope: null, expiresAt: 10, acceptedAt: null }, null, 0, absent), ['inviter_lost_rights']);
+  }
+  // A context that was not filled in.
+  for (const ctx of [undefined, {}, { envIds: undefined, companyEnvIds: undefined }, { envIds: null, companyEnvIds: null }] as unknown as { envIds?: string[] }[]) {
+    for (const action of ACTIONS) assert.equal(can(limited('admin', ['dev']), action, ctx), false, action);
+  }
+  // Times and flags of a token and an invite.
+  for (const expiresAt of [undefined, '', 0, false, NaN] as unknown as number[]) {
+    assert.equal(tokenCan({ scopes: ['metrics:read'], envScope: null, expiresAt }, 'metrics:read', 1, {}, all('admin')), false);
+    assert.notEqual(inviteStatus({ expiresAt, acceptedAt: null }, 1), 'valid');
+  }
+  for (const expiresAt of [null] as unknown as number[]) assert.notEqual(inviteStatus({ expiresAt, acceptedAt: null }, 1), 'valid');
+});
+
+// The types refuse the same. Checked by the compiler: an assignment that starts to be accepted makes a line below an error.
+type Accepts<T, V> = V extends T ? true : false;
+type List = readonly string[];
+const REFUSED: [
+  Accepts<ViewedObject, { kind: 'service'; envIds: null }>,
+  Accepts<ViewedObject, { kind: 'service'; envIds: undefined }>,
+  Accepts<ViewedObject, { kind: 'service' }>,
+  Accepts<ViewedObject, { kind: 'service'; envIds?: List }>,
+  Accepts<ViewedObject, { kind: 'check'; envIds: null; serviceEnvIds: null }>,
+  Accepts<ViewedObject, { kind: 'check'; envIds: List; serviceEnvIds: undefined }>,
+  Accepts<ViewedObject, { kind: 'check'; envIds: List }>,
+  Accepts<ViewedObject, { kind: 'check'; envIds: List; serviceEnvIds?: List }>,
+  Accepts<ViewedObject, { kind: 'check'; envIds: List; service: 'none' }>,
+  Accepts<ViewedObject, { kind: 'check'; serviceEnvIds: List }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: null; service: 'none' }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: List; serviceEnvIds: null }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: List }>,
+  Accepts<ChangedObject, { kind: 'service'; envIds: null; checkEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'service'; envIds: List; checkEnvIds: null }>,
+  Accepts<ChangedObject, { kind: 'service'; envIds: List }>,
+  Accepts<ChangedObject, { kind: 'service'; envIds: List; checkEnvIds?: List }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds: List; serviceEnvIds: null }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds: List; service: 'none' }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds: List }>,
+  Accepts<ChangedObject, { kind: 'incident'; envIds: List; serviceEnvIds: null }>,
+  Accepts<ChangedObject, { kind: 'incident'; envIds: null; service: 'none' }>,
+  Accepts<ChangedObject, { kind: 'incident'; envIds: List }>,
+  Accepts<ChangedObject, { kind: 'deploy'; envIds: null; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'deploy'; envIds: List; serviceEnvIds: null }>,
+  Accepts<ChangedObject, { kind: 'deploy'; envIds: List; service: 'none' }>,
+  Accepts<ChangedObject, { kind: 'deploy'; envIds: List }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: List; serviceEnvIds?: List }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: List; service?: 'none' }>,
+  Accepts<ViewedObject, { kind: 'check'; envIds?: List; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds: List; serviceEnvIds?: List }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds: List; serviceEnvIds: List | null }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds?: List; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'incident'; envIds: List; serviceEnvIds?: List }>,
+  Accepts<ChangedObject, { kind: 'incident'; envIds: List; service?: 'none' }>,
+  Accepts<ChangedObject, { kind: 'deploy'; envIds: List; serviceEnvIds?: List }>,
+  Accepts<ChangedObject, { kind: 'deploy'; envIds?: List; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'service'; envIds?: List; checkEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'rule'; envIds?: List }>,
+  Accepts<ChangedObject, { kind: 'rule' }>,
+  Accepts<ChangedObject, { kind: 'rule'; envIds: undefined }>,
+  Accepts<ObjectChange['before'], null>,
+  Accepts<ObjectChange['before'], undefined>,
+  Accepts<ObjectChange['before'], 'deleted'>,
+  Accepts<ObjectChange['after'], null>,
+  Accepts<ObjectChange['after'], undefined>,
+  Accepts<ObjectChange['after'], 'new'>,
+  Accepts<ObjectChange, { after: 'deleted' }>,
+  Accepts<ObjectChange, { before: 'new' }>,
+  Accepts<EnvScope, undefined>,
+  Accepts<Subject, { role: string }>,
+  Accepts<Subject, { role: string; envScope?: List }>,
+  Accepts<Subject, { role: null; envScope: null }>,
+  Accepts<TokenSubject, { scopes: List; envScope: null }>,
+  Accepts<TokenSubject, { scopes: List; expiresAt: null }>,
+  Accepts<Parameters<typeof objectView>[2], undefined>,
+  Accepts<Parameters<typeof objectView>[2], null>,
+  Accepts<Parameters<typeof canChangeIn>[3], undefined>,
+  Accepts<Parameters<typeof canChangeIn>[3], null>,
+  Accepts<Parameters<typeof canChangeIn>['length'], 3>,
+  Accepts<Parameters<typeof tokenCanChangeIn>['length'], 5>,
+  Accepts<Parameters<typeof tokenObjectView>['length'], 5>,
+  Accepts<Parameters<typeof validateInviteAcceptance>['length'], 3>,
+] = [
+  false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false, false, false, false, false,
+];
+// And they accept what they should: otherwise everything above would be refused for some other reason.
+const ACCEPTED: [
+  Accepts<ViewedObject, { kind: 'service'; envIds: List }>,
+  Accepts<ViewedObject, { kind: 'check'; envIds: null; serviceEnvIds: List }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: null; serviceEnvIds: List }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: List; service: 'none' }>,
+  Accepts<ChangedObject, { kind: 'service'; envIds: List; checkEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds: List; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'check'; envIds: null; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'incident'; envIds: List; service: 'none' }>,
+  Accepts<ChangedObject, { kind: 'deploy'; envIds: List; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'rule'; envIds: null }>,
+  Accepts<ObjectChange['before'], 'new'>,
+  Accepts<ObjectChange['after'], 'deleted'>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true];
+
+test('B1: the types refuse a missing list, checked by the compiler (tsc on the tests of this package)', () => {
+  assert.ok(REFUSED.every((accepted) => !accepted) && ACCEPTED.every((accepted) => accepted));
+});
+
 // ---- T2: environments of the company ----
 
 test('T2: environments that are new in a change belong to the company, those that were there may be gone', () => {
-  const inCompany = (s: Subject, action: string, before: ChangedObject | null, after: ChangedObject | null, company: readonly string[] = COMPANY) => canChangeIn(s, action, { before, after }, company);
+  const inCompany = (s: Subject, action: string, before: ObjectChange['before'], after: ObjectChange['after'], company: readonly string[] = COMPANY) => canChangeIn(s, action, { before, after }, company);
   for (const subject of [all('owner'), all('engineer'), limited('engineer', ['foreign', 'dev'])]) {
-    assert.equal(inCompany(subject, 'services.manage', null, service(['foreign'])), false);
-    assert.equal(inCompany(subject, 'services.manage', null, service(['dev', 'foreign'])), false);
+    assert.equal(inCompany(subject, 'services.manage', 'new', service(['foreign'])), false);
+    assert.equal(inCompany(subject, 'services.manage', 'new', service(['dev', 'foreign'])), false);
     assert.equal(inCompany(subject, 'services.manage', service(['dev']), service(['dev', 'foreign'])), false);
-    assert.equal(inCompany(subject, 'services.manage', null, service(null, ['foreign'])), false);
+    assert.equal(inCompany(subject, 'services.manage', 'new', service(['dev'], ['foreign'])), false);
     for (const [action, make] of IN_SERVICE) {
-      assert.equal(inCompany(subject, action, null, make(['foreign'], ['foreign'])), false, action);
-      assert.equal(inCompany(subject, action, null, make(['foreign'], null)), false, action);
-      assert.equal(inCompany(subject, action, null, make(null, ['foreign'])), false, action);
+      assert.equal(inCompany(subject, action, 'new', make(['foreign'], ['foreign'])), false, action);
+      assert.equal(inCompany(subject, action, 'new', make(['foreign'], ['foreign', 'dev'])), false, action);
+      assert.equal(inCompany(subject, action, 'new', make(null, ['foreign'])), false, action);
       // The service of another company, with an environment of one's own in the list.
-      assert.equal(inCompany(subject, action, null, make(['dev'], ['dev', 'foreign'])), false, action);
+      assert.equal(inCompany(subject, action, 'new', make(['dev'], ['dev', 'foreign'])), false, action);
     }
-    assert.equal(inCompany(subject, 'rules.manage', null, rule(['foreign'])), false);
+    assert.equal(inCompany(subject, 'rules.manage', 'new', rule(['foreign'])), false);
   }
   // Repair: an environment that was deleted is taken out, kept or deleted with the object by an unlimited subject.
   const gone = service(['dev', 'gone']);
-  for (const after of [service(['dev']), gone, service(['gone', 'dev', 'prod']), null]) {
+  assert.equal(inCompany(all('admin'), 'incidents.create', 'new', incident(['foreign'])), false);
+  for (const after of [service(['dev']), gone, service(['gone', 'dev', 'prod']), 'deleted' as const]) {
     assert.equal(inCompany(all('admin'), 'services.manage', gone, after), true, JSON.stringify(after));
     // Not by a limited one, even with the deleted environment in the scope.
     assert.equal(inCompany(limited('admin', ['dev', 'gone', 'prod']), 'services.manage', gone, after), false, JSON.stringify(after));
@@ -568,8 +837,8 @@ test('T2: environments that are new in a change belong to the company, those tha
     }
     assert.equal(tokenCanChangeIn({ scopes: ['services:write'], envScope: null, expiresAt: null }, 'services:write', 0, { before: service(['dev']), after: service(['dev']) }, company, all('admin')), false);
   }
-  assert.equal(inCompany(all('owner'), 'services.manage', null, service([]), []), true);
-  assert.equal(inCompany(limited('engineer', ['dev']), 'services.manage', null, service(['dev']), []), false);
+  assert.equal(inCompany(all('owner'), 'services.manage', 'new', service([]), []), true);
+  assert.equal(inCompany(limited('engineer', ['dev']), 'services.manage', 'new', service(['dev']), []), false);
 });
 
 test('T2: invites, members and tokens are limited to environments of the company', () => {
@@ -735,14 +1004,16 @@ test('N1: the limits of the token and of its creator both apply', () => {
 
 const TOKEN_CHANGES: Record<TokenScope, ObjectKind | null> = {
   'deploys:write': 'deploy', 'incidents:read': null, 'incidents:write': 'incident', 'services:write': 'service', 'checks:write': 'check',
-  'heartbeat:write': 'check', 'metrics:read': null,
+  'heartbeat:write': null, 'metrics:read': null,
 };
 const TOKEN_SHOWS: Record<TokenScope, readonly string[]> = {
   'deploys:write': [], 'incidents:read': ['incident'], 'incidents:write': [], 'services:write': [], 'checks:write': [], 'heartbeat:write': [],
   'metrics:read': ['service', 'check'],
 };
-const make: Record<ObjectKind, (ids: ObjectEnvs) => ChangedObject> = { service, rule, check: (ids) => check(ids, null), incident, deploy: (ids) => deploy(ids, null) };
-const viewable: Record<string, (ids: ObjectEnvs) => ViewedObject> = { service, incident, check: (ids) => check(ids, null) };
+const make: Record<ObjectKind, (ids: readonly string[]) => ChangedObject> = {
+  service, rule, incident, check: (ids) => check(ids, COMPANY), deploy: (ids) => deploy(ids, COMPANY),
+};
+const viewable: Record<string, (ids: readonly string[]) => ViewedObject> = { service, incident, check: (ids) => check(ids, COMPANY) };
 
 test('T4: a token scope is about its own kind of object and about nothing else', () => {
   const t: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope: null, expiresAt: null };
@@ -767,11 +1038,11 @@ test('Q-51: a token sees and changes by the same rules, within the intersection 
     const others = { ...t, scopes: TOKEN_SCOPES.filter((x) => x !== scope) };
     for (const kind of TOKEN_SHOWS[scope]) {
       const of = viewable[kind] ?? service;
-      const see = (ids: ObjectEnvs, who: Creator, token = t, now = 999) => tokenObjectView(token, scope, now, of(ids), COMPANY, who);
-      assert.deepEqual(see(null, creator), shown('dev'), scope);
+      const see = (ids: readonly string[], who: Creator, token = t, now = 999) => tokenObjectView(token, scope, now, of(ids), COMPANY, who);
+      assert.deepEqual(see(COMPANY, creator), shown('dev'), scope);
       assert.deepEqual(see(['dev', 'stage', 'prod'], creator), shown('dev'), scope);
       assert.deepEqual(see(['stage', 'prod'], creator), HIDDEN, scope);
-      assert.deepEqual(see(null, all('owner'), { ...t, envScope: null }), shown('dev', 'stage', 'prod'), scope);
+      assert.deepEqual(see(COMPANY, all('owner'), { ...t, envScope: null }), shown('dev', 'stage', 'prod'), scope);
       assert.deepEqual(see(['dev'], all('viewer')), shown('dev'), scope);
       for (const who of [null, undefined as unknown as null, all('ghost'), limited('owner', ['dev']), limited('engineer', []), limited('engineer', ['prod'])]) assert.deepEqual(see(['dev'], who), HIDDEN, scope);
       for (const now of [1000, NaN, Infinity]) assert.deepEqual(see(['dev'], all('admin'), t, now), HIDDEN, scope);
@@ -780,31 +1051,31 @@ test('Q-51: a token sees and changes by the same rules, within the intersection 
     const kind = TOKEN_CHANGES[scope];
     if (kind === null) continue;
     const of = make[kind];
-    const change = (before: ObjectEnvs | 'none', after: ObjectEnvs | 'none', who: Creator, token = t, now = 999) =>
-      tokenCanChange(token, scope, now, { before: before === 'none' ? null : of(before), after: after === 'none' ? null : of(after) }, who);
+    const change = (before: readonly string[] | 'none', after: readonly string[] | 'none', who: Creator, token = t, now = 999) =>
+      tokenCanChange(token, scope, now, { before: before === 'none' ? 'new' : of(before), after: after === 'none' ? 'deleted' : of(after) }, who);
     assert.equal(change(['dev'], ['dev'], creator), true, scope);
     assert.equal(change('none', ['dev'], creator), true, scope);
     assert.equal(change(['dev'], 'none', creator), true, scope);
-    for (const [before, after] of [[['dev'], ['dev', 'stage']], [['dev', 'stage'], ['dev']], [['dev'], null], [null, ['dev']], [['dev'], []], ['none', 'none'], ['none', ['prod']], ['none', ['stage']]] as const) {
+    for (const [before, after] of [[['dev'], ['dev', 'stage']], [['dev', 'stage'], ['dev']], [['dev'], COMPANY], [COMPANY, ['dev']], [['dev'], []], ['none', 'none'], ['none', ['prod']], ['none', ['stage']]] as const) {
       assert.equal(change(before, after, creator), false, `${scope} ${JSON.stringify([before, after])}`);
     }
     assert.equal(change(['dev', 'stage'], ['dev', 'stage'], all('admin')), true, scope);
-    assert.equal(change(null, ['dev'], all('admin'), { ...t, envScope: null }), true, scope);
+    assert.equal(change(COMPANY, ['dev'], all('admin'), { ...t, envScope: null }), true, scope);
     assert.equal(change('none', ['foreign'], all('admin'), { ...t, envScope: null }), false, scope);
     for (const who of [null, undefined as unknown as null, all('ghost'), all('viewer'), limited('owner', ['dev']), limited('engineer', []), limited('engineer', ['prod'])]) assert.equal(change(['dev'], ['dev'], who), false, scope);
     for (const now of [1000, NaN, Infinity]) assert.equal(change(['dev'], ['dev'], all('admin'), t, now), false, scope);
     assert.equal(change(['dev'], ['dev'], all('admin'), others), false, scope);
   }
   // T1 through a token.
-  const checks = (c: ChangedObject | null, after: ChangedObject | null, who: Creator = all('admin')) => tokenCanChange(t, 'checks:write', 0, { before: c, after }, who);
-  assert.equal(checks(null, check(['dev'], ['prod'])), false);
+  const checks = (before: ObjectChange['before'], after: ObjectChange['after']) => tokenCanChange(t, 'checks:write', 0, { before, after }, all('admin'));
+  assert.equal(checks('new', check(['dev'], ['prod'])), false);
   assert.equal(checks(check(['dev'], ['dev']), check(['dev'], ['prod'])), false);
-  assert.equal(checks(null, check(['dev'], ['dev'])), true);
+  assert.equal(checks('new', check(['dev'], ['dev'])), true);
   // tokenCan does not let a part through as if it were the whole.
   assert.equal(tokenCan(t, 'incidents:read', 0, envs('dev', 'prod'), all('admin')), false);
   for (const scope of ['made:up', '', 'constructor']) {
     assert.deepEqual(tokenObjectView({ ...t, scopes: [scope] }, scope, 0, service(['dev']), COMPANY, all('admin')), HIDDEN);
-    assert.equal(tokenCanChange({ ...t, scopes: [scope] }, scope, 0, { before: null, after: service(['dev']) }, all('admin')), false);
+    assert.equal(tokenCanChange({ ...t, scopes: [scope] }, scope, 0, { before: 'new', after: service(['dev']) }, all('admin')), false);
   }
 });
 

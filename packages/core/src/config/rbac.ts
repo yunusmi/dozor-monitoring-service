@@ -109,11 +109,11 @@ export interface Subject {
 /**
  * Every environment the object of the action touches. A list needs all of them inside a limited scope: a service or
  * a check is changed only by a subject who covers ALL its environments, not just the one of the request.
- * `'all'` is for objects without `env_ids` (services, checks and rules of every environment): a limited subject never
- * changes them. An empty or missing list is never enough.
+ * `'all'` is for an object of every environment (a rule without `env_ids`): a limited subject never changes it.
+ * An empty or missing list is never enough.
  * The list is the UNION of the environments before and after the change: the stored ones, so that the request cannot hide
  * any, and the requested ones, so that a limited subject cannot widen an object into environments outside the scope. For a
- * new object it is the requested ones, for a deletion the stored ones. "All environments" (null) on either side makes it
+ * new object it is the requested ones, for a deletion the stored ones. A rule of every environment on either side makes it
  * `'all'`. Company-wide actions ignore the list (see the matrix).
  * A list says nothing about the service of the object: every change of a service, check, incident, deploy or rule is
  * decided by `canChange`, which takes both sides whole. `can` alone is for what has no object yet (showing a button).
@@ -178,40 +178,74 @@ export function visibleEnvironmentIds(subject: Subject, allEnvIds: readonly stri
 
 // ---- Objects that live in environments: what is seen, what may be changed ----
 
-/** `null` = every environment: of the company for a service and a rule, of the service for what belongs to a service. */
+// "Every environment", "no environment" and "not loaded" are three different answers, and a database says NULL for all of
+// them: `array_agg` over no rows of `service_envs` is NULL, and a service without rows is ordinary. So the environments of
+// a service are always a list (`COALESCE(array_agg(...), '{}')`, all rows, the disabled ones too: a switched off
+// environment can be switched on); null, undefined and a missing property are refused for seeing and for changing.
+
+/** Own list of a check, an incident or a rule. `null`: that of its service (Q-57 is open); for a rule: every environment. */
 export type ObjectEnvs = readonly string[] | null;
 
-/**
- * An object that is in environments of its service. Q-57 is open: `envIds` null takes the environments of the service.
- * `serviceEnvIds` are ALL rows of `service_envs`, the disabled ones too: a switched off environment can be switched on.
- * Null only when there is no service (an incident about an agent) or when the service is in every environment.
- */
-interface InService {
+interface OfService {
   readonly envIds: ObjectEnvs;
-  readonly serviceEnvIds: ObjectEnvs;
+  readonly serviceEnvIds: readonly string[];
+}
+
+/**
+ * An incident about something else than a service (an agent). It says so, and then it must have environments of its own.
+ * A property of its own name on purpose: a word instead of the list in `serviceEnvIds` would make the property a
+ * discriminant of the union, and TypeScript then accepts a check whose `serviceEnvIds` is optional (see the type test).
+ */
+interface WithoutService {
+  readonly envIds: readonly string[];
+  readonly service: 'none';
 }
 
 /** What `objectView` answers about. Rules, agents, secrets and the like are not seen through it (Q-57, Q-58 are open). */
 export type ViewedObject =
-  | { readonly kind: 'service'; readonly envIds: ObjectEnvs }
-  | ({ readonly kind: 'check' | 'incident' } & InService);
+  | { readonly kind: 'service'; readonly envIds: readonly string[] }
+  | ({ readonly kind: 'check' } & OfService)
+  | ({ readonly kind: 'incident' } & (OfService | WithoutService));
 
 /**
- * What `canChange` answers about. A service (`envIds` are ALL rows of `service_envs`, the disabled ones too) carries the
- * own environments of all its checks (`checkEnvIds`, one list for all of them): changing or deleting it reaches those.
+ * What `canChange` answers about. A service carries the own environments of all its checks (`checkEnvIds`, one list for
+ * all of them): changing or deleting it reaches those. Both lists of `after` are what will be stored: `checkEnvIds` are
+ * those of the stored checks that REMAIN after the change, read from the database, not what the request says.
  */
 export type ChangedObject =
-  | { readonly kind: 'service'; readonly envIds: ObjectEnvs; readonly checkEnvIds: readonly string[] }
-  | ({ readonly kind: 'check' | 'incident' | 'deploy' } & InService)
+  | { readonly kind: 'service'; readonly envIds: readonly string[]; readonly checkEnvIds: readonly string[] }
+  | ({ readonly kind: 'check' } & OfService)
+  | ({ readonly kind: 'incident' } & (OfService | WithoutService))
+  | { readonly kind: 'deploy'; readonly envIds: readonly string[]; readonly serviceEnvIds: readonly string[] }
   | { readonly kind: 'rule'; readonly envIds: ObjectEnvs };
 
 export type ObjectKind = ChangedObject['kind'];
 
 type Envs = readonly string[] | 'all';
 
-function readEnvs(value: unknown): Envs | 'invalid' {
-  if (value === null) return 'all';
-  return isIdList(value) ? value : 'invalid';
+interface Place {
+  /** The environments of the object itself. */
+  readonly own: Envs;
+  /** Those of its service; `'all'` when there is none to set a limit. */
+  readonly home: Envs;
+}
+
+/** Where an object is. Null: another kind of object, or a list that is missing or malformed (see above). */
+function placeOf(object: ViewedObject | ChangedObject): Place | null {
+  const listed: unknown = object.envIds;
+  if (object.kind === 'service') return isIdList(listed) ? { own: listed, home: 'all' } : null;
+  if (object.kind === 'rule') return listed === null ? { own: 'all', home: 'all' } : isIdList(listed) ? { own: listed, home: 'all' } : null;
+  if (object.kind !== 'check' && object.kind !== 'incident' && object.kind !== 'deploy') return null;
+  if ('service' in object) {
+    // Both at once is a contradiction, not a choice.
+    const alone = object.kind === 'incident' && object.service === 'none' && !('serviceEnvIds' in object);
+    return alone && isIdList(listed) ? { own: listed, home: 'all' } : null;
+  }
+  const home: unknown = object.serviceEnvIds;
+  if (!isIdList(home)) return null;
+  // A deploy is always in an environment of its own.
+  if (listed === null) return object.kind === 'deploy' ? null : { own: home, home };
+  return isIdList(listed) ? { own: listed, home } : null;
 }
 
 function within(ids: Envs, limit: Envs): boolean {
@@ -231,11 +265,10 @@ const NOT_VISIBLE: ObjectView = Object.freeze({ visible: false, envIds: Object.f
 
 function viewWithin(scope: EnvScope | 'invalid', object: ViewedObject, companyEnvIds: readonly string[]): ObjectView {
   if (object.kind !== 'service' && object.kind !== 'check' && object.kind !== 'incident') return NOT_VISIBLE;
-  const own = readEnvs(object.envIds);
+  const place = placeOf(object);
+  if (scope === 'invalid' || place === null || !isIdList(companyEnvIds)) return NOT_VISIBLE;
   // An environment the service is not in gives nothing to see, whatever the list of the check says.
-  const home = object.kind === 'service' ? 'all' : readEnvs(object.serviceEnvIds);
-  if (scope === 'invalid' || own === 'invalid' || home === 'invalid' || !isIdList(companyEnvIds)) return NOT_VISIBLE;
-  const limits = [own, home, scope ?? 'all'].filter((x) => x !== 'all').map((ids) => new Set(ids));
+  const limits = [place.own, place.home, scope ?? 'all'].filter((x) => x !== 'all').map((ids) => new Set(ids));
   const envIds = companyEnvIds.filter((id) => limits.every((ids) => ids.has(id)));
   // Without a limit an object that is in no environment yet (a new service) is still seen.
   return { visible: scope === null || envIds.length > 0, envIds };
@@ -256,42 +289,36 @@ export function objectView(subject: Subject, object: ViewedObject, companyEnvIds
   return viewWithin(scope, object, companyEnvIds);
 }
 
-/** The object before and after a change: `before` is null for a new object, `after` is null for a deleted one. */
+/**
+ * The object before and after a change. A new object says `'new'`, a deleted one `'deleted'`: an object that was not
+ * found or not loaded (null, undefined) must not pass for one that is being created.
+ */
 export interface ObjectChange {
   /** The stored object with everything it carries, read (and locked) in the transaction that writes the change. */
-  readonly before: ChangedObject | null;
-  readonly after: ChangedObject | null;
+  readonly before: ChangedObject | 'new';
+  readonly after: ChangedObject | 'deleted';
 }
 
-interface Side {
+interface Side extends Place {
   readonly kind: ObjectKind;
-  /** The environments of the object itself. */
-  readonly own: Envs;
-  /** Those of its service; `'all'` when the object is not in a service. */
-  readonly home: Envs;
-  /** Those of the checks inside a service. */
+  /** The environments of the checks inside a service. */
   readonly inner: readonly string[];
   /** An own list is a non-empty part of the service, the checks of a service lie within it. */
   readonly consistent: boolean;
 }
 
-function readSide(object: ChangedObject): Side | 'invalid' {
+function readSide(object: ChangedObject): Side | null {
+  if (typeof object !== 'object' || object === null) return null;
+  const place = placeOf(object);
+  if (place === null) return null;
+  const { own, home } = place;
   if (object.kind === 'service') {
-    const own = readEnvs(object.envIds);
-    const inner = object.checkEnvIds;
-    if (own === 'invalid' || !isIdList(inner)) return 'invalid';
-    return { kind: object.kind, own, home: 'all', inner, consistent: within(inner, own) };
+    const inner: unknown = object.checkEnvIds;
+    return isIdList(inner) ? { kind: object.kind, own, home, inner, consistent: within(inner, own) } : null;
   }
-  if (object.kind === 'check' || object.kind === 'incident' || object.kind === 'deploy') {
-    const listed = readEnvs(object.envIds);
-    const home = readEnvs(object.serviceEnvIds);
-    if (listed === 'invalid' || home === 'invalid') return 'invalid';
-    if (listed === 'all') return { kind: object.kind, own: home, home, inner: [], consistent: true };
-    return { kind: object.kind, own: listed, home, inner: [], consistent: listed.length > 0 && within(listed, home) };
-  }
-  if (object.kind !== 'rule') return 'invalid';
-  const own = readEnvs(object.envIds);
-  return own === 'invalid' ? 'invalid' : { kind: object.kind, own, home: 'all', inner: [], consistent: true };
+  // A list taken over from the service may be empty, one of its own may not; a rule is in no service.
+  const consistent = object.kind === 'rule' || object.envIds === null || (own.length > 0 && within(own, home));
+  return { kind: object.kind, own, home, inner: [], consistent };
 }
 
 function mentioned(side: Side): readonly string[] {
@@ -311,17 +338,17 @@ function sameEnvs(a: Envs, b: Envs): boolean {
  * 4. A limited subject covers every environment of both sides, its checks included, and both sides are consistent.
  */
 function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[]): boolean {
-  if (!isIdList(companyEnvIds) || change.before === undefined || change.after === undefined) return false;
-  const before = change.before === null ? null : readSide(change.before);
-  const after = change.after === null ? null : readSide(change.after);
-  if (before === 'invalid' || after === 'invalid') return false;
-  const sides = [before, after].filter((side) => side !== null);
+  if (!isIdList(companyEnvIds)) return false;
+  const before: Side | 'none' | null = change.before === 'new' ? 'none' : readSide(change.before);
+  const after: Side | 'none' | null = change.after === 'deleted' ? 'none' : readSide(change.after);
+  if (before === null || after === null) return false;
+  const sides = [before, after].filter((side): side is Side => side !== 'none');
   if (sides.length === 0 || sides.some((side) => side.kind !== kind)) return false;
   const company = new Set(companyEnvIds);
-  if (after !== null) {
-    const known = new Set(before === null ? [] : mentioned(before));
+  if (after !== 'none') {
+    const known = new Set(before === 'none' ? [] : mentioned(before));
     if (!mentioned(after).every((id) => known.has(id) || company.has(id))) return false;
-    const stays = before !== null && !before.consistent && sameEnvs(before.own, after.own) && sameEnvs(before.home, after.home) && sameEnvs(before.inner, after.inner);
+    const stays = before !== 'none' && !before.consistent && sameEnvs(before.own, after.own) && sameEnvs(before.home, after.home) && sameEnvs(before.inner, after.inner);
     if (!after.consistent && !stays) return false;
   }
   if (scope === null) return true;
@@ -396,7 +423,8 @@ const SCOPE_CHANGES: Readonly<Record<TokenScope, ObjectKind | null>> = {
   'incidents:write': 'incident',
   'services:write': 'service',
   'checks:write': 'check',
-  'heartbeat:write': 'check',
+  // A ping changes nothing: the heartbeat route asks `tokenCan`.
+  'heartbeat:write': null,
   'metrics:read': null,
 };
 const SCOPE_SHOWS: Readonly<Record<TokenScope, readonly ViewedObject['kind'][]>> = {
@@ -460,6 +488,7 @@ function activeRights(token: TokenSubject, scope: string, now: number, creator: 
  * Scope check for a token request. `now` is epoch milliseconds and must be finite; a malformed token is denied.
  * `creator` is read from the database for this request, not stored with the token. A limited token needs ALL the
  * environments of the context, also for reading: what it sees of an object in several of them is `tokenObjectView`.
+ * Like `can`, it knows nothing about the service of an object: every change of an object goes through `tokenCanChange`.
  */
 export function tokenCan(token: TokenSubject, scope: string, now: number, ctx: AccessContext, creator: MemberRecord | null): boolean {
   const rights = activeRights(token, scope, now, creator);

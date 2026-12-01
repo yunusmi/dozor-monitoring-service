@@ -225,6 +225,11 @@
       "id": "Q-38",
       "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: @testing-library/dom (required peer of the approved @testing-library/react, already in the lockfile through it), eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check. kafkajs has had no release since 2023: keep it?",
       "status": "open"
+    },
+    {
+      "id": "Q-39",
+      "text": "Who may edit org-wide objects (policies, schedules, status pages, services without env) with a limited env_scope? Does a token outlive the rights of its creator? http base URLs allowed outside onboarding? Do unconfirmed traffic edges count for root cause?",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -645,7 +650,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "host rewrite {service} with matched flag, no regex injection",
         "slug rules",
@@ -656,9 +661,9 @@
       "evidence": [
         "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN"
       ],
-      "review": null,
+      "review": "round 1: 1 critical (env_scope and org-wide objects), I1-I9",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-016",
       "claimedAt": "2026-12-01T10:56:56.051Z"
     },
@@ -719,7 +724,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -730,7 +735,10 @@
         "every package except core has lint, typecheck and test scripts (core gets lint and typecheck in T-019); a package without tests is red once it has source",
         "the lint rule \"core domains do not import each other\" exempts src/time"
       ],
-      "evidence": [],
+      "evidence": [
+        "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
+        "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -753,7 +761,7 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "docker compose up gives working Postgres 16 + Timescale and Redis",
         "CI runs lint, typecheck, test",
@@ -763,8 +771,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-021",
+      "claimedAt": "2026-12-01T11:27:40.224Z"
     },
     {
       "id": "T-022",
@@ -838,7 +846,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -848,8 +856,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-024",
+      "claimedAt": "2026-12-01T11:27:40.322Z"
     },
     {
       "id": "T-025",
@@ -899,7 +907,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
@@ -910,8 +918,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-026",
+      "claimedAt": "2026-12-01T11:27:40.408Z"
     },
     {
       "id": "T-027",
@@ -958,7 +966,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -970,8 +978,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-028",
+      "claimedAt": "2026-12-01T11:27:40.508Z"
     },
     {
       "id": "T-030",

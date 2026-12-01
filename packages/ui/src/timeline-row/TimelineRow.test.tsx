@@ -19,11 +19,12 @@ describe('TimelineRow', () => {
     expect(screen.getByText('03:12:01').hasAttribute('datetime')).toBe(false);
   });
 
-  it('key rows are marked, plain rows are not; the dot is decorative', () => {
-    const { container } = render(<ul><TimelineRow time="1" title="a" tone="key" /><TimelineRow time="2" title="b" /></ul>);
+  it('key and done rows are marked, plain rows are not; the dot and line are decorative', () => {
+    const { container } = render(<ul><TimelineRow time="1" title="a" tone="key" /><TimelineRow time="2" title="b" /><TimelineRow time="3" title="c" tone="done" /></ul>);
     const rows = container.querySelectorAll('.dz-tl-row');
     expect(rows[0]?.className).toContain('dz-tl-key');
     expect(rows[1]?.className).not.toContain('dz-tl-key');
-    expect(container.querySelector('.dz-tl-dot')?.getAttribute('aria-hidden')).toBe('true');
+    expect(rows[2]?.className).toContain('dz-tl-done');
+    expect(container.querySelector('.dz-tl-rail')?.getAttribute('aria-hidden')).toBe('true');
   });
 });

@@ -1,9 +1,10 @@
+/* Handoff: 28px circle, accent-800 ground and accent-100 initials at 11px (sidebar user); neutral for other people. */
 .dz-avatar {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 28px; height: 28px; border-radius: 50%; font-size: 11px; font-weight: 500; letter-spacing: 0.02em;
-  color: var(--color-neutral-100); background: var(--color-neutral-800); user-select: none;
+  width: 28px; height: 28px; border-radius: 50%; font-size: 11px; line-height: 1; user-select: none;
+  color: var(--color-accent-100); background: var(--color-accent-800);
 }
+.dz-avatar-neutral { color: var(--color-neutral-100); background: var(--color-neutral-800); }
 .dz-avatar-sm { width: 22px; height: 22px; font-size: 9px; }
 .dz-avatar-lg { width: 40px; height: 40px; font-size: 14px; }
-/* the person on duty right now: accent line, not a fill */
-.dz-avatar-active { box-shadow: 0 0 0 1px var(--color-accent); }
+@media (forced-colors: active) { .dz-avatar { border: 1px solid CanvasText; } }

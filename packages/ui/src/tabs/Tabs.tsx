@@ -65,7 +65,7 @@ export function Tabs({ items, value, onChange, label, touch = false, className }
             id={`${base}-tab-${item.id}`}
             data-tab-id={item.id}
             aria-selected={item.id === value}
-            aria-controls={`${base}-panel-${item.id}`}
+            aria-controls={item.id === value && selected ? `${base}-panel-${item.id}` : undefined}
             tabIndex={item.id === tabStop ? 0 : -1}
             disabled={item.disabled === true}
             className="dz-tab"

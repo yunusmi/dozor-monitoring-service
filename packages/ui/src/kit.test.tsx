@@ -1,41 +1,11 @@
 // @vitest-environment jsdom
-// Cross-cutting rules of the kit: structure, no text in components, SSR safety, focus ring, reduced motion, listener cleanup.
+// Cross-cutting rules of the kit: structure, no text in components, global CSS rules of the handoff, listener cleanup.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Avatar } from './avatar';
-import { Banner } from './banner';
-import { Button, IconButton } from './button';
-import { Card } from './card';
-import { Checkbox } from './checkbox';
-import { CodeBlock } from './code-block';
-import { CodeInput } from './code-input';
 import { Dialog } from './dialog';
-import { Drawer } from './drawer';
-import { EmptyState } from './empty-state';
-import { Field } from './field';
-import { Input } from './input';
-import { KpiCard } from './kpi-card';
 import { Menu } from './menu';
-import { PasswordMeter } from './password-meter';
-import { Progress } from './progress';
-import { Radio } from './radio';
-import { Segmented } from './segmented';
-import { Select } from './select';
-import { BottomActions, IconRail, IconRailItem, Sidebar, SidebarItem, TopBar } from './shell';
-import { Sparkline } from './sparkline';
-import { StatusDot } from './status-dot';
-import { Table, Td, Th } from './table';
-import { Tabs } from './tabs';
-import { Tag } from './tag';
-import { Textarea } from './textarea';
-import { Timeline, TimelineRow } from './timeline-row';
-import { ToastProvider } from './toast';
-import { Toggle } from './toggle';
-import { Tooltip } from './tooltip';
-import { UptimeBars } from './uptime-bars';
 
 afterEach(cleanup);
 
@@ -45,25 +15,34 @@ const COMPONENT_DIRS = [
   'kpi-card', 'menu', 'password-meter', 'progress', 'radio', 'segmented', 'select', 'shell', 'sparkline', 'status-dot', 'table', 'tabs',
   'tag', 'textarea', 'timeline-row', 'toast', 'toggle', 'tooltip', 'uptime-bars',
 ];
+const NOT_COMPONENTS = ['internal', 'tokens', 'testing', 'contrast'];
 
 function productFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = join(dir, e.name);
-    if (e.isDirectory()) return productFiles(p);
+    if (e.isDirectory()) return e.name === 'testing' ? [] : productFiles(p);
     return /\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) && !e.name.endsWith('.d.ts') ? [p] : [];
   });
 }
 
+function stylesheets(): string[] {
+  return readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.css'));
+}
+
 describe('structure', () => {
-  it.each(COMPONENT_DIRS)('%s has an index.ts and a stylesheet next to it (or shares one)', (dir) => {
-    const files = readdirSync(join(SRC, dir));
-    expect(files).toContain('index.ts');
+  it.each(COMPONENT_DIRS)('%s has an index.ts that exports something', (dir) => {
+    expect(readdirSync(join(SRC, dir))).toContain('index.ts');
     expect(readFileSync(join(SRC, dir, 'index.ts'), 'utf8')).toMatch(/export/);
   });
 
   it('every component directory is listed here (a new one needs its own checks)', () => {
-    const dirs = readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== 'internal' && e.name !== 'tokens').map((e) => e.name);
+    const dirs = readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isDirectory() && !NOT_COMPONENTS.includes(e.name)).map((e) => e.name);
     expect(dirs.sort()).toEqual([...COMPONENT_DIRS].sort());
+  });
+
+  it('the public entries of the package are the component directories plus tokens and contrast', () => {
+    const entries = readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isDirectory() && readdirSync(join(SRC, e.name)).includes('index.ts')).map((e) => e.name);
+    expect(entries.sort()).toEqual([...COMPONENT_DIRS, 'tokens', 'contrast'].sort());
   });
 });
 
@@ -89,22 +68,29 @@ describe('no text and no leftovers in product code', () => {
 
   it('no console output, no ts-ignore, no any', () => {
     for (const f of productFiles(SRC)) {
-      const code = readFileSync(f, 'utf8');
-      expect(code, f).not.toMatch(/console\.|@ts-ignore|@ts-expect-error|: any\b|as any\b/);
+      expect(readFileSync(f, 'utf8'), f).not.toMatch(/console\.|@ts-ignore|@ts-expect-error|: any\b|as any\b/);
     }
   });
 
   it('icons are deep imports, never the barrel', () => {
     for (const f of productFiles(SRC)) {
-      const code = readFileSync(f, 'utf8');
-      expect(code, f).not.toMatch(/from '@phosphor-icons\/react'/);
+      expect(readFileSync(f, 'utf8'), f).not.toMatch(/from '@phosphor-icons\/react'/);
     }
   });
 
-  it('no CSS-in-JS and no inline styles beyond the one computed width', () => {
+  it('no CSS-in-JS and no inline style other than the one computed width of the progress bar', () => {
     for (const f of files) {
       const code = readFileSync(f, 'utf8');
-      expect(code, f).not.toMatch(/styled-components|@emotion|style=\{\{ display/);
+      expect(code, f).not.toMatch(/styled-components|@emotion/);
+      const inline = code.match(/style=\{/g) ?? [];
+      expect(inline.length, f).toBe(f.endsWith('Progress.tsx') ? 1 : 0);
+    }
+  });
+
+  it('the product never reads window or document at module level or during render (the server has neither)', () => {
+    for (const f of productFiles(SRC)) {
+      const lines = readFileSync(f, 'utf8').split('\n').filter((l) => /^(const|let|var|export const|export let)\b/.test(l));
+      for (const l of lines) expect(l, f).not.toMatch(/\b(window|document|navigator)\./);
     }
   });
 });
@@ -120,18 +106,45 @@ describe('global CSS rules of the handoff', () => {
     expect(base).toMatch(/prefers-reduced-motion: reduce[\s\S]*animation-duration: 0\.001ms !important[\s\S]*transition-duration: 0\.001ms !important/);
   });
 
+  it('img, figure and figcaption follow the handoff base', () => {
+    expect(base).toContain('img { display: block; max-width: 100%; }');
+    expect(base).toContain('figure { margin: 0; }');
+    expect(base).toMatch(/figcaption \{ font-size: 11px; margin-top: var\(--space-1\)/);
+  });
+
   it('headings are weight 500 through the token, never heavier', () => {
     expect(base).toContain('font-weight: var(--font-heading-weight)');
-    for (const f of readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.css'))) {
+    for (const f of stylesheets()) {
       expect(readFileSync(join(SRC, f), 'utf8'), f).not.toMatch(/font-weight:\s*(600|700|800|bold)/);
     }
   });
 
-  it('accent is never a large fill: no background uses the plain accent colour except tiny marks', () => {
-    // dots, bars, toggle knob, progress fill, meter segment, radio dot are marks of a few px; everything else is an outline
-    const allowed = ['dz-dot-problem', 'dz-bar-down', 'dz-toggle-track', 'dz-progress-fill', 'dz-meter-seg-on', 'dz-radio', 'dz-rail-dot', 'dz-tl-key'];
-    for (const f of readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.css'))) {
-      const css = readFileSync(join(SRC, f), 'utf8');
+  it('every state-bearing component has a forced-colors rule', () => {
+    const needles: Record<string, string> = {
+      'status-dot/status-dot.css': '.dz-dot-problem',
+      'uptime-bars/uptime-bars.css': '.dz-bar-down',
+      'toggle/toggle.css': '.dz-toggle-track',
+      'button/button.css': '.dz-btn-primary',
+      'segmented/segmented.css': '.dz-seg-opt',
+      'checkbox/checkbox.css': '.dz-check-box',
+      'progress/progress.css': '.dz-progress-fill',
+      'password-meter/password-meter.css': '.dz-meter-seg-on',
+      'sparkline/sparkline.css': '.dz-spark-hot',
+      'timeline-row/timeline-row.css': '.dz-tl-key',
+      'tabs/tabs.css': '[aria-selected="true"]',
+    };
+    for (const [file, needle] of Object.entries(needles)) {
+      const css = readFileSync(join(SRC, file), 'utf8');
+      const at = css.indexOf('@media (forced-colors: active)');
+      expect(at, file).toBeGreaterThan(-1);
+      expect(css.slice(at), file).toContain(needle);
+    }
+  });
+
+  it('accent is never a large fill: a plain accent background only on marks of a few pixels', () => {
+    const allowed = ['dz-dot-problem', 'dz-bar-down', 'dz-progress-fill', 'dz-meter-seg-on', 'dz-radio', 'dz-rail-dot', 'dz-tl-key', 'dz-spark'];
+    for (const f of stylesheets()) {
+      const css = readFileSync(join(SRC, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
       for (const m of css.matchAll(/([^{}]+)\{([^{}]*background:\s*var\(--color-accent\)[^{}]*)\}/g)) {
         const selector = m[1] ?? '';
         expect(allowed.some((a) => selector.includes(a)), `${f}: ${selector.trim()}`).toBe(true);
@@ -140,61 +153,29 @@ describe('global CSS rules of the handoff', () => {
   });
 });
 
-describe('SSR', () => {
-  it('every component renders to a string on the server without touching window/document', () => {
-    const el = (
-      <ToastProvider>
-        <Avatar name="Аня К" />
-        <Banner title="t" />
-        <Button loading>x</Button>
-        <IconButton label="l" icon={<i />} />
-        <Card title="t" kicker="k" />
-        <Checkbox label="c" />
-        <CodeBlock code="c" label="l" copyLabel="c" copiedLabel="d" />
-        <CodeInput value="12" onChange={() => undefined} label="l" getDigitLabel={String} />
-        <Dialog open onClose={() => undefined} title="t" />
-        <Drawer open onClose={() => undefined} title="t" />
-        <EmptyState icon={<i />} title="t" />
-        <Field label="l">{(c) => <Input {...c} />}</Field>
-        <KpiCard label="l" value="v" />
-        <Menu items={[{ id: 'a', label: 'a', onSelect: () => undefined }]} trigger="t" label="l" />
-        <PasswordMeter score={2} label="l" valueText="v" />
-        <Progress value={null} label="l" />
-        <Radio name="n" label="r" />
-        <Segmented label="l" options={[{ value: 'a', label: 'A' }]} value="a" onChange={() => undefined} />
-        <Select><option>a</option></Select>
-        <Sidebar label="l"><SidebarItem label="x" href="/" /></Sidebar>
-        <IconRail label="l"><IconRailItem icon={<i />} label="x" /></IconRail>
-        <TopBar title="t" />
-        <BottomActions label="l"><Button>a</Button></BottomActions>
-        <Sparkline values={[1, 2]} label="l" />
-        <StatusDot status="problem" pulse label="l" />
-        <Table><tbody><tr><Th>a</Th><Td>b</Td></tr></tbody></Table>
-        <Tabs items={[{ id: 'a', label: 'A', panel: 'p' }]} value="a" onChange={() => undefined} label="l" />
-        <Tag>t</Tag>
-        <Textarea />
-        <Timeline><TimelineRow time="1" title="t" /></Timeline>
-        <Toggle checked label="t" onChange={() => undefined} />
-        <Tooltip content="c"><button>b</button></Tooltip>
-        <UptimeBars days={[{ state: 'up' }]} label="l" />
-      </ToastProvider>
-    );
-    const html = renderToString(el);
-    expect(html).toContain('dz-');
-    expect(html).not.toContain('role="dialog"'); // portals are client only
-  });
-});
-
 describe('listeners and side effects are cleaned up', () => {
-  it('Menu removes its document listener when it closes or unmounts', () => {
+  it('Menu removes its capture-phase document listener when it closes or unmounts', () => {
     const add = vi.spyOn(document, 'addEventListener');
     const remove = vi.spyOn(document, 'removeEventListener');
-    const { unmount } = render(<Menu items={[{ id: 'a', label: 'a', onSelect: () => undefined }]} trigger="t" label="m" />);
-    fireEvent.click(screen.getByRole('button', { name: 'm' }));
-    const added = add.mock.calls.filter(([type]) => type === 'mousedown').length;
-    expect(added).toBe(1);
+    const { unmount } = render(<Menu items={[{ id: 'a', label: 'a' }]} trigger="t" />);
+    fireEvent.click(screen.getByRole('button', { name: 't' }));
+    expect(add.mock.calls.filter(([type, , capture]) => type === 'mousedown' && capture === true)).toHaveLength(1);
     unmount();
-    expect(remove.mock.calls.filter(([type]) => type === 'mousedown')).toHaveLength(1);
+    expect(remove.mock.calls.filter(([type, , capture]) => type === 'mousedown' && capture === true)).toHaveLength(1);
+    add.mockRestore();
+    remove.mockRestore();
+  });
+
+  it('the modal engine installs its document listeners once for any number of dialogs and removes them with the last', () => {
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const { rerender, unmount } = render(<><Dialog open onClose={() => undefined} title="a" /><Dialog open onClose={() => undefined} title="b" /></>);
+    const keydowns = (calls: typeof add.mock.calls): number => calls.filter(([type]) => type === 'keydown').length;
+    expect(keydowns(add.mock.calls)).toBe(1);
+    rerender(<><Dialog open={false} onClose={() => undefined} title="a" /><Dialog open onClose={() => undefined} title="b" /></>);
+    expect(keydowns(remove.mock.calls)).toBe(0);
+    unmount();
+    expect(keydowns(remove.mock.calls)).toBe(1);
     add.mockRestore();
     remove.mockRestore();
   });

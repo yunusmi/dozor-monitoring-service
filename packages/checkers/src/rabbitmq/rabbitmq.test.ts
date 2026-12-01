@@ -1,0 +1,696 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AgentToServer } from '@dozor/contracts/agent-protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Dial } from '../data-shared/index.ts';
+import { contractSample } from '../data-shared/testing/contract-samples.ts';
+import { httpResponse } from '../data-shared/testing/hostile-cases.ts';
+import { rawServer, runChild, settled, type RawServer } from '../data-shared/testing/harness.ts';
+import { RABBIT_OPTIONS } from '../data-shared/testing/options.ts';
+import { testPki } from '../data-shared/testing/pki.ts';
+import { startFakeRabbit, type FakeQueue, type FakeRabbit, type FakeRabbitOptions } from './fake-rabbit.ts';
+import { HttpGuard } from './http-guard.ts';
+import {
+  brokerFilter,
+  globMatch,
+  parseRabbitConfig,
+  REDACTED_NAME,
+  runRabbit,
+  usableState,
+  type RabbitLimits,
+  type RabbitPolicy,
+  type RabbitResult,
+  type RabbitRunOptions,
+  type RabbitSecrets,
+  type RabbitState,
+} from './index.ts';
+
+const PASSWORD = 'rab-Sup3rSecret!';
+const secrets: RabbitSecrets = { auth: { username: 'monitor', password: PASSWORD } };
+const loopback: Dial = () => Promise.resolve({ ok: true, address: '127.0.0.1' });
+const LIMITS: RabbitLimits = RABBIT_OPTIONS.limits;
+const POLICY: RabbitPolicy = RABBIT_OPTIONS.policy;
+
+const T0 = 1_800_000_000_000;
+let now = T0;
+const clock = { now: () => now };
+
+function opts(extra: Partial<RabbitRunOptions> = {}): RabbitRunOptions {
+  return { ...RABBIT_OPTIONS, clock, dial: loopback, timeoutMs: 5000, ...extra };
+}
+
+function cfg(port: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { mgmt_url: `http://127.0.0.1:${port}`, auth: { secret: 'rmq' }, vhost: '/', ...extra };
+}
+
+const closers: (() => Promise<void>)[] = [];
+async function fake(options: FakeRabbitOptions = {}): Promise<FakeRabbit> {
+  const s = await startFakeRabbit(options);
+  closers.push(() => s.close());
+  return s;
+}
+// Answers the health request properly and the queue request with these bytes.
+async function raw(answer: Buffer, then: 'end' | 'reset' = 'end'): Promise<RawServer> {
+  let connection = 0;
+  const s = await rawServer((socket) => {
+    connection += 1;
+    const queues = connection === 2;
+    socket.once('data', () => {
+      if (!queues) socket.end(httpResponse('{"status":"ok"}'));
+      else if (then === 'end') socket.end(answer);
+      else socket.write(answer, () => setTimeout(() => socket.resetAndDestroy(), 30));
+    });
+  });
+  closers.push(() => s.close());
+  return s;
+}
+afterEach(async () => {
+  now = T0;
+  vi.unstubAllEnvs();
+  await Promise.all(closers.splice(0).map((close) => close()));
+});
+
+const q = (name: string, ready: number, consumers: number): FakeQueue => ({ name, messages_ready: ready, consumers });
+
+describe('rabbitmq checker', () => {
+  it('asks for the health of the node and for the queues of the vhost, nothing else', async () => {
+    const s = await fake({ queues: [q('a', 5, 1), q('b', 7, 2)] });
+    const r = await runRabbit(cfg(s.port), secrets, opts());
+    expect(r.error).toBeNull();
+    expect(r.payload).toEqual({
+      node_ok: true,
+      vhost: '/',
+      queues_matched: 2,
+      queues_without_stats: 0,
+      messages_ready_total: 12,
+      messages_ready_max: 7,
+      over_ready: [],
+      queues_over_ready: 0,
+      without_consumers: [],
+      queues_without_consumers_too_long: 0,
+      violations: [],
+    });
+    expect(s.requests.map((x) => `${x.method} ${x.url}`)).toEqual([
+      'GET /api/health/checks/alarms',
+      'GET /api/queues/%2F?page=1&page_size=101&columns=name%2Cmessages_ready%2Cconsumers',
+    ]);
+    for (const request of s.requests) {
+      expect(request.authorization).toBe(`Basic ${Buffer.from(`monitor:${PASSWORD}`).toString('base64')}`);
+      expect(request.headers['host']).toBe(`127.0.0.1:${s.port}`);
+      expect(request.headers['accept-encoding']).toBe('identity');
+    }
+    await settled(() => s.open() === 0);
+    expect(s.open()).toBe(0);
+  });
+
+  it('runs with the sample of the contract (https), and is refused only by the certificate', async () => {
+    const s = await fake({ tls: true });
+    const r = await runRabbit({ ...contractSample('rabbitmq'), mgmt_url: `https://mq.example.com:${s.port}` }, secrets, opts());
+    expect(r.error?.code).toBe('tls_verify_failed');
+    expect(parseRabbitConfig(contractSample('rabbitmq'))).toMatchObject({ ok: true, value: { https: true, host: 'mq.example.com', port: 15672, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120 } });
+    const plain = await fake({ queues: [q('a', 999, 1)] });
+    expect((await runRabbit({ ...contractSample('rabbitmq'), mgmt_url: `http://mq.example.com:${plain.port}` }, secrets, opts())).ok).toBe(true);
+    expect(plain.requests[0]?.headers['host']).toBe(`mq.example.com:${plain.port}`);
+  });
+
+  it('gives a result the contract accepts as it is stored', async () => {
+    const s = await fake({ queues: [q('имя', 5000, 0), q('a\u0000b\ud800', 5000, 0)] });
+    const id = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
+    for (const r of [await runRabbit(cfg(s.port), secrets, opts()), await runRabbit(cfg(1), secrets, opts())]) {
+      const message = { type: 'result', check_id: id, env_id: id, ok: r.ok, latency_ms: r.latency_ms, error: r.error?.code ?? null, payload: r.payload };
+      expect(AgentToServer.safeParse(message).success).toBe(true);
+    }
+  });
+
+  it('uses the base path of the management URL', async () => {
+    const s = await fake();
+    await runRabbit(cfg(s.port, { mgmt_url: `http://127.0.0.1:${s.port}/rabbit/../mq//` }), secrets, opts());
+    expect(s.requests[0]?.url).toBe('/mq/api/health/checks/alarms');
+  });
+
+  describe('vhost', () => {
+    it.each([
+      ['/', '%2F'],
+      ['team/a b%?#', 'team%2Fa%20b%25%3F%23'],
+      ['..%2f', '..%252f'],
+      ['%2e%2e', '%252e%252e'],
+      ['...', '...'],
+      ['имя', '%D0%B8%D0%BC%D1%8F'],
+    ])('%j is one segment of the path', async (vhost, encoded) => {
+      const s = await fake();
+      expect((await runRabbit(cfg(s.port, { vhost }), secrets, opts())).ok).toBe(true);
+      expect(s.requests[1]?.url.split('?')[0]).toBe(`/api/queues/${encoded}`);
+    });
+
+    it.each(['', '.', '..', 'a\nb', 'a\rb', '\u007f'])('%j is refused before a connection: it would leave the path or the vhost', async (vhost) => {
+      const s = await fake();
+      const r = await runRabbit(cfg(s.port, { vhost }), secrets, opts());
+      expect(r.error).toEqual({ code: 'config_invalid', params: { field: 'vhost', reason: 'invalid_vhost' } });
+      expect(s.requests).toHaveLength(0);
+    });
+  });
+
+  describe('queue mask', () => {
+    it('is applied on the answer, whatever the broker returned', async () => {
+      const s = await fake({ queues: [q('orders.new', 1, 1), q('orders.old', 1, 1), q('billing', 999_999, 1)] });
+      const r = await runRabbit(cfg(s.port, { queues: 'orders.*' }), secrets, opts());
+      expect(r.ok).toBe(true);
+      expect(r.payload?.queues_matched).toBe(2);
+      const url = new URL(`http://x${s.requests[1]?.url ?? ''}`);
+      expect(url.searchParams.get('use_regex')).toBe('true');
+      expect(url.searchParams.get('name')).toBe('^orders\\.');
+    });
+
+    it.each([
+      ['*', 'anything', true],
+      ['*', '', true],
+      ['a?c', 'abc', true],
+      ['a?c', 'ac', false],
+      ['a?c', 'a😀c', true],
+      ['a??c', 'a😀c', false],
+      ['a*b*c', 'aXXbYYc', true],
+      ['a*b*c', 'aXXbYY', false],
+      ['orders', 'orders2', false],
+      ['a.b', 'aXb', false],
+      ['*a', 'ba', true],
+      ['', '', true],
+      ['', 'a', false],
+    ])('%j against %j is %s', (mask, name, expected) => {
+      expect(globMatch(mask, name)).toBe(expected);
+    });
+
+    it('never blows up, here or at the broker', () => {
+      const started = performance.now();
+      expect(globMatch(`${'*a'.repeat(120)}b`, 'a'.repeat(255))).toBe(false);
+      expect(performance.now() - started).toBeLessThan(200);
+      for (const mask of ['*a*a*a*a*a*b', '***', 'a*?*?*?*b', `${'?'.repeat(255)}`, '(a+)+$*', '[x]*{2}']) {
+        // at most one wildcard
+        expect((brokerFilter(mask) ?? '').split('[\\s\\S]*').length, mask).toBeLessThanOrEqual(2);
+      }
+      const parsed = parseRabbitConfig(cfg(1, { queues: 'a****b' }));
+      expect(parsed.ok && parsed.value.queues).toBe('a*b');
+    });
+
+    it('the filter of the broker never hides a queue the mask includes', () => {
+      const names = ['', 'a', 'ab', 'a.b', 'orders.new', 'orders', 'a\nb', 'имя', 'имя.1', 'x имя', '😀', 'a😀b', '(x)', '[x]{2}', 'a\\b', 'a/b', 'a#b', 'a-b', '$', '^a$'];
+      const masks = ['*', '?', 'a*', '*b', 'a*b', 'a?b', 'orders*', 'orders.*', 'имя*', '*имя', 'имя.?', 'x *', 'a😀?', '(x)', '[x]*', 'a\\*', 'a/?', '*#b', 'a-?', '$', '^a$', '*a*', '?*', 'имя'];
+      for (const mask of masks) {
+        const filter = brokerFilter(mask);
+        if (filter === null) continue;
+        // the broker may see bytes or characters: both must let the name through
+        for (const name of names) {
+          if (!globMatch(mask, name)) continue;
+          expect(new RegExp(filter).test(name), `${mask} ${name}`).toBe(true);
+          expect(new RegExp(filter).test(Buffer.from(name, 'utf8').toString('latin1')), `${mask} ${name} bytes`).toBe(true);
+        }
+      }
+      expect(brokerFilter('*')).toBeNull();
+      expect(brokerFilter('orders.new')).toBe('^orders\\.new$');
+      expect(brokerFilter('имя')).toBeNull();
+      expect(brokerFilter('a*b')).toBe('^a[\\s\\S]*b$');
+    });
+  });
+
+  describe('messages_ready', () => {
+    it('reaching max_ready is a failure (BUSINESS_LOGIC 3), one message less is not', async () => {
+      const s = await fake({ queues: [q('a', 1000, 1), q('b', 5000, 1), q('c', 999, 1)] });
+      const over = await runRabbit(cfg(s.port, { max_ready: 1000 }), secrets, opts());
+      expect(over.error).toEqual({ code: 'ready_exceeded', params: { queues: 2, max_ready: 1000 } });
+      expect(over.payload?.over_ready).toEqual([
+        { queue: 'b', messages_ready: 5000 },
+        { queue: 'a', messages_ready: 1000 },
+      ]);
+      s.setQueues([q('a', 999, 1)]);
+      expect((await runRabbit(cfg(s.port, { max_ready: 1000 }), secrets, opts())).ok).toBe(true);
+    });
+
+    it('a missing threshold is the one of DATA_MODEL, not "off"', async () => {
+      const s = await fake({ queues: [q('a', 1000, 1)] });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error).toEqual({ code: 'ready_exceeded', params: { queues: 1, max_ready: 1000 } });
+    });
+
+    it('limits the number of findings but still counts them', async () => {
+      const s = await fake({ queues: Array.from({ length: 60 }, (_, i) => q(`q${i}`, 100 + i, 1)) });
+      const r = await runRabbit(cfg(s.port, { max_ready: 10 }), secrets, opts());
+      expect(r.payload?.over_ready).toHaveLength(20);
+      expect(r.payload?.queues_over_ready).toBe(60);
+      expect(r.payload?.over_ready[0]?.queue).toBe('q59');
+    });
+  });
+
+  describe('queues without consumers', () => {
+    const at = (port: number): Record<string, unknown> => cfg(port, { no_consumers_s: 120 });
+    const step = async (s: FakeRabbit, state: RabbitState | null, extra: Partial<RabbitRunOptions> = {}): Promise<RabbitResult> => runRabbit(at(s.port), secrets, opts({ state, ...extra }));
+
+    it('fails at no_consumers_s of observed time, not one millisecond before, and recovers', async () => {
+      const s = await fake({ queues: [q('idle', 1, 0), q('busy', 0, 3)] });
+      const first = await step(s, null);
+      expect(first.ok).toBe(true);
+      expect(first.state?.queues).toEqual([{ queue: expect.stringMatching(/^[0-9a-f]{32}$/) as string, since_ms: T0, seen_ms: T0 }]);
+      now += 119_999;
+      const before = await step(s, first.state);
+      expect(before.ok).toBe(true);
+      now += 1;
+      const exactly = await step(s, before.state);
+      expect(exactly.error).toEqual({ code: 'no_consumers', params: { queues: 1, no_consumers_s: 120 } });
+      expect(exactly.payload?.without_consumers).toEqual([{ queue: 'idle', seconds: 120 }]);
+      s.setQueues([q('idle', 1, 1)]);
+      const healed = await step(s, exactly.state);
+      expect(healed.ok).toBe(true);
+      expect(healed.state?.queues).toEqual([]);
+    });
+
+    it('time nobody observed does not count', async () => {
+      const s = await fake({ queues: [q('idle', 1, 0)] });
+      const first = await step(s, null);
+      // exactly the longest allowed pause is still an observation
+      now += LIMITS.maxStateGapMs;
+      const within = await step(s, first.state);
+      expect(within.error?.code).toBe('no_consumers');
+      // one millisecond more: the agent was away, the timer starts again
+      now = T0 + LIMITS.maxStateGapMs + 1;
+      const away = await step(s, first.state);
+      expect(away.ok).toBe(true);
+      expect(away.state?.queues[0]?.since_ms).toBe(now);
+    });
+
+    it('a broker outage in between does not count either: failed runs change nothing', async () => {
+      const s = await fake({ queues: [q('idle', 1, 0)] });
+      const first = await step(s, null);
+      const limits = { ...LIMITS, maxStateGapMs: 60_000 };
+      let state = first.state;
+      for (let i = 0; i < 5; i += 1) {
+        now += 30_000;
+        const down = await runRabbit({ ...at(s.port), mgmt_url: 'http://127.0.0.1:1' }, secrets, opts({ state, limits }));
+        expect(down.ok).toBe(false);
+        expect(down.state).toEqual(first.state);
+        state = down.state;
+      }
+      const back = await step(s, state, { limits });
+      expect(back.ok).toBe(true);
+      expect(back.state?.queues[0]?.since_ms).toBe(now);
+    });
+
+    it('the state belongs to one URL, vhost and mask', async () => {
+      const s = await fake({ queues: [q('idle', 1, 0)] });
+      const { state } = await step(s, null);
+      now += 300_000;
+      expect((await step(s, state)).error?.code).toBe('no_consumers');
+      for (const other of [{ vhost: 'other' }, { queues: 'idle' }, { mgmt_url: `http://mq.example:${s.port}` }, { mgmt_url: `http://127.0.0.1:${s.port}/prefix` }]) {
+        expect((await runRabbit({ ...at(s.port), ...other }, secrets, opts({ state }))).ok, JSON.stringify(other)).toBe(true);
+      }
+    });
+
+    it('forgets queues that disappeared and keeps nothing in the module', async () => {
+      const s = await fake({ queues: [q('x', 1, 0)] });
+      const a = await step(s, null);
+      now += 300_000;
+      s.setQueues([]);
+      const b = await step(s, a.state);
+      expect(b.state?.queues).toEqual([]);
+      s.setQueues([q('x', 1, 0)]);
+      expect((await step(s, null)).ok).toBe(true);
+    });
+
+    it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5])('a clock that says %s changes nothing', async (broken) => {
+      const s = await fake({ queues: [q('idle', 1, 0)] });
+      const { state } = await step(s, null);
+      now = broken;
+      const r = await step(s, state);
+      expect(r.error?.code).toBe('clock_invalid');
+      expect(r.state).toEqual(state);
+      now = T0 + 120_000;
+      expect((await step(s, r.state)).error?.code).toBe('no_consumers');
+    });
+
+    it('invalid limits, options, config and secrets give the state back', async () => {
+      const state: RabbitState = { target: 'x', queues: [{ queue: 'a'.repeat(32), since_ms: 1, seen_ms: 2 }] };
+      expect((await runRabbit(cfg(1), secrets, opts({ state, limits: { ...LIMITS, maxQueues: 0 } }))).state).toEqual(state);
+      expect((await runRabbit(cfg(1), secrets, opts({ state, timeoutMs: 0 }))).state).toEqual(state);
+      expect((await runRabbit({}, secrets, opts({ state }))).state).toEqual(state);
+      expect((await runRabbit(cfg(1), {}, opts({ state }))).state).toEqual(state);
+    });
+
+    it('a broken, foreign, future or ancient state starts the timers again and hides nothing', async () => {
+      const s = await fake({ queues: [q('idle', 1, 0)] });
+      const { state } = await step(s, null);
+      const good = state?.queues[0];
+      if (state === null || good === undefined) throw new Error('no state');
+      now += 1000;
+      const entries: unknown[] = [
+        { ...good, since_ms: Number.NaN },
+        { ...good, since_ms: -1e300 },
+        { ...good, since_ms: -5 },
+        { ...good, seen_ms: Number.POSITIVE_INFINITY },
+        { ...good, seen_ms: now + 1 },
+        { ...good, since_ms: good.seen_ms + 1 },
+        { ...good, queue: 'idle' },
+        { ...good, queue: 5 },
+        { queue: good.queue },
+        null,
+        'x',
+      ];
+      const states: unknown[] = [...entries.map((entry) => ({ ...state, queues: [entry] })), { ...state, queues: 'x' }, { ...state, target: 'y' }, 'x', 5, {}, undefined];
+      for (const broken of states) {
+        const r = await runRabbit({ ...at(s.port), no_consumers_s: 1 }, secrets, opts({ state: broken as never }));
+        expect(r.ok, JSON.stringify(broken)).toBe(true);
+        expect(r.state?.queues).toEqual([{ ...good, since_ms: now, seen_ms: now }]);
+      }
+      const many = { target: 't', queues: Array.from({ length: 2000 }, (_, i) => ({ queue: i.toString(16).padStart(32, '0'), since_ms: 1, seen_ms: 2 })) };
+      expect(usableState(many, 't', 10, LIMITS).size).toBe(499);
+    });
+
+    it('holds digests, no names', async () => {
+      const s = await fake({ queues: [q('customer-name-queue', 1, 0)] });
+      expect(JSON.stringify((await step(s, null)).state)).not.toContain('customer');
+    });
+
+    it('empty queues follow the policy', async () => {
+      const s = await fake({ queues: [q('empty', 0, 0), q('full', 1, 0)] });
+      const count = await step(s, null);
+      const ignore = await step(s, null, { policy: { ...POLICY, emptyQueuesWithoutConsumers: 'ignore' } });
+      expect(count.state?.queues).toHaveLength(2);
+      expect(ignore.state?.queues).toHaveLength(1);
+      now += 120_000;
+      expect((await step(s, count.state)).error?.params['queues']).toBe(2);
+      expect((await step(s, ignore.state, { policy: { ...POLICY, emptyQueuesWithoutConsumers: 'ignore' } })).payload?.without_consumers).toEqual([{ queue: 'full', seconds: 120 }]);
+    });
+
+    it('both violations are listed, ready_exceeded is the error', async () => {
+      const s = await fake({ queues: [q('idle', 5000, 0)] });
+      const first = await step(s, null);
+      now += 200_000;
+      const second = await step(s, first.state);
+      expect(second.error?.code).toBe('ready_exceeded');
+      expect(second.payload?.violations).toEqual(['ready_exceeded', 'no_consumers']);
+      expect(second.payload?.queues_without_consumers_too_long).toBe(1);
+    });
+  });
+
+  describe('queues the broker has no statistics for', () => {
+    const queues: FakeQueue[] = [q('a', 5, 1), { name: 'amq.gen-new' }];
+
+    it('are skipped and counted, or fail the check, as the policy says', async () => {
+      const s = await fake({ queues });
+      const skipped = await runRabbit(cfg(s.port), secrets, opts());
+      expect(skipped.error).toBeNull();
+      expect(skipped.payload).toMatchObject({ queues_matched: 2, queues_without_stats: 1, messages_ready_total: 5, messages_ready_max: 5 });
+      const failed = await runRabbit(cfg(s.port), secrets, opts({ policy: { ...POLICY, queuesWithoutStats: 'fail' } }));
+      expect(failed.error).toEqual({ code: 'stats_missing', params: { queues: 1 } });
+    });
+
+    it('half of the statistics is still used', async () => {
+      const s = await fake({ queues: [{ name: 'a', messages_ready: 5000 }, { name: 'b', consumers: 0 }] });
+      const r = await runRabbit(cfg(s.port), secrets, opts());
+      expect(r.error?.code).toBe('ready_exceeded');
+      expect(r.payload?.queues_without_stats).toBe(2);
+      expect(r.state?.queues).toHaveLength(1);
+    });
+
+    it('a timer survives a run without statistics, but only within the gap', async () => {
+      const s = await fake({ queues: [q('idle', 1, 0)] });
+      const at = cfg(s.port, { no_consumers_s: 120 });
+      const first = await runRabbit(at, secrets, opts());
+      s.setQueues([{ name: 'idle' }]);
+      now += 60_000;
+      const blind = await runRabbit(at, secrets, opts({ state: first.state }));
+      expect(blind.state).toEqual(first.state);
+      s.setQueues([q('idle', 1, 0)]);
+      now += 60_000;
+      expect((await runRabbit(at, secrets, opts({ state: blind.state }))).error?.code).toBe('no_consumers');
+      now = T0 + LIMITS.maxStateGapMs + 1;
+      expect((await runRabbit(at, secrets, opts({ state: blind.state }))).ok).toBe(true);
+    });
+  });
+
+  describe('failures', () => {
+    it('an alarm of the broker follows the policy, the queues are still looked at', async () => {
+      const s = await fake({ alarmsStatus: 503, queues: [q('a', 5000, 1)] });
+      const fail = await runRabbit(cfg(s.port), secrets, opts());
+      expect(fail.error).toEqual({ code: 'node_unhealthy', params: {} });
+      expect(fail.payload).toMatchObject({ node_ok: false, violations: ['node_unhealthy', 'ready_exceeded'] });
+      expect(JSON.stringify(fail)).not.toContain('secret-host');
+      const ignore = await runRabbit(cfg(s.port), secrets, opts({ policy: { ...POLICY, brokerAlarm: 'ignore' } }));
+      expect(ignore.error?.code).toBe('ready_exceeded');
+      expect(ignore.payload?.node_ok).toBe(false);
+    });
+
+    it('tells wrong credentials from missing rights and echoes neither', async () => {
+      const s = await fake({ user: 'monitor', password: PASSWORD });
+      const r = await runRabbit(cfg(s.port), { auth: { username: 'monitor', password: 'wrong-pass-123' } }, opts());
+      expect(r.error).toEqual({ code: 'auth_failed', params: {} });
+      for (const text of ['wrong-pass-123', Buffer.from('monitor:wrong-pass-123').toString('base64')]) expect(JSON.stringify(r)).not.toContain(text);
+      const forbidden = await fake({ queuesStatus: 403 });
+      expect((await runRabbit(cfg(forbidden.port), secrets, opts())).error).toEqual({ code: 'forbidden', params: {} });
+    });
+
+    it('sends credentials as UTF-8, whatever characters they have', async () => {
+      const auth = { username: 'монитор', password: 'pä:ss"\r\n\u0001€😀' };
+      const s = await fake({ user: auth.username, password: auth.password });
+      expect((await runRabbit(cfg(s.port), { auth }, opts())).error).toBeNull();
+    });
+
+    it('reports statuses and follows no redirect', async () => {
+      const missing = await fake({ queuesStatus: 404 });
+      expect((await runRabbit(cfg(missing.port), secrets, opts())).error?.code).toBe('vhost_not_found');
+      const broken = await fake({ queuesStatus: 500 });
+      expect((await runRabbit(cfg(broken.port), secrets, opts())).error).toEqual({ code: 'http_error', params: { status: 500 } });
+      const health = await fake({ alarmsStatus: 404 });
+      expect((await runRabbit(cfg(health.port), secrets, opts())).error).toEqual({ code: 'http_error', params: { status: 404 } });
+      const target = await fake({ queues: [q('a', 1, 1)] });
+      const redirecting = await fake({ queuesRedirectTo: `http://127.0.0.1:${target.port}/api/queues/%2F` });
+      expect((await runRabbit(cfg(redirecting.port), secrets, opts())).error).toEqual({ code: 'http_error', params: { status: 302 } });
+      expect(target.requests).toHaveLength(0);
+    });
+
+    it('fails closed on a malformed queue list', async () => {
+      const bodies: (string | FakeQueue[])[] = [
+        'not json',
+        '"just a string"',
+        'null',
+        '5',
+        '{}',
+        '{"items": "no"}',
+        '{"items": null}',
+        '{"items": [], "filtered_count": "1"}',
+        '{"items": [], "filtered_count": -1}',
+        '',
+        '[null]',
+        '[[]]',
+        '[1]',
+        [q('a', -1, 0)],
+        [q('a', 1.5, 0)],
+        [q('a', Number.NaN, 0)],
+        [{ name: 'a', messages_ready: '5', consumers: 0 }],
+        [{ name: 'a', messages_ready: 5, consumers: null }],
+        [q('', 1, 1)],
+        [q('x'.repeat(256), 1, 1)],
+        [{ name: 7, messages_ready: 1, consumers: 1 }],
+      ];
+      for (const body of bodies) {
+        const s = await fake(typeof body === 'string' ? { queuesBody: body } : { queues: body });
+        const r = await runRabbit(cfg(s.port), secrets, opts({ policy: { ...POLICY, queuesWithoutStats: 'ignore' } }));
+        expect(r.error?.code, JSON.stringify(body)).toBe('bad_response');
+      }
+    });
+
+    it.each([true, false])('bounds the body, with Content-Length: %s', async (declareLength) => {
+      const exact = await fake({ queuesBody: `[]${' '.repeat(LIMITS.maxResponseBytes - 2)}`, declareLength });
+      expect((await runRabbit(cfg(exact.port), secrets, opts())).error).toBeNull();
+      const over = await fake({ queuesBody: `[]${' '.repeat(LIMITS.maxResponseBytes - 1)}`, declareLength });
+      expect((await runRabbit(cfg(over.port), secrets, opts())).error).toEqual({ code: 'response_too_large', params: { limit_bytes: LIMITS.maxResponseBytes } });
+    });
+
+    it('a declared length over the limit is refused before the body', async () => {
+      const s = await raw(Buffer.from('HTTP/1.1 200 OK\r\ncontent-length: 65537\r\n\r\n'), 'end');
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('response_too_large');
+    });
+
+    it.each([
+      ['Content-Length', 'HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n[]'],
+      ['chunked', 'HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n2\r\n[]\r\n'],
+    ])('a truncated body is never a complete one: %s', async (_name, text) => {
+      for (const then of ['end', 'reset'] as const) {
+        const s = await raw(Buffer.from(text), then);
+        expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code, then).toBe('connect_failed');
+      }
+    });
+
+    it('a body that ends with the connection is refused: a reset could not be told from its end', async () => {
+      for (const then of ['end', 'reset'] as const) {
+        const s = await raw(Buffer.from('HTTP/1.1 200 OK\r\n\r\n[]'), then);
+        expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('bad_response');
+      }
+    });
+
+    it('bounds the number of queues and never truncates silently', async () => {
+      const queues = Array.from({ length: 11 }, (_, i) => q(`q${i}`, 1, 1));
+      const with10 = opts({ limits: { ...LIMITS, maxQueues: 10 } });
+      for (const paginated of [true, false]) {
+        const s = await fake({ queues, paginated });
+        expect((await runRabbit(cfg(s.port), secrets, with10)).error).toEqual({ code: 'too_many_queues', params: { limit: 10 } });
+        expect((await runRabbit(cfg(s.port), secrets, opts({ limits: { ...LIMITS, maxQueues: 11 } }))).ok).toBe(true);
+      }
+      const filtered = await fake({ queues: [q('a', 1, 1)], filteredCount: 5000 });
+      expect((await runRabbit(cfg(filtered.port), secrets, with10)).error?.code).toBe('too_many_queues');
+    });
+
+    it('rejects bad limits and options that are not given', async () => {
+      for (const bad of [{ maxQueues: 0 }, { maxQueues: 500 }, { maxQueues: Number.NaN }, { maxResponseBytes: 10 }, { maxResponseBytes: Number.POSITIVE_INFINITY }, { maxResponseBytes: 2 * 1024 * 1024 + 1 }, { maxStateGapMs: 0 }, { maxStateGapMs: Number.NaN }, { maxStateGapMs: 86_400_001 }]) {
+        expect((await runRabbit(cfg(1), secrets, opts({ limits: { ...LIMITS, ...bad } }))).error?.code, JSON.stringify(bad)).toBe('limits_invalid');
+      }
+      for (const key of ['queuesWithoutStats', 'emptyQueuesWithoutConsumers', 'brokerAlarm'] as const) {
+        const policy = { ...POLICY };
+        Reflect.deleteProperty(policy, key);
+        expect((await runRabbit(cfg(1), secrets, opts({ policy }))).error).toEqual({ code: 'options_invalid', params: { field: 'policy' } });
+      }
+      for (const key of ['policy', 'limits', 'tlsMinVersion'] as const) {
+        const without = { ...opts() };
+        Reflect.deleteProperty(without, key);
+        expect(['options_invalid', 'limits_invalid']).toContain((await runRabbit(cfg(1), secrets, without)).error?.code);
+      }
+    });
+
+    it('does not use a proxy of the environment', async () => {
+      for (const name of ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'ALL_PROXY']) vi.stubEnv(name, 'http://192.0.2.1:3128');
+      const s = await fake({ queues: [] });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error).toBeNull();
+    });
+  });
+
+  describe('names of queues are text of the server', () => {
+    it('a name that carries the password in any form is not shown', async () => {
+      const basic = Buffer.from(`monitor:${PASSWORD}`).toString('base64');
+      for (const name of [PASSWORD, `x-${PASSWORD.toUpperCase()}`, Buffer.from(PASSWORD).toString('base64'), Buffer.from(PASSWORD).toString('hex'), encodeURIComponent(PASSWORD), basic]) {
+        const s = await fake({ queues: [q(name, 5000, 0)] });
+        const r = await runRabbit(cfg(s.port, { no_consumers_s: 0 }), secrets, opts());
+        expect(r.payload?.over_ready).toEqual([{ queue: REDACTED_NAME, messages_ready: 5000 }]);
+        expect(r.payload?.without_consumers).toEqual([{ queue: REDACTED_NAME, seconds: 0 }]);
+        expect(JSON.stringify(r).toLowerCase()).not.toContain(name.toLowerCase());
+      }
+    });
+
+    it('control characters and lone surrogates are replaced, other names stay', async () => {
+      const s = await fake({ queues: [q('a\u0000b\u001bc\u0085\ud800', 5000, 1), q('заказы 😀', 4000, 1)] });
+      const r = await runRabbit(cfg(s.port), secrets, opts());
+      expect(r.payload?.over_ready.map((finding) => finding.queue)).toEqual(['a?b?c??', 'заказы 😀']);
+    });
+  });
+
+  it('https is verified against the roots of the process: name, chain, nothing switched off', async () => {
+    const s = await fake({ tls: true, queues: [q('a', 1, 1)] });
+    const dir = mkdtempSync(join(tmpdir(), 'dozor-checkers-'));
+    try {
+      const file = join(dir, 'ca.pem');
+      // a certificate only, no key
+      writeFileSync(file, testPki().ca);
+      const child = new URL('./https-child.ts', import.meta.url);
+      const run = async (host: string, env: Record<string, string>): Promise<string> => (await runChild(child, [String(s.port), host], 30_000, env)).stdout.trim();
+      expect(await run('localhost', { NODE_EXTRA_CA_CERTS: file })).toBe('ok 1');
+      expect(await run('wrong.example', { NODE_EXTRA_CA_CERTS: file })).toBe('tls_verify_failed -');
+      expect(await run('localhost', { NODE_TLS_REJECT_UNAUTHORIZED: '0' })).toBe('tls_verify_failed -');
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  }, 60_000);
+
+  describe('input fails closed', () => {
+    const base = cfg(15672);
+    const cases: [string, Record<string, unknown>][] = [
+      ['mgmt_url', { ...base, mgmt_url: 'ftp://x' }],
+      ['mgmt_url', { ...base, mgmt_url: 'not a url' }],
+      ['mgmt_url', { ...base, mgmt_url: `http://user:${PASSWORD}@127.0.0.1:15672` }],
+      ['mgmt_url', { ...base, mgmt_url: 'http://127.0.0.1:15672/?x=1' }],
+      ['mgmt_url', { ...base, mgmt_url: 'http://127.0.0.1:15672/#x' }],
+      ['mgmt_url', { ...base, mgmt_url: 'http://127.0.0.1:0' }],
+      ['mgmt_url', { ...base, mgmt_url: undefined }],
+      ['vhost', { ...base, vhost: 5 }],
+      ['queues', { ...base, queues: '' }],
+      ['queues', { ...base, queues: 'a\nb' }],
+      ['queues', { ...base, queues: 'x'.repeat(256) }],
+      ['max_ready', { ...base, max_ready: Number.NaN }],
+      ['max_ready', { ...base, max_ready: null }],
+      ['max_ready', { ...base, max_ready: -1 }],
+      ['max_ready', { ...base, max_ready: 1.5 }],
+      ['max_ready', { ...base, max_ready: '1000' }],
+      ['no_consumers_s', { ...base, no_consumers_s: Number.POSITIVE_INFINITY }],
+      ['no_consumers_s', { ...base, no_consumers_s: -5 }],
+      ['auth', { ...base, auth: undefined }],
+      ['auth', { ...base, auth: `guest:${PASSWORD}` }],
+      // keys the contract does not have
+      ['config', { ...base, reject_unauthorized: false }],
+      ['config', { ...base, ca: { secret: 'x' } }],
+    ];
+    it.each(cases)('rejects a bad %s', async (field, config) => {
+      const r = await runRabbit(config, secrets, opts());
+      expect(r.error?.code).toBe('config_invalid');
+      expect(r.error?.params['field']).toBe(field);
+      expect(JSON.stringify(r)).not.toContain(PASSWORD);
+    });
+
+    it('requires usable credentials', async () => {
+      const ask = async (auth: unknown): Promise<string | undefined> => (await runRabbit(cfg(1), { auth: auth as never }, opts())).error?.code;
+      for (const bad of [undefined, null, 'monitor:x', {}, { username: '', password: 'x' }, { username: 'a', password: '' }, { username: 'a' }]) expect(await ask(bad), JSON.stringify(bad)).toBe('secret_missing');
+      for (const bad of [{ username: 'a:b', password: 'x' }, { username: 'a', password: 5 }, { username: 'a', password: 'x'.repeat(65_537) }]) expect(await ask(bad)).toBe('secret_invalid');
+    });
+  });
+});
+
+describe('HttpGuard', () => {
+  const guard = (): HttpGuard => new HttpGuard(1024);
+  const head = (lines: string, status = 'HTTP/1.1 200 OK'): Buffer => Buffer.from(`${status}\r\n${lines}\r\n`, 'latin1');
+
+  it('holds the head back until it is complete, then lets the bytes through', () => {
+    const one = guard();
+    const bytes = Buffer.concat([head('content-length: 2\r\n'), Buffer.from('[]')]);
+    const pieces = [...bytes].flatMap((byte) => one.incoming(Buffer.from([byte])));
+    expect(Buffer.concat(pieces).equals(bytes)).toBe(true);
+    expect(pieces[0]?.equals(head('content-length: 2\r\n'))).toBe(true);
+  });
+
+  it.each([
+    ['HTTP/1.1 101 Switching Protocols', 'upgrade: x\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 100 Continue', ''],
+    ['HTTP/1.1 101 Switching Protocols', 'content-length: 0\r\n'],
+    ['HTTP/1.1 103 Early Hints', 'content-length: 0\r\n'],
+    ['HTTP/1.1 600 X', 'content-length: 0\r\n'],
+    ['HTTP/1.1 0200 X', 'content-length: 0\r\n'],
+    ['HTTP/2.0 200 OK', 'content-length: 0\r\n'],
+    ['HTTP/1.1 200 304 ', ''],
+    ['HTTP/1.1 200 OK', ''],
+    ['HTTP/1.1 200 OK', 'content-length: 1\r\ncontent-length: 1\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: 1\r\nContent-Length: 2\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: 1\r\ntransfer-encoding: chunked\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: +1\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: 1, 1\r\n'],
+    ['HTTP/1.1 200 OK', 'transfer-encoding: gzip, chunked\r\n'],
+    ['HTTP/1.1 200 OK', 'content-encoding: gzip\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'upgrade: h2c\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'a b: c\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'a\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'a: b\r\n c\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'a: b\0c\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'a: b\nc: d\r\ncontent-length: 0\r\n'],
+  ])('refuses %j with %j', (status, lines) => {
+    expect(() => guard().incoming(head(lines, status))).toThrow('bad_response');
+  });
+
+  it('bounds the head, the headers and everything that arrives', () => {
+    expect(() => guard().incoming(Buffer.from(`HTTP/1.1 200 OK\r\na: ${'x'.repeat(17_000)}`))).toThrow('response_too_large');
+    expect(() => guard().incoming(head(`${'a: b\r\n'.repeat(65)}`))).toThrow('response_too_large');
+    expect(() => guard().incoming(head('content-length: 1025\r\n'))).toThrow('response_too_large');
+    expect(guard().incoming(head('content-length: 1024\r\n'))).toHaveLength(1);
+    const endless = guard();
+    endless.incoming(head('transfer-encoding: chunked\r\n'));
+    expect(() => {
+      for (let i = 0; i < 100; i += 1) endless.incoming(Buffer.alloc(1024));
+    }).toThrow('response_too_large');
+  });
+
+  it('checks a long header line in linear time', () => {
+    const started = performance.now();
+    expect(() => guard().incoming(head(`a:${' '.repeat(16_000)}\0\r\ncontent-length: 0\r\n`))).toThrow('bad_response');
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+});

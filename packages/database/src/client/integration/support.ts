@@ -91,7 +91,7 @@ export async function declaredAccess(): Promise<AreaAccess> {
   const models = path.join(PACKAGE, 'src', 'models');
   const areas: AreaAccess[] = [];
   for (const area of readdirSync(models).sort()) {
-    const loaded: { access: AreaAccess } = await import(/* @vite-ignore */ `../../models/${area}/access.ts`);
+    const loaded = (await import(/* @vite-ignore */ `../../models/${area}/access.ts`)) as { access: AreaAccess };
     areas.push(loaded.access);
   }
   return mergeAreas(areas);

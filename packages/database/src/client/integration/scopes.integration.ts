@@ -26,11 +26,16 @@ const throughHandle = (scope: Pick<Scope<unknown>, 'transaction'>, sql: string):
 /** The lease of the scope that starts next: product code cannot get it, the tests use it to break the rules. */
 function captureLease(): { lease: () => Lease } {
   let captured: Lease | null = null;
-  const original = Lease.prototype.internal;
-  vi.spyOn(Lease.prototype, 'internal').mockImplementation(function (this: Lease, sql, values) {
-    captured = this;
-    return original.call(this, sql, values);
+  const original: unknown = Reflect.get(Lease.prototype, 'internal');
+  if (typeof original !== 'function') throw new Error('no internal');
+  const call = original;
+  vi.spyOn(Lease.prototype, 'internal').mockImplementation(function (this: Lease, ...args) {
+    remember(this);
+    return Reflect.apply(call, this, args) as ReturnType<Lease['internal']>;
   });
+  function remember(lease: Lease): void {
+    captured = lease;
+  }
   return {
     lease: () => {
       if (captured === null) throw new Error('no lease');
@@ -367,18 +372,18 @@ describe('no way around the helper', () => {
       expect(await code(() => many.tenant(a.orgId, { userId: value }, visible))).toBe('invalid_context');
     }
     for (const value of [undefined, null, 0, {}, [a.orgId]]) {
-      expect(await code(() => Reflect.apply(many.tenant, many, [value, visible]))).toBe('invalid_context');
-      expect(await code(() => Reflect.apply(many.user, many, [value, visible]))).toBe('invalid_context');
+      expect(await code(() => Reflect.apply(many.tenant, many, [value, visible]) as Promise<unknown>)).toBe('invalid_context');
+      expect(await code(() => Reflect.apply(many.user, many, [value, visible]) as Promise<unknown>)).toBe('invalid_context');
     }
     // `userId: undefined` is "no account", null and others are a mistake.
-    expect(await code(() => Reflect.apply(many.tenant, many, [a.orgId, { userId: null }, visible]))).toBe('invalid_context');
+    expect(await code(() => Reflect.apply(many.tenant, many, [a.orgId, { userId: null }, visible]) as Promise<unknown>)).toBe('invalid_context');
     expect(await code(() => many.lookup('hash', Buffer.alloc(31), visible))).toBe('invalid_context');
     expect(await code(() => many.lookup('hash', Buffer.alloc(0), visible))).toBe('invalid_context');
     expect(await code(() => many.lookup('email', '', visible))).toBe('invalid_context');
     expect(await code(() => many.lookup('email', 'a'.repeat(255), visible))).toBe('invalid_context');
     expect(await code(() => many.lookup('email', 'a\u0000@b', visible))).toBe('invalid_context');
-    expect(await code(() => Reflect.apply(many.lookup, many, ['identity', { provider: 'x', subject: '1' }, visible]))).toBe('invalid_context');
-    expect(await code(() => Reflect.apply(many.lookup, many, ['nothing', 'x', visible]))).toBe('invalid_context');
+    expect(await code(() => Reflect.apply(many.lookup, many, ['identity', { provider: 'x', subject: '1' }, visible]) as Promise<unknown>)).toBe('invalid_context');
+    expect(await code(() => Reflect.apply(many.lookup, many, ['nothing', 'x', visible]) as Promise<unknown>)).toBe('invalid_context');
     for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 30_001]) {
       expect(await code(() => many.tenant(a.orgId, { timeoutMs }, visible))).toBe('invalid_timeout');
     }

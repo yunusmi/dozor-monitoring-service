@@ -117,8 +117,8 @@ export function toDbError(error: unknown): DbError {
   if (error instanceof DbError) return error;
   const name = read(error, 'name');
   const bulk = read(error, 'errors');
-  if (name === 'SequelizeBulkRecordError') return toDbError(read(error, 'errors') ?? undefined);
-  if (name === 'AggregateError' && Array.isArray(bulk) && bulk.length > 0) return toDbError(bulk[0]);
+  if (name === 'SequelizeBulkRecordError' && bulk !== error && bulk !== undefined) return toDbError(bulk);
+  if (name === 'AggregateError' && Array.isArray(bulk) && bulk.length > 0 && bulk[0] !== error) return toDbError(bulk[0]);
   const parent = read(error, 'original') ?? error;
   const details: DbErrorDetails = {
     sqlState: pick(read(parent, 'code'), STATE),
@@ -138,14 +138,23 @@ export function toDbError(error: unknown): DbError {
   return new DbError('unknown', details);
 }
 
-/** True when the error, its causes or the members of an AggregateError come from the driver or from Sequelize. */
-function carriesDatabaseError(error: unknown, depth = 0): boolean {
-  if (error === null || error === undefined || error instanceof DbError) return false;
-  if (depth > 8) return true;
-  if (isDatabaseError(error)) return true;
-  const members = read(error, 'errors');
-  if (Array.isArray(members) && members.some((member) => carriesDatabaseError(member, depth + 1))) return true;
-  return carriesDatabaseError(read(error, 'cause'), depth + 1);
+const MAX_LINKS = 1_000;
+
+/** The first driver or Sequelize error among the error, its causes and the members of an AggregateError. */
+function findDatabaseError(error: unknown): { found: unknown } | 'none' | 'too many' {
+  const seen = new Set<unknown>();
+  const open: unknown[] = [error];
+  for (let i = 0; i < open.length; i += 1) {
+    const next = open[i];
+    if (next === null || next === undefined || next instanceof DbError || seen.has(next)) continue;
+    if (seen.size >= MAX_LINKS) return 'too many';
+    seen.add(next);
+    if (isDatabaseError(next)) return { found: next };
+    const members: unknown = read(next, 'errors');
+    const list: readonly unknown[] = Array.isArray(members) ? members.slice(0, MAX_LINKS) : [];
+    open.push(...list, read(next, 'cause'));
+  }
+  return 'none';
 }
 
 /**
@@ -153,13 +162,9 @@ function carriesDatabaseError(error: unknown, depth = 0): boolean {
  * AggregateError, never does: the whole error is replaced, because the application error could have copied its text.
  */
 export function outgoingError(error: unknown): unknown {
-  if (!carriesDatabaseError(error)) return error;
-  if (isDatabaseError(error)) return toDbError(error);
-  const members = read(error, 'errors');
-  const list: readonly unknown[] = Array.isArray(members) ? members : [];
-  const inner = list.find((member) => carriesDatabaseError(member)) ?? read(error, 'cause');
-  const outgoing = outgoingError(inner);
-  return outgoing instanceof DbError ? outgoing : toDbError(inner);
+  const result = findDatabaseError(error);
+  if (result === 'none') return error;
+  return result === 'too many' ? new DbError('unknown') : toDbError(result.found);
 }
 
 /**

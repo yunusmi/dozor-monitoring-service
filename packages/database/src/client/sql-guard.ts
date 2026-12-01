@@ -26,6 +26,9 @@ const FIRST_WORDS: ReadonlySet<string> = new Set(['select', 'insert', 'update', 
 /** Exactly what Sequelize writes for a nested transaction. The settings are made before any savepoint, so a rollback keeps them. */
 const SAVEPOINT = /^(?:SAVEPOINT|ROLLBACK TO SAVEPOINT) "[0-9a-f-]{36}-sp-\d{1,9}";?$/;
 
+/** How Sequelize writes a Buffer. Not followed by another literal, which would continue this one. */
+const HEX_BYTES = /^E'\\\\x[0-9a-f]*'(?!\s*')/;
+
 export type StatementProblem = 'empty' | 'statement' | 'name' | 'several' | 'escape' | 'unterminated';
 
 const isLetter = (c: string): boolean => /[A-Za-z_]/.test(c) || c.charCodeAt(0) > 127;
@@ -82,6 +85,8 @@ export function statementProblem(sql: string): StatementProblem | null {
     } else if (c === ';') {
       ended = true;
       i += 1;
+    } else if (first === null && `'"$`.includes(c)) {
+      return 'statement';
     } else if (c === "'") {
       i = quotedEnd(sql, i + 1, "'");
       if (i === -1) return 'unterminated';
@@ -103,9 +108,14 @@ export function statementProblem(sql: string): StatementProblem | null {
       const word = sql.slice(i, end).toLowerCase();
       const next = sql[end];
       // U&"..." and U&'...' spell names with escapes and would hide one. E'...' goes on in the next literal after a line break, which
-      // this lexer would read differently from the server. Neither is ever needed here.
+      // this lexer would read differently from the server. The only one needed is the bytea of Sequelize, hex digits and no continuation.
       if (word === 'u' && next === '&' && (sql[end + 1] === '"' || sql[end + 1] === "'")) return 'escape';
-      if (word === 'e' && next === "'") return 'escape';
+      if (word === 'e' && next === "'") {
+        const bytes = HEX_BYTES.exec(sql.slice(i))?.[0];
+        if (first === null || bytes === undefined) return 'escape';
+        i += bytes.length;
+        continue;
+      }
       if (forbiddenName(word)) return 'name';
       if (first === null) {
         if (!FIRST_WORDS.has(word)) return 'statement';

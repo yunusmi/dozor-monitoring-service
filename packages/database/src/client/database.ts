@@ -44,9 +44,9 @@ export interface Scope<M> {
   readonly transaction: Transaction;
   readonly models: M;
   /** One raw statement with `$1` parameters, checked by sql-guard.ts. */
-  query(sql: string, values?: readonly unknown[]): Promise<Row[]>;
+  readonly query: (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
   /** A part that may fail (a unique violation) without losing the whole transaction. Not in parallel with other statements. */
-  savepoint<T>(fn: () => Promise<T>): Promise<T>;
+  readonly savepoint: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 export interface TenantScope<M> extends Scope<M> {
   readonly orgId: string;
@@ -57,18 +57,25 @@ export interface UserScope<M> extends Scope<M> {
 
 export interface AppDatabase<M> {
   readonly models: M;
-  tenant<T>(orgId: string, fn: (scope: TenantScope<M>) => Promise<T>): Promise<T>;
-  tenant<T>(orgId: string, options: TenantOptions, fn: (scope: TenantScope<M>) => Promise<T>): Promise<T>;
-  user<T>(userId: string, fn: (scope: UserScope<M>) => Promise<T>, options?: ScopeOptions): Promise<T>;
+  readonly tenant: {
+    <T>(orgId: string, fn: (scope: TenantScope<M>) => Promise<T>): Promise<T>;
+    <T>(orgId: string, options: TenantOptions, fn: (scope: TenantScope<M>) => Promise<T>): Promise<T>;
+  };
+  readonly user: <T>(userId: string, fn: (scope: UserScope<M>) => Promise<T>, options?: ScopeOptions) => Promise<T>;
   /** Before the account or the company is known. Sees only rows that match `value` exactly. */
-  lookup<K extends LookupKind, T>(kind: K, value: LookupValue[K], fn: (scope: Scope<M>) => Promise<T>, options?: ScopeOptions): Promise<T>;
-  close(): Promise<void>;
+  readonly lookup: <K extends LookupKind, T>(
+    kind: K,
+    value: LookupValue[K],
+    fn: (scope: Scope<M>) => Promise<T>,
+    options?: ScopeOptions,
+  ) => Promise<T>;
+  readonly close: () => Promise<void>;
 }
 /** Role dozor_system (BYPASSRLS): all companies, only granted columns. Scheduler and outbox relay only; every use is reviewed. */
 export interface SystemDatabase<M> {
   readonly models: M;
-  system<T>(fn: (scope: Scope<M>) => Promise<T>, options?: ScopeOptions): Promise<T>;
-  close(): Promise<void>;
+  readonly system: <T>(fn: (scope: Scope<M>) => Promise<T>, options?: ScopeOptions) => Promise<T>;
+  readonly close: () => Promise<void>;
 }
 
 const CONTEXT_SQL =

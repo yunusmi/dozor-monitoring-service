@@ -65,7 +65,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
   it('one step back and forward at a time', async () => {
     const full = await dump(database);
     const levels = [full];
-    for (const _file of migrationFiles()) {
+    while (levels.length <= migrationFiles().length) {
       cliOk(database, 'db:migrate:undo');
       levels.push(await dump(database));
     }

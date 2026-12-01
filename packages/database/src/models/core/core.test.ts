@@ -1,0 +1,172 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import * as contracts from '@dozor/contracts/common';
+import { OAUTH_PROVIDERS as CONTRACT_OAUTH } from '@dozor/contracts/auth';
+import { AUDIT_ACTOR_TYPES as CONTRACT_ACTORS } from '@dozor/contracts/orgs';
+import { SECRET_TYPES as CONTRACT_SECRETS } from '@dozor/contracts/secrets';
+import { MANAGED_BY as CONTRACT_MANAGED, SERVICE_DEP_SOURCES } from '@dozor/contracts/services';
+import { Model, type ModelStatic } from 'sequelize';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createAppDatabase } from '../../client/index.ts';
+import { access } from './access.ts';
+import { defineCoreModels, fromEnvScope, StoredAccessError, toEnvScope } from './index.ts';
+import * as values from './values.ts';
+
+const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
+const read = (...parts: string[]): string => readFileSync(path.join(ROOT, ...parts), 'utf8');
+
+// Nothing connects: a connection is made by the first scope only.
+const db = createAppDatabase(
+  {
+    host: '127.0.0.1',
+    port: 1,
+    user: 'nobody',
+    password: 'x',
+    database: 'none',
+    tls: false,
+    poolMax: 1,
+    acquireTimeoutMs: 1000,
+    connectTimeoutMs: 1000,
+    scopeTimeoutMs: 1000,
+    applicationName: 'unit',
+  },
+  defineCoreModels,
+);
+afterAll(async () => {
+  await db.close();
+});
+
+describe('closed lists are those of the contracts', () => {
+  it.each<[string, readonly string[], readonly string[]]>([
+    ['regions', values.REGIONS, contracts.REGIONS],
+    ['roles', values.ROLES, contracts.ROLES],
+    ['severities', values.SEVERITIES, contracts.SEVERITIES],
+    ['audit sources', values.AUDIT_SOURCES, contracts.AUDIT_SOURCES],
+    ['audit actors', values.AUDIT_ACTOR_TYPES, CONTRACT_ACTORS],
+    ['cloud locations', values.CLOUD_LOCATIONS, contracts.CLOUD_REGIONS],
+    ['check kinds', values.CHECK_KINDS, contracts.CHECK_KINDS],
+    ['service types', values.SERVICE_TYPES, contracts.SERVICE_TYPES],
+    ['token scopes', values.API_TOKEN_SCOPES, contracts.API_TOKEN_SCOPES],
+    ['agent statuses', values.AGENT_STATUSES, contracts.AGENT_STATUSES],
+    ['secret types', values.SECRET_TYPES, CONTRACT_SECRETS],
+    ['dependency sources', values.DEP_SOURCES, SERVICE_DEP_SOURCES],
+    ['managed by', values.MANAGED_BY, CONTRACT_MANAGED],
+    ['OAuth providers', values.OAUTH_PROVIDERS, CONTRACT_OAUTH],
+  ])('%s', (_name, ours, theirs) => {
+    expect([...ours].sort()).toEqual([...theirs].sort());
+  });
+});
+
+describe('models', () => {
+  const models: [string, ModelStatic<Model>][] = Object.entries(db.models.User.sequelize?.models ?? {});
+
+  it.each(models)('%s is a direct class of Model and shadows no attribute', (name, model) => {
+    expect(model.name).toBe(name);
+    expect(Object.getPrototypeOf(model)).toBe(Model);
+    const instance: object = Reflect.construct(model, []) as object;
+    for (const attribute of Object.keys(model.getAttributes())) expect(Object.hasOwn(instance, attribute), attribute).toBe(false);
+  });
+
+  it('every table of the matrix has one', () => {
+    expect(models.map(([, model]) => model.tableName).sort()).toEqual(Object.keys(access.tables).sort());
+  });
+
+  it('ids are UUID v7 made by the application, and differ', () => {
+    const [first, second] = [db.models.Service.build({ orgId: '', name: 'x', type: 'http' }), db.models.Service.build({ orgId: '', name: 'x', type: 'http' })];
+    expect(first.id).toMatch(/^[0-9a-f-]{14}7/);
+    expect(first.id).not.toBe(second.id);
+  });
+
+  it('the list defaults are not shared between instances', () => {
+    const [first, second] = [db.models.Secret.build({ orgId: '', name: 'x', type: 'token' }), db.models.Secret.build({ orgId: '', name: 'x', type: 'token' })];
+    first.usedBy.push('x');
+    expect(second.usedBy).toEqual([]);
+  });
+
+  it('sync never runs', async () => {
+    for (const [, model] of models) await expect(model.sync()).rejects.toMatchObject({ code: 'outside_scope' });
+  });
+});
+
+describe('sources', () => {
+  const sources = (dir: string): string[] =>
+    readdirSync(path.join(ROOT, dir), { withFileTypes: true, recursive: true })
+      .filter((entry) => entry.isFile() && /\.[cm]?[jt]s$/.test(entry.name) && !/\.(?:test|integration)\.ts$/.test(entry.name))
+      .map((entry) => path.join(entry.parentPath, entry.name));
+
+  it('nothing calls sync, alters tables from models, or uses CLS', () => {
+    const files = [...sources('src'), ...sources('migrations'), ...sources('seeders'), ...sources('config')];
+    expect(files.length).toBeGreaterThan(20);
+    for (const file of files) {
+      const text = readFileSync(file, 'utf8');
+      expect(text, file).not.toMatch(/[.]sync[(]|alter: true|force: true|useCLS[(]|createTable[(]|addColumn[(]/);
+      // The reporter of the test run may print.
+      if (!file.endsWith('vitest.integration.mjs')) expect(text, file).not.toMatch(/console[.]/);
+    }
+  });
+
+  it('every file in migrations/ and seeders/ is .cjs with up and down in one frame', () => {
+    for (const dir of ['migrations', 'seeders']) {
+      const entries = readdirSync(path.join(ROOT, dir), { withFileTypes: true });
+      expect(entries.length).toBeGreaterThan(0);
+      for (const entry of entries) {
+        expect(entry.isFile()).toBe(true);
+        expect(entry.name).toMatch(/^\d{4}[a-z0-9-]*\.cjs$/);
+        expect(read(dir, entry.name), entry.name).toMatch(/module\.exports = (?:migration\(\{\s+up: \[|\{ up: run\(up\), down: run\(down\) \})/);
+      }
+    }
+  });
+
+  it('migrations grant to the two roles only, set no default privileges and create no extension, role or SECURITY DEFINER', () => {
+    for (const file of readdirSync(path.join(ROOT, 'migrations'))) {
+      const text = read('migrations', file);
+      expect(text, file).not.toMatch(/DEFAULT PRIVILEGES|CREATE EXTENSION|CREATE ROLE|ALTER ROLE|SECURITY DEFINER|GRANT ALL|TO PUBLIC/);
+      for (const match of text.matchAll(/GRANT\b[^;]*?\bTO (\w+);/g)) expect(['dozor_app', 'dozor_system']).toContain(match[1]);
+    }
+  });
+
+  it('the config file of sequelize-cli has no connection', () => {
+    expect(read('config', 'config.cjs')).toMatch(/^'use strict';\n(?:\/\/.*\n)+throw new Error/);
+    expect(read('.sequelizerc')).not.toMatch(/password|postgres|127[.]0[.]0[.]1/i);
+  });
+});
+
+describe('access scope', () => {
+  it('null only for the marker "all", exactly', () => {
+    expect(toEnvScope({ scopeKind: 'all', envScope: [] })).toBeNull();
+    expect(toEnvScope({ scopeKind: 'list', envScope: [] })).toEqual([]);
+    expect(toEnvScope({ scopeKind: 'list', envScope: ['a'] })).toEqual(['a']);
+  });
+
+  it.each([
+    [undefined, undefined],
+    [null, null],
+    [null, []],
+    ['all', null],
+    ['all', undefined],
+    ['all', ['a']],
+    ['ALL', []],
+    ['', []],
+    [true, []],
+    ['list', null],
+    ['list', undefined],
+    ['list', 'a'],
+    ['list', [null]],
+    ['list', ['']],
+    ['list', [1]],
+    ['list', {}],
+    [undefined, []],
+  ])('(%j, %j) is refused', (scopeKind, envScope) => {
+    expect(() => toEnvScope({ scopeKind, envScope })).toThrow(StoredAccessError);
+  });
+
+  it('there and back', () => {
+    for (const scope of [null, [], ['a'], ['a', 'b']]) expect(toEnvScope(fromEnvScope(scope))).toEqual(scope);
+    const given = ['a'];
+    expect(fromEnvScope(given).envScope).not.toBe(given);
+  });
+
+  it.each([undefined, 'a', 0, {}])('%j is not a scope to store', (scope) => {
+    expect(() => Reflect.apply(fromEnvScope, undefined, [scope]) as unknown).toThrow();
+  });
+});

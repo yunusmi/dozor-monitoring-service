@@ -25,9 +25,16 @@ export function repoRoot(cwd) {
   return r.stdout.trim();
 }
 
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbcf1b5f';
+// Asked from git, not hard-coded: the id depends on the repository's object format (sha1/sha256).
+const emptyTree = (root) => must(spawnSync('git', ['hash-object', '-t', 'tree', '--stdin'], { cwd: root, encoding: 'utf8', input: '' }), 'git hash-object').trim();
+/** stdout of a git call that has to succeed: a git failure must never look like "no changes". */
+function must(r, what) {
+  if (r.status !== 0) throw new Error(`${what} failed: ${String(r.stderr || r.error?.message || '').trim() || `exit ${r.status}`}`);
+  return r.stdout;
+}
 const revOk = (root, ref) => git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).status === 0;
-const headOf = (root) => git(root, ['rev-parse', 'HEAD']).stdout.trim();
+// '' when there are no commits yet (a plain `rev-parse HEAD` would print "HEAD").
+const headOf = (root) => { const r = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']); return r.status === 0 ? r.stdout.trim() : ''; };
 const readJson = (p, d) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return d; } };
 
 /**
@@ -53,9 +60,9 @@ export function resolveBase(root, explicit, cfg = loadConfig(root)) {
   // We are on the base itself (or there is none): look for another reference point.
   if (revOk(root, '@{upstream}')) return { base: '@{upstream}' };
   const gate = readJson(join(root, '.claude', 'state', 'gate.json'), null);
-  if (gate && typeof gate.head === 'string' && revOk(root, gate.head)) return { base: gate.head };
+  if (gate && typeof gate.head === 'string' && /^[0-9a-f]{40,64}$/.test(gate.head) && revOk(root, gate.head)) return { base: gate.head };
   if (revOk(root, 'HEAD~1')) return { base: 'HEAD~1', warning: 'gate: base not determined (no integration branch/upstream/green run) — checking only HEAD~1..HEAD' };
-  return { base: EMPTY_TREE, warning: 'gate: base not determined, single commit — checking the whole content' };
+  return { base: emptyTree(root), warning: 'gate: base not determined, single commit — checking the whole content' };
 }
 
 // Gate state is not a code change (otherwise gate.json would break the fingerprint).
@@ -64,14 +71,22 @@ const isStateFile = (p) => p.startsWith('.claude/state/');
 /** Changed paths (relative to the root): commits since base + working tree + untracked. */
 export function changedFiles(root, base, cfg) {
   const set = new Set();
-  const add = (r) => {
-    if (r.status !== 0) return;
-    for (const p of r.stdout.split('\0')) if (p && !isStateFile(p)) set.add(p);
-  };
-  const b = resolveBase(root, base, cfg).base;
-  add(git(root, b === EMPTY_TREE ? ['diff', '--name-only', '-z', b, 'HEAD'] : ['diff', '--name-only', '-z', `${b}...HEAD`]));
-  add(git(root, ['diff', '--name-only', '-z', 'HEAD']));
-  add(git(root, ['ls-files', '--others', '--exclude-standard', '-z']));
+  const add = (r, what) => { for (const p of must(r, what).split('\0')) if (p && !isStateFile(p)) set.add(p); };
+  const diff = (...args) => add(git(root, ['diff', '--name-only', '-z', ...args]), 'git diff');
+  if (headOf(root)) {
+    const b = resolveBase(root, base, cfg).base;
+    if (revOk(root, b)) {
+      // Unrelated histories have no merge base: check the whole content rather than nothing.
+      if (git(root, ['merge-base', b, 'HEAD']).status === 0) diff(`${b}...HEAD`);
+      else diff(emptyTree(root), 'HEAD');
+    } else if (git(root, ['rev-parse', '--verify', '--quiet', `${b}^{tree}`]).status === 0) diff(b, 'HEAD');
+    else throw new Error(`unknown base "${b}"`);
+    diff('HEAD');
+  } else {
+    if (base) throw new Error(`unknown base "${base}": the repository has no commits`);
+    add(git(root, ['ls-files', '--cached', '-z']), 'git ls-files'); // no commits yet: everything staged is new
+  }
+  add(git(root, ['ls-files', '--others', '--exclude-standard', '-z']), 'git ls-files');
   return [...set].sort();
 }
 
@@ -398,7 +413,8 @@ export function runGate(cwd, opts = {}) {
   const result = { fingerprint: fp, base: rb.base, configHash: configHash(root), ...(overrideActive() ? { configOverride: true } : {}), ok, checks: results, at: new Date().toISOString(), ...(fakeMode ? { fake: true } : {}) };
   // head of the last green run — the base when we are checked out on the integration branch itself.
   // An explicit --base does not move the "green head": otherwise `--base HEAD` would make HEAD itself the default base.
-  if (ok && !fakeMode && !opts.base) result.head = headOf(root);
+  const head = headOf(root);
+  if (ok && !fakeMode && !opts.base && head) result.head = head;
   else { const prev = readJson(join(stateDir(root), 'gate.json'), null); if (prev && prev.head) result.head = prev.head; }
   writeJson(join(stateDir(root), 'gate.json'), result);
   return { result, files };

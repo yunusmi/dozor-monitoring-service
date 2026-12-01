@@ -146,15 +146,19 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "TODO",
+      "status": "BLOCKED",
       "acceptance": [
         "EMPTY_TREE is the real git empty tree",
         "a failed git diff is not treated as no changes",
         "regression test"
       ],
-      "evidence": [],
+      "evidence": [
+        "gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped"
+      ],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005"
+      ],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

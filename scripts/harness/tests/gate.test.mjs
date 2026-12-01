@@ -56,6 +56,8 @@ function repo(name = 'my repo', files = {}) {
   sh(dir, 'commit', '-qm', 'init');
   sh(dir, 'branch', 'development');
   sh(dir, 'switch', '-qc', 'work');
+  // the work branch is ahead of its base; with HEAD on the base of a one-commit repo the whole content counts as changed
+  sh(dir, 'commit', '-q', '--allow-empty', '-m', 'work');
   return { dir, w };
 }
 const run = (dir, fake, extra = []) => spawnSync(NODE, [GATE, 'run', ...extra], { cwd: dir, encoding: 'utf8', env: { ...process.env, GATE_FAKE_RUNNER: fake } });
@@ -719,4 +721,69 @@ test('single-package root without any workspaceTasks script -> red check, not ze
   assert.equal(p.checks.length, 1);
   assert.equal(p.checks[0].name, 'no checks for root package (add scripts or gate.extraChecks)');
   assert.equal(p.checks[0].ok, false);
+});
+
+// ---------- T-005: a git failure or a missing base must never look like "no changes" ----------
+/** A repo with no commits, branch main, no upstream. */
+function bare(initArgs = []) {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-bare-'));
+  assert.equal(sh(dir, 'init', '-q', '-b', 'main', ...initArgs).status, 0);
+  sh(dir, 'config', 'user.email', 't@t');
+  sh(dir, 'config', 'user.name', 't');
+  const w = (p, c) => { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), c); };
+  const commit = (m) => { sh(dir, 'add', '-A', '--', ':!.claude/state'); assert.equal(sh(dir, 'commit', '-qm', m).status, 0); };
+  return { dir, w, commit };
+}
+
+for (const fmt of ['sha1', 'sha256']) {
+  test(`base: a single commit -> the whole committed content is checked (${fmt})`, () => {
+    const { dir, w, commit } = bare([`--object-format=${fmt}`]);
+    w('src/committed.ts', '1');
+    commit('init');
+    assert.deepEqual(changedFilesOf(dir), ['src/committed.ts']);
+    assert.equal(stop(dir).status, 2);
+  });
+}
+
+test('base: no commits yet -> staged and untracked files are both checked', () => {
+  const { dir, w } = bare();
+  w('src/staged.ts', '1');
+  sh(dir, 'add', 'src/staged.ts');
+  w('src/untracked.ts', '1');
+  assert.deepEqual(changedFilesOf(dir), ['src/staged.ts', 'src/untracked.ts']);
+});
+
+test('base: a green run before the first commit does not hide that commit', () => {
+  const { dir, w, commit } = bare();
+  w('tools/a.mjs', '1;');
+  spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GATE_FAKE_RUNNER: '' } });
+  const state = JSON.parse(readFileSync(join(dir, '.claude/state/gate.json'), 'utf8'));
+  assert.equal(state.ok, true);
+  assert.equal(state.head, undefined);
+  commit('init');
+  assert.deepEqual(changedFilesOf(dir), ['tools/a.mjs']);
+  // a "HEAD" left over in gate.json by older versions is not a base either
+  writeFileSync(join(dir, '.claude/state/gate.json'), JSON.stringify({ ...state, head: 'HEAD' }));
+  assert.deepEqual(changedFilesOf(dir), ['tools/a.mjs']);
+});
+
+test('base: an upstream with unrelated history -> the whole content, not "no changes"', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('init');
+  sh(dir, 'switch', '-q', '--orphan', 'other');
+  w('src/other.ts', '1');
+  commit('unrelated');
+  sh(dir, 'switch', '-q', 'main');
+  assert.equal(sh(dir, 'branch', '-q', '--set-upstream-to=other').status, 0);
+  assert.deepEqual(changedFilesOf(dir), ['src/a.ts']);
+});
+
+test('base: an unknown --base is an error, not a green run', () => {
+  const { dir, w } = repo();
+  w('apps/web/src/a.ts', '1');
+  const r = run(dir, 'pass', ['--base', 'no-such-ref']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no-such-ref/);
+  assert.doesNotMatch(r.stdout, /GREEN/);
 });

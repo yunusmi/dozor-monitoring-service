@@ -3,7 +3,7 @@
   "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
-    "maxConcurrentAgents": 12,
+    "maxConcurrentAgents": 8,
     "retryBudget": 2
   },
   "statuses": [
@@ -201,7 +201,7 @@
     },
     {
       "id": "Q-33",
-      "text": "Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column)",
+      "text": "Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column) Also: what does a component show when data is unknown during planned works?",
       "status": "open"
     },
     {
@@ -222,7 +222,7 @@
     },
     {
       "id": "Q-37",
-      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30",
+      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted?",
       "status": "open"
     },
     {
@@ -714,7 +714,7 @@
       "owns": [
         "packages/core/src/slo/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "99.5% over 30 days = 216 min",
         "multi-window burn alerts",
@@ -725,7 +725,8 @@
       ],
       "evidence": [
         "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge",
-        "round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK"
+        "round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK",
+        "round 2 fixes merged (c095b25): gate GREEN in the branch, core 546 of 546 in the gate; 885 generated mutants, 45 survivors listed; check-diff 12 files OK"
       ],
       "review": "round 2: changes requested, 1 important (forecast of a rolling window), minors",
       "blockers": [],

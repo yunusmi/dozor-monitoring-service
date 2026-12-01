@@ -23,5 +23,6 @@
 | 2026-12-01 | Regions, schedules, roles, limited access, tokens and addresses: sixteen points accepted as proposed, see the answers of Q-10, Q-32, Q-34, Q-39 in roadmap.json. Deviations from the handoff: API.md has one address with the region taken from the company, now ru.dozor.dev and eu.dozor.dev | asked in chat, "yes to all" | owner |
 | 2026-12-01 | @astrojs/check, eslint-plugin-react and eslint-plugin-react-hooks approved | asked in chat | owner |
 | 2026-12-01 | Check results: Timescale hypertable without RLS, the app role reads only security-barrier views filtered by app.org_id (Q-49 a), to be proven on the stand before T-023 builds on it. The local volume dozor-dev_pgdata may be deleted (Q-50) | RLS on a hypertable excludes compression and aggregates and is bypassed through chunks (proven by T-021) | owner |
+| 2026-12-01 | One heavy process per agent; mutation runs in one thread; at most 8 tasks in progress (was 12) | 48 node processes at 100% CPU made Docker and timing tests unusable | orchestrator, technical |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-50).

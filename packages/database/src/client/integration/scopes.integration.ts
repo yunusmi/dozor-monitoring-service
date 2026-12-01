@@ -1,7 +1,8 @@
 // The tenant helper with the real pool: what leaks to the next user of the same connection, between parallel calls, after a failure.
 import { Model, Sequelize, Transaction } from 'sequelize';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DbError, DatabaseConfigError, type Scope } from '../index.ts';
+import type pg from 'pg';
+import { CONTEXT_SETTINGS, DbError, DatabaseConfigError, type Scope } from '../index.ts';
 import { defineCoreModels } from '../../models/core/index.ts';
 import { createAppDatabase, createSystemDatabase } from '../database.ts';
 import { Lease } from '../lease.ts';
@@ -198,6 +199,106 @@ describe('the next user of the same connection', () => {
     );
     expect(await result).toBe('scope_closed');
     await nextUserSeesNothingOfA();
+  });
+});
+
+describe('the connection itself after a scope', () => {
+  /** The physical connection of the pool, taken past every rule of the client: what a query outside a scope would see. */
+  async function onRawConnection(): Promise<{ settings: unknown; rows: number }> {
+    const manager: unknown = one.models.Service.sequelize?.connectionManager;
+    const pool: unknown = Reflect.get(manager as object, 'pool');
+    const call = (name: string, ...args: unknown[]): unknown => Reflect.apply(Reflect.get(pool as object, name) as (...a: unknown[]) => unknown, pool, args);
+    const client = (await call('acquire')) as pg.Client;
+    try {
+      const names = CONTEXT_SETTINGS.map((name) => `coalesce(current_setting('${name}', true), '')`).join(` || `);
+      const settings = (await client.query<{ s: string }>(`SELECT ${names} AS s`)).rows[0]?.s;
+      let rows = 0;
+      for (const table of ['services', 'agents', 'users', 'orgs']) rows += (await client.query(`SELECT 1 FROM ${table}`)).rowCount ?? 0;
+      return { settings, rows };
+    } finally {
+      call('release', client);
+    }
+  }
+  const clean = { settings: '', rows: 0 };
+
+  it('has no setting and shows nothing after a commit', async () => {
+    const pid = await one.tenant(a.orgId, { userId: a.owner.userId }, pidOf);
+    expect(await onRawConnection()).toEqual(clean);
+    expect(await one.lookup('email', NOBODY, pidOf)).toBe(pid);
+    expect(await onRawConnection()).toEqual(clean);
+    await one.lookup('hash', a.agentHash, (scope) => scope.query('SELECT 1 FROM agents'));
+    expect(await onRawConnection()).toEqual(clean);
+    await one.user(a.owner.userId, pidOf);
+    expect(await onRawConnection()).toEqual(clean);
+  });
+
+  it('has no setting and shows nothing after a rollback, an error, a timeout and a cancellation', async () => {
+    await failure(() => one.tenant(a.orgId, () => Promise.reject(new Error('x'))));
+    expect(await onRawConnection()).toEqual(clean);
+    await failure(() => one.tenant(a.orgId, ({ query }) => query('SELECT 1 / 0')));
+    expect(await onRawConnection()).toEqual(clean);
+    await failure(() => one.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query('SELECT pg_sleep(1)')));
+    expect(await onRawConnection()).toEqual(clean);
+    const abort = new AbortController();
+    const cancelled = failure(() => one.tenant(a.orgId, { signal: abort.signal }, ({ query }) => query('SELECT pg_sleep(1)')));
+    setTimeout(() => {
+      abort.abort();
+    }, 50);
+    await cancelled;
+    expect(await onRawConnection()).toEqual(clean);
+  });
+
+  it('is not reused after a cancellation, even when nothing runs any more', async () => {
+    // A cancellation, not a timeout: the server ends an idle transaction after the same time, which would hide a reused connection.
+    let first: unknown = null;
+    const abort = new AbortController();
+    await failure(() =>
+      one.tenant(a.orgId, { signal: abort.signal }, async (scope) => {
+        first = await pidOf(scope);
+        abort.abort();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }),
+    );
+    expect(first).not.toBeNull();
+    expect(await one.tenant(b.orgId, pidOf)).not.toBe(first);
+  });
+
+  it('is not reused after a timeout while a statement runs', async () => {
+    let first: unknown = null;
+    await failure(() =>
+      one.tenant(a.orgId, { timeoutMs: 400 }, async (scope) => {
+        first = await pidOf(scope);
+        // Many short statements: never idle, and none of them reaches the statement timeout of the server.
+        for (;;) await scope.query('SELECT pg_sleep(0.05)');
+      }),
+    );
+    expect(first).not.toBeNull();
+    expect(await one.tenant(b.orgId, pidOf)).not.toBe(first);
+  });
+
+  it('takes no statement of the caller while COMMIT is on its way', async () => {
+    const original: unknown = Reflect.get(Lease.prototype, 'internal');
+    const during: unknown[] = [];
+    let attempt: () => Promise<unknown> = () => Promise.resolve();
+    vi.spyOn(Lease.prototype, 'internal').mockImplementation(async function (this: Lease, ...args) {
+      if (args[0] === 'COMMIT') during.push(await failure(attempt));
+      return Reflect.apply(original as () => unknown, this, args) as Awaited<ReturnType<Lease['internal']>>;
+    });
+    await one.tenant(a.orgId, (scope) => {
+      attempt = () => scope.query('SELECT 1');
+      return Promise.resolve();
+    });
+    expect(during).toEqual([expect.objectContaining({ code: 'scope_closed' })]);
+  });
+
+  it('a COMMIT that the server answers with ROLLBACK is a failure, whatever was verified before', async () => {
+    const original: unknown = Reflect.get(Lease.prototype, 'internal');
+    vi.spyOn(Lease.prototype, 'internal').mockImplementation(async function (this: Lease, ...args) {
+      const run = (...a: unknown[]): unknown => Reflect.apply(original as () => unknown, this, a);
+      if (args[0] === 'COMMIT') await (run('SELECT 1 / 0') as Promise<unknown>).catch(() => undefined);
+      return run(...args) as Awaited<ReturnType<Lease['internal']>>;
+    });
+    expect(await code(() => one.tenant(a.orgId, () => Promise.resolve('done')))).toBe('aborted_transaction');
   });
 });
 

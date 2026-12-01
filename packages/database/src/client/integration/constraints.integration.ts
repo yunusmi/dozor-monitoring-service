@@ -231,6 +231,17 @@ describe('checks', () => {
     ).toBe('23503');
   });
 
+  it('env_ids of another service of the same company are refused', async () => {
+    const third = uuidv7();
+    await db.tenant(a.orgId, async ({ models, transaction }) => {
+      await models.Environment.create({ orgId: a.orgId, id: third, name: 'Third', key: 'third', oncallEnabled: false }, { transaction });
+      await models.ServiceEnv.create({ orgId: a.orgId, serviceId: a.otherServiceId, envId: third, baseUrl: null }, { transaction });
+    });
+    expect(await tried('UPDATE checks SET env_ids = $1 WHERE id = $2', [[third], a.checkId])).toBe('23503 checks_env_refs');
+    expect(await tried('UPDATE checks SET env_ids = $1 WHERE id = $2', [[a.envId, third], a.checkId])).toBe('23503 checks_env_refs');
+    expect(await tried('UPDATE checks SET env_ids = $1, service_id = $3 WHERE id = $2', [[third], a.checkId, a.otherServiceId])).toBe('ok');
+  });
+
   it('a check cannot move to a service of another company', async () => {
     expect(await tried('UPDATE checks SET service_id = $1 WHERE id = $2', [b.serviceId, a.checkId])).toMatch(/^23503/);
   });

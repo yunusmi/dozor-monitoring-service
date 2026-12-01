@@ -36,7 +36,7 @@
 | T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016, T-017 | ⬜ TODO |  |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⬜ TODO |  |  |
-| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🔍 IN_REVIEW | 832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times |  |
+| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🟡 IN_PROGRESS | 832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times |  |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
 | T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030, T-031 | ⬜ TODO |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
@@ -182,3 +182,4 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-46** API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report)
 - **Q-47** Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics?
 - **Q-48** Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email Also: mask shows the last 4 characters, Telegram webhook secret at least 32, IP addresses and names are not hidden in logs, limits of redaction
+- **Q-53** Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked

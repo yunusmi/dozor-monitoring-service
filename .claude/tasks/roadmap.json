@@ -307,6 +307,11 @@
       "text": "Notifications, choices of T-014 to confirm: a broken stored routing strategy falls back to union; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future (clock difference) is sent and reported; values of clock skew, maximum wait, maximum steps and delay; constants of the template renderer (500,000 units, source 10,000, depth 5, subject 200)",
       "status": "answered",
       "answer": "Owner, 2026-12-01 (\"as you advise\"): accepted as implemented: a broken stored routing strategy falls back to union and is reported; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future is sent and reported; renderer constants as they are. Values proposed by the orchestrator: clock skew 60 s, maximum wait 60 min, at most 10 personal steps, delay of a step at most 60 min"
+    },
+    {
+      "id": "Q-53",
+      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -1240,7 +1245,8 @@
         "SSL check auto-created per https host",
         "dependency cycles rejected",
         "POST /checks/test protected from SSRF",
-        "reads are filtered by the visible environments, a partly visible object shows only the data of the environments in scope (Q-51)"
+        "reads are filtered by the visible environments, a partly visible object shows only the data of the environments in scope (Q-51)",
+        "POST /checks/test does not tell a refused internal address from a name that does not exist"
       ],
       "evidence": [],
       "review": null,
@@ -1290,7 +1296,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1299,9 +1305,9 @@
       "evidence": [
         "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times"
       ],
-      "review": null,
+      "review": "round 1: 1 critical (a monitored server crashes the whole process, also with ordinary compressed answers), I1-I4; no mutation leftovers",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-034",
       "claimedAt": "2026-12-01T11:37:10.663Z"
     },
@@ -1331,7 +1337,8 @@
         "results land in check_results with location",
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
         "a message redelivered or delivered twice does not run a check or write a result twice",
-        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error"
+        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
+        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072"
       ],
       "evidence": [],
       "review": null,

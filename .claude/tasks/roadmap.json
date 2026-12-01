@@ -717,7 +717,7 @@
       "owns": [
         "packages/core/src/notify/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "backoff 30s*2^(n-1), 60 min expiry, attempt limit as a parameter; routes event x channel; quiet hours except critical; only_on_shift; safe template renderer with variables of N5",
         "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
@@ -727,9 +727,10 @@
         "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge",
         "round 1 fixes merged (09c4868), check-diff OK",
         "3b3e3e0 on the branch (merge waits for the running gate): 584 core tests; NO green gate (cut by the executor's own timeout); mutation partial, template.ts and tz.ts none",
-        "review round 3: one small fix (B1) and a green gate, then accepted with a diff check of template.ts"
+        "review round 3: one small fix (B1) and a green gate, then accepted with a diff check of template.ts",
+        "merged cc80126: core tests exit 0 on main after the merge; gate GREEN only in the branch (agent's report); VERIFIED waits for a full gate on main and the YAML check"
       ],
-      "review": "round 2: changes requested, no critical: I8 not fixed, N1-N3 (fail closed loses critical alerts)",
+      "review": "accepted by the diff check of template.ts (review round 3 plus B1); follow-ups in T-019 and T-052",
       "blockers": [],
       "retries": 2,
       "claimedBy": "agent-T-014",
@@ -1646,7 +1647,8 @@
         "outbox poll (from T-014): pending AND (next_retry_at is null OR <= now OR created_at > now + skew OR last_attempt_at > now + skew); now comes from Postgres; the `store` of a decision is always written, `problems` are always logged; an unrenderable template has a built-in text",
         "webhookSecretProblem before use; Sequelize logQueryParameters stays off",
         "integration test: a wait after a clock step back ends because `store` is written; templates are normalised to LF on save",
-        "values of Q-52: clock skew 60 s, maximum wait 60 min, at most 10 personal steps, step delay at most 60 min"
+        "values of Q-52: clock skew 60 s, maximum wait 60 min, at most 10 personal steps, step delay at most 60 min",
+        "template variables are a fixed product list, a tenant cannot define variable names; otherwise the renderer gets a total read budget per render (500 variables of 50 KB took 3.6 s)"
       ],
       "evidence": [],
       "review": null,
@@ -2992,7 +2994,8 @@
         "no behaviour changes: existing tests untouched except imports",
         "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json",
         "follow-up of the T-015 review: typed errors for undefined analytics input and out-of-range dates, no wall-clock assertion in forecast.test.ts",
-        "toReversed() and other ES2023 in core against the browser target"
+        "toReversed() and other ES2023 in core against the browser target",
+        "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins"
       ],
       "evidence": [],
       "review": null,

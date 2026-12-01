@@ -8,7 +8,7 @@
     "typecheck": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts guard && tsc --noEmit",
     "test": "vitest run",
     "dev": "tsx watch src/main.ts",
-    "build": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts has-source || esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --sourcemap --outfile=dist/agent.cjs --external:@node-rs/argon2 --external:@node-rs/argon2-* --external:pg-native --external:bufferutil --external:utf-8-validate --external:@nestjs/microservices --external:@nestjs/platform-socket.io --external:class-validator --external:class-transformer",
+    "build": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts has-source || esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --sourcemap --outfile=dist/agent.cjs --external:@node-rs/argon2 --external:@node-rs/argon2-* --external:pg-native --external:bufferutil --external:utf-8-validate --external:@nestjs/microservices --external:@nestjs/platform-socket.io --external:class-validator --external:class-transformer --external:mysql2 --external:mariadb --external:sqlite3 --external:tedious --external:oracledb --external:snowflake-sdk --external:ibm_db",
     "start": "node dist/agent.cjs"
   },
   "dependencies": {

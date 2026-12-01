@@ -31,9 +31,9 @@ A changed port variable must be passed to every compose command. Redis has a pas
 | `dozor_app`    | `dev-only-app`       | no superuser, no bypassrls | CONNECT, USAGE on schema `public`, nothing else; table rights come from migrations (T-022)  |
 | `dozor_system` | `dev-only-system`    | no superuser, BYPASSRLS    | the same; scheduler and outbox relay only, sees all organisations; migrations grant exactly what it needs |
 
-There are no default privileges for `dozor_app` and `dozor_system`: every migration grants explicitly. PUBLIC has no CONNECT or TEMPORARY on `postgres`, `template1` and the product databases, no rights on schema `public`, and new functions of `dozor_owner` get no PUBLIC EXECUTE. Roles are reset completely at each provisioning: attributes, password, validity, settings, memberships. `timescaledb` and `citext` are created at provisioning (they need the superuser; migrations must not create them). The provisioning SQL is in `dev.compose.yml` (`configs`); it runs on the first start of an empty volume, and a change does not re-apply to an existing volume (`db.sh create` re-applies the roles part).
+There are no default privileges for `dozor_app` and `dozor_system`: every migration grants explicitly. PUBLIC has no CONNECT or TEMPORARY on `postgres`, `template1` and the product databases, no rights on schema `public`, and new functions of `dozor_owner` get no PUBLIC EXECUTE. When `roles.sql` runs (first start of a volume only) it forces for the three roles: attributes, password, validity, connection limit, role-level settings (not per-database ones) and revokes their role memberships; it does not touch rights they hold on objects. `timescaledb` and `citext` are created at provisioning (they need the superuser; migrations must not create them). The provisioning SQL is in `dev.compose.yml` (`configs`); it runs on the first start of an empty volume, and a change does not re-apply to an existing volume.
 
-The Postgres healthcheck goes over TCP and is green only when the roles, extensions and grants exist; a half-initialised volume stays unhealthy.
+The Postgres healthcheck goes over TCP and is green only when the current state is complete: roles, extensions, ownership of database and schema, no default privileges and no TEMPORARY for the app and system roles, no PUBLIC CONNECT on `postgres` and `template1`, `max_connections` (the stand sets 200; the image's own tuning script would otherwise choose). A half-initialised volume and a volume made by an older version of this file stay unhealthy: reset it (the owner decides, `docker compose -p dozor-dev -f dev.compose.yml down -v` deletes the data) or ask for a repair script.
 
 ## RabbitMQ
 
@@ -42,8 +42,8 @@ User `dozor_admin` / `dev-only-rabbit` (administrator), default vhost `dozor`. T
 ## One set of resources per agent slot
 
 ```sh
-sh infra/dev/db.sh create <slot>   # database dozor_<slot> + RabbitMQ vhost and user dozor_<slot> (password dev-only-rabbit)
+sh infra/dev/db.sh create <slot>   # database dozor_<slot>; RabbitMQ vhost and user slot_<slot>, password dev-only-rabbit-<slot>
 sh infra/dev/db.sh drop <slot>     # asks for the slot name twice on stdin, then drops all of it
 ```
 
-`create` is all or nothing (database setup in one transaction, everything removed on failure). The script refuses a docker endpoint that is not local. Connection: `postgresql://dozor_app:dev-only-app@127.0.0.1:54329/dozor_<slot>`, `amqp://dozor_<slot>:dev-only-rabbit@127.0.0.1:56729/dozor_<slot>`.
+`create` is all or nothing and removes only what that run created; it does not touch the three cluster roles, so other slots are not disturbed. `drop` reports what it really deleted, and fails if something could not be deleted. Reserved slot names: `admin app owner system default guest postgres template0 template1 test`. The RabbitMQ names use the prefix `slot_`, so a slot can never reach `dozor_admin` or the vhost `dozor`. The script refuses a docker endpoint that is not local. Connection: `postgresql://dozor_app:dev-only-app@127.0.0.1:54329/dozor_<slot>`, `amqp://slot_<slot>:dev-only-rabbit-<slot>@127.0.0.1:56729/slot_<slot>`. The database is created from `template0`, so nothing from the image's init scripts leaks into slots (the shipped `template1` carries `timescaledb`).

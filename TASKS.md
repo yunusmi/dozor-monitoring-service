@@ -10,33 +10,33 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN |  |
-| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🟡 IN_PROGRESS | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
+| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | ♻️ CHANGES_REQUESTED | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
+| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🔍 IN_REVIEW | review round 3: accepted at cdadf6e; VERIFIED waits for the merge and a green gate |  |
 | T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered | critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
-| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | ⛔ BLOCKED | round 1 fixes merged (ef4ac7a), check-diff OK | a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
-| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (09c4868), check-diff OK |  |
-| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
-| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (d2165df), check-diff OK |  |
-| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED |  |
-| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🟡 IN_PROGRESS | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
+| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🔍 IN_REVIEW | step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012 | a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
+| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🔍 IN_REVIEW | review round 3: one small fix (B1) and a green gate, then accepted with a diff check of template.ts |  |
+| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🔍 IN_REVIEW | review round 3: accepted at c095b25, nothing critical or important; VERIFIED waits for a green gate on main (red because of the wall-clock test of T-016) |  |
+| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🔍 IN_REVIEW | round 2 fixes and Q-34, Q-39 merged (a0f7ef4): 558 core tests, gate GREEN in the branch, 413 of 421 mutants killed; check-diff 15 files OK |  |
+| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK |  |
+| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🔍 IN_REVIEW | round 2 fixes merged (4e3a822): gate GREEN in the branch, db.sh checked against a stub; NOTHING was run against Postgres, RabbitMQ or CI |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
-| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🔍 IN_REVIEW | merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK |  |
+| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED |  |
 | T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
-| T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | 🟡 IN_PROGRESS |  |  |
-| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⬜ TODO |  |  |
-| T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | 🔍 IN_REVIEW | merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK |  |
-| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029 | ⬜ TODO |  |  |
+| T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ♻️ CHANGES_REQUESTED | owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED |  |
+| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | 🟡 IN_PROGRESS |  |  |
+| T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | 🔍 IN_REVIEW | 55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction |  |
+| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | ⬜ TODO |  |  |
 | T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016 | ⬜ TODO |  |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⬜ TODO |  |  |
-| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
+| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🔍 IN_REVIEW | 832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times |  |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
 | T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030, T-031 | ⬜ TODO |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
@@ -47,6 +47,7 @@
 | T-042 | Web secrets S6 | frontend | T-027, T-033 | ⬜ TODO |  |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020 | ⬜ TODO |  |  |
 | T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⬜ TODO |  |  |
+| T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⬜ TODO |  |  |
 
 ## Phase 3 — Incidents and notifications
 
@@ -81,7 +82,7 @@
 |---|---|---|---|---|---|---|
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
-| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🔍 IN_REVIEW | 6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not |  |
+| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ♻️ CHANGES_REQUESTED | 6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⬜ TODO |  |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
@@ -105,9 +106,9 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025, T-055, T-015, T-052 | ⬜ TODO |  |  |
-| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026 | ⬜ TODO |  |  |
+| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⬜ TODO |  |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-090 | ⬜ TODO |  |  |
-| T-093 | Landing L1 and docs Q2 | frontend | T-026 | ⬜ TODO |  |  |
+| T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⬜ TODO |  |  |
 | T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |
 
 ## Phase 8 — iOS
@@ -148,8 +149,7 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-06** O1 promises "no limits on checks", BUSINESS_LOGIC 12 limits unverified domains to 20 checks, one per 5 min. Which text is correct?
 - **Q-07** M1 has "own server" login and docs have Self-hosted, but self-hosted is out of scope. Remove from the apps?
 - **Q-08** CPU critical threshold: none (G2) or 98% (DATA_MODEL, prototype 2)? MFA backup codes: 10 (BUSINESS_LOGIC) or 8 (A4)?
-- **Q-09** Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says "45 days". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks
-- **Q-10** Two data regions with one login: users and sessions are global. Where do they live and how is a request routed to the region of the org?
+- **Q-09** Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says "45 days". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks With fixed 2-day bars the strip has 45 or 46 bars depending on the day
 - **Q-11** Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?
 - **Q-12** Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region
 - **Q-13** AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)
@@ -170,14 +170,16 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-29** Incident opened during maintenance and still failing after the window ends: notify then? Incident opened before the window: mute during it?
 - **Q-30** only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning? Also: directly named people; postponed push, Telegram and email all arrive at the same minute after quiet hours
 - **Q-31** May an incident of a service go into the dependency incident when the service already has its own open one? Is recovery sent for maintenance incidents?
-- **Q-32** Schedule: rotation start date (DATA_MODEL has none), handoff_dow numbering, which layer overrides replace
-- **Q-33** Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column)
-- **Q-34** Roles for actions the matrix does not mention: environments, audit, company settings, SLO, deploys, postmortem, manual incidents, AI, check test
-- **Q-35** Heartbeat: does /start satisfy "no signal by cron + grace", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: "first" is blind for */5, "both" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps
+- **Q-33** Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column) Also: what does a component show when data is unknown during planned works?
+- **Q-35** Heartbeat: does /start satisfy "no signal by cron + grace", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: "first" is blind for */5, "both" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps May maxRunMs be unlimited together with own_fires or whole_run (a…
 - **Q-36** HTTP conditions: status list or 2xx, json_path without a value, text equality, max_ms strict or inclusive; timeout bounds
-- **Q-37** SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30
-- **Q-38** Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check
-- **Q-39** Who may edit org-wide objects (policies, schedules, status pages, services without env) with a limited env_scope? Does a token outlive the rights of its creator? http base URLs allowed outside onboarding? Do unconfirmed traffic edges count for root cause? Also: IP literals as base URLs (internal hosts behind the agent)? May a member leave on their own?
-- **Q-40** On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute; which override wins (newer or narrower)? Also: does a manual override beat an accepted swap made earlier? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 me…
+- **Q-37** SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted? Minimum coverage for a forecast?
+- **Q-38** Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23?
+- **Q-40** On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members
 - **Q-41** Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?
-- **Q-42** Heartbeat: keep the token also encrypted so that X5 can show the URL again, or show it once and store only a hash? Affects T-022 and T-074
+- **Q-45** Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine?
+- **Q-46** API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report)
+- **Q-47** Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics?
+- **Q-48** Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email Also: mask shows the last 4 characters, Telegram webhook secret at least 32, IP addresses and names are not hidden in logs, limits of redaction
+- **Q-51** To confirm (T-016): SLO and maintenance are denied to members with a limited scope; environments are company-level, so a limited admin may not edit them; viewing org-wide objects by a limited member is denied too; is an invite usable after the inviter lost the right to invite; are host names with _ allowed; a service that lives in dev and prod: may a dev-only member see it (data of dev only)?
+- **Q-52** Notifications, choices of T-014 to confirm: a broken stored routing strategy falls back to union; an unknown quiet-hours action silences nothing; a row without any usable time is sent; a message created in the future (clock difference) is sent and reported; values of clock skew, maximum wait, maximum steps and delay; constants of the template renderer (500,000 units, source 10,000, depth 5, subje…

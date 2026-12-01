@@ -1,0 +1,19 @@
+.dz-card {
+  display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-surface);
+}
+.dz-card-kicker { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-accent); }
+.dz-card-title {
+  margin: 0; font-family: var(--font-heading); font-weight: var(--font-heading-weight);
+  font-size: 17px; line-height: 1.2; letter-spacing: normal;
+}
+.dz-card-body { margin: 0; font-size: 13px; opacity: 0.8; flex: 1; }
+.dz-card-meta {
+  display: flex; align-items: center; gap: 6px; font-size: 11px;
+  color: color-mix(in srgb, var(--color-text) 50%, transparent);
+}
+.dz-elev-sm { box-shadow: var(--shadow-sm); }
+.dz-elev-md { box-shadow: var(--shadow-md); }
+.dz-elev-lg { box-shadow: var(--shadow-lg); }
+/* a card that holds a problem: accent outline + glow, never a fill */
+.dz-card-problem { box-shadow: 0 0 0 1px var(--color-accent), var(--glow-problem); }

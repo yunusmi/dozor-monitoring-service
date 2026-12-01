@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { HttpExpect, HttpRules } from './index.ts';
+import type { DstPolicy, HeartbeatConfig, HttpExpect, HttpOutcome, HttpRules, Validation } from './index.ts';
 import {
   MAX_PATH_LENGTH,
+  evaluateHttpResult,
   jitterMs,
   nextRunAt,
   validateHeartbeatConfig,
@@ -13,6 +14,9 @@ import {
 } from './index.ts';
 
 const keys = (v: { ok: boolean; issues?: readonly { key: string }[] }): string[] => (v.issues ?? []).map((i) => i.key);
+const SHIFT: DstPolicy = { overlap: 'first', gap: 'shift' };
+const NOW = Date.UTC(2026, 11, 1);
+const heartbeat = (config: HeartbeatConfig, dst: DstPolicy = SHIFT): Validation => validateHeartbeatConfig(config, dst, NOW);
 const BOUNDS = { minMs: 1000, maxIntervalFraction: 0.9 };
 const RULES: HttpRules = { statusForms: 'single_list_class', looseTextEquality: true, jsonPathWithoutEquals: 'exists', maxMsBound: 'inclusive' };
 
@@ -67,7 +71,7 @@ test('I-11: NaN and infinity never pass a numeric validator', () => {
     assert.equal(validateInterval(bad).ok, false, `interval ${bad}`);
     assert.equal(validateHttpExpect({ status: 200, max_ms: bad }, RULES).ok, false, `max_ms ${bad}`);
     assert.equal(validateHttpExpect({ status: bad }, RULES).ok, false, `status ${bad}`);
-    assert.equal(validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: bad }).ok, false, `grace ${bad}`);
+    assert.equal(heartbeat({ cron: '0 2 * * *', tz: 'UTC', grace_min: bad }).ok, false, `grace ${bad}`);
   }
   assert.throws(() => validateTimeout(5000, 30, { minMs: NaN, maxIntervalFraction: 0.9 }), RangeError);
   assert.throws(() => validateTimeout(5000, 30, { minMs: 1, maxIntervalFraction: NaN }), RangeError);
@@ -106,19 +110,19 @@ test('Q-36 rules reach validation: single status form, json_path without equals'
 });
 
 test('heartbeat config validation', () => {
-  assert.deepEqual(validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'Europe/Moscow', grace_min: 15 }), { ok: true });
-  assert.deepEqual(validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: 0 }), { ok: true });
+  assert.deepEqual(heartbeat({ cron: '0 2 * * *', tz: 'Europe/Moscow', grace_min: 15 }), { ok: true });
+  assert.deepEqual(heartbeat({ cron: '0 2 * * *', tz: 'UTC', grace_min: 0 }), { ok: true });
   assert.deepEqual(
-    keys(validateHeartbeatConfig({ cron: '0 2 * *', tz: 'Mars/Base', grace_min: -1 })),
+    keys(heartbeat({ cron: '0 2 * *', tz: 'Mars/Base', grace_min: -1 })),
     ['checks.cron.fields_count', 'checks.config.time_zone_invalid', 'checks.config.grace_invalid'],
   );
-  assert.deepEqual(keys(validateHeartbeatConfig({ cron: '0 0 31 2 *', tz: 'UTC', grace_min: 5 })), ['checks.cron.never_fires']);
-  assert.deepEqual(validateHeartbeatConfig({ cron: '0 0 29 2 */7', tz: 'UTC', grace_min: 5 }), { ok: true });
+  assert.deepEqual(keys(heartbeat({ cron: '0 0 31 2 *', tz: 'UTC', grace_min: 5 })), ['checks.cron.never_fires']);
+  assert.deepEqual(heartbeat({ cron: '0 0 29 2 */7', tz: 'UTC', grace_min: 5 }), { ok: true });
   assert.deepEqual(
-    keys(validateHeartbeatConfig({ cron: '0 2 * * *', tz: undefined as unknown as string, grace_min: 5 })),
+    keys(heartbeat({ cron: '0 2 * * *', tz: undefined as unknown as string, grace_min: 5 })),
     ['checks.config.time_zone_invalid'],
   );
-  assert.deepEqual(keys(validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: 1.5 })), ['checks.config.grace_invalid']);
+  assert.deepEqual(keys(heartbeat({ cron: '0 2 * * *', tz: 'UTC', grace_min: 1.5 })), ['checks.config.grace_invalid']);
 });
 
 test('jitter golden values: the offsets must never change between releases', () => {
@@ -164,4 +168,57 @@ test('the run grid is stable: same slot offset every interval, strictly after th
   assert.equal(nextRunAt(id, 30, a), a + 30_000);
   assert.equal(nextRunAt(id, 30, a - 1), a);
   assert.equal(nextRunAt(id, 30, a), nextRunAt(id, 30, a + 29_999));
+});
+
+test('m-4: malformed JSON is reported, never thrown', () => {
+  const expectOf = (v: unknown): string[] => keys(validateHttpExpect(v as HttpExpect, RULES));
+  for (const v of [null, undefined, 5, 'x', [], true]) assert.deepEqual(expectOf(v), ['checks.config.expect_invalid'], JSON.stringify(v));
+  for (const status of [null, {}, [null], [[200]], true, '', '200']) {
+    assert.deepEqual(expectOf({ status }), ['checks.config.expect_status_invalid'], JSON.stringify(status));
+  }
+  for (const equals of [{}, [], { a: 1 }, NaN, Infinity]) {
+    assert.deepEqual(expectOf({ status: 200, json_path: '$.a', equals }), ['checks.config.equals_invalid'], JSON.stringify(equals));
+  }
+  for (const equals of [null, false, true, 0, -1.5, '', 'ok']) {
+    assert.deepEqual(validateHttpExpect({ status: 200, json_path: '$.a', equals }, RULES), { ok: true }, JSON.stringify(equals));
+  }
+  for (const json_path of [null, 5, {}, [], Object.create(null), { toString: 1 }]) {
+    const v = validateHttpExpect({ status: 200, json_path } as unknown as HttpExpect, RULES);
+    assert.deepEqual(v, { ok: false, issues: [{ key: 'checks.config.json_path_invalid', params: { path: null } }] });
+  }
+  const long = validateHttpExpect({ status: 200, json_path: `$.${'a'.repeat(5000)}` }, RULES);
+  assert.equal(!long.ok && String(long.issues[0]?.params['path']).length, 256);
+  assert.deepEqual(expectOf({ status: 200, max_ms: null }), ['checks.config.max_ms_invalid']);
+
+  const beat = (v: unknown, ...dst: unknown[]): string[] => keys(validateHeartbeatConfig(v as HeartbeatConfig, (dst.length > 0 ? dst[0] : SHIFT) as DstPolicy, NOW));
+  for (const v of [null, undefined, 5, 'x', []]) assert.deepEqual(beat(v), ['checks.config.heartbeat_invalid'], JSON.stringify(v));
+  for (const cron of [undefined, null, 5, {}, ['0 2 * * *']]) assert.deepEqual(beat({ cron, tz: 'UTC', grace_min: 5 }), ['checks.cron.not_a_string']);
+  assert.deepEqual(beat({}), ['checks.cron.not_a_string', 'checks.config.time_zone_invalid', 'checks.config.grace_invalid']);
+  for (const dst of [undefined, null, {}, 'first', { overlap: 'first', gap: 'x' }]) {
+    assert.deepEqual(beat({ cron: '0 2 * * *', tz: 'UTC', grace_min: 5 }, dst), ['checks.config.dst_policy_invalid'], JSON.stringify(dst));
+  }
+  assert.throws(() => validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: 5 }, SHIFT, NaN), RangeError);
+  // a broken clock is reported whatever the config is
+  assert.throws(() => validateHeartbeatConfig({ cron: '0 0 31 2 *', tz: 'UTC', grace_min: 5 }, SHIFT, NaN), RangeError);
+  // a calendar that never matches is reported also when the zone or the policy is invalid
+  assert.deepEqual(beat({ cron: '0 0 31 2 *', tz: 'x', grace_min: 5 }, null), ['checks.cron.never_fires', 'checks.config.time_zone_invalid', 'checks.config.dst_policy_invalid']);
+});
+
+test('m-4: an invalid stored expectation fails the check instead of throwing', () => {
+  const response: HttpOutcome = { kind: 'response', status: 200, elapsedMs: 1, body: { valid: true, value: { a: {} } } };
+  const stored = (v: unknown): HttpExpect => v as HttpExpect;
+  for (const status of [null, undefined, {}]) assert.equal(evaluateHttpResult(stored({ status }), response, RULES).ok, false);
+  assert.equal(evaluateHttpResult(stored({ status: 200, json_path: '$.a', equals: {} }), response, RULES).ok, false);
+  assert.equal(evaluateHttpResult(stored({ status: null }), { kind: 'timeout', timeoutMs: 5 }, RULES).ok, false);
+});
+
+test('N-3: a schedule that never fires in its zone under its policy is rejected', () => {
+  const ny = { cron: '* 2 8-14 3 */7', tz: 'America/New_York', grace_min: 5 };
+  assert.deepEqual(keys(heartbeat(ny, { overlap: 'first', gap: 'skip' })), ['checks.cron.never_fires']);
+  assert.deepEqual(keys(heartbeat(ny, { overlap: 'both', gap: 'skip' })), ['checks.cron.never_fires']);
+  assert.deepEqual(heartbeat(ny, { overlap: 'first', gap: 'shift' }), { ok: true });
+  assert.deepEqual(heartbeat(ny, { overlap: 'first', gap: 'gap_end' }), { ok: true });
+  assert.deepEqual(heartbeat({ ...ny, tz: 'UTC' }, { overlap: 'first', gap: 'skip' }), { ok: true });
+  // the zone is unknown: only the zone is reported
+  assert.deepEqual(keys(heartbeat({ ...ny, tz: 'Mars/Base' }, { overlap: 'first', gap: 'skip' })), ['checks.config.time_zone_invalid']);
 });

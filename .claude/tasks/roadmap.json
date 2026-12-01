@@ -638,7 +638,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -658,9 +658,10 @@
         "owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered",
         "b579998 on the branch, not merged: 579 core tests, gate GREEN in the branch (agent's report), 38 surviving mutants judged equivalent by the executor; Q-55 asks about a deviation from Q-43"
       ],
-      "review": "round 2: 4 critical remain (N1 notification flood, N2 manual escalation impossible, N3 muted escalation lost, N4 open and recovery in one round), N5-N12",
+      "review": "changes requested: 9 of 12 round 2 findings fixed, N3 and N5 partly, N12 has new holes; report in the orchestrator's scratchpad",
       "blockers": [
-        "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)"
+        "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
+        "review round 3 (the extra one): 2 critical (F1 a legal gap of 0 stops all alerting of a check, F2 absorb silences an unacknowledged critical outage) and F3-F8; only the owner lifts the block; Q-55 is wider than stated"
       ],
       "retries": 0,
       "claimedBy": "agent-T-012",
@@ -882,7 +883,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -901,9 +902,10 @@
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
         "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED",
         "round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK",
-        "e4ae8f7 on the branch: round 2 fixes; 14 of 15 test tasks in a loaded run (core graph timing test, passes alone, agent's report); the deliberate red Menu.tsx:48 is fixed on main separately"
+        "e4ae8f7 on the branch: round 2 fixes; 14 of 15 test tasks in a loaded run (core graph timing test, passes alone, agent's report); the deliberate red Menu.tsx:48 is fixed on main separately",
+        "merged 4548ddf; full gate on main GREEN at 4548ddf (43 tasks, 0 cached, read by the orchestrator; YAML of .github skipped)"
       ],
-      "review": "owner replaced Drizzle with Sequelize; the review of round 2 is still running",
+      "review": "CONFIGURED by the owner's order to start the next wave without waiting; the check of the round 2 fixes is running",
       "blockers": [],
       "retries": 2,
       "claimedBy": "agent-T-020",
@@ -966,7 +968,7 @@
         "packages/database/config/**",
         "packages/database/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
@@ -987,8 +989,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-022",
+      "claimedAt": "2026-12-01T13:48:32.642Z"
     },
     {
       "id": "T-023",
@@ -1043,7 +1045,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -1055,7 +1057,8 @@
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
         "round 1 fixes and Q-10, Q-32, Q-34, Q-39 merged (774ff78): 165 tests, gate GREEN in the branch, 41 of 43 mutants killed, check-diff 42 files OK",
-        "second fix attempt, the last one within the budget; a third review round needs the owner"
+        "second fix attempt, the last one within the budget; a third review round needs the owner",
+        "050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running"
       ],
       "review": "round 2: no critical in production, B1-B7 important; correction: the earlier evidence claimed regional hosts, the sources have none",
       "blockers": [],
@@ -1149,7 +1152,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1162,9 +1165,9 @@
       "evidence": [
         "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet"
       ],
-      "review": null,
+      "review": "round 1: 4 critical, 12 important, 18 minor; gate of the branch GREEN (203 web tests)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-027",
       "claimedAt": "2026-12-01T12:09:22.103Z"
     },
@@ -1181,7 +1184,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -1191,7 +1194,8 @@
       ],
       "evidence": [
         "merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK",
-        "55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction"
+        "55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction",
+        "810b196 on the branch: B1 and follow-ups 1, 3, 4, 5, 8; 1100 tests, gate GREEN in the branch (agent's report); follow-ups 2, 6, 7, 9 open"
       ],
       "review": "round 2: one blocker B1 (name/value pairs inside data, values, content wrappers still leak), follow-ups 1-9",
       "blockers": [],
@@ -2186,7 +2190,7 @@
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "K1 and G2 conditions",
         "kafkajs is hidden behind an own interface so that it can be replaced",
@@ -2196,8 +2200,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-073",
+      "claimedAt": "2026-12-01T13:48:32.917Z"
     },
     {
       "id": "T-074",
@@ -3050,7 +3054,7 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
@@ -3060,8 +3064,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-029",
+      "claimedAt": "2026-12-01T13:48:32.778Z"
     },
     {
       "id": "T-007",

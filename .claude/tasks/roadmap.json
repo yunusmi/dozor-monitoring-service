@@ -351,7 +351,7 @@
     {
       "id": "Q-61",
       "status": "open",
-      "text": "Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second. T-029 round 1: also refused are local parts starting with _ or + or ending with -, and an upper-case XN-- domain, while the API accepts them (an account that can never be confirmed); an expired server certificate and a refused SMTP password count as permanent, a notifier would drop every alert meanwhile; no display name in From; no kind for status page mail"
+      "text": "Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second. T-029 round 1: also refused are local parts starting with _ or + or ending with -, and an upper-case XN-- domain, while the API accepts them (an account that can never be confirmed); an expired server certificate and a refused SMTP password count as permanent, a notifier would drop every alert meanwhile; no display name in From; no kind for status page mail; mail servers that offer only CRAM-MD5 are not supported; a mail whose delivery is unknown: show it and let a person resend (recommended), or retry with the risk of a duplicate"
     },
     {
       "id": "Q-62",
@@ -1743,7 +1743,8 @@
         "webhookSecretProblem before use; Sequelize logQueryParameters stays off",
         "integration test: a wait after a clock step back ends because `store` is written; templates are normalised to LF on save",
         "values of Q-52: clock skew 60 s, maximum wait 60 min, at most 10 personal steps, step delay at most 60 min",
-        "template variables are a fixed product list, a tenant cannot define variable names; otherwise the renderer gets a total read budget per render (500 variables of 50 KB took 3.6 s)"
+        "template variables are a fixed product list, a tenant cannot define variable names; otherwise the renderer gets a total read budget per render (500 variables of 50 KB took 3.6 s)",
+        "a mail result `unknown` is never retried automatically and is shown as such; a refusal for one recipient never stops the mail of others (scope of the mailer is only a hint); checkSubject(safeSubject(title)) is null for every title (the fixtures of the mailer are copies of core); an empty subject gets a fallback title"
       ],
       "evidence": [],
       "review": null,
@@ -3130,21 +3131,23 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
         "addresses are not logged",
-        "review round 1 fixed, with regression tests: C1 all bytes of the dialogue are bounded before the library parses them, I1 no false temporary and no false success around DATA (also with PIPELINING), I2 subjects that core produces are accepted, I3 temporary and permanent are told apart, I4 no raw error leaves send and nothing leaks; M1-M9"
+        "review round 1 fixed, with regression tests: C1 all bytes of the dialogue are bounded before the library parses them, I1 no false temporary and no false success around DATA (also with PIPELINING), I2 subjects that core produces are accepted, I3 temporary and permanent are told apart, I4 no raw error leaves send and nothing leaks; M1-M9",
+        "round 2: R1 the reply is armed before the last bytes of the body leave (a worker-thread server, TLS, 90 KB, busy loop: every send is sent); N1 QUIT answered 2xx after a final 250 is sent; N2 501 at RCPT concerns the message, the scope is documented as a hint; N4 a smaller ceiling or encoding per slice"
       ],
       "evidence": [
         "215513a on the branch: 297 tests, Mailpit 2 of 2 on the stand, gate GREEN in the branch (agent's report)",
         "rework by opus",
-        "310ea8e on the branch: own SMTP dialogue on node:net and node:tls (nodemailer only composes), C1, I1-I4, M1-M9; 730 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report); went on after one shell parse error"
+        "310ea8e on the branch: own SMTP dialogue on node:net and node:tls (nodemailer only composes), C1, I1-I4, M1-M9; 730 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report); went on after one shell parse error",
+        "second and last fix attempt"
       ],
-      "review": "round 1: C1 critical (a flood of empty lines freezes the process), I1-I4 block",
+      "review": "round 2: no critical; R1 blocks (a race at the final answer over TLS), N1, N2, N4 not blocking",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-029",
       "claimedAt": "2026-12-01T13:48:32.778Z"
     },

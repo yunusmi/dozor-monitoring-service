@@ -16,8 +16,10 @@ import {
   list,
 } from './config.ts';
 import { OnCallError } from './errors.ts';
-import { onCallAt, pagesAllowed } from './schedule.ts';
+import { onCallLookup, pagesAllowed } from './schedule.ts';
+import type { OnCall } from './schedule.ts';
 import { MINUTE, isIntIn } from './time.ts';
+import type { ZoneCache } from './time.ts';
 import type { LayerKind, NobodyReason, Schedule, Severity } from './types.ts';
 
 export type Target =
@@ -61,9 +63,10 @@ export interface StepOptions extends PlanOptions {
    *  - 'report': the caller keeps snapshots; the answer is `stale_policy` and nothing is sent until it brings the snapshot.
    *  - 'restart': the caller has only the live policy; the plan starts again from its first level, at once. The escalation
    *    never stops because of an edit. Step indexes and sentCount go on growing, so the compare-and-set stays valid.
-   *    A plan that ended before the edit stays ended as long as the caller asks only at `escalateAt` (null after the last step).
+   *    A plan that has ended stays ended: the answer is `done`.
+   *  - 'restart_finished': the same, and a plan that has ended starts again too. Only for an explicit request of a person.
    */
-  readonly onPolicyChange: 'report' | 'restart';
+  readonly onPolicyChange: 'report' | 'restart' | 'restart_finished';
 }
 
 function checkPause(o: PlanOptions): void {
@@ -72,7 +75,7 @@ function checkPause(o: PlanOptions): void {
 
 function checkStepOptions(o: StepOptions): void {
   checkPause(o);
-  if (o.onPolicyChange !== 'report' && o.onPolicyChange !== 'restart') throw new OnCallError('bad_option', 'onPolicyChange');
+  if (o.onPolicyChange !== 'report' && o.onPolicyChange !== 'restart' && o.onPolicyChange !== 'restart_finished') throw new OnCallError('bad_option', 'onPolicyChange');
 }
 
 /** True when the policy can be planned: bounded whole numbers everywhere. Validation gives the reasons. */
@@ -139,6 +142,8 @@ export interface EscalationState {
   readonly sentCount: number;
   /** Global index of the first step of the current plan: 0, or the sentCount at which a changed policy restarted it. */
   readonly planBase: number;
+  /** The last step of the plan has been sent. Stored, because after an edit the policy no longer tells. */
+  readonly finished: boolean;
   /** When the last step was actually sent; null before the first one. */
   readonly lastSentAt: number | null;
   readonly acked: boolean;
@@ -154,7 +159,7 @@ export interface EscalationState {
 
 export function startEscalation(policy: Policy, startedAt: number): EscalationState {
   assertInstant(startedAt, 'startedAt');
-  return { policyId: policy.id, policyVersion: policy.version, startedAt, sentCount: 0, planBase: 0, lastSentAt: null, acked: false, resolved: false, escalated: false, snoozedUntil: {} };
+  return { policyId: policy.id, policyVersion: policy.version, startedAt, sentCount: 0, planBase: 0, finished: false, lastSentAt: null, acked: false, resolved: false, escalated: false, snoozedUntil: {} };
 }
 
 /** Ack on any level cancels everything that is still to come; repeated acks change nothing. */
@@ -179,11 +184,17 @@ export function stateProblem(state: EscalationState): string | null {
   if (typeof state.acked !== 'boolean') return 'acked';
   if (typeof state.resolved !== 'boolean') return 'resolved';
   if (typeof state.escalated !== 'boolean') return 'escalated';
+  if (typeof state.finished !== 'boolean' || (state.finished && state.sentCount === 0)) return 'finished';
   return null;
 }
 
 function isStale(policy: Policy, state: EscalationState): boolean {
   return policy.id !== state.policyId || policy.version !== state.policyVersion;
+}
+
+/** Nothing is left to send, whatever the policy says now; only an explicit restart of a changed policy goes on. */
+function hasEnded(policy: Policy, state: EscalationState, o: StepOptions): boolean {
+  return state.finished && !(o.onPolicyChange === 'restart_finished' && isStale(policy, state));
 }
 
 interface Position {
@@ -210,7 +221,7 @@ export function pendingSteps(policy: Policy, state: EscalationState, options: St
   checkStepOptions(options);
   const problem = stateProblem(state);
   if (problem) throw new OnCallError('bad_state', problem);
-  if (state.acked || state.resolved || !isPlannable(policy)) return [];
+  if (state.acked || state.resolved || hasEnded(policy, state, options) || !isPlannable(policy)) return [];
   if (isStale(policy, state) && options.onPolicyChange === 'report') throw new OnCallError('stale_policy', 'policy');
   const { base, pos, due } = positionOf(policy, state, options);
   return stepsFrom(policy, base, pos, due, options);
@@ -220,7 +231,7 @@ export function pendingSteps(policy: Policy, state: EscalationState, options: St
  * What the caller must write for a step, as one atomic compare-and-set (the lock/CAS contract):
  *
  *   UPDATE incident SET sent_count = set.sentCount, last_sent_at = set.lastSentAt, escalated = set.escalated,
- *                       escalate_at = set.escalateAt, policy_id / policy_version / plan_base = set.*
+ *                       escalate_at = set.escalateAt, policy_id / policy_version / plan_base / finished = set.*
  *   WHERE id = ? AND sent_count = expect.sentCount AND acked_at IS NULL AND status <> 'resolved'
  *
  * in the same transaction as the outbox rows of the step. Zero rows updated means another worker already sent this
@@ -238,14 +249,15 @@ export interface StepPatch {
     readonly policyId: string;
     readonly policyVersion: number;
     readonly planBase: number;
+    readonly finished: boolean;
   };
 }
 
 /** In-memory reference of the compare-and-set above: the new state, or null when the expectations no longer hold. */
 export function applyStepPatch(state: EscalationState, patch: StepPatch): EscalationState | null {
   if (state.sentCount !== patch.expect.sentCount || state.acked || state.resolved) return null;
-  const { sentCount, lastSentAt, escalated, policyId, policyVersion, planBase } = patch.set;
-  return { ...state, sentCount, lastSentAt, escalated, policyId, policyVersion, planBase };
+  const { sentCount, lastSentAt, escalated, policyId, policyVersion, planBase, finished } = patch.set;
+  return { ...state, sentCount, lastSentAt, escalated, policyId, policyVersion, planBase, finished };
 }
 
 export type NextStep =
@@ -270,11 +282,13 @@ export function nextStep(policy: Policy, state: EscalationState, now: number, op
   if (field) return { kind: 'invalid_state', field };
   if (state.resolved) return { kind: 'cancelled', reason: 'resolved' };
   if (state.acked) return { kind: 'cancelled', reason: 'acked' };
+  if (hasEnded(policy, state, options)) return { kind: 'done' };
   if (isStale(policy, state) && options.onPolicyChange === 'report') return { kind: 'stale_policy', expectedVersion: state.policyVersion, actualVersion: policy.version };
   if (!isPlannable(policy)) return { kind: 'invalid_policy' };
   const { base, pos, due } = positionOf(policy, state, options);
   if (pos >= totalSteps(policy)) return { kind: 'done' };
   if (now < due) return { kind: 'wait', at: due };
+  const hasNext = pos + 1 < totalSteps(policy);
   const moved = {
     sentCount: state.sentCount + 1,
     lastSentAt: now,
@@ -282,8 +296,8 @@ export function nextStep(policy: Policy, state: EscalationState, now: number, op
     policyId: policy.id,
     policyVersion: policy.version,
     planBase: base,
+    finished: !hasNext,
   };
-  const hasNext = pos + 1 < totalSteps(policy);
   return {
     kind: 'send',
     step: stepAt(policy, base, pos, due),
@@ -380,13 +394,36 @@ interface Assignment {
  * `muted` = a layer restriction forbids this severity right now.
  */
 export function resolveTargets(targets: readonly Target[], at: number, ctx: ResolveContext): Resolution {
-  const { recipients, warnings } = resolve(targets, at, ctx);
+  const { recipients, warnings } = resolve(targets, at, ctx, prepared(ctx, at, at));
   return { recipients, warnings };
 }
 
-function resolve(targets: readonly Target[], at: number, ctx: ResolveContext): Resolution & { readonly assignments: readonly Assignment[] } {
+interface PreparedSchedule {
+  readonly onCall: (t: number, kind: LayerKind) => OnCall;
+  readonly ignored: readonly string[];
+  /** Everybody listed in the schedule, for 'notify_members'. */
+  readonly members: readonly string[];
+}
+
+/** The schedules of a context, each prepared at most once for all instants of [from, to]; null for an unknown one. */
+function prepared(ctx: ResolveContext, from: number, to: number): (scheduleId: string) => PreparedSchedule | null {
   checkContext(ctx);
-  assertInstant(at, 'at');
+  assertInstant(from, 'at');
+  const zones: ZoneCache = new Map();
+  const known = new Map<string, PreparedSchedule>();
+  return (id) => {
+    const found = known.get(id);
+    if (found) return found;
+    const s = Object.hasOwn(ctx.schedules, id) ? ctx.schedules[id] : undefined;
+    if (!s) return null;
+    const members = [...new Set(list(s.layers).flatMap((l) => list(l.members)))].filter(isId);
+    const made: PreparedSchedule = { onCall: onCallLookup(s, from, to, zones), ignored: ignoredEntries(s), members };
+    known.set(id, made);
+    return made;
+  };
+}
+
+function resolve(targets: readonly Target[], at: number, ctx: ResolveContext, scheduleOf: (id: string) => PreparedSchedule | null): Resolution & { readonly assignments: readonly Assignment[] } {
   const assignments: Assignment[] = [];
   const checked = new Set<string>();
   const recipients: Recipient[] = [];
@@ -409,8 +446,7 @@ function resolve(targets: readonly Target[], at: number, ctx: ResolveContext): R
     recipients.push({ type: 'nobody', scheduleId, layer, reason });
   };
   /** Pages every member of the schedule; false when it has none. */
-  const addMembers = (s: Schedule, via: { scheduleId: string; layer: LayerKind }): boolean => {
-    const members = [...new Set(list(s.layers).flatMap((l) => list(l.members)))].filter(isId);
+  const addMembers = (members: readonly string[], via: { scheduleId: string; layer: LayerKind }): boolean => {
     const paged = members.slice(0, 2 * MAX_MEMBERS);
     for (const m of paged) addUser(m, via, false);
     if (paged.length < members.length) warnings.push({ code: 'members_truncated', scheduleId: via.scheduleId });
@@ -431,19 +467,18 @@ function resolve(targets: readonly Target[], at: number, ctx: ResolveContext): R
       const key = `s:${t.scheduleId}:${t.layer}`;
       if (seenOther.has(key)) continue;
       seenOther.add(key);
-      const s = Object.hasOwn(ctx.schedules, t.scheduleId) ? ctx.schedules[t.scheduleId] : undefined;
+      const s = scheduleOf(t.scheduleId);
       if (!s) {
         addNobody(t.scheduleId, t.layer, 'unknown_schedule');
         continue;
       }
       if (!checked.has(t.scheduleId)) {
         checked.add(t.scheduleId);
-        const paths = ignoredEntries(s);
-        if (paths.length > 0) warnings.push({ code: 'ignored_entries', scheduleId: t.scheduleId, paths });
+        if (s.ignored.length > 0) warnings.push({ code: 'ignored_entries', scheduleId: t.scheduleId, paths: s.ignored });
       }
-      const who = onCallAt(s, at, t.layer);
+      const who = s.onCall(at, t.layer);
       if (who.userId === null) {
-        const paged = ctx.onNobody === 'notify_members' && addMembers(s, { scheduleId: t.scheduleId, layer: t.layer });
+        const paged = ctx.onNobody === 'notify_members' && addMembers(s.members, { scheduleId: t.scheduleId, layer: t.layer });
         if (!paged) addNobody(t.scheduleId, t.layer, who.nobody ?? 'no_layer');
         continue;
       }
@@ -496,10 +531,9 @@ export interface PolicyWarning {
 
 /** The same check over a whole policy as if all its levels fired at `at`. Empty for a policy that cannot be planned. */
 export function policyWarnings(policy: Policy, at: number, ctx: ResolveContext): PolicyWarning[] {
-  checkContext(ctx);
-  assertInstant(at, 'at');
+  const scheduleOf = prepared(ctx, at, at);
   if (!isPlannable(policy)) return [];
-  const levels = policy.levels.map((lv, i) => ({ level: i + 1, assignments: resolve(lv.targets, at, ctx).assignments }));
+  const levels = policy.levels.map((lv, i) => ({ level: i + 1, assignments: resolve(lv.targets, at, ctx, scheduleOf).assignments }));
   return samePersonAcross(levels).map((w) => ({ code: 'primary_equals_reserve', cycle: 0, ...w }));
 }
 
@@ -526,8 +560,10 @@ export interface Simulation {
 export function simulate(policy: Policy, startedAt: number, options: PlanOptions, ctx: ResolveContext): Simulation {
   checkContext(ctx);
   const cycles = new Map<number, LevelAssignments[]>();
-  const rows = buildPlan(policy, startedAt, options).map((p) => {
-    const r = resolve(p.targets, p.at, ctx);
+  const plan = buildPlan(policy, startedAt, options);
+  const scheduleOf = prepared(ctx, startedAt, plan[plan.length - 1]?.at ?? startedAt);
+  const rows = plan.map((p) => {
+    const r = resolve(p.targets, p.at, ctx, scheduleOf);
     const cycle = cycles.get(p.cycle) ?? [];
     cycle.push({ level: p.level, assignments: r.assignments });
     cycles.set(p.cycle, cycle);

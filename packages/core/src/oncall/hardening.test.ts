@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as oncall from './index.ts';
+import { zoneOffsetMs, zoneView } from './time.ts';
+import type { ZoneCache } from './time.ts';
 import { DAY, HOUR, LIMITS, MAX_INSTANT, MAX_OFFSET_DAYS, MAX_RANGE_MS, MINUTE, OnCallError } from './index.ts';
 import type { EscalationState, Layer, Override, Policy, ResolveContext, Schedule, ScheduleRules, StepOptions, SwapRequest, Vacation } from './index.ts';
 
@@ -141,6 +143,11 @@ const calls: Record<string, ((v: number) => unknown)[]> = {
   timeline: [...onSchedules((s) => oncall.timeline(s, T, T + 30 * DAY)), ...onRange((a, b) => oncall.timeline(good, a, b))],
   criticalOnlyIntervals: [...onSchedules((s) => oncall.criticalOnlyIntervals(s, 'primary', T, T + 30 * DAY)), ...onRange((a, b) => oncall.criticalOnlyIntervals(good, 'primary', a, b))],
   onCallAt: [...onSchedules((s) => oncall.onCallAt(s, T)), ...onSchedules((s) => oncall.onCallAt(s, T, 'secondary')), (v) => oncall.onCallAt(good, v)],
+  onCallLookup: [
+    ...onSchedules((s) => oncall.onCallLookup(s, T, T + DAY)(T, 'secondary')),
+    ...onRange((a, b) => oncall.onCallLookup(good, a, b)(T)),
+    (v) => oncall.onCallLookup(good, 0, MAX_RANGE_MS)(v),
+  ],
   pagesAllowed: [],
   nextShift: [...onSchedules((s) => oncall.nextShift(s, 'a', T, 60 * DAY)), (v) => oncall.nextShift(good, 'a', v, DAY), (v) => oncall.nextShift(good, 'a', T, v)],
   remindersDue: [
@@ -229,6 +236,9 @@ test('N1: a malformed argument is always refused, never worked with', () => {
     'policyWarnings.at': (v) => oncall.policyWarnings({ ...policy, levels: [] }, v, ctx),
     'simulate.startedAt': (v) => oncall.simulate(policy, v, options, ctx),
     'onCallAt.t': (v) => oncall.onCallAt(good, v),
+    'onCallLookup.from': (v) => oncall.onCallLookup(good, v, T),
+    'onCallLookup.to': (v) => oncall.onCallLookup(good, T, v),
+    'onCallLookup.t': (v) => oncall.onCallLookup(good, T, T + DAY)(v),
     'nextShift.after': (v) => oncall.nextShift(good, 'a', v, DAY),
     'remindersDue.since': (v) => oncall.remindersDue(good, v, MAX_INSTANT),
     'remindersDue.until': (v) => oncall.remindersDue(good, 0, v),
@@ -449,5 +459,116 @@ test('elements of JSON columns may be anything: a target or a restriction that i
     const levels = [...policy.levels];
     Reflect.set(levels, 0, junk);
     assert.equal(oncall.isPlannable({ ...policy, levels }), false);
+  }
+});
+
+// S1: the work of one call, which is the same on every machine, counted as zone lookups and as reads of the stored overrides, vacations and restrictions.
+function work<T>(limits: { zones: number; reads: number }, run: (watch: <O extends object>(o: O) => O) => T): { value: T; zones: number; reads: number } {
+  const proto = Intl.DateTimeFormat.prototype;
+  const original = proto.formatToParts;
+  let zones = 0;
+  let reads = 0;
+  const watch = <O extends object>(o: O): O =>
+    new Proxy(o, {
+      get: (target, key, receiver): unknown => {
+        if (++reads > limits.reads) throw new StepLimit(`more than ${limits.reads} reads`);
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  proto.formatToParts = function (this: Intl.DateTimeFormat, ...args: Parameters<Intl.DateTimeFormat['formatToParts']>) {
+    if (++zones > limits.zones) throw new StepLimit(`more than ${limits.zones} zone lookups`);
+    return original.apply(this, args);
+  };
+  try {
+    const value = run(watch);
+    return { value, zones, reads };
+  } finally {
+    proto.formatToParts = original;
+  }
+}
+
+const N = LIMITS.MAX_OVERRIDES;
+const everyMin = (i: number): { startsAt: number; endsAt: number } => ({ startsAt: T + i * 5 * HOUR, endsAt: T + i * 5 * HOUR + 3 * HOUR });
+
+/** A schedule at every limit: 2000 overrides, 2000 vacations, 10 restrictions per layer. */
+function fullSchedule(id: string, watch: <O extends object>(o: O) => O): Schedule {
+  const restrictions = Array.from({ length: LIMITS.MAX_RESTRICTIONS }, (_, i) => watch({ type: 'critical_only' as const, from: `${String(2 * i).padStart(2, '0')}:10`, to: `${String(2 * i).padStart(2, '0')}:20` }));
+  return {
+    ...good,
+    id,
+    layers: [
+      { ...primary, rotationDays: 1, restrictions },
+      { ...reserve, rotationDays: 1, restrictions },
+    ],
+    overrides: Array.from({ length: N }, (_, i): Override => watch({ ...override, id: `o${i}`, createdAt: i, ...everyMin(i) })),
+    vacations: Array.from({ length: LIMITS.MAX_VACATIONS }, (_, i): Vacation => watch({ userId: i % 2 === 0 ? 'b' : 'x', ...everyMin(i) })),
+  };
+}
+
+test('S1: the largest simulation prepares each schedule once: the work does not multiply by the number of lookups', () => {
+  // 20 levels x 21 cycles x 20 targets (both layers of 10 schedules) = 8400 lookups, a day apart
+  const cost = work({ zones: 6500, reads: 10 * N * 52 }, (watch) => {
+    const schedules = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`s${i}`, fullSchedule(`s${i}`, watch)]));
+    const targets = Array.from({ length: LIMITS.MAX_TARGETS_PER_LEVEL }, (_, j) => ({ type: 'schedule' as const, scheduleId: `s${j >> 1}`, layer: j % 2 === 0 ? ('primary' as const) : ('secondary' as const) }));
+    const largest: Policy = { id: 'big', version: 1, repeatTimes: LIMITS.MAX_REPEAT_TIMES, levels: Array.from({ length: LIMITS.MAX_LEVELS }, () => ({ delayMin: LIMITS.MAX_DELAY_MIN, targets })) };
+    return oncall.simulate(largest, T, { repeatPauseMin: LIMITS.MAX_REPEAT_PAUSE_MIN }, { schedules, severity: 'warning', onNobody: 'skip' });
+  });
+  assert.equal(cost.value.rows.length, 420);
+  assert.ok(cost.value.rows.every((r) => r.recipients.length > 0));
+  assert.ok(cost.zones > 400 && cost.reads > 10 * N, 'the counters count');
+});
+
+test('S1: one lookup only passes over the stored lists, it does not flatten them', () => {
+  const targets = [{ type: 'schedule', scheduleId: 's1', layer: 'primary' }, { type: 'schedule', scheduleId: 's1', layer: 'secondary' }] as const;
+  for (const at of [T, T + HOUR, T + 100 * DAY + HOUR]) {
+    work({ zones: 60, reads: N * 4 }, (watch) => oncall.onCallAt(fullSchedule('s1', watch), at));
+    work({ zones: 60, reads: N * 5 }, (watch) => oncall.onCallAt(fullSchedule('s1', watch), at, 'secondary'));
+    work({ zones: 60, reads: N * 19 }, (watch) => oncall.resolveTargets(targets, at, { schedules: { s1: fullSchedule('s1', watch) }, severity: 'critical', onNobody: 'skip' }));
+  }
+});
+
+test('S1: policyWarnings prepares a schedule once for all levels', () => {
+  const levels = Array.from({ length: LIMITS.MAX_LEVELS }, (_, i) => ({ delayMin: 1, targets: [{ type: 'schedule' as const, scheduleId: 's1', layer: i % 2 === 0 ? ('primary' as const) : ('secondary' as const) }] }));
+  work({ zones: 60, reads: N * 19 }, (watch) => oncall.policyWarnings({ ...policy, levels }, T, { ...ctx, schedules: { s1: fullSchedule('s1', watch) } }));
+});
+
+test('onCallLookup gives the answers of onCallAt over its whole range, ends included, and refuses anything outside', () => {
+  const zones: ZoneCache = new Map();
+  for (const timezone of ['Europe/Berlin', 'Australia/Lord_Howe', 'America/Sao_Paulo']) {
+    const s: Schedule = { ...fullSchedule('s1', (o) => o), timezone, overrides: [override, { ...override, id: 'p', startsAt: T + 3 * DAY, endsAt: T + 3 * DAY + HOUR }], vacations: [vacation] };
+    const from = T - DAY;
+    const to = T + 40 * DAY;
+    const lookup = oncall.onCallLookup(s, from, to, zones);
+    for (const kind of ['primary', 'secondary'] as const) {
+      for (let t = from; t <= to; t += 4 * HOUR + 7 * MINUTE) assert.deepEqual(lookup(t, kind), oncall.onCallAt(s, t, kind), `${timezone} ${t}`);
+      for (const t of [from, to, T, T + DAY - 1, T + DAY]) assert.deepEqual(lookup(t, kind), oncall.onCallAt(s, t, kind), `${timezone} ${t}`);
+    }
+    assert.throws(() => lookup(from - 1), { name: 'OnCallError', code: 'bad_instant', field: 't' });
+    assert.throws(() => lookup(to + 1), { name: 'OnCallError', code: 'bad_instant', field: 't' });
+  }
+  // an override and a vacation that touch the range with one millisecond only
+  const edge: Schedule = { ...good, overrides: [{ ...override, startsAt: T + DAY, endsAt: T + 2 * DAY }], vacations: [] };
+  assert.deepEqual([T + DAY - 1, T + DAY].map((t) => oncall.onCallLookup(edge, T, t)(t).userId), ['b', 'z']);
+  assert.deepEqual([T + DAY - 1, T + DAY].map((t) => oncall.onCallAt(edge, t).userId), ['b', 'z']);
+  assert.deepEqual([T + 2 * DAY - 1, T + 2 * DAY].map((t) => oncall.onCallLookup(edge, t, t + DAY)(t).userId), ['z', 'b']);
+  const away: Schedule = { ...good, overrides: [], vacations: [{ userId: 'b', startsAt: T, endsAt: T + DAY }] };
+  assert.deepEqual([T - 1, T, T + DAY - 1, T + DAY].map((t) => oncall.onCallAt(away, t).userId), ['b', 'c', 'c', 'b']);
+  assert.throws(() => oncall.onCallLookup(good, 0, MAX_RANGE_MS + 1), { name: 'OnCallError', code: 'range_too_long' });
+});
+
+test('a zone view gives the offsets of the zone, also around every transition and across days that do not exist', () => {
+  const cases: [string, number, number][] = [
+    ['Europe/Berlin', Date.UTC(2026, 2, 27), Date.UTC(2026, 3, 1)],
+    ['Europe/Berlin', Date.UTC(2026, 9, 23), Date.UTC(2026, 9, 28)],
+    ['America/Sao_Paulo', Date.UTC(2018, 10, 2), Date.UTC(2018, 10, 7)],
+    ['America/St_Johns', Date.UTC(2006, 9, 27), Date.UTC(2006, 10, 1)], // at 00:01 local
+    ['Australia/Lord_Howe', Date.UTC(2026, 3, 3), Date.UTC(2026, 3, 8)],
+    ['Pacific/Apia', Date.UTC(2011, 11, 28), Date.UTC(2012, 0, 2)],
+    ['Africa/Casablanca', Date.UTC(2026, 1, 13), Date.UTC(2026, 1, 18)],
+    ['UTC', -2 * DAY, DAY],
+  ];
+  for (const [name, from, to] of cases) {
+    const zone = zoneView(name);
+    for (let t = from; t < to; t += 7 * MINUTE + 1) assert.equal(zone.offsetAt(t), zoneOffsetMs(t, name), `${name} ${t}`);
   }
 });

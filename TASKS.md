@@ -17,14 +17,14 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⚙️ CONFIGURED | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
-| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK |  |
+| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
+| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | ⛔ BLOCKED | round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK | critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (ef4ac7a), check-diff OK |  |
 | T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (09c4868), check-diff OK |  |
-| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
+| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
 | T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (d2165df), check-diff OK |  |
 | T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED |  |
-| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🟡 IN_PROGRESS |  |  |
+| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🔍 IN_REVIEW | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
 | T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🟡 IN_PROGRESS |  |  |

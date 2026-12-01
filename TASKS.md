@@ -9,16 +9,17 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | 🔍 IN_REVIEW | node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures |  |
+| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures |  |
 | T-004 | Harness scripts green on Windows, .gitattributes | claude |  | 🔍 IN_REVIEW | I4 fixed: NoDefaultCurrentDirectoryInExePath for both calls; regression test fails without the fix; gate.test.mjs 61/61 |  |
 | T-005 | Gate: wrong EMPTY_TREE hash, committed files are skipped in a single-commit repo (found during T-004) | claude | T-004 | ⛔ BLOCKED | gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped | fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005 |
 | T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🟡 IN_PROGRESS | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
+| T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-010 | Workspace skeleton without third-party dependencies | orchestrator |  | 🔍 IN_REVIEW | runner: 1 real TypeScript test green; 12 red cases exit 1 (no tests, no src, failing, syntax error, enum, empty file, only skipped, empty suite, spec name, domain without tests, loose file, process.e… |  |
+| T-010 | Workspace skeleton without third-party dependencies | orchestrator |  | 🔍 IN_REVIEW | round 2 fixes: run-tests.test.mjs 28 cases (3 green, 25 red) pass; mutations of the runner are caught |  |
 | T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⬜ TODO |  |  |
 | T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | ⬜ TODO |  |  |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | ⬜ TODO |  |  |
@@ -48,7 +49,7 @@
 | T-041 | Web environments S1 and copy dialog | frontend | T-027, T-032 | ⬜ TODO |  |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-033 | ⬜ TODO |  |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020 | ⬜ TODO |  |  |
-| T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020 | ⬜ TODO |  |  |
+| T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⬜ TODO |  |  |
 
 ## Phase 3 — Incidents and notifications
 

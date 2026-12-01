@@ -3,7 +3,7 @@
   "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
-    "maxConcurrentAgents": 8,
+    "maxConcurrentAgents": 10,
     "retryBudget": 2
   },
   "statuses": [
@@ -206,7 +206,7 @@
         ".claude/settings.json",
         ".claude/harness.config.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
@@ -215,7 +215,7 @@
       "evidence": [
         "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures"
       ],
-      "review": null,
+      "review": "round 1: changes requested - C1 '&' separator, C2 askMode hides G-HARNESS of a subagent, C3 write targets are not resolved, C4 secrets through PowerShell idioms; I1-I11",
       "blockers": [],
       "retries": 0,
       "claimedBy": "claude",
@@ -295,7 +295,10 @@
       "acceptance": [
         "EMPTY_TREE is the real git empty tree",
         "a failed git diff is not treated as no changes",
-        "regression test"
+        "regression test",
+        "a git failure in the Stop hook blocks within the retry budget (I1)",
+        "a failed merge-base is an error, not \"another base\" (I2)",
+        "upstream equal to HEAD is not a base (I3)"
       ],
       "evidence": [
         "gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped"
@@ -366,11 +369,12 @@
       ],
       "evidence": [
         "pnpm install: no packages; pnpm run test (@dozor/core) starts and is covered by the gate; gate GREEN",
-        "runner: 1 real TypeScript test green; 12 red cases exit 1 (no tests, no src, failing, syntax error, enum, empty file, only skipped, empty suite, spec name, domain without tests, loose file, process.exit in a test)"
+        "runner: 1 real TypeScript test green; 12 red cases exit 1 (no tests, no src, failing, syntax error, enum, empty file, only skipped, empty suite, spec name, domain without tests, loose file, process.exit in a test)",
+        "round 2 fixes: run-tests.test.mjs 28 cases (3 green, 25 red) pass; mutations of the runner are caught"
       ],
-      "review": "round 1: changes requested - zero tests are green (T10-1), no typecheck until T-020 (T10-2), tsconfig does not fit core tasks (T10-3), exports point at .ts sources (T10-4)",
+      "review": "round 2: changes requested (narrow) - R1 misnamed tests green, R2 process.exit mid-run green",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-01T10:30:44.241Z"
     },
@@ -579,8 +583,6 @@
         "apps/status/tsconfig.json",
         "apps/site/package.json",
         "apps/site/tsconfig.json",
-        "packages/core/package.json",
-        "packages/core/tsconfig.json",
         "packages/contracts/package.json",
         "packages/contracts/tsconfig.json",
         "packages/database/package.json",
@@ -611,9 +613,10 @@
         "all packages declared up front so later tasks do not touch the lockfile",
         "lint, typecheck and test run through turbo",
         "packages/core stays on node:test under strip-types (its runner is not replaced)",
-        "every package has lint, typecheck and test scripts; a package without tests is red once it has source",
         "erasableSyntaxOnly for core; experimentalDecorators for apps/api; lint rules: core imports no node built-ins and no other domain",
-        "how apps consume @dozor/core in a built image is decided and demonstrated"
+        "how apps consume @dozor/core in a built image is decided and demonstrated",
+        "every package except core has lint, typecheck and test scripts (core gets lint and typecheck in T-019); a package without tests is red once it has source",
+        "the lint rule \"core domains do not import each other\" exempts src/time"
       ],
       "evidence": [],
       "review": null,
@@ -848,7 +851,8 @@
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
         "tamper tests",
-        "values never logged"
+        "values never logged",
+        "HMAC-SHA256 signing and constant-time verification for outgoing webhooks and Telegram/heartbeat tokens"
       ],
       "evidence": [],
       "review": null,
@@ -2628,12 +2632,15 @@
         "T-020"
       ],
       "owns": [
-        "packages/core/src/**"
+        "packages/core/src/**",
+        "packages/core/package.json",
+        "packages/core/tsconfig.json",
+        "packages/core/README.md"
       ],
       "status": "TODO",
       "acceptance": [
-        "tsc --noEmit and ESLint are green on packages/core",
-        "duplicated timezone code of checks and oncall is merged into src/time",
+        "core has lint and typecheck scripts and both are green",
+        "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
         "no behaviour changes: existing tests untouched except imports"
       ],
       "evidence": [],
@@ -2651,7 +2658,8 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-020"
+        "T-020",
+        "T-021"
       ],
       "owns": [
         "packages/mailer/src/**"
@@ -2661,6 +2669,31 @@
         "sends to Mailpit locally",
         "header injection is impossible",
         "addresses are not logged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-007",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004)",
+      "agent": "orchestrator",
+      "model": "opus",
+      "deps": [
+        "T-005"
+      ],
+      "owns": [
+        "scripts/harness/gate.mjs",
+        "scripts/harness/tests/gate.test.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests"
       ],
       "evidence": [],
       "review": null,

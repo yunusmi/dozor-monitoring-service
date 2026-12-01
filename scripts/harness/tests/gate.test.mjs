@@ -894,3 +894,43 @@ test('base: on the base itself an upstream equal to HEAD does not hide the last 
   assert.equal(sh(dir, 'branch', '-q', '--set-upstream-to=pushed').status, 0);
   assert.deepEqual(changedFilesOf(dir), ['src/b.ts']);
 });
+
+test('base: unrelated history with several commits -> the first commit is checked too', () => {
+  const { dir, w, commit } = bare();
+  w('src/old.ts', '1');
+  commit('init');
+  sh(dir, 'branch', 'development');
+  sh(dir, 'switch', '-q', '--orphan', 'feature');
+  w('src/first.ts', '1');
+  commit('first');
+  w('src/second.ts', '1');
+  commit('second');
+  sh(dir, 'branch', 'pushed');
+  assert.equal(sh(dir, 'branch', '-q', '--set-upstream-to=pushed').status, 0);
+  sh(dir, 'branch', '-D', 'main');
+  assert.deepEqual(changedFilesOf(dir), ['src/first.ts', 'src/second.ts']);
+});
+
+// A git that fails for one subcommand: a broken graft makes "merge-base" exit 128 while the other commands work.
+test('base: a failing merge-base is an error in run and a block in the Stop hook', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  sh(dir, 'branch', 'development');
+  sh(dir, 'switch', '-q', '-c', 'feature');
+  w('src/b.ts', '1');
+  commit('two');
+  w('src/c.ts', '1');
+  commit('three');
+  // the parent of HEAD disappears: the tips still resolve, the history walk fails
+  const parent = sh(dir, 'rev-parse', 'HEAD~1').stdout.trim();
+  rmSync(join(dir, '.git', 'objects', parent.slice(0, 2), parent.slice(2)), { force: true });
+  assert.ok(sh(dir, 'merge-base', 'HEAD', 'development').status > 1); // 128 or 255, depending on the git version
+  const r = run(dir, 'pass');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /git merge-base failed/);
+  assert.doesNotMatch(r.stdout, /GREEN/);
+  const s = stop(dir, 'mb');
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /git merge-base failed/);
+});

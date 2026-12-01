@@ -10,7 +10,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN |  |
-| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🟡 IN_PROGRESS | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
+| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | ♻️ CHANGES_REQUESTED | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -23,7 +23,7 @@
 | T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (09c4868), check-diff OK |  |
 | T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
 | T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (d2165df), check-diff OK |  |
-| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK |  |
+| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK |  |
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🟡 IN_PROGRESS | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |

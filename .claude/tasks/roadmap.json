@@ -465,7 +465,7 @@
         ".claude/rules/**",
         "docs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "no {{...}} placeholders left",
         "docs/STATUS.md, docs/DECISIONS.md, docs/DEPENDENCIES.md exist",
@@ -474,7 +474,7 @@
       "evidence": [
         "no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok"
       ],
-      "review": "round 1: changes requested - missing deps, unowned paths, gaps, silent decisions",
+      "review": "round 1 rework is partial (dependencies and questions done); coverage of screens and rules, unowned files and task sizes are still open",
       "blockers": [],
       "retries": 1,
       "claimedBy": "orchestrator",
@@ -804,7 +804,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -815,16 +815,17 @@
         "every package except core has lint, typecheck and test scripts (core gets lint and typecheck in T-019); a package without tests is red once it has source",
         "the lint rule \"core domains do not import each other\" exempts src/time",
         "review round 1: I1 no shared or stale turbo cache, I2 test is never cached, I3 source and test file patterns, I5 argon2 in api and worker, I6 lint for a missing @Inject, I7 core import rules, I8 decision record",
-        "bullmq removed, amqplib and @types/amqplib in api and worker (owner, 2026-12-01); @testing-library/dom declared"
+        "bullmq removed, amqplib and @types/amqplib in api and worker (owner, 2026-12-01); @testing-library/dom declared",
+        "drizzle-orm and drizzle-kit removed; sequelize (stable major 6), sequelize-cli, pg-hstore in packages/database (owner, 2026-12-01); the bundle of api and worker works with sequelize (dialectModule pg, optional dialects external)"
       ],
       "evidence": [
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
         "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED",
         "round 1 fixes merged (c65123e): gate GREEN in the branch, tasks are never cached, check-diff 34 files OK"
       ],
-      "review": "round 1: changes requested, I1 (turbo cache can hide a red result) to I8",
+      "review": "owner replaced Drizzle with Sequelize; the review of round 2 is still running",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-020",
       "claimedAt": "2026-12-01T10:56:56.147Z"
     },
@@ -873,9 +874,13 @@
         "T-021"
       ],
       "owns": [
-        "packages/database/src/schema/core/**",
+        "packages/database/src/models/core/**",
+        "packages/database/src/client/**",
         "packages/database/migrations/0001*",
-        "packages/database/src/client/**"
+        "packages/database/seeders/0001*",
+        "packages/database/.sequelizerc",
+        "packages/database/config/**",
+        "packages/database/README.md"
       ],
       "status": "TODO",
       "acceptance": [
@@ -883,7 +888,11 @@
         "RLS with FORCE and tests that another org sees nothing",
         "up-down-up",
         "grants per table in the migrations, no default privileges for the system role; catalog test: every table in public has ENABLE and FORCE RLS or is on an explicit list",
-        "heartbeat tokens: hash for lookup plus envelope with the heartbeat-token purpose, not plaintext in config (Q-42)"
+        "heartbeat tokens: hash for lookup plus envelope with the heartbeat-token purpose, not plaintext in config (Q-42)",
+        "Sequelize: typed models, migrations and seeders with sequelize-cli, every migration has a working down (up-down-up on a disposable database); sequelize.sync() is never used (test)",
+        "tenant queries only through one helper: a transaction with set_config(app.org_id, ..., true) as dozor_app; a query without it sees nothing; nested and parallel requests cannot share a transaction (tests with the pool)",
+        "query logging off, errors carry no values (sql parameters, instance, unique constraint values)",
+        "RLS, grants and constraints are plain SQL in migrations"
       ],
       "evidence": [],
       "review": null,
@@ -903,8 +912,9 @@
         "T-022"
       ],
       "owns": [
-        "packages/database/src/schema/ops/**",
-        "packages/database/migrations/0002*"
+        "packages/database/src/models/ops/**",
+        "packages/database/migrations/0002*",
+        "packages/database/seeders/0002*"
       ],
       "status": "TODO",
       "acceptance": [
@@ -916,7 +926,8 @@
         "up-down-up",
         "decided and proven on the stand first: RLS on a hypertable is bypassed by querying chunks directly, and continuous aggregates and compression are refused on tables with RLS",
         "columns for the decisions of core/incidents (kind, agent, maintenance label, escalation level and so on), unique index for agent incidents per environment",
-        "outbox: due time and time of the last attempt; schedules: anchor date and policy version"
+        "outbox: due time and time of the last attempt; schedules: anchor date and policy version",
+        "hypertable, aggregates and retention as plain SQL in sequelize-cli migrations; bulk inserts of results bounded"
       ],
       "evidence": [],
       "review": null,

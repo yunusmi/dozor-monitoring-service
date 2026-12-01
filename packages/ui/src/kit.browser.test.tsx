@@ -104,9 +104,10 @@ const PROBE_SCRIPT = `${PAGE_HELPERS}
   o.dialog = css(dz, ['opacity', 'transform', 'filter', 'will-change', 'isolation', 'z-index', 'border-top-left-radius', 'background-color', 'padding-left']);
   o.dialogChain = { button: opacityChain(dz.querySelector('button')), input: opacityChain(dz.querySelector('input')), text: opacityChain(dz.querySelector('.dz-dialog-text')) };
   o.dialogBackdrop = css(dz.parentElement, ['position', 'background-color']);
-  var focusBtn = probe('btn-primary');
-  focusBtn.focus();
-  o.focusRing = css(focusBtn, ['outline-width', 'outline-style', 'outline-color', 'outline-offset']);
+  // :focus-visible depends on whether the headless window counts as focused, so the rule itself is read from the parsed stylesheet
+  var ring = null;
+  Array.prototype.forEach.call(document.styleSheets, function (sh) { Array.prototype.forEach.call(sh.cssRules, function (r) { if (r.selectorText === ':focus-visible') { ring = { outline: r.style.getPropertyValue('outline'), offset: r.style.getPropertyValue('outline-offset') }; } }); });
+  o.focusRing = ring;
   var forced = [];
   Array.prototype.forEach.call(document.styleSheets, function (s) { Array.prototype.forEach.call(s.cssRules, function (r) { if (r.conditionText && r.conditionText.indexOf('forced-colors') !== -1) { Array.prototype.forEach.call(r.cssRules, function (x) { forced.push(x.selectorText); }); } }); });
   o.forced = forced;
@@ -397,10 +398,8 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
   });
 
   it('focus ring: 2px solid accent, offset 2px', () => {
-    expect(r('focusRing', 'outline-width')).toBe('2px');
-    expect(r('focusRing', 'outline-style')).toBe('solid');
-    expect(r('focusRing', 'outline-color')).toBe(rgb(c['accent'] ?? ''));
-    expect(r('focusRing', 'outline-offset')).toBe('2px');
+    expect(r('focusRing', 'outline')).toBe('2px solid var(--color-accent)');
+    expect(r('focusRing', 'offset')).toBe('2px');
   });
 
   it('forced-colors: the cues that carry state have their own rules', () => {

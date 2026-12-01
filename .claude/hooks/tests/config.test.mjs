@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { bashPath } from './_paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, DEFAULTS, merge, resolveConfigPath } from '../lib/config.mjs';
 import { evaluate, isSecretPath } from '../lib/policy.mjs';
@@ -319,10 +320,11 @@ describe('HARNESS_CONFIG override path is a protected harness file', () => {
   });
   it('redirects, tee and sed -i onto the override file → ask G-HARNESS (also via a relative path)', () => {
     const file = writeConfig({});
-    const rel = path.relative(repo, file);
-    for (const c of [`echo {} > ${file}`, `echo {} > ${rel}`, `tee ${file}`, `sed -i s/a/b/ ${file}`, `cp /tmp/x ${file}`])
+    const rel = bashPath(path.relative(repo, file));
+    const abs = bashPath(file);
+    for (const c of [`echo {} > ${abs}`, `echo {} > ${rel}`, `tee ${abs}`, `sed -i s/a/b/ ${abs}`, `cp /tmp/x ${abs}`])
       assert.equal(ev({ tool_name: 'Bash', tool_input: { command: c }, cwd: repo }, file).rule, 'G-HARNESS', c);
-    assert.equal(ev({ tool_name: 'Bash', tool_input: { command: 'echo x > ' + path.join(tmp, 'plain.txt') }, cwd: repo }, file).decision, 'allow');
+    assert.equal(ev({ tool_name: 'Bash', tool_input: { command: 'echo x > ' + bashPath(path.join(tmp, 'plain.txt')) }, cwd: repo }, file).decision, 'allow');
   });
 });
 

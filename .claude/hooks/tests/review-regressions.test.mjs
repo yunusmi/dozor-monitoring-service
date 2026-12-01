@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { bashPath } from './_paths.mjs';
 import { evaluate } from '../lib/policy.mjs';
 
 let tmp;
@@ -167,7 +168,7 @@ describe('item 6: secret leaks without a file name', () => {
 
 describe('item 7: rm', () => {
   for (const cmd of ['rm -rf .git/*', `rm -rf ${'R'}/*`, 'rm -rf .[!.]*', 'rm -rf "$PWD"', 'rm -rf $(pwd)', 'rimraf .git'])
-    it(`${cmd} → deny`, () => check(cmd.replace('R', repo), 'deny'));
+    it(`${cmd} → deny`, () => check(cmd.replace('R', bashPath(repo)), 'deny'));
 });
 
 describe('item 8: false positives on normal work', () => {

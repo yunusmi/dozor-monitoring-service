@@ -8,6 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { bashPath } from './_paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { evaluate } from '../lib/policy.mjs';
 
@@ -182,7 +183,7 @@ describe('G-PUSH / G-PUSH-PROT', () => {
   const ask = ['git push origin development', 'git push -u origin feat/T-1', 'git push origin feat/T-1:feat/T-1', 'git push origin --delete feat/T-1'];
   for (const cmd of ask) it(`${cmd} → ask`, () => expect(bash(cmd), 'ask', 'G-PUSH'));
   it('git push in a worktree on a feature branch → ask', () => expect(bash('git push', { cwd: wt }), 'ask', 'G-PUSH'));
-  it('cd into the main copy and git push → deny', () => expect(bash(`cd ${repo} && git push`, { cwd: wt }), 'deny', 'G-PUSH-PROT'));
+  it('cd into the main copy and git push → deny', () => expect(bash(`cd ${bashPath(repo)} && git push`, { cwd: wt }), 'deny', 'G-PUSH-PROT'));
 });
 
 describe('G-GIT-DESTR', () => {
@@ -230,7 +231,7 @@ describe('G-SHARED-DOCKER', () => {
 
 describe('G-RM', () => {
   for (const cmd of ['rm -rf /', 'rm -rf ~', 'rm -rf $HOME', 'rm -rf .', 'rm -rf ..', 'rm -rf *', 'rm -rf .git', 'rm -rf .claude', 'rm -rf docs', 'rm -rf src', `rm -rf ${'REPO'}`])
-    it(`${cmd} → deny`, () => expect(bash(cmd.replace('REPO', repo)), 'deny', 'G-RM'));
+    it(`${cmd} → deny`, () => expect(bash(cmd.replace('REPO', bashPath(repo))), 'deny', 'G-RM'));
   it('find -delete → ask', () => expect(bash('find . -name "*.log" -delete'), 'ask', 'G-RM'));
 });
 
@@ -253,9 +254,9 @@ describe('G-WORKTREE', () => {
   it('a subagent edits a file in its own worktree → allow', () =>
     expect(tool('Edit', { file_path: path.join(wt, 'README.md'), old_string: 'a', new_string: 'b' }, { cwd: wt, agent_id: 'a1' }), 'allow'));
   it('git -C <foreign> commit from a subagent → deny', () =>
-    expect(bash(`git -C ${repo} commit -m x`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
+    expect(bash(`git -C ${bashPath(repo)} commit -m x`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
   it('a redirect write into a foreign worktree from a subagent → deny', () =>
-    expect(bash(`echo x > ${path.join(repo, 'f.txt')}`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
+    expect(bash(`echo x > ${bashPath(path.join(repo, 'f.txt'))}`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
 });
 
 describe('G-REVIEWER', () => {
@@ -295,7 +296,7 @@ describe('G-FAIL and the guard.mjs process', () => {
   });
   it('empty stdin → exit 2', () => assert.equal(run('').status, 2));
   it('the reason does not contain the secret value', () => {
-    const r = run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `cat ${path.join(secretsDir, '.env')}` }, cwd: repo }));
+    const r = run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `cat ${bashPath(path.join(secretsDir, '.env'))}` }, cwd: repo }));
     assert.equal(r.status, 2);
     assert.doesNotMatch(r.stderr, /synthetic-not-a-real-value/);
   });

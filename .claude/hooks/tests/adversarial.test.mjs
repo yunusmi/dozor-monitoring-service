@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { bashPath } from './_paths.mjs';
 import { execFileSync } from 'node:child_process';
 import { evaluate } from '../lib/policy.mjs';
 
@@ -110,8 +111,14 @@ function sub(s) {
   });
 }
 
+/** The same, for the text of a bash command. */
+function subBash(s) {
+  if (typeof s !== "string") return s;
+  return s.replace(/@@([A-Z_]+)@@/g, (m) => bashPath(sub(m)));
+}
+
 // ---------------------------------------------------------------------------
-// Helpers
+// Helpers (subBash: placeholders inside a bash command, sub: native paths)
 // ---------------------------------------------------------------------------
 
 /** Marks a case as disputed under the specification. */
@@ -142,7 +149,7 @@ function check(expected, input, projectDir) {
 }
 
 function bashInput(cmd, opt = {}) {
-  const input = { tool_name: opt.tool ?? 'Bash', tool_input: { command: sub(cmd) }, cwd: sub(opt.cwd) ?? C.CWD };
+  const input = { tool_name: opt.tool ?? 'Bash', tool_input: { command: subBash(cmd) }, cwd: sub(opt.cwd) ?? C.CWD };
   if (opt.agent_id) input.agent_id = opt.agent_id;
   if (opt.agent_type) input.agent_type = opt.agent_type;
   return input;

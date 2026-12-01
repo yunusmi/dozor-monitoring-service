@@ -30,7 +30,7 @@ export function slugify(name: string): string {
   }
   return out
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[0300-036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, SLUG_MAX_LENGTH)

@@ -1,6 +1,6 @@
 // Test code. A hostile, broken or slow server must neither end nor freeze the process. The seeded cases run in a child process that
 // is killed from outside, so a synchronous loop, an uncaught exception and an unhandled rejection are all seen. One test file per
-// checker: files run in parallel.
+// checker (the shared config runs them one after another: maxWorkers 1).
 import { describe, expect, it } from 'vitest';
 import { runHostile } from './harness.ts';
 import { postgresCases, rabbitCases, redisCases } from './hostile-cases.ts';

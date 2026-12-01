@@ -57,7 +57,7 @@ export const REDIS_CODE_SUBJECTS: CodeSubjects<RedisErrorCode> = {
   protected_mode: 'target',
   unavailable: 'target',
   command_failed: 'target',
-  response_too_large: 'own_limit',
+  response_too_large: 'target',
   hit_rate_low: 'target',
   memory_high: 'target',
   no_traffic: 'policy',

@@ -15,6 +15,8 @@ import {
   brokerFilter,
   globMatch,
   parseRabbitConfig,
+  RABBIT_CODE_SUBJECTS,
+  RABBIT_NOT_A_VERDICT,
   REDACTED_NAME,
   runRabbit,
   usableState,
@@ -660,12 +662,12 @@ describe('rabbitmq checker', () => {
       const exact = await fake({ queuesBody: EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes), declareLength });
       expect((await runRabbit(cfg(exact.port), secrets, opts())).error).toBeNull();
       const over = await fake({ queuesBody: EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes + 1), declareLength });
-      expect((await runRabbit(cfg(over.port), secrets, opts())).error).toEqual({ code: 'response_too_large', params: { limit_bytes: LIMITS.maxResponseBytes } });
+      expect((await runRabbit(cfg(over.port), secrets, opts())).error).toEqual({ code: 'queue_list_too_large', params: { limit_bytes: LIMITS.maxResponseBytes } });
     });
 
     it('a declared length over the limit is refused before the body', async () => {
       const s = await raw(Buffer.from('HTTP/1.1 200 OK\r\ncontent-length: 65537\r\n\r\n'), 'end');
-      expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('response_too_large');
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('queue_list_too_large');
     });
 
     it.each([
@@ -715,6 +717,97 @@ describe('rabbitmq checker', () => {
       for (const name of ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'ALL_PROXY']) vi.stubEnv(name, 'http://192.0.2.1:3128');
       const s = await fake({ queues: [] });
       expect((await runRabbit(cfg(s.port), secrets, opts())).error).toBeNull();
+    });
+  });
+
+  describe('a proxy or another service in front of the broker judges the target, whatever the size of its page is', () => {
+    const html = (bytes: number): string => `<html>${'<p class="x">text</p>'.repeat(Math.ceil(bytes / 21))}</html>`;
+    const plainPage = (bytes: number): string => `<html>${'a'.repeat(bytes)}</html>`;
+    const chunkedAnswer = (status: string, body: string): Buffer => Buffer.from(`HTTP/1.1 ${status}\r\ntransfer-encoding: chunked\r\n\r\n${body.length.toString(16)}\r\n${body}\r\n0\r\n\r\n`);
+    // the answer stands for the health request, or for the queue list after a healthy node
+    const ask = async (request: 'health' | 'queues', answer: Buffer): Promise<{ error: RabbitResult['error']; subject: string | null; silent: boolean }> => {
+      let connection = 0;
+      const s = await rawServer((socket) => {
+        connection += 1;
+        const first = connection === 1;
+        socket.once('data', () => socket.end(request === 'health' || !first ? answer : httpResponse('{"status":"ok"}')));
+      });
+      closers.push(() => s.close());
+      const { error } = await runRabbit(cfg(s.port), secrets, opts());
+      return { error, subject: error === null ? null : RABBIT_CODE_SUBJECTS[error.code], silent: error !== null && RABBIT_NOT_A_VERDICT.has(error.code) };
+    };
+
+    const statuses: readonly (readonly [string, string, string])[] = [
+      ['500 Internal Server Error', 'http_error', 'http_error'],
+      ['502 Bad Gateway', 'http_error', 'http_error'],
+      ['503 Service Unavailable', 'http_error', 'http_error'],
+      ['401 Unauthorized', 'auth_failed', 'auth_failed'],
+      ['403 Forbidden', 'forbidden', 'forbidden'],
+      ['404 Not Found', 'http_error', 'vhost_not_found'],
+      ['302 Found', 'http_error', 'http_error'],
+      ['204 No Content', 'bad_response', 'bad_response'],
+    ];
+    const sizes: readonly (readonly [string, (status: string) => Buffer])[] = [
+      ['2 KB', (status) => httpResponse(html(2000), status)],
+      ['10 KB with many quotes', (status) => httpResponse(html(10_000), status)],
+      ['20 KB', (status) => httpResponse(html(20_000), status)],
+      ['20 KB in chunks', (status) => chunkedAnswer(status, html(20_000))],
+      ['200 KB', (status) => httpResponse(plainPage(200_000), status)],
+      ['200 KB in chunks', (status) => chunkedAnswer(status, plainPage(200_000))],
+      ['3 MB in chunks', (status) => chunkedAnswer(status, plainPage(3_000_000))],
+      ['70 header lines', (status) => httpResponse('x', status, 'x-a: b\r\n'.repeat(70))],
+      ['a header of 20 KB', (status) => httpResponse('x', status, `x-a: ${'b'.repeat(20_000)}\r\n`)],
+    ];
+    for (const [status, health, queues] of statuses) {
+      it.each(sizes)(`${status}, %s`, async (_size, build) => {
+        for (const [request, code] of [['health', health], ['queues', queues]] as const) {
+          const result = await ask(request, build(status));
+          expect(result.error?.code, request).toBe(code);
+          if (code === 'http_error') expect(result.error?.params).toEqual({ status: Number(status.slice(0, 3)) });
+          expect(result).toMatchObject({ subject: 'target', silent: false });
+        }
+      });
+    }
+
+    it.each([
+      ['a landing page of 2 KB', httpResponse(html(2000)), 'bad_response', 'bad_response'],
+      ['a landing page of 10 KB with many quotes', httpResponse(html(10_000)), 'bad_response', 'bad_response'],
+      ['a landing page of 20 KB', httpResponse(html(20_000)), 'response_too_large', 'bad_response'],
+      ['a landing page of 20 KB in chunks', chunkedAnswer('200 OK', html(20_000)), 'response_too_large', 'bad_response'],
+      ['a page of 15 KB made of quotes', httpResponse('"a"'.repeat(5000)), 'response_too_large', 'bad_response'],
+      ['a page of 40 KB made of quotes', httpResponse('"a"'.repeat(13_000)), 'response_too_large', 'bad_response'],
+      ['70 header lines', httpResponse('{}', '200 OK', 'x-a: b\r\n'.repeat(70)), 'response_too_large', 'response_too_large'],
+      ['a header of 20 KB', httpResponse('{}', '200 OK', `x-a: ${'b'.repeat(20_000)}\r\n`), 'response_too_large', 'response_too_large'],
+      ['20 KB without a head', Buffer.from('x'.repeat(20_000)), 'bad_response', 'bad_response'],
+      ['deep nesting', httpResponse('{"items":'.repeat(20)), 'bad_response', 'bad_response'],
+      ['a list of lists', httpResponse(`{"items":[${'[],'.repeat(20)}[]]}`), 'bad_response', 'bad_response'],
+      ['a string no queue name can be', httpResponse(`{"items":["${'x'.repeat(5000)}"]}`), 'bad_response', 'bad_response'],
+    ])('200, %s', async (_name, answer, health, queues) => {
+      for (const [request, code] of [['health', health], ['queues', queues]] as const) {
+        const result = await ask(request, answer);
+        expect(result.error?.code, request).toBe(code);
+        expect(result).toMatchObject({ subject: 'target', silent: false });
+      }
+    });
+
+    it.each([
+      ['declared', httpResponse(EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes + 1))],
+      ['in chunks', chunkedAnswer('200 OK', EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes + 1))],
+      ['far above everything', chunkedAnswer('200 OK', EMPTY_PAGE.padEnd(3_000_000))],
+      ['more members than queues can have', httpResponse(`{"items":[${Array.from({ length: 900 }, (_, i) => `"${i}"`).join(',')}]}`)],
+      ['more items than a page', httpResponse(`{"items":[${Array.from({ length: 110 }, () => '{}').join(',')}]}`)],
+    ])('only a list of the broker that is too large is a limit of the checker: %s', async (_name, answer) => {
+      const list = await ask('queues', answer);
+      expect(list.error?.code).toBe('queue_list_too_large');
+      expect(list).toMatchObject({ subject: 'own_limit', silent: true });
+      // the same bytes as the answer to the health request are never the broker's
+      expect(await ask('health', answer)).toMatchObject({ subject: 'target', silent: false });
+    });
+
+    it('too many queues stay a limit of the checker', async () => {
+      const result = await ask('queues', httpResponse('{"items":[],"filtered_count":5000}'));
+      expect(result.error?.code).toBe('too_many_queues');
+      expect(result).toMatchObject({ subject: 'own_limit', silent: true });
     });
   });
 
@@ -858,6 +951,29 @@ describe('HttpGuard', () => {
     expect(guard().incoming(head(`transfer-encoding:${value}\r\n`))).toHaveLength(1);
     const s = await raw(Buffer.from(`HTTP/1.1 200 OK\r\ntransfer-encoding:${value}\r\n\r\n${EMPTY_PAGE.length.toString(16)}\r\n${EMPTY_PAGE}\r\n0\r\n\r\n`));
     expect((await runRabbit(cfg(s.port), secrets, opts())).error).toBeNull();
+  });
+
+  it('knows the status as soon as its line is there, and what was too large', () => {
+    const one = guard();
+    one.incoming(Buffer.from('HTTP/1.1 502 Bad Gate'));
+    expect(one.status).toBeNull();
+    one.incoming(Buffer.from('way\r\nx-a: '));
+    expect(one.status).toBe(502);
+    expect(one.oversized).toBeNull();
+    expect(() => one.incoming(Buffer.alloc(17_000, 'b'))).toThrow('response_too_large');
+    expect(one).toMatchObject({ status: 502, oversized: 'head' });
+    const declared = guard();
+    expect(() => declared.incoming(head('content-length: 1025\r\n'))).toThrow('response_too_large');
+    expect(declared).toMatchObject({ status: 200, oversized: 'body' });
+    // one chunk with the head and more than everything allowed
+    const all = guard();
+    expect(() => all.incoming(Buffer.concat([head('transfer-encoding: chunked\r\n'), Buffer.alloc(90_000)]))).toThrow('response_too_large');
+    expect(all).toMatchObject({ status: 200, oversized: 'body' });
+    for (const line of ['HTTP/1.1 101 X', 'HTTP/2 502 X', 'x', `HTTP/1.1 502 ${'x'.repeat(300)}`]) {
+      const bad = guard();
+      expect(() => bad.incoming(Buffer.from(`${line}\r\n\r\n`))).toThrow('bad_response');
+      expect(bad.status, line).toBeNull();
+    }
   });
 
   it('checks a long header line in linear time', () => {

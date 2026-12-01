@@ -428,9 +428,9 @@ describe('TLS', () => {
 
 describe('codes that do not judge the target', () => {
   const shared = {
-    target: ['timeout', 'connect_refused', 'connect_failed', 'tls_failed', 'tls_verify_failed', 'bad_response'],
+    target: ['timeout', 'connect_refused', 'connect_failed', 'tls_failed', 'tls_verify_failed', 'bad_response', 'dial_failed', 'dial_timeout'],
     own_limit: [],
-    agent: ['options_invalid', 'timeout_invalid', 'network_denied', 'address_invalid', 'dial_failed', 'dial_timeout', 'aborted'],
+    agent: ['options_invalid', 'timeout_invalid', 'network_denied', 'address_invalid', 'aborted'],
     configuration: ['config_invalid', 'secret_missing', 'secret_invalid'],
     policy: [],
   };
@@ -439,24 +439,24 @@ describe('codes that do not judge the target', () => {
     postgres: {
       subjects: POSTGRES_CODE_SUBJECTS,
       set: POSTGRES_NOT_A_VERDICT,
-      target: ['tls_unsupported', 'auth_failed', 'database_not_found', 'too_many_connections', 'unavailable', 'statement_timeout', 'query_failed'],
-      own_limit: ['response_too_large', 'auth_too_costly', 'auth_unsupported'],
+      target: ['tls_unsupported', 'auth_failed', 'database_not_found', 'too_many_connections', 'unavailable', 'statement_timeout', 'query_failed', 'response_too_large'],
+      own_limit: ['auth_too_costly', 'auth_unsupported'],
       agent: [],
       policy: [],
     },
     redis: {
       subjects: REDIS_CODE_SUBJECTS,
       set: REDIS_NOT_A_VERDICT,
-      target: ['auth_failed', 'auth_required', 'auth_not_configured', 'acl_denied', 'too_many_connections', 'protected_mode', 'unavailable', 'command_failed', 'hit_rate_low', 'memory_high'],
-      own_limit: ['response_too_large'],
+      target: ['auth_failed', 'auth_required', 'auth_not_configured', 'acl_denied', 'too_many_connections', 'protected_mode', 'unavailable', 'command_failed', 'hit_rate_low', 'memory_high', 'response_too_large'],
+      own_limit: [],
       agent: [],
       policy: ['no_traffic', 'memory_unlimited'],
     },
     rabbitmq: {
       subjects: RABBIT_CODE_SUBJECTS,
       set: RABBIT_NOT_A_VERDICT,
-      target: ['auth_failed', 'forbidden', 'http_error', 'vhost_not_found', 'node_unhealthy', 'ready_exceeded', 'no_consumers'],
-      own_limit: ['response_too_large', 'too_many_queues'],
+      target: ['auth_failed', 'forbidden', 'http_error', 'vhost_not_found', 'node_unhealthy', 'ready_exceeded', 'no_consumers', 'response_too_large'],
+      own_limit: ['queue_list_too_large', 'too_many_queues'],
       agent: ['limits_invalid', 'clock_invalid'],
       policy: ['stats_missing'],
     },

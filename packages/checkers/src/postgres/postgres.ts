@@ -57,7 +57,8 @@ export const POSTGRES_CODE_SUBJECTS: CodeSubjects<PostgresErrorCode> = {
   unavailable: 'target',
   statement_timeout: 'target',
   query_failed: 'target',
-  response_too_large: 'own_limit',
+  // another service on the port: its text is read as a length
+  response_too_large: 'target',
 };
 export const POSTGRES_NOT_A_VERDICT: ReadonlySet<PostgresErrorCode> = notAVerdict(POSTGRES_CODE_SUBJECTS);
 

@@ -44,6 +44,7 @@ export type RabbitErrorCode =
   | 'http_error'
   | 'vhost_not_found'
   | 'response_too_large'
+  | 'queue_list_too_large'
   | 'too_many_queues'
   | 'stats_missing'
   | RabbitViolation;
@@ -58,7 +59,10 @@ export const RABBIT_CODE_SUBJECTS: CodeSubjects<RabbitErrorCode> = {
   forbidden: 'target',
   http_error: 'target',
   vhost_not_found: 'target',
-  response_too_large: 'own_limit',
+  // an answer too large for what was asked for: a page of something else
+  response_too_large: 'target',
+  // a list of the broker (status 200) that is larger than the limits of the checker
+  queue_list_too_large: 'own_limit',
   too_many_queues: 'own_limit',
   stats_missing: 'policy',
   node_unhealthy: 'target',
@@ -365,13 +369,14 @@ interface Settle {
 
 // One request on one connection of its own: node:http over a socket this checker opened, without an agent. Redirects are never
 // followed (node:http does not know how): a 3xx is a failure, not a hop to an unchecked host.
-async function get(target: Target, path: string, maxBytes: number, scope: SocketScope, deadline: Deadline): Promise<HttpAnswer> {
+async function get(target: Target, what: 'health' | 'queues', path: string, maxBytes: number, scope: SocketScope, deadline: Deadline): Promise<HttpAnswer> {
   const { cfg } = target;
   const tcp = await openTcp(scope, target.address, cfg.port, deadline);
   const socket: Socket = target.context === null ? tcp : await startTls(scope, tcp, target.context, target.tls, deadline);
   // a socket that is already closed gives no event: nobody would ever be told
   if (socket.destroyed) throw new RabbitFailure('connect_failed');
-  const stream = scope.add(new GuardedStream(socket, new HttpGuard(maxBytes)));
+  const guard = new HttpGuard(maxBytes);
+  const stream = scope.add(new GuardedStream(socket, guard));
   const exchange = new Promise<HttpAnswer>((resolve, reject) => {
     // the first outcome ends the conversation: whatever still arrives is not looked at
     const settle: Settle = {
@@ -405,11 +410,16 @@ async function get(target: Target, path: string, maxBytes: number, scope: Socket
   try {
     return await deadline.race(exchange);
   } catch (error) {
-    if (error instanceof DeadlineError || error instanceof RabbitFailure) {
-      // the guard knows why the stream ended, the failure only that it did
-      if (error instanceof DeadlineError || stream.violation === null) throw error;
+    if (error instanceof DeadlineError) throw error;
+    const bodyTooLarge = error instanceof RabbitFailure && error.code === 'response_too_large';
+    if (bodyTooLarge || stream.violation === 'response_too_large') {
+      // The status is judged before the size: what a proxy writes around its 502 does not matter, however long it is.
+      if (guard.status !== null && guard.status !== 200) return { status: guard.status, body: Buffer.alloc(0) };
+      const list = what === 'queues' && guard.status === 200 && (bodyTooLarge || guard.oversized === 'body');
+      throw new RabbitFailure(list ? 'queue_list_too_large' : 'response_too_large', { limit_bytes: maxBytes });
     }
-    if (stream.violation === 'response_too_large') throw new RabbitFailure('response_too_large', { limit_bytes: maxBytes });
+    // the guard knows why the stream ended, the failure only that it did
+    if (error instanceof RabbitFailure && stream.violation === null) throw error;
     if (stream.violation !== null) throw new RabbitFailure('bad_response');
     const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
     // the HTTP parser refused what the guard let through (chunk sizes, trailers)
@@ -440,10 +450,10 @@ function queueBounds(maxQueues: number): JsonBounds {
   return { strings: 8 * items + 64, values: 8 * items + 64, objects: items + 8, arrays: 8, depth: 8 };
 }
 
-function parseJson(body: Buffer, bounds: JsonBounds): unknown {
+function parseJson(body: Buffer, bounds: JsonBounds, tooLarge: 'response_too_large' | 'queue_list_too_large'): unknown {
   const parsed = parseBoundedJson(body, bounds);
   if (parsed.ok) return parsed.value;
-  throw new RabbitFailure(parsed.why === 'too_large' ? 'response_too_large' : 'bad_response');
+  throw new RabbitFailure(parsed.why === 'too_large' ? tooLarge : 'bad_response');
 }
 
 // GET /api/health/checks/alarms: 200 {"status":"ok"} without alarms, 503 {"status":"failed", ...} with alarms. Anything else is
@@ -455,7 +465,7 @@ function nodeHealthy(answer: HttpAnswer): boolean {
     return false;
   }
   checkStatus(answer.status, 'health');
-  if (textOf(member(parseJson(answer.body, HEALTH_BOUNDS), 'status').value) !== 'ok') throw new RabbitFailure('bad_response');
+  if (textOf(member(parseJson(answer.body, HEALTH_BOUNDS, 'response_too_large'), 'status').value) !== 'ok') throw new RabbitFailure('bad_response');
   return true;
 }
 
@@ -482,7 +492,9 @@ function optionalCounter(json: unknown, key: 'messages_ready' | 'consumers' | 'f
 // The page asked for is larger than maxQueues, so a complete answer holds exactly as many items as it says there are. A page that
 // says something else (or nothing, as a bare list does) hides queues, and hidden queues would look like a healthy broker.
 function parseQueues(body: Buffer, maxQueues: number, filterSent: boolean): QueueRow[] {
-  const json = parseJson(body, queueBounds(maxQueues));
+  // a page is an object; anything else (a page of HTML) is no list, whatever its size is
+  if (!/^[ \t\r\n]*\{/.test(body.toString('latin1', 0, 64))) throw new RabbitFailure('bad_response');
+  const json = parseJson(body, queueBounds(maxQueues), 'queue_list_too_large');
   const items = member(json, 'items').value;
   if (!Array.isArray(items)) throw new RabbitFailure('bad_response');
   const list: readonly unknown[] = items;
@@ -655,7 +667,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
     if (cfg.https && target.context === null) throw new RabbitFailure('tls_failed');
 
     // 1. node health
-    const health = await get(target, '/api/health/checks/alarms', Math.min(MAX_HEALTH_BYTES, options.limits.maxResponseBytes), scope, deadline);
+    const health = await get(target, 'health', '/api/health/checks/alarms', Math.min(MAX_HEALTH_BYTES, options.limits.maxResponseBytes), scope, deadline);
     const nodeOk = nodeHealthy(health);
 
     // 2. queues of the vhost (the vhost is percent-encoded: "/" becomes "%2F")
@@ -669,7 +681,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
       query.set('use_regex', 'true');
       query.set('name', filter);
     }
-    const listed = await get(target, `/api/queues/${encodeURIComponent(cfg.vhost)}?${query.toString()}`, options.limits.maxResponseBytes, scope, deadline);
+    const listed = await get(target, 'queues', `/api/queues/${encodeURIComponent(cfg.vhost)}?${query.toString()}`, options.limits.maxResponseBytes, scope, deadline);
     checkStatus(listed.status, 'queues');
     // the filter of the broker is a hint; the mask is applied here
     const rows = parseQueues(listed.body, options.limits.maxQueues, filter !== null).filter((row) => globMatch(cfg.queues, row.name));

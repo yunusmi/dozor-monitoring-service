@@ -4,7 +4,7 @@ import { integerLike } from '../data-shared/testing/hostile-cases.ts';
 import { rawServer, runChild } from '../data-shared/testing/harness.ts';
 import { RABBIT_OPTIONS } from '../data-shared/testing/options.ts';
 import { httpResponse } from '../data-shared/testing/hostile-cases.ts';
-import { member, parseBoundedJson, TEXT_MARK, textOf, type JsonBounds, type JsonResult } from './bounded-json.ts';
+import { MAX_STRING_BYTES, member, parseBoundedJson, TEXT_MARK, textOf, type JsonBounds, type JsonResult } from './bounded-json.ts';
 import { runRabbit, type RabbitResult } from './index.ts';
 
 afterEach(() => {
@@ -47,10 +47,32 @@ describe('the pause of one answer', () => {
       const outcome = await runChild(new URL('./pause-child.ts', import.meta.url), [request, shape, String(Math.floor(bytes))], 60_000);
       expect(outcome.stderr).toBe('');
       const [code = '', pause = ''] = outcome.stdout.trim().split(' ');
-      expect(['response_too_large', 'bad_response']).toContain(code);
+      expect(['response_too_large', 'queue_list_too_large', 'bad_response']).toContain(code);
       expect(Number(pause)).toBeLessThan(LIMIT_MS);
     },
     90_000,
+  );
+});
+
+describe('many answers in a row in one process', () => {
+  // measured: under 25 ms, and 725 ms for the keys of 16373 characters without a bound for the length
+  it.each([
+    ['keys that V8 hashes by their length only', '16373', 0],
+    ['keys one character shorter than that with their mark', '16372', 0],
+    ['longer keys', '16500', 0],
+    ['the longest keys that are accepted', '4096', 60],
+    ['integer-like strings within the bounds', 'integers', 60],
+    ['integer-like keys within the bounds', 'integer keys', 60],
+  ])(
+    '%s (%s): the last answer costs what the first one does',
+    async (_name, shape, accepted) => {
+      const outcome = await runChild(new URL('./accumulate-child.ts', import.meta.url), [shape, '60'], 120_000);
+      expect(outcome.stderr).toBe('');
+      const [taken = '', longest = ''] = outcome.stdout.trim().split(' ');
+      expect(Number(taken)).toBe(accepted);
+      expect(Number(longest)).toBeLessThan(200);
+    },
+    150_000,
   );
 });
 
@@ -94,7 +116,7 @@ describe('what JSON.parse gets', () => {
 
   it('is nothing at all when the answer is refused by its bounds', async () => {
     const { result, texts } = await run('{"status":"ok"}', `{"filtered_count":0,"items":[${integerLike(40_000)}]}`);
-    expect(result.error?.code).toBe('response_too_large');
+    expect(result.error?.code).toBe('queue_list_too_large');
     expect(texts).toHaveLength(1);
   });
 
@@ -103,7 +125,7 @@ describe('what JSON.parse gets', () => {
     // maxQueues 100: 8 * 101 + 64 strings, of which the page itself has two
     const page = (count: number): string => `{"filtered_count":0,"items":[]${pairs(count)}}`;
     expect((await run('{"status":"ok"}', page(435))).result.error).toBeNull();
-    expect((await run('{"status":"ok"}', page(436))).result.error?.code).toBe('response_too_large');
+    expect((await run('{"status":"ok"}', page(436))).result.error?.code).toBe('queue_list_too_large');
     const health = (count: number): string => `{"status":"ok"${pairs(count)}}`;
     expect((await run(health(1023), '{"filtered_count":0,"items":[]}')).result.error).toBeNull();
     expect((await run(health(1024), '{"filtered_count":0,"items":[]}')).result.error?.code).toBe('response_too_large');
@@ -152,17 +174,39 @@ describe('parseBoundedJson', () => {
       ['{"a":"b","c":"d"}', '{"a":"b","c":"d","e":1}'],
       ['[1,1,1,1]', '[1,1,1,1,1]'],
       ['[{},{}]', '[{},{},{}]'],
-      ['[[]]', '[[],[]]'],
-      ['{"a":{"b":[]}}', '{"a":{"b":[[]]}}'],
       [`[${'1'.repeat(16)}]`, `[${'1'.repeat(16)},1,1,1,1]`],
     ];
     for (const [fits, over] of at) {
       expect(parse(fits, BOUNDS).ok, fits).toBe(true);
       expect(parse(over, BOUNDS), over).toEqual({ ok: false, why: 'too_large' });
     }
+    // more lists or levels than any answer has are not a question of size
+    for (const [fits, over] of [['[[]]', '[[],[]]'], ['{"a":{"b":[]}}', '{"a":{"b":[[]]}}']] as const) {
+      expect(parse(fits, BOUNDS).ok, fits).toBe(true);
+      expect(parse(over, BOUNDS), over).toEqual({ ok: false, why: 'invalid' });
+    }
     // a closed container gives its depth back, but not its place
     expect(parse('[{},{}]', { ...WIDE, depth: 2 }).ok).toBe(true);
-    expect(parse('[[[]]]', { ...WIDE, depth: 2 })).toEqual({ ok: false, why: 'too_large' });
+    expect(parse('[[[]]]', { ...WIDE, depth: 2 })).toEqual({ ok: false, why: 'invalid' });
+  });
+
+  it('bounds the length of one string, as a value and as a key, in bytes and as written', () => {
+    expect(MAX_STRING_BYTES).toBe(4096);
+    const forms: readonly ((text: string) => string)[] = [(text) => `"${text}"`, (text) => `{"${text}":1}`, (text) => `["a","${text}","b"]`];
+    for (const form of forms) {
+      expect(parse(form('x'.repeat(4095))).ok).toBe(true);
+      expect(parse(form('x'.repeat(4096))).ok).toBe(true);
+      expect(parse(form('x'.repeat(4097)))).toEqual({ ok: false, why: 'invalid' });
+      expect(parse(form('ж'.repeat(2048))).ok).toBe(true);
+      expect(parse(form('ж'.repeat(2049)))).toEqual({ ok: false, why: 'invalid' });
+      // an escape counts as it is written; the last character may be one
+      expect(parse(form(`${'x'.repeat(4094)}\\"`)).ok).toBe(true);
+      expect(parse(form(`${'x'.repeat(4095)}\\"`))).toEqual({ ok: false, why: 'invalid' });
+      expect(parse(form(`${'x'.repeat(4090)}\\u0041`)).ok).toBe(true);
+      expect(parse(form(`${'x'.repeat(4091)}\\u0041`))).toEqual({ ok: false, why: 'invalid' });
+    }
+    // every string has the bound for itself
+    expect(parse(JSON.stringify(Array.from({ length: 20 }, () => 'x'.repeat(4096)))).ok).toBe(true);
   });
 
   it('counts nothing inside a string', () => {

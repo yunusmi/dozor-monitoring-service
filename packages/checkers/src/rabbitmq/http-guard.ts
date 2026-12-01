@@ -4,6 +4,7 @@ import { ByteQueue, GuardError, type Guard } from '../data-shared/index.ts';
 
 export const MAX_HEAD_BYTES = 16 * 1024;
 const MAX_HEADERS = 64;
+const MAX_STATUS_LINE = 256;
 // what chunked framing may cost on top of the body
 const FRAMING_ALLOWANCE = 64 * 1024;
 
@@ -30,11 +31,28 @@ export class HttpGuard implements Guard {
   readonly #maxBytes: number;
   readonly #head = new ByteQueue();
   #headDone = false;
+  #status: number | null = null;
+  #oversized: 'head' | 'body' | null = null;
   #total = 0;
 
   constructor(maxBodyBytes: number) {
     this.#maxBody = maxBodyBytes;
     this.#maxBytes = maxBodyBytes + MAX_HEAD_BYTES + FRAMING_ALLOWANCE;
+  }
+
+  // Status of the answer as soon as its line is there, also when the rest is refused.
+  get status(): number | null {
+    return this.#status;
+  }
+
+  // What was larger than allowed, null when nothing was.
+  get oversized(): 'head' | 'body' | null {
+    return this.#oversized;
+  }
+
+  #tooLarge(what: 'head' | 'body'): never {
+    this.#oversized = what;
+    throw new GuardError('response_too_large');
   }
 
   outgoing(chunk: Buffer): Buffer {
@@ -43,20 +61,28 @@ export class HttpGuard implements Guard {
 
   incoming(chunk: Buffer): Buffer[] {
     this.#total += chunk.length;
-    if (this.#total > this.#maxBytes) throw new GuardError('response_too_large');
-    if (this.#headDone) return [chunk];
+    if (this.#headDone) return this.#total > this.#maxBytes ? this.#tooLarge('body') : [chunk];
     this.#head.append(chunk);
     const pending = this.#head.peek();
+    this.#readStatus(pending);
     const end = pending.subarray(0, MAX_HEAD_BYTES + 4).indexOf('\r\n\r\n');
     if (end < 0) {
-      if (pending.length > MAX_HEAD_BYTES) throw new GuardError('response_too_large');
       // no need to wait for the end of something that does not begin like an answer
       if (!'HTTP/1.'.startsWith(pending.toString('latin1', 0, 7))) refuse();
+      if (pending.length > MAX_HEAD_BYTES) this.#tooLarge('head');
       return [];
     }
     this.#checkHead(pending.toString('latin1', 0, end));
     this.#headDone = true;
+    if (this.#total > this.#maxBytes) this.#tooLarge('body');
     return [this.#head.take(pending.length)];
+  }
+
+  #readStatus(pending: Buffer): void {
+    if (this.#status !== null) return;
+    const end = pending.subarray(0, MAX_STATUS_LINE + 2).indexOf('\r\n');
+    const code = end < 0 ? undefined : STATUS_LINE.exec(pending.toString('latin1', 0, end))?.[1];
+    if (code !== undefined) this.#status = Number(code);
   }
 
   #checkHead(head: string): void {
@@ -64,7 +90,7 @@ export class HttpGuard implements Guard {
     // 1xx answers, upgrades and other protocols have no place here
     const code = STATUS_LINE.exec(status)?.[1];
     if (code === undefined) refuse();
-    if (lines.length > MAX_HEADERS) throw new GuardError('response_too_large');
+    if (lines.length > MAX_HEADERS) this.#tooLarge('head');
     const seen = new Map<string, string>();
     for (const line of lines) {
       const match = HEADER_LINE.exec(line);
@@ -86,6 +112,6 @@ export class HttpGuard implements Guard {
     if (length === undefined && transfer === undefined && code !== '204' && code !== '304') refuse();
     if (encoding !== undefined && encoding !== 'identity') refuse();
     if (seen.has('upgrade')) refuse();
-    if (length !== undefined && Number(length) > this.#maxBody) throw new GuardError('response_too_large');
+    if (length !== undefined && Number(length) > this.#maxBody) this.#tooLarge('body');
   }
 }

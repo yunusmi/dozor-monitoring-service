@@ -1,10 +1,12 @@
 // JSON of a server that may be hostile. JSON.parse cannot be interrupted, and its cost does not follow from the size alone: V8
-// internalises every key and every string of up to 10 characters, and the hash of a string that looks like an integer has no
+// internalises every key and every string of up to 9 characters, and the hash of a string that looks like an integer has no
 // seed, so a server can choose strings that all collide (256 KiB of them stop the process for a second). The strings stay in the
 // table of V8 until the next full collection, so answers that are small one by one add up as well.
 //
-// Therefore one linear pass over the bytes comes first. It refuses more strings, values, objects, arrays, depth or longer bare
-// tokens than a correct answer can have, and it puts a fixed text in front of every string: none of them looks like an integer any
+// A string of 16384 characters or more is not hashed at all: its hash is its length, so long keys collide as well, marked or not.
+//
+// Therefore one linear pass over the bytes comes first. It refuses more strings, values, objects, arrays, depth, or longer strings
+// and bare tokens than a correct answer can have, and it puts a fixed text in front of every string: none of them looks like an integer any
 // more, values are too long to be internalised, and keys are hashed with the secret seed of the process.
 
 export interface JsonBounds {
@@ -16,11 +18,13 @@ export interface JsonBounds {
   readonly depth: number;
 }
 
-// Longer than the 10 characters V8 internalises, and not a digit at the front.
+// Longer than the 9 characters V8 internalises, and not a digit at the front.
 export const TEXT_MARK = 'json-text: ';
 const MARK = Buffer.from(TEXT_MARK, 'latin1');
 // Numbers and literals: the longest correct one is a counter of 16 digits.
 const MAX_BARE_TOKEN = 32;
+// Bytes between the quotes. The longest correct string is a queue name: 255 characters, 1530 bytes when all of them are escaped.
+export const MAX_STRING_BYTES = 4096;
 
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
@@ -61,7 +65,7 @@ function mark(body: Buffer, bounds: JsonBounds): Buffer | JsonFailure {
       copied = at + 1;
       at += 1;
       while (at < body.length && body[at] !== QUOTE) at += body[at] === BACKSLASH ? 2 : 1;
-      if (at >= body.length) return 'invalid';
+      if (at >= body.length || at - copied > MAX_STRING_BYTES) return 'invalid';
       continue;
     }
     if (byte === COMMA) {
@@ -71,7 +75,9 @@ function mark(body: Buffer, bounds: JsonBounds): Buffer | JsonFailure {
       if (byte === OPEN_OBJECT) objects += 1;
       else arrays += 1;
       depth += 1;
-      if (objects > bounds.objects || arrays > bounds.arrays || depth > bounds.depth) return 'too_large';
+      // a broker with more queues than expected has more objects, never more lists or levels
+      if (arrays > bounds.arrays || depth > bounds.depth) return 'invalid';
+      if (objects > bounds.objects) return 'too_large';
     } else if (byte === CLOSE_OBJECT || byte === CLOSE_ARRAY) {
       depth -= 1;
       if (depth < 0) return 'invalid';

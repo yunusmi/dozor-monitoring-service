@@ -2,9 +2,9 @@
 // before the result is returned, no timer survives, every answer is bounded while it is received.
 import { Socket, type Socket as NetSocket } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runPostgres } from '../postgres/index.ts';
-import { runRabbit } from '../rabbitmq/index.ts';
-import { runRedis } from '../redis/index.ts';
+import { POSTGRES_NOT_A_VERDICT, runPostgres } from '../postgres/index.ts';
+import { RABBIT_NOT_A_VERDICT, runRabbit } from '../rabbitmq/index.ts';
+import { REDIS_NOT_A_VERDICT, runRedis } from '../redis/index.ts';
 import type { Dial } from './index.ts';
 import { cstring, int32, PG_STARTED, pgMessage } from './testing/hostile-cases.ts';
 import { activeResources, closedPort, rawServer, settled, type RawServer } from './testing/harness.ts';
@@ -205,6 +205,14 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
     expect(performance.now() - before).toBeLessThan(1500);
     expect(started).toHaveLength(2);
     for (const socket of started) expect(socket.destroyed).toBe(true);
+  });
+
+  it('a name that does not resolve, or resolves too late, judges the target until the policy can say why', async () => {
+    const codeOf = async (dial: Dial, timeoutMs: number): Promise<string> => (await subject.run(1, { dial, timeoutMs })).error?.code ?? 'ok';
+    const missing = await codeOf(() => Promise.reject(Object.assign(new Error('getaddrinfo ENOTFOUND name.invalid'), { code: 'ENOTFOUND' })), 5000);
+    const late = await codeOf(() => new Promise(silent), 80);
+    expect([missing, late]).toEqual(['dial_failed', 'dial_timeout']);
+    for (const code of [missing, late]) for (const set of [POSTGRES_NOT_A_VERDICT, REDIS_NOT_A_VERDICT, RABBIT_NOT_A_VERDICT]) expect(new Set<string>(set).has(code), code).toBe(false);
   });
 
   it('does not start anything when the signal was aborted before', async () => {

@@ -2,9 +2,11 @@
 // judged at all. This file says what a code is about, not whether it alerts: that is an open question of the owner (Q-47).
 import type { SharedErrorCode } from './run.ts';
 
+// When in doubt it is the target: a wrong "not the target" is silence during an outage.
+//
 // target: the target, or the way to it, gave this result;
 // own_limit: the checker stopped at a limit of its own (size, count, cost), the target may be fine;
-// agent: the state of the agent (its clock, options, network policy, name resolution, shutdown);
+// agent: the state of the agent (its clock, options, network policy, shutdown);
 // configuration: the check is not configured in a way that can run (config, secrets);
 // policy: nothing could be measured, and only an explicit policy of the caller calls that a failure.
 export type CodeSubject = 'target' | 'own_limit' | 'agent' | 'configuration' | 'policy';
@@ -18,8 +20,9 @@ export const SHARED_CODE_SUBJECTS: CodeSubjects<SharedErrorCode> = {
   secret_invalid: 'configuration',
   network_denied: 'agent',
   address_invalid: 'agent',
-  dial_failed: 'agent',
-  dial_timeout: 'agent',
+  // a name that does not resolve is an outage of the target or of the agent's resolver; DialDecision carries no reason yet (T-071)
+  dial_failed: 'target',
+  dial_timeout: 'target',
   timeout: 'target',
   aborted: 'agent',
   connect_refused: 'target',

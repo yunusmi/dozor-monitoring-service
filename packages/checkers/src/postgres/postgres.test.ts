@@ -7,7 +7,7 @@ import { rawServer, runChild, settled } from '../data-shared/testing/harness.ts'
 import { POSTGRES_OPTIONS } from '../data-shared/testing/options.ts';
 import { testPki } from '../data-shared/testing/pki.ts';
 import { startFakePg, type FakePg, type FakePgOptions } from './fake-pg.ts';
-import { classifySqlState, runPostgres, type PostgresResult, type PostgresSecrets } from './index.ts';
+import { classifySqlState, POSTGRES_CODE_SUBJECTS, POSTGRES_NOT_A_VERDICT, runPostgres, type PostgresResult, type PostgresSecrets } from './index.ts';
 import { PgGuard, startupMessage } from './pg-guard.ts';
 import type { RunOptions } from '../data-shared/index.ts';
 
@@ -241,6 +241,46 @@ describe('postgres checker', () => {
         });
         closers.push(() => s.close());
         expect((await runPostgres(cfg(s.port), secrets, opts())).error?.code).toBe('bad_response');
+      }
+    });
+  });
+
+  describe('another service on the port judges the target', () => {
+    it.each([
+      'SSH-2.0-OpenSSH_9.6\r\n',
+      '220 mail.example ESMTP\r\n',
+      'HTTP/1.1 400 Bad Request\r\n\r\n',
+      'ERR unknown command\r\n',
+      'Error: not a database\r\n',
+      'Hello\r\n',
+      'NOTICE * hello\r\n',
+      'Not allowed\r\n',
+      'READY\r\n',
+      'Refused\r\n',
+      'Connection refused\r\n',
+      'CONNECTED\r\n',
+      'Server busy\r\n',
+      'Zzz\r\n',
+      'Too many clients\r\n',
+      'Denied\r\n',
+      'Kill\r\n',
+      '-ERR max number of clients reached\r\n',
+      'AMQP\u0000\u0000\u0009\u0001',
+      '\u0015\u0003\u0001\u0000\u0002\u0002(',
+    ])('%j, with and without TLS', async (greeting) => {
+      for (const ssl of [false, true]) {
+        for (const when of ['at once', 'after the request'] as const) {
+          const s = await rawServer((socket) => {
+            if (when === 'at once') socket.end(greeting);
+            else socket.once('data', () => socket.end(greeting));
+          });
+          closers.push(() => s.close());
+          const r = await runPostgres(cfg(s.port, { ssl }), secrets, opts());
+          const code = r.error?.code ?? 'bad_response';
+          expect(r.ok).toBe(false);
+          expect(POSTGRES_CODE_SUBJECTS[code], code).toBe('target');
+          expect(POSTGRES_NOT_A_VERDICT.has(code), code).toBe(false);
+        }
       }
     });
   });

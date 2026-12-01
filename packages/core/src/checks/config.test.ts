@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { HttpExpect, HttpRules } from './index.ts';
 import {
+  MAX_PATH_LENGTH,
   jitterMs,
   nextRunAt,
   validateHeartbeatConfig,
@@ -11,55 +13,96 @@ import {
 } from './index.ts';
 
 const keys = (v: { ok: boolean; issues?: readonly { key: string }[] }): string[] => (v.issues ?? []).map((i) => i.key);
+const BOUNDS = { minMs: 1000, maxIntervalFraction: 0.9 };
+const RULES: HttpRules = { statusForms: 'single_list_class', looseTextEquality: true, jsonPathWithoutEquals: 'exists', maxMsBound: 'inclusive' };
 
 test('path starts with a slash', () => {
   assert.deepEqual(validateHttpPath('/health'), { ok: true });
   assert.deepEqual(validateHttpPath('/'), { ok: true });
   assert.deepEqual(validateHttpPath('/a/b?x=1&y=2'), { ok: true });
+  assert.deepEqual(validateHttpPath('/%5Cevil.test'), { ok: true });
   assert.deepEqual(keys(validateHttpPath('health')), ['checks.config.path_must_start_with_slash']);
   assert.deepEqual(keys(validateHttpPath('')), ['checks.config.path_must_start_with_slash']);
   assert.deepEqual(keys(validateHttpPath('https://evil.test/')), ['checks.config.path_must_start_with_slash']);
+  assert.deepEqual(keys(validateHttpPath(undefined as unknown as string)), ['checks.config.path_must_start_with_slash']);
   assert.deepEqual(keys(validateHttpPath('//evil.test')), ['checks.config.path_double_slash']);
-  assert.deepEqual(keys(validateHttpPath('/a b')), ['checks.config.path_bad_characters']);
-  assert.deepEqual(keys(validateHttpPath('/a\r\nHost: x')), ['checks.config.path_bad_characters']);
-  assert.deepEqual(keys(validateHttpPath('/a#frag')), ['checks.config.path_bad_characters']);
-  assert.deepEqual(keys(validateHttpPath('/' + 'a'.repeat(2048))), ['checks.config.path_too_long']);
+});
+
+test('I-10: backslashes, control characters, whitespace and fragments are refused', () => {
+  const bad = ['/\\evil.com', '/a\\b', '/a\tb', '/a b', '/a\r\nHost: x', '/a\u0000b', '/a\u007fb', '/a\u0085b', '/a b', '/a b', '/a#frag'];
+  for (const p of bad) assert.deepEqual(keys(validateHttpPath(p)), ['checks.config.path_bad_characters'], JSON.stringify(p));
+  assert.deepEqual(keys(validateHttpPath('//\\x')), ['checks.config.path_double_slash', 'checks.config.path_bad_characters']);
+});
+
+test('path length: the limit itself is allowed, one more is not', () => {
+  assert.deepEqual(validateHttpPath('/' + 'a'.repeat(MAX_PATH_LENGTH - 1)), { ok: true });
+  assert.deepEqual(keys(validateHttpPath('/' + 'a'.repeat(MAX_PATH_LENGTH))), ['checks.config.path_too_long']);
 });
 
 test('interval is at least 30 seconds', () => {
   assert.deepEqual(validateInterval(30), { ok: true });
+  assert.deepEqual(validateInterval(31), { ok: true });
   assert.deepEqual(validateInterval(300), { ok: true });
-  for (const v of [29, 0, -30, 30.5, NaN]) assert.deepEqual(keys(validateInterval(v)), ['checks.config.interval_too_short'], String(v));
+  for (const v of [29, 0, -30, 30.5, NaN, Infinity]) assert.deepEqual(keys(validateInterval(v)), ['checks.config.interval_too_short'], String(v));
 });
 
-test('timeout is bounded relative to the interval', () => {
-  assert.deepEqual(validateTimeout(5000, 30), { ok: true });
-  assert.deepEqual(validateTimeout(1000, 30), { ok: true });
-  assert.deepEqual(validateTimeout(27_000, 30), { ok: true });
-  assert.deepEqual(keys(validateTimeout(27_001, 30)), ['checks.config.timeout_out_of_bounds']);
-  assert.deepEqual(keys(validateTimeout(999, 30)), ['checks.config.timeout_out_of_bounds']);
-  assert.deepEqual(keys(validateTimeout(30_000, 30)), ['checks.config.timeout_out_of_bounds']);
-  assert.deepEqual(keys(validateTimeout(5000.5, 30)), ['checks.config.timeout_out_of_bounds']);
-  assert.deepEqual(validateTimeout(50_000, 60), { ok: true });
-});
-
-test('timeout bounds are replaceable', () => {
+test('timeout is bounded relative to the interval (bounds are an explicit parameter)', () => {
+  assert.deepEqual(validateTimeout(5000, 30, BOUNDS), { ok: true });
+  assert.deepEqual(validateTimeout(1000, 30, BOUNDS), { ok: true });
+  assert.deepEqual(validateTimeout(27_000, 30, BOUNDS), { ok: true });
+  assert.deepEqual(keys(validateTimeout(27_001, 30, BOUNDS)), ['checks.config.timeout_out_of_bounds']);
+  assert.deepEqual(keys(validateTimeout(999, 30, BOUNDS)), ['checks.config.timeout_out_of_bounds']);
+  assert.deepEqual(keys(validateTimeout(30_000, 30, BOUNDS)), ['checks.config.timeout_out_of_bounds']);
+  assert.deepEqual(keys(validateTimeout(5000.5, 30, BOUNDS)), ['checks.config.timeout_out_of_bounds']);
+  assert.deepEqual(validateTimeout(50_000, 60, BOUNDS), { ok: true });
   assert.deepEqual(validateTimeout(500, 30, { minMs: 100, maxIntervalFraction: 0.5 }), { ok: true });
-  assert.equal(validateTimeout(16_000, 30, { minMs: 100, maxIntervalFraction: 0.5 }).ok, false);
+  assert.equal(validateTimeout(15_001, 30, { minMs: 100, maxIntervalFraction: 0.5 }).ok, false);
+  assert.equal(validateTimeout(15_000, 30, { minMs: 100, maxIntervalFraction: 0.5 }).ok, true);
+});
+
+test('I-11: NaN and infinity never pass a numeric validator', () => {
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    assert.equal(validateTimeout(bad, 30, BOUNDS).ok, false, `timeout ${bad}`);
+    assert.equal(validateTimeout(5000, bad, BOUNDS).ok, false, `interval ${bad}`);
+    assert.equal(validateInterval(bad).ok, false, `interval ${bad}`);
+    assert.equal(validateHttpExpect({ status: 200, max_ms: bad }, RULES).ok, false, `max_ms ${bad}`);
+    assert.equal(validateHttpExpect({ status: bad }, RULES).ok, false, `status ${bad}`);
+    assert.equal(validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: bad }).ok, false, `grace ${bad}`);
+  }
+  assert.throws(() => validateTimeout(5000, 30, { minMs: NaN, maxIntervalFraction: 0.9 }), RangeError);
+  assert.throws(() => validateTimeout(5000, 30, { minMs: 1, maxIntervalFraction: NaN }), RangeError);
+  assert.throws(() => validateTimeout(5000, 30, { minMs: 1, maxIntervalFraction: 1.5 }), RangeError);
+  // a timeout is not judged against an interval below the minimum
+  assert.equal(validateTimeout(1000, 10, { minMs: 100, maxIntervalFraction: 1 }).ok, false);
+  assert.deepEqual(validateTimeout(30_000, 30, { minMs: 100, maxIntervalFraction: 1 }), { ok: true });
 });
 
 test('http expect validation', () => {
-  assert.deepEqual(validateHttpExpect({ status: 200, json_path: '$.status', equals: 'ok', max_ms: 800 }), { ok: true });
-  assert.deepEqual(validateHttpExpect({ status: '2xx' }), { ok: true });
-  assert.deepEqual(validateHttpExpect({ status: [200, 204] }), { ok: true });
-  assert.deepEqual(keys(validateHttpExpect({ status: 99 })), ['checks.config.expect_status_invalid']);
-  assert.deepEqual(keys(validateHttpExpect({ status: 600 })), ['checks.config.expect_status_invalid']);
-  assert.deepEqual(keys(validateHttpExpect({ status: [] })), ['checks.config.expect_status_invalid']);
-  assert.deepEqual(keys(validateHttpExpect({ status: '6xx' })), ['checks.config.expect_status_invalid']);
-  assert.deepEqual(keys(validateHttpExpect({ status: 200, json_path: '$.__proto__' })), ['checks.config.json_path_invalid']);
-  assert.deepEqual(keys(validateHttpExpect({ status: 200, equals: 1 })), ['checks.config.equals_without_json_path']);
-  assert.deepEqual(keys(validateHttpExpect({ status: 200, max_ms: 0 })), ['checks.config.max_ms_invalid']);
-  assert.deepEqual(keys(validateHttpExpect({ status: 200, max_ms: 1.5 })), ['checks.config.max_ms_invalid']);
+  assert.deepEqual(validateHttpExpect({ status: 200, json_path: '$.status', equals: 'ok', max_ms: 800 }, RULES), { ok: true });
+  assert.deepEqual(validateHttpExpect({ status: '2xx' }, RULES), { ok: true });
+  assert.deepEqual(validateHttpExpect({ status: [200, 204] }, RULES), { ok: true });
+  assert.deepEqual(validateHttpExpect({ status: 100 }, RULES), { ok: true });
+  assert.deepEqual(validateHttpExpect({ status: 599 }, RULES), { ok: true });
+  assert.deepEqual(keys(validateHttpExpect({ status: 99 }, RULES)), ['checks.config.expect_status_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({ status: 600 }, RULES)), ['checks.config.expect_status_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({ status: [] }, RULES)), ['checks.config.expect_status_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({ status: '6xx' }, RULES)), ['checks.config.expect_status_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({} as unknown as HttpExpect, RULES)), ['checks.config.expect_status_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({ status: 200, json_path: '$.a[' }, RULES)), ['checks.config.json_path_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({ status: 200, equals: 1 }, RULES)), ['checks.config.equals_without_json_path']);
+  assert.deepEqual(keys(validateHttpExpect({ status: 200, max_ms: 0 }, RULES)), ['checks.config.max_ms_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({ status: 200, max_ms: 1.5 }, RULES)), ['checks.config.max_ms_invalid']);
+  assert.deepEqual(validateHttpExpect({ status: 200, max_ms: 1 }, RULES), { ok: true });
+});
+
+test('Q-36 rules reach validation: single status form, json_path without equals', () => {
+  const single: HttpRules = { ...RULES, statusForms: 'single' };
+  assert.deepEqual(validateHttpExpect({ status: 200 }, single), { ok: true });
+  assert.deepEqual(keys(validateHttpExpect({ status: [200] }, single)), ['checks.config.expect_status_invalid']);
+  assert.deepEqual(keys(validateHttpExpect({ status: '2xx' }, single)), ['checks.config.expect_status_invalid']);
+  const reject: HttpRules = { ...RULES, jsonPathWithoutEquals: 'reject' };
+  assert.deepEqual(keys(validateHttpExpect({ status: 200, json_path: '$.id' }, reject)), ['checks.config.equals_required']);
+  assert.deepEqual(validateHttpExpect({ status: 200, json_path: '$.id' }, RULES), { ok: true });
 });
 
 test('heartbeat config validation', () => {
@@ -69,6 +112,22 @@ test('heartbeat config validation', () => {
     keys(validateHeartbeatConfig({ cron: '0 2 * *', tz: 'Mars/Base', grace_min: -1 })),
     ['checks.cron.fields_count', 'checks.config.time_zone_invalid', 'checks.config.grace_invalid'],
   );
+  assert.deepEqual(keys(validateHeartbeatConfig({ cron: '0 0 31 2 *', tz: 'UTC', grace_min: 5 })), ['checks.cron.never_fires']);
+  assert.deepEqual(validateHeartbeatConfig({ cron: '0 0 29 2 */7', tz: 'UTC', grace_min: 5 }), { ok: true });
+  assert.deepEqual(
+    keys(validateHeartbeatConfig({ cron: '0 2 * * *', tz: undefined as unknown as string, grace_min: 5 })),
+    ['checks.config.time_zone_invalid'],
+  );
+  assert.deepEqual(keys(validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: 1.5 })), ['checks.config.grace_invalid']);
+});
+
+test('jitter golden values: the offsets must never change between releases', () => {
+  assert.equal(jitterMs('0b6c1f0e-8d1a-4c52-9b7e-3f2a5d9c1e44', 30), 12654);
+  assert.equal(jitterMs('check-1', 30), 15101);
+  assert.equal(jitterMs('check-2', 30), 13414);
+  assert.equal(jitterMs('check-1', 60), 29322);
+  assert.equal(jitterMs('', 30), 29331);
+  assert.equal(jitterMs('a', 300), 275147);
 });
 
 test('jitter is deterministic and inside the interval', () => {
@@ -81,6 +140,7 @@ test('jitter is deterministic and inside the interval', () => {
   assert.notEqual(jitterMs(id, 30), jitterMs(id, 60));
   assert.throws(() => jitterMs(id, 0), RangeError);
   assert.throws(() => jitterMs(id, NaN), RangeError);
+  assert.throws(() => jitterMs(id, -5), RangeError);
 });
 
 test('jitter is spread evenly even for near-identical ids', () => {

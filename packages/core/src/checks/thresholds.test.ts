@@ -92,3 +92,22 @@ test('ssl evaluation combines days and the inverted thresholds', () => {
   assert.deepEqual(evaluateSsl(now + 2.5 * 86_400_000, now, t), { daysLeft: 2, level: 'critical' });
   assert.equal(evaluateSsl(now - 1, now, t).level, 'critical');
 });
+
+test('a NaN threshold is no_data, never ok', () => {
+  assert.equal(evaluateThreshold('cpu', 50, { warning: NaN, critical: null }), 'no_data');
+  assert.equal(evaluateThreshold('cpu', 50, { warning: 10, critical: NaN }), 'no_data');
+  assert.equal(evaluateThreshold('ssl_days', 5, { warning: 14, critical: NaN }), 'no_data');
+});
+
+test('threshold range edges: 0 and 100 are valid for percents, just outside is not', () => {
+  const opt = { criticalOptional: true };
+  assert.deepEqual(validateThresholds('disk', { warning: 0, critical: 100 }, opt), { ok: true });
+  assert.deepEqual(validateThresholds('cpu', { warning: 100, critical: null }, opt), { ok: true });
+  assert.equal(validateThresholds('memory', { warning: 50, critical: 100.0001 }, opt).ok, false);
+  assert.equal(validateThresholds('memory', { warning: -0.0001, critical: null }, opt).ok, false);
+  assert.deepEqual(validateThresholds('queue', { warning: 1_000_000, critical: 2_000_000 }, opt), { ok: true });
+  assert.deepEqual(validateThresholds('ssl_days', { warning: 14, critical: 0 }, opt), { ok: true });
+  assert.equal(validateThresholds('ssl_days', { warning: 14, critical: -1 }, opt).ok, false);
+  assert.equal(validateThresholds('p95', { warning: Infinity, critical: null }, opt).ok, false);
+  assert.equal(validateThresholds('lag', { warning: 1, critical: NaN }, opt).ok, false);
+});

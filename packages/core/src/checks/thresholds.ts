@@ -24,7 +24,9 @@ function reached(direction: ThresholdDirection, value: number, threshold: number
 }
 
 export function evaluateThreshold(metric: ThresholdMetric, value: number, thresholds: Thresholds): ThresholdLevel {
-  if (!Number.isFinite(value)) return 'no_data';
+  // a broken threshold must not read as "everything is fine"
+  if (!Number.isFinite(value) || !Number.isFinite(thresholds.warning)) return 'no_data';
+  if (thresholds.critical !== null && !Number.isFinite(thresholds.critical)) return 'no_data';
   const direction = thresholdDirection(metric);
   if (thresholds.critical !== null && reached(direction, value, thresholds.critical)) return 'critical';
   return reached(direction, value, thresholds.warning) ? 'warning' : 'ok';

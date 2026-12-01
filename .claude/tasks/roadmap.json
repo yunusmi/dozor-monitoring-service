@@ -295,6 +295,11 @@
       "text": "Reset the local dev volume dozor-dev_pgdata (created today by the T-021 agent, no product data): the new init runs only on an empty volume",
       "status": "answered",
       "answer": "Owner, 2026-12-01: yes, delete the one local volume dozor-dev_pgdata"
+    },
+    {
+      "id": "Q-51",
+      "text": "To confirm (T-016): SLO and maintenance are denied to members with a limited scope; environments are company-level, so a limited admin may not edit them; viewing org-wide objects by a limited member is denied too; is an invite usable after the inviter lost the right to invite; are host names with _ allowed",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -748,7 +753,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "host rewrite {service} with matched flag, no regex injection",
         "slug rules",
@@ -759,7 +764,8 @@
       ],
       "evidence": [
         "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN",
-        "round 1 fixes merged (d2165df), check-diff OK"
+        "round 1 fixes merged (d2165df), check-diff OK",
+        "round 2 fixes and Q-34, Q-39 merged (a0f7ef4): 558 core tests, gate GREEN in the branch, 413 of 421 mutants killed; check-diff 15 files OK"
       ],
       "review": "round 2: changes requested, no critical: C1 rest (org-wide actions), N1-N5",
       "blockers": [],
@@ -915,7 +921,8 @@
         "tenant queries only through one helper: a transaction with set_config(app.org_id, ..., true) as dozor_app; a query without it sees nothing; nested and parallel requests cannot share a transaction (tests with the pool)",
         "query logging off, errors carry no values (sql parameters, instance, unique constraint values)",
         "RLS, grants and constraints are plain SQL in migrations",
-        "users and sessions live in the regional database (Q-10); service_deps.confirmed_at for traffic edges (Q-39); base_url may be http or an IP only for agent checks (Q-39)"
+        "users and sessions live in the regional database (Q-10); service_deps.confirmed_at for traffic edges (Q-39); base_url may be http or an IP only for agent checks (Q-39)",
+        "invites.env_scope (the API sends it, DATA_MODEL has no column)"
       ],
       "evidence": [],
       "review": null,
@@ -1172,7 +1179,8 @@
         "last owner cannot leave",
         "token hash and scopes",
         "audit filters and CSV",
-        "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company"
+        "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
+        "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update"
       ],
       "evidence": [],
       "review": null,

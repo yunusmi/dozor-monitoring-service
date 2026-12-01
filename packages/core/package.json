@@ -5,6 +5,6 @@
   "type": "module",
   "exports": { "./*": "./src/*/index.ts" },
   "scripts": {
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test \"src/**/*.test.ts\""
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/run-tests.mjs"
   }
 }

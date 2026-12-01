@@ -165,6 +165,46 @@
       "id": "Q-26",
       "text": "Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions",
       "status": "open"
+    },
+    {
+      "id": "Q-27",
+      "text": "Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure)",
+      "status": "open"
+    },
+    {
+      "id": "Q-28",
+      "text": "A critical alert grouped into a warning or already acknowledged incident: wake somebody or stay silent?",
+      "status": "open"
+    },
+    {
+      "id": "Q-29",
+      "text": "Incident opened during maintenance and still failing after the window ends: notify then? Incident opened before the window: mute during it?",
+      "status": "open"
+    },
+    {
+      "id": "Q-30",
+      "text": "only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning?",
+      "status": "open"
+    },
+    {
+      "id": "Q-31",
+      "text": "May an incident of a service go into the dependency incident when the service already has its own open one? Is recovery sent for maintenance incidents?",
+      "status": "open"
+    },
+    {
+      "id": "Q-32",
+      "text": "Schedule: rotation start date (DATA_MODEL has none), handoff_dow numbering, which layer overrides replace",
+      "status": "open"
+    },
+    {
+      "id": "Q-33",
+      "text": "Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded?",
+      "status": "open"
+    },
+    {
+      "id": "Q-34",
+      "text": "Roles for actions the matrix does not mention: environments, audit, company settings, SLO, deploys, postmortem, manual incidents, AI, check test",
+      "status": "open"
     }
   ],
   "tasks": [
@@ -206,18 +246,19 @@
         ".claude/settings.json",
         ".claude/harness.config.json"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
         "no new failing harness tests"
       ],
       "evidence": [
-        "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures"
+        "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures",
+        "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN"
       ],
       "review": "round 1: changes requested - C1 '&' separator, C2 askMode hides G-HARNESS of a subagent, C3 write targets are not resolved, C4 secrets through PowerShell idioms; I1-I11",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "claude",
       "claimedAt": "2026-12-01T08:27:19.309Z"
     },
@@ -303,7 +344,7 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "EMPTY_TREE is the real git empty tree",
         "a failed git diff is not treated as no changes",
@@ -314,15 +355,27 @@
       ],
       "evidence": [
         "gate GREEN on the whole content (52 files) and normally; 2004 tests, 2002 pass, 0 fail, 2 skipped",
-        "round 1 fixes I1-I3, M5: harness scripts 124/124; 4 of the 5 new tests fail on the previous gate.mjs (the fifth pins existing behaviour)"
+        "round 1 fixes I1-I3, M5: harness scripts 124/124; 4 of the 5 new tests fail on the previous gate.mjs (the fifth pins existing behaviour)",
+        "gate GREEN; gate.test.mjs 68/68"
       ],
-      "review": null,
+      "review": "round 2: accepted on condition of the two I2 tests; both added, each fails under its mutation; N2-N8 moved to T-007",
       "blockers": [
         "fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005"
       ],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "verification": {
+        "gate": {
+          "fingerprint": "e2935d5f821752b6330c3b85929a3a9914261ccbfdfbd15ba32e3e648178198b",
+          "head": "f3fe61fba22be537363a30f23215f15f0abe8a23",
+          "at": "2026-12-01T11:16:51.619Z"
+        },
+        "waived": null,
+        "review": "round 2: accepted on condition of the two I2 tests; both added, each fails under its mutation; N2-N8 moved to T-007",
+        "skipped": [],
+        "at": "2026-12-01T11:20:59.075Z"
+      }
     },
     {
       "id": "T-006",
@@ -417,7 +470,7 @@
       "owns": [
         "packages/core/src/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
         "two-level thresholds incl. inverted SSL",
@@ -426,7 +479,9 @@
         "unit tests for edges",
         "open question Q-08 (CPU critical may be absent) is a parameter"
       ],
-      "evidence": [],
+      "evidence": [
+        "core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -456,10 +511,12 @@
         "unit tests",
         "open questions (Q-04 window or consecutive, Q-16 severity raise) are explicit parameters, not defaults"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge"
+      ],
+      "review": "round 1: 4 critical (opens on a success, maintenance silent forever, locations not modelled, escalate not idempotent), I1-I11",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-012",
       "claimedAt": "2026-12-01T10:56:55.661Z"
     },
@@ -476,7 +533,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -487,7 +544,9 @@
         "unit tests",
         "repeat delay after the last level is an explicit parameter (Q-19)"
       ],
-      "evidence": [],
+      "evidence": [
+        "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -513,10 +572,12 @@
         "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
         "unit tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge"
+      ],
+      "review": "round 1: no critical, I1-I14 (self-closing tags, unverified contacts, fail-open checks, silent decisions)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-014",
       "claimedAt": "2026-12-01T10:56:55.849Z"
     },
@@ -533,7 +594,7 @@
       "owns": [
         "packages/core/src/slo/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "99.5% over 30 days = 216 min",
         "multi-window burn alerts",
@@ -542,7 +603,9 @@
         "unit tests",
         "open question Q-09 (days per bar) is a parameter"
       ],
-      "evidence": [],
+      "evidence": [
+        "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -562,7 +625,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "host rewrite {service} with matched flag, no regex injection",
         "slug rules",
@@ -570,7 +633,9 @@
         "cycle detection and root-cause path",
         "unit tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2719,7 +2784,8 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests"
+        "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
+        "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded"
       ],
       "evidence": [],
       "review": null,

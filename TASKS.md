@@ -9,8 +9,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures |  |
-| T-005 | Gate: wrong EMPTY_TREE hash, committed files are skipped in a single-commit repo (found during T-004) | claude | T-004 | 🔍 IN_REVIEW | round 1 fixes I1-I3, M5: harness scripts 124/124; 4 of the 5 new tests fail on the previous gate.mjs (the fifth pins existing behaviour) | fix is committed and green; cannot be claimed until T-004 is VERIFIED (independent review), then review T-005 |
+| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | 🔍 IN_REVIEW | round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN |  |
 | T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🟡 IN_PROGRESS | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 
@@ -18,12 +17,12 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS |  |  |
-| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS |  |  |
-| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🟡 IN_PROGRESS |  |  |
-| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS |  |  |
-| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS |  |  |
-| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🟡 IN_PROGRESS |  |  |
+| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🔍 IN_REVIEW | core tests 61, gate GREEN in worktree, check-diff OK; merged c7ed702; 197 core tests green on main after the merge |  |
+| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge |  |
+| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🔍 IN_REVIEW | core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN |  |
+| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS | core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge |  |
+| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🔍 IN_REVIEW | core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge |  |
+| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🔍 IN_REVIEW | core tests 64; check-diff OK; merged; 300 core tests green on main, gate GREEN |  |
 | T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS |  |  |
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | ⬜ TODO |  |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
@@ -138,7 +137,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 
-Closed: 4 — `tasks.mjs render --scope all`
+Closed: 5 — `tasks.mjs render --scope all`
 
 ## Open questions
 
@@ -167,3 +166,11 @@ Closed: 4 — `tasks.mjs render --scope all`
 - **Q-24** Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key
 - **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location?
 - **Q-26** Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions
+- **Q-27** Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure)
+- **Q-28** A critical alert grouped into a warning or already acknowledged incident: wake somebody or stay silent?
+- **Q-29** Incident opened during maintenance and still failing after the window ends: notify then? Incident opened before the window: mute during it?
+- **Q-30** only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning?
+- **Q-31** May an incident of a service go into the dependency incident when the service already has its own open one? Is recovery sent for maintenance incidents?
+- **Q-32** Schedule: rotation start date (DATA_MODEL has none), handoff_dow numbering, which layer overrides replace
+- **Q-33** Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded?
+- **Q-34** Roles for actions the matrix does not mention: environments, audit, company settings, SLO, deploys, postmortem, manual incidents, AI, check test

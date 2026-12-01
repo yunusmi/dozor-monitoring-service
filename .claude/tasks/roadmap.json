@@ -989,7 +989,7 @@
         "packages/database/config/**",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
@@ -1007,7 +1007,9 @@
         "FORCE RLS also filters dozor_owner: backfills in migrations are written for that and tested",
         "env_scope of members, invites and tokens: no limit is explicit, NULL never means everything by accident; deleting an environment never writes NULL"
       ],
-      "evidence": [],
+      "evidence": [
+        "ec5f5e1 on the branch: 25 tables with FORCE RLS, 312 tests without and 950 with a database, up-down-up, gate GREEN in the branch (agent's report); continued after three shell parse errors without asking; two independent reviews with different scopes"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

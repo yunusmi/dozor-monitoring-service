@@ -15,5 +15,6 @@
 | 2026-12-01 | With confirmations off, commands the guard cannot verify are denied (G-INDIRECT, G-HARNESS-ENV, G-GIT-CONFIG); the leftovers .claude/scratch_fix.cjs and worktree agent-af50125504401de56 removed | asked in chat | owner |
 | 2026-12-01 | Guard probes are not put on command lines and a blocked one is not reissued in parts: Windows Defender blocked such a command of the T-002 reviewer at 16:38; the reviewer was stopped | an antivirus block is a refusal like any other (CLAUDE.md) | orchestrator |
 | 2026-12-01 | Dozor monitors Kafka and RabbitMQ (an earlier reading "Kafka is dropped" was the orchestrator's mistake). Internal queues: RabbitMQ instead of BullMQ; due times, escalation timers and retries are rows in Postgres, the broker only distributes work; Redis stays for WebSocket and locks. kafkajs and @testing-library/dom stay | asked and answered in chat | owner |
+| 2026-12-01 | An incident closes when the failure is no longer confirmed by the required number of locations (Q-43). A critical failure inside an acknowledged or less severe incident wakes once per newly failed check, without repeats (Q-28). The block of T-012 is lifted, one more round by a stronger model | asked in chat | owner |
 
-Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-26).
+Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-43).

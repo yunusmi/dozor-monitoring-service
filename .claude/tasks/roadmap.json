@@ -158,7 +158,7 @@
     },
     {
       "id": "Q-25",
-      "text": "Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location? Note: \"any location\" makes an incident with 2 of 3 locations down open and close in every round",
+      "text": "Thresholds: in checks.config or in alert-rules per environment with two levels? (The closing part is answered, see Q-43)",
       "status": "open"
     },
     {
@@ -174,7 +174,8 @@
     {
       "id": "Q-28",
       "text": "A critical alert grouped into a warning or already acknowledged incident: wake somebody or stay silent?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: wake once per newly failed critical check inside an incident that is already acknowledged or of lower severity, without repeats on every run"
     },
     {
       "id": "Q-29",
@@ -240,6 +241,17 @@
       "id": "Q-41",
       "text": "Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?",
       "status": "open"
+    },
+    {
+      "id": "Q-42",
+      "text": "Heartbeat: keep the token also encrypted so that X5 can show the URL again, or show it once and store only a hash? Affects T-022 and T-074",
+      "status": "open"
+    },
+    {
+      "id": "Q-43",
+      "text": "When does an incident close (from Q-25)?",
+      "status": "answered",
+      "answer": "Owner, 2026-12-01: when the failure is no longer confirmed by the required number of locations. A round that confirms the failure never closes"
     }
   ],
   "tasks": [
@@ -538,7 +550,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -546,19 +558,30 @@
         "maintenance suppression",
         "agent no_data never alerts",
         "unit tests",
-        "open questions (Q-04 window or consecutive, Q-16 severity raise) are explicit parameters, not defaults"
+        "open questions (Q-04 window or consecutive, Q-16 severity raise) are explicit parameters, not defaults",
+        "closing by the quorum rule (Q-43): not_failing_quorum is the rule, other policies are removed",
+        "one notification per newly failed critical check in a quiet root, no repeats (Q-28)",
+        "manual and timer escalation are separate triggers; a muted or early timer is re-armed, never lost",
+        "the contract fits core/oncall (index and level, preconditions)"
       ],
       "evidence": [
         "core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge",
-        "round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK"
+        "round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK",
+        "owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered"
       ],
       "review": "round 2: 4 critical remain (N1 notification flood, N2 manual escalation impossible, N3 muted escalation lost, N4 open and recovery in one round), N5-N12",
       "blockers": [
         "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)"
       ],
-      "retries": 1,
+      "retries": 0,
       "claimedBy": "agent-T-012",
-      "claimedAt": "2026-12-01T10:56:55.661Z"
+      "claimedAt": "2026-12-01T10:56:55.661Z",
+      "history": [
+        {
+          "at": "2026-12-01T12:05:54.998Z",
+          "note": "retries reset (was 1) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-013",

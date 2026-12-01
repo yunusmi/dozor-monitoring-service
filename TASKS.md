@@ -18,7 +18,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
-| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | ⛔ BLOCKED | round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK | critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
+| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered | critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
 | T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (ef4ac7a), check-diff OK |  |
 | T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (09c4868), check-diff OK |  |
 | T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
@@ -165,10 +165,9 @@ Closed: 5 — `tasks.mjs render --scope all`
 - **Q-22** AI: "similar incidents" as a source and "the model sees only this incident" exclude each other (BUSINESS_LOGIC 11, N2)
 - **Q-23** Deploy link: 30 min after a deploy (BUSINESS_LOGIC 10) or 2 h (N2, EN2)?
 - **Q-24** Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key
-- **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? Closing: the first success from which location? Note: "any location" makes an incident with 2 of 3 locations down open and close in every round
+- **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? (The closing part is answered, see Q-43)
 - **Q-26** Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions
 - **Q-27** Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure)
-- **Q-28** A critical alert grouped into a warning or already acknowledged incident: wake somebody or stay silent?
 - **Q-29** Incident opened during maintenance and still failing after the window ends: notify then? Incident opened before the window: mute during it?
 - **Q-30** only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning?
 - **Q-31** May an incident of a service go into the dependency incident when the service already has its own open one? Is recovery sent for maintenance incidents?
@@ -182,3 +181,4 @@ Closed: 5 — `tasks.mjs render --scope all`
 - **Q-39** Who may edit org-wide objects (policies, schedules, status pages, services without env) with a limited env_scope? Does a token outlive the rights of its creator? http base URLs allowed outside onboarding? Do unconfirmed traffic edges count for root cause?
 - **Q-40** On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute; which override wins (newer or narrower)?
 - **Q-41** Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?
+- **Q-42** Heartbeat: keep the token also encrypted so that X5 can show the URL again, or show it once and store only a hash? Affects T-022 and T-074

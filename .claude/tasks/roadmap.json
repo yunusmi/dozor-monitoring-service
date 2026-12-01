@@ -238,7 +238,7 @@
     },
     {
       "id": "Q-40",
-      "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members",
+      "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members Also: forbid makes the reserve level nobody (its delay is lost), a swap is refused when the recipient is the reserve at any moment, restart pages level 1 again, limits 2000 overrides and vacations, 10 restrictions, 200 people, an event and a reminder per handoff",
       "status": "open"
     },
     {
@@ -654,7 +654,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -674,11 +674,11 @@
         "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered",
         "step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012"
       ],
-      "review": "round 2: 1 new critical (N1 offsetDays without a bound hangs the process), N2-N6, I9 and I11 rests, escalation contract",
+      "review": "round 3: step 1 accepted; S1 (simulate can block the process) and step 2 (escalation contract of T-012) remain",
       "blockers": [
         "a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)"
       ],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-013",
       "claimedAt": "2026-12-01T10:56:55.762Z",
       "history": [
@@ -976,7 +976,8 @@
         "schedules.anchor_date date not null, handoff_dow 1..7 (Q-32)",
         "Q-49 variant a, FIRST step is a proof on the stand: security-barrier views by app.org_id made from one template, no rights of the app role on the hypertable, chunks, aggregates and materialization tables, no USAGE on _timescaledb_internal, leaky functions cannot see foreign rows, a view without app.org_id returns nothing; compression, retention and aggregates work; if the proof fails, stop and report",
         "a catalog test reads every grant in the database and fails when the app role gets access to the table, a chunk or an internal table, also for chunks created later",
-        "outbox (from T-014): status, attempts, max_attempts, created_at; nullable due_at, next_retry_at, last_attempt_at, retry_delay_ms bigint; next_retry_at is NULL on insert"
+        "outbox (from T-014): status, attempts, max_attempts, created_at; nullable due_at, next_retry_at, last_attempt_at, retry_delay_ms bigint; next_retry_at is NULL on insert",
+        "schedule_overrides: kind, created_at, swap id that does not need to be a uuid; timestamps reach core/oncall as integer epoch milliseconds"
       ],
       "evidence": [],
       "review": null,
@@ -1812,7 +1813,8 @@
       "status": "TODO",
       "acceptance": [
         "API.md section",
-        "both sides notified of a swap"
+        "both sides notified of a swap",
+        "the ignored_entries warning of core/oncall is logged and shown"
       ],
       "evidence": [],
       "review": null,

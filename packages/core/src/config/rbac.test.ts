@@ -123,6 +123,31 @@ test('C1: company-wide actions are denied to every limited subject, whatever the
   }
 });
 
+test('Q-39: widening an object needs the environments before AND after the change', () => {
+  for (const action of ['services.manage', 'checks.manage'] as const) {
+    const dev = limited('engineer', ['dev']);
+    // stored [dev], requested [dev]: allowed; requested [dev, prod] or every environment: denied
+    assert.equal(can(dev, action, envs('dev')), true, action);
+    assert.equal(can(dev, action, envs('dev', 'prod')), false, action);
+    assert.equal(can(dev, action, { envIds: 'all' }), false, action);
+    // stored [dev, prod], requested [dev]: narrowing somebody else's environment away is a change of prod too
+    assert.equal(can(dev, action, envs('prod', 'dev')), false, action);
+    // a subject who covers both sides may
+    assert.equal(can(limited('engineer', ['dev', 'prod']), action, envs('dev', 'prod')), true, action);
+    assert.equal(can(all('engineer'), action, { envIds: 'all' }), true, action);
+  }
+});
+
+test('Q-39: creating an object needs every requested environment, and at least one', () => {
+  for (const action of ['services.manage', 'checks.manage'] as const) {
+    const dev = limited('engineer', ['dev']);
+    assert.equal(can(dev, action, envs('dev')), true, action);
+    assert.equal(can(dev, action, envs('prod')), false, action);
+    assert.equal(can(dev, action, envs()), false, action);
+    assert.equal(can(dev, action, {}), false, action);
+  }
+});
+
 test('Q-39: a service or a check needs ALL its environments, not the one of the request', () => {
   const dev = limited('engineer', ['dev', 'stage']);
   for (const action of ['services.manage', 'checks.manage'] as const) {

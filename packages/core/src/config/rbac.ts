@@ -92,7 +92,10 @@ export interface Subject {
  * a check is changed only by a subject who covers ALL its environments, not just the one of the request.
  * `'all'` is for objects without `env_ids` (services, checks and rules of every environment, the schedule being
  * viewed): a limited subject never gets them. An empty or missing list is never enough.
- * The list comes from the stored object, not from the request. Company-wide actions ignore it (see the matrix).
+ * The list is the UNION of the environments before and after the change: the stored ones, so that the request cannot hide
+ * any, and the requested ones, so that a limited subject cannot widen an object into environments outside the scope. For a
+ * new object it is the requested ones, for a deletion the stored ones. "All environments" (null) on either side makes it
+ * `'all'`. Company-wide actions ignore the list (see the matrix).
  */
 export interface AccessContext {
   readonly envIds?: readonly string[] | 'all';

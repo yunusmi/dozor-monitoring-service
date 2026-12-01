@@ -1002,7 +1002,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "CONFIGURED",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
@@ -1013,7 +1013,7 @@
         "merged 8effa15: 219 tests, lint and typecheck green in the branch, check-diff OK; not seen in a browser",
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED"
       ],
-      "review": null,
+      "review": "round 1: C1 (token test did not load after T-020, already fixed in 3455d4b's parent), I1-I13: dimmed card and dialog content, focus and scroll of modals, code input, states by colour, contrast gaps",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-026",

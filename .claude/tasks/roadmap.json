@@ -651,7 +651,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -668,7 +668,8 @@
       "evidence": [
         "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN",
         "round 1 fixes merged (ef4ac7a), check-diff OK",
-        "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered"
+        "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered",
+        "step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012"
       ],
       "review": "round 2: 1 new critical (N1 offsetDays without a bound hangs the process), N2-N6, I9 and I11 rests, escalation contract",
       "blockers": [
@@ -880,7 +881,7 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "docker compose up gives working Postgres 16 + Timescale and Redis",
         "CI runs lint, typecheck, test",
@@ -890,7 +891,8 @@
       ],
       "evidence": [
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
-        "round 1 fixes and RabbitMQ merged (117c207): verified on a fresh throwaway stand by the executor; CI never ran on GitHub; check-diff 8 files OK"
+        "round 1 fixes and RabbitMQ merged (117c207): verified on a fresh throwaway stand by the executor; CI never ran on GitHub; check-diff 8 files OK",
+        "round 2 fixes merged (4e3a822): gate GREEN in the branch, db.sh checked against a stub; NOTHING was run against Postgres, RabbitMQ or CI"
       ],
       "review": "round 2: nothing critical in roles and isolation; N1 health check cannot tell an old volume, N2 slot admin deletes the RabbitMQ administrator, N3 cleanup removes foreign things",
       "blockers": [],

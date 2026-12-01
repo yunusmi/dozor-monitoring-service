@@ -5,7 +5,7 @@
 // member leave on their own (except the last owner); Q-51 lets a limited member see company-wide objects and the part
 // of a service, check or incident that lies in their environments, and ties an invite to the rights of its sender.
 
-export const ROLES = ['owner', 'admin', 'engineer', 'viewer'] as const;
+export const ROLES = Object.freeze(['owner', 'admin', 'engineer', 'viewer'] as const);
 export type Role = (typeof ROLES)[number];
 
 const RANK: Readonly<Record<Role, number>> = { viewer: 0, engineer: 1, admin: 2, owner: 3 };
@@ -21,7 +21,8 @@ interface ActionSpec {
  * - `company`: company-level. Denied to any limited scope, whatever environment the request names (a policy, a schedule
  *   or a status page serves all environments at once; members, secrets and the audit log belong to the company).
  * - `environments`: the object lives in environments. A limited subject must cover ALL of them, before and after.
- * - `shown`: looking at a company-wide object. A limited subject may, whatever its environments are (Q-51).
+ * - `shown`: looking at a company-wide object. A limited subject may, whatever its environments are (Q-51), as long as
+ *   one of them still exists. Q-57 is open: such an object names services of other environments.
  */
 export type ActionReach = 'company' | 'environments' | 'shown';
 
@@ -45,7 +46,9 @@ const MATRIX = {
   'incidents.note': { minRole: 'engineer', reach: 'environments' },
   'status_page.manage': { minRole: 'engineer', reach: 'company' },
   // Everything a viewer may open that has no entry of its own. Never for a limited subject: a service, a check and an
-  // incident go through `objectView`, the company-wide objects below have their own actions.
+  // incident go through `objectView`, the company-wide objects below have their own actions. Open: who may see members,
+  // integrations and agents without changing them (Q-57); company profile, channels, routes, templates, digest, alert
+  // rules and swaps of a limited member (Q-58). Until then none of them is opened to a limited member.
   view: { minRole: 'viewer', reach: 'company' },
   // Q-51: a limited member sees the company-wide objects, but does not change them.
   'policies.view': { minRole: 'viewer', reach: 'shown' },
@@ -79,7 +82,10 @@ const MATRIX = {
 
 export type Action = keyof typeof MATRIX;
 
-export const ACTIONS: readonly Action[] = Object.keys(MATRIX) as Action[];
+/** The actions whose object lives in environments. */
+export type EnvironmentAction = { [K in Action]: (typeof MATRIX)[K]['reach'] extends 'environments' ? K : never }[Action];
+
+export const ACTIONS: readonly Action[] = Object.freeze(Object.keys(MATRIX) as Action[]);
 
 export function isRole(value: unknown): value is Role {
   return typeof value === 'string' && (ROLES as readonly string[]).includes(value);
@@ -108,10 +114,14 @@ export interface Subject {
  * The list is the UNION of the environments before and after the change: the stored ones, so that the request cannot hide
  * any, and the requested ones, so that a limited subject cannot widen an object into environments outside the scope. For a
  * new object it is the requested ones, for a deletion the stored ones. "All environments" (null) on either side makes it
- * `'all'` (`canChange` takes both sides and does this). Company-wide actions ignore the list (see the matrix).
+ * `'all'`. Company-wide actions ignore the list (see the matrix).
+ * A list says nothing about the service of the object: every change of a service, check, incident, deploy or rule is
+ * decided by `canChange`, which takes both sides whole. `can` alone is for what has no object yet (showing a button).
  */
 export interface AccessContext {
   readonly envIds?: readonly string[] | 'all';
+  /** The existing environments of the company: needed by `shown` actions of a limited subject, ignored by the others. */
+  readonly companyEnvIds?: readonly string[];
 }
 
 function isIdList(value: unknown): value is readonly string[] {
@@ -151,7 +161,7 @@ export function can(subject: Subject, action: string, ctx: AccessContext = {}): 
   if (scope === null) return true;
   // An owner is never limited: such a record is corrupt and gets nothing.
   if (subject.role === 'owner') return false;
-  if (spec.reach === 'shown') return scope.length > 0;
+  if (spec.reach === 'shown') return isIdList(ctx.companyEnvIds) && ctx.companyEnvIds.some((id) => scope.includes(id));
   if (spec.reach === 'company') return false;
   return envsInScope(scope, ctx.envIds);
 }
@@ -168,19 +178,46 @@ export function visibleEnvironmentIds(subject: Subject, allEnvIds: readonly stri
 
 // ---- Objects that live in environments: what is seen, what may be changed ----
 
-/** `null` = every environment: of the company for a service and an incident, of its service for a check. */
+/** `null` = every environment: of the company for a service and a rule, of the service for what belongs to a service. */
 export type ObjectEnvs = readonly string[] | null;
 
-export type ScopedObject =
-  | { readonly kind: 'service' | 'incident'; readonly envIds: ObjectEnvs }
-  | { readonly kind: 'check'; readonly envIds: ObjectEnvs; /** The environments of the service of the check. */ readonly serviceEnvIds: ObjectEnvs };
+/**
+ * An object that is in environments of its service. Q-57 is open: `envIds` null takes the environments of the service.
+ * `serviceEnvIds` are ALL rows of `service_envs`, the disabled ones too: a switched off environment can be switched on.
+ * Null only when there is no service (an incident about an agent) or when the service is in every environment.
+ */
+interface InService {
+  readonly envIds: ObjectEnvs;
+  readonly serviceEnvIds: ObjectEnvs;
+}
 
-/** The environments an object is in; `'invalid'` for another kind of object (an agent, a secret) and for malformed lists. */
-function environmentsOf(object: ScopedObject): readonly string[] | 'all' | 'invalid' {
-  if (object.kind !== 'service' && object.kind !== 'incident' && object.kind !== 'check') return 'invalid';
-  const envIds: unknown = object.kind === 'check' && object.envIds === null ? object.serviceEnvIds : object.envIds;
-  if (envIds === null) return 'all';
-  return isIdList(envIds) ? envIds : 'invalid';
+/** What `objectView` answers about. Rules, agents, secrets and the like are not seen through it (Q-57, Q-58 are open). */
+export type ViewedObject =
+  | { readonly kind: 'service'; readonly envIds: ObjectEnvs }
+  | ({ readonly kind: 'check' | 'incident' } & InService);
+
+/**
+ * What `canChange` answers about. A service (`envIds` are ALL rows of `service_envs`, the disabled ones too) carries the
+ * own environments of all its checks (`checkEnvIds`, one list for all of them): changing or deleting it reaches those.
+ */
+export type ChangedObject =
+  | { readonly kind: 'service'; readonly envIds: ObjectEnvs; readonly checkEnvIds: readonly string[] }
+  | ({ readonly kind: 'check' | 'incident' | 'deploy' } & InService)
+  | { readonly kind: 'rule'; readonly envIds: ObjectEnvs };
+
+export type ObjectKind = ChangedObject['kind'];
+
+type Envs = readonly string[] | 'all';
+
+function readEnvs(value: unknown): Envs | 'invalid' {
+  if (value === null) return 'all';
+  return isIdList(value) ? value : 'invalid';
+}
+
+function within(ids: Envs, limit: Envs): boolean {
+  if (limit === 'all') return true;
+  const inside = new Set(limit);
+  return ids !== 'all' && ids.every((id) => inside.has(id));
 }
 
 /** What a subject sees of an object. `envIds` are the only environments whose data may be shown or counted. */
@@ -189,14 +226,17 @@ export interface ObjectView {
   readonly envIds: readonly string[];
 }
 
-const NOT_VISIBLE: ObjectView = { visible: false, envIds: [] };
+// Shared by every refusal, so nobody may change it.
+const NOT_VISIBLE: ObjectView = Object.freeze({ visible: false, envIds: Object.freeze([]) });
 
-function viewWithin(scope: EnvScope | 'invalid', object: ScopedObject, companyEnvIds: readonly string[]): ObjectView {
-  const own = environmentsOf(object);
-  if (scope === 'invalid' || own === 'invalid' || !isIdList(companyEnvIds)) return NOT_VISIBLE;
-  const inObject = own === 'all' ? null : new Set(own);
-  const inScope = scope === null ? null : new Set(scope);
-  const envIds = companyEnvIds.filter((id) => (inObject === null || inObject.has(id)) && (inScope === null || inScope.has(id)));
+function viewWithin(scope: EnvScope | 'invalid', object: ViewedObject, companyEnvIds: readonly string[]): ObjectView {
+  if (object.kind !== 'service' && object.kind !== 'check' && object.kind !== 'incident') return NOT_VISIBLE;
+  const own = readEnvs(object.envIds);
+  // An environment the service is not in gives nothing to see, whatever the list of the check says.
+  const home = object.kind === 'service' ? 'all' : readEnvs(object.serviceEnvIds);
+  if (scope === 'invalid' || own === 'invalid' || home === 'invalid' || !isIdList(companyEnvIds)) return NOT_VISIBLE;
+  const limits = [own, home, scope ?? 'all'].filter((x) => x !== 'all').map((ids) => new Set(ids));
+  const envIds = companyEnvIds.filter((id) => limits.every((ids) => ids.has(id)));
   // Without a limit an object that is in no environment yet (a new service) is still seen.
   return { visible: scope === null || envIds.length > 0, envIds };
 }
@@ -206,8 +246,9 @@ function viewWithin(scope: EnvScope | 'invalid', object: ScopedObject, companyEn
  * data of those environments may be shown: results, incidents, deploys, addresses and counts are filtered by `envIds`.
  * For a limited subject `visible` means a non-empty list. `companyEnvIds` are the environments of the company of the
  * subject, so an id of another company never comes back. Seeing gives no right to change anything: that is `canChange`.
+ * Q-58 is open: names of services outside the scope in dependents and graph edges are not filtered here.
  */
-export function objectView(subject: Subject, object: ScopedObject, companyEnvIds: readonly string[]): ObjectView {
+export function objectView(subject: Subject, object: ViewedObject, companyEnvIds: readonly string[]): ObjectView {
   if (!isRole(subject.role)) return NOT_VISIBLE;
   const scope = readScope(subject.envScope);
   // An owner is never limited: such a record is corrupt (see `can`).
@@ -217,37 +258,114 @@ export function objectView(subject: Subject, object: ScopedObject, companyEnvIds
 
 /** The object before and after a change: `before` is null for a new object, `after` is null for a deleted one. */
 export interface ObjectChange {
-  readonly before: ScopedObject | null;
-  readonly after: ScopedObject | null;
+  /** The stored object with everything it carries, read (and locked) in the transaction that writes the change. */
+  readonly before: ChangedObject | null;
+  readonly after: ChangedObject | null;
 }
 
-// Both sides of a change, each as the environments that must be covered; null when the change itself makes no sense.
-function changedEnvironments(change: ObjectChange): readonly (readonly string[] | 'all')[] | null {
-  const sides: (readonly string[] | 'all')[] = [];
-  for (const object of [change.before, change.after]) {
-    if (object === null) continue;
-    if (object === undefined) return null;
-    const envIds = environmentsOf(object);
-    if (envIds === 'invalid') return null;
-    sides.push(envIds);
+interface Side {
+  readonly kind: ObjectKind;
+  /** The environments of the object itself. */
+  readonly own: Envs;
+  /** Those of its service; `'all'` when the object is not in a service. */
+  readonly home: Envs;
+  /** Those of the checks inside a service. */
+  readonly inner: readonly string[];
+  /** An own list is a non-empty part of the service, the checks of a service lie within it. */
+  readonly consistent: boolean;
+}
+
+function readSide(object: ChangedObject): Side | 'invalid' {
+  if (object.kind === 'service') {
+    const own = readEnvs(object.envIds);
+    const inner = object.checkEnvIds;
+    if (own === 'invalid' || !isIdList(inner)) return 'invalid';
+    return { kind: object.kind, own, home: 'all', inner, consistent: within(inner, own) };
   }
-  return sides.length === 0 ? null : sides;
+  if (object.kind === 'check' || object.kind === 'incident' || object.kind === 'deploy') {
+    const listed = readEnvs(object.envIds);
+    const home = readEnvs(object.serviceEnvIds);
+    if (listed === 'invalid' || home === 'invalid') return 'invalid';
+    if (listed === 'all') return { kind: object.kind, own: home, home, inner: [], consistent: true };
+    return { kind: object.kind, own: listed, home, inner: [], consistent: listed.length > 0 && within(listed, home) };
+  }
+  if (object.kind !== 'rule') return 'invalid';
+  const own = readEnvs(object.envIds);
+  return own === 'invalid' ? 'invalid' : { kind: object.kind, own, home: 'all', inner: [], consistent: true };
+}
+
+function mentioned(side: Side): readonly string[] {
+  return [side.own, side.home, side.inner].flatMap((ids) => (ids === 'all' ? [] : ids));
+}
+
+function sameEnvs(a: Envs, b: Envs): boolean {
+  return within(a, b) && within(b, a);
+}
+
+/**
+ * The rule behind `canChange` and `tokenCanChange`; the role and the scope of the token are checked by them.
+ * 1. The sides are well formed and of the kind the action is about.
+ * 2. Environments that are new in `after` belong to the company. Those that were there before may be gone.
+ * 3. `after` is consistent. An object that is already out of step (its service has left the environment) may keep its
+ *    place, so that an incident on it can still be closed and an administrator can repair it; it cannot get there.
+ * 4. A limited subject covers every environment of both sides, its checks included, and both sides are consistent.
+ */
+function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[]): boolean {
+  if (!isIdList(companyEnvIds) || change.before === undefined || change.after === undefined) return false;
+  const before = change.before === null ? null : readSide(change.before);
+  const after = change.after === null ? null : readSide(change.after);
+  if (before === 'invalid' || after === 'invalid') return false;
+  const sides = [before, after].filter((side) => side !== null);
+  if (sides.length === 0 || sides.some((side) => side.kind !== kind)) return false;
+  const company = new Set(companyEnvIds);
+  if (after !== null) {
+    const known = new Set(before === null ? [] : mentioned(before));
+    if (!mentioned(after).every((id) => known.has(id) || company.has(id))) return false;
+    const stays = before !== null && !before.consistent && sameEnvs(before.own, after.own) && sameEnvs(before.home, after.home) && sameEnvs(before.inner, after.inner);
+    if (!after.consistent && !stays) return false;
+  }
+  if (scope === null) return true;
+  const limit = scope.filter((id) => company.has(id));
+  return sides.every((side) => side.consistent && side.own.length > 0 && within(side.own, limit));
+}
+
+// The kind of object every action is about. Q-58 is open: a limited member may change a rule and cannot see it, and
+// whether a check may reference a company-wide secret is not decided by `checks.manage` and `checks.test`.
+const ACTION_KIND: Readonly<Record<EnvironmentAction, ObjectKind>> = {
+  'services.manage': 'service',
+  'checks.manage': 'check',
+  'checks.test': 'check',
+  'rules.manage': 'rule',
+  'incidents.create': 'incident',
+  'incidents.ack': 'incident',
+  'incidents.escalate': 'incident',
+  'incidents.resolve': 'incident',
+  'incidents.note': 'incident',
+  'postmortems.manage': 'incident',
+  'deploys.mark': 'deploy',
+};
+
+function isEnvironmentAction(action: string): action is EnvironmentAction {
+  return Object.hasOwn(ACTION_KIND, action);
 }
 
 /**
  * Whether the subject may make this change: a limited subject covers ALL the environments of the object, before AND
- * after. `before` is the stored object read in the transaction that writes the change, never the request.
+ * after, and no change leaves an object outside its service or in an environment of another company. `companyEnvIds` are
+ * the existing environments of the company of the subject. Not for company-wide objects: those have no sides.
  */
-export function canChange(subject: Subject, action: string, change: ObjectChange): boolean {
-  const sides = changedEnvironments(change);
-  // Not for company-wide objects and not for looking at something: those have no sides.
-  if (sides === null || actionReach(action) !== 'environments') return false;
-  return sides.every((envIds) => can(subject, action, { envIds }));
+export function canChange(subject: Subject, action: string, change: ObjectChange, companyEnvIds: readonly string[]): boolean {
+  if (!isRole(subject.role) || !isEnvironmentAction(action) || RANK[subject.role] < RANK[MATRIX[action].minRole]) return false;
+  const scope = readScope(subject.envScope);
+  if (scope === 'invalid') return false;
+  // An owner is never limited: such a record is corrupt (see `can`).
+  if (subject.role === 'owner' && scope !== null) return false;
+  return changeWithin(scope, ACTION_KIND[action], change, companyEnvIds);
 }
 
 // ---- API tokens (T2) ----
 
-export const TOKEN_SCOPES = [
+export const TOKEN_SCOPES = Object.freeze([
   'deploys:write',
   'incidents:read',
   'incidents:write',
@@ -255,7 +373,7 @@ export const TOKEN_SCOPES = [
   'checks:write',
   'heartbeat:write',
   'metrics:read',
-] as const;
+] as const);
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 
 // The role a person needs to use the same right themselves. Only unlimited admins and owners issue tokens, so no
@@ -268,6 +386,27 @@ const SCOPE_MIN_ROLE: Readonly<Record<TokenScope, Exclude<Role, 'owner'>>> = {
   'checks:write': 'engineer',
   'heartbeat:write': 'engineer',
   'metrics:read': 'viewer',
+};
+
+// What a scope is about: a scope that is missing on a side gives nothing there. Q-58 is open: there is no reading scope
+// for services and checks, so a token that manages them does not see them.
+const SCOPE_CHANGES: Readonly<Record<TokenScope, ObjectKind | null>> = {
+  'deploys:write': 'deploy',
+  'incidents:read': null,
+  'incidents:write': 'incident',
+  'services:write': 'service',
+  'checks:write': 'check',
+  'heartbeat:write': 'check',
+  'metrics:read': null,
+};
+const SCOPE_SHOWS: Readonly<Record<TokenScope, readonly ViewedObject['kind'][]>> = {
+  'deploys:write': [],
+  'incidents:read': ['incident'],
+  'incidents:write': [],
+  'services:write': [],
+  'checks:write': [],
+  'heartbeat:write': [],
+  'metrics:read': ['service', 'check'],
 };
 
 export function isTokenScope(value: unknown): value is TokenScope {
@@ -287,7 +426,7 @@ export interface TokenRights {
   readonly envScope: EnvScope;
 }
 
-const NO_RIGHTS: TokenRights = { scopes: [], envScope: [] };
+const NO_RIGHTS: TokenRights = Object.freeze({ scopes: Object.freeze([]), envScope: Object.freeze([]) });
 
 /**
  * Rights of a token: the intersection of what it was issued with and what its creator may do with the CURRENT role,
@@ -328,27 +467,32 @@ export function tokenCan(token: TokenSubject, scope: string, now: number, ctx: A
   return rights.envScope === null || envsInScope(rights.envScope, ctx.envIds);
 }
 
-/** `objectView` for a token: the same rule within the intersection with its creator. Only the reading scopes look at anything. */
+/** `objectView` for a token: the same rule within the intersection with its creator, for the objects the scope is about. */
 export function tokenObjectView(
   token: TokenSubject,
   scope: string,
   now: number,
-  object: ScopedObject,
+  object: ViewedObject,
   companyEnvIds: readonly string[],
   creator: MemberRecord | null,
 ): ObjectView {
   const rights = activeRights(token, scope, now, creator);
-  if (rights === null || (scope !== 'incidents:read' && scope !== 'metrics:read')) return NOT_VISIBLE;
+  if (rights === null || !isTokenScope(scope) || !SCOPE_SHOWS[scope].includes(object.kind)) return NOT_VISIBLE;
   return viewWithin(rights.envScope, object, companyEnvIds);
 }
 
-/** `canChange` for a token: all the environments before and after, within the intersection with its creator. */
-export function tokenCanChange(token: TokenSubject, scope: string, now: number, change: ObjectChange, creator: MemberRecord | null): boolean {
+/** `canChange` for a token: the same rule within the intersection with its creator, for the object the scope is about. */
+export function tokenCanChange(
+  token: TokenSubject,
+  scope: string,
+  now: number,
+  change: ObjectChange,
+  companyEnvIds: readonly string[],
+  creator: MemberRecord | null,
+): boolean {
   const rights = activeRights(token, scope, now, creator);
-  const sides = changedEnvironments(change);
-  if (rights === null || sides === null || scope === 'incidents:read' || scope === 'metrics:read') return false;
-  const limit = rights.envScope;
-  return limit === null || sides.every((envIds) => envsInScope(limit, envIds));
+  const kind = isTokenScope(scope) ? SCOPE_CHANGES[scope] : null;
+  return rights !== null && kind !== null && changeWithin(rights.envScope, kind, change, companyEnvIds);
 }
 
 export type TokenGrantError =
@@ -357,6 +501,7 @@ export type TokenGrantError =
   | { readonly code: 'unknown_scope'; readonly scope: string }
   | { readonly code: 'env_scope_invalid' }
   | { readonly code: 'env_scope_empty' }
+  | { readonly code: 'env_scope_unknown' }
   | { readonly code: 'now_invalid' }
   | { readonly code: 'expiry_invalid' }
   | { readonly code: 'expiry_in_past' };
@@ -364,6 +509,7 @@ export type TokenGrantError =
 /**
  * Whether `creator` may issue this token. Creating tokens is org-level, so only an unlimited admin or owner may.
  * `expiresAt` is epoch milliseconds or null (no expiry); `now` must be finite, otherwise nothing is issued.
+ * `companyEnvIds` are the existing environments of the company: a token is limited to some of those.
  */
 export function validateTokenGrant(
   creator: Subject,
@@ -371,6 +517,7 @@ export function validateTokenGrant(
   envScope: EnvScope,
   expiresAt: number | null,
   now: number,
+  companyEnvIds: readonly string[],
 ): readonly TokenGrantError[] {
   if (!can(creator, 'tokens.manage')) return [{ code: 'not_allowed' }];
   const errors: TokenGrantError[] = [];
@@ -384,6 +531,7 @@ export function validateTokenGrant(
   const scope = readScope(envScope);
   if (scope === 'invalid') errors.push({ code: 'env_scope_invalid' });
   else if (scope !== null && scope.length === 0) errors.push({ code: 'env_scope_empty' });
+  else if (scope !== null && !knownEnvs(scope, companyEnvIds)) errors.push({ code: 'env_scope_unknown' });
   if (!Number.isFinite(now)) errors.push({ code: 'now_invalid' });
   const exp: unknown = expiresAt;
   if (exp !== null && (typeof exp !== 'number' || !Number.isFinite(exp))) errors.push({ code: 'expiry_invalid' });
@@ -393,7 +541,7 @@ export function validateTokenGrant(
 
 // ---- Invites ----
 
-export const INVITE_ROLES = ['admin', 'engineer', 'viewer'] as const;
+export const INVITE_ROLES = Object.freeze(['admin', 'engineer', 'viewer'] as const);
 export type InviteRole = (typeof INVITE_ROLES)[number];
 export const INVITE_TTL_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -439,11 +587,18 @@ export type MemberChangeError =
   | 'self_removal_is_leaving'
   | 'env_scope_invalid'
   | 'env_scope_empty'
+  | 'env_scope_unknown'
   | 'owner_cannot_be_limited'
   | 'already_member'
   | 'transfer_to_self'
   | 'transfer_target_limited';
 
+/** Every id is an environment of the company; a list of environments that is not one proves nothing. */
+function knownEnvs(ids: readonly string[], companyEnvIds: unknown): boolean {
+  return isIdList(companyEnvIds) && ids.every((id) => companyEnvIds.includes(id));
+}
+
+// The form of a scope; which environments it names is a separate question (`unknownEnvs`).
 function scopeErrors(role: string, envScope: unknown): MemberChangeError[] {
   const scope = readScope(envScope);
   if (scope === 'invalid') return ['env_scope_invalid'];
@@ -452,6 +607,14 @@ function scopeErrors(role: string, envScope: unknown): MemberChangeError[] {
   if (scope.length === 0) errors.push('env_scope_empty');
   if (role === 'owner') errors.push('owner_cannot_be_limited');
   return errors;
+}
+
+/** `kept` are the ids the record has already: they may be gone by now, only the new ones must exist. */
+function unknownEnvs(envScope: unknown, kept: unknown, companyEnvIds: readonly string[]): MemberChangeError[] {
+  const scope = readScope(envScope);
+  if (scope === 'invalid' || scope === null) return [];
+  const added = isIdList(kept) ? scope.filter((id) => !kept.includes(id)) : scope;
+  return knownEnvs(added, companyEnvIds) ? [] : ['env_scope_unknown'];
 }
 
 /** The number of owners comes from the database: anything but a whole number of at least one is not an answer. */
@@ -463,8 +626,16 @@ function ownerCountErrors(ownerCount: unknown): MemberChangeError[] {
  * Changing a member's role and environments. Only an owner touches an owner; nobody becomes an owner this way
  * (that is a transfer); the last owner keeps the role. `ownerCount` is the number of owners now, read in the same
  * transaction that writes the change (two owners demoting each other at once would otherwise leave none).
+ * `companyEnvIds` are the existing environments of the company: the ids that are new in the scope must be among them.
  */
-export function validateMemberUpdate(actor: Subject, target: MemberRecord, newRole: string, newEnvScope: EnvScope, ownerCount: number): readonly MemberChangeError[] {
+export function validateMemberUpdate(
+  actor: Subject,
+  target: MemberRecord,
+  newRole: string,
+  newEnvScope: EnvScope,
+  ownerCount: number,
+  companyEnvIds: readonly string[],
+): readonly MemberChangeError[] {
   if (!can(actor, 'roles.manage')) return ['not_allowed'];
   const errors: MemberChangeError[] = ownerCountErrors(ownerCount);
   if (!isRole(target.role)) errors.push('target_role_invalid');
@@ -472,7 +643,7 @@ export function validateMemberUpdate(actor: Subject, target: MemberRecord, newRo
   if (!isRole(newRole)) errors.push('role_invalid');
   else if (newRole === 'owner' && target.role !== 'owner') errors.push('owner_via_transfer_only');
   if (target.role === 'owner' && newRole !== 'owner' && ownerCount <= 1) errors.push('last_owner');
-  errors.push(...scopeErrors(newRole, newEnvScope));
+  errors.push(...scopeErrors(newRole, newEnvScope), ...unknownEnvs(newEnvScope, target.envScope, companyEnvIds));
   return errors;
 }
 
@@ -510,13 +681,20 @@ export function validateOwnershipTransfer(actor: Subject, target: MemberRecord, 
 /**
  * Who may invite and with what. The invited address is not editable on acceptance (it comes from the invite).
  * `existingMemberRole` is the role of a member that already has this email, or null.
+ * `companyEnvIds` are the existing environments of the company: an invite is limited to some of those.
  */
-export function validateInvite(inviter: Subject, role: string, envScope: EnvScope, existingMemberRole: string | null): readonly MemberChangeError[] {
+export function validateInvite(
+  inviter: Subject,
+  role: string,
+  envScope: EnvScope,
+  existingMemberRole: string | null,
+  companyEnvIds: readonly string[],
+): readonly MemberChangeError[] {
   if (!can(inviter, 'members.manage')) return ['not_allowed'];
   const errors: MemberChangeError[] = [];
   if (existingMemberRole !== null) errors.push('already_member');
   if (!isInviteRole(role)) errors.push('role_invalid');
-  errors.push(...scopeErrors(role, envScope));
+  errors.push(...scopeErrors(role, envScope), ...unknownEnvs(envScope, [], companyEnvIds));
   return errors;
 }
 
@@ -533,7 +711,9 @@ export interface StoredInvite extends InviteState {
  * member that has the invited email now, or null. The address is taken from the invite and is not an input here.
  * Two acceptances at once are the caller's transaction: mark `accepted_at` with a conditional update.
  * `inviter` is the membership of the sender now, null when there is none any more: an invite is not usable after its
- * sender lost the right to invite (Q-51).
+ * sender lost the right to invite (Q-51). It is read and locked in the transaction that adds the member: otherwise the
+ * sender may lose the right between the check and the write.
+ * An environment of the invite that was deleted since gives the member nothing (a scope never widens).
  */
 export function validateInviteAcceptance(
   invite: StoredInvite,

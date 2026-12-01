@@ -2,17 +2,19 @@
 // host templates, passwords). The plain space U+0020 is the only separator that may appear in text.
 // Sources of this directory hold such characters as \u escapes only (text.test.ts reads the bytes).
 
-// Control and format characters, lone surrogates, every separator but the plain space, characters that are drawn as
+// Control and format characters, lone surrogates, unassigned code points (nobody knows how they will be drawn; some of
+// them already count as pictographs), every separator but the plain space, characters that are drawn as
 // nothing (soft hyphen, zero width, bidi marks, variation selectors, Hangul fillers) and the blank Braille pattern.
-const INVISIBLE = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const INVISIBLE = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Cn}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const INVISIBLE_ALL = new RegExp(INVISIBLE.source, 'gu');
 const CONTROL = /\p{Cc}/u;
 // The part of the rule that takes no room in a word: dropped when a name becomes a slug or a key.
 const ZERO_WIDTH_ALL = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
 // An emoji as it is typed: pictographs with a variation selector or a skin tone, joined by a zero width joiner.
+// Q-57 is open: the joiner and the selector are accepted in environment names only.
 const EMOJI_ALL =
-  /\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?(?:\u200d\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)*/gu;
+  /(?!\p{Cn})\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?(?:\u200d(?!\p{Cn})\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)*/gu;
 
 export function hasInvisibleCharacters(s: string): boolean {
   return INVISIBLE.test(s);

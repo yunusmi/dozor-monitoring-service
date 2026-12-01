@@ -232,5 +232,6 @@ test('environment names may have emoji; with or without the invisible parts it i
   // An old name stored with an invisible character still blocks its visible twin.
   assert.deepEqual(validateEnvironmentName('staging', [`sta${cp(0x200b)}ging`]), taken);
   assert.deepEqual(validateEnvironmentName(`caf${cp(0xe9)}`, [`cafe${cp(0x200b)}${cp(0x301)}`]), taken);
+  assert.deepEqual(validateEnvironmentName(`staging${cp(0x1fffd)}`, []), { ok: false, error: 'env_name_invalid_chars' });
   assert.deepEqual(validateEnvironmentName(`staging${vs}`, []), { ok: false, error: 'env_name_invalid_chars' });
 });

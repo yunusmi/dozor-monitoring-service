@@ -133,11 +133,26 @@ export function transitiveDependents(edges: readonly DepEdge[], serviceId: strin
 
 /**
  * What would depend on `serviceId` if the unconfirmed traffic edges were true: services that are NOT in
- * `transitiveDependents`, for a separate, clearly marked list on K2. `dependentPath` takes both lists joined.
+ * `transitiveDependents`, for a separate, clearly marked list on K2. A chain that reaches a known service goes on the way
+ * that service is known, so `dependentPath` over both lists joined has exactly `depth + 1` services. Linear in the graph.
+ * Q-58 is open: names of services outside the scope of a limited member are not filtered here.
  */
 export function unconfirmedDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
-  const known = new Set(transitiveDependents(edges, serviceId).map((d) => d.id));
-  return reachDependents(edges, serviceId).filter((d) => !known.has(d.id));
+  const known = new Map(transitiveDependents(edges, serviceId).map((d) => [d.id, d.depth] as const));
+  const { dependents } = adjacency(edges);
+  const levels: string[][] = [[serviceId]];
+  for (const [id, depth] of known) (levels[depth] ??= []).push(id);
+  const found = new Map<string, Dependent>();
+  for (let depth = 0; depth < levels.length; depth++) {
+    for (const node of levels[depth] ?? []) {
+      for (const e of dependents.get(node) ?? []) {
+        if (e.from === serviceId || known.has(e.from) || found.has(e.from)) continue;
+        found.set(e.from, { id: e.from, depth: depth + 1, how: depth === 0 ? e.source : 'transitive', through: depth === 0 ? null : node });
+        (levels[depth + 1] ??= []).push(e.from);
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => a.depth - b.depth || cmp(a.id, b.id));
 }
 
 function reachDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {

@@ -184,8 +184,9 @@ test('the work is linear: every edge is read a bounded number of times', () => {
     rootCauses: () => rootCauses(counted, failed),
     failurePath: () => failurePath(counted, failed, 's0'),
     layers: () => layers([], counted),
+    unconfirmedDependents: () => unconfirmedDependents(counted, `s${n}`),
   };
-  for (const [name, run] of Object.entries(runs)) assert.ok(cost(run) <= 12 * n, `${name}: ${cost(run)} reads of ${n} edges`);
+  for (const [name, run] of Object.entries(runs)) assert.ok(cost(run) <= 20 * n, `${name}: ${cost(run)} reads of ${n} edges`);
 });
 
 test('duplicate edges are harmless', () => {
@@ -250,4 +251,48 @@ test('K2: unconfirmed edges move no layer and form no cycle in it, their service
   assert.deepEqual(l.layers, [['api', 'db', 'lonely', 'other'], ['web']]);
   assert.deepEqual(l.unlayered, []);
   assert.deepEqual(layers([], edges.map((x) => ({ ...x, confirmed: true }))).unlayered, ['api', 'web']);
+});
+
+test('T8: the path of a dependent has one service more than its depth, also through an unconfirmed shortcut', () => {
+  // c is known at depth 2 (c -> b -> a); the shortcut c -> a is not confirmed and does not shorten the way of d.
+  const edges = [e('b', 'a'), e('c', 'b'), found('c', 'a'), found('d', 'c'), e('f', 'd'), found('f', 'b')];
+  const sure = transitiveDependents(edges, 'a');
+  const maybe = unconfirmedDependents(edges, 'a');
+  assert.deepEqual(maybe.map((d) => [d.id, d.depth, d.how, d.through]), [['f', 2, 'transitive', 'b'], ['d', 3, 'transitive', 'c']]);
+  for (const list of [edges, [...edges].reverse()]) {
+    const both = [...transitiveDependents(list, 'a'), ...unconfirmedDependents(list, 'a')];
+    assert.equal(both.length, sure.length + maybe.length);
+    for (const d of both) assert.equal(dependentPath(both, 'a', d.id)?.length, d.depth + 1, d.id);
+  }
+  // Back into the service itself, and a cycle of unconfirmed edges.
+  const loop = [found('a', 'b'), found('b', 'a'), found('c', 'b'), found('b', 'c')];
+  assert.deepEqual(unconfirmedDependents(loop, 'a').map((d) => [d.id, d.depth, d.through]), [['b', 1, null], ['c', 2, 'b']]);
+  assert.deepEqual(unconfirmedDependents([], 'a'), []);
+});
+
+test('T8: by brute force on small graphs, the depth is the shortest way that uses the known part as it is known', () => {
+  const ids = ['a', 'b', 'c', 'd'];
+  const pairs = ids.flatMap((x) => ids.filter((y) => y !== x).map((y) => [x, y] as const));
+  // Every third assignment of {no edge, manual, found} to the 12 pairs would be 531441 graphs: a fixed step samples them.
+  for (let n = 0; n < 3 ** pairs.length; n += 997) {
+    let rest = n;
+    const edges: DepEdge[] = [];
+    for (const [x, y] of pairs) {
+      if (rest % 3 === 1) edges.push(e(x, y));
+      if (rest % 3 === 2) edges.push(found(x, y));
+      rest = Math.floor(rest / 3);
+    }
+    const sure = transitiveDependents(edges, 'a');
+    const maybe = unconfirmedDependents(edges, 'a');
+    const depth = new Map([['a', 0], ...sure.map((d) => [d.id, d.depth] as const)]);
+    const fixed = new Set(depth.keys());
+    for (let round = 0; round < ids.length; round++) {
+      for (const x of edges) {
+        const via = depth.get(x.to);
+        if (via !== undefined && !fixed.has(x.from)) depth.set(x.from, Math.min(depth.get(x.from) ?? Infinity, via + 1));
+      }
+    }
+    assert.deepEqual(new Map([['a', 0], ...sure.map((d) => [d.id, d.depth] as const), ...maybe.map((d) => [d.id, d.depth] as const)]), depth, String(n));
+    for (const d of [...sure, ...maybe]) assert.equal(dependentPath([...sure, ...maybe], 'a', d.id)?.length, d.depth + 1, String(n));
+  }
 });

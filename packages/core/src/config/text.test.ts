@@ -56,6 +56,17 @@ test('names: a joiner and a variation selector are fine inside an emoji and nowh
   for (const c of VISIBLE) assert.equal(hasInvisibleOutsideEmoji(`a${cp(c)}b`), false, hex(c));
 });
 
+test('T7: unassigned code points are refused, also those that already count as pictographs', () => {
+  const unassigned = [0x378, 0x2e5e, 0xffff, 0x1fffd, 0x1f8ff, 0x1faff, 0x10fffe].filter((c) => /\p{Cn}/u.test(cp(c)));
+  assert.ok(unassigned.includes(0x1fffd) && unassigned.length >= 4);
+  for (const c of unassigned) {
+    for (const s of [cp(c), `a${cp(c)}`, `${EMOJI.rocket}${ZWJ}${cp(c)}`, `${cp(c)}${ZWJ}${EMOJI.rocket}`, `${cp(c)}${VS}`]) {
+      assert.equal(hasInvisibleOutsideEmoji(s), true, hex(c));
+      assert.equal(hasInvisibleCharacters(s), true, hex(c));
+    }
+  }
+});
+
 test('control characters are told apart from the other invisible ones', () => {
   for (const c of CONTROL) assert.equal(hasControlCharacters(`a${cp(c)}b`), true, hex(c));
   for (const c of [...SEPARATORS, ...ZERO_WIDTH, ...VISIBLE]) assert.equal(hasControlCharacters(`a${cp(c)}b`), false, hex(c));

@@ -3,7 +3,7 @@
   "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
-    "maxConcurrentAgents": 10,
+    "maxConcurrentAgents": 12,
     "retryBudget": 2
   },
   "statuses": [
@@ -229,6 +229,11 @@
     {
       "id": "Q-39",
       "text": "Who may edit org-wide objects (policies, schedules, status pages, services without env) with a limited env_scope? Does a token outlive the rights of its creator? http base URLs allowed outside onboarding? Do unconfirmed traffic edges count for root cause?",
+      "status": "open"
+    },
+    {
+      "id": "Q-40",
+      "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute; which override wins (newer or narrower)?",
       "status": "open"
     }
   ],
@@ -558,7 +563,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -572,9 +577,9 @@
       "evidence": [
         "core tests 41; check-diff OK; merged; 300 core tests green on main, gate GREEN"
       ],
-      "review": null,
+      "review": "round 1: 1 critical (accepted swap may have no effect), I1-I12",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-013",
       "claimedAt": "2026-12-01T10:56:55.762Z"
     },

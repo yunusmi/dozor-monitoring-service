@@ -1,0 +1,83 @@
+// Contract of a web feature. A feature is a directory `src/features/<id>/` with a `feature.ts` that default-exports defineFeature({...}).
+// The app finds it by `import.meta.glob('../features/*/feature.ts')`: there is no shared registry file to edit, so parallel agents
+// only ever add directories.
+//
+// feature.ts must stay LIGHT: it is loaded at start. Screens are lazy (`component: () => import('./IncidentsPage')`), so their
+// code is split into chunks that are fetched on first visit.
+import type { ComponentType } from 'react';
+import type { Role } from '../session/types';
+import type { MessageBundle, MessageRef } from '../i18n/messages';
+
+export type { MessageRef };
+
+/**
+ * Who may open a route. There is NO default: a route without `access` is rejected (deny by default).
+ * `public`: no session needed (sign-in, invite, recovery); `signed-in`: any signed-in user, also one without a company yet (create a company,
+ * profile); `role`: a signed-in member with at least `minRole` in the CURRENT company.
+ * The role comes from the server (session bootstrap); the client check only hides and routes, the API enforces it again.
+ */
+export type RouteAccess = { readonly kind: 'public' } | { readonly kind: 'signed-in' } | { readonly kind: 'role'; readonly minRole: Role };
+
+export interface FeatureRoute {
+  /** Unique across all features, e.g. `incidents.list`. */
+  readonly id: string;
+  /** Absolute path: `/incidents`, `/incidents/$incidentId`. Lower-case static segments; unique across features. */
+  readonly path: string;
+  readonly access: RouteAccess;
+  /** Page title (document.title and the focus announcement after navigation). */
+  readonly title: MessageRef;
+  /** Lazy screen. */
+  readonly component: () => Promise<{ readonly default: ComponentType }>;
+  /** `bare`: no sidebar (sign-in pages). Default: `bare` for public routes, `shell` otherwise. */
+  readonly layout?: 'shell' | 'bare';
+}
+
+export type NavSection = 'product' | 'settings';
+
+export interface NavIconProps {
+  readonly size?: number;
+  readonly 'aria-hidden'?: boolean | 'true' | 'false';
+}
+
+export interface NavEntry {
+  /** Unique across all features. */
+  readonly id: string;
+  readonly section: NavSection;
+  readonly label: MessageRef;
+  /** A Phosphor icon (deep import from `@phosphor-icons/react/dist/ssr/<Icon>`). */
+  readonly icon: ComponentType<NavIconProps>;
+  /** Path of one of THIS feature's static routes; the entry is shown only to those who may open that route. */
+  readonly to: string;
+  /** Sorting inside the section (ascending); ties by id. */
+  readonly order: number;
+  /** Counter next to the label and the dot on the icon rail (new incidents). A hook with no arguments, called once per render of the entry. */
+  readonly useBadge?: () => number | undefined;
+}
+
+export type CommandAction = { readonly kind: 'navigate'; readonly to: string } | { readonly kind: 'run'; readonly run: () => void };
+
+/** An entry of the search palette (Ctrl/Cmd+K). */
+export interface FeatureCommand {
+  /** Unique across all features. */
+  readonly id: string;
+  readonly label: MessageRef;
+  /** Extra words the palette matches (a message whose text is a space separated list). */
+  readonly keywords?: MessageRef;
+  readonly action: CommandAction;
+  /** Hidden for roles below this one. Required for `run` commands (deny by default); `navigate` commands inherit the route's access. */
+  readonly minRole?: Role;
+}
+
+export interface FeatureModule {
+  /** Equals the directory name. */
+  readonly id: string;
+  /** Messages (ru and en) of this feature. Namespaces are unique across features. */
+  readonly i18n: readonly MessageBundle[];
+  readonly routes?: readonly FeatureRoute[];
+  readonly navigation?: readonly NavEntry[];
+  readonly commands?: readonly FeatureCommand[];
+}
+
+export function defineFeature(feature: FeatureModule): FeatureModule {
+  return feature;
+}

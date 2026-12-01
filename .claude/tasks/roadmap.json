@@ -3293,7 +3293,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "N1: a queue list whose count differs from the items received is refused, with a test",
         "N2: discarded timers are counted in the payload",
@@ -3306,7 +3306,8 @@
         "B1: no JSON of the target is parsed before a linear pass bounded its strings, objects and size (a 256 KiB queue list blocked the loop for 0.9 s), for both requests, measured in a test; I1 the bare JSON list is refused; I3 an exported set of codes that do not judge the target; m1-m3"
       ],
       "evidence": [
-        "5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests with the dev admin beyond the brief"
+        "5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests with the dev admin beyond the brief",
+        "22004fa on the branch: B1 with a seeded-hash prefix (bounds alone were not enough: the string table accumulates over answers), I1, I3, m1-m3; 631 tests and one more group, integration 13 of 13, gate GREEN in the branch (agent's report)"
       ],
       "review": "round 1: follow-ups good, B1 blocks (JSON of the target freezes the loop)",
       "blockers": [],

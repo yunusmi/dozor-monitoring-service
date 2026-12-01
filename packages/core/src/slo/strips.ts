@@ -1,9 +1,12 @@
-// Uptime strips (90-day bars) and the 91-day heat map, built from daily aggregates (uptime_daily).
+// Uptime strips (bars of days) and the 91-day heat map, built from daily aggregates (uptime_daily).
+// Everything the product has not decided (Q-09: days per bar, bar anchoring, how a bar gets its state, whether the
+// last day is complete; Q-33: where "down" starts) is an explicit parameter without a default.
 
 import { addDays, dayNumber, weekdayOf } from './day.ts';
 import type { DayKey } from './day.ts';
 import { TARGET_SCALE } from './budget.ts';
-import { assertCounts, uptimePercent } from './sli.ts';
+import { assertCounts, invalid } from './errors.ts';
+import { uptimePercent } from './sli.ts';
 
 export type StripState = 'none' | 'up' | 'degraded' | 'down';
 
@@ -23,31 +26,34 @@ export interface DayCell {
 /** Heat map length of mockup K6. */
 export const HEATMAP_DAYS = 91;
 
+function assertDownBelow(v: number): void {
+  if (!Number.isInteger(v) || v < 1 || v > TARGET_SCALE) throw invalid('downBelowMilli must be an integer in 1..100000');
+}
+
 /**
  * State of a period from its counts: none = no results; up = no failure at all; down = the good share is below
- * `downBelowMilli` (units of 0.001%); degraded = some failures, but not down.
- * `downBelowMilli` has no default: where "down" starts is a product decision.
+ * `downBelowMilli` (units of 0.001%, 1..100000); degraded = some failures, but not down.
  */
 export function classify(good: number, total: number, downBelowMilli: number): StripState {
   assertCounts(good, total);
   assertDownBelow(downBelowMilli);
   if (total === 0) return 'none';
   if (good === total) return 'up';
-  return good * TARGET_SCALE < downBelowMilli * total ? 'down' : 'degraded';
+  return BigInt(good) * BigInt(TARGET_SCALE) < BigInt(downBelowMilli) * BigInt(total) ? 'down' : 'degraded';
 }
 
-function assertDownBelow(v: number): void {
-  if (!Number.isInteger(v) || v < 0 || v > TARGET_SCALE) throw new RangeError('downBelowMilli must be an integer in 0..100000');
-}
-
-/** Exactly `count` consecutive days ending at `endDay` (inclusive); days without data become total = 0. */
+/**
+ * Exactly `count` consecutive days ending at `endDay` (inclusive); days without data become total = 0.
+ * A day after `endDay` or a duplicate day is an error; days older than the range are ignored.
+ */
 export function fillDays(days: readonly DayAggregate[], endDay: DayKey, count: number): DayCell[] {
-  if (!Number.isInteger(count) || count <= 0) throw new RangeError('count must be a positive integer');
+  if (!Number.isInteger(count) || count <= 0) throw invalid('count must be a positive integer');
+  const end = dayNumber(endDay);
   const byDay = new Map<DayKey, DayAggregate>();
   for (const d of days) {
-    dayNumber(d.day);
+    if (dayNumber(d.day) > end) throw invalid(`day ${d.day} is after endDay ${endDay}`);
     assertCounts(d.good, d.total);
-    if (byDay.has(d.day)) throw new RangeError(`duplicate day ${d.day}`);
+    if (byDay.has(d.day)) throw invalid(`duplicate day ${d.day}`);
     byDay.set(d.day, d);
   }
   const cells: DayCell[] = [];
@@ -62,11 +68,15 @@ export function fillDays(days: readonly DayAggregate[], endDay: DayKey, count: n
 export interface StripBar {
   readonly fromDay: DayKey;
   readonly toDay: DayKey;
+  /** Days in the bar; the oldest (anchor 'end') or newest (anchor 'start') bar may be shorter. */
+  readonly days: number;
   readonly good: number;
   readonly total: number;
   readonly state: StripState;
   /** Truncated, never rounded up; null when the bar has no data. */
   readonly uptimePercent: number | null;
+  /** The bar contains an `endDay` that is still running. */
+  readonly partial: boolean;
 }
 
 export interface UptimeStrip {
@@ -78,44 +88,64 @@ export interface UptimeStrip {
 
 const SEVERITY: Record<StripState, number> = { none: 0, up: 1, degraded: 2, down: 3 };
 
-/**
- * Bars of `daysPerBar` days each, `barCount` bars, the last one ending at `endDay` (90 bars x 1 day, 45 x 2,
- * 30 x 3 ...). The state of a bar is the worst state of its days (no-data days are ignored unless all are); its
- * percentage is pooled from the counts of its days. `daysPerBar` has no default (open question Q-09).
- */
-export function buildUptimeStrip(input: {
-  days: readonly DayAggregate[];
-  endDay: DayKey;
-  barCount: number;
-  daysPerBar: number;
-  downBelowMilli: number;
-}): UptimeStrip {
-  const { barCount, daysPerBar, downBelowMilli } = input;
-  if (!Number.isInteger(barCount) || barCount <= 0) throw new RangeError('barCount must be a positive integer');
-  if (!Number.isInteger(daysPerBar) || daysPerBar <= 0) throw new RangeError('daysPerBar must be a positive integer');
+export interface StripParams {
+  readonly days: readonly DayAggregate[];
+  readonly endDay: DayKey;
+  /** Length of the strip in days (90 for the 90-day strip). */
+  readonly windowDays: number;
+  /** Q-09. */
+  readonly daysPerBar: number;
+  /** Q-09. 'end': the newest bar ends at endDay and the oldest may be short; 'start': the oldest bar is full and the newest may be short. */
+  readonly anchor: 'end' | 'start';
+  /** Q-09. 'worst_day': the worst state of the bar's days; 'pooled': classified from the pooled counts (agrees with the percentage). */
+  readonly barState: 'worst_day' | 'pooled';
+  /** false while `endDay` is still running: the bar holding it is marked partial. */
+  readonly endDayComplete: boolean;
+  readonly downBelowMilli: number;
+}
+
+/** Bars of up to `daysPerBar` days over the last `windowDays` days. */
+export function buildUptimeStrip(input: StripParams): UptimeStrip {
+  const { windowDays, daysPerBar, downBelowMilli } = input;
+  if (!Number.isInteger(daysPerBar) || daysPerBar <= 0) throw invalid('daysPerBar must be a positive integer');
+  if (input.anchor !== 'end' && input.anchor !== 'start') throw invalid('anchor must be end or start');
+  if (input.barState !== 'worst_day' && input.barState !== 'pooled') throw invalid('barState must be worst_day or pooled');
   assertDownBelow(downBelowMilli);
-  const cells = fillDays(input.days, input.endDay, barCount * daysPerBar);
+  const cells = fillDays(input.days, input.endDay, windowDays);
+  const first = input.anchor === 'start' ? 0 : cells.length % daysPerBar;
+  const cuts: number[] = [];
+  if (input.anchor === 'end' && first > 0) cuts.push(0);
+  for (let i = first; i < cells.length; i += daysPerBar) cuts.push(i);
   const bars: StripBar[] = [];
   let allGood = 0;
   let allTotal = 0;
-  for (let i = 0; i < cells.length; i += daysPerBar) {
-    const chunk = cells.slice(i, i + daysPerBar);
+  cuts.forEach((from, k) => {
+    const chunk = cells.slice(from, cuts[k + 1] ?? cells.length);
     let good = 0;
     let total = 0;
-    let state: StripState = 'none';
+    let worst: StripState = 'none';
     for (const c of chunk) {
       good += c.good;
       total += c.total;
       const s = classify(c.good, c.total, downBelowMilli);
-      if (SEVERITY[s] > SEVERITY[state]) state = s;
+      if (SEVERITY[s] > SEVERITY[worst]) worst = s;
     }
-    const first = chunk[0];
+    const head = chunk[0];
     const last = chunk[chunk.length - 1];
-    if (!first || !last) throw new RangeError('empty bar');
-    bars.push({ fromDay: first.day, toDay: last.day, good, total, state, uptimePercent: uptimePercent(good, total) });
+    if (!head || !last) throw invalid('empty bar');
+    bars.push({
+      fromDay: head.day,
+      toDay: last.day,
+      days: chunk.length,
+      good,
+      total,
+      state: input.barState === 'pooled' ? classify(good, total, downBelowMilli) : worst,
+      uptimePercent: uptimePercent(good, total),
+      partial: !input.endDayComplete && last.day === input.endDay,
+    });
     allGood += good;
     allTotal += total;
-  }
+  });
   return { bars, good: allGood, total: allTotal, uptimePercent: uptimePercent(allGood, allTotal) };
 }
 
@@ -127,6 +157,8 @@ export interface HeatmapCell {
   readonly good: number;
   readonly total: number;
   readonly uptimePercent: number | null;
+  /** The day is still running. */
+  readonly partial: boolean;
 }
 
 /** One cell per day for the last `count` days (HEATMAP_DAYS for K6), oldest first. */
@@ -134,6 +166,7 @@ export function buildHeatmap(input: {
   days: readonly DayAggregate[];
   endDay: DayKey;
   count: number;
+  endDayComplete: boolean;
   downBelowMilli: number;
 }): HeatmapCell[] {
   return fillDays(input.days, input.endDay, input.count).map((c) => ({
@@ -143,5 +176,6 @@ export function buildHeatmap(input: {
     good: c.good,
     total: c.total,
     uptimePercent: uptimePercent(c.good, c.total),
+    partial: !input.endDayComplete && c.day === input.endDay,
   }));
 }

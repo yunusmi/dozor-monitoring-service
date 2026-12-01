@@ -27,4 +27,4 @@
 | 2026-12-01 | Limited access: what may be seen and changed (Q-51), notification fallbacks and limits (Q-52), see roadmap.json | asked in chat, "as you advise" | owner |
 | 2026-12-01 | Tasks accepted by the review but without a complete gate proof (the YAML check is skipped on this machine) are CONFIGURED, not VERIFIED | the gate proof must not be waived silently | orchestrator, technical |
 
-Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-52).
+Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-55).

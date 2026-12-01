@@ -1,4 +1,4 @@
-import type { Params } from '@dozor/core/checks';
+import type { Issue, Params } from '@dozor/core/checks';
 import { AbortedError, type Deadline } from './clock.ts';
 import type { Cancelled, Failure, Phases, Refusal, RefusalReason } from './types.ts';
 
@@ -32,7 +32,7 @@ export function networkCode(error: Error): string | null {
 }
 
 const PROGRAMMING_CODES: ReadonlySet<string> = new Set([
-  'UND_ERR_INVALID_ARG', 'ERR_INVALID_ARG_TYPE', 'ERR_INVALID_ARG_VALUE', 'ERR_OUT_OF_RANGE',
+  'ERR_INVALID_CHAR', 'ERR_UNESCAPED_CHARACTERS', 'ERR_INVALID_HTTP_TOKEN', 'ERR_INVALID_ARG_TYPE', 'ERR_INVALID_ARG_VALUE', 'ERR_OUT_OF_RANGE',
 ]);
 
 export type Problem =
@@ -47,12 +47,18 @@ export function problemOf(error: unknown, deadline: Deadline): Problem {
   if (state === 'cancelled') return { kind: 'cancelled' };
   if (error instanceof RefusedError) return { kind: 'refused', error };
   if (state === 'timeout') return { kind: 'timeout' };
-  if (error instanceof NetworkError) return { kind: 'network_error', code: error.code };
   if (!(error instanceof Error) || error instanceof AbortedError) throw error;
-  const code = networkCode(error);
+  const code = error instanceof NetworkError ? error.code : networkCode(error);
   const programming = error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError;
   if (code === null ? programming : PROGRAMMING_CODES.has(code)) throw error;
+  // c-ares gave up a little before the deadline: the same event for the user
+  if (code === 'ETIMEOUT') return { kind: 'timeout' };
   return { kind: 'network_error', code };
+}
+
+// The first problem of a configuration as a refusal.
+export function configRefusal(issues: readonly Issue[]): RefusedError {
+  return new RefusedError('config_invalid', { issue: issues[0]?.key ?? null });
 }
 
 export function refusal(error: RefusedError): Refusal {

@@ -1,13 +1,29 @@
 // Local servers and fakes: the tests need no internet and no names of the machine.
+import { getEventListeners } from 'node:events';
 import { type Server, type Socket, createServer } from 'node:net';
 import { type Clock, systemClock } from '../clock.ts';
 import { type Dialer, type DialTarget, nodeDialer } from '../dialer.ts';
 import type { DnsQuery, DnsTransport } from '../dns-transport.ts';
 import { type NetworkPolicySpec, createNetworkPolicy } from '../policy.ts';
+import type { HttpCheckOptions } from '../http.ts';
 import type { ProbeEnv } from '../types.ts';
 
 export const PUBLIC: NetworkPolicySpec = { addresses: { kind: 'public_only' }, denyCidrs: [], ports: 'any' };
 export const LOCAL: NetworkPolicySpec = { addresses: { kind: 'allow_list', cidrs: ['127.0.0.0/8', '::1/128'] }, denyCidrs: [], ports: 'any' };
+
+export const HTTP_OPTIONS: HttpCheckOptions = {
+  timeoutMs: 3000,
+  rules: { statusForms: 'single', looseTextEquality: false, jsonPathWithoutEquals: 'reject', maxMsBound: 'inclusive' },
+  redirects: { mode: 'none' },
+  body: { maxBytes: 64 * 1024, maxDecodedBytes: 128 * 1024, onExceeded: 'truncate' },
+  previewMaxChars: 1000,
+  latencyEnds: 'body',
+  userAgent: 'DozorTest/1',
+  maxHeaderChars: 8192,
+  minTlsVersion: 'TLSv1.2',
+  // the form of the address only: the tests use plain http and addresses
+  url: { via: 'agent', allowUnderscoreHosts: true },
+};
 
 // A public address the fake dialer leads to a local server.
 export const WWW = '93.184.215.14';
@@ -96,9 +112,16 @@ export function makeEnv(overrides: Partial<ProbeEnv> = {}): ProbeEnv {
     dialer: nodeDialer,
     policy: createNetworkPolicy(PUBLIC),
     families: [4, 6],
+    hideForbiddenNames: false,
     trust: { kind: 'system' },
     ...overrides,
   };
+}
+
+// Counts the listeners that are still attached to a signal.
+export function countedSignal(): { readonly signal: AbortSignal; readonly attached: () => number } {
+  const { signal } = new AbortController();
+  return { signal, attached: () => getEventListeners(signal, 'abort').length };
 }
 
 const running: { readonly server: Server; readonly sockets: Set<Socket> }[] = [];

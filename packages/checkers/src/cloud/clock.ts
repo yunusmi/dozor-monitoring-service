@@ -50,7 +50,8 @@ export function raceSignal<T>(work: Promise<T>, signal: AbortSignal, onLate: (va
   });
 }
 
-export const MAX_TIMEOUT_MS = 120_000;
+// the bound of timeout_ms in the contract
+export const MAX_TIMEOUT_MS = 600_000;
 
 export const isTimeout = (ms: unknown): ms is number =>
   typeof ms === 'number' && Number.isInteger(ms) && ms >= 1 && ms <= MAX_TIMEOUT_MS;

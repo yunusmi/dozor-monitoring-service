@@ -1,42 +1,26 @@
 // The response of a monitored service is customer data: it is cut to a small preview and cleaned of the check's own
 // secrets (a service may echo its request headers) and of what looks like credentials or personal data.
+// Order: invisible characters first (they split a secret without changing how it looks), then the secrets, then the cut.
 
 export const REDACTED = '[redacted]';
 const MIN_SECRET = 4;
 const MAX_PARTS = 200;
+// nodes of the search automaton; beyond it everything is hidden, so the cost has a bound
+const MAX_NEEDLE_CHARS = 65_536;
+// a secret may be escaped and the escape escaped again
+const DECODE_ROUNDS = 3;
+const MAX_VALUE = 4096;
 
-const htmlEscape = (s: string): string =>
-  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
-
-// The spellings a service may echo a value in.
-function variants(secret: string): readonly string[] {
-  const base64 = Buffer.from(secret, 'utf8').toString('base64').replace(/=+$/, '');
-  const json = JSON.stringify(secret).slice(1, -1);
-  const percent = encodeURIComponent(secret);
-  return [
-    secret,
-    json,
-    json.replaceAll('/', '\\/'),
-    percent,
-    percent.replaceAll('%20', '+'),
-    htmlEscape(secret),
-    base64,
-    base64.replaceAll('+', '-').replaceAll('/', '_'),
-  ];
-}
-
-// "Bearer abc" is a secret as a whole and in parts; Basic also carries the login and the password.
+// "Bearer abc" is secret because of "abc"; Basic also carries the password.
 function credentials(value: string): readonly string[] {
-  const list = [value.trim()];
   const scheme = /^\s*([A-Za-z][A-Za-z0-9_-]*)\s+(\S.*?)\s*$/.exec(value);
-  if (scheme !== null) {
-    const rest = scheme[2] ?? '';
-    list.push(rest);
-    if (scheme[1]?.toLowerCase() === 'basic') {
-      const decoded = Buffer.from(rest, 'base64').toString('utf8');
-      const colon = decoded.indexOf(':');
-      list.push(decoded, ...(colon === -1 ? [] : [decoded.slice(colon + 1)]));
-    }
+  if (scheme === null) return value.trim() === '' ? [] : [value.trim()];
+  const rest = scheme[2] ?? '';
+  const list = [rest];
+  if (scheme[1]?.toLowerCase() === 'basic') {
+    const decoded = Buffer.from(rest, 'base64').toString('utf8');
+    const colon = decoded.indexOf(':');
+    list.push(decoded, ...(colon === -1 ? [] : [decoded.slice(colon + 1)]));
   }
   return list.filter((text) => text.length > 0);
 }
@@ -48,6 +32,173 @@ const pairValues = (value: string): readonly string[] =>
     const text = eq > 0 ? pair.slice(eq + 1).trim().replace(/^"(.*)"$/, '$1') : '';
     return text.length >= MIN_SECRET ? [text] : [];
   });
+
+// Spellings that are not an escape of single characters (those are decoded in the text instead).
+function variants(secret: string): readonly string[] {
+  const utf8 = Buffer.from(secret, 'utf8');
+  // a header goes over the wire as latin-1 and may come back as bytes that are not UTF-8, or as UTF-8 read as latin-1
+  const latin1 = Buffer.from(secret, 'latin1');
+  return [
+    secret,
+    secret.replaceAll(' ', '+'),
+    ...[utf8, latin1].flatMap((bytes) => [bytes.toString('base64').replace(/=+$/, ''), bytes.toString('base64url'), bytes.toString('hex')]),
+    latin1.toString('utf8'),
+    utf8.toString('latin1'),
+  ];
+}
+
+const foldCase = (text: string): string => text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+
+interface Range {
+  readonly from: number;
+  readonly to: number;
+}
+
+// Aho-Corasick: all secrets are searched in one pass, whatever the text and the secrets look like.
+class Matcher {
+  readonly #next = new Map<number, number>();
+  readonly #fail: number[] = [0];
+  readonly #depth: number[] = [0];
+  // length of the longest secret that ends in the state
+  readonly #found: number[] = [0];
+
+  constructor(needles: readonly string[]) {
+    for (const needle of needles) this.#add(needle);
+    this.#link();
+  }
+
+  static #key(state: number, char: number): number {
+    return state * 65_536 + char;
+  }
+
+  #add(needle: string): void {
+    let state = 0;
+    for (let i = 0; i < needle.length; i += 1) {
+      const key = Matcher.#key(state, needle.charCodeAt(i));
+      let next = this.#next.get(key);
+      if (next === undefined) {
+        next = this.#depth.length;
+        this.#next.set(key, next);
+        this.#depth.push(i + 1);
+        this.#fail.push(0);
+        this.#found.push(0);
+      }
+      state = next;
+    }
+    this.#found[state] = Math.max(this.#found[state] ?? 0, needle.length);
+  }
+
+  #link(): void {
+    // breadth first: states were created needle by needle, so they are ordered by depth here
+    const edges = [...this.#next].map(([key, to]) => ({ from: Math.floor(key / 65_536), char: key % 65_536, to }));
+    edges.sort((a, b) => (this.#depth[a.to] ?? 0) - (this.#depth[b.to] ?? 0));
+    for (const { from, char, to } of edges) {
+      const fail = from === 0 ? 0 : this.#step(this.#fail[from] ?? 0, char);
+      this.#fail[to] = fail;
+      this.#found[to] = Math.max(this.#found[to] ?? 0, this.#found[fail] ?? 0);
+    }
+  }
+
+  #step(from: number, char: number): number {
+    for (let state = from; ; state = this.#fail[state] ?? 0) {
+      const next = this.#next.get(Matcher.#key(state, char));
+      if (next !== undefined) return next;
+      if (state === 0) return 0;
+    }
+  }
+
+  // `partialEnd`: the text was cut, so an ending that begins a secret counts as one.
+  find(text: string, partialEnd: boolean): readonly Range[] {
+    const ranges: Range[] = [];
+    let state = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      state = this.#step(state, text.charCodeAt(i));
+      const length = this.#found[state] ?? 0;
+      if (length > 0) ranges.push({ from: i + 1 - length, to: i + 1 });
+    }
+    const rest = this.#depth[state] ?? 0;
+    if (partialEnd && rest > 0) ranges.push({ from: text.length - rest, to: text.length });
+    return ranges;
+  }
+}
+
+const NAMED: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    excl: '!', quot: '"', num: '#', dollar: '$', percnt: '%', amp: '&', apos: "'", lpar: '(', rpar: ')', ast: '*', midast: '*', plus: '+', comma: ',',
+    period: '.', sol: '/', colon: ':', semi: ';', lt: '<', equals: '=', gt: '>', quest: '?', commat: '@', lsqb: '[', lbrack: '[', bsol: '\\',
+    rsqb: ']', rbrack: ']', hat: '^', lowbar: '_', underbar: '_', grave: '`', lcub: '{', lbrace: '{', verbar: '|', vert: '|', rcub: '}', rbrace: '}',
+    nbsp: ' ', tab: '\t', newline: '\n', hyphen: '-', dash: '-',
+  }),
+);
+
+// One escape of any kind, or a run of percent-encoded bytes. Every alternative is bounded.
+const ESCAPE =
+  /\\u([0-9a-f]{4})|\\u\{0{0,8}([0-9a-f]{1,6})\}|\\x([0-9a-f]{2})|\\(["'\\/`&<>=$.:@+-])|&#0{0,8}(\d{1,7});?|&#x0{0,8}([0-9a-f]{1,6});?|&([a-z]{2,8});?|((?:%[0-9a-f]{2}){1,64})/gi;
+
+function codePoint(text: string, radix: number): string | null {
+  const value = Number.parseInt(text, radix);
+  return value <= 0x10ffff ? String.fromCodePoint(value) : null;
+}
+
+function percentDecoded(run: string): string {
+  return Buffer.from(run.replaceAll('%', ''), 'hex').toString('utf8');
+}
+
+function escapeValue(match: RegExpExecArray): string | null {
+  const [, u4, braces, x2, simple, decimal, hex, named, percent] = match;
+  if (u4 !== undefined) return String.fromCharCode(Number.parseInt(u4, 16));
+  if (braces !== undefined) return codePoint(braces, 16);
+  if (x2 !== undefined) return codePoint(x2, 16);
+  if (simple !== undefined) return simple;
+  if (decimal !== undefined) return codePoint(decimal, 10);
+  if (hex !== undefined) return codePoint(hex, 16);
+  if (named !== undefined) return NAMED.get(named.toLowerCase()) ?? null;
+  return percent === undefined ? null : percentDecoded(percent);
+}
+
+// A text with the place in the source every character comes from.
+interface Mapped {
+  readonly text: string;
+  // text[i] stands for source[starts[i], ends[i])
+  readonly starts: readonly number[];
+  readonly ends: readonly number[];
+}
+
+function decodeRound(source: Mapped): Mapped | null {
+  const out: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const push = (text: string, from: number, to: number): void => {
+    for (let i = 0; i < text.length; i += 1) {
+      out.push(text.charAt(i));
+      starts.push(from);
+      ends.push(to);
+    }
+  };
+  let at = 0;
+  let changed = false;
+  const copy = (to: number): void => {
+    for (; at < to; at += 1) push(source.text.charAt(at), source.starts[at] ?? 0, source.ends[at] ?? 0);
+  };
+  for (const match of source.text.matchAll(ESCAPE)) {
+    const value = escapeValue(match);
+    if (value === null) continue;
+    copy(match.index);
+    at = match.index + match[0].length;
+    changed = true;
+    // invisible characters are dropped here as well: "&#8203;" inside a secret hides nothing
+    push(value.replace(INVISIBLE, ''), source.starts[match.index] ?? 0, source.ends[at - 1] ?? 0);
+  }
+  if (!changed) return null;
+  copy(source.text.length);
+  return { text: out.join(''), starts, ends };
+}
+
+const identity = (text: string): Mapped => ({
+  text,
+  starts: Array.from({ length: text.length }, (_, i) => i),
+  ends: Array.from({ length: text.length }, (_, i) => i + 1),
+});
 
 // Every pattern is linear: bounded repetition, or an unbounded one that cannot fail at the end.
 const GENERIC: readonly (readonly [RegExp, string])[] = [
@@ -62,59 +213,86 @@ const GENERIC: readonly (readonly [RegExp, string])[] = [
   [/[\w.%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/g, REDACTED],
 ];
 
-// Control and bidirectional formatting characters and lone surrogates, except line feed, carriage return and tab.
-const INVISIBLE = /[^\P{Cc}\n\r\t]|[\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu;
+// Characters that are not drawn: controls (except line feed, carriage return and tab), zero width, direction marks,
+// fillers, line and paragraph separators, lone surrogates.
+const INVISIBLE = /[^\P{Cc}\n\r\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
 // The second pass removes the half of a surrogate pair the cut may have left.
 export const cleanText = (text: string, maxChars: number): string =>
-  text.replace(INVISIBLE, '').slice(0, maxChars).replace(INVISIBLE, '');
+  text.slice(0, maxChars * 8).replace(INVISIBLE, '').slice(0, maxChars).replace(INVISIBLE, '');
+
+const maskGeneric = (text: string): string => GENERIC.reduce((clean, [pattern, replacement]) => clean.replace(pattern, replacement), text);
 
 export class Redactor {
-  readonly #pattern: RegExp | null;
-  readonly #needles: readonly string[];
+  readonly #matcher: Matcher | null;
+  readonly #longest: number;
   // a one-character "secret" cannot be found without destroying the text, thousands of them cannot be searched for
   readonly #hideAll: boolean;
 
   constructor(secrets: readonly string[]) {
     const whole = secrets.flatMap(credentials);
     const parts = [...new Set([...whole, ...secrets.flatMap(pairValues)])];
-    this.#hideAll = parts.length > MAX_PARTS || whole.some((text) => text.length < MIN_SECRET);
-    this.#needles = this.#hideAll ? [] : [...new Set(parts.flatMap(variants))].sort((a, b) => b.length - a.length);
-    const escaped = this.#needles.map((text) => text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&'));
-    this.#pattern = escaped.length === 0 ? null : new RegExp(escaped.join('|'), 'gi');
+    const needles = [...new Set(parts.flatMap(variants).map((text) => foldCase(text.replace(INVISIBLE, ''))))].filter((text) => text.length > 0);
+    const chars = needles.reduce((sum, text) => sum + text.length, 0);
+    this.#hideAll = parts.length > MAX_PARTS || chars > MAX_NEEDLE_CHARS || needles.some((text) => text.length < MIN_SECRET);
+    this.#longest = needles.reduce((max, text) => Math.max(max, text.length), 0);
+    this.#matcher = this.#hideAll || needles.length === 0 ? null : new Matcher(needles);
   }
 
-  // Own secrets only: short texts such as the value a condition compares.
-  secrets(text: string): string {
+  // Expects clean text.
+  #withoutSecrets(text: string, complete: boolean): string {
+    const matcher = this.#matcher;
+    if (matcher === null) return text;
+    let source = text;
+    if (!complete) {
+      // an escape cut in the middle would hide the beginning of a secret before it
+      const tail = Math.max(0, source.length - 48);
+      const escape = source.slice(tail).search(/[\\&%]/);
+      if (escape !== -1) source = source.slice(0, tail + escape);
+    }
+    const ranges: Range[] = [];
+    let view: Mapped | null = identity(source);
+    for (let round = 0; view !== null && round <= DECODE_ROUNDS; round += 1) {
+      const current: Mapped = view;
+      for (const { from, to } of matcher.find(foldCase(current.text), !complete)) {
+        ranges.push({ from: current.starts[from] ?? 0, to: current.ends[to - 1] ?? source.length });
+      }
+      view = round < DECODE_ROUNDS ? decodeRound(current) : null;
+    }
+    let result = '';
+    let at = 0;
+    let open = -1;
+    const flush = (): void => {
+      if (open !== -1) result += REDACTED;
+      open = -1;
+    };
+    for (const { from, to } of ranges.sort((a, b) => a.from - b.from || b.to - a.to)) {
+      if (from >= at || open === -1) {
+        flush();
+        result += source.slice(at, Math.max(at, from));
+        open = from;
+      }
+      at = Math.max(at, to);
+    }
+    flush();
+    return result + source.slice(at);
+  }
+
+  // Own secrets and everything that looks like one: short texts such as the value a condition compares.
+  value(text: string): string {
     if (this.#hideAll) return REDACTED;
-    return this.#pattern === null ? text : text.replace(this.#pattern, REDACTED);
+    const cut = text.slice(0, MAX_VALUE + this.#longest);
+    return maskGeneric(this.#withoutSecrets(cut.replace(INVISIBLE, ''), cut.length === text.length));
   }
 
   // `complete`: `text` is the whole body, so its end cannot be the first half of a secret.
   preview(text: string, complete: boolean, maxChars: number): string {
-    if (this.#hideAll) return text === '' ? '' : REDACTED;
-    // redaction shortens the text, so more than `maxChars` is cleaned before the cut
-    const window = text.slice(0, maxChars * 2 + (this.#needles[0]?.length ?? 0));
-    const whole = complete && window.length === text.length;
-    let clean = this.secrets(window);
-    if (!whole) clean = this.#withoutPartialEnd(clean);
-    for (const [pattern, replacement] of GENERIC) clean = clean.replace(pattern, replacement);
-    return cleanText(clean, maxChars);
-  }
-
-  // The text was cut somewhere: an ending that begins a secret is removed.
-  #withoutPartialEnd(text: string): string {
-    const lower = text.toLowerCase();
-    let cut = text.length;
-    for (const needle of this.#needles) {
-      const start = needle.toLowerCase();
-      for (let length = Math.min(start.length - 1, lower.length); length > 0; length -= 1) {
-        if (lower.endsWith(start.slice(0, length))) {
-          cut = Math.min(cut, text.length - length);
-          break;
-        }
-      }
-    }
-    return text.slice(0, cut);
+    if (this.#hideAll) return text === '' || maxChars === 0 ? '' : REDACTED;
+    // redaction shortens the text and invisible characters take room, so more than `maxChars` is taken before the cut
+    const raw = text.slice(0, (maxChars + this.#longest) * 8 + 1024);
+    const clean = raw.replace(INVISIBLE, '');
+    const window = clean.slice(0, (maxChars + this.#longest) * 2 + 256);
+    const whole = complete && raw.length === text.length && window.length === clean.length;
+    return cleanText(maskGeneric(this.#withoutSecrets(window, whole)), maxChars);
   }
 }

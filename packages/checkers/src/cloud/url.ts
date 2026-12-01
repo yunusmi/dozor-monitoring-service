@@ -1,6 +1,8 @@
 import { validateHttpPath } from '@dozor/core/checks';
+import { type BaseUrlOptions, joinEndpointUrl } from '@dozor/core/config';
 import { RefusedError } from './errors.ts';
 import { type Host, parseHost } from './host.ts';
+import type { RefusalReason } from './types.ts';
 
 const MAX_URL = 8192;
 
@@ -28,17 +30,33 @@ function parseUrl(text: string, base?: URL): URL {
   return new URL(text, base);
 }
 
-// full URL = service_envs.base_url + path (DATA_MODEL)
-export function checkTarget(baseUrl: string, path: string): Target {
+export type UrlRules = Omit<BaseUrlOptions, 'onboarding'>;
+
+// full URL = service_envs.base_url + path (DATA_MODEL); the form of both is decided by @dozor/core.
+export function joinIssue(baseUrl: string, path: string, rules: UrlRules): { readonly code: string } | { readonly url: string } {
+  if (typeof baseUrl !== 'string' || typeof path !== 'string') return { code: 'base_url_invalid' };
   const pathCheck = validateHttpPath(path);
-  if (!pathCheck.ok) throw new RefusedError('url_invalid', { issue: pathCheck.issues[0]?.key ?? null });
-  const base = parseUrl(baseUrl);
-  const target = targetOf(base);
-  if (/[?#\s\\\p{Cc}]/u.test(baseUrl)) throw new RefusedError('url_invalid');
-  const url = parseUrl(`${base.origin}${base.pathname.replace(/\/+$/, '')}${path}`);
-  // the path must not change where the request goes
-  if (url.origin !== base.origin) throw new RefusedError('url_invalid');
-  return { ...target, url };
+  if (!pathCheck.ok) return { code: pathCheck.issues[0]?.key ?? 'endpoint_path_invalid' };
+  const joined = joinEndpointUrl(baseUrl, path, { ...rules, onboarding: false });
+  return joined.ok ? { url: joined.url } : { code: joined.error };
+}
+
+const REASONS: ReadonlyMap<string, RefusalReason> = new Map<string, RefusalReason>([
+  ['base_url_scheme_unsupported', 'scheme_forbidden'],
+  ['base_url_https_required', 'scheme_forbidden'],
+  ['base_url_has_credentials', 'credentials_in_url'],
+  ['base_url_ip_literal', 'host_invalid'],
+]);
+
+export function checkTarget(baseUrl: string, path: string, rules: UrlRules): Target {
+  const joined = joinIssue(baseUrl, path, rules);
+  if ('code' in joined) throw new RefusedError(REASONS.get(joined.code) ?? 'url_invalid', { issue: joined.code });
+  const base = targetOf(parseUrl(baseUrl.trim()));
+  const target = targetOf(parseUrl(joined.url));
+  // the path must change neither the origin nor leave the base path, also after the parser has resolved dot segments
+  const root = `${base.url.pathname.replace(/\/+$/, '')}/`;
+  if (target.url.origin !== base.url.origin || !target.url.pathname.startsWith(root)) throw new RefusedError('url_invalid');
+  return target;
 }
 
 export function redirectTarget(from: Target, location: string, allowDowngrade: boolean): Target {

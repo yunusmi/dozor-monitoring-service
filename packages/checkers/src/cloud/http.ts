@@ -14,15 +14,16 @@ import {
   validateHttpExpect,
 } from '@dozor/core/checks';
 import type { Socket } from 'node:net';
-import { Client, type Dispatcher } from 'undici';
-import { type Body, type BodyLimits, readBody, validBodyLimits } from './body.ts';
+import type { SecureVersion } from 'node:tls';
+import { type Body, type BodyLimits, decodeBody, validBodyLimits } from './body.ts';
 import { Deadline, isTimeout, raceSignal } from './clock.ts';
-import { type MutablePhases, assertEnv, connectGuarded, emptyPhases, handshake, roundPhases } from './connect.ts';
-import { NetworkError, RefusedError, failure, problemOf, refusal } from './errors.ts';
-import { type CheckHeader, secretValues, validUserAgent, validateHeaders } from './headers.ts';
+import { type MutablePhases, assertEnv, connectGuarded, emptyPhases, handshake, roundPhases, trustIssues } from './connect.ts';
+import { NetworkError, configRefusal, failure, problemOf, refusal } from './errors.ts';
+import { type CheckHeader, MAX_HEADER_CHARS, secretValues, validUserAgent, validateHeaders } from './headers.ts';
 import { Redactor } from './redact.ts';
 import type { Cancelled, Failure, Phases, ProbeEnv, Refusal } from './types.ts';
-import { type Target, checkTarget, redirectTarget } from './url.ts';
+import { type Target, type UrlRules, checkTarget, joinIssue, redirectTarget } from './url.ts';
+import { type WireRequest, type WireResponse, exchange } from './wire.ts';
 
 export const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
@@ -50,6 +51,12 @@ export interface HttpCheckOptions {
   // where the response time (max_ms, latency_ms) ends
   readonly latencyEnds: 'headers' | 'body';
   readonly userAgent: string;
+  // names and values of the custom headers together, at most MAX_HEADER_CHARS
+  readonly maxHeaderChars: number;
+  // the oldest accepted version for https
+  readonly minTlsVersion: 'TLSv1.2' | 'TLSv1.3';
+  // the form of base URLs (Q-39); which addresses may be reached is the policy's decision
+  readonly url: UrlRules;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -91,17 +98,22 @@ export type HttpCheckResult = HttpResponseResult | HttpFailure | HttpRefusal | C
 
 export const MAX_REDIRECTS = 10;
 export const MAX_PREVIEW_CHARS = 16_384;
-const MAX_RESPONSE_HEADERS = 16_384;
 
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
 const isIntBetween = (n: unknown, min: number, max: number): boolean => typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max;
 
+// The path of an endpoint before it is saved, when the base URL is not known yet or belongs to several environments.
+export function validateHttpUrl(baseUrl: string, path: string, rules: UrlRules): readonly Issue[] {
+  const joined = joinIssue(baseUrl, path, rules);
+  return 'code' in joined ? [{ key: joined.code, params: {} }] : [];
+}
+
 export function validateHttpCheck(config: HttpCheckConfig, options: HttpCheckOptions): readonly Issue[] {
   const issues: Issue[] = [];
   const invalid = (what: string): void => void issues.push({ key: `checks.config.${what}_invalid`, params: {} });
   if (!HTTP_METHODS.includes(config.method)) invalid('method');
-  issues.push(...validateHeaders(config.headers));
+  issues.push(...validateHeaders(config.headers, options.maxHeaderChars));
   const { rules } = options;
   if (
     (rules.statusForms !== 'single' && rules.statusForms !== 'single_list_class') ||
@@ -128,87 +140,76 @@ export function validateHttpCheck(config: HttpCheckConfig, options: HttpCheckOpt
   if (!isIntBetween(options.previewMaxChars, 0, MAX_PREVIEW_CHARS)) invalid('preview');
   if (options.latencyEnds !== 'headers' && options.latencyEnds !== 'body') invalid('latency');
   if (!validUserAgent(options.userAgent)) invalid('user_agent');
+  if (!isIntBetween(options.maxHeaderChars, 0, MAX_HEADER_CHARS)) invalid('header_limit');
+  const versions: readonly SecureVersion[] = ['TLSv1.2', 'TLSv1.3'];
+  if (!versions.includes(options.minTlsVersion)) invalid('tls_version');
+  const { url } = options;
+  if ((url.via !== 'cloud' && url.via !== 'agent') || typeof url.allowUnderscoreHosts !== 'boolean') invalid('url_rules');
   return issues;
 }
 
 interface Exchange {
-  readonly status: number;
-  readonly headers: Dispatcher.ResponseData['headers'];
-  readonly stream: Dispatcher.ResponseData['body'];
+  readonly response: WireResponse;
   readonly tlsVersion: string | null;
   readonly close: () => void;
 }
 
 // One request on one connection that is closed afterwards: nothing is shared between checks or customers.
-async function exchange(
+async function send(
   env: ProbeEnv,
   target: Target,
   method: HttpMethod,
-  headers: Record<string, string>,
+  headers: readonly CheckHeader[],
+  options: HttpCheckOptions,
   deadline: Deadline,
   phases: MutablePhases,
 ): Promise<Exchange> {
   let connection: Socket = await connectGuarded(env, target.host, target.port, deadline, phases);
   let tlsVersion: string | null = null;
   if (target.secure) {
-    const tls = await handshake(env, connection, { host: target.host, minVersion: 'TLSv1.2', ciphers: null, mode: 'verify' }, deadline, phases);
+    const tls = await handshake(env, connection, { host: target.host, minVersion: options.minTlsVersion, ciphers: null, mode: 'verify' }, deadline, phases);
     // read now: a closed connection does not know its version any more
     tlsVersion = tls.getProtocol();
     connection = tls;
   }
-  let handedOver = false;
-  const client = new Client(target.url.origin, {
-    // undici gets the checked connection and cannot open another one
-    connect: (_options, callback) => {
-      const first = !handedOver;
-      handedOver = true;
-      // undici does not expect the answer inside the call
-      process.nextTick(() => {
-        if (first && !connection.destroyed) callback(null, connection);
-        else callback(new NetworkError('ECONNRESET'), null);
-      });
-    },
-    pipelining: 1,
-    allowH2: false,
-    maxHeaderSize: MAX_RESPONSE_HEADERS,
-    // the deadline of the check covers all of them
-    headersTimeout: 0,
-    bodyTimeout: 0,
-  });
-  const close = (): void => {
-    connection.destroy();
-    // the requests of this client are over, there is nothing left to report
-    client.destroy().catch(() => undefined);
-  };
+  const socket = connection;
+  const close = (): void => void socket.destroy();
   try {
     deadline.assertRunning();
     const startedAt = env.clock.monotonicMs();
-    const request = client.request({
+    const request: WireRequest = {
       method,
       path: `${target.url.pathname}${target.url.search}`,
-      headers,
-      signal: deadline.signal,
-      reset: true, // Connection: close
-      ...(method === 'GET' || method === 'HEAD' ? {} : { body: '' }),
+      headers: requestHeaders(target, method, headers, options.userAgent),
+      maxBytes: options.body.maxBytes,
+    };
+    const answer = exchange(socket, request, () => {
+      phases.ttfb = env.clock.monotonicMs() - startedAt;
     });
-    const response = await raceSignal(request, deadline.signal, (late) => late.body.on('error', () => undefined).destroy());
-    phases.ttfb = env.clock.monotonicMs() - startedAt;
-    // destroying an unread body emits an error nobody waits for
-    response.body.on('error', () => undefined);
-    return { status: response.statusCode, headers: response.headers, stream: response.body, tlsVersion, close };
+    return { response: await raceSignal(answer, deadline.signal), tlsVersion, close };
   } catch (error) {
     close();
     throw error;
   }
 }
 
-const single = (header: string | string[] | undefined): string | null =>
-  typeof header === 'string' ? header : Array.isArray(header) ? (header.length === 1 ? (header[0] ?? null) : null) : null;
+// Methods that promise a body: without a length some servers wait for one or answer 411.
+const WITH_BODY: ReadonlySet<HttpMethod> = new Set<HttpMethod>(['POST', 'PUT', 'PATCH']);
 
-function requestHeaders(headers: readonly CheckHeader[], userAgent: string): Record<string, string> {
-  const result: Record<string, string> = { 'user-agent': userAgent, accept: '*/*', 'accept-encoding': 'gzip, br' };
-  for (const { name, value } of headers) result[name.toLowerCase()] = value;
-  return result;
+function requestHeaders(target: Target, method: HttpMethod, headers: readonly CheckHeader[], userAgent: string): readonly (readonly [string, string])[] {
+  const own = new Set(headers.map(({ name }) => name.toLowerCase()));
+  const standard: readonly (readonly [string, string])[] = [
+    ['User-Agent', userAgent],
+    ['Accept', '*/*'],
+    ['Accept-Encoding', 'gzip, br'],
+  ];
+  return [
+    ['Host', target.url.host],
+    ...standard.filter(([name]) => !own.has(name.toLowerCase())),
+    ...headers.map(({ name, value }) => [name, value] as const),
+    ...(WITH_BODY.has(method) ? [['Content-Length', '0'] as const] : []),
+    ['Connection', 'close'],
+  ];
 }
 
 const sum = (list: readonly (number | null)[]): number | null =>
@@ -250,8 +251,8 @@ function withoutSecrets(evaluation: HttpEvaluation, expect: HttpExpect, body: Js
     typeof value === 'object' && value !== null
       ? describeValue(value)
       : typeof value === 'string'
-        ? describeValue(redactor.secrets(value))
-        : redactor.secrets(describeValue(value));
+        ? describeValue(redactor.value(value))
+        : redactor.value(describeValue(value));
   const actual = found?.found === true ? describe(found.value) : null;
   const expected = expect.equals === undefined ? null : describe(expect.equals);
   const conditions = evaluation.conditions.map((c): HttpCondition => (c.kind === 'json_path' ? { ...c, expected, actual: c.actual === null ? null : actual } : c));
@@ -262,14 +263,14 @@ function withoutSecrets(evaluation: HttpEvaluation, expect: HttpExpect, body: Js
     params.expected = expected;
     params.actual = actual;
   }
-  if (typeof params.path === 'string') params.path = redactor.secrets(params.path);
+  if (typeof params.path === 'string') params.path = redactor.value(params.path);
   return { error: { ...error, params }, conditions };
 }
 
 export async function runHttpCheck(env: ProbeEnv, config: HttpCheckConfig, options: HttpCheckOptions): Promise<HttpCheckResult> {
   assertEnv(env);
-  const issues = validateHttpCheck(config, options);
-  if (issues.length > 0) return { ...refusal(new RefusedError('config_invalid', { issue: issues[0]?.key ?? null })), conditions: [] };
+  const issues = [...validateHttpCheck(config, options), ...trustIssues(env.trust)];
+  if (issues.length > 0) return { ...refusal(configRefusal(issues)), conditions: [] };
 
   const deadline = new Deadline(env.clock, options.timeoutMs, options.signal);
   const redactor = new Redactor(secretValues(config.headers));
@@ -286,39 +287,40 @@ export async function runHttpCheck(env: ProbeEnv, config: HttpCheckConfig, optio
 
   try {
     deadline.assertRunning();
-    let target = checkTarget(config.baseUrl, config.path);
+    let target = checkTarget(config.baseUrl, config.path, options.url);
     let { method } = config;
-    let headers = requestHeaders(config.headers, options.userAgent);
+    let { headers } = config;
 
     for (;;) {
       const phases = emptyPhases();
       allPhases.push(phases);
-      open = await exchange(env, target, method, headers, deadline, phases);
-      hops.push({ status: open.status, phases: roundPhases(phases) });
+      open = await send(env, target, method, headers, options, deadline, phases);
+      const { status, location, contentEncoding } = open.response;
+      hops.push({ status, phases: roundPhases(phases) });
 
-      const location = open.headers.location;
-      if (options.redirects.mode === 'follow' && REDIRECT_STATUSES.has(open.status) && location !== undefined) {
+      if (options.redirects.mode === 'follow' && REDIRECT_STATUSES.has(status) && location.length > 0) {
         open.close();
         if (hops.length > options.redirects.max) throw new NetworkError('ERR_TOO_MANY_REDIRECTS');
-        const next = single(location);
-        if (next === null) throw new NetworkError('ERR_BAD_REDIRECT');
+        const [next] = location;
+        if (next === undefined || location.length > 1) throw new NetworkError('ERR_BAD_REDIRECT');
         const following = redirectTarget(target, next, options.redirects.allowDowngrade);
         // the headers of the check belong to its origin; another origin gets none of them, also on the way back
-        if (following.url.origin !== target.url.origin) headers = requestHeaders([], options.userAgent);
-        method = redirectMethod(method, open.status);
+        if (following.url.origin !== target.url.origin) headers = [];
+        method = redirectMethod(method, status);
         target = following;
         continue;
       }
 
       const headersAt = deadline.elapsedMs;
-      const encoding = open.headers['content-encoding'];
-      const body = await readBody(open.stream, Array.isArray(encoding) ? encoding.join(',') : (encoding ?? ''), options.body, deadline.signal);
-      const elapsedMs = Math.round(options.latencyEnds === 'headers' ? headersAt : deadline.elapsedMs);
+      const wire = await raceSignal(open.response.body, deadline.signal);
+      const bodyAt = deadline.elapsedMs;
+      const body = await decodeBody(wire, contentEncoding, options.body, deadline.signal);
+      const elapsedMs = Math.round(options.latencyEnds === 'headers' ? headersAt : bodyAt);
       // an answer that arrived after the deadline does not count, even if the timer has not fired yet
       deadline.assertRunning();
 
       const json: JsonBody = expect.json_path === undefined ? { valid: false } : parseJson(body);
-      const evaluation = evaluate({ kind: 'response', status: open.status, elapsedMs, body: json });
+      const evaluation = evaluate({ kind: 'response', status, elapsedMs, body: json });
       const tooLarge = body.state === 'truncated' && options.body.onExceeded === 'fail';
       const tooLargeError: CheckError = { key: 'checks.http.body_too_large', text: null, params: { maxBytes: options.body.maxBytes, maxDecodedBytes: options.body.maxDecodedBytes } };
       return {
@@ -326,7 +328,7 @@ export async function runHttpCheck(env: ProbeEnv, config: HttpCheckConfig, optio
         ok: evaluation.ok && !tooLarge,
         error: evaluation.error ?? (tooLarge ? tooLargeError : null),
         conditions: evaluation.conditions,
-        status: open.status,
+        status,
         latencyMs: elapsedMs,
         phases: totalPhases(allPhases),
         hops,

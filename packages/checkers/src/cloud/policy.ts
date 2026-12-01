@@ -1,4 +1,4 @@
-import { type Cidr, type IpAddress, cidrContains, classifyIp, parseCidr } from './ip.ts';
+import { type Cidr, type IpAddress, type IpClass, cidrContains, classifyIp, parseCidr } from './ip.ts';
 
 export type PortRule = number | readonly [from: number, to: number];
 
@@ -37,35 +37,50 @@ function parsePorts(ports: NetworkPolicySpec['ports']): readonly (readonly [numb
   });
 }
 
-// A class with private state: an object that only looks like a policy cannot be passed in its place.
+// How narrow an allowed network must be to open addresses that a wide one would open by accident: cloud credentials
+// only by an exact host route, link-local ones (metadata of clouds this list does not know) only by a link-local network.
+function narrowEnough(kind: IpClass, cidr: Cidr): boolean {
+  if (kind === 'metadata') return cidr.prefix === (cidr.family === 4 ? 32 : 128);
+  return kind !== 'link_local' || cidr.prefix >= (cidr.family === 4 ? 16 : 10);
+}
+
+// The decision is made from private state by static functions: an object that only looks like a policy, a subclass
+// or a patched method cannot take its place.
 export class NetworkPolicy {
   readonly #allow: readonly Cidr[] | null;
   readonly #deny: readonly Cidr[];
   readonly #ports: readonly (readonly [number, number])[];
 
   constructor(spec: NetworkPolicySpec) {
+    if (new.target !== NetworkPolicy) throw new TypeError('NetworkPolicy cannot be extended');
     const { addresses } = spec;
     if (addresses.kind === 'public_only') this.#allow = null;
     else if (addresses.kind === 'allow_list') this.#allow = parseAll(addresses.cidrs, 'addresses.cidrs');
     else throw new RangeError('addresses: unknown kind');
     this.#deny = parseAll(spec.denyCidrs, 'denyCidrs');
     this.#ports = parsePorts(spec.ports);
+    Object.freeze(this);
   }
 
-  allowsAddress(ip: IpAddress): boolean {
+  static isPolicy(value: unknown): value is NetworkPolicy {
+    return typeof value === 'object' && value !== null && #ports in value;
+  }
+
+  static allowsAddress(policy: NetworkPolicy, ip: IpAddress): boolean {
     const kind = classifyIp(ip);
     if (NEVER.has(kind) || (ip.family === 4 && ip.value === BROADCAST)) return false;
-    if (this.#deny.some((cidr) => cidrContains(cidr, ip))) return false;
-    if (this.#allow === null) return kind === 'public';
-    // a wide network must not open the cloud credentials by accident: metadata only as an exact host route
-    const hostRoute = ip.family === 4 ? 32 : 128;
-    return this.#allow.some((cidr) => cidrContains(cidr, ip) && (kind !== 'metadata' || cidr.prefix === hostRoute));
+    if (policy.#deny.some((cidr) => cidrContains(cidr, ip))) return false;
+    if (policy.#allow === null) return kind === 'public';
+    return policy.#allow.some((cidr) => cidrContains(cidr, ip) && narrowEnough(kind, cidr));
   }
 
-  allowsPort(port: number): boolean {
-    return isPort(port) && this.#ports.some(([from, to]) => port >= from && port <= to);
+  static allowsPort(policy: NetworkPolicy, port: number): boolean {
+    return isPort(port) && policy.#ports.some(([from, to]) => port >= from && port <= to);
   }
 }
+
+Object.freeze(NetworkPolicy);
+Object.freeze(NetworkPolicy.prototype);
 
 export function createNetworkPolicy(spec: NetworkPolicySpec): NetworkPolicy {
   return new NetworkPolicy(spec);

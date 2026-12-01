@@ -1,3 +1,5 @@
+import type { Issue } from '@dozor/core/checks';
+import { X509Certificate } from 'node:crypto';
 import type { Socket } from 'node:net';
 import { type PeerCertificate, type SecureVersion, type TLSSocket, checkServerIdentity, connect as tlsConnect } from 'node:tls';
 import { type Deadline, raceSignal } from './clock.ts';
@@ -18,24 +20,47 @@ export const roundPhases = (p: Phases): Phases => ({ dns: round(p.dns), tcp: rou
 
 // A wrong environment is a mistake of the program and must never turn into a weaker check.
 export function assertEnv(env: ProbeEnv): void {
-  if (!(env.policy instanceof NetworkPolicy)) throw new RangeError('policy: create it with createNetworkPolicy');
+  if (!NetworkPolicy.isPolicy(env.policy)) throw new RangeError('policy: create it with createNetworkPolicy');
   if (env.families.length === 0 || env.families.some((family) => family !== 4 && family !== 6)) {
     throw new RangeError('families: 4 and 6 only');
   }
+  if (typeof env.hideForbiddenNames !== 'boolean') throw new RangeError('hideForbiddenNames: true or false');
   const { trust } = env;
   if (trust.kind !== 'system' && (trust.kind !== 'custom' || trust.ca.length === 0)) throw new RangeError('trust: no authorities');
 }
 
+// Authorities come from the customer (a CA secret), so a broken one is a mistake of the configuration: OpenSSL would
+// skip it silently and every certificate would look untrusted.
+export function trustIssues(trust: ProbeEnv['trust']): readonly Issue[] {
+  if (trust.kind === 'system') return [];
+  const readable = trust.ca.every((bundle) => {
+    const blocks = typeof bundle === 'string' ? (bundle.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? []) : [];
+    return (
+      blocks.length > 0 &&
+      blocks.every((block) => {
+        try {
+          return new X509Certificate(block).raw.length > 0;
+        } catch (error) {
+          if (error instanceof Error) return false; // OpenSSL could not read it, which is the answer
+          throw error;
+        }
+      })
+    );
+  });
+  return readable ? [] : [{ key: 'checks.config.ca_invalid', params: {} }];
+}
+
 export const MAX_ADDRESSES = 64;
 const MAX_DIAL_ATTEMPTS = 4;
+// RFC 8305, "resolution delay": how long an answer of one family waits for the other one
+const RESOLUTION_DELAY_MS = 50;
 
 type FamilyAnswer = { readonly ok: true; readonly texts: readonly string[] } | { readonly ok: false; readonly code: string };
 
-async function askFamily(env: ProbeEnv, name: string, type: 'A' | 'AAAA', deadline: Deadline): Promise<FamilyAnswer> {
+async function askFamily(env: ProbeEnv, name: string, family: 4 | 6, timeoutMs: number, signal: AbortSignal): Promise<FamilyAnswer> {
   try {
-    const timeoutMs = Math.max(1, Math.ceil(deadline.remainingMs));
-    const answer = env.dns.query({ name, type, server: null, timeoutMs, signal: deadline.signal });
-    return { ok: true, texts: await raceSignal(answer, deadline.signal) };
+    const answer = env.dns.query({ name, type: family === 4 ? 'A' : 'AAAA', server: null, timeoutMs, signal });
+    return { ok: true, texts: await raceSignal(answer, signal) };
   } catch (error) {
     const code = error instanceof Error ? networkCode(error) : null;
     if (code === null) throw error;
@@ -43,8 +68,34 @@ async function askFamily(env: ProbeEnv, name: string, type: 'A' | 'AAAA', deadli
   }
 }
 
+// Only the families that may be dialled are asked: a broken AAAA must not fail a check over IPv4. With two families
+// the first useful answer waits a moment for the other, not until the deadline; what arrives later is never dialled.
+async function askFamilies(env: ProbeEnv, name: string, deadline: Deadline): Promise<readonly FamilyAnswer[]> {
+  const stop = new AbortController();
+  const signal = AbortSignal.any([deadline.signal, stop.signal]);
+  const timeoutMs = Math.max(1, Math.ceil(deadline.remainingMs));
+  const answers: FamilyAnswer[] = [];
+  let stopTimer = (): void => undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const families = [...new Set(env.families)];
+      for (const family of families) {
+        askFamily(env, name, family, timeoutMs, signal).then((answer) => {
+          answers.push(answer);
+          if (answers.length === families.length) resolve();
+          else if (answer.ok && answer.texts.length > 0) stopTimer = env.clock.startTimer(RESOLUTION_DELAY_MS, resolve);
+        }, reject);
+      }
+    });
+    return [...answers];
+  } finally {
+    stopTimer();
+    stop.abort();
+  }
+}
+
 // Resolves a host and checks EVERY answer: one forbidden address refuses the whole name, otherwise a mixed answer
-// would let an attacker retry until the forbidden one is picked.
+// would let an attacker retry until the forbidden one is picked. Only what is returned here is ever dialled.
 export async function resolveGuarded(
   env: ProbeEnv,
   host: Host,
@@ -52,23 +103,25 @@ export async function resolveGuarded(
   phases: MutablePhases,
 ): Promise<readonly IpAddress[]> {
   if (host.kind === 'ip') {
-    if (!env.policy.allowsAddress(host.ip)) throw new RefusedError('address_forbidden');
+    if (!NetworkPolicy.allowsAddress(env.policy, host.ip)) throw new RefusedError('address_forbidden');
     return [host.ip];
   }
   const startedAt = env.clock.monotonicMs();
-  const answers = await Promise.all([askFamily(env, host.name, 'A', deadline), askFamily(env, host.name, 'AAAA', deadline)]);
+  const answers = await askFamilies(env, host.name, deadline);
   phases.dns = env.clock.monotonicMs() - startedAt;
+  const forbidden = (): Error => (env.hideForbiddenNames ? new NetworkError('ENOTFOUND') : new RefusedError('address_forbidden'));
   const texts = answers.flatMap((answer) => (answer.ok ? answer.texts : []));
-  if (texts.length > MAX_ADDRESSES) throw new RefusedError('address_forbidden');
+  if (texts.length > MAX_ADDRESSES) throw forbidden();
   const addresses = texts.map((text) => {
     const ip = parseIp(text);
-    if (ip === null || !env.policy.allowsAddress(ip)) throw new RefusedError('address_forbidden');
+    if (ip === null || !NetworkPolicy.allowsAddress(env.policy, ip)) throw forbidden();
     return ip;
   });
   if (addresses.length === 0) {
     const codes = answers.map((answer) => (answer.ok ? 'ENODATA' : answer.code));
     // "no record of this type" says less than any other failure
-    throw new NetworkError(codes.find((code) => code !== 'ENODATA') ?? 'ENODATA');
+    const code = codes.find((c) => c !== 'ENODATA') ?? 'ENODATA';
+    throw new NetworkError(env.hideForbiddenNames && code === 'ENODATA' ? 'ENOTFOUND' : code);
   }
   return addresses;
 }
@@ -106,7 +159,7 @@ export async function connectGuarded(
   phases: MutablePhases,
 ): Promise<Socket> {
   deadline.assertRunning();
-  if (!env.policy.allowsPort(port)) throw new RefusedError('port_forbidden', { port });
+  if (!NetworkPolicy.allowsPort(env.policy, port)) throw new RefusedError('port_forbidden', { port });
   const addresses = await resolveGuarded(env, host, deadline, phases);
   deadline.assertRunning();
   const startedAt = env.clock.monotonicMs();
@@ -122,6 +175,30 @@ export interface TlsOptions {
   readonly ciphers: string | null;
   // verify: refuse an untrusted chain or a foreign name. inspect: finish the handshake, the caller reports.
   readonly mode: 'verify' | 'inspect';
+}
+
+// Node calls this inside a socket event and itself throws on names it cannot parse: there an exception ends the process.
+export function identityError(host: Host, certificate: PeerCertificate): Error | undefined {
+  try {
+    return checkServerIdentity(hostText(host), certificate);
+  } catch (error) {
+    return error instanceof Error ? error : new NetworkError('ERR_TLS_CERT_ALTNAME_INVALID');
+  }
+}
+
+// The same event reads the certificate into an object before anybody can look at it; a certificate that cannot be read
+// has no names and matches nothing.
+function guardCertificateReader(tls: TLSSocket): void {
+  const read = tls.getPeerCertificate.bind(tls);
+  const guarded = (detailed?: boolean): PeerCertificate => {
+    try {
+      return detailed === true ? read(true) : read(false);
+    } catch (error) {
+      tls.destroy(error instanceof Error ? error : new NetworkError('ERR_NO_CERTIFICATE'));
+      return Object.create(null) as PeerCertificate;
+    }
+  };
+  Object.defineProperty(tls, 'getPeerCertificate', { value: guarded });
 }
 
 // Takes over `socket`: on failure it is destroyed.
@@ -147,10 +224,10 @@ export async function handshake(
         ...(trust.kind === 'custom' ? { ca: [...trust.ca] } : {}),
         // explicit: NODE_TLS_REJECT_UNAUTHORIZED must not decide
         rejectUnauthorized: mode === 'verify',
-        checkServerIdentity: (_name: string, certificate: PeerCertificate) =>
-          mode === 'verify' ? checkServerIdentity(hostText(host), certificate) : undefined,
+        checkServerIdentity: (_name: string, certificate: PeerCertificate) => (mode === 'verify' ? identityError(host, certificate) : undefined),
       }),
     );
+    guardCertificateReader(tls);
     tls.once('error', reject);
     tls.once('close', () => reject(new NetworkError('ECONNRESET')));
     tls.once('secureConnect', () => resolve(tls));

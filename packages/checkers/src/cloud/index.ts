@@ -12,7 +12,9 @@ export {
 export { type IpAddress, type IpClass, classifyIp, parseCidr, parseIp } from './ip.ts';
 export { type Host, parseHost } from './host.ts';
 export { NetworkPolicy, type NetworkPolicySpec, type PortRule, createNetworkPolicy } from './policy.ts';
-export { type CheckHeader, validateHeaders } from './headers.ts';
+export { type CheckHeader, MAX_HEADER_CHARS, validateHeaders } from './headers.ts';
+export type { UrlRules } from './url.ts';
+export { type ContractConfig, toDnsConfig, toHttpConfig, toSslConfig, toTcpConfig } from './contract.ts';
 export type { Body, BodyLimits } from './body.ts';
 export {
   HTTP_METHODS,
@@ -26,6 +28,7 @@ export {
   type HttpResponseResult,
   runHttpCheck,
   validateHttpCheck,
+  validateHttpUrl,
 } from './http.ts';
 export {
   type OptionalSslIssue,
@@ -38,6 +41,7 @@ export {
   type SslIssueKind,
   type SslReport,
   runSslCheck,
+  validateSslCheck,
 } from './ssl.ts';
 export {
   type DnsAnswerResult,
@@ -46,5 +50,6 @@ export {
   type DnsCheckResult,
   type DnsCondition,
   runDnsCheck,
+  validateDnsCheck,
 } from './dns.ts';
-export { type TcpCheckConfig, type TcpCheckOptions, type TcpCheckResult, type TcpConnected, runTcpCheck } from './tcp.ts';
+export { type TcpCheckConfig, type TcpCheckOptions, type TcpCheckResult, type TcpConnected, runTcpCheck, validateTcpCheck } from './tcp.ts';

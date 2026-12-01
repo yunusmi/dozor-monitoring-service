@@ -6,7 +6,7 @@ import { createNetworkPolicy } from './policy.ts';
 import { CodeError, FakeDns, LOCAL, ManualClock, PUBLIC, makeEnv } from './testing/fakes.ts';
 import type { ProbeEnv } from './types.ts';
 
-const OPTIONS: DnsCheckOptions = { timeoutMs: 2000, cidrMatch: 'all', maxMsBound: 'inclusive' };
+const OPTIONS: DnsCheckOptions = { timeoutMs: 2000, defaultResolver: { kind: 'server', resolver: '9.9.9.9' }, cidrMatch: 'all', maxMsBound: 'inclusive' };
 const CONFIG: DnsCheckConfig = { name: 'gateway.example.com', type: 'A', resolver: '1.1.1.1', expect_cidr: '84.201.0.0/16', max_ms: 300 };
 
 const check = (
@@ -147,6 +147,31 @@ describe('failures', () => {
   });
 });
 
+describe('optional parts of the contract', () => {
+  it('without max_ms any time is fine', async () => {
+    const clock = new ManualClock();
+    const dns = { query: () => (clock.advance(1999), Promise.resolve(['84.201.1.1'])) };
+    expect(await check({}, { max_ms: undefined }, {}, { clock, dns })).toMatchObject({ ok: true, conditions: [{ kind: 'expect_cidr' }] });
+  });
+
+  it('without a resolver the default one of the caller is asked', async () => {
+    const dns = new FakeDns({ 'A gateway.example.com': ['84.201.1.1'] });
+    expect(await check({}, { resolver: undefined }, {}, { dns })).toMatchObject({ ok: true });
+    expect(dns.queries.map((q) => q.server)).toEqual([{ address: '9.9.9.9', port: 53 }]);
+  });
+
+  it('the default server is under the policy too', async () => {
+    const options = { defaultResolver: { kind: 'server', resolver: '10.0.0.53' } };
+    expect(await check({}, { resolver: undefined }, options)).toMatchObject({ kind: 'refused', reason: 'address_forbidden' });
+  });
+
+  it('the resolver of the machine only when the caller says so', async () => {
+    const dns = new FakeDns({ 'A gateway.example.com': ['84.201.1.1'] });
+    expect(await check({}, { resolver: undefined }, { defaultResolver: { kind: 'machine' } }, { dns })).toMatchObject({ ok: true });
+    expect(dns.queries.map((q) => q.server)).toEqual([null]);
+  });
+});
+
 describe('the resolver is under the same policy', () => {
   it.each<readonly [string, string]>([
     ['127.0.0.1', 'address_forbidden'], ['127.0.0.1:53', 'address_forbidden'], ['127.0.0.1:5353', 'port_forbidden'], ['10.0.0.2', 'address_forbidden'], ['169.254.169.253', 'address_forbidden'],
@@ -186,11 +211,14 @@ describe('the resolver is under the same policy', () => {
 describe('configuration', () => {
   it.each<readonly [string, object, object, string]>([
     ['an address as a name', { name: '1.1.1.1' }, {}, 'host_invalid'], ['a bad name', { name: 'a..b' }, {}, 'host_invalid'], ['no name', { name: undefined }, {}, 'host_invalid'],
-    ['no resolver', { resolver: undefined }, {}, 'host_invalid'],
+    ['resolver null', { resolver: null }, {}, 'config_invalid'],
+    ['default resolver', { resolver: undefined }, { defaultResolver: { kind: 'server', resolver: 'a b' } }, 'host_invalid'],
+    ['unused default resolver', {}, { defaultResolver: { kind: 'server', resolver: 'a b' } }, 'config_invalid'],
+    ['kind of the default resolver', {}, { defaultResolver: { kind: 'any' } }, 'config_invalid'],
     ['type', { type: 'ANY' }, {}, 'config_invalid'], ['lower case type', { type: 'a' }, {}, 'config_invalid'], ['cidr', { expect_cidr: '84.201.0.0' }, {}, 'config_invalid'],
     ['cidr with host bits', { expect_cidr: '84.201.1.1/16' }, {}, 'config_invalid'], ['cidr of another family', { expect_cidr: '2a02::/16' }, {}, 'config_invalid'],
     ['cidr null', { expect_cidr: null }, {}, 'config_invalid'], ['empty cidr', { expect_cidr: '' }, {}, 'config_invalid'],
-    ['cidr for a type without addresses', { type: 'TXT' }, {}, 'config_invalid'], ['max_ms missing', { max_ms: undefined }, {}, 'config_invalid'],
+    ['cidr for a type without addresses', { type: 'TXT' }, {}, 'config_invalid'], ['max_ms null', { max_ms: null }, {}, 'config_invalid'],
     ['max_ms NaN', { max_ms: Number.NaN }, {}, 'config_invalid'], ['max_ms zero', { max_ms: 0 }, {}, 'config_invalid'], ['max_ms as text', { max_ms: '300' }, {}, 'config_invalid'],
     ['timeout', {}, { timeoutMs: Number.NaN }, 'config_invalid'], ['cidrMatch', {}, { cidrMatch: undefined }, 'config_invalid'], ['maxMsBound', {}, { maxMsBound: undefined }, 'config_invalid'],
   ])('%s', async (_name, config, options, reason) => {

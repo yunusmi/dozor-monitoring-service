@@ -1,14 +1,15 @@
-import type { CheckError } from '@dozor/core/checks';
+import type { CheckError, Issue } from '@dozor/core/checks';
 import type { Socket } from 'node:net';
 import { Deadline, isTimeout, raceSignal } from './clock.ts';
 import { assertEnv, connectGuarded, emptyPhases, roundPhases } from './connect.ts';
-import { NetworkError, RefusedError, outcomeOf, refusal } from './errors.ts';
+import { NetworkError, RefusedError, configRefusal, outcomeOf, refusal } from './errors.ts';
 import { parseHost } from './host.ts';
 import { isPort } from './policy.ts';
-import { Redactor, cleanText } from './redact.ts';
+import { Redactor } from './redact.ts';
 import type { Cancelled, Failure, Phases, ProbeEnv, Refusal } from './types.ts';
 
-export const MAX_BANNER_BYTES = 256;
+// 512 characters is the bound of the contract
+export const MAX_BANNER_CHARS = 512;
 
 // checks.config of kind=tcp. The banner is a plain prefix of what the server says first, never a pattern.
 export interface TcpCheckConfig {
@@ -53,13 +54,24 @@ async function readBanner(socket: Socket, expected: Buffer, deadline: Deadline):
   return raceSignal(work, deadline.signal);
 }
 
+export function validateTcpCheck(config: TcpCheckConfig, options: TcpCheckOptions): readonly Issue[] {
+  const issues: Issue[] = [];
+  const invalid = (what: string): void => void issues.push({ key: `checks.config.${what}_invalid`, params: {} });
+  if (parseHost(config.host) === null) invalid('host');
+  if (!isPort(config.port)) invalid('port');
+  const { banner } = config;
+  if (banner !== undefined && (typeof banner !== 'string' || banner.length < 1 || banner.length > MAX_BANNER_CHARS)) invalid('banner');
+  if (!isTimeout(options.timeoutMs)) invalid('timeout');
+  return issues;
+}
+
 export async function runTcpCheck(env: ProbeEnv, config: TcpCheckConfig, options: TcpCheckOptions): Promise<TcpCheckResult> {
   assertEnv(env);
   const host = parseHost(config.host);
   const expected = config.banner === undefined ? null : Buffer.from(String(config.banner), 'utf8');
   if (host === null) return refusal(new RefusedError('host_invalid'));
-  const bannerOk = expected === null || (typeof config.banner === 'string' && expected.length >= 1 && expected.length <= MAX_BANNER_BYTES);
-  if (!isPort(config.port) || !bannerOk || !isTimeout(options.timeoutMs)) return refusal(new RefusedError('config_invalid'));
+  const issues = validateTcpCheck(config, options);
+  if (issues.length > 0) return refusal(configRefusal(issues));
 
   const phases = emptyPhases();
   const deadline = new Deadline(env.clock, options.timeoutMs, options.signal);
@@ -73,7 +85,7 @@ export async function runTcpCheck(env: ProbeEnv, config: TcpCheckConfig, options
     const bytes = await readBanner(socket, expected, deadline);
     deadline.assertRunning();
     const ok = bytes.equals(expected);
-    const received = new Redactor([]).preview(cleanText(bytes.toString('utf8'), MAX_BANNER_BYTES), false, MAX_BANNER_BYTES);
+    const received = new Redactor([]).preview(bytes.toString('utf8'), false, MAX_BANNER_CHARS);
     return { ...base, ok, error: ok ? null : { key: 'checks.tcp.banner_mismatch', text: null, params: { received } }, banner: { ok, received } };
   } catch (error) {
     return outcomeOf(error, deadline, options.timeoutMs, roundPhases(phases));

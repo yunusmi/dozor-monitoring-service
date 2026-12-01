@@ -97,6 +97,15 @@ const TABLE: readonly (readonly [IpClass, readonly Cidr[]])[] = [
       '168.63.129.16/32', // Azure wire server
       '100.100.100.200/32', // Alibaba Cloud
       '192.0.0.192/32', // Oracle Cloud
+      '169.254.0.23/32', // Tencent Cloud
+      '169.254.10.10/32',
+      '169.254.42.42/32', // Scaleway
+      '169.254.0.55/32', // Tencent Cloud, credentials
+      '100.96.0.96/32', // Volcano Engine
+      'fe80::a9fe:a9fe/128', // OpenStack and Hetzner over IPv6
+      'fd00:c1::a9fe:a9fe/128', // Oracle Cloud
+      'fd00:a9fe:a9fe::1/128', // Akamai (Linode)
+      'fd00:42::42/128', // Scaleway
       'fd00:ec2::254/128',
       'fd00:ec2::253/128',
       'fd00:ec2::123/128',

@@ -12,6 +12,9 @@ export interface ProbeEnv {
   readonly policy: NetworkPolicy;
   // Families to connect to, in the order of preference. All answers are checked against the policy in any case.
   readonly families: readonly (4 | 6)[];
+  // true: a name that resolves to a forbidden address looks exactly like a name that does not exist, so a check cannot be
+  // used to ask which names the internal resolver knows. false: the refusal is shown.
+  readonly hideForbiddenNames: boolean;
   // Certificate authorities of HTTPS and SSL checks.
   readonly trust: { readonly kind: 'system' } | { readonly kind: 'custom'; readonly ca: readonly string[] };
 }

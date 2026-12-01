@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyIp, cidrContains, parseCidr, parseIp } from './ip.ts';
-import { type NetworkPolicySpec, createNetworkPolicy } from './policy.ts';
+import { NetworkPolicy, type NetworkPolicySpec, createNetworkPolicy } from './policy.ts';
 import { PUBLIC } from './testing/fakes.ts';
 
 const ip = (text: string) => {
@@ -55,6 +55,9 @@ describe('parseCidr', () => {
   );
 });
 
+const allows = (policy: NetworkPolicy, text: string): boolean => NetworkPolicy.allowsAddress(policy, ip(text));
+const allowsPort = (policy: NetworkPolicy, port: number): boolean => NetworkPolicy.allowsPort(policy, port);
+
 // first and last address of every blocked range, and the neighbours that are public
 const BLOCKED: readonly (readonly [string, string])[] = [
   ['0.0.0.0', 'unspecified'], ['0.255.255.255', 'unspecified'], ['::', 'unspecified'],
@@ -64,7 +67,8 @@ const BLOCKED: readonly (readonly [string, string])[] = [
   ['169.254.0.0', 'link_local'], ['169.254.255.255', 'link_local'], ['fe80::1', 'link_local'], ['febf:ffff::1', 'link_local'],
   ['100.64.0.0', 'shared'], ['100.127.255.255', 'shared'],
   ['169.254.169.254', 'metadata'], ['169.254.170.2', 'metadata'], ['168.63.129.16', 'metadata'], ['100.100.100.200', 'metadata'],
-  ['192.0.0.192', 'metadata'], ['fd00:ec2::254', 'metadata'], ['fd20:ce::254', 'metadata'],
+  ['192.0.0.192', 'metadata'], ['169.254.0.23', 'metadata'], ['169.254.42.42', 'metadata'], ['100.96.0.96', 'metadata'],
+  ['fe80::a9fe:a9fe', 'metadata'], ['fd00:c1::a9fe:a9fe', 'metadata'], ['fd00:a9fe:a9fe::1', 'metadata'], ['fd00:42::42', 'metadata'], ['fd00:ec2::254', 'metadata'], ['fd20:ce::254', 'metadata'],
   ['224.0.0.0', 'multicast'], ['239.255.255.255', 'multicast'], ['ff02::1', 'multicast'],
   ['192.0.0.1', 'reserved'], ['192.0.2.1', 'reserved'], ['198.18.0.0', 'reserved'], ['198.19.255.255', 'reserved'],
   ['198.51.100.7', 'reserved'], ['203.0.113.7', 'reserved'], ['240.0.0.0', 'reserved'], ['255.255.255.255', 'reserved'],
@@ -90,19 +94,19 @@ describe('public_only', () => {
 
   it.each(BLOCKED)('%s is %s and refused', (text, kind) => {
     expect(classifyIp(ip(text))).toBe(kind);
-    expect(policy.allowsAddress(ip(text))).toBe(false);
+    expect(allows(policy, text)).toBe(false);
   });
 
   it.each(OPEN)('%s is public', (text) => {
     expect(classifyIp(ip(text))).toBe('public');
-    expect(policy.allowsAddress(ip(text))).toBe(true);
+    expect(allows(policy, text)).toBe(true);
   });
 
   it('the deny list wins over public', () => {
     const own = createNetworkPolicy({ ...PUBLIC, denyCidrs: ['8.8.8.0/24', '2a00::/16'] });
-    expect(own.allowsAddress(ip('8.8.8.8'))).toBe(false);
-    expect(own.allowsAddress(ip('2a00::1'))).toBe(false);
-    expect(own.allowsAddress(ip('8.8.9.8'))).toBe(true);
+    expect(allows(own, '8.8.8.8')).toBe(false);
+    expect(allows(own, '2a00::1')).toBe(false);
+    expect(allows(own, '8.8.9.8')).toBe(true);
   });
 });
 
@@ -112,31 +116,30 @@ describe('allow_list', () => {
 
   it('allows the listed networks and nothing else, public addresses included', () => {
     const agent = policy(['10.1.0.0/16']);
-    expect(agent.allowsAddress(ip('10.1.255.255'))).toBe(true);
-    expect(agent.allowsAddress(ip('10.2.0.0'))).toBe(false);
-    expect(agent.allowsAddress(ip('8.8.8.8'))).toBe(false);
-    expect(agent.allowsAddress(ip('127.0.0.1'))).toBe(false);
-    expect(policy([]).allowsAddress(ip('8.8.8.8'))).toBe(false);
+    expect(allows(agent, '10.1.255.255')).toBe(true);
+    expect(allows(agent, '10.2.0.0')).toBe(false);
+    expect(allows(agent, '8.8.8.8')).toBe(false);
+    expect(allows(agent, '127.0.0.1')).toBe(false);
+    expect(allows(policy([]), '8.8.8.8')).toBe(false);
   });
 
   it('deny wins', () => {
-    expect(policy(['10.0.0.0/8'], ['10.1.0.0/16']).allowsAddress(ip('10.1.2.3'))).toBe(false);
+    expect(allows(policy(['10.0.0.0/8'], ['10.1.0.0/16']), '10.1.2.3')).toBe(false);
   });
 
   it('metadata needs an exact host route', () => {
     for (const wide of ['0.0.0.0/0', '169.254.0.0/16', '169.254.169.254/31']) {
-      expect(policy([wide]).allowsAddress(ip('169.254.169.254'))).toBe(false);
+      expect(allows(policy([wide]), '169.254.169.254')).toBe(false);
     }
-    expect(policy(['169.254.0.0/16']).allowsAddress(ip('169.254.1.1'))).toBe(true);
-    expect(policy(['169.254.169.254/32']).allowsAddress(ip('169.254.169.254'))).toBe(true);
-    expect(policy(['::/0']).allowsAddress(ip('fd00:ec2::254'))).toBe(false);
-    expect(policy(['fd00:ec2::254/128']).allowsAddress(ip('fd00:ec2::254'))).toBe(true);
+    expect(allows(policy(['169.254.169.254/32']), '169.254.169.254')).toBe(true);
+    expect(allows(policy(['::/0']), 'fd00:ec2::254')).toBe(false);
+    expect(allows(policy(['fd00:ec2::254/128']), 'fd00:ec2::254')).toBe(true);
   });
 
   it.each(['0.0.0.0', '224.0.0.1', '255.255.255.255', '::', 'ff02::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2002:a00:1::1', '2001::1', '2a00::5efe:a00:1'])(
     'never %s, even with everything allowed',
     (text) => {
-      expect(policy(['0.0.0.0/0', '::/0', '255.255.255.255/32']).allowsAddress(ip(text))).toBe(false);
+      expect(allows(policy(['0.0.0.0/0', '::/0', '255.255.255.255/32']), text)).toBe(false);
     },
   );
 });
@@ -144,14 +147,72 @@ describe('allow_list', () => {
 describe('ports', () => {
   it('single ports and inclusive ranges', () => {
     const policy = createNetworkPolicy({ ...PUBLIC, ports: [80, [8000, 8010]] });
-    expect([79, 80, 81, 7999, 8000, 8010, 8011].map((port) => policy.allowsPort(port))).toEqual([false, true, false, false, true, true, false]);
+    expect([79, 80, 81, 7999, 8000, 8010, 8011].map((port) => allowsPort(policy, port))).toEqual([false, true, false, false, true, true, false]);
   });
 
   it('an empty list allows nothing; "any" allows every real port and no nonsense', () => {
-    expect(createNetworkPolicy({ ...PUBLIC, ports: [] }).allowsPort(443)).toBe(false);
+    expect(allowsPort(createNetworkPolicy({ ...PUBLIC, ports: [] }), 443)).toBe(false);
     const any = createNetworkPolicy(PUBLIC);
-    expect([1, 65535].every((port) => any.allowsPort(port))).toBe(true);
-    expect([0, 65536, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY].some((port) => any.allowsPort(port))).toBe(false);
+    expect([1, 65535].every((port) => allowsPort(any, port))).toBe(true);
+    expect([0, 65536, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY].some((port) => allowsPort(any, port))).toBe(false);
+  });
+});
+
+describe('a wide allow list', () => {
+  const wide = createNetworkPolicy({ addresses: { kind: 'allow_list', cidrs: ['0.0.0.0/0', '::/0'] }, denyCidrs: [], ports: 'any' });
+  it.each(['169.254.169.254', '169.254.0.23', '169.254.42.42', '100.100.100.200', '100.96.0.96', '168.63.129.16', '192.0.0.192', 'fd00:ec2::254', 'fd20:ce::254', 'fe80::a9fe:a9fe', 'fd00:c1::a9fe:a9fe'])(
+    'does not open the metadata address %s',
+    (text) => {
+      expect(allows(wide, text)).toBe(false);
+    },
+  );
+
+  it('does not open link-local addresses at all: a link-local network must be listed', () => {
+    expect(allows(wide, '169.254.1.1')).toBe(false);
+    expect(allows(wide, 'fe80::1')).toBe(false);
+    const listed = createNetworkPolicy({ addresses: { kind: 'allow_list', cidrs: ['169.254.0.0/16', 'fe80::/10'] }, denyCidrs: [], ports: 'any' });
+    expect(allows(listed, '169.254.1.1')).toBe(true);
+    expect(allows(listed, 'fe80::1')).toBe(true);
+    expect(allows(listed, '169.254.169.254')).toBe(false);
+  });
+
+  it('opens ordinary private and public addresses', () => {
+    expect(allows(wide, '10.0.0.1')).toBe(true);
+    expect(allows(wide, '8.8.8.8')).toBe(true);
+  });
+});
+
+describe('a policy cannot be weakened', () => {
+  const policy = createNetworkPolicy(PUBLIC);
+  const set = (target: object, key: string): boolean => Reflect.set(target, key, () => true);
+
+  it('is frozen, with its class and its prototype', () => {
+    expect(set(policy, 'allowsAddress')).toBe(false);
+    expect(set(NetworkPolicy, 'allowsAddress')).toBe(false);
+    expect(set(NetworkPolicy, 'isPolicy')).toBe(false);
+    expect(set(NetworkPolicy.prototype, 'allowsAddress')).toBe(false);
+    expect(Reflect.setPrototypeOf(policy, { allowsAddress: () => true })).toBe(false);
+    expect(allows(policy, '10.0.0.1')).toBe(false);
+  });
+
+  it('cannot be extended', () => {
+    class Weak extends NetworkPolicy {}
+    expect(() => new Weak(PUBLIC)).toThrow(TypeError);
+  });
+
+  it('is recognized by its private state', () => {
+    const child: unknown = Object.create(policy);
+    const proxy = new Proxy(policy, {});
+    expect([policy, child, proxy, Object.create(NetworkPolicy.prototype), {}, null, undefined, 'x'].map((value) => NetworkPolicy.isPolicy(value))).toEqual([
+      true, false, false, false, false, false, false, false,
+    ]);
+  });
+
+  it('does not follow its specification after it has been built', () => {
+    const cidrs = ['10.1.0.0/16'];
+    const agent = createNetworkPolicy({ addresses: { kind: 'allow_list', cidrs }, denyCidrs: [], ports: 'any' });
+    cidrs.push('10.2.0.0/16');
+    expect(allows(agent, '10.2.0.1')).toBe(false);
   });
 });
 

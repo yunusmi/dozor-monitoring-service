@@ -1,11 +1,11 @@
-import { type CheckError, type ThresholdLevel, type Thresholds, evaluateSsl } from '@dozor/core/checks';
+import { type CheckError, type Issue, type ThresholdLevel, type Thresholds, evaluateSsl } from '@dozor/core/checks';
 import { X509Certificate } from 'node:crypto';
 import type { Socket } from 'node:net';
-import { type DetailedPeerCertificate, type SecureVersion, type TLSSocket, checkServerIdentity } from 'node:tls';
+import type { DetailedPeerCertificate, SecureVersion, TLSSocket } from 'node:tls';
 import { Deadline, isTimeout } from './clock.ts';
-import { assertEnv, connectGuarded, emptyPhases, handshake, roundPhases } from './connect.ts';
-import { NetworkError, RefusedError, outcomeOf, refusal } from './errors.ts';
-import { hostText, parseHost } from './host.ts';
+import { assertEnv, connectGuarded, emptyPhases, handshake, identityError, roundPhases, trustIssues } from './connect.ts';
+import { NetworkError, RefusedError, configRefusal, outcomeOf, refusal } from './errors.ts';
+import { parseHost } from './host.ts';
 import { isPort } from './policy.ts';
 import { cleanText } from './redact.ts';
 import type { Cancelled, Failure, Phases, ProbeEnv, Refusal } from './types.ts';
@@ -99,9 +99,23 @@ const epochOf = (date: Date): number | null => (Number.isFinite(date.getTime()) 
 // "CN=R11\nO=Let's Encrypt" -> "CN=R11, O=Let's Encrypt"
 const nameOf = (text: string | undefined): string => cleanText((text ?? '').slice(0, MAX_NAME * 4).replaceAll('\n', ', '), MAX_NAME);
 
+function unquoted(text: string): string {
+  if (!text.startsWith('"')) return text;
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'string' ? value : text;
+  } catch (error) {
+    if (error instanceof SyntaxError) return text; // shown as it is written
+    throw error;
+  }
+}
+
 function altNamesOf(x509: X509Certificate): readonly string[] {
-  const list = (x509.subjectAltName ?? '').slice(0, 64 * 1024).split(', ');
-  return list.slice(0, MAX_ALT_NAMES).map((text) => cleanText(text.replace(/^DNS:|^IP Address:/, ''), MAX_NAME)).filter((text) => text !== '');
+  // OpenSSL text: names with special characters are JSON strings, DNS:"a, b"
+  const list = [...(x509.subjectAltName ?? '').slice(0, 64 * 1024).matchAll(/([A-Za-z ]{1,40}):("(?:[^"\\]|\\[\s\S])*"|[^,]*)(?:, |$)/g)].map(
+    ([, kind, value]) => ((kind === 'DNS' || kind === 'IP Address') && value !== undefined ? unquoted(value) : `${kind ?? ''}:${unquoted(value ?? '')}`),
+  );
+  return list.slice(0, MAX_ALT_NAMES).map((text) => cleanText(text, MAX_NAME)).filter((text) => text !== '');
 }
 
 function describe(x509: X509Certificate, nowMs: number, thresholds: Thresholds): SslCertificate {
@@ -150,22 +164,25 @@ function dateIssues(certificate: SslCertificate, index: number, nowMs: number): 
   return [...(nowMs < validFromMs ? [issue('not_yet_valid')] : []), ...(nowMs >= validToMs + 1000 ? [issue('expired')] : [])];
 }
 
+export function validateSslCheck(config: SslCheckConfig, options: SslCheckOptions): readonly Issue[] {
+  const issues: Issue[] = [];
+  const invalid = (what: string): void => void issues.push({ key: `checks.config.${what}_invalid`, params: {} });
+  if (parseHost(config.host) === null) invalid('host');
+  if (!isPort(config.port)) invalid('port');
+  if (typeof config.thresholds !== 'object' || config.thresholds === null) invalid('thresholds');
+  if (!isTimeout(options.timeoutMs)) invalid('timeout');
+  if (options.datesOf !== 'leaf' && options.datesOf !== 'chain') invalid('dates_of');
+  if (!Array.isArray(options.failOn) || !options.failOn.every((kind) => OPTIONAL.has(kind))) invalid('fail_on');
+  if (options.minTlsVersion !== 'TLSv1.2' && options.minTlsVersion !== 'TLSv1.3') invalid('tls_version');
+  return issues;
+}
+
 export async function runSslCheck(env: ProbeEnv, config: SslCheckConfig, options: SslCheckOptions): Promise<SslCheckResult> {
   assertEnv(env);
   const host = parseHost(config.host);
   if (host === null) return refusal(new RefusedError('host_invalid'));
-  if (
-    !isPort(config.port) ||
-    typeof config.thresholds !== 'object' ||
-    config.thresholds === null ||
-    !isTimeout(options.timeoutMs) ||
-    (options.datesOf !== 'leaf' && options.datesOf !== 'chain') ||
-    !Array.isArray(options.failOn) ||
-    !options.failOn.every((kind) => OPTIONAL.has(kind)) ||
-    (options.minTlsVersion !== 'TLSv1.2' && options.minTlsVersion !== 'TLSv1.3')
-  ) {
-    return refusal(new RefusedError('config_invalid'));
-  }
+  const issues = [...validateSslCheck(config, options), ...trustIssues(env.trust)];
+  if (issues.length > 0) return refusal(configRefusal(issues));
 
   const phases = emptyPhases();
   const deadline = new Deadline(env.clock, options.timeoutMs, options.signal);
@@ -195,7 +212,7 @@ export async function runSslCheck(env: ProbeEnv, config: SslCheckConfig, options
     if (selfSigned) whole('self_signed', code);
     // an expired certificate in scope has been reported with its position already
     else if (code !== null && !(DATE_CODES.has(code) && issues.length > 0)) whole('untrusted', code);
-    const hostMatches = checkServerIdentity(hostText(host), leaf) === undefined;
+    const hostMatches = identityError(host, leaf) === undefined;
     if (!hostMatches) whole('host_mismatch');
     const tlsVersion = tls.getProtocol();
     if (VERSIONS.indexOf(tlsVersion ?? '') < VERSIONS.indexOf(options.minTlsVersion)) whole('tls_version_old');

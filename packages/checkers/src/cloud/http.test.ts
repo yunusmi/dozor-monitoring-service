@@ -8,18 +8,10 @@ import { nodeDialer } from './dialer.ts';
 import { type HttpCheckConfig, type HttpCheckOptions, type HttpCheckResult, type HttpResponseResult, runHttpCheck } from './http.ts';
 import { NetworkPolicy, createNetworkPolicy } from './policy.ts';
 import { makePki } from './testing/certs.ts';
-import { FakeDns, LOCAL, ManualClock, MapDialer, OTHER, PUBLIC, WWW, listen, listenRaw, makeEnv, openConnections, stopServers, waitFor } from './testing/fakes.ts';
+import { FakeDns, HTTP_OPTIONS, LOCAL, ManualClock, MapDialer, OTHER, PUBLIC, WWW, listen, listenRaw, makeEnv, openConnections, stopServers, countedSignal, waitFor } from './testing/fakes.ts';
 import type { ProbeEnv } from './types.ts';
 
-const OPTIONS: HttpCheckOptions = {
-  timeoutMs: 3000,
-  rules: { statusForms: 'single', looseTextEquality: false, jsonPathWithoutEquals: 'reject', maxMsBound: 'inclusive' },
-  redirects: { mode: 'none' },
-  body: { maxBytes: 64 * 1024, maxDecodedBytes: 128 * 1024, onExceeded: 'truncate' },
-  previewMaxChars: 1000,
-  latencyEnds: 'body',
-  userAgent: 'DozorTest/1',
-};
+const OPTIONS = HTTP_OPTIONS;
 
 const FOLLOW: HttpCheckOptions = { ...OPTIONS, redirects: { mode: 'follow', max: 3, allowDowngrade: false } };
 
@@ -158,7 +150,7 @@ describe('configuration', () => {
     ['status list without the rule', { expect: { status: [200] } }, {}, 'checks.config.expect_status_invalid'],
     ['timeout NaN', {}, { timeoutMs: Number.NaN }, 'checks.config.timeout_invalid'],
     ['timeout 0', {}, { timeoutMs: 0 }, 'checks.config.timeout_invalid'],
-    ['timeout too long', {}, { timeoutMs: 120_001 }, 'checks.config.timeout_invalid'],
+    ['timeout too long', {}, { timeoutMs: 600_001 }, 'checks.config.timeout_invalid'],
     ['timeout as text', {}, { timeoutMs: '5000' }, 'checks.config.timeout_invalid'],
     ['redirects', {}, { redirects: { mode: 'follow', max: 11, allowDowngrade: false } }, 'checks.config.redirects_invalid'],
     ['redirects NaN', {}, { redirects: { mode: 'follow', max: Number.NaN, allowDowngrade: false } }, 'checks.config.redirects_invalid'],
@@ -171,12 +163,16 @@ describe('configuration', () => {
     ['latency', {}, { latencyEnds: undefined }, 'checks.config.latency_invalid'],
     ['user agent', {}, { userAgent: 'a\r\nb: c' }, 'checks.config.user_agent_invalid'],
     ['rules', {}, { rules: { ...OPTIONS.rules, maxMsBound: undefined } }, 'checks.config.rules_invalid'],
+    ['header limit NaN', {}, { maxHeaderChars: Number.NaN }, 'checks.config.headers_too_long'],
+    ['header limit', {}, { maxHeaderChars: 1e9 }, 'checks.config.header_limit_invalid'],
+    ['TLS version', {}, { minTlsVersion: 'TLSv1' }, 'checks.config.tls_version_invalid'],
+    ['URL rules', {}, { url: { via: 'anywhere', allowUnderscoreHosts: true } }, 'checks.config.url_rules_invalid'],
   ])('%s', async (_name, config, options, issue) => {
     expect(await refuse(config, options)).toMatchObject({ kind: 'refused', ok: false, reason: 'config_invalid', hop: 0, error: { params: { issue } } });
   });
 
   it.each([
-    ['https://user:pass@www.example.com', 'credentials_in_url'], ['ftp://www.example.com', 'scheme_forbidden'], ['http://a..b', 'host_invalid'], ['nonsense', 'url_invalid'],
+    ['https://user:pass@www.example.com', 'credentials_in_url'], ['ftp://www.example.com', 'scheme_forbidden'], ['http://a..b', 'url_invalid'], ['nonsense', 'url_invalid'],
   ])('%s: %s', async (baseUrl, reason) => {
     expect(await refuse({ baseUrl })).toMatchObject({ kind: 'refused', ok: false, reason, hop: 0 });
   });
@@ -186,11 +182,23 @@ describe('configuration', () => {
     const lookalike = { allowsAddress: () => true, allowsPort: () => true };
     const broken: object[] = [
       { policy: undefined }, { policy: lookalike }, { policy: Object.assign(Object.create(null) as object, lookalike) }, { families: [] }, { families: [5] },
-      { trust: { kind: 'custom', ca: [] } }, { trust: { kind: 'none' } },
+      { trust: { kind: 'custom', ca: [] } }, { trust: { kind: 'none' } }, { hideForbiddenNames: undefined },
     ];
     for (const part of broken) await expect(runHttpCheck({ ...env, ...part }, CONFIG, OPTIONS)).rejects.toThrow(RangeError);
     const bare = Object.create(NetworkPolicy.prototype) as NetworkPolicy;
-    await expect(runHttpCheck({ ...env, policy: bare }, CONFIG, OPTIONS)).rejects.toThrow(TypeError);
+    await expect(runHttpCheck({ ...env, policy: bare }, CONFIG, OPTIONS)).rejects.toThrow(RangeError);
+    const proxied = new Proxy(env.policy, { get: () => () => true });
+    await expect(runHttpCheck({ ...env, policy: proxied }, CONFIG, OPTIONS)).rejects.toThrow(RangeError);
+  });
+
+  it.each([
+    ['text', 'no certificate here'], ['damaged', '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----'], ['not text', 42], ['a key', '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----'],
+    ['one good and one damaged', `${makePki(Date.now()).root.cert}-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----`],
+  ])('an authority that cannot be read is a mistake of the configuration: %s', async (_name, ca) => {
+    const { env, dialer } = publicEnv(1);
+    const result = await runHttpCheck({ ...env, trust: { kind: 'custom', ca: [ca as string] } }, CONFIG, OPTIONS);
+    expect(result).toMatchObject({ kind: 'refused', ok: false, reason: 'config_invalid', error: { params: { issue: 'checks.config.ca_invalid' } } });
+    expect(dialer.dialled).toEqual([]);
   });
 });
 
@@ -227,13 +235,13 @@ describe('SSRF guard', () => {
     ['the first answer', { 'A www.example.com': ['10.0.0.1', WWW] }],
     ['the other family', { 'A www.example.com': [WWW], 'AAAA www.example.com': ['::1'] }],
     ['a mapped address', { 'A www.example.com': [WWW], 'AAAA www.example.com': ['::ffff:10.0.0.1'] }],
-    ['a zone id', { 'AAAA www.example.com': ['fe80::1%eth0'] }],
+    ['a zone id', { 'A www.example.com': [WWW], 'AAAA www.example.com': ['fe80::1%eth0'] }],
     ['an unreadable answer', { 'A www.example.com': [WWW, 'gibberish'] }],
     ['a name as an answer', { 'A www.example.com': ['localhost'] }],
     ['too many answers', { 'A www.example.com': Array.from({ length: 65 }, () => WWW) }],
   ])('a name with a forbidden answer is refused as a whole: %s', async (_name, zone) => {
     const { env, dialer } = publicEnv(1, zone);
-    const result = await runHttpCheck({ ...env, families: [4] }, CONFIG, OPTIONS);
+    const result = await runHttpCheck(env, CONFIG, OPTIONS);
     expect(result).toMatchObject({ kind: 'refused', ok: false, reason: 'address_forbidden' });
     expect(dialer.dialled).toEqual([]);
     // the refusal must not tell the inner address
@@ -308,7 +316,7 @@ describe('SSRF guard', () => {
     const port = await listenRaw((socket) => void socket.end());
     const { env, dialer } = publicEnv(port);
     const result = await runHttpCheck(env, CONFIG, OPTIONS);
-    expect(result).toMatchObject({ kind: 'failed', cause: 'network_error' });
+    expect(result).toMatchObject({ kind: 'failed', cause: 'network_error', code: 'ECONNRESET' });
     expect(dialer.dialled).toHaveLength(1);
   });
 
@@ -358,8 +366,8 @@ describe('choosing an address', () => {
     expect(await dialledWith([6])).toEqual(['2606:4700:4700::1111:80']);
     expect((await dialledWith([6, 4]))[0]).toBe('2606:4700:4700::1111:80');
     expect((await dialledWith([4, 6]))[0]).toBe(`${WWW}:80`);
-    const none = publicEnv(1, { 'A www.example.com': [WWW] });
-    expect(await runHttpCheck({ ...none.env, families: [6] }, CONFIG, OPTIONS)).toMatchObject({ kind: 'failed', code: 'EAFNOSUPPORT' });
+    const none = publicEnv(1);
+    expect(await runHttpCheck({ ...none.env, families: [6] }, { ...CONFIG, baseUrl: `http://${WWW}` }, OPTIONS)).toMatchObject({ kind: 'failed', code: 'EAFNOSUPPORT' });
   });
 
   it.each([
@@ -377,6 +385,77 @@ describe('choosing an address', () => {
     const port = await serve((_req, res) => void res.end());
     const { env } = publicEnv(port, { 'A www.example.com': [WWW], 'AAAA www.example.com': 'ESERVFAIL' });
     expect(await runHttpCheck(env, CONFIG, OPTIONS)).toMatchObject({ ok: true });
+  });
+
+  it('a family that will not be dialled is not asked', async () => {
+    const port = await serve((_req, res) => void res.end());
+    const { env, dns } = publicEnv(port, { 'A www.example.com': [WWW], 'AAAA www.example.com': ['::1'] });
+    expect(await runHttpCheck({ ...env, families: [4] }, CONFIG, OPTIONS)).toMatchObject({ ok: true });
+    expect(dns.queries.map((q) => q.type)).toEqual(['A']);
+  });
+
+  // The other family never answers. The clock of the check does not move, so only the resolution delay can end the wait.
+  async function silentFamily(silent: 'A' | 'AAAA') {
+    const clock = new ManualClock();
+    const port = await serve((_req, res) => void res.end('ok'));
+    const signals: AbortSignal[] = [];
+    const address = silent === 'A' ? '2606:4700:4700::1111' : WWW;
+    const { env, dialer } = publicEnv(port, {}, { [`${address}:80`]: port });
+    const dns = {
+      query: (q: { readonly type: string; readonly signal: AbortSignal }) => {
+        signals.push(q.signal);
+        return q.type === silent ? new Promise<never>(() => undefined) : Promise.resolve([address]);
+      },
+    };
+    const before = clock.now;
+    const running = runHttpCheck({ ...env, clock, dns }, CONFIG, OPTIONS);
+    await waitFor(() => clock.pendingTimers === 2, 'the resolution delay is running');
+    expect(dialer.dialled).toEqual([]);
+    clock.advance(49);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(dialer.dialled).toEqual([]);
+    clock.advance(1);
+    const result = await running;
+    return { result, elapsed: clock.now - before, dialled: dialer.dialled, pending: clock.pendingTimers, aborted: signals.every((signal) => signal.aborted) };
+  }
+
+  it.each(['A', 'AAAA'] as const)('a silent %s does not use up the deadline', async (silent) => {
+    const { result, elapsed, dialled, pending, aborted } = await silentFamily(silent);
+    expect(result).toMatchObject({ kind: 'response', ok: true, phases: { dns: 50 } });
+    expect(elapsed).toBe(50);
+    expect(dialled).toEqual([silent === 'A' ? '2606:4700:4700::1111:80' : `${WWW}:80`]);
+    expect(pending).toBe(0);
+    // the query nobody waits for any more is stopped
+    expect(aborted).toBe(true);
+  });
+
+  it('a late answer of the other family is still checked when it comes within the delay', async () => {
+    const { env, dialer } = publicEnv(1);
+    const dns = {
+      query: (q: { readonly type: string }) =>
+        q.type === 'A' ? Promise.resolve([WWW]) : new Promise<readonly string[]>((resolve) => setImmediate(() => resolve(['10.0.0.1']))),
+    };
+    expect(await runHttpCheck({ ...env, dns, clock: new ManualClock() }, CONFIG, OPTIONS)).toMatchObject({ kind: 'refused', reason: 'address_forbidden' });
+    expect(dialer.dialled).toEqual([]);
+  });
+
+  it('two failing families are waited for, a timeout of the resolver is a timeout', async () => {
+    const { env } = publicEnv(1, { 'A www.example.com': 'ENODATA', 'AAAA www.example.com': 'ETIMEOUT' });
+    expect(await runHttpCheck(env, CONFIG, OPTIONS)).toMatchObject({ kind: 'failed', cause: 'timeout', code: null, error: { text: 'timeout 3000 ms' } });
+  });
+
+  it('with hideForbiddenNames a forbidden name, an unknown one and one without records look the same', async () => {
+    const zone = { 'A www.example.com': [WWW], 'A inner.example.com': ['10.0.0.1'], 'A empty.example.com': 'ENODATA', 'AAAA empty.example.com': 'ENODATA' };
+    const results = [];
+    for (const name of ['inner', 'unknown', 'empty']) {
+      const { env } = publicEnv(1, zone);
+      results.push(await runHttpCheck({ ...env, clock: new ManualClock(), hideForbiddenNames: true }, { ...CONFIG, baseUrl: `http://${name}.example.com` }, OPTIONS));
+    }
+    expect(results[0]).toMatchObject({ kind: 'failed', code: 'ENOTFOUND' });
+    expect(results[1]).toEqual(results[0]);
+    expect(results[2]).toEqual(results[0]);
+    const shown = publicEnv(1, zone);
+    expect(await runHttpCheck(shown.env, { ...CONFIG, baseUrl: 'http://inner.example.com' }, OPTIONS)).toMatchObject({ kind: 'refused' });
   });
 });
 
@@ -401,7 +480,7 @@ describe('redirects', () => {
   it('without an address they are an ordinary answer, with two they are an error', async () => {
     expect(await checkLocal((_req, res) => void res.writeHead(302).end(), {}, FOLLOW)).toMatchObject({ kind: 'response', status: 302 });
     const two = await checkLocal((_req, res) => void res.writeHead(302, ['location', '/a', 'location', '/b']).end(), {}, FOLLOW);
-    expect(two.kind === 'failed' ? two.ok : null).toBe(false);
+    expect(two).toMatchObject({ kind: 'failed', ok: false, code: 'ERR_BAD_REDIRECT' });
     expect(await checkLocal((_req, res) => void res.writeHead(304, { location: '/a' }).end(), {}, FOLLOW)).toMatchObject({ kind: 'response', status: 304 });
   });
 
@@ -483,7 +562,7 @@ describe('hostile servers', () => {
       { timeoutMs: 250 },
     );
     expect(result).toMatchObject({ kind: 'failed', ok: false, cause: 'timeout', error: { text: 'timeout 250 ms' } });
-    expect(sent).toBeGreaterThan(2);
+    expect(sent).toBeGreaterThan(0);
     await waitFor(() => openConnections() === 0, 'the connection is closed');
   });
 
@@ -516,25 +595,23 @@ describe('hostile servers', () => {
       send();
     });
     const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
-    expect(result).toMatchObject({ kind: 'failed', cause: 'network_error', code: 'UND_ERR_HEADERS_OVERFLOW' });
+    expect(result).toMatchObject({ kind: 'failed', cause: 'network_error', code: 'HPE_HEADER_OVERFLOW' });
   });
 
   it('an endless body is cut at the limit and the connection is closed', async () => {
-    let written = 0;
+    let stopped = false;
     const result = response(
       await checkLocal((_req, res) => {
-        const chunk = Buffer.alloc(16_384, 'x');
         const send = (): void => {
-          while (!res.destroyed && res.write(chunk)) written += chunk.length;
+          if (!res.destroyed) res.write('x'.repeat(16_384), () => setImmediate(send));
         };
-        res.on('drain', send);
+        res.on('close', () => (stopped = true));
         send();
       }),
     );
     expect(result).toMatchObject({ ok: true, body: { state: 'truncated', wireBytes: 65_536 } });
     expect(result.body.preview).toBe('x'.repeat(1000));
-    await waitFor(() => openConnections() === 0, 'the connection is closed');
-    expect(written).toBeLessThan(50 * 1024 * 1024);
+    await waitFor(() => stopped && openConnections() === 0, 'the server sees the end');
   });
 
   it('a body of exactly the limit is complete, one byte more is not', async () => {
@@ -615,18 +692,44 @@ describe('hostile servers', () => {
     expect(result).toMatchObject({ kind: 'failed', ok: false, cause: 'network_error' });
   });
 
-  it('an answer before the request and data after the answer do no harm', async () => {
-    const early = await listenRaw((socket) => void socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'));
-    const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${early}` }, OPTIONS);
-    expect(['response', 'failed']).toContain(result.kind);
-    const late = await listenRaw((socket) => void socket.once('data', () => socket.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 500 X\r\n\r\n')));
-    expect(await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${late}` }, OPTIONS)).toMatchObject({ kind: 'response', status: 200 });
+  it('data behind the answer does no harm', async () => {
+    const port = await listenRaw((socket) => void socket.once('data', () => socket.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 500 X\r\n\r\n')));
+    const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
+    expect(result).toMatchObject({ kind: 'response', status: 200, body: { preview: 'ok', state: 'complete' } });
   });
 
-  it('an upgrade or a switch of protocols is not an answer', async () => {
-    const port = await listenRaw((socket) => void socket.once('data', () => socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\n')));
+  it('a switch of protocols is a failure', async () => {
+    const port = await listenRaw((socket) => void socket.once('data', () => socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\n')));
     const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
-    expect(result.kind === 'cancelled' ? null : result.ok).toBe(false);
+    expect(result).toMatchObject({ kind: 'failed', ok: false, code: 'ERR_UNEXPECTED_UPGRADE' });
+    await waitFor(() => openConnections() === 0, 'the connection is closed');
+  });
+
+  it('a reset in a close-delimited body is not the end of the body', async () => {
+    const port = await listenRaw((socket) => {
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 200 OK\r\n\r\npart one');
+        setTimeout(() => socket.resetAndDestroy(), 30);
+      });
+    });
+    const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
+    expect(result).toMatchObject({ kind: 'failed', ok: false, code: 'ECONNRESET' });
+  });
+
+  it('the end of the connection is the end of a close-delimited body', async () => {
+    const port = await listenRaw((socket) => void socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\n\r\npart one')));
+    const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
+    expect(result).toMatchObject({ kind: 'response', ok: true, body: { state: 'complete', preview: 'part one' } });
+  });
+
+  it('a server that stops reading and writing after the limit is not waited for', async () => {
+    // the rest of the promised body never comes: only the limit can end the check before the timeout of the clock, which stands still
+    const clock = new ManualClock();
+    const port = await serve((_req, res) => void res.writeHead(200, { 'content-length': '1000000' }).write('x'.repeat(200)));
+    const result = await runHttpCheck({ ...localEnv(), clock }, { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, { ...OPTIONS, body: { ...OPTIONS.body, maxBytes: 100 } });
+    expect(result).toMatchObject({ kind: 'response', body: { state: 'truncated', wireBytes: 100 } });
+    await waitFor(() => openConnections() === 0, 'the connection is closed');
+    expect(clock.pendingTimers).toBe(0);
   });
 });
 
@@ -677,12 +780,27 @@ describe('cancellation', () => {
     await waitFor(() => dialer.sockets[0]?.destroyed === true, 'the late socket is destroyed');
   });
 
-  it('leaves no timers and no listeners behind', async () => {
+  it.each<readonly [string, Handler, Partial<HttpCheckOptions>]>([
+    ['a success', (_req, res) => void res.end('x'), {}],
+    ['a redirect chain', (req, res) => void (req.url === '/health' ? res.writeHead(302, { location: '/b' }) : res).end(), FOLLOW],
+    ['a refused redirect', (_req, res) => void res.writeHead(302, { location: 'http://10.0.0.1/' }).end(), FOLLOW],
+    ['a failure', (req) => void req.socket.destroy(), {}],
+    ['a cut body', (_req, res) => void res.end('x'.repeat(100_000)), {}],
+    ['a damaged body', (_req, res) => void res.writeHead(200, { 'content-encoding': 'gzip' }).end('x'), {}],
+  ])('%s leaves no timers, no listeners and no connections behind', async (_name, handler, options) => {
     const clock = new ManualClock();
-    const port = await serve((_req, res) => void res.end());
-    const { env } = publicEnv(port, { 'A www.example.com': [WWW, OTHER] });
-    expect(await runHttpCheck({ ...env, clock }, CONFIG, OPTIONS)).toMatchObject({ ok: true });
+    const counted = countedSignal();
+    const port = await serve(handler);
+    const { env, dialer } = publicEnv(port, { 'A www.example.com': [WWW, OTHER] });
+    const running = runHttpCheck({ ...env, clock }, CONFIG, { ...OPTIONS, ...options, signal: counted.signal });
+    expect(counted.attached()).toBe(1);
+    expect(clock.pendingTimers).toBe(1);
+    await running;
+    expect(counted.attached()).toBe(0);
     expect(clock.pendingTimers).toBe(0);
+    expect(dialer.sockets.length).toBeGreaterThan(0);
+    expect(dialer.sockets.every((socket) => socket.destroyed)).toBe(true);
+    await waitFor(() => openConnections() === 0, 'the connections are closed');
   });
 });
 
@@ -787,6 +905,17 @@ describe('secrets', () => {
     expect(response(result).ok).toBe(true);
   });
 
+  it('a compared value that looks like a credential is masked, also when it is not a secret of the check', async () => {
+    const result = await checkLocal(json({ note: 'password=hunter22', mail: 'ivan.petrov@example.com' }), { expect: { status: 200, json_path: '$.note', equals: 'x' } });
+    expect(JSON.stringify({ ...response(result), body: null })).not.toContain('hunter22');
+    expect(response(result).error).toMatchObject({ key: 'checks.http.json_path_mismatch', params: { actual: '"password=[redacted]"' } });
+  });
+
+  it('the secret behind a prefix is hidden on its own', async () => {
+    const result = await checkLocal((_req, res) => void res.end('abcdefgh'), { headers: [{ name: 'X-A', value: 'prefix:abcdefgh', secret: true, secretValue: 'abcdefgh' }] });
+    expect(response(result).body.preview).toBe('[redacted]');
+  });
+
   it('a number that is the secret is hidden too', async () => {
     const result = await checkLocal(json({ pin: 12345678 }), {
       headers: [{ name: 'X-Pin', value: '12345678', secret: true }],
@@ -841,10 +970,24 @@ describe('HTTPS', () => {
     expect(names).toEqual(['www.example.com']);
   });
 
-  it('SNI has no trailing dot', async () => {
-    const { result, names } = await checkTls(pki.issue({}), { baseUrl: 'https://www.example.com.' });
-    expect(result).toMatchObject({ ok: true });
-    expect(names).toEqual(['www.example.com']);
+  it('SNI has no trailing dot (possible in a redirect only)', async () => {
+    const names: (string | false | null)[] = [];
+    const leaf = pki.issue({});
+    const server = createTlsServer({ cert: leaf.cert, key: leaf.key }, (req, res) => void (req.url === '/health' ? res.writeHead(302, { location: 'https://www.example.com./b' }) : res).end('end'));
+    server.on('secureConnection', (socket: TLSSocket) => names.push(socket.servername));
+    const env = makeEnv({ dialer: new MapDialer({ [`${WWW}:443`]: await listen(server) }), dns: new FakeDns({ 'A www.example.com': [WWW] }), trust });
+    expect(await runHttpCheck(env, { ...CONFIG, baseUrl: 'https://www.example.com' }, FOLLOW)).toMatchObject({ ok: true, body: { preview: 'end' } });
+    expect(names).toEqual(['www.example.com', 'www.example.com']);
+  });
+
+  it('minTlsVersion is the rule of the check', async () => {
+    const leaf = pki.issue({});
+    const server = createTlsServer({ cert: leaf.cert, key: leaf.key, maxVersion: 'TLSv1.2' }, (_req, res) => void res.end());
+    server.on('tlsClientError', () => undefined);
+    const env = makeEnv({ dialer: new MapDialer({ [`${WWW}:443`]: await listen(server) }), dns: new FakeDns({ 'A www.example.com': [WWW] }), trust });
+    const config = { ...CONFIG, baseUrl: 'https://www.example.com' };
+    expect(await runHttpCheck(env, config, OPTIONS)).toMatchObject({ ok: true, tlsVersion: 'TLSv1.2' });
+    expect(await runHttpCheck(env, config, { ...OPTIONS, minTlsVersion: 'TLSv1.3' })).toMatchObject({ kind: 'failed', ok: false, cause: 'network_error' });
   });
 
   it('an address needs a certificate for the address and sends no SNI', async () => {

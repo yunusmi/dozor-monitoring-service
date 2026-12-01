@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { RefusedError } from './errors.ts';
 import { hostText, parseHost } from './host.ts';
 import { type CheckHeader, secretValues, validateHeaders } from './headers.ts';
-import { checkTarget, redirectTarget } from './url.ts';
+import { type UrlRules, checkTarget as checkTargetWith, redirectTarget } from './url.ts';
+
+const RULES: UrlRules = { via: 'agent', allowUnderscoreHosts: true };
+const checkTarget = (baseUrl: string, path: string, rules: UrlRules = RULES) => checkTargetWith(baseUrl, path, rules);
 
 const reasonOf = (fn: () => unknown): string => {
   try {
@@ -60,13 +63,13 @@ describe('checkTarget', () => {
 
   it.each([
     ['ftp://example.com', 'scheme_forbidden'], ['file:///etc/passwd', 'scheme_forbidden'], ['gopher://example.com', 'scheme_forbidden'],
-    ['ws://example.com', 'scheme_forbidden'], ['javascript:alert(1)', 'scheme_forbidden'], ['unix:/var/run/docker.sock', 'scheme_forbidden'],
+    ['ws://example.com', 'scheme_forbidden'], ['javascript:alert(1)', 'url_invalid'], ['unix:/var/run/docker.sock', 'url_invalid'],
     ['https://user:pass@example.com', 'credentials_in_url'], ['https://user@example.com', 'credentials_in_url'],
     ['https://:pass@example.com', 'credentials_in_url'],
     ['https://example.com?x=1', 'url_invalid'], ['https://example.com/#x', 'url_invalid'], ['https://example.com\\@evil.com', 'url_invalid'],
-    [' https://example.com', 'url_invalid'], ['https://exa\nmple.com', 'url_invalid'], ['', 'url_invalid'], ['example.com', 'url_invalid'],
+    ['https://exa\nmple.com', 'url_invalid'], ['', 'url_invalid'], ['example.com', 'url_invalid'],
     ['https://', 'url_invalid'], ['https://[fe80::1%25eth0]', 'url_invalid'], ['https://example.com:99999', 'url_invalid'],
-    [`https://example.com/${'a'.repeat(9000)}`, 'url_invalid'], ['https://a..b', 'host_invalid'],
+    [`https://example.com/${'a'.repeat(9000)}`, 'url_invalid'], ['https://a..b', 'url_invalid'], ['https://%31%32%37.0.0.1', 'url_invalid'], ['https://example.com.', 'url_invalid'],
   ])('%s: %s', (base, reason) => {
     expect(reasonOf(() => checkTarget(base, '/'))).toBe(reason);
   });
@@ -77,6 +80,26 @@ describe('checkTarget', () => {
       expect(reasonOf(() => checkTarget('https://example.com', path))).toBe('url_invalid');
     },
   );
+
+  it.each([
+    '/..', '/../admin', '/../../admin', '/x/../../admin', '/%2e%2e/admin', '/%2E%2e/admin', '/.%2e/admin', '/%252e%252e/admin', '/./x', '/%2e/x', '/..?x=1', '/a/..', '/%5c..',
+  ])('the path %s cannot leave the base path', (path) => {
+    expect(reasonOf(() => checkTarget('https://example.com/service/v1', path))).toBe('url_invalid');
+  });
+
+  it('dots that are not a segment are ordinary', () => {
+    expect(checkTarget('https://example.com/v1', '/..a/b../.well-known/x?y=../z').url.href).toBe('https://example.com/v1/..a/b../.well-known/x?y=../z');
+  });
+
+  it('cloud checks take https names only, the agent also http and addresses', () => {
+    const cloud: UrlRules = { via: 'cloud', allowUnderscoreHosts: false };
+    expect(reasonOf(() => checkTarget('http://example.com', '/', cloud))).toBe('scheme_forbidden');
+    expect(reasonOf(() => checkTarget('https://1.2.3.4', '/', cloud))).toBe('host_invalid');
+    expect(reasonOf(() => checkTarget('https://2130706433', '/', cloud))).toBe('host_invalid');
+    expect(reasonOf(() => checkTarget('https://my_service.example.com', '/', cloud))).toBe('url_invalid');
+    expect(reasonOf(() => checkTarget('https://example.com', '/', cloud))).toBe('accepted');
+    expect(reasonOf(() => checkTarget('http://1.2.3.4', '/'))).toBe('accepted');
+  });
 
   it('refuses what is not text', () => {
     expect(reasonOf(() => checkTarget(undefined as unknown as string, '/'))).toBe('url_invalid');
@@ -107,7 +130,7 @@ describe('redirectTarget', () => {
 
 describe('headers', () => {
   const header = (name: string, value = 'v', secret = false): CheckHeader => ({ name, value, secret });
-  const keys = (headers: readonly CheckHeader[]): readonly string[] => validateHeaders(headers).map((issue) => issue.key);
+  const keys = (headers: readonly CheckHeader[]): readonly string[] => validateHeaders(headers, 8192).map((issue) => issue.key);
 
   it('accepts ordinary headers, also latin-1 values', () => {
     expect(keys([header('Authorization', 'Bearer abc', true), header('X-Trace', 'caf\xe9\tx'), header('X-Empty', '')])).toEqual([]);
@@ -115,23 +138,30 @@ describe('headers', () => {
 
   it.each([
     'Host', 'host', 'HOST', 'Connection', 'Keep-Alive', 'Proxy-Connection', 'Proxy-Authorization', 'TE', 'Trailer', 'Transfer-Encoding',
-    'Content-Length', 'Upgrade', 'Expect', 'HTTP2-Settings', '__proto__',
+    'Content-Length', 'Upgrade', 'Expect', 'HTTP2-Settings',
   ])('refuses %s', (name) => {
     expect(keys([header(name)])).toEqual(['checks.config.header_forbidden']);
   });
 
-  it.each(['', 'a b', 'a:b', 'a\r\nb', 'a\u0000', 'заголовок', ':authority', 'x'.repeat(129)])('refuses the name %j', (name) => {
+  it.each(['', 'a b', 'a:b', 'a\r\nb', 'a\u0000', 'заголовок', ':authority', 'x'.repeat(101)])('refuses the name %j', (name) => {
     expect(keys([header(name)])).toEqual(['checks.config.header_name_invalid']);
   });
 
-  it.each(['a\r\nHost: evil', 'a\nb', 'a\rb', 'a\u0000b', 'a\x7f', 'a\x85b', 'тест', '😀', 'x'.repeat(4097)])('refuses the value %j', (value) => {
+  it.each(['a\r\nHost: evil', 'a\nb', 'a\rb', 'a\u0000b', 'a\x7f', 'a\x85b', 'тест', '😀', 'x'.repeat(4137)])('refuses the value %j', (value) => {
     expect(keys([header('X-A', value)])).toEqual(['checks.config.header_value_invalid']);
   });
 
-  it('refuses duplicates, too many and too long', () => {
-    expect(keys([header('X-A'), header('x-a')])).toEqual(['checks.config.header_duplicate']);
+  it('accepts duplicates and __proto__: they are sent as they are', () => {
+    expect(keys([header('X-A'), header('x-a'), header('__proto__')])).toEqual([]);
+  });
+
+  it('refuses too many and too long, exactly at the bounds', () => {
+    expect(keys(Array.from({ length: 50 }, (_, i) => header(`x-${i}`)))).toEqual([]);
     expect(keys(Array.from({ length: 51 }, (_, i) => header(`x-${i}`)))).toEqual(['checks.config.headers_too_many']);
-    expect(keys(['a', 'b', 'c'].map((name) => header(name, 'x'.repeat(4000))))).toEqual(['checks.config.headers_too_long']);
+    const long = [header('a', 'x'.repeat(4000)), header('b', 'x'.repeat(4000)), header('c', 'x'.repeat(189))];
+    expect(validateHeaders(long, 8192)).toEqual([]);
+    expect(validateHeaders(long, 8191).map((issue) => issue.key)).toEqual(['checks.config.headers_too_long']);
+    expect(validateHeaders([header('a')], Number.NaN).map((issue) => issue.key)).toEqual(['checks.config.headers_too_long']);
   });
 
   it('refuses malformed data', () => {
@@ -142,7 +172,7 @@ describe('headers', () => {
   });
 
   it('never repeats the text of a refused header', () => {
-    expect(JSON.stringify(validateHeaders([header('a\r\nSECRET', 'SECRET\n')]))).not.toContain('SECRET');
+    expect(JSON.stringify(validateHeaders([header('a\r\nSECRET', 'SECRET\n')], 8192))).not.toContain('SECRET');
   });
 
   it('knows secret headers without the mark', () => {

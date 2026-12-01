@@ -2,6 +2,8 @@ import type { SecureVersion, TLSSocket, TlsOptions } from 'node:tls';
 import { createServer } from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createNetworkPolicy } from './policy.ts';
+import { identityError } from './connect.ts';
+import { parseHost } from './host.ts';
 import { type SslCheckConfig, type SslCheckOptions, type SslCheckResult, type SslReport, runSslCheck } from './ssl.ts';
 import { DAY_MS, type TestCertificate, makeCertificate, makePki } from './testing/certs.ts';
 import { FakeDns, ManualClock, MapDialer, PUBLIC, WWW, listen, listenRaw, makeEnv, openConnections, stopServers, waitFor } from './testing/fakes.ts';
@@ -196,8 +198,25 @@ describe('bad certificates are reported, not thrown', () => {
     expect(report(await check(leaf)).chain[0]?.altNames).toHaveLength(100);
   });
 
+  it('names with a comma or a quote are one name', async () => {
+    const leaf = pki.issue({ dns: ['www.example.com', 'a, DNS:evil.example.com', 'b"c', 'last.example.com'] });
+    const result = report(await check(leaf));
+    expect(result.chain[0]?.altNames).toEqual(['www.example.com', 'a, DNS:evil.example.com', 'b"c', 'last.example.com']);
+    expect(result).toMatchObject({ ok: true, hostMatches: true });
+    expect(report(await check(leaf, { config: { host: 'evil.example.com' }, zone: { 'A evil.example.com': [WWW] } }))).toMatchObject({ ok: false, hostMatches: false });
+  });
+
   it('dates far in the future are read', async () => {
     expect(report(await check(pki.issue({ notAfter: Date.UTC(9999, 11, 31) })))).toMatchObject({ ok: true, level: 'ok' });
+  });
+});
+
+describe('names Node cannot parse', () => {
+  const host = parseHost('www.example.com');
+  it.each(['DNS:"a', 'DNS:"a\\x41"', 'DNS:"a" b', 'DNS:"\\u12"', '"'])('%s is an error and not an exception', (subjectaltname) => {
+    if (host === null) throw new Error('host');
+    const certificate = { subject: { CN: 'x' }, subjectaltname } as unknown as Parameters<typeof identityError>[1];
+    expect(identityError(host, certificate)).toBeInstanceOf(Error);
   });
 });
 
@@ -261,7 +280,7 @@ describe('SSRF guard', () => {
 
   it.each<readonly [string, object]>([
     ['timeout', { timeoutMs: Number.NaN }], ['datesOf', { datesOf: undefined }], ['failOn', { failOn: undefined }], ['unknown failOn', { failOn: ['anything'] }],
-    ['minTlsVersion', { minTlsVersion: undefined }],
+    ['minTlsVersion', { minTlsVersion: undefined }], ['timeout', { timeoutMs: 600_001 }],
   ])('malformed options are refused: %s', async (_name, options) => {
     expect(await runSslCheck(makeEnv(), CONFIG, { ...OPTIONS, ...options })).toMatchObject({ kind: 'refused', ok: false, reason: 'config_invalid' });
   });

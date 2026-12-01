@@ -75,28 +75,37 @@ describe('banner', () => {
     expect(result).toMatchObject({ kind: 'connected', ok: true, banner: { received: '220' } });
   });
 
+  // The clock of the check stands still, so nothing but the decision itself can end these checks.
+  async function withoutTime(onConnection: (socket: Socket) => void, banner: string) {
+    const clock = new ManualClock();
+    const port = await listenRaw(onConnection);
+    const env = makeEnv({ clock, dialer: new MapDialer({ [`${WWW}:587`]: port }), dns: new FakeDns({ 'A smtp.example.com': [WWW] }) });
+    const result = await runTcpCheck(env, { ...CONFIG, banner }, OPTIONS);
+    expect(clock.pendingTimers).toBe(0);
+    return result;
+  }
+
   it('a wrong beginning decides at once, without waiting for the rest', async () => {
-    const startedAt = performance.now();
-    expect(await check((socket) => void socket.write('5'), { banner: '220' })).toMatchObject({ ok: false, banner: { received: '5' } });
-    expect(performance.now() - startedAt).toBeLessThan(1200);
+    expect(await withoutTime((socket) => void socket.write('5'), '220')).toMatchObject({ ok: false, banner: { received: '5' } });
   });
 
   it('reads no more than the prefix from an endless server', async () => {
-    let written = 0;
-    const result = await check(
-      (socket) => {
-        const chunk = Buffer.alloc(65_536, 'x');
-        const send = (): void => {
-          while (!socket.destroyed && socket.write(chunk)) written += chunk.length;
-        };
-        socket.on('drain', send);
-        send();
-      },
-      { banner: 'xxxx' },
-    );
+    let stopped = false;
+    const result = await withoutTime((socket) => {
+      const send = (): void => {
+        if (!socket.destroyed) socket.write('x'.repeat(4096), () => setImmediate(send));
+      };
+      socket.on('close', () => (stopped = true));
+      send();
+    }, 'xxxx');
     expect(result).toMatchObject({ ok: true, banner: { received: 'xxxx' } });
-    await waitFor(() => openConnections() === 0, 'the connection is closed');
-    expect(written).toBeLessThan(50 * 1024 * 1024);
+    await waitFor(() => stopped && openConnections() === 0, 'the server sees the end');
+  });
+
+  it('may be as long as the contract allows, also in letters of two bytes', async () => {
+    const banner = 'я'.repeat(512);
+    expect(await check((socket) => void socket.end(`${banner} and more`), { banner })).toMatchObject({ kind: 'connected', ok: true });
+    expect(await check((socket) => void socket.end(`${banner.slice(1)}x`), { banner })).toMatchObject({ kind: 'connected', ok: false });
   });
 
   it('a silent server is a timeout, a dripping one too', async () => {
@@ -114,7 +123,7 @@ describe('banner', () => {
 
   it('a reset is a network error', async () => {
     const result = await check((socket) => void setTimeout(() => socket.resetAndDestroy(), 30), { banner: '220' });
-    expect(result).toMatchObject({ kind: 'failed', ok: false, cause: 'network_error' });
+    expect(result).toMatchObject({ kind: 'failed', ok: false, cause: 'network_error', code: 'ECONNRESET' });
   });
 
   it('is shown without control characters', async () => {
@@ -122,7 +131,7 @@ describe('banner', () => {
     expect(result).toMatchObject({ kind: 'connected', ok: false, banner: { received: '2[31m' } });
   });
 
-  it.each([['empty', ''], ['257 bytes', 'x'.repeat(257)], ['129 two-byte letters', 'я'.repeat(129)], ['not text', 220], ['a pattern', /220/], ['null', null]])(
+  it.each([['empty', ''], ['513 characters', 'x'.repeat(513)], ['not text', 220], ['a pattern', /220/], ['null', null]])(
     'a banner that is %s is refused',
     async (_name, banner) => {
       expect(await check(() => undefined, { banner })).toMatchObject({ kind: 'refused', ok: false, reason: 'config_invalid' });
@@ -160,7 +169,7 @@ describe('SSRF guard', () => {
     expect(await runTcpCheck(env, CONFIG, OPTIONS)).toMatchObject({ kind: 'refused' });
   });
 
-  it.each([0, -1, Number.NaN, 1.5, 120_001, '1000', undefined])('the timeout %j is refused', async (timeoutMs) => {
+  it.each([0, -1, Number.NaN, 1.5, 600_001, '1000', undefined])('the timeout %j is refused', async (timeoutMs) => {
     expect(await runTcpCheck(makeEnv(), CONFIG, { timeoutMs } as TcpCheckOptions)).toMatchObject({ kind: 'refused', reason: 'config_invalid' });
   });
 });

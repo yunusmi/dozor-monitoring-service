@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { classify, plan, changedFiles, repoRoot, fingerprint, stopHookDecision as decideStop } from '../gate.mjs';
+import { classify, plan, changedFiles, repoRoot, fingerprint, spawnable, stopHookDecision as decideStop } from '../gate.mjs';
 
 const changedFilesOf = (dir) => changedFiles(repoRoot(dir));
 const GATE = join(dirname(fileURLToPath(import.meta.url)), '..', 'gate.mjs');
@@ -786,4 +786,31 @@ test('base: an unknown --base is an error, not a green run', () => {
   assert.equal(r.status, 1);
   assert.match(r.stderr, /no-such-ref/);
   assert.doesNotMatch(r.stdout, /GREEN/);
+});
+
+test('spawnable: package managers go through cmd.exe on Windows only', () => {
+  assert.deepEqual(spawnable(['pnpm', 'run', 'test'], 'linux'), ['pnpm', ['run', 'test'], {}]);
+  assert.deepEqual(spawnable(['node', '--test', 'a b.mjs'], 'win32'), ['node', ['--test', 'a b.mjs'], {}]);
+  const [file, args, o] = spawnable(['pnpm', 'exec', 'turbo', 'run', 'test', '--filter=...@dozor/core'], 'win32');
+  assert.match(file, /cmd(\.exe)?$/i);
+  assert.deepEqual(args, ['/d', '/s', '/c', '"pnpm exec turbo run test --filter=...@dozor/core"']);
+  assert.equal(o.windowsVerbatimArguments, true);
+});
+
+test('spawnable: nothing cmd.exe could interpret gets through', () => {
+  for (const a of ['a&calc', 'a|b', '%PATH%', 'a^b', 'a"b', 'a b', '>x', '<x', '(a)', 'a\nb', '!x!', ';', ''])
+    assert.throws(() => spawnable(['pnpm', 'run', a], 'win32'), /not safe/, JSON.stringify(a));
+});
+
+test('gate: the package manager really starts (a green script is green, a red one is red)', () => {
+  const { dir, w } = repo();
+  for (const f of ['turbo.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) rmSync(join(dir, f));
+  w('package-lock.json', '{}');
+  w('package.json', '{"name":"root","workspaces":["apps/*","packages/*"]}');
+  const gate = (code) => {
+    w('apps/web/package.json', JSON.stringify({ name: '@x/web', scripts: { test: 'node -e process.exit(' + code + ')' } }));
+    return spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GATE_FAKE_RUNNER: '' } }).stdout;
+  };
+  assert.match(gate(0), /OK +npm run test \(@x\/web\)/);
+  assert.match(gate(1), /FAIL +npm run test \(@x\/web\)/);
 });

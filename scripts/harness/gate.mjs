@@ -269,8 +269,22 @@ function testFiles(root, dir) {
   return readdirSync(abs).filter((n) => n.endsWith('.test.mjs')).sort().map((n) => `${dir}/${n}`);
 }
 
+// Package managers are .cmd shims on Windows: Node cannot start them without cmd.exe.
+const CMD_SHIMS = new Set(['pnpm', 'npm', 'npx', 'yarn', 'corepack']);
+const CMD_SAFE = /^[\w@./\\:=,+*-]+$/;
+
+/** [file, args, options] for spawnSync. Through cmd.exe only plain arguments pass: anything cmd would interpret is refused. */
+export function spawnable(full, platform = process.platform) {
+  const [cmd, ...args] = full;
+  if (platform !== 'win32' || !CMD_SHIMS.has(cmd)) return [cmd, args, {}];
+  const bad = args.find((a) => !CMD_SAFE.test(a));
+  if (bad !== undefined) throw new Error(`argument is not safe for cmd.exe: ${JSON.stringify(bad)}`);
+  return [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${full.join(' ')}"`], { windowsVerbatimArguments: true }];
+}
+
 function hasBinary(cmd, args = ['--version']) {
-  return spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
+  const [file, a, o] = spawnable([cmd, ...args]);
+  return spawnSync(file, a, { encoding: 'utf8', ...o }).status === 0;
 }
 
 /** Workspace task checks (turbo when turbo.json exists, else the package scripts of each affected workspace). */
@@ -391,8 +405,12 @@ function execCheck(ch, fake) {
   let full = ch.cmd;
   // pnpm may only be reachable through corepack.
   if (full[0] === 'pnpm' && !hasBinary('pnpm')) full = ['corepack', 'pnpm', ...full.slice(1)];
-  const r = spawnSync(full[0], full.slice(1), { cwd: ch.cwd, env, stdio: 'inherit' });
-  return { name: ch.name, cmd: shown, ok: r.status === 0, durationMs: Date.now() - t0 };
+  let call;
+  try { call = spawnable(full); } catch (e) { return { name: ch.name, cmd: shown, ok: false, note: e.message, durationMs: Date.now() - t0 }; }
+  const [file, args, o] = call;
+  const r = spawnSync(file, args, { cwd: ch.cwd, env, stdio: 'inherit', ...o });
+  // A command that could not start is a failure with a reason, not a silent one.
+  return { name: ch.name, cmd: shown, ok: r.status === 0, ...(r.error ? { note: `cannot start ${full[0]}: ${r.error.code || r.error.message}` } : {}), durationMs: Date.now() - t0 };
 }
 
 const stateDir = (root) => join(root, '.claude', 'state');

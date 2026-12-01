@@ -46,7 +46,7 @@
 | T-041 | Web environments S1 and copy dialog | frontend | T-027, T-032 | ⬜ TODO |  |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-033 | ⬜ TODO |  |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020, T-017 | ⬜ TODO |  |  |
-| T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | 🟡 IN_PROGRESS |  |  |
+| T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | 🔍 IN_REVIEW | 215513a on the branch: 297 tests, Mailpit 2 of 2 on the stand, gate GREEN in the branch (agent's report) |  |
 | T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⬜ TODO |  |  |
 | T-017 | core/config: answers to Q-51 (viewing with a limited scope, invites, underscore hosts) | backend | T-016 | ⚙️ CONFIGURED | merged; core tests exit 0 on main after the merge; gate GREEN in the branch (agent's report); VERIFIED waits for a full gate on main and the YAML check |  |
 
@@ -190,3 +190,4 @@ Closed: 6 — `tasks.mjs render --scope all`
 - **Q-58** SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; depende…
 - **Q-59** Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured
 - **Q-60** Panel: a switch of company or environment drops an unsaved form without a question, is a confirmation wanted? Should users see that live updates are off?
+- **Q-61** Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second

@@ -347,6 +347,11 @@
       "id": "Q-60",
       "status": "open",
       "text": "Panel: a switch of company or environment drops an unsaved form without a question, is a confirmation wanted? Should users see that live updates are off?"
+    },
+    {
+      "id": "Q-61",
+      "status": "open",
+      "text": "Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second"
     }
   ],
   "tasks": [
@@ -3101,13 +3106,15 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
         "addresses are not logged"
       ],
-      "evidence": [],
+      "evidence": [
+        "215513a on the branch: 297 tests, Mailpit 2 of 2 on the stand, gate GREEN in the branch (agent's report)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

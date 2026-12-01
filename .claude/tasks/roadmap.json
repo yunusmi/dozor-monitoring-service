@@ -887,7 +887,7 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "docker compose up gives working Postgres 16 + Timescale and Redis",
         "CI runs lint, typecheck, test",
@@ -898,7 +898,8 @@
       "evidence": [
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
         "round 1 fixes and RabbitMQ merged (117c207): verified on a fresh throwaway stand by the executor; CI never ran on GitHub; check-diff 8 files OK",
-        "round 2 fixes merged (4e3a822): gate GREEN in the branch, db.sh checked against a stub; NOTHING was run against Postgres, RabbitMQ or CI"
+        "round 2 fixes merged (4e3a822): gate GREEN in the branch, db.sh checked against a stub; NOTHING was run against Postgres, RabbitMQ or CI",
+        "orchestrator, live on a fresh volume: 4 services healthy; roles without superuser/bypassrls (system: bypassrls); health rc 1 for default privileges, TEMPORARY, PUBLIC CONNECT and BYPASSRLS of app, rc 0 after restoring; db.sh create/second create/admin/drop as required; RabbitMQ administrator intact; owner: T-022 starts without waiting for the review. CI never ran on GitHub"
       ],
       "review": "round 2: nothing critical in roles and isolation; N1 health check cannot tell an old volume, N2 slot admin deletes the RabbitMQ administrator, N3 cleanup removes foreign things",
       "blockers": [],

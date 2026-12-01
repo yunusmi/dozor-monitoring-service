@@ -6,6 +6,7 @@ import {
   ErrorResponse,
   ErrorResponseTolerant,
   IdempotencyKey,
+  JSON_LIMITS,
   JsonPayload,
   MAX_PAGE_LIMIT,
   Page,
@@ -125,12 +126,25 @@ describe('Idempotency-Key', () => {
 });
 
 describe('bounded json payloads', () => {
-  it('accept scalars and one nested level, reject deeper values and huge records', () => {
-    expect(JsonPayload.safeParse({ a: 1, b: { c: 'x', d: [1, 2] } }).success).toBe(true);
-    expect(JsonPayload.safeParse({ a: { b: { c: 1 } } }).success).toBe(false);
-    const big = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`k${i}`, i]));
-    expect(JsonPayload.safeParse(big).success).toBe(false);
+  it('hold a real document: nested diffs, sources, a long text', () => {
+    const doc = { before: { name: 'a', tags: ['x', 'y'], nested: { deep: { deeper: [1, { k: 'v' }] } } }, after: { name: 'b' }, sources: [{ incident: 'INC-1', score: 0.91 }], text: 'x'.repeat(20_000) };
+    expect(JsonPayload.safeParse(doc).success).toBe(true);
+  });
+  it('stay within depth, size, key and string bounds, exactly at the limit', () => {
+    const nest = (depth: number): unknown => (depth <= 1 ? 1 : { a: nest(depth - 1) });
+    expect(JsonPayload.safeParse({ a: nest(JSON_LIMITS.depth - 1) }).success).toBe(true);
+    expect(JsonPayload.safeParse({ a: nest(JSON_LIMITS.depth) }).success).toBe(false);
+    const keys = (n: number): Record<string, number> => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${String(i)}`, i]));
+    expect(JsonPayload.safeParse(keys(JSON_LIMITS.keysPerObject)).success).toBe(true);
+    expect(JsonPayload.safeParse(keys(JSON_LIMITS.keysPerObject + 1)).success).toBe(false);
+    expect(JsonPayload.safeParse({ s: 'x'.repeat(JSON_LIMITS.stringLength + 1) }).success).toBe(false);
+    expect(JsonPayload.safeParse({ list: Array.from({ length: JSON_LIMITS.itemsPerArray + 1 }, () => 1) }).success).toBe(false);
+    // 6 x 1000 numbers is more than 5000 nodes
+    expect(JsonPayload.safeParse({ a: Array(1000).fill(1), b: Array(1000).fill(1), c: Array(1000).fill(1), d: Array(1000).fill(1), e: Array(1000).fill(1), f: Array(1000).fill(1) }).success).toBe(false);
+    expect(JsonPayload.safeParse({ ['k'.repeat(101)]: 1 }).success).toBe(false);
     expect(JsonPayload.safeParse({ n: Number.POSITIVE_INFINITY }).success).toBe(false);
+    expect(JsonPayload.safeParse({ s: `a${String.fromCharCode(0)}b` }).success).toBe(false);
+    expect(JsonPayload.safeParse({ s: String.fromCharCode(0xd800) }).success).toBe(false);
   });
 });
 

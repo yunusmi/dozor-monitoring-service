@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CheckKind, NONE, Name, Severity, Timestamp, USER, Uuid, defineEndpoint, list } from '../common/index.ts';
+import { LIMITS, CheckKind, NONE, Name, Severity, Timestamp, USER, Uuid, defineEndpoint, list } from '../common/index.ts';
 
 export const TARGET_LAYERS = ['primary', 'secondary'] as const;
 /** A recipient of a step: a schedule (optionally one layer), a user or a channel. */
@@ -13,9 +13,9 @@ export const TargetInput = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('user'), id: Uuid }),
   z.strictObject({ type: z.literal('channel'), id: Uuid }),
 ]);
-export const MAX_STEPS = 20;
+export const MAX_STEPS = LIMITS.policySteps;
 export const MAX_TARGETS = 20;
-export const MAX_REPEAT = 10;
+export const MAX_REPEAT = LIMITS.policyRepeats;
 const delay = z.int().min(0).max(1440);
 
 export const PolicyStep = z.object({ position: z.int().min(0), delay_min: delay, targets: list(Target, MAX_TARGETS) });
@@ -47,15 +47,22 @@ export const UpdatePolicyRequest = z.strictObject({
 });
 
 /** `POST .../simulate`: when the incident would start (API.md gives no body). */
-export const SimulateRequest = z.strictObject({ start_at: Timestamp });
+export const SimulateRequest = z.strictObject({ start_at: Timestamp.optional() });
 export const SimulatedStep = z.object({ at: Timestamp, targets: list(Target, MAX_TARGETS) });
 export const SimulateResponse = list(SimulatedStep, 200);
 
 const IdParams = z.strictObject({ id: Uuid });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'policies.list', method: 'GET', path: '/api/v1/escalation-policies', auth: USER, response: list(Policy, 200), summary: 'Escalation policies' }),
-  defineEndpoint({ ...NONE, id: 'policies.create', method: 'POST', path: '/api/v1/escalation-policies', auth: USER, body: CreatePolicyRequest, response: Policy, summary: 'Create a policy' }),
-  defineEndpoint({ ...NONE, id: 'policies.update', method: 'PATCH', path: '/api/v1/escalation-policies/{id}', auth: USER, params: IdParams, body: UpdatePolicyRequest, response: Policy, summary: 'Change a policy' }),
-  defineEndpoint({ ...NONE, id: 'policies.simulate', method: 'POST', path: '/api/v1/escalation-policies/{id}/simulate', auth: USER, params: IdParams, body: SimulateRequest, response: SimulateResponse, status: 200, summary: 'Who is notified and when' }),
-] as const;
+/** Escalation policies */
+export const policiesList = defineEndpoint({ ...NONE, id: 'policies.list', method: 'GET', path: '/api/v1/escalation-policies', auth: USER, response: list(Policy, 200), summary: 'Escalation policies' });
+
+/** Create a policy */
+export const policiesCreate = defineEndpoint({ ...NONE, id: 'policies.create', minRole: 'engineer', method: 'POST', path: '/api/v1/escalation-policies', auth: USER, body: CreatePolicyRequest, response: Policy, summary: 'Create a policy' });
+
+/** Change a policy */
+export const policiesUpdate = defineEndpoint({ ...NONE, id: 'policies.update', minRole: 'engineer', method: 'PATCH', path: '/api/v1/escalation-policies/{id}', auth: USER, params: IdParams, body: UpdatePolicyRequest, response: Policy, summary: 'Change a policy' });
+
+/** Who is notified and when */
+export const policiesSimulate = defineEndpoint({ ...NONE, id: 'policies.simulate', audited: false, idempotent: false, method: 'POST', path: '/api/v1/escalation-policies/{id}/simulate', auth: USER, params: IdParams, body: SimulateRequest, response: SimulateResponse, status: 200, summary: 'Who is notified and when' });
+
+export const endpoints = [policiesList, policiesCreate, policiesUpdate, policiesSimulate] as const;

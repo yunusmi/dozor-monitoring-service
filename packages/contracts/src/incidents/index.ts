@@ -13,6 +13,7 @@ import {
   defineEndpoint,
   list,
   pageQueryShape,
+  qInt,
   text,
   userOrToken,
 } from '../common/index.ts';
@@ -48,10 +49,15 @@ export const IncidentEvent = z.object({
   data: JsonPayload,
 });
 export const IncidentAlert = z.object({ check_id: Uuid, first_at: Timestamp, last_at: Timestamp, count: z.int().min(1) });
+export const MAX_EVENTS_PER_PAGE = 200;
+export const MAX_ALERTS = 1000;
+/** Events are a page (oldest first) of an incident that may run for days; alerts are grouped, so they stay few. */
 export const IncidentDetail = Incident.extend({
-  events: list(IncidentEvent, 1000),
-  alerts: list(IncidentAlert, 1000),
+  events: list(IncidentEvent, MAX_EVENTS_PER_PAGE),
+  events_next_cursor: text(512, 1).nullable(),
+  alerts: list(IncidentAlert, MAX_ALERTS),
 });
+export const IncidentDetailQuery = z.strictObject({ events_cursor: text(512, 1).optional(), events_limit: qInt(1, MAX_EVENTS_PER_PAGE).default(MAX_EVENTS_PER_PAGE) });
 
 export const ListIncidentsQuery = z.strictObject({
   ...pageQueryShape,
@@ -107,18 +113,42 @@ const WRITE = userOrToken('incidents:write');
 /** Ack, escalate and snooze also work from a push or Telegram action with a one-time token. */
 const WRITE_OR_ACTION = [...WRITE, ...ACTION_TOKEN];
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'incidents.list', method: 'GET', path: '/api/v1/incidents', auth: READ, query: ListIncidentsQuery, response: Page(Incident), summary: 'Incidents' }),
-  defineEndpoint({ ...NONE, id: 'incidents.create', method: 'POST', path: '/api/v1/incidents', auth: WRITE, body: CreateIncidentRequest, response: Incident, summary: 'Create an incident by hand' }),
-  defineEndpoint({ ...NONE, id: 'incidents.get', method: 'GET', path: '/api/v1/incidents/{id}', auth: READ, params: IdParams, response: IncidentDetail, summary: 'Incident with events, alerts and AI summary' }),
-  defineEndpoint({ ...NONE, id: 'incidents.ack', method: 'POST', path: '/api/v1/incidents/{id}/ack', auth: WRITE_OR_ACTION, params: IdParams, body: AckRequest, response: Incident, status: 200, summary: 'Acknowledge' }),
-  defineEndpoint({ ...NONE, id: 'incidents.escalate', method: 'POST', path: '/api/v1/incidents/{id}/escalate', auth: WRITE_OR_ACTION, params: IdParams, response: Incident, status: 200, summary: 'Escalate to the next level now' }),
-  defineEndpoint({ ...NONE, id: 'incidents.snooze', method: 'POST', path: '/api/v1/incidents/{id}/snooze', auth: WRITE_OR_ACTION, params: IdParams, body: SnoozeRequest, response: Incident, status: 200, summary: 'Mute repeats to the caller for N minutes' }),
-  defineEndpoint({ ...NONE, id: 'incidents.note', method: 'POST', path: '/api/v1/incidents/{id}/notes', auth: WRITE, params: IdParams, body: NoteRequest, response: IncidentEvent, summary: 'Add a note' }),
-  defineEndpoint({ ...NONE, id: 'incidents.resolve', method: 'POST', path: '/api/v1/incidents/{id}/resolve', auth: WRITE, params: IdParams, response: Incident, status: 200, summary: 'Resolve by hand' }),
-  defineEndpoint({ ...NONE, id: 'incidents.statusPage', method: 'POST', path: '/api/v1/incidents/{id}/status-page', auth: WRITE, params: IdParams, body: IncidentStatusPageRequest, response: IncidentEvent, summary: 'Publish an update to the status page' }),
-  defineEndpoint({ ...NONE, id: 'incidents.postmortem.get', method: 'GET', path: '/api/v1/incidents/{id}/postmortem', auth: READ, params: IdParams, response: Postmortem, summary: 'Postmortem' }),
-  defineEndpoint({ ...NONE, id: 'incidents.postmortem.put', method: 'PUT', path: '/api/v1/incidents/{id}/postmortem', auth: WRITE, params: IdParams, body: PutPostmortemRequest, response: Postmortem, summary: 'Save the postmortem' }),
-  defineEndpoint({ ...NONE, id: 'incidents.postmortem.draft', method: 'POST', path: '/api/v1/incidents/{id}/postmortem/draft', auth: WRITE, params: IdParams, response: Postmortem, status: 200, summary: 'AI draft of the postmortem' }),
-] as const;
+/** Incidents */
+export const incidentsList = defineEndpoint({ ...NONE, id: 'incidents.list', method: 'GET', path: '/api/v1/incidents', auth: READ, query: ListIncidentsQuery, response: Page(Incident), summary: 'Incidents' });
+
+/** Create an incident by hand */
+export const incidentsCreate = defineEndpoint({ ...NONE, id: 'incidents.create', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents', auth: WRITE, body: CreateIncidentRequest, response: Incident, summary: 'Create an incident by hand' });
+
+/** Incident with events, alerts and AI summary */
+export const incidentsGet = defineEndpoint({ ...NONE, id: 'incidents.get', method: 'GET', path: '/api/v1/incidents/{id}', auth: READ, params: IdParams,
+  query: IncidentDetailQuery, response: IncidentDetail, summary: 'Incident with events, alerts and AI summary' });
+
+/** Acknowledge */
+export const incidentsAck = defineEndpoint({ ...NONE, id: 'incidents.ack', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/ack', auth: WRITE_OR_ACTION, params: IdParams, body: AckRequest, response: Incident, status: 200, summary: 'Acknowledge' });
+
+/** Escalate to the next level now */
+export const incidentsEscalate = defineEndpoint({ ...NONE, id: 'incidents.escalate', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/escalate', auth: WRITE_OR_ACTION, params: IdParams, response: Incident, status: 200, summary: 'Escalate to the next level now' });
+
+/** Mute repeats to the caller for N minutes */
+export const incidentsSnooze = defineEndpoint({ ...NONE, id: 'incidents.snooze', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/snooze', auth: WRITE_OR_ACTION, params: IdParams, body: SnoozeRequest, response: Incident, status: 200, summary: 'Mute repeats to the caller for N minutes' });
+
+/** Add a note */
+export const incidentsNote = defineEndpoint({ ...NONE, id: 'incidents.note', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/notes', auth: WRITE, params: IdParams, body: NoteRequest, response: IncidentEvent, summary: 'Add a note' });
+
+/** Resolve by hand */
+export const incidentsResolve = defineEndpoint({ ...NONE, id: 'incidents.resolve', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/resolve', auth: WRITE, params: IdParams, response: Incident, status: 200, summary: 'Resolve by hand' });
+
+/** Publish an update to the status page */
+export const incidentsStatusPage = defineEndpoint({ ...NONE, id: 'incidents.statusPage', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/status-page', auth: WRITE, params: IdParams, body: IncidentStatusPageRequest, response: IncidentEvent, summary: 'Publish an update to the status page' });
+
+/** Postmortem */
+export const incidentsPostmortemGet = defineEndpoint({ ...NONE, id: 'incidents.postmortem.get', method: 'GET', path: '/api/v1/incidents/{id}/postmortem', auth: READ, params: IdParams, response: Postmortem, summary: 'Postmortem' });
+
+/** Save the postmortem */
+export const incidentsPostmortemPut = defineEndpoint({ ...NONE, id: 'incidents.postmortem.put', minRole: 'engineer', method: 'PUT', path: '/api/v1/incidents/{id}/postmortem', auth: WRITE, params: IdParams, body: PutPostmortemRequest, response: Postmortem, summary: 'Save the postmortem' });
+
+/** AI draft of the postmortem */
+export const incidentsPostmortemDraft = defineEndpoint({ ...NONE, id: 'incidents.postmortem.draft', minRole: 'engineer', method: 'POST', path: '/api/v1/incidents/{id}/postmortem/draft', auth: WRITE, params: IdParams, response: Postmortem, status: 200, summary: 'AI draft of the postmortem' });
+
+export const endpoints = [incidentsList, incidentsCreate, incidentsGet, incidentsAck, incidentsEscalate, incidentsSnooze, incidentsNote, incidentsResolve, incidentsStatusPage, incidentsPostmortemGet, incidentsPostmortemPut, incidentsPostmortemDraft] as const;
 

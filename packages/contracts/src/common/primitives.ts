@@ -8,39 +8,103 @@ import { z } from 'zod';
 export const Uuid = z.uuid();
 export type Uuid = z.infer<typeof Uuid>;
 
-/** ISO 8601 with an explicit offset (`2026-12-01T10:00:00+03:00` or `...Z`). A bare local time is rejected. */
-export const Timestamp = z.iso.datetime({ offset: true });
+/** True when a string has no NUL, no lone surrogate (it would break JSON, Postgres text and logs). */
+export function isCleanText(s: string): boolean {
+  return !s.includes('\u0000') && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+}
+
+export const MIN_TIMESTAMP_YEAR = 1970;
+export const MAX_TIMESTAMP_YEAR = 9999;
+export const MAX_FRACTION_DIGITS = 9;
+function isBoundedTimestamp(s: string): boolean {
+  const year = Number.parseInt(s.slice(0, 4), 10);
+  if (!(year >= MIN_TIMESTAMP_YEAR && year <= MAX_TIMESTAMP_YEAR)) return false;
+  const fraction = /\.(\d+)/.exec(s);
+  if (fraction !== null && (fraction[1] ?? '').length > MAX_FRACTION_DIGITS) return false;
+  return Number.isFinite(Date.parse(s));
+}
+/**
+ * ISO 8601 with an explicit offset (`2026-12-01T10:00:00+03:00` or `...Z`). A bare local time is rejected; the year
+ * is 1970..9999 and there are at most 9 fraction digits.
+ */
+export const Timestamp = z.iso.datetime({ offset: true }).max(40).check(z.refine(isBoundedTimestamp, { message: 'timestamp out of range' }));
 export type Timestamp = z.infer<typeof Timestamp>;
 
 export const SLUG_MIN_LENGTH = 3;
 export const SLUG_MAX_LENGTH = 40;
 /** Latin letters, digits and single hyphens (BUSINESS_LOGIC 1). Reserved names are checked by the server (core). */
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A name that could also be read as an id: refused wherever a path or body accepts "an id or a name". */
+export const isUuidShaped = (s: string): boolean => UUID_SHAPE.test(s);
+const notUuidShaped = { message: 'must not look like a uuid' } as const;
 export const Slug = z
   .string()
   .min(SLUG_MIN_LENGTH)
   .max(SLUG_MAX_LENGTH)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .check(z.refine((s) => !isUuidShaped(s), notUuidShaped));
 
 /** Environment key (`production`, `stage`): a slug without the minimal length of a company slug. */
 export const EnvKey = z
   .string()
   .min(1)
   .max(SLUG_MAX_LENGTH)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .check(z.refine((s) => !isUuidShaped(s), notUuidShaped));
 
 /** `{org}` in a path: the id or the slug of the company (API.md does not say which; both are accepted). */
 export const OrgRef = z.union([Uuid, Slug]);
 
+/**
+ * A bounded string without NUL and lone surrogates; with `min >= 1` it is also not blank (not only whitespace).
+ */
 export function text(max: number, min = 0): z.ZodString {
-  return z.string().min(min).max(max);
+  const base = z.string().min(min).max(max).check(z.refine(isCleanText, { message: 'invalid characters' }));
+  return min >= 1 ? base.check(z.refine((s) => s.trim().length > 0, { message: 'must not be blank' })) : base;
 }
 export const Name = text(120, 1);
+/** Name of a service in a place that also accepts an id (deploys). */
+export const NameNotUuid = text(120, 1).check(z.refine((s) => !isUuidShaped(s), notUuidShaped));
 export const Email = z.email().max(254);
-export const IanaTimeZone = text(64, 1);
+export function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** One schema of an IANA time zone for every place that takes one. */
+export const IanaTimeZone = text(64, 1).check(z.refine(isValidTimeZone, { message: 'unknown time zone' }));
 export const Locale = z.enum(['ru', 'en']);
-export const Hostname = text(253, 1);
+
+const LABEL = '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?';
+const DNS_NAME = new RegExp('^' + LABEL + '(?:\\.' + LABEL + ')*\\.?$');
+const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+const IPV6 = /^(?=(?:[^:]*:){2,7}[^:]*$)[0-9A-Fa-f:]+(?:\.\d{1,3}){0,3}$/;
+/** A DNS name, an IPv4 or an IPv6 address; no scheme, port, path, whitespace or userinfo. */
+export const Hostname = z
+  .string()
+  .min(1)
+  .max(253)
+  .check(z.refine((h) => IPV4.test(h) || (h.length <= 45 && IPV6.test(h)) || (DNS_NAME.test(h) && !/(^|\.)\d+\.?$/.test(h)), { message: 'invalid host name' }));
 export const Port = z.int().min(1).max(65535);
-export const Url = z.url({ protocol: /^https?$/ }).max(2048);
+
+/** True when a URL string carries user[:password]@ before the host. */
+export function hasUserinfo(s: string): boolean {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*@/.test(s)) return true;
+  try {
+    const u = new URL(s);
+    return u.username !== '' || u.password !== '';
+  } catch {
+    return false;
+  }
+}
+/** http(s) URL, validated and returned exactly as sent (no normalisation), without userinfo. */
+export const Url = z
+  .url({ protocol: /^https?$/ })
+  .max(2048)
+  .check(z.refine((u) => !hasUserinfo(u) && isCleanText(u), { message: 'a URL must not carry credentials' }));
 
 export const REGIONS = ['ru', 'eu'] as const;
 export const Region = z.enum(REGIONS);
@@ -63,14 +127,26 @@ export type ActionSource = z.infer<typeof ActionSource>;
 export const AUDIT_SOURCES = ['web', 'ios', 'android', 'api'] as const;
 export const AuditSource = z.enum(AUDIT_SOURCES);
 
-export const MAX_ENV_SCOPE = 100;
+/** Limits that really occur in the product; every cap derived from them uses this table. */
+export const LIMITS = {
+  environments: 100,
+  checkRunFrom: 20,
+  policySteps: 20,
+  policyRepeats: 20,
+  layerMembers: 100,
+  timelineRangeDays: 731,
+} as const;
+export const MAX_ENV_SCOPE = LIMITS.environments;
 /** `null` = every environment; a list = only these ids; an empty list = none (never widens to "all"). */
 export const EnvScope = z.array(Uuid).max(MAX_ENV_SCOPE).nullable();
 export type EnvScope = z.infer<typeof EnvScope>;
 
 export const CLOUD_REGIONS = ['fra', 'hel', 'msk'] as const;
 /** A cloud probe region or `agent:<uuid>`. */
-export const RunFrom = z.union([z.enum(CLOUD_REGIONS), z.string().max(42).regex(/^agent:[0-9a-fA-F-]{36}$/)]);
+export const RunFrom = z.union([
+  z.enum(CLOUD_REGIONS),
+  z.string().max(42).regex(/^agent:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+]);
 export type RunFrom = z.infer<typeof RunFrom>;
 
 export const CHECK_KINDS = [
@@ -133,8 +209,9 @@ export function list<T extends z.ZodType>(item: T, max = MAX_LIST): z.ZodArray<T
 }
 
 // ---- query helpers: values arrive as strings, so numbers are coerced ----
-export function qInt(min: number, max: number): z.ZodCoercedNumber {
-  return z.coerce.number().int().min(min).max(max);
+/** A query integer: plain decimal digits only (no sign, space, exponent, empty string or leading zero). */
+export function qInt(min: number, max: number) {
+  return z.string().max(10).regex(/^(?:0|[1-9]\d{0,8})$/).transform((s) => Number(s)).pipe(z.number().int().min(min).max(max));
 }
 /** Query flag: `?dry_run=true`. */
 export const QueryFlag = z.enum(['true', 'false']);
@@ -149,11 +226,21 @@ export const DateRangeQuery = {
  * factory taking the mode: `req` rejects unknown keys, `res` tolerates additions of a newer server.
  */
 export type Mode = 'req' | 'res';
-export function obj<S extends z.ZodRawShape>(
-  mode: Mode,
-  shape: S,
-): z.ZodObject<S, z.core.$strict> | z.ZodObject<S, z.core.$strip> {
+export type ObjOf<M extends Mode, S extends z.ZodRawShape> = M extends 'req' ? z.ZodObject<S, z.core.$strict> : z.ZodObject<S, z.core.$strip>;
+export function obj<const M extends Mode, S extends z.ZodRawShape>(mode: M, shape: S): ObjOf<M, S>;
+export function obj(mode: Mode, shape: z.ZodRawShape): z.ZodType {
   return mode === 'req' ? z.strictObject(shape) : z.object(shape);
+}
+
+/** A default that exists only on the way in (`req`): a response is returned as stored, nothing is filled in. */
+export type WithDefault<M extends Mode, T extends z.ZodType> = M extends 'req' ? z.ZodDefault<T> : T;
+export function withDefault<const M extends Mode, T extends z.ZodType>(
+  mode: M,
+  schema: T,
+  value: z.core.util.NoUndefined<z.output<T>>,
+): WithDefault<M, T>;
+export function withDefault(mode: Mode, schema: z.ZodType, value: unknown): z.ZodType {
+  return mode === 'req' ? schema.default(value as never) : schema;
 }
 
 export const Scalar = z.union([text(2000), z.number().min(-1e15).max(1e15), z.boolean(), z.null()]);
@@ -167,13 +254,34 @@ export function boundedRecord<V extends z.ZodType>(value: V, maxKeys = 100): z.Z
   );
 }
 
-/** Free-form but bounded JSON used for audit diffs and event payloads: scalars, lists of scalars, one nested level. */
-const Leaf = z.union([Scalar, z.array(Scalar).max(100)]);
-export const JsonPayload = boundedRecord(z.union([Leaf, boundedRecord(Leaf)]), 100);
-export type JsonPayload = z.infer<typeof JsonPayload>;
+/** Bounds of a stored JSON document (audit diff, AI summary with sources, event data). */
+export const JSON_LIMITS = { depth: 8, nodes: 5000, keysPerObject: 200, itemsPerArray: 1000, stringLength: 20_000, keyLength: 100 } as const;
 
-/** Opaque id used where the spec names an object without fixing its type (`actor`, `object` filters). */
-export const NoContent = z.undefined();
+/** True when the value is JSON within JSON_LIMITS: finite numbers, clean strings, bounded depth, size and keys. */
+export function isBoundedJson(value: unknown): boolean {
+  let nodes = 0;
+  const visit = (v: unknown, depth: number): boolean => {
+    nodes += 1;
+    if (nodes > JSON_LIMITS.nodes || depth > JSON_LIMITS.depth) return false;
+    if (v === null || typeof v === 'boolean') return true;
+    if (typeof v === 'number') return Number.isFinite(v);
+    if (typeof v === 'string') return v.length <= JSON_LIMITS.stringLength && isCleanText(v);
+    if (Array.isArray(v)) return v.length <= JSON_LIMITS.itemsPerArray && v.every((x: unknown) => visit(x, depth + 1));
+    if (typeof v === 'object') {
+      const entries = Object.entries(v);
+      return (
+        entries.length <= JSON_LIMITS.keysPerObject &&
+        entries.every(([k, x]) => k.length >= 1 && k.length <= JSON_LIMITS.keyLength && isCleanText(k) && visit(x, depth + 1))
+      );
+    }
+    return false;
+  };
+  return visit(value, 1);
+}
+
+/** A JSON object of arbitrary shape within JSON_LIMITS (real documents: audit diffs, AI summaries with sources). */
+export const JsonPayload = z.record(z.string().max(JSON_LIMITS.keyLength), z.json()).check(z.refine(isBoundedJson, { message: 'JSON document out of bounds' }));
+export type JsonPayload = z.infer<typeof JsonPayload>;
 
 /** Rolled-up state of a service in an environment (dots on the map, WebSocket service.state). The list is derived from the screens. */
 export const SERVICE_STATES = ['ok', 'warning', 'critical', 'no_data', 'maintenance'] as const;

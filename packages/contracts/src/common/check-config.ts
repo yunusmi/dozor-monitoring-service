@@ -1,6 +1,7 @@
 // `checks.config` per kind (DATA_MODEL). Secrets are only ever referenced as `{secret: name}`.
+// Defaults of DATA_MODEL are applied when a request is parsed (`req` mode); a response is never filled in.
 import { z } from 'zod';
-import { HeartbeatToken, Hostname, Port, SecretName, Url, obj, text, type Mode } from './primitives.ts';
+import { HeartbeatToken, Hostname, IanaTimeZone, Port, SecretName, Url, isCleanText, obj, text, withDefault, type Mode } from './primitives.ts';
 
 const secretRef = (m: Mode) => obj(m, { secret: SecretName });
 
@@ -9,12 +10,30 @@ const PositiveMs = z.int().min(1).max(600_000);
 
 // ---- http ----
 export const HTTP_CHECK_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const;
-/** Starts with one slash, no whitespace, control characters or `#` (the same rules as the core validation). */
-export const HttpPath = text(2048, 1).regex(/^\/(?!\/)[^\s#\u0000-\u001f\u007f]*$/);
-const HeaderName = text(100, 1).regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/);
-/** A header value is a literal or a secret reference (an `Authorization` header, for one). */
-const headerValue = (m: Mode) => z.union([text(4096), secretRef(m)]);
-export const HttpHeader = (m: Mode) => obj(m, { k: HeaderName, v: headerValue(m) });
+export const MAX_PATH_LENGTH = 2048;
+/**
+ * Same rules as `validateHttpPath` of @dozor/core/checks: starts with one slash, no `//`, no whitespace, control or C1
+ * characters, no backslash and no fragment.
+ */
+export const HttpPath = z
+  .string()
+  .min(1)
+  .max(MAX_PATH_LENGTH)
+  .check(z.refine((p) => p.startsWith('/') && !p.startsWith('//') && !/[\s\u0000-\u001f\u007f-\u009f\\#]/.test(p), { message: 'invalid path' }));
+const HeaderName = z.string().min(1).max(100).regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/);
+/** Header names whose literal value would be a credential: they take a secret reference instead. */
+export const SENSITIVE_HEADERS = ['authorization', 'proxy-authorization', 'cookie', 'x-api-key', 'x-auth-token'] as const;
+const isSensitiveHeader = (name: string): boolean => (SENSITIVE_HEADERS as readonly string[]).includes(name.toLowerCase());
+const headerValue = z
+  .string()
+  .max(4096)
+  .check(z.refine((v) => !/[\r\n]/.test(v) && isCleanText(v), { message: 'header value must be one clean line' }));
+/** `{k, v}` a literal value, or `{k, secret, prefix?}` the value of a secret behind an optional prefix (`Bearer `). */
+export const HttpHeader = (m: Mode) =>
+  z.union([
+    obj(m, { k: HeaderName, v: headerValue }).check(z.refine((h) => !isSensitiveHeader(h.k), { message: 'use a secret reference', path: ['v'] })),
+    obj(m, { k: HeaderName, secret: SecretName, prefix: z.string().max(40).check(z.refine((v) => !/[\r\n]/.test(v) && isCleanText(v))).optional() }),
+  ]);
 /** Status: one code, a class (`2xx`) or a list of codes (open question Q-36). */
 export const HttpStatusExpectation = z.union([
   z.int().min(100).max(599),
@@ -40,9 +59,9 @@ export const HttpConfig = (m: Mode) =>
 export const SslConfig = (m: Mode) =>
   obj(m, {
     host: Hostname,
-    port: Port.default(443),
-    warn_days: z.int().min(0).max(3650).default(14),
-    crit_days: z.int().min(0).max(3650).default(3),
+    port: withDefault(m, Port, 443),
+    warn_days: withDefault(m, z.int().min(0).max(3650), 14),
+    crit_days: withDefault(m, z.int().min(0).max(3650), 3),
   }).check(z.refine((c) => c.crit_days <= c.warn_days, { message: 'crit_days must not exceed warn_days', path: ['crit_days'] }));
 
 // ---- databases and brokers ----
@@ -72,24 +91,39 @@ export const RabbitmqConfig = (m: Mode) =>
     mgmt_url: Url,
     auth: secretRef(m),
     vhost: text(255),
-    queues: text(255, 1),
-    max_ready: z.int().min(0).max(100_000_000),
-    no_consumers_s: z.int().min(0).max(604_800),
+    queues: withDefault(m, text(255, 1), '*'),
+    max_ready: withDefault(m, z.int().min(0).max(100_000_000), 1000),
+    no_consumers_s: withDefault(m, z.int().min(0).max(604_800), 120),
   });
 export const KAFKA_SASL = ['plain', 'scram-sha-256', 'scram-sha-512'] as const;
+/** `host:port`, no scheme and no credentials. */
+export const KafkaBroker = z
+  .string()
+  .min(3)
+  .max(260)
+  .check(
+    z.refine(
+      (b) => {
+        const i = b.lastIndexOf(':');
+        const port = Number(b.slice(i + 1));
+        return i > 0 && /^\d{1,5}$/.test(b.slice(i + 1)) && port >= 1 && port <= 65535 && Hostname.safeParse(b.slice(0, i).replace(/^\[|\]$/g, '')).success;
+      },
+      { message: 'broker must be host:port' },
+    ),
+  );
 export const KafkaConfig = (m: Mode) =>
   obj(m, {
-    brokers: z.array(text(300, 1)).min(1).max(50),
+    brokers: z.array(KafkaBroker).min(1).max(50),
     sasl: z.enum(KAFKA_SASL).optional(),
     auth: secretRef(m).optional(),
     groups: text(255, 1),
-    max_lag: z.int().min(0).max(1_000_000_000),
+    max_lag: withDefault(m, z.int().min(0).max(1_000_000_000), 5000),
   });
 export const K8sConfig = (m: Mode) =>
   obj(m, {
     namespace: text(63, 1),
     selector: text(1024, 1),
-    max_restarts_10m: z.int().min(0).max(1000),
+    max_restarts_10m: withDefault(m, z.int().min(0).max(1000), 3),
   });
 
 // ---- network ----
@@ -97,8 +131,8 @@ export const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'] as const;
 export const DnsConfig = (m: Mode) =>
   obj(m, {
     name: Hostname,
-    type: z.enum(DNS_TYPES),
-    resolver: text(253, 1).optional(),
+    type: withDefault(m, z.enum(DNS_TYPES), 'A'),
+    resolver: Hostname.optional(),
     expect_cidr: text(64, 1).optional(),
     max_ms: PositiveMs.optional(),
   });
@@ -108,17 +142,27 @@ export const TcpConfig = (m: Mode) => obj(m, { host: Hostname, port: Port, banne
 /** `[warning, critical]` in percent. */
 const ThresholdPair = z.tuple([Percent, Percent]).check(z.refine(([w, c]) => w <= c, { message: 'warning must not exceed critical' }));
 /** CPU: the critical level may be absent (open question Q-08). */
-const CpuThreshold = z.tuple([Percent, Percent.nullable()]);
+const CpuThreshold = z.tuple([Percent, Percent.nullable()]).check(z.refine(([w, c]) => c === null || w <= c, { message: 'warning must not exceed critical' }));
 export const NodeConfig = (m: Mode) =>
-  obj(m, { url: Url, disk: ThresholdPair, mem: ThresholdPair, cpu: CpuThreshold });
+  obj(m, {
+    url: Url,
+    disk: withDefault(m, ThresholdPair, [80, 95]),
+    mem: withDefault(m, ThresholdPair, [85, 95]),
+    cpu: withDefault(m, CpuThreshold, [90, 98]),
+  });
 
 // ---- heartbeat ----
+/**
+ * The ping token is issued by the server and never accepted in a request. A response carries it only for roles that
+ * may see the ping URL (the token is stored as a hash plus an encrypted copy, Q-42).
+ */
+const heartbeatToken = (m: Mode) => (m === 'res' ? { token: HeartbeatToken.optional() } : {});
 export const HeartbeatConfig = (m: Mode) =>
   obj(m, {
-    token: HeartbeatToken.optional(),
+    ...heartbeatToken(m),
     cron: text(100, 9).regex(/^[0-9A-Za-z*/,?#LW\s-]+$/),
-    tz: text(64, 1),
-    grace_min: z.int().min(0).max(1440),
+    tz: IanaTimeZone,
+    grace_min: withDefault(m, z.int().min(0).max(1440), 15),
   });
 
 /** Every config schema by kind; the discriminated unions of the check are built from it. */
@@ -136,22 +180,57 @@ export const CONFIGS = {
   heartbeat: HeartbeatConfig,
 } as const;
 
-
-const cfg = <C extends z.ZodType>(config: C, optional: boolean): C | z.ZodOptional<C> => (optional ? config.optional() : config);
-
-/** One variant per kind: `{kind, config, ...shape}`; the config schema is chosen by `kind` (a discriminated union). */
-export function checkVariants<S extends z.ZodRawShape>(m: Mode, shape: S, optionalConfig = false) {
+/**
+ * One variant per kind: `{kind, config, ...shape}` (a discriminated union). A heartbeat has no probe locations,
+ * interval or flapping window, so it takes its own shape.
+ */
+export function checkVariants<S extends z.ZodRawShape, H extends z.ZodRawShape = S>(m: Mode, shape: S, heartbeatShape?: H) {
+  const hb = heartbeatShape ?? shape;
   return z.discriminatedUnion('kind', [
-    obj(m, { ...shape, kind: z.literal('http'), config: cfg(CONFIGS.http(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('ssl'), config: cfg(CONFIGS.ssl(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('dns'), config: cfg(CONFIGS.dns(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('tcp'), config: cfg(CONFIGS.tcp(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('postgres'), config: cfg(CONFIGS.postgres(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('redis'), config: cfg(CONFIGS.redis(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('rabbitmq'), config: cfg(CONFIGS.rabbitmq(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('kafka'), config: cfg(CONFIGS.kafka(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('k8s'), config: cfg(CONFIGS.k8s(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('node'), config: cfg(CONFIGS.node(m), optionalConfig) }),
-    obj(m, { ...shape, kind: z.literal('heartbeat'), config: cfg(CONFIGS.heartbeat(m), optionalConfig) }),
+    obj(m, { ...shape, kind: z.literal('http'), config: CONFIGS.http(m) }),
+    obj(m, { ...shape, kind: z.literal('ssl'), config: CONFIGS.ssl(m) }),
+    obj(m, { ...shape, kind: z.literal('dns'), config: CONFIGS.dns(m) }),
+    obj(m, { ...shape, kind: z.literal('tcp'), config: CONFIGS.tcp(m) }),
+    obj(m, { ...shape, kind: z.literal('postgres'), config: CONFIGS.postgres(m) }),
+    obj(m, { ...shape, kind: z.literal('redis'), config: CONFIGS.redis(m) }),
+    obj(m, { ...shape, kind: z.literal('rabbitmq'), config: CONFIGS.rabbitmq(m) }),
+    obj(m, { ...shape, kind: z.literal('kafka'), config: CONFIGS.kafka(m) }),
+    obj(m, { ...shape, kind: z.literal('k8s'), config: CONFIGS.k8s(m) }),
+    obj(m, { ...shape, kind: z.literal('node'), config: CONFIGS.node(m) }),
+    obj(m, { ...hb, kind: z.literal('heartbeat'), config: CONFIGS.heartbeat(m) }),
+  ]);
+}
+
+/** The same variants for a change: `config` is optional (and, when sent, replaces the whole config). */
+export function checkPatchVariants<S extends z.ZodRawShape, H extends z.ZodRawShape = S>(shape: S, heartbeatShape?: H) {
+  const hb = heartbeatShape ?? shape;
+  return z.discriminatedUnion('kind', [
+    obj('req', { ...shape, kind: z.literal('http'), config: CONFIGS.http('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('ssl'), config: CONFIGS.ssl('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('dns'), config: CONFIGS.dns('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('tcp'), config: CONFIGS.tcp('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('postgres'), config: CONFIGS.postgres('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('redis'), config: CONFIGS.redis('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('rabbitmq'), config: CONFIGS.rabbitmq('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('kafka'), config: CONFIGS.kafka('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('k8s'), config: CONFIGS.k8s('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('node'), config: CONFIGS.node('req').optional() }),
+    obj('req', { ...hb, kind: z.literal('heartbeat'), config: CONFIGS.heartbeat('req').optional() }),
+  ]);
+}
+
+/** Checks an agent can run: every kind except heartbeat (a heartbeat is passive, nothing runs it). */
+export function agentCheckVariants<S extends z.ZodRawShape>(shape: S) {
+  return z.discriminatedUnion('kind', [
+    obj('res', { ...shape, kind: z.literal('http'), config: CONFIGS.http('res') }),
+    obj('res', { ...shape, kind: z.literal('ssl'), config: CONFIGS.ssl('res') }),
+    obj('res', { ...shape, kind: z.literal('dns'), config: CONFIGS.dns('res') }),
+    obj('res', { ...shape, kind: z.literal('tcp'), config: CONFIGS.tcp('res') }),
+    obj('res', { ...shape, kind: z.literal('postgres'), config: CONFIGS.postgres('res') }),
+    obj('res', { ...shape, kind: z.literal('redis'), config: CONFIGS.redis('res') }),
+    obj('res', { ...shape, kind: z.literal('rabbitmq'), config: CONFIGS.rabbitmq('res') }),
+    obj('res', { ...shape, kind: z.literal('kafka'), config: CONFIGS.kafka('res') }),
+    obj('res', { ...shape, kind: z.literal('k8s'), config: CONFIGS.k8s('res') }),
+    obj('res', { ...shape, kind: z.literal('node'), config: CONFIGS.node('res') }),
   ]);
 }

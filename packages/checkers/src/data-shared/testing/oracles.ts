@@ -124,13 +124,14 @@ export function rabbitMayAnswer(bytes: Buffer, request: 'health' | 'queues'): bo
   if (body === null) return false;
   const value = json(body);
   if (request === 'health') return field(value, 'status') === 'ok';
-  const items = Array.isArray(value) ? value : field(value, 'items');
+  // a list without counts cannot be told from a part of one
+  const items = field(value, 'items');
   if (!Array.isArray(items)) return false;
   // without a filter both counts are the number of all queues
-  if (!Array.isArray(value) && field(value, 'filtered_count') !== items.length && !(field(value, 'filtered_count') === undefined && field(value, 'total_count') === items.length)) return false;
+  if (field(value, 'filtered_count') !== items.length && !(field(value, 'filtered_count') === undefined && field(value, 'total_count') === items.length)) return false;
   for (const key of ['total_count', 'item_count']) {
     const count = field(value, key);
-    if (!Array.isArray(value) && count !== undefined && count !== items.length) return false;
+    if (count !== undefined && count !== items.length) return false;
   }
   const names = items.map((item) => field(item, 'name'));
   const counters = items.flatMap((item) => [field(item, 'messages_ready'), field(item, 'consumers')]);

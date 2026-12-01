@@ -12,8 +12,19 @@ import { POSTGRES_OPTIONS, RABBIT_OPTIONS, REDIS_OPTIONS } from './options.ts';
 const [, , checker = '', seedText = '', filter = ''] = process.argv;
 const seed = Number(seedText);
 const CASE_TIMEOUT_MS = 2000;
-// A server that has sent something bad and hears nothing more ends the connection, so that a stalled client does not wait.
-const IDLE_MS = 40;
+// A server that has sent something bad and hears nothing more ends the connection, so that a stalled client does not wait. The
+// client lives in the same process: after a pause for the sockets, a fixed number of rounds through the thread pool (SCRAM is
+// computed there) and the event loop lets it finish whatever it still has to do, however slow the machine is.
+const IDLE_MS = 25;
+const IDLE_ROUNDS = 16;
+
+async function letClientFinish(): Promise<void> {
+  for (let round = 0; round < IDLE_ROUNDS; round += 1) {
+    // four jobs for the four threads: they end after the jobs that were queued before them
+    await Promise.all(Array.from({ length: 4 }, () => globalThis.crypto.subtle.digest('SHA-256', Buffer.alloc(1))));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -58,7 +69,15 @@ function serve(socket: Socket): void {
     socket.write(reply);
     if (active.ending === 'close') {
       if (last) socket.end();
-      else idle = setTimeout(() => socket.end(), IDLE_MS);
+      else {
+        const asked = step;
+        idle = setTimeout(() => {
+          void letClientFinish().then(() => {
+            // still the same case, and the client has not said anything in the meantime
+            if (current === active && step === asked) socket.end();
+          });
+        }, IDLE_MS);
+      }
     }
   });
 }

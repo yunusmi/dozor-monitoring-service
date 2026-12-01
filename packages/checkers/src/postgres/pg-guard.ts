@@ -199,7 +199,7 @@ export class PgGuard implements Guard {
         if (end !== body.length) refuse();
         break;
       }
-      if (count >= MAX_MECHANISMS) refuse();
+      if (count >= MAX_MECHANISMS) throw new GuardError('response_too_large');
       supported ||= body.toString('latin1', at, end - 1) === 'SCRAM-SHA-256';
       at = end;
     }
@@ -207,8 +207,9 @@ export class PgGuard implements Guard {
   }
 
   #scramFirst(text: string): void {
-    const match = /^r=[\x21-\x2b\x2d-\x7e]{1,256},s=[A-Za-z0-9+/=]{1,256},i=([1-9]\d{0,5})$/.exec(text);
-    if (match === null || Number(match[1]) > MAX_SCRAM_ITERATIONS) refuse();
+    const match = /^r=[\x21-\x2b\x2d-\x7e]{1,256},s=[A-Za-z0-9+/=]{1,256},i=([1-9]\d{0,9})$/.exec(text);
+    if (match === null) refuse();
+    if (Number(match[1]) > MAX_SCRAM_ITERATIONS) throw new GuardError('too_costly');
   }
 
   // Fields of ErrorResponse and NoticeResponse: (type byte, string)*, zero. Returns the SQLSTATE.

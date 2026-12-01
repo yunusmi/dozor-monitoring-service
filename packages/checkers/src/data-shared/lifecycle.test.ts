@@ -147,13 +147,14 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
     ],
   ];
 
-  describe.each(stages)('when %s', (_stage, prepare) => {
+  describe.each(stages)('when %s', (stage, prepare) => {
     it('returns at the total timeout', async () => {
       const { port, extra } = await prepare();
       const started = performance.now();
       const work = subject.run(port, { ...extra, timeoutMs: 250 });
       const result = await work;
-      expect(result.error?.code).toBe('timeout');
+      // the name resolution of the policy is not the target: it has a code of its own
+      expect(result.error?.code).toBe(stage.startsWith('the network policy') ? 'dial_timeout' : 'timeout');
       for (const socket of clientSockets) expect(socket.destroyed).toBe(true);
       expect(performance.now() - started).toBeLessThan(1500);
     });
@@ -334,7 +335,7 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
         },
       });
       for (const result of [rejecting, throwing]) {
-        expect(result.ok).toBe(false);
+        expect(result.error).toEqual({ code: 'dial_failed', params: {} });
         expect(JSON.stringify(result)).not.toContain('exploded');
       }
       expect(clientSockets).toHaveLength(0);
@@ -348,7 +349,7 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
           late = () => resolve({ ok: true, address: '127.0.0.1' });
         });
       const result = await subject.run(server.port, { dial, timeoutMs: 60 });
-      expect(result.error?.code).toBe('timeout');
+      expect(result.error?.code).toBe('dial_timeout');
       late?.();
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(clientSockets).toHaveLength(0);

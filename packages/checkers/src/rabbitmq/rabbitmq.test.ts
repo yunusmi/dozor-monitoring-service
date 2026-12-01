@@ -71,6 +71,9 @@ afterEach(async () => {
   await Promise.all(closers.splice(0).map((close) => close()));
 });
 
+// A complete page without queues, as the real broker sends it (RabbitMQ 4.1).
+const EMPTY_PAGE = '{"filtered_count":0,"item_count":0,"items":[],"page":1,"page_count":0,"page_size":101,"total_count":0}';
+
 const q = (name: string, ready: number, consumers: number): FakeQueue => ({ name, messages_ready: ready, consumers });
 
 describe('rabbitmq checker', () => {
@@ -552,10 +555,15 @@ describe('rabbitmq checker', () => {
     });
 
     it('a queue that is listed twice is refused, also when the mask would not show it', async () => {
-      for (const paginated of [true, false]) {
-        const s = await fake({ queues: [q('a', 1, 1), q('b', 1, 1), q('a', 1, 1)], paginated });
-        expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('bad_response');
-        expect((await runRabbit(cfg(s.port, { queues: 'b' }), secrets, opts())).error?.code).toBe('bad_response');
+      const s = await fake({ queues: [q('a', 1, 1), q('b', 1, 1), q('a', 1, 1)] });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('bad_response');
+      expect((await runRabbit(cfg(s.port, { queues: 'b' }), secrets, opts())).error?.code).toBe('bad_response');
+    });
+
+    it('a bare list without counts is refused, empty or not: nobody can tell whether it is complete', async () => {
+      for (const queues of [[], [q('a', 1, 1)]]) {
+        const s = await fake({ queues, paginated: false });
+        for (const mask of ['*', 'a*']) expect((await runRabbit(cfg(s.port, { queues: mask }), secrets, opts())).error).toEqual({ code: 'bad_response', params: {} });
       }
     });
 
@@ -565,7 +573,7 @@ describe('rabbitmq checker', () => {
         const s = await rawServer((socket) => {
           connection += 1;
           const first = connection === 1;
-          socket.once('data', () => socket.end(first ? answer : httpResponse('[]')));
+          socket.once('data', () => socket.end(first ? answer : httpResponse(EMPTY_PAGE)));
         });
         closers.push(() => s.close());
         return runRabbit(cfg(s.port), secrets, opts({ policy }));
@@ -612,7 +620,7 @@ describe('rabbitmq checker', () => {
 
     it('the list of queues comes with 200 only', async () => {
       for (const status of ['201 Created', '203 Non-Authoritative Information', '206 Partial Content']) {
-        const s = await raw(httpResponse('[]', status));
+        const s = await raw(httpResponse(EMPTY_PAGE, status));
         expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code, status).toBe('bad_response');
       }
     });
@@ -649,9 +657,9 @@ describe('rabbitmq checker', () => {
     });
 
     it.each([true, false])('bounds the body, with Content-Length: %s', async (declareLength) => {
-      const exact = await fake({ queuesBody: `[]${' '.repeat(LIMITS.maxResponseBytes - 2)}`, declareLength });
+      const exact = await fake({ queuesBody: EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes), declareLength });
       expect((await runRabbit(cfg(exact.port), secrets, opts())).error).toBeNull();
-      const over = await fake({ queuesBody: `[]${' '.repeat(LIMITS.maxResponseBytes - 1)}`, declareLength });
+      const over = await fake({ queuesBody: EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes + 1), declareLength });
       expect((await runRabbit(cfg(over.port), secrets, opts())).error).toEqual({ code: 'response_too_large', params: { limit_bytes: LIMITS.maxResponseBytes } });
     });
 
@@ -680,11 +688,9 @@ describe('rabbitmq checker', () => {
     it('bounds the number of queues and never truncates silently', async () => {
       const queues = Array.from({ length: 11 }, (_, i) => q(`q${i}`, 1, 1));
       const with10 = opts({ limits: { ...LIMITS, maxQueues: 10 } });
-      for (const paginated of [true, false]) {
-        const s = await fake({ queues, paginated });
-        expect((await runRabbit(cfg(s.port), secrets, with10)).error).toEqual({ code: 'too_many_queues', params: { limit: 10 } });
-        expect((await runRabbit(cfg(s.port), secrets, opts({ limits: { ...LIMITS, maxQueues: 11 } }))).ok).toBe(true);
-      }
+      const s = await fake({ queues });
+      expect((await runRabbit(cfg(s.port), secrets, with10)).error).toEqual({ code: 'too_many_queues', params: { limit: 10 } });
+      expect((await runRabbit(cfg(s.port), secrets, opts({ limits: { ...LIMITS, maxQueues: 11 } }))).ok).toBe(true);
       const filtered = await fake({ queues: [q('a', 1, 1)], filteredCount: 5000 });
       expect((await runRabbit(cfg(filtered.port), secrets, with10)).error?.code).toBe('too_many_queues');
     });
@@ -850,7 +856,7 @@ describe('HttpGuard', () => {
 
   it.each(['chunked', ' chunked', '\tchunked', ' \t chunked', 'chunked ', '\t chunked   ', 'CHUNKED'])('reads the transfer encoding %j as the parser does', async (value) => {
     expect(guard().incoming(head(`transfer-encoding:${value}\r\n`))).toHaveLength(1);
-    const s = await raw(Buffer.from(`HTTP/1.1 200 OK\r\ntransfer-encoding:${value}\r\n\r\n2\r\n[]\r\n0\r\n\r\n`));
+    const s = await raw(Buffer.from(`HTTP/1.1 200 OK\r\ntransfer-encoding:${value}\r\n\r\n${EMPTY_PAGE.length.toString(16)}\r\n${EMPTY_PAGE}\r\n0\r\n\r\n`));
     expect((await runRabbit(cfg(s.port), secrets, opts())).error).toBeNull();
   });
 

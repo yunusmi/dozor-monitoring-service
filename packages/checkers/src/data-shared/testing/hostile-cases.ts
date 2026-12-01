@@ -167,20 +167,30 @@ const pgQueries: readonly Buffer[] = [pgDone('BEGIN'), pgDone('SET'), Buffer.con
 const SASL = pgMessage('R', Buffer.concat([int32(10), cstring('SCRAM-SHA-256'), Buffer.from([0])]));
 
 // The two answers of a real SCRAM-SHA-256 server that knows the password.
-function scramServer(): { first: (received: Buffer) => Buffer; final: (received: Buffer) => Buffer } {
-  const salt = Buffer.from('0123456789abcdef');
+// `template` is its first message: {nonce} stands for the nonce of the client. The server computes honestly with whatever it sent.
+function scramServer(template = '{nonce}server'): { first: (received: Buffer) => Buffer; final: (received: Buffer) => Buffer } {
+  const ownSalt = Buffer.from('0123456789abcdef');
+  let salt = ownSalt;
+  let iterations = 1;
   let clientFirst = '';
   let serverFirst = '';
   const mac = (key: Buffer, text: string): Buffer => createHmac('sha256', key).update(text).digest();
   return {
     first: (received) => {
       clientFirst = /n=\*,r=[!-+\--~]+$/.exec(received.toString('latin1'))?.[0] ?? '';
-      serverFirst = `r=${clientFirst.slice(6)}server,s=${salt.toString('base64')},i=1`;
-      return pgMessage('R', Buffer.concat([int32(11), Buffer.from(serverFirst)]));
+      const nonce = clientFirst.slice(6);
+      const sent = (template === '{nonce}server' ? `r={nonce}server,s=${ownSalt.toString('base64')},i=1` : template).replace('{nonce}', nonce);
+      const part = (key: string): string => new RegExp(`(?:^|,)${key}=([^,]*)`).exec(sent)?.[1] ?? '';
+      salt = Buffer.from(part('s'), 'base64');
+      // what a client would have to compute; a count nobody can compute is left out
+      iterations = /^[1-9]\d{0,5}$/.test(part('i')) && Number(part('i')) <= 200_000 ? Number(part('i')) : 1;
+      // the client signs the three attributes it read, not the text it got
+      serverFirst = `r=${part('r')},s=${part('s')},i=${part('i')}`;
+      return pgMessage('R', Buffer.concat([int32(11), Buffer.from(sent)]));
     },
     final: (received) => {
       const [withoutProof = ''] = received.toString('latin1', 5).split(',p=');
-      const salted = pbkdf2Sync(HOSTILE_PASSWORD, salt, 1, 32, 'sha256');
+      const salted = pbkdf2Sync(HOSTILE_PASSWORD, salt, iterations, 32, 'sha256');
       const message = `${clientFirst},${serverFirst},${withoutProof}`;
       // the proof of the client is checked as a real server would
       const clientKey = mac(salted, 'Client Key');
@@ -236,13 +246,38 @@ export function postgresCases(seed: number): HostileCase[] {
     ['login glued to the request', () => [join(SASL, PG_STARTED), ...pgQueries]],
   ];
   for (const [what, build] of unproven) out.push({ name: `scram left out / ${what}`, replies: build, ending: 'close', mayPass: false, mustPass: false, password: true });
-  // SCRAM with hostile parameters: the client nonce cannot be guessed, so the server answers with garbage or huge counts
-  for (const text of ['', 'r=', 'r=x', 'r=x,s=,i=', 'r=x,s=QQ==,i=2147483647', 'r=x,s=QQ==,i=99999999999999999999', ',,,,', 'm=ext', '='.repeat(1500), 'r=x,s=QQ==,i=-1']) {
-    out.push(scripted(`sasl / ${text.slice(0, 30)}`, [SASL, pgMessage('R', join(int32(11), Buffer.from(text)))]));
+  // SCRAM with hostile parameters. The server goes on honestly, so a client that accepts them passes.
+  const parameters = [
+    '', 'r=', 'r=x', 'r={nonce}', 'r=x{nonce},s=QQ==,i=1', 'r={nonce}x,s=,i=1', 'r={nonce}x,s=QQ==,i=', 'r={nonce}x,s=QQ==,i=0', 'r={nonce}x,s=QQ==,i=-1', 'r={nonce}x,s=QQ==,i=01',
+    'r={nonce}x,s=QQ==,i=100001', 'r={nonce}x,s=QQ==,i=2147483647', 'r={nonce}x,s=QQ==,i=99999999999999999999', 'r={nonce}x,s=QQ=,i=1', 'r={nonce}x,s=Q\x00Q,i=1', 'r={nonce}x,s=QQ==',
+    'm=ext,r={nonce}x,s=QQ==,i=1', 'r={nonce}x,s=QQ==,i=1,x=ext', 's=QQ==,r={nonce}x,i=1', 'r={nonce}x,s=QQ==,i=1,', 'r={nonce}\x7f,s=QQ==,i=1', ',,,,', '='.repeat(1500),
+    `r={nonce}${'n'.repeat(300)},s=QQ==,i=1`, `r={nonce}x,s=${'QUFB'.repeat(100)},i=1`,
+  ];
+  const exchange = (template: string, request = SASL): readonly Reply[] => {
+    const s = scramServer(template);
+    return [request, s.first, (r) => join(s.final(r), PG_STARTED), ...pgQueries];
+  };
+  parameters.forEach((template, i) => {
+    out.push({ name: `sasl ${i} / ${template.slice(0, 40)}`, replies: () => exchange(template), ending: 'close', mayPass: false, mustPass: false, password: true });
+  });
+  for (const template of ['r={nonce}x,s=QQ==,i=1', `r={nonce}${'n'.repeat(200)},s=QUFB,i=20000`]) {
+    out.push({ name: `valid / sasl / ${template.slice(0, 40)}`, replies: () => exchange(template), ending: 'hold', mayPass: true, mustPass: true, password: true });
   }
-  for (const mechanisms of [['SCRAM-SHA-256-PLUS'], [], ['X'.repeat(1500)], Array.from({ length: 300 }, () => 'SCRAM-SHA-256')]) {
-    out.push(scripted(`sasl mechanisms / ${mechanisms.length} / ${(mechanisms[0] ?? '').slice(0, 20)}`, [pgMessage('R', join(int32(10), ...mechanisms.map(cstring), Buffer.from([0])))]));
+  const requests: readonly (readonly [string, readonly string[], Buffer])[] = [
+    ['only the method with channel binding', ['SCRAM-SHA-256-PLUS'], Buffer.from([0])],
+    ['no method', [], Buffer.from([0])],
+    ['an unknown method', ['X'.repeat(1500)], Buffer.from([0])],
+    ['another case', ['scram-sha-256'], Buffer.from([0])],
+    ['300 methods', Array.from({ length: 300 }, () => 'SCRAM-SHA-256'), Buffer.from([0])],
+    ['17 methods', Array.from({ length: 17 }, () => 'SCRAM-SHA-256'), Buffer.from([0])],
+    ['no end of the list', ['SCRAM-SHA-256'], Buffer.alloc(0)],
+    ['bytes after the list', ['SCRAM-SHA-256'], Buffer.from([0, 0x41])],
+  ];
+  for (const [what, mechanisms, end] of requests) {
+    const request = pgMessage('R', join(int32(10), ...mechanisms.map(cstring), end));
+    out.push({ name: `sasl request / ${what}`, replies: () => exchange('{nonce}server', request), ending: 'close', mayPass: false, mustPass: false, password: true });
   }
+  out.push({ name: 'valid / sasl request / 16 methods', replies: () => exchange('{nonce}server', pgMessage('R', join(int32(10), ...Array.from({ length: 16 }, (_, i) => cstring(i === 9 ? 'SCRAM-SHA-256' : `M${i}`)), Buffer.from([0])))), ending: 'hold', mayPass: true, mustPass: true, password: true });
   for (let i = 0; i < 100; i += 1) {
     const noise = randomBytes(next, 1 + Math.floor(next() * 64));
     out.push(scripted(`noise ${i}`, [join(noise, PG_STARTED), ...pgQueries], { mayPass: pgMayPrecede(noise, 'login') }));
@@ -309,6 +344,18 @@ export function redisCases(seed: number): HostileCase[] {
 
 export function httpResponse(body: string, status = '200 OK', headers = ''): Buffer {
   return Buffer.from(`HTTP/1.1 ${status}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n${headers}\r\n${body}`);
+}
+
+// Strings whose hash in V8 has no seed and is the same in the low bits: the worst case of JSON.parse.
+export function integerLike(bytes: number, after = '', before = ''): string {
+  const parts: string[] = [];
+  let length = 0;
+  for (let i = 0; length < bytes; i += 1) {
+    const part = `${before}"${100_000_000 + ((i * 65_536) % 900_000_000) + Math.floor((i * 65_536) / 900_000_000)}"${after}`;
+    parts.push(part);
+    length += part.length + 1;
+  }
+  return parts.join(',');
 }
 
 const raw = (text: string): Buffer => Buffer.from(text, 'latin1');
@@ -394,6 +441,11 @@ function httpAnswers(body: string, next: () => number): (readonly [string, Buffe
     ['a page with contradictory counts', httpResponse('{"items":[],"filtered_count":0,"total_count":5}')],
     ['a page that counts its items wrongly', httpResponse('{"items":[],"filtered_count":0,"total_count":0,"item_count":1}')],
     ['a queue listed twice', httpResponse('{"items":[{"name":"a"},{"name":"a"}],"filtered_count":2}')],
+    ['integer-like strings', httpResponse(`{"items":[${integerLike(40_000)}],"filtered_count":0}`)],
+    ['integer-like keys', httpResponse(`{${integerLike(40_000, ':0')}}`)],
+    ['integer-like names', httpResponse(`{"items":[${integerLike(30_000, '}', '{"name":')}],"filtered_count":1500}`)],
+    ['a bare list', httpResponse('[]')],
+    ['a bare list of a queue', httpResponse('[{"name":"a","messages_ready":0,"consumers":1}]')],
     ['a list with a queue twice', httpResponse('[{"name":"a"},{"name":"a"}]')],
     ['no-break space before chunked', raw(`HTTP/1.1 200 OK\r\ntransfer-encoding: \xa0chunked\r\n\r\n${chunk}\r\n`)],
     ['no-break space after a length', raw(`HTTP/1.1 200 OK\r\ncontent-length: ${length}\xa0\r\n\r\n${body}`)],
@@ -426,7 +478,7 @@ export function rabbitCases(seed: number): HostileCase[] {
   for (const [name, bytes] of httpAnswers(page, next)) {
     out.push(scripted(`queues / ${name}`, [ok, bytes], { mayPass: rabbitMayAnswer(bytes, 'queues') }));
   }
-  for (const body of [page, empty, '[]']) out.push(scripted(`valid / ${body.slice(0, 22)}`, [ok, httpResponse(body)], { mayPass: true, mustPass: true }));
+  for (const body of [page, empty]) out.push(scripted(`valid / ${body.slice(0, 22)}`, [ok, httpResponse(body)], { mayPass: true, mustPass: true }));
   out.push(scripted('valid / blanks around chunked', [ok, raw(`HTTP/1.1 200 OK\r\ntransfer-encoding: \t chunked  \r\n\r\n${empty.length.toString(16)}\r\n${empty}\r\n0\r\n\r\n`)], { mayPass: true, mustPass: true }));
   out.push(scripted('hold / silence', [], { ending: 'hold' }));
   out.push(scripted('hold / half a head', [raw('HTTP/1.1 200 OK\r\n')], { ending: 'hold' }));

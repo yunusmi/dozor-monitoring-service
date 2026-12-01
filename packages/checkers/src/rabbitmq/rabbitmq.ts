@@ -14,14 +14,17 @@ import {
   isValidTimeout,
   leakForms,
   leaks,
+  notAVerdict,
   openTcp,
   parseRabbitmq,
   secretState,
   secureContext,
+  SHARED_CODE_SUBJECTS,
   SocketScope,
   startDeadline,
   startTls,
   type CheckResult,
+  type CodeSubjects,
   type Deadline,
   type Params,
   type Parsed,
@@ -29,6 +32,7 @@ import {
   type SharedErrorCode,
   type TlsSettings,
 } from '../data-shared/index.ts';
+import { member, parseBoundedJson, textOf, type JsonBounds } from './bounded-json.ts';
 import { HttpGuard, MAX_HEAD_BYTES } from './http-guard.ts';
 
 export type RabbitErrorCode =
@@ -45,6 +49,23 @@ export type RabbitErrorCode =
   | RabbitViolation;
 
 export type RabbitViolation = 'node_unhealthy' | 'ready_exceeded' | 'no_consumers';
+
+export const RABBIT_CODE_SUBJECTS: CodeSubjects<RabbitErrorCode> = {
+  ...SHARED_CODE_SUBJECTS,
+  limits_invalid: 'agent',
+  clock_invalid: 'agent',
+  auth_failed: 'target',
+  forbidden: 'target',
+  http_error: 'target',
+  vhost_not_found: 'target',
+  response_too_large: 'own_limit',
+  too_many_queues: 'own_limit',
+  stats_missing: 'policy',
+  node_unhealthy: 'target',
+  ready_exceeded: 'target',
+  no_consumers: 'target',
+};
+export const RABBIT_NOT_A_VERDICT: ReadonlySet<RabbitErrorCode> = notAVerdict(RABBIT_CODE_SUBJECTS);
 
 export interface RabbitConfig {
   // Scheme, host and port of mgmt_url.
@@ -83,7 +104,7 @@ export interface RabbitPolicy {
 export interface RabbitLimits {
   // Upper bound of the matched queues; more is an error, never a silent truncation. 1..499.
   readonly maxQueues: number;
-  // Upper bound of one response body in bytes.
+  // Upper bound of the body of the queue list in bytes (the answer to the health request has a smaller one of its own).
   readonly maxResponseBytes: number;
   // Longest pause between two observations of a queue that still counts as "observed all the time".
   readonly maxStateGapMs: number;
@@ -302,7 +323,6 @@ interface Target {
   readonly authorization: string;
   readonly context: SecureContext | null;
   readonly tls: TlsSettings;
-  readonly maxBytes: number;
 }
 
 // Reads the answer completely or not at all: a body that ended early is never taken for a short one. Nothing of the head but the
@@ -345,8 +365,8 @@ interface Settle {
 
 // One request on one connection of its own: node:http over a socket this checker opened, without an agent. Redirects are never
 // followed (node:http does not know how): a 3xx is a failure, not a hop to an unchecked host.
-async function get(target: Target, path: string, scope: SocketScope, deadline: Deadline): Promise<HttpAnswer> {
-  const { cfg, maxBytes } = target;
+async function get(target: Target, path: string, maxBytes: number, scope: SocketScope, deadline: Deadline): Promise<HttpAnswer> {
+  const { cfg } = target;
   const tcp = await openTcp(scope, target.address, cfg.port, deadline);
   const socket: Socket = target.context === null ? tcp : await startTls(scope, tcp, target.context, target.tls, deadline);
   // a socket that is already closed gives no event: nobody would ever be told
@@ -410,35 +430,32 @@ function checkStatus(status: number, what: 'health' | 'queues'): void {
   if (status !== 200) throw new RabbitFailure('bad_response');
 }
 
-function parseJson(body: Buffer): unknown {
-  try {
-    const value: unknown = JSON.parse(body.toString('utf8'));
-    return value;
-  } catch {
-    throw new RabbitFailure('bad_response');
-  }
+// The answer to the health request is one short object, with the list of the alarms when there are some.
+const MAX_HEALTH_BYTES = 16 * 1024;
+const HEALTH_BOUNDS: JsonBounds = { strings: 2048, values: 2048, objects: 512, arrays: 8, depth: 8 };
+
+// The columns asked for give four strings and three members per queue; twice that leaves room for a broker that adds some.
+function queueBounds(maxQueues: number): JsonBounds {
+  const items = maxQueues + 1;
+  return { strings: 8 * items + 64, values: 8 * items + 64, objects: items + 8, arrays: 8, depth: 8 };
 }
 
-function jsonStatus(body: Buffer): unknown {
-  const json = parseJson(body);
-  return typeof json === 'object' && json !== null && Object.hasOwn(json, 'status') ? Reflect.get(json, 'status') : undefined;
+function parseJson(body: Buffer, bounds: JsonBounds): unknown {
+  const parsed = parseBoundedJson(body, bounds);
+  if (parsed.ok) return parsed.value;
+  throw new RabbitFailure(parsed.why === 'too_large' ? 'response_too_large' : 'bad_response');
 }
 
 // GET /api/health/checks/alarms: 200 {"status":"ok"} without alarms, 503 {"status":"failed", ...} with alarms. Anything else is
 // not an answer of the broker: a proxy that says 200 or 503 by itself knows nothing about the node.
 function nodeHealthy(answer: HttpAnswer): boolean {
   if (answer.status === 503) {
-    let status: unknown;
-    try {
-      status = jsonStatus(answer.body);
-    } catch {
-      status = undefined;
-    }
-    if (status !== 'failed') throw new RabbitFailure('http_error', { status: 503 });
+    const parsed = parseBoundedJson(answer.body, HEALTH_BOUNDS);
+    if (!parsed.ok || textOf(member(parsed.value, 'status').value) !== 'failed') throw new RabbitFailure('http_error', { status: 503 });
     return false;
   }
   checkStatus(answer.status, 'health');
-  if (jsonStatus(answer.body) !== 'ok') throw new RabbitFailure('bad_response');
+  if (textOf(member(parseJson(answer.body, HEALTH_BOUNDS), 'status').value) !== 'ok') throw new RabbitFailure('bad_response');
   return true;
 }
 
@@ -453,55 +470,41 @@ function counter(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-// Absent is "no statistics"; present but not a counter is a broken answer.
-function statistic(row: object, key: 'messages_ready' | 'consumers'): number | null {
-  if (!Object.hasOwn(row, key)) return null;
-  const value: unknown = Reflect.get(row, key);
-  const parsed = counter(value);
-  if (parsed === null) throw new RabbitFailure('bad_response');
-  return parsed;
-}
-
-// An own counter of a page: undefined when absent, refused when it is not a counter.
-function pageCount(json: object, key: 'filtered_count' | 'total_count' | 'item_count'): number | undefined {
-  if (!Object.hasOwn(json, key)) return undefined;
-  const value = counter(Reflect.get(json, key));
+// Absent is undefined; present but not a counter is a broken answer.
+function optionalCounter(json: unknown, key: 'messages_ready' | 'consumers' | 'filtered_count' | 'total_count' | 'item_count'): number | undefined {
+  const found = member(json, key);
+  if (!found.present) return undefined;
+  const value = counter(found.value);
   if (value === null) throw new RabbitFailure('bad_response');
   return value;
 }
 
 // The page asked for is larger than maxQueues, so a complete answer holds exactly as many items as it says there are. A page that
-// says something else (or nothing) hides queues, and hidden queues would look like a healthy broker.
+// says something else (or nothing, as a bare list does) hides queues, and hidden queues would look like a healthy broker.
 function parseQueues(body: Buffer, maxQueues: number, filterSent: boolean): QueueRow[] {
-  const json = parseJson(body);
-  let items: unknown = json;
-  let count: number | undefined;
-  if (typeof json === 'object' && json !== null && !Array.isArray(json)) {
-    items = 'items' in json ? json.items : undefined;
-    if (!Array.isArray(items)) throw new RabbitFailure('bad_response');
-    const filtered = pageCount(json, 'filtered_count');
-    const total = pageCount(json, 'total_count');
-    // total_count is the number of all queues of the vhost: with a filter it says nothing about this page
-    count = filtered ?? (filterSent ? undefined : total);
-    if (count === undefined) throw new RabbitFailure('bad_response');
-    if (count > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
-    const shown = pageCount(json, 'item_count');
-    if (shown !== undefined && shown !== items.length) throw new RabbitFailure('bad_response');
-    if (!filterSent && total !== undefined && total !== count) throw new RabbitFailure('bad_response');
-  }
+  const json = parseJson(body, queueBounds(maxQueues));
+  const items = member(json, 'items').value;
   if (!Array.isArray(items)) throw new RabbitFailure('bad_response');
   const list: readonly unknown[] = items;
-  if (list.length > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
-  if (count !== undefined && count !== list.length) throw new RabbitFailure('bad_response');
+  const filtered = optionalCounter(json, 'filtered_count');
+  const total = optionalCounter(json, 'total_count');
+  // total_count is the number of all queues of the vhost: with a filter it says nothing about this page
+  const count = filtered ?? (filterSent ? undefined : total);
+  if (count === undefined) throw new RabbitFailure('bad_response');
+  if (count > maxQueues || list.length > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
+  const shown = optionalCounter(json, 'item_count');
+  if (shown !== undefined && shown !== list.length) throw new RabbitFailure('bad_response');
+  if (!filterSent && total !== undefined && total !== count) throw new RabbitFailure('bad_response');
+  if (count !== list.length) throw new RabbitFailure('bad_response');
   const names = new Set<string>();
   return list.map((item) => {
-    if (typeof item !== 'object' || item === null || !('name' in item)) throw new RabbitFailure('bad_response');
-    const { name } = item;
-    if (typeof name !== 'string' || name.length === 0 || name.length > MAX_NAME) throw new RabbitFailure('bad_response');
+    const name = textOf(member(item, 'name').value);
+    if (name === undefined || name.length === 0 || name.length > MAX_NAME) throw new RabbitFailure('bad_response');
     // a queue is listed once per vhost: a second row would be counted twice and share its timer
     if (names.has(name)) throw new RabbitFailure('bad_response');
     names.add(name);
-    return { name, messages_ready: statistic(item, 'messages_ready'), consumers: statistic(item, 'consumers') };
+    // an absent counter is "no statistics"
+    return { name, messages_ready: optionalCounter(item, 'messages_ready') ?? null, consumers: optionalCounter(item, 'consumers') ?? null };
   });
 }
 
@@ -648,12 +651,11 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
       authorization: `Basic ${basic}`,
       context: cfg.https ? secureContext(tls) : null,
       tls,
-      maxBytes: options.limits.maxResponseBytes,
     };
     if (cfg.https && target.context === null) throw new RabbitFailure('tls_failed');
 
     // 1. node health
-    const health = await get(target, '/api/health/checks/alarms', scope, deadline);
+    const health = await get(target, '/api/health/checks/alarms', Math.min(MAX_HEALTH_BYTES, options.limits.maxResponseBytes), scope, deadline);
     const nodeOk = nodeHealthy(health);
 
     // 2. queues of the vhost (the vhost is percent-encoded: "/" becomes "%2F")
@@ -667,7 +669,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
       query.set('use_regex', 'true');
       query.set('name', filter);
     }
-    const listed = await get(target, `/api/queues/${encodeURIComponent(cfg.vhost)}?${query.toString()}`, scope, deadline);
+    const listed = await get(target, `/api/queues/${encodeURIComponent(cfg.vhost)}?${query.toString()}`, options.limits.maxResponseBytes, scope, deadline);
     checkStatus(listed.status, 'queues');
     // the filter of the broker is a hint; the mask is applied here
     const rows = parseQueues(listed.body, options.limits.maxQueues, filter !== null).filter((row) => globMatch(cfg.queues, row.name));

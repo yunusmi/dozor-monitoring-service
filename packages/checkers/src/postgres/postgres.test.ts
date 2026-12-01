@@ -91,7 +91,7 @@ describe('postgres checker', () => {
 
     it('does not compute a SCRAM count above the cap (it could not be interrupted)', async () => {
       const s = await fake({ password: PASSWORD, auth: 'scram', iterations: 100_001 });
-      expect((await runPostgres(cfg(s.port), secrets, opts())).error?.code).toBe('bad_response');
+      expect((await runPostgres(cfg(s.port), secrets, opts())).error?.code).toBe('auth_too_costly');
     });
 
     it('names a method it does not speak', async () => {
@@ -503,7 +503,7 @@ describe('PgGuard', () => {
       const last = frames.at(-1) ?? Buffer.alloc(0);
       // everything before the bad message is accepted, so it is this rule that refuses
       for (const frame of frames.slice(0, -1)) expect(guard.incoming(frame)).toHaveLength(1);
-      expect(() => guard.incoming(last)).toThrow(/^(?:bad_response|response_too_large)$/);
+      expect(() => guard.incoming(last)).toThrow(/^(?:bad_response|response_too_large|too_costly)$/);
     });
 
     it('and accepts the same messages when they are well formed and in their place', () => {

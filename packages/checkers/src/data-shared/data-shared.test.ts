@@ -24,12 +24,17 @@ import {
   secretState,
   secureContext,
   SocketScope,
+  SHARED_CODE_SUBJECTS,
+  SHARED_NOT_A_VERDICT,
   startDeadline,
   startTls,
   verifyIdentity,
   versionNumber,
   type Guard,
 } from './index.ts';
+import { POSTGRES_CODE_SUBJECTS, POSTGRES_NOT_A_VERDICT } from '../postgres/index.ts';
+import { RABBIT_CODE_SUBJECTS, RABBIT_NOT_A_VERDICT } from '../rabbitmq/index.ts';
+import { REDIS_CODE_SUBJECTS, REDIS_NOT_A_VERDICT } from '../redis/index.ts';
 import { contractSample } from './testing/contract-samples.ts';
 import { rawServer } from './testing/harness.ts';
 import { createAuthority, testPki, type Subject } from './testing/pki.ts';
@@ -418,6 +423,65 @@ describe('TLS', () => {
     expect(bareHost('db.example.')).toBe('db.example');
     expect(bareHost('[::1]')).toBe('::1');
     expect(bareHost('db')).toBe('db');
+  });
+});
+
+describe('codes that do not judge the target', () => {
+  const shared = {
+    target: ['timeout', 'connect_refused', 'connect_failed', 'tls_failed', 'tls_verify_failed', 'bad_response'],
+    own_limit: [],
+    agent: ['options_invalid', 'timeout_invalid', 'network_denied', 'address_invalid', 'dial_failed', 'dial_timeout', 'aborted'],
+    configuration: ['config_invalid', 'secret_missing', 'secret_invalid'],
+    policy: [],
+  };
+  const own = {
+    shared: { subjects: SHARED_CODE_SUBJECTS, set: SHARED_NOT_A_VERDICT, target: [], own_limit: [], agent: [], policy: [] },
+    postgres: {
+      subjects: POSTGRES_CODE_SUBJECTS,
+      set: POSTGRES_NOT_A_VERDICT,
+      target: ['tls_unsupported', 'auth_failed', 'database_not_found', 'too_many_connections', 'unavailable', 'statement_timeout', 'query_failed'],
+      own_limit: ['response_too_large', 'auth_too_costly', 'auth_unsupported'],
+      agent: [],
+      policy: [],
+    },
+    redis: {
+      subjects: REDIS_CODE_SUBJECTS,
+      set: REDIS_NOT_A_VERDICT,
+      target: ['auth_failed', 'auth_required', 'auth_not_configured', 'acl_denied', 'too_many_connections', 'protected_mode', 'unavailable', 'command_failed', 'hit_rate_low', 'memory_high'],
+      own_limit: ['response_too_large'],
+      agent: [],
+      policy: ['no_traffic', 'memory_unlimited'],
+    },
+    rabbitmq: {
+      subjects: RABBIT_CODE_SUBJECTS,
+      set: RABBIT_NOT_A_VERDICT,
+      target: ['auth_failed', 'forbidden', 'http_error', 'vhost_not_found', 'node_unhealthy', 'ready_exceeded', 'no_consumers'],
+      own_limit: ['response_too_large', 'too_many_queues'],
+      agent: ['limits_invalid', 'clock_invalid'],
+      policy: ['stats_missing'],
+    },
+  } as const;
+
+  it.each(Object.entries(own))('%s: every code has exactly one subject, and the set holds all that are not the target', (_name, entry) => {
+    const expected: Record<string, string> = {};
+    for (const [subject, codes] of Object.entries(shared)) for (const code of codes) expected[code] = subject;
+    for (const subject of ['target', 'own_limit', 'agent', 'policy'] as const) for (const code of entry[subject]) expected[code] = subject;
+    expect(entry.subjects).toEqual(expected);
+    const outside: ReadonlySet<string> = entry.set;
+    expect([...outside].sort()).toEqual(Object.keys(expected).filter((code) => expected[code] !== 'target').sort());
+  });
+
+  it('every code that appears in the sources is classified', () => {
+    const tables = { postgres: POSTGRES_CODE_SUBJECTS, redis: REDIS_CODE_SUBJECTS, rabbitmq: RABBIT_CODE_SUBJECTS } as const;
+    for (const [name, table] of Object.entries(tables)) {
+      const source = readFileSync(new URL(`../${name}/${name}.ts`, import.meta.url), 'utf8');
+      const used = [...source.matchAll(/(?:Failure|invalid|done)\('([a-z_]+)'/g), ...source.matchAll(/return '([a-z]+(?:_[a-z]+)+)';/g)]
+        .map((match) => match[1] ?? '')
+        // a state of the hit rate, not a code
+        .filter((word) => word !== 'no_baseline');
+      expect(used.length, name).toBeGreaterThan(5);
+      expect(used.filter((code) => !Object.hasOwn(table, code)), name).toEqual([]);
+    }
   });
 });
 

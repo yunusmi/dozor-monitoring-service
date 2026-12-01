@@ -11,16 +11,19 @@ import {
   isTlsMinVersion,
   isValidTimeout,
   leakForms,
+  notAVerdict,
   openTcp,
   parsePostgres,
   readChunk,
   secretState,
   secureContext,
+  SHARED_CODE_SUBJECTS,
   SocketScope,
   startDeadline,
   startTls,
   versionNumber,
   type CheckResult,
+  type CodeSubjects,
   type Deadline,
   type Params,
   type PostgresCheckConfig,
@@ -35,12 +38,28 @@ export type PostgresErrorCode =
   | 'tls_unsupported'
   | 'auth_failed'
   | 'auth_unsupported'
+  | 'auth_too_costly'
   | 'database_not_found'
   | 'too_many_connections'
   | 'unavailable'
   | 'statement_timeout'
   | 'query_failed'
   | 'response_too_large';
+
+export const POSTGRES_CODE_SUBJECTS: CodeSubjects<PostgresErrorCode> = {
+  ...SHARED_CODE_SUBJECTS,
+  tls_unsupported: 'target',
+  auth_failed: 'target',
+  auth_unsupported: 'own_limit',
+  auth_too_costly: 'own_limit',
+  database_not_found: 'target',
+  too_many_connections: 'target',
+  unavailable: 'target',
+  statement_timeout: 'target',
+  query_failed: 'target',
+  response_too_large: 'own_limit',
+};
+export const POSTGRES_NOT_A_VERDICT: ReadonlySet<PostgresErrorCode> = notAVerdict(POSTGRES_CODE_SUBJECTS);
 
 // Resolved values of the secrets the config refers to.
 export interface PostgresSecrets {
@@ -181,7 +200,7 @@ async function probe(cfg: PostgresCheckConfig, password: string, forms: readonly
     };
   } catch (error) {
     if (error instanceof DeadlineError || error instanceof PostgresFailure) throw error;
-    if (stream.violation !== null) throw invalid(stream.violation);
+    if (stream.violation !== null) throw invalid(stream.violation === 'too_costly' ? 'auth_too_costly' : stream.violation);
     if (guard.sqlState !== null) throw invalid(classifySqlState(guard.sqlState));
     // pg refused the server during SCRAM (wrong signature, wrong nonce): the server did not prove that it knows the password.
     // The text only chooses the code; it can quote the server and goes no further.

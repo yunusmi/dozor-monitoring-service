@@ -223,7 +223,7 @@
     },
     {
       "id": "Q-38",
-      "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: @testing-library/dom (required peer of the approved @testing-library/react, already in the lockfile through it), eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check. kafkajs has had no release since 2023: keep it?",
+      "text": "Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: @testing-library/dom (required peer of the approved @testing-library/react, already in the lockfile through it), eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check. kafkajs has had no release since 2023: keep it? Owner, 2026-12-01: Kafka is dropped, RabbitMQ instead; the rest is open.",
       "status": "open"
     },
     {
@@ -276,7 +276,7 @@
         ".claude/settings.json",
         ".claude/harness.config.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
@@ -286,7 +286,7 @@
         "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures",
         "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN"
       ],
-      "review": "round 1: changes requested - C1 '&' separator, C2 askMode hides G-HARNESS of a subagent, C3 write targets are not resolved, C4 secrets through PowerShell idioms; I1-I11",
+      "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
       "blockers": [],
       "retries": 1,
       "claimedBy": "claude",
@@ -626,7 +626,7 @@
       "owns": [
         "packages/core/src/slo/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "99.5% over 30 days = 216 min",
         "multi-window burn alerts",
@@ -636,7 +636,8 @@
         "open question Q-09 (days per bar) is a parameter"
       ],
       "evidence": [
-        "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge"
+        "core tests 33, gate GREEN in worktree, check-diff OK; merged 89bf23b; 197 core tests green on main after the merge",
+        "round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK"
       ],
       "review": "round 1: no critical, 7 important (component state, no data as 100%, rolling forecast, DST periods, weak tests)",
       "blockers": [],
@@ -731,7 +732,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "CONFIGURED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -740,15 +741,17 @@
         "erasableSyntaxOnly for core; experimentalDecorators for apps/api; lint rules: core imports no node built-ins and no other domain",
         "how apps consume @dozor/core in a built image is decided and demonstrated",
         "every package except core has lint, typecheck and test scripts (core gets lint and typecheck in T-019); a package without tests is red once it has source",
-        "the lint rule \"core domains do not import each other\" exempts src/time"
+        "the lint rule \"core domains do not import each other\" exempts src/time",
+        "review round 1: I1 no shared or stale turbo cache, I2 test is never cached, I3 source and test file patterns, I5 argon2 in api and worker, I6 lint for a missing @Inject, I7 core import rules, I8 decision record",
+        "kafkajs removed (Kafka dropped by the owner)"
       ],
       "evidence": [
         "merged 16d346d; turbo lint/typecheck/test everything OK, gate GREEN; check-diff 42 files OK",
         "owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED"
       ],
-      "review": null,
+      "review": "round 1: changes requested, I1 (turbo cache can hide a red result) to I8",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-020",
       "claimedAt": "2026-12-01T10:56:56.147Z"
     },
@@ -1927,7 +1930,7 @@
       "id": "T-073",
       "phase": 5,
       "priority": "P0",
-      "title": "Checkers: Kafka, Kubernetes, node-exporter",
+      "title": "Checkers: Kubernetes, node-exporter (Kafka dropped, RabbitMQ is T-072)",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -1935,13 +1938,12 @@
         "T-011"
       ],
       "owns": [
-        "packages/checkers/src/kafka/**",
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "K1 and G2 conditions",
+        "K1 and G2 conditions of Kubernetes and servers",
         "tests on fixtures"
       ],
       "evidence": [],
@@ -2768,7 +2770,8 @@
       "acceptance": [
         "core has lint and typecheck scripts and both are green",
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
-        "no behaviour changes: existing tests untouched except imports"
+        "no behaviour changes: existing tests untouched except imports",
+        "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json"
       ],
       "evidence": [],
       "review": null,

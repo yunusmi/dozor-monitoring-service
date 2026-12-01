@@ -123,6 +123,15 @@ describe('between runs', () => {
     // The old records leave the window.
     expect(last.upper).toBeLessThanOrEqual(16);
   });
+  it('what is merged are the two neighbours that span the shortest time, the older ones of several', () => {
+    const merged = (times: readonly number[]): readonly (readonly number[])[] => {
+      const state = times.reduce<K8sState | null>((before, time, i) => trackRestarts(before, [pod([i])], 's', T0 + time, null).state, null);
+      return (state?.containers[0]?.events ?? []).filter((e) => e[2] > 1).map((e) => [e[0] - T0, e[1] - T0, e[2]]);
+    };
+    const even = Array.from({ length: 66 }, (_v, i) => i * 1000);
+    expect(merged(even)).toEqual([[0, 2000, 2]]);
+    expect(merged([...even.slice(0, 64), 63_010, 63_020])).toEqual([[63_000, 63_020, 2]]);
+  });
   it('exactly all records are kept, one more is merged', () => {
     // 156 containers with 64 records are 9984, 157 are 10,048.
     expect(cluster(156, 156, 66, 1000).records).toBe(9984);

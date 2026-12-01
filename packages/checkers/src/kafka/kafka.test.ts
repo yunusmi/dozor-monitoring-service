@@ -438,6 +438,12 @@ describe('partitions', () => {
     expect(await ask('warning')).toMatchObject({ outcome: 'fail', level: 'warning' });
     expect(find(await ask('fail'), 'replicas')).toMatchObject({ level: 'failed', reason: 'under_replicated', params: { partitions: 1 } });
     expect(await ask('fail', topics({ end: 100n, replicas: [1, 2], isr: [2, 1] }))).toMatchObject({ outcome: 'ok' });
+    // A topic that is not understood is not "all replicas in sync", and neither is none at all.
+    const unread = { topics: { orders: [{ end: 100n }], x: [{ error: 7 }] } };
+    for (const choice of ['fail', 'warning'] as const) {
+      expect(find(await ask(choice, unread), 'replicas')).toMatchObject({ level: 'no_data', reason: 'topic_unreadable' });
+      expect(find((await run({ topics: {} }, withRules({ underReplicated: choice, noGroups: 'fail' }))).result, 'replicas')).toMatchObject({ level: 'failed', reason: 'no_topics' });
+    }
     // The same replica named twice is one replica.
     expect(await ask('fail', topics({ end: 100n, replicas: [1, 2], isr: [1, 1] }))).toMatchObject({ outcome: 'fail' });
   });

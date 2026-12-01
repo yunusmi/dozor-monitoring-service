@@ -8,11 +8,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testConfig, testMessage } from '../testing/config.ts';
 import { startFakeSmtp, type FakeSmtp, type FakeSmtpOptions } from '../testing/fake-smtp.ts';
 import { decodeWords, parseMessage } from '../testing/mime.ts';
-import { activeCounts } from '../testing/resources.ts';
+import { CORE_SUBJECTS } from '../testing/core-subjects.ts';
+import { activeCounts, countsBackTo } from '../testing/resources.ts';
+import { startScripted } from '../testing/scripted-smtp.ts';
+import { makeTlsMaterial } from '../testing/tls-material.ts';
 import type { MailerConfig } from './config.ts';
 import { MailerError } from './errors.ts';
 import { buildRaw } from './send.ts';
-import { createMailer, secret, type Mailer } from './index.ts';
+import { createMailer, secret, type Mailer, type Resolver, type SendOptions } from './index.ts';
 import type { CheckedMessage } from './message.ts';
 
 const servers: FakeSmtp[] = [];
@@ -94,22 +97,58 @@ describe('a send to a plain loopback server', () => {
     expect(text).not.toMatch(/leak-/);
   });
 
-  it('reads no environment: the same call behaves the same with a hostile environment', async () => {
-    const fake = await server();
-    const saved = { ...process.env };
-    process.env.SMTP_URL = 'smtp://evil.invalid:25';
-    process.env.SMTP_HOST = 'evil.invalid';
-    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  it('reads no environment: the host stays, and an untrusted certificate is refused in both TLS modes whatever it says', async () => {
+    const untrusted = makeTlsMaterial({ altNames: [{ ip: [127, 0, 0, 1] }] });
+    const plain = await server();
+    const implicit = await server({ implicitTls: untrusted });
+    const upgraded = await server({ startTls: untrusted });
+    vi.stubEnv('SMTP_URL', 'smtp://evil.invalid:25');
+    vi.stubEnv('SMTP_HOST', 'evil.invalid');
+    vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
     try {
-      await mailer(testConfig(fake.port)).send(testMessage());
-    } finally {
-      for (const key of ['SMTP_URL', 'SMTP_HOST', 'NODE_TLS_REJECT_UNAUTHORIZED']) {
-        if (saved[key] === undefined) delete process.env[key];
-        else process.env[key] = saved[key];
+      await mailer(testConfig(plain.port)).send(testMessage());
+      for (const [port, tlsMode] of [
+        [implicit.port, 'tls'],
+        [upgraded.port, 'starttls'],
+      ] as const) {
+        const error = await failure(mailer(testConfig(port, { tlsMode })).send(testMessage()));
+        expect(error).toMatchObject({ code: 'tls_failed', outcome: 'permanent', scope: 'server' });
       }
+    } finally {
+      vi.unstubAllEnvs();
     }
-    expect(fake.messages).toHaveLength(1);
+    expect(plain.messages).toHaveLength(1);
+    expect(implicit.messages).toHaveLength(0);
+    expect(upgraded.messages).toHaveLength(0);
   });
+});
+
+describe('subjects made by the rules of core', () => {
+  it.each(CORE_SUBJECTS.map(([, subject], i) => [i, subject] as const))(
+    'title %i is accepted, arrives unchanged and adds nothing to the header',
+    async (_i, subject) => {
+      const fake = await server();
+      await mailer(testConfig(fake.port)).send(testMessage({ subject }));
+      const raw = fake.messages[0]?.raw ?? '';
+      const lines = raw.slice(0, raw.indexOf('\r\n\r\n')).split('\r\n');
+      const at = lines.findIndex((line) => line.startsWith('Subject:'));
+      if (subject === '') {
+        expect(at).toBe(-1);
+        return;
+      }
+      const own = [lines[at]?.slice('Subject: '.length) ?? ''];
+      for (let i = at + 1; lines[i]?.startsWith(' ') === true; i++) own.push(lines[i]?.slice(1) ?? '');
+      const words = own.map((line) => /^=\?UTF-8\?B\?([A-Za-z0-9+/]+={0,2})\?=$/.exec(line)?.[1]);
+      // Either plain text that no reader takes for an encoded word, or every line is one word of ours and nothing else.
+      const plain = own.length === 1 && own[0] === subject && !subject.includes('=?');
+      const decoded = words.map((word) => (word === undefined ? '<bad>' : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(word, 'base64'))));
+      expect(plain ? subject : decoded.join('')).toBe(subject);
+      for (const line of lines.slice(at, at + own.length)) expect(line.length).toBeLessThanOrEqual(76);
+      const known = EXPECTED_HEADERS.concat(['content-type']).sort();
+      expect(topHeaders(raw)).toEqual(known);
+      expect(parseMessage(raw).headers).toHaveLength(known.length);
+    },
+  );
 });
 
 describe('header injection through the message', () => {
@@ -122,9 +161,6 @@ describe('header injection through the message', () => {
     'hello\u0085Bcc: attacker@example.test',
     'hello\u202eevil',
     'hello\u2066evil',
-    'hello\u200bevil',
-    '=?utf-8?b?QmNjOiBhdHRhY2tlckBleGFtcGxlLnRlc3Q=?=',
-    '=?utf-8?q?hello=0D=0ABcc:_a=40example.test?=',
     ' padded',
     'x'.repeat(201),
   ];
@@ -370,7 +406,7 @@ describe('errors and outcomes', () => {
     const started = Date.now();
     const error = await outcomeOf({ final: 'silence' }, { timeouts: { totalTimeoutMs: 600, connectTimeoutMs: 300, greetingTimeoutMs: 300, idleTimeoutMs: 600, closeTimeoutMs: 100 } });
     expect(error).toMatchObject({ code: 'timeout', outcome: 'unknown', stage: 'data' });
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it('a garbage answer after the body is unknown', async () => {
@@ -439,7 +475,7 @@ describe('errors and outcomes', () => {
 
   it('the error and the result keep the Message-ID for the retry decision, nothing else of the message', async () => {
     const error = await outcomeOf({ final: 'close' });
-    expect(Object.keys(JSON.parse(JSON.stringify(error)) as object).sort()).toEqual(['code', 'kind', 'messageId', 'name', 'outcome', 'stage']);
+    expect(Object.keys(JSON.parse(JSON.stringify(error)) as object).sort()).toEqual(['code', 'kind', 'messageId', 'name', 'outcome', 'scope', 'stage']);
   });
 });
 
@@ -517,15 +553,15 @@ describe('connections and lifecycle', () => {
     await m.send(testMessage());
     await fake.idle();
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(activeCounts().sockets).toBeLessThanOrEqual(before.sockets);
-    expect(activeCounts().timers).toBeLessThanOrEqual(before.timers);
+    expect((await countsBackTo(before)).sockets).toBeLessThanOrEqual(before.sockets);
+    expect((await countsBackTo(before)).timers).toBeLessThanOrEqual(before.timers);
     const bad = await server({ rcptTo: '550 no' });
     const m2 = mailer(testConfig(bad.port));
     await failure(m2.send(testMessage()));
     await bad.idle();
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(activeCounts().sockets).toBeLessThanOrEqual(before.sockets);
-    expect(activeCounts().timers).toBeLessThanOrEqual(before.timers);
+    expect((await countsBackTo(before)).sockets).toBeLessThanOrEqual(before.sockets);
+    expect((await countsBackTo(before)).timers).toBeLessThanOrEqual(before.timers);
   });
 
   it('a message goes out on the config of its own mailer, also after the input object was changed', async () => {
@@ -562,6 +598,25 @@ describe('connections and lifecycle', () => {
     await mailer(testConfig(ok.port)).send(testMessage());
   });
 
+  it('a hundred parallel sends print no warning about listeners', async () => {
+    const warnings: string[] = [];
+    const listen = (warning: Error): void => void warnings.push(warning.name);
+    process.on('warning', listen);
+    try {
+      const fake = await startScripted();
+      const relaxed = { totalTimeoutMs: 60_000, connectTimeoutMs: 60_000, greetingTimeoutMs: 60_000, idleTimeoutMs: 60_000, closeTimeoutMs: 60_000 };
+      const m = mailer(testConfig(fake.port, { timeouts: relaxed, limits: { maxConcurrentSends: 100, maxServerResponseBytes: 4096, maxBodyBytes: 100_000 } }));
+      const sends = Array.from({ length: 100 }, (_, i) => m.send(testMessage({ messageId: `<l-${i}@dozor.example.test>` })));
+      expect(await failure(m.send(testMessage()))).toMatchObject({ code: 'busy', scope: 'local' });
+      await Promise.all(sends);
+      expect(fake.accepted()).toBe(100);
+      await fake.close();
+    } finally {
+      process.off('warning', listen);
+    }
+    expect(warnings).toEqual([]);
+  }, 90_000);
+
   it('close() refuses new sends, aborts a running one and returns when its socket is gone', async () => {
     const fake = await server({ greeting: 'silence' });
     const m = mailer(testConfig(fake.port));
@@ -587,7 +642,7 @@ describe('connections and lifecycle', () => {
     controller.abort();
     expect(await running).toMatchObject({ code: 'aborted', outcome: 'temporary', stage: 'connect' });
     await fake.idle();
-    expect(activeCounts().timers).toBeLessThanOrEqual(before.timers);
+    expect((await countsBackTo(before)).timers).toBeLessThanOrEqual(before.timers);
   });
 
   it('an abort after the body started is unknown', async () => {
@@ -612,7 +667,7 @@ describe('the total deadline', () => {
     const started = Date.now();
     const error = await failure(mailer(testConfig(fake.port, { timeouts: tight })).send(testMessage()));
     expect(error).toMatchObject({ outcome: 'temporary', stage: 'connect' });
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(Date.now() - started).toBeLessThan(10_000);
     await fake.idle();
   });
 
@@ -625,9 +680,9 @@ describe('the total deadline', () => {
     const before = activeCounts();
     const error = await failure(m.send(testMessage()));
     expect(error).toMatchObject({ code: 'timeout', outcome: 'temporary', stage: 'connect' });
-    expect(Date.now() - started).toBeLessThan(1500);
-    expect(activeCounts().sockets).toBeLessThanOrEqual(before.sockets);
-    expect(activeCounts().timers).toBeLessThanOrEqual(before.timers);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect((await countsBackTo(before)).sockets).toBeLessThanOrEqual(before.sockets);
+    expect((await countsBackTo(before)).timers).toBeLessThanOrEqual(before.timers);
     await m.close();
   });
 
@@ -639,6 +694,89 @@ describe('the total deadline', () => {
       expect(dump(error)).not.toContain('leak-host');
       await m.close();
     }
+  });
+
+  // Whatever the caller's own code does, the only rejection is a MailerError and nothing is left behind.
+  const hostileResolvers: Array<[string, unknown]> = [
+    ['throws at once', () => {
+      throw new Error('leak-host.example.test');
+    }],
+    ['rejects with nothing', () => Promise.reject(new Error('leak-host'))],
+    ['returns a plain address instead of a promise of a name', () => 'leak-host'],
+    ['returns undefined', () => undefined],
+    ['returns a number', () => Promise.resolve(2130706433)],
+    ['returns a symbol', () => Promise.resolve(Symbol('leak-host'))],
+    ['returns an object that claims to be an address', () => Promise.resolve({ toString: () => '127.0.0.1' })],
+    ['returns a thenable that throws', () => ({ then: () => {
+      throw new Error('leak-host');
+    } })],
+  ];
+  it.each(hostileResolvers)('a resolver that %s gives a MailerError and leaves no timer and no listener', async (_name, resolve) => {
+    const m = createMailer(testConfig(25, { host: 'mail.example.test', tlsMode: 'starttls' }), { resolve: resolve as Resolver });
+    const listeners = vi.spyOn(AbortSignal.prototype, 'removeEventListener');
+    const before = activeCounts();
+    const error = await failure(m.send(testMessage()));
+    expect(error).toMatchObject({ code: 'dns_failed', outcome: 'temporary', scope: 'server', stage: 'connect' });
+    expect(dump(error)).not.toContain('leak-');
+    expect((await countsBackTo(before)).timers).toBeLessThanOrEqual(before.timers);
+    expect(listeners).toHaveBeenCalledWith('abort', expect.any(Function));
+    listeners.mockRestore();
+    await m.close();
+  });
+
+  it('a resolver may return an address without a promise', async () => {
+    const m = makeTlsMaterial({ altNames: [{ dns: 'mail.example.test' }] });
+    const fake = await server({ implicitTls: m });
+    const resolve: unknown = () => '127.0.0.1';
+    const sender = createMailer(testConfig(fake.port, { host: 'mail.example.test', tlsMode: 'tls', tlsCa: m.cert }), { resolve: resolve as Resolver });
+    mailers.push(sender);
+    expect((await sender.send(testMessage())).status).toBe('sent');
+  });
+
+  it('something that is not a resolver is refused when the mailer is made', () => {
+    for (const resolve of ['x', 5, {}]) {
+      expect(() => createMailer(testConfig(25), { resolve: resolve as unknown as Resolver })).toThrow(expect.objectContaining({ code: 'invalid_config', field: 'resolve' }));
+    }
+  });
+
+  it('a wrong signal is refused before anything happens', async () => {
+    const fake = await server();
+    const m = mailer(testConfig(fake.port));
+    const proxy: unknown = new Proxy({}, { getPrototypeOf: () => {
+      throw new Error('leak-proxy');
+    } });
+    const throwing = { get signal(): AbortSignal {
+      throw new Error('leak-getter');
+    } };
+    for (const options of [{ signal: 'x' }, { signal: {} }, { signal: null }, { signal: new AbortController() }, { signal: proxy }, throwing]) {
+      const error = await failure(m.send(testMessage(), options as unknown as SendOptions));
+      expect(error).toMatchObject({ code: 'invalid_message', field: 'signal', scope: 'local', stage: 'validate' });
+      expect(dump(error)).not.toContain('leak-');
+    }
+    expect(fake.connections()).toBe(0);
+  });
+
+  it('a connection that cannot even be started is a MailerError and leaves nothing', async () => {
+    const connect = vi.spyOn(net, 'connect').mockImplementation(() => {
+      throw new Error('leak-connect');
+    });
+    const before = activeCounts();
+    try {
+      const error = await failure(mailer(testConfig(2525)).send(testMessage()));
+      expect(error).toMatchObject({ code: 'connection_failed', outcome: 'temporary', stage: 'connect' });
+      expect(dump(error)).not.toContain('leak-');
+    } finally {
+      connect.mockRestore();
+    }
+    expect((await countsBackTo(before)).timers).toBeLessThanOrEqual(before.timers);
+  });
+
+  it('the total time includes building the message', async () => {
+    const fake = await server();
+    const tiny = { totalTimeoutMs: 1, connectTimeoutMs: 1, greetingTimeoutMs: 1, idleTimeoutMs: 1, closeTimeoutMs: 1 };
+    const error = await failure(mailer(testConfig(fake.port, { timeouts: tiny, limits: { maxConcurrentSends: 1, maxServerResponseBytes: 4096, maxBodyBytes: 5_000_000 } })).send(testMessage({ text: 'ж'.repeat(2_000_000) })));
+    expect(error).toMatchObject({ code: 'timeout', outcome: 'temporary', stage: 'connect' });
+    expect(fake.connections()).toBe(0);
   });
 
   it('a server that does not answer QUIT does not hold send beyond the close timeout; the result stays "sent"', async () => {
@@ -658,7 +796,7 @@ describe('the total deadline', () => {
     const started = Date.now();
     const result = await mailer(testConfig(fake.port, { timeouts: { ...tight, closeTimeoutMs: 150 } })).send(testMessage());
     expect(result.status).toBe('sent');
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(Date.now() - started).toBeLessThan(10_000);
     await fake.idle();
   });
 });

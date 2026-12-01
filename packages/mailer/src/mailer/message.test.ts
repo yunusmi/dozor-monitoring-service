@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { testMessage } from '../testing/config.ts';
 import { MailerError } from './errors.ts';
-import { checkMessage, checkSubject, MAX_SUBJECT_CODE_POINTS } from './message.ts';
+import { CORE_SUBJECTS } from '../testing/core-subjects.ts';
+import { checkMessage, checkSubject, encodeSubject, MAX_SUBJECT_CODE_POINTS } from './message.ts';
 
 const LIMIT = 10_000;
 
@@ -36,21 +37,15 @@ describe('checkSubject', () => {
     ['C1 NEL', 'a\u0085b', 'control_character'],
     ['line separator', 'a\u2028b', 'control_character'],
     ['paragraph separator', 'a\u2029b', 'control_character'],
-    ['RLO', 'a\u202eb', 'bidi_or_hidden_character'],
-    ['LRE', 'a\u202ab', 'bidi_or_hidden_character'],
-    ['LRM', 'a\u200eb', 'bidi_or_hidden_character'],
-    ['RLI', 'a\u2067b', 'bidi_or_hidden_character'],
-    ['PDI', 'a\u2069b', 'bidi_or_hidden_character'],
-    ['ALM', 'a\u061cb', 'bidi_or_hidden_character'],
-    ['zero width space', 'a\u200bb', 'bidi_or_hidden_character'],
-    ['BOM inside', 'a\ufeffb', 'bidi_or_hidden_character'],
+    ['RLO', 'a\u202eb', 'bidi_character'],
+    ['LRE', 'a\u202ab', 'bidi_character'],
+    ['LRM', 'a\u200eb', 'bidi_character'],
+    ['RLI', 'a\u2067b', 'bidi_character'],
+    ['PDI', 'a\u2069b', 'bidi_character'],
+    ['ALM', 'a\u061cb', 'bidi_character'],
     ['lone high surrogate', 'a\ud800b', 'malformed_text'],
     ['lone low surrogate', 'a\udc00b', 'malformed_text'],
-    ['encoded word Q', '=?utf-8?q?hello?=', 'encoded_word'],
-    ['encoded word B', 'Re: =?UTF-8?B?QmNjOiB4?=', 'encoded_word'],
-    ['encoded word with language', 'x =?utf-8*en?q?a?= y', 'encoded_word'],
-    ['empty', '', 'empty'],
-    ['spaces only', '   ', 'empty'],
+    ['spaces only', '   ', 'padded'],
     ['leading space', ' a', 'padded'],
     ['trailing space', 'a ', 'padded'],
     ['over the limit', 'a'.repeat(MAX_SUBJECT_CODE_POINTS + 1), 'too_long'],
@@ -60,6 +55,46 @@ describe('checkSubject', () => {
     ['array', ['a'], 'not_a_string'],
   ];
   it.each(refused)('refuses %s (not cleaned)', (_name, subject, reason) => expect(checkSubject(subject)).toBe(reason));
+});
+
+describe('subjects made by the rules of core', () => {
+  it.each(CORE_SUBJECTS.map(([, subject], i) => [i, subject] as const))('number %i is never refused', (_i, subject) => {
+    expect(checkSubject(subject)).toBeNull();
+  });
+
+  it('every single character that core leaves in a subject passes, every one it removes is refused', () => {
+    // The rule of core (packages/core/src/notify/email.ts and sanitize.ts) over all code points, with letters around it.
+    const removed = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\p{Bidi_Control}]/u;
+    const wrong: string[] = [];
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      const subject = `a${String.fromCodePoint(cp)}b`;
+      if ((checkSubject(subject) === null) === removed.test(subject)) wrong.push(cp.toString(16));
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+});
+
+describe('encodeSubject', () => {
+  it('leaves short printable ASCII alone, up to exactly 60 characters', () => {
+    expect(encodeSubject('Check "api" failed: 500 (x) =1')).toBe('Check "api" failed: 500 (x) =1');
+    expect(encodeSubject('a'.repeat(60))).toBe('a'.repeat(60));
+    expect(encodeSubject('a'.repeat(61))).not.toContain('aaaa');
+    expect(encodeSubject('')).toBe('');
+  });
+
+  it('encodes as a whole whatever could be read as an encoded word', () => {
+    for (const subject of ['=?', 'a =?utf-8?q?x?= b', '=?x?y?z?=']) expect(encodeSubject(subject)).toBe(`=?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`);
+  });
+
+  it('cuts between characters, never inside one, at every alignment', () => {
+    for (let pad = 0; pad < 45; pad++) {
+      const subject = 'a'.repeat(pad) + '\u{1f525}'.repeat(20) + 'ж'.repeat(40) + '€'.repeat(40);
+      const words = encodeSubject(subject).split('\r\n ');
+      const parts = words.map((w) => Buffer.from(/^=\?UTF-8\?B\?([^?]+)\?=$/.exec(w)?.[1] ?? '', 'base64'));
+      for (const word of words) expect(word.length).toBeLessThanOrEqual(64);
+      expect(parts.map((p) => new TextDecoder('utf-8', { fatal: true }).decode(p)).join('')).toBe(subject);
+    }
+  });
 });
 
 describe('checkMessage', () => {

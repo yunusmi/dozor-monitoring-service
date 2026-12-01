@@ -3,7 +3,7 @@ import { testConfig } from '../testing/config.ts';
 import { makeTlsMaterial } from '../testing/tls-material.ts';
 import { isLoopbackIp, validateConfig, type MailerConfig } from './config.ts';
 import { MailerError } from './errors.ts';
-import { secret } from './secret.ts';
+import { Secret, secret } from './secret.ts';
 
 function refusedField(config: unknown): string | undefined {
   try {
@@ -84,9 +84,27 @@ describe('validateConfig', () => {
     ['concurrency 0', withLimits({ maxConcurrentSends: 0 }), 'limits.maxConcurrentSends'],
     ['concurrency 101', withLimits({ maxConcurrentSends: 101 }), 'limits.maxConcurrentSends'],
     ['response limit 511', withLimits({ maxServerResponseBytes: 511 }), 'limits.maxServerResponseBytes'],
-    ['response limit above 1 MiB', withLimits({ maxServerResponseBytes: 1_048_577 }), 'limits.maxServerResponseBytes'],
+    ['response limit above 64 KiB', withLimits({ maxServerResponseBytes: 65_537 }), 'limits.maxServerResponseBytes'],
     ['body limit 0', withLimits({ maxBodyBytes: 0 }), 'limits.maxBodyBytes'],
   ])('refuses %s', (_name, config, field) => expect(refusedField(config)).toBe(field));
+
+  it('a proxy whose traps throw, at any depth, and a forged secret give a MailerError', () => {
+    const boom = (): never => {
+      throw new Error('leak-trap');
+    };
+    const traps = { getOwnPropertyDescriptor: boom, get: boom, has: boom, ownKeys: boom, getPrototypeOf: boom };
+    expect(refusedField(new Proxy({ ...base }, traps))).toBe('config');
+    expect(refusedField({ ...base, timeouts: new Proxy({}, traps) })).toBe('config');
+    expect(refusedField({ ...base, limits: new Proxy({}, traps) })).toBe('config');
+    expect(refusedField({ ...base, auth: new Proxy({}, traps) })).toBe('config');
+    expect(refusedField({ ...base, auth: { user: 'u', password: new Proxy(secret('p'), traps) } })).toBe('config');
+    expect(refusedField({ ...base, auth: { user: 'u', password: new Proxy(secret('p'), {}) } })).toBe('config');
+    const forged: unknown = Object.create(Secret.prototype);
+    expect(refusedField({ ...base, auth: { user: 'u', password: forged } })).toBe('config');
+    const { proxy, revoke } = Proxy.revocable({ ...base }, {});
+    revoke();
+    expect(refusedField(proxy)).toBe('config');
+  });
 
   it('refuses a config with a getter instead of a value', () => {
     const hostile = {

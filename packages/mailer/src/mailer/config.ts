@@ -12,11 +12,11 @@ import { Secret } from './secret.ts';
 export type TlsMode = 'tls' | 'starttls' | 'plain-loopback';
 
 export interface MailerTimeouts {
-  /** The whole send, DNS to closing the socket. Nothing runs longer, whatever the server does. */
+  /** The whole send, from building the message to closing the socket. Nothing runs longer, whatever the server does. */
   readonly totalTimeoutMs: number;
   /** Resolving the host name and opening the TCP connection. */
   readonly connectTimeoutMs: number;
-  /** Waiting for the greeting and for the TLS handshake. */
+  /** Waiting for the greeting, and once more for the TLS handshake. */
   readonly greetingTimeoutMs: number;
   /** Silence from the server after which the connection is dropped. */
   readonly idleTimeoutMs: number;
@@ -27,7 +27,10 @@ export interface MailerTimeouts {
 export interface MailerLimits {
   /** Sends that may run at the same time; the next one is refused with `busy`. */
   readonly maxConcurrentSends: number;
-  /** The largest single answer of the server, in bytes. */
+  /**
+   * Everything the server may send in one dialogue (one send), in bytes after decryption, at most `MAX_SERVER_BYTES`. It is
+   * counted before anything is parsed; one byte more ends the dialogue. A normal dialogue is under 2 KiB.
+   */
   readonly maxServerResponseBytes: number;
   /** The largest `text` and the largest `html`, in UTF-8 bytes each. */
   readonly maxBodyBytes: number;
@@ -37,7 +40,10 @@ export interface MailerConfig {
   readonly host: string;
   readonly port: number;
   readonly tlsMode: TlsMode;
-  /** PEM of additional trusted certificates (a private CA); the system store stays in force. Only with `tls`/`starttls`. */
+  /**
+   * PEM of additional trusted certificates (a private CA). The root certificates bundled with Node stay trusted; what
+   * `NODE_EXTRA_CA_CERTS` or `--use-openssl-ca` add applies only without `tlsCa`. Only with `tls`/`starttls`.
+   */
   readonly tlsCa?: string;
   readonly auth?: { readonly user: string; readonly password: Secret };
   /** The envelope and header sender: one plain address. */
@@ -49,6 +55,7 @@ export interface MailerConfig {
 }
 
 export const MAX_TIMEOUT_MS = 600_000;
+export const MAX_SERVER_BYTES = 65_536;
 const MAX_CA_LENGTH = 64 * 1024;
 const MAX_CREDENTIAL_LENGTH = 512;
 
@@ -78,8 +85,19 @@ export function isLoopbackIp(host: string): boolean {
   return host === '::1';
 }
 
-/** Validates the configuration and returns a deep, frozen copy: later changes to the caller's object change nothing. */
+/**
+ * Validates the configuration and returns a deep, frozen copy: later changes to the caller's object change nothing. Throws a
+ * `MailerError` only, also for a proxy whose traps throw or a forged `Secret`.
+ */
 export function validateConfig(input: unknown): MailerConfig {
+  try {
+    return readConfig(input);
+  } catch (error) {
+    throw error instanceof MailerError ? error : bad('config');
+  }
+}
+
+function readConfig(input: unknown): MailerConfig {
   const source = object(input, 'config');
   const host = prop(source, 'host', 'host');
   if (typeof host !== 'string' || !(net.isIP(host) !== 0 || isHostname(host))) throw bad('host');
@@ -128,7 +146,7 @@ export function validateConfig(input: unknown): MailerConfig {
   const l = object(prop(source, 'limits', 'limits'), 'limits');
   const limits: MailerLimits = Object.freeze({
     maxConcurrentSends: intIn(prop(l, 'maxConcurrentSends', 'limits.maxConcurrentSends'), 1, 100, 'limits.maxConcurrentSends'),
-    maxServerResponseBytes: intIn(prop(l, 'maxServerResponseBytes', 'limits.maxServerResponseBytes'), 512, 1_048_576, 'limits.maxServerResponseBytes'),
+    maxServerResponseBytes: intIn(prop(l, 'maxServerResponseBytes', 'limits.maxServerResponseBytes'), 512, MAX_SERVER_BYTES, 'limits.maxServerResponseBytes'),
     maxBodyBytes: intIn(prop(l, 'maxBodyBytes', 'limits.maxBodyBytes'), 1, 5_000_000, 'limits.maxBodyBytes'),
   });
 

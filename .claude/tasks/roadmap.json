@@ -994,7 +994,7 @@
         "packages/database/config/**",
         "packages/database/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
@@ -1011,14 +1011,15 @@
         "test files run serially or in their own databases (dozor_owner cannot create databases, slots come from infra/dev/db.sh)",
         "FORCE RLS also filters dozor_owner: backfills in migrations are written for that and tested",
         "env_scope of members, invites and tokens: no limit is explicit, NULL never means everything by accident; deleting an environment never writes NULL",
-        "review round 1 (schema): I1 no silent foreign key or backfill under FORCE RLS, I2 the tests and the matrix can be extended by T-023 without changing T-022 files, I3 a table for Idempotency-Key, I4 timestamptz(3) everywhere, I5 address check, I6 dangling ids do not block edits, I8 a half-applied migration cannot run twice, I9 recorded hashes of migration steps, I10 toJSON without secret columns; the minors"
+        "review round 1 (schema): I1 no silent foreign key or backfill under FORCE RLS, I2 the tests and the matrix can be extended by T-023 without changing T-022 files, I3 a table for Idempotency-Key, I4 timestamptz(3) everywhere, I5 address check, I6 dangling ids do not block edits, I8 a half-applied migration cannot run twice, I9 recorded hashes of migration steps, I10 toJSON without secret columns; the minors",
+        "review round 1 (isolation): advisory locks and other session state cannot be taken through the statement guard and never stay on a pooled connection; the catalog test catches a policy that is wider than its setting and a changed trigger body (recorded, not recomputed)"
       ],
       "evidence": [
         "ec5f5e1 on the branch: 25 tables with FORCE RLS, 312 tests without and 950 with a database, up-down-up, gate GREEN in the branch (agent's report); continued after three shell parse errors without asking; two independent reviews with different scopes"
       ],
-      "review": null,
+      "review": "round 1: isolation held up under live attack (no foreign row read or written); schema review I1-I10, isolation review: advisory locks through the guard",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-022",
       "claimedAt": "2026-12-01T13:48:32.642Z"
     },
@@ -1054,7 +1055,8 @@
         "outbox (from T-014): status, attempts, max_attempts, created_at; nullable due_at, next_retry_at, last_attempt_at, retry_delay_ms bigint; next_retry_at is NULL on insert",
         "schedule_overrides: kind, created_at, swap id that does not need to be a uuid; timestamps reach core/oncall as integer epoch milliseconds",
         "stores what Q-56 decides for the escalation: a policy snapshot per incident, or policyVersion and planBase",
-        "due times of checks in a table of their own, claimed with FOR UPDATE SKIP LOCKED (T-022, I3); devices push tokens need a crypto purpose or an exemption; isolation tests for its own tables"
+        "due times of checks in a table of their own, claimed with FOR UPDATE SKIP LOCKED (T-022, I3); devices push tokens need a crypto purpose or an exemption; isolation tests for its own tables",
+        "views over the hypertable never join a FORCE RLS table as the owner (they would be empty) and are never owned by dozor_system or another BYPASSRLS role (one grant would show every company); constraints added to filled tables are checked under the frame that makes hidden rows an error; FOR UPDATE SKIP LOCKED by dozor_system: UPDATE on one harmless column only; Timescale chunk numbers differ after a rollback"
       ],
       "evidence": [],
       "review": null,
@@ -1134,7 +1136,8 @@
         "before the guard is written: the endpoint descriptor carries the core action, the role is derived from it, not a second matrix (review of T-024)",
         "fieldRoles enforced centrally after validation and before the handler (own key counts also with null, an unknown role or field fails at start-up, a test over all descriptors); minRole user handled explicitly; HTTP body limit; the error is redacted in its own call",
         "the HTTP layer bounds JSON bodies before parsing (size, depth, number of keys and of short numeric strings) because of HashDoS in the current Node (Q-38)",
-        "idempotency uses the table of T-022; the audit diff is built without secret columns and truncated before the insert; T-025 does not use raw toJSON of a model"
+        "idempotency uses the table of T-022; the audit diff is built without secret columns and truncated before the insert; T-025 does not use raw toJSON of a model",
+        "lists page by (at, id) at the precision of the column; looking up an e-mail address never tells a signed-in member whether an account exists nor shows its name"
       ],
       "evidence": [],
       "review": null,

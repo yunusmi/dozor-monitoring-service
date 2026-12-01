@@ -18,6 +18,8 @@
   "devDependencies": {
     "@types/node": "22.20.7",
     "eslint": "9.39.5",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-react-hooks": "7.1.1",
     "prettier": "3.10.1",
     "tsx": "4.23.15",
     "turbo": "2.11.13",

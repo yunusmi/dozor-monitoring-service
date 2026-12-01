@@ -8,18 +8,38 @@ export const PASSWORD_MAX_LENGTH = 256;
 export const EMAIL_MAX_LENGTH = 254;
 const EMAIL_MASK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Control and format characters (zero-width, bidi marks) have no place in an address.
+// Checked before trimming: JS trim would silently drop a leading BOM.
+const HIDDEN_AT_EDGE = /[\p{Cf}\p{Zl}\p{Zp}]/u;
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+export type EmailResult =
+  | { readonly ok: true; /** Trimmed, NFC, domain in lower case: the value to store and compare. */ readonly value: string }
+  | { readonly ok: false; readonly error: 'email_invalid' | 'email_too_long' | 'email_invalid_chars' };
+
+export function normalizeEmail(email: string): EmailResult {
+  const e = email.trim().normalize('NFC');
+  if (HIDDEN_AT_EDGE.test(email) || HIDDEN.test(e)) return { ok: false, error: 'email_invalid_chars' };
+  if (e.length > EMAIL_MAX_LENGTH) return { ok: false, error: 'email_too_long' };
+  if (!EMAIL_MASK.test(e)) return { ok: false, error: 'email_invalid' };
+  const at = e.lastIndexOf('@');
+  return { ok: true, value: `${e.slice(0, at)}@${e.slice(at + 1).toLowerCase()}` };
+}
+
 export function isValidEmail(email: string): boolean {
-  const e = email.trim();
-  return e.length <= EMAIL_MAX_LENGTH && EMAIL_MASK.test(e);
+  return normalizeEmail(email).ok;
+}
+
+// Comparison form for "password is not the email": compatibility forms, case and edge spaces do not hide a match.
+function comparable(s: string): string {
+  return s.normalize('NFKC').trim().toLowerCase();
 }
 
 export type PasswordError = 'password_too_short' | 'password_too_long' | 'password_equals_email';
 
 /** Length is counted in code points: one emoji or one letter outside the BMP is one character. */
 export function passwordLength(password: string): number {
-  let n = 0;
-  for (const _ of password) n++;
-  return n;
+  return [...password].length;
 }
 
 export function validatePassword(password: string, email: string): readonly PasswordError[] {
@@ -27,7 +47,8 @@ export function validatePassword(password: string, email: string): readonly Pass
   const len = passwordLength(password);
   if (len < PASSWORD_MIN_LENGTH) errors.push('password_too_short');
   if (len > PASSWORD_MAX_LENGTH) errors.push('password_too_long');
-  if (password.trim().toLowerCase() === email.trim().toLowerCase() && password.trim() !== '') {
+  const p = comparable(password);
+  if (p !== '' && p === comparable(email)) {
     errors.push('password_equals_email');
   }
   return errors;

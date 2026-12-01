@@ -53,10 +53,13 @@ export function Menu({ items, trigger, label, align = 'start', touch = false, tr
   const pendingFocus = useRef<'first' | 'last'>('first');
 
   const enabledIndexes = items.flatMap((it, i) => (isSeparator(it) || it.disabled === true ? [] : [i]));
+  const enabledRef = useRef(enabledIndexes); // the effect below reads the latest list without depending on it
+  enabledRef.current = enabledIndexes;
 
   useEffect(() => {
     if (!open) return undefined;
-    const idx = pendingFocus.current === 'last' ? enabledIndexes[enabledIndexes.length - 1] : enabledIndexes[0];
+    const enabled = enabledRef.current;
+    const idx = pendingFocus.current === 'last' ? enabled[enabled.length - 1] : enabled[0];
     if (idx !== undefined) itemRefs.current[idx]?.focus();
     // capture phase: a modal that stops event propagation (Dialog) must not hide the outside click from us
     const onPointerDown = (e: MouseEvent): void => {
@@ -65,7 +68,6 @@ export function Menu({ items, trigger, label, align = 'start', touch = false, tr
     };
     document.addEventListener('mousedown', onPointerDown, true);
     return () => { document.removeEventListener('mousedown', onPointerDown, true); };
-    // focusing the first item is for the moment of opening only
   }, [open]);
 
   const close = (returnFocus: boolean): void => {

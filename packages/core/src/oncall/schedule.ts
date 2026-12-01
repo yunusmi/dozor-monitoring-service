@@ -16,7 +16,8 @@ import {
   usableVacation,
 } from './config.ts';
 import { OnCallError } from './errors.ts';
-import { HOUR, floorDiv, isIntIn, localDayNumber, localToUtc, mod, parseClock, parseDate } from './time.ts';
+import { HOUR, floorDiv, isIntIn, localDayNumber, localToUtcIn, mod, parseClock, parseDate, zoneOf } from './time.ts';
+import type { Zone, ZoneCache } from './time.ts';
 import type { Interval, Layer, LayerKind, NobodyReason, Override, Schedule, Segment, Severity } from './types.ts';
 
 export const REMINDER_LEAD_MS = 24 * HOUR;
@@ -81,8 +82,11 @@ function mergeIntervals(intervals: readonly Interval[]): Interval[] {
   return out;
 }
 
+/** The time an engine is asked about: vacations and overrides outside it are left out when it is built. */
+const ALL_TIME: Interval = { start: 0, end: MAX_INSTANT };
+
 /** The rotation of one layer, vacations applied, overrides ignored. Everything it loops over has been validated. */
-function layerEngine(s: Schedule, kind: LayerKind): Engine {
+function layerEngine(s: Schedule, kind: LayerKind, zones: ZoneCache = new Map(), window: Interval = ALL_TIME): Engine {
   const l = layerOf(s, kind);
   if (!l) return nobodyEngine(scheduleConfigProblems(s).length > 0 ? 'invalid_schedule' : 'no_layer');
   const anchor = parseDate(s.anchorDate);
@@ -91,18 +95,19 @@ function layerEngine(s: Schedule, kind: LayerKind): Engine {
   if (anchor === null || handoffMs === null || scheduleConfigProblems(s).length > 0) return nobodyEngine('invalid_schedule');
   if (!usableLayer(l)) return nobodyEngine('invalid_layer');
 
+  const zone = zoneOf(s.timezone, zones);
   const members = l.members;
   const n = members.length;
   const starts = new Map<number, number>();
   const shiftStart = (k: number): number => {
     const known = starts.get(k);
     if (known !== undefined) return known;
-    const t = localToUtc(anchor + l.offsetDays + k * l.rotationDays, handoffMs, s.timezone);
+    const t = localToUtcIn(zone, anchor + l.offsetDays + k * l.rotationDays, handoffMs);
     starts.set(k, t);
     return t;
   };
   const shiftIndexAt = (t: number): number => {
-    let k = floorDiv(localDayNumber(t, s.timezone) - anchor - l.offsetDays, l.rotationDays);
+    let k = floorDiv(localDayNumber(t, zone) - anchor - l.offsetDays, l.rotationDays);
     while (shiftStart(k + 1) <= t) k++;
     while (shiftStart(k) > t) k--;
     return k;
@@ -111,7 +116,7 @@ function layerEngine(s: Schedule, kind: LayerKind): Engine {
   const memberSet = new Set(members);
   const raw = new Map<string, Interval[]>();
   for (const v of list(s.vacations)) {
-    if (!usableVacation(v) || !memberSet.has(v.userId)) continue;
+    if (!(v.startsAt < window.end && v.endsAt > window.start) || !usableVacation(v) || !memberSet.has(v.userId)) continue;
     const own = raw.get(v.userId) ?? [];
     own.push({ start: v.startsAt, end: v.endsAt });
     raw.set(v.userId, own);
@@ -184,7 +189,7 @@ function byPriority(x: Override, y: Override): number {
 function overrideSegments(overrides: readonly Override[], from: number, to: number): Segment[] {
   if (to <= from) return [];
   const ranked = overrides
-    .filter((o) => usableOverride(o) && o.endsAt > from && o.startsAt < to)
+    .filter((o) => o.endsAt > from && o.startsAt < to && usableOverride(o))
     .sort(byPriority)
     .map((o, rank) => ({ userId: o.userId, rank, a: Math.max(o.startsAt, from), b: Math.min(o.endsAt, to) }));
   const opening = [...ranked].sort((x, y) => x.a - y.a);
@@ -211,9 +216,9 @@ export function overrideTimeline(s: Schedule, from: number, to: number): Segment
 }
 
 /** The primary layer and the overrides together (Q-32: only it is overridden); it is computed only where no override covers it. */
-function primaryEngine(s: Schedule): Engine {
-  const base = layerEngine(s, 'primary');
-  const top = overrideSegments(list(s.overrides), 0, MAX_INSTANT);
+function primaryEngine(s: Schedule, zones?: ZoneCache, window: Interval = ALL_TIME): Engine {
+  const base = layerEngine(s, 'primary', zones, window);
+  const top = overrideSegments(list(s.overrides), window.start, window.end);
   const ends = top.map((o) => o.end);
   const pieces = (from: number, to: number): Piece[] => {
     const out: Piece[] = [];
@@ -252,10 +257,13 @@ function splitBySamePerson(own: readonly Piece[], other: readonly Piece[], visit
 
 /** What is really on call in a layer: overrides applied and, for the reserve, `samePersonBothLayers`. */
 function effectiveEngine(s: Schedule, kind: LayerKind): Engine {
-  if (kind === 'primary') return primaryEngine(s);
-  const own = layerEngine(s, 'secondary');
+  return kind === 'primary' ? primaryEngine(s) : reserveEngine(s, () => primaryEngine(s));
+}
+
+function reserveEngine(s: Schedule, primaryOf: () => Engine, zones?: ZoneCache, window: Interval = ALL_TIME): Engine {
+  const own = layerEngine(s, 'secondary', zones, window);
   if (s.rules?.samePersonBothLayers !== 'forbid') return own;
-  const primary = primaryEngine(s);
+  const primary = primaryOf();
   const pieces = (from: number, to: number): Piece[] => {
     const out: Piece[] = [];
     splitBySamePerson(own.pieces(from, to), primary.pieces(from, to), (p, same) => out.push(same ? nobodyPiece(p.start, p.end, 'same_as_primary') : p));
@@ -309,20 +317,29 @@ export function timeline(s: Schedule, from: number, to: number): ScheduleTimelin
   };
 }
 
-function criticalOnly(s: Schedule, kind: LayerKind, from: number, to: number): Interval[] {
+/** Critical-only windows of a layer as wall-clock times, parsed once. Empty when the schedule cannot be computed. */
+function clockWindows(s: Schedule, kind: LayerKind): { readonly from: number; readonly to: number }[] {
   const l = layerOf(s, kind);
-  if (!l || to <= from || scheduleConfigProblems(s).length > 0) return [];
+  if (!l || scheduleConfigProblems(s).length > 0) return [];
+  return list(l.restrictions)
+    .slice(0, MAX_RESTRICTIONS)
+    .filter(usableRestriction)
+    .flatMap((r) => {
+      const from = parseClock(r.from);
+      const to = parseClock(r.to, true);
+      return from === null || to === null ? [] : [{ from, to }];
+    });
+}
+
+function criticalOnly(windows: readonly { readonly from: number; readonly to: number }[], zone: Zone, from: number, to: number): Interval[] {
+  if (windows.length === 0 || to <= from) return [];
   const raw: Interval[] = [];
-  const firstDay = localDayNumber(from, s.timezone) - 1;
-  const lastDay = localDayNumber(to, s.timezone);
-  for (const r of list(l.restrictions).slice(0, MAX_RESTRICTIONS)) {
-    if (!usableRestriction(r)) continue;
-    const f = parseClock(r.from);
-    const e = parseClock(r.to, true);
-    if (f === null || e === null) continue;
+  const firstDay = localDayNumber(from, zone) - 1;
+  const lastDay = localDayNumber(to, zone);
+  for (const { from: f, to: e } of windows) {
     for (let d = firstDay; d <= lastDay; d++) {
-      const start = localToUtc(d, f, s.timezone);
-      const end = f < e ? localToUtc(d, e, s.timezone) : localToUtc(d + 1, e, s.timezone);
+      const start = localToUtcIn(zone, d, f);
+      const end = localToUtcIn(zone, f < e ? d : d + 1, e);
       const a = Math.max(start, from);
       const b = Math.min(end, to);
       if (b > a) raw.push({ start: a, end: b });
@@ -340,7 +357,7 @@ function criticalOnly(s: Schedule, kind: LayerKind, from: number, to: number): I
 export function criticalOnlyIntervals(s: Schedule, kind: LayerKind, from: number, to: number): Interval[] {
   assertRange(from, to);
   assertKind(kind);
-  return criticalOnly(s, kind, from, to);
+  return criticalOnly(clockWindows(s, kind), zoneOf(s.timezone, new Map()), from, to);
 }
 
 export interface OnCall {
@@ -351,15 +368,38 @@ export interface OnCall {
   readonly criticalOnly: boolean;
 }
 
-/** Who is on call at t in the given layer, overrides applied as `effectiveTimeline` does. */
+/** Who is on call at t in the given layer, overrides applied as `effectiveTimeline` does. For many instants use `onCallLookup`. */
 export function onCallAt(s: Schedule, t: number, kind: LayerKind = 'primary'): OnCall {
   assertInstant(t, 't');
-  assertKind(kind);
-  const seg = effectiveEngine(s, kind).pieces(t, t + 1)[0] ?? nobodyPiece(t, t + 1, 'invalid_schedule');
-  const restricted = seg.source === 'layer' && seg.userId !== null && criticalOnly(s, kind, t, t + 1).length > 0;
-  return seg.nobody === undefined
-    ? { userId: seg.userId, source: seg.source, criticalOnly: restricted }
-    : { userId: seg.userId, source: seg.source, nobody: seg.nobody, criticalOnly: restricted };
+  return onCallLookup(s, t, t)(t, kind);
+}
+
+/**
+ * The same answers for any number of instants of [from, to]: the schedule is prepared once (per layer, on first use) and
+ * only with the vacations and overrides of that range. `zones` lets several schedules share what is known about a zone.
+ */
+export function onCallLookup(s: Schedule, from: number, to: number, zones: ZoneCache = new Map()): (t: number, kind?: LayerKind) => OnCall {
+  assertRange(from, to);
+  const window: Interval = { start: from, end: to + 1 };
+  const once = <T>(make: () => T): (() => T) => {
+    let made: { readonly value: T } | null = null;
+    return () => (made ??= { value: make() }).value;
+  };
+  const primary = once(() => primaryEngine(s, zones, window));
+  const layers = {
+    primary: { engine: primary, windows: once(() => clockWindows(s, 'primary')) },
+    secondary: { engine: once(() => reserveEngine(s, primary, zones, window)), windows: once(() => clockWindows(s, 'secondary')) },
+  };
+  return (t, kind = 'primary') => {
+    if (!isIntIn(t, from, to)) throw new OnCallError('bad_instant', 't');
+    assertKind(kind);
+    const layer = layers[kind];
+    const seg = layer.engine().pieces(t, t + 1)[0] ?? nobodyPiece(t, t + 1, 'invalid_schedule');
+    const restricted = seg.source === 'layer' && seg.userId !== null && criticalOnly(layer.windows(), zoneOf(s.timezone, zones), t, t + 1).length > 0;
+    return seg.nobody === undefined
+      ? { userId: seg.userId, source: seg.source, criticalOnly: restricted }
+      : { userId: seg.userId, source: seg.source, nobody: seg.nobody, criticalOnly: restricted };
+  };
 }
 
 export function pagesAllowed(who: OnCall, severity: Severity): boolean {

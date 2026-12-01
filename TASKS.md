@@ -88,7 +88,7 @@
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074, T-032 | ⬜ TODO |  |  |
-| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | 🟡 IN_PROGRESS |  |  |
+| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | 🔍 IN_REVIEW | 5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests w… |  |
 
 ## Phase 6 — Reliability and platform
 

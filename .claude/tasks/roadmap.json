@@ -3274,7 +3274,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "N1: a queue list whose count differs from the items received is refused, with a test",
         "N2: discarded timers are counted in the payload",
@@ -3285,7 +3285,9 @@
         "M6: the fuzz has a Redis AUTH phase, a valid SCRAM exchange before the bad message, and no exempt passes",
         "no product decision of Q-47 is made"
       ],
-      "evidence": [],
+      "evidence": [
+        "5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests with the dev admin beyond the brief"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

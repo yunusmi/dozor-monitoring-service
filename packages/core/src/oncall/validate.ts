@@ -1,10 +1,26 @@
-import { MAX_LEVELS, MAX_MEMBERS, MAX_REPEAT_TIMES, MAX_ROTATION_DAYS, MAX_TARGETS_PER_LEVEL, scheduleConfigProblems } from './config.ts';
+import {
+  MAX_DELAY_MIN,
+  MAX_LEVELS,
+  MAX_MEMBERS,
+  MAX_OVERRIDES,
+  MAX_REPEAT_TIMES,
+  MAX_RESTRICTIONS,
+  MAX_TARGETS_PER_LEVEL,
+  MAX_VACATIONS,
+  MIN_DELAY_MIN,
+  isId,
+  isInstant,
+  isLayerKind,
+  isSpan,
+  list,
+  scheduleConfigProblems,
+  usableRestriction,
+  validOffsetDays,
+  validRotationDays,
+} from './config.ts';
 import type { Policy, Target } from './escalation.ts';
-import { parseClock } from './time.ts';
+import { isIntIn } from './time.ts';
 import type { Schedule } from './types.ts';
-
-export const MIN_DELAY_MIN = 1;
-export const MAX_DELAY_MIN = 1440;
 
 /** `code` is an i18n key suffix (`oncall.validation.<code>`); `path` points into the validated object. */
 export interface Issue {
@@ -29,19 +45,24 @@ export function validatePolicy(policy: Policy, ctx: ValidationContext): Issue[] 
   const add = (path: string, code: string): void => {
     issues.push({ path, code });
   };
-  if (!Number.isInteger(policy.repeatTimes) || policy.repeatTimes < 0 || policy.repeatTimes > MAX_REPEAT_TIMES) add('repeatTimes', 'repeat_times_invalid');
+  if (!isIntIn(policy.version, 0, Number.MAX_SAFE_INTEGER)) add('version', 'bad_version');
+  if (!isIntIn(policy.repeatTimes, 0, MAX_REPEAT_TIMES)) add('repeatTimes', 'repeat_times_invalid');
   if (policy.levels.length === 0) add('levels', 'no_levels');
   if (policy.levels.length > MAX_LEVELS) add('levels', 'too_many_levels');
-  policy.levels.forEach((lv, i) => {
+  policy.levels.slice(0, MAX_LEVELS).forEach((lv, i) => {
     const p = `levels[${i}]`;
     const last = i === policy.levels.length - 1;
     const min = last ? 0 : MIN_DELAY_MIN;
-    if (!Number.isInteger(lv.delayMin) || lv.delayMin < min || lv.delayMin > MAX_DELAY_MIN) add(`${p}.delayMin`, 'delay_out_of_range');
+    if (!isIntIn(lv.delayMin, min, MAX_DELAY_MIN)) add(`${p}.delayMin`, 'delay_out_of_range');
     if (lv.targets.length === 0) add(`${p}.targets`, 'no_targets');
     if (lv.targets.length > MAX_TARGETS_PER_LEVEL) add(`${p}.targets`, 'too_many_targets');
     const seen = new Set<string>();
-    lv.targets.forEach((t, j) => {
+    lv.targets.slice(0, MAX_TARGETS_PER_LEVEL).forEach((t: Target | null, j) => {
       const tp = `${p}.targets[${j}]`;
+      if (t === null || typeof t !== 'object') {
+        add(`${tp}.type`, 'bad_target_type');
+        return;
+      }
       const key = targetKey(t);
       if (seen.has(key)) add(tp, 'duplicate_target');
       seen.add(key);
@@ -49,6 +70,8 @@ export function validatePolicy(policy: Policy, ctx: ValidationContext): Issue[] 
         if (!ctx.userIds.has(t.userId)) add(`${tp}.userId`, 'unknown_user');
       } else if (t.type === 'channel') {
         if (!ctx.channelIds.has(t.channelId)) add(`${tp}.channelId`, 'unknown_channel');
+      } else if (t.type !== 'schedule') {
+        add(`${tp}.type`, 'bad_target_type');
       } else {
         const kinds = ctx.schedules.get(t.scheduleId);
         if (!kinds) add(`${tp}.scheduleId`, 'unknown_schedule');
@@ -60,41 +83,48 @@ export function validatePolicy(policy: Policy, ctx: ValidationContext): Issue[] 
 }
 
 export function validateSchedule(s: Schedule, ctx: Pick<ValidationContext, 'userIds'>): Issue[] {
-  const issues: Issue[] = [...scheduleConfigProblems(s)];
+  const issues: Issue[] = scheduleConfigProblems(s);
   const add = (path: string, code: string): void => {
     issues.push({ path, code });
   };
-  if (s.layers.length === 0) add('layers', 'no_layers');
+  const layers = list(s.layers);
+  if (layers.length === 0) add('layers', 'no_layers');
   const seen = new Set<string>();
-  const membersByKind = new Map<string, ReadonlySet<string>>();
-  s.layers.forEach((l, i) => {
+  layers.forEach((l, i) => {
     const p = `layers[${i}]`;
-    if (seen.has(l.kind)) add(`${p}.kind`, 'duplicate_layer_kind');
+    if (!isLayerKind(l.kind)) add(`${p}.kind`, 'bad_layer_kind');
+    else if (seen.has(l.kind)) add(`${p}.kind`, 'duplicate_layer_kind');
     seen.add(l.kind);
-    membersByKind.set(l.kind, new Set(l.members));
-    if (!Number.isInteger(l.rotationDays) || l.rotationDays < 1 || l.rotationDays > MAX_ROTATION_DAYS) add(`${p}.rotationDays`, 'bad_rotation_days');
-    if (!Number.isInteger(l.offsetDays)) add(`${p}.offsetDays`, 'bad_offset_days');
-    if (l.members.length === 0) add(`${p}.members`, 'no_members');
-    if (l.members.length > MAX_MEMBERS) add(`${p}.members`, 'too_many_members');
-    l.members.forEach((u, j) => {
+    if (!validRotationDays(l)) add(`${p}.rotationDays`, 'bad_rotation_days');
+    if (!validOffsetDays(l)) add(`${p}.offsetDays`, 'bad_offset_days');
+    const members = list(l.members);
+    if (members.length === 0) add(`${p}.members`, 'no_members');
+    if (members.length > MAX_MEMBERS) add(`${p}.members`, 'too_many_members');
+    members.slice(0, MAX_MEMBERS).forEach((u, j) => {
       if (!ctx.userIds.has(u)) add(`${p}.members[${j}]`, 'unknown_user');
     });
-    (l.restrictions ?? []).forEach((r, j) => {
-      const f = parseClock(r.from);
-      const e = parseClock(r.to, true);
-      if (f === null || e === null || f === e) add(`${p}.restrictions[${j}]`, 'bad_restriction');
+    const restrictions = list(l.restrictions);
+    if (restrictions.length > MAX_RESTRICTIONS) add(`${p}.restrictions`, 'too_many_restrictions');
+    restrictions.slice(0, MAX_RESTRICTIONS).forEach((r, j) => {
+      if (!usableRestriction(r)) add(`${p}.restrictions[${j}]`, 'bad_restriction');
     });
   });
-  const primary = membersByKind.get('primary');
-  const reserve = membersByKind.get('secondary');
-  if (s.rules.samePersonBothLayers === 'forbid' && primary && reserve && [...primary].some((u) => reserve.has(u))) add('layers', 'person_in_both_layers');
-  s.overrides.forEach((o, i) => {
-    if (!(o.endsAt > o.startsAt)) add(`overrides[${i}]`, 'bad_range');
+  const overrides = list(s.overrides);
+  if (overrides.length > MAX_OVERRIDES) add('overrides', 'too_many_overrides');
+  const ids = new Set<string>();
+  overrides.slice(0, MAX_OVERRIDES).forEach((o, i) => {
+    if (o.kind !== 'manual' && o.kind !== 'swap') add(`overrides[${i}].kind`, 'bad_override_kind');
+    if (!isId(o.id)) add(`overrides[${i}].id`, 'bad_id');
+    if (ids.has(o.id)) add(`overrides[${i}].id`, 'duplicate_id');
+    ids.add(o.id);
+    if (!isSpan(o)) add(`overrides[${i}]`, 'bad_range');
     if (!ctx.userIds.has(o.userId)) add(`overrides[${i}].userId`, 'unknown_user');
-    if (!Number.isFinite(o.createdAt)) add(`overrides[${i}].createdAt`, 'bad_created_at');
+    if (!isInstant(o.createdAt)) add(`overrides[${i}].createdAt`, 'bad_created_at');
   });
-  s.vacations.forEach((v, i) => {
-    if (!(v.endsAt > v.startsAt)) add(`vacations[${i}]`, 'bad_range');
+  const vacations = list(s.vacations);
+  if (vacations.length > MAX_VACATIONS) add('vacations', 'too_many_vacations');
+  vacations.slice(0, MAX_VACATIONS).forEach((v, i) => {
+    if (!isSpan(v)) add(`vacations[${i}]`, 'bad_range');
     if (!ctx.userIds.has(v.userId)) add(`vacations[${i}].userId`, 'unknown_user');
   });
   return issues;

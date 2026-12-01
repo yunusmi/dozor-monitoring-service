@@ -3,17 +3,25 @@ import assert from 'node:assert/strict';
 import {
   DAY,
   HOUR,
+  MAX_INSTANT,
+  MAX_OFFSET_DAYS,
   MAX_RANGE_MS,
+  MAX_REMINDER_LEAD_MS,
+  MIN_REMINDER_LEAD_MS,
+  OnCallError,
   calendarEvents,
   criticalOnlyIntervals,
+  effectiveTimeline,
   finalTimeline,
   layerTimeline,
+  localToUtc,
   nextShift,
   onCallAt,
   overrideTimeline,
   pagesAllowed,
   reminderForNewShift,
   remindersDue,
+  sameInBothLayers,
   timeline,
 } from './index.ts';
 import type { Layer, Override, Schedule, ScheduleRules, Segment, Vacation } from './index.ts';
@@ -22,7 +30,7 @@ const utc = (y: number, m: number, d: number, h = 0, mi = 0): number => Date.UTC
 const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const brief = (segs: readonly Segment[]): string[] => segs.map((g) => `${iso(g.start)}..${iso(g.end)} ${g.userId ?? '-'}`);
 
-const RULES: ScheduleRules = { dowNumbering: 'sunday0', overridesApplyTo: 'primary', overlapWinner: 'newer', samePersonBothLayers: 'allow' };
+const RULES: ScheduleRules = { samePersonBothLayers: 'allow' };
 
 function weekly(over: Partial<Schedule> = {}, layer: Partial<Layer> = {}): Schedule {
   return {
@@ -40,7 +48,7 @@ function weekly(over: Partial<Schedule> = {}, layer: Partial<Layer> = {}): Sched
 }
 
 function daily(timezone: string, anchorDate: string, handoffTime: string): Schedule {
-  const handoffDow = new Date(`${anchorDate}T00:00:00Z`).getUTCDay();
+  const handoffDow = new Date(`${anchorDate}T00:00:00Z`).getUTCDay() || 7;
   return weekly({ timezone, anchorDate, handoffTime, handoffDow }, { rotationDays: 1 });
 }
 
@@ -124,39 +132,49 @@ test('overrides beat the layer, and the override row shows only covered time', (
   assert.equal(onCallAt(s, utc(2026, 3, 11, 12)).userId, 'b'); // end is exclusive
 });
 
-test('overlapping manual overrides: "newer" lets the later creation win, "narrower" the shorter span', () => {
+test('overlapping overrides: the later creation wins, whatever the span', () => {
   const t = (h: number): number => utc(2026, 3, 10, h);
   const mk = (id: string, userId: string, a: number, b: number, createdAt: number): Override => ({ id, kind: 'manual', userId, startsAt: t(a), endsAt: t(b), createdAt });
   const overrides = [mk('o1', 'p', 0, 12, 1), mk('o2', 'q', 6, 9, 2), mk('o3', 'r', 6, 18, 3), mk('o4', 'w', 18, 20, 4), mk('o5', 'v', 18, 20, 4)];
-  const newer = weekly({ overrides });
-  assert.deepEqual(brief(overrideTimeline(newer, t(0), t(24))), [
+  const s = weekly({ overrides });
+  assert.deepEqual(brief(overrideTimeline(s, t(0), t(24))), [
     '2026-03-10T00:00Z..2026-03-10T06:00Z p',
     '2026-03-10T06:00Z..2026-03-10T18:00Z r', // o3 was created last
     '2026-03-10T18:00Z..2026-03-10T20:00Z v', // same creation instant: the greater id wins
   ]);
-  const narrower = weekly({ overrides, rules: { ...RULES, overlapWinner: 'narrower' } });
-  assert.deepEqual(brief(overrideTimeline(narrower, t(0), t(24))), [
-    '2026-03-10T00:00Z..2026-03-10T06:00Z p',
-    '2026-03-10T06:00Z..2026-03-10T09:00Z q',
-    '2026-03-10T09:00Z..2026-03-10T18:00Z r', // o1 and o3 are both 12 h: the newer one
-    '2026-03-10T18:00Z..2026-03-10T20:00Z v',
-  ]);
-  // the input order does not matter
-  for (const rules of [RULES, { ...RULES, overlapWinner: 'narrower' as const }]) {
-    const a = weekly({ overrides, rules });
-    const b = weekly({ overrides: [...overrides].reverse(), rules });
-    assert.deepEqual(overrideTimeline(a, t(0), t(24)), overrideTimeline(b, t(0), t(24)));
+  assert.deepEqual(overrideTimeline(weekly({ overrides: [...overrides].reverse() }), t(0), t(24)), overrideTimeline(s, t(0), t(24))); // the input order does not matter
+});
+
+test('Q-44: the newer decision wins regardless of its kind, also against a wider or narrower one', () => {
+  const t = (h: number): number => utc(2026, 3, 10, h);
+  for (const [oldKind, newKind] of [['swap', 'manual'], ['manual', 'swap'], ['swap', 'swap'], ['manual', 'manual']] as const) {
+    const older: Override = { id: 'z-older', kind: oldKind, userId: 'o', startsAt: t(0), endsAt: t(24), createdAt: 1 };
+    const newer: Override = { id: 'a-newer', kind: newKind, userId: 'n', startsAt: t(8), endsAt: t(9), createdAt: 2 };
+    for (const overrides of [[older, newer], [newer, older]]) {
+      assert.deepEqual(brief(overrideTimeline(weekly({ overrides }), t(0), t(24))), [
+        '2026-03-10T00:00Z..2026-03-10T08:00Z o',
+        '2026-03-10T08:00Z..2026-03-10T09:00Z n',
+        '2026-03-10T09:00Z..2026-03-11T00:00Z o',
+      ]);
+    }
+    const wide: Override = { ...newer, startsAt: t(0), endsAt: t(24) };
+    const narrow: Override = { ...older, startsAt: t(8), endsAt: t(9) };
+    assert.deepEqual(brief(overrideTimeline(weekly({ overrides: [wide, narrow] }), t(0), t(24))), ['2026-03-10T00:00Z..2026-03-11T00:00Z n']);
   }
 });
 
-test('a swap override beats manual ones whatever their creation time or span', () => {
+test('Q-44: ties in createdAt are resolved the same way for every input order, also with a swap and with equal ids', () => {
   const t = (h: number): number => utc(2026, 3, 10, h);
-  const manual: Override = { id: 'm', kind: 'manual', userId: 'm', startsAt: t(8), endsAt: t(9), createdAt: 100 };
-  const swap: Override = { id: 's', kind: 'swap', userId: 'w', startsAt: t(0), endsAt: t(24), createdAt: 1 };
-  for (const overlapWinner of ['newer', 'narrower'] as const) {
-    const s = weekly({ overrides: [manual, swap], rules: { ...RULES, overlapWinner } });
-    assert.deepEqual(brief(overrideTimeline(s, t(0), t(24))), ['2026-03-10T00:00Z..2026-03-11T00:00Z w']);
-  }
+  const mk = (id: string, kind: Override['kind'], userId: string): Override => ({ id, kind, userId, startsAt: t(0), endsAt: t(1), createdAt: 7 });
+  const winner = (...overrides: Override[]): string | null | undefined => overrideTimeline(weekly({ overrides }), t(0), t(2))[0]?.userId;
+  const a = mk('a', 'swap', 'swapper');
+  const b = mk('b', 'manual', 'hand');
+  assert.equal(winner(a, b), 'hand'); // the greater id, whatever the kind
+  assert.equal(winner(b, a), 'hand');
+  const x = mk('same', 'manual', 'x');
+  const y = mk('same', 'manual', 'y');
+  assert.equal(winner(x, y), 'y');
+  assert.equal(winner(y, x), 'y');
 });
 
 test('adjacent overrides of one person merge into one segment, of different people stay apart', () => {
@@ -284,21 +302,23 @@ test('a person who works an override right after their own shift gets one run, n
   assert.equal(run?.start, utc(2026, 3, 9, 8));
   assert.equal(run?.end, utc(2026, 3, 17, 8));
   // b's own shift continues into the override, so only c's start at 17 Mar is announced
-  assert.deepEqual(remindersDue(s, utc(2026, 3, 14), utc(2026, 3, 17)).map((r) => r.userId), ['c']);
+  assert.deepEqual(remindersDue(s, utc(2026, 3, 16), utc(2026, 3, 16, 12)).reminders.map((r) => [r.userId, r.shiftStart]), [['c', utc(2026, 3, 17, 8)]]);
+  assert.deepEqual(remindersDue(s, utc(2026, 3, 15), utc(2026, 3, 15, 12)).reminders, []);
 });
 
 test('reminders fire 24 h before the shift start, exactly once per window boundary', () => {
   const s = weekly();
   const start = utc(2026, 3, 16, 8); // c starts
   const at = start - 24 * HOUR;
-  assert.deepEqual(remindersDue(s, at - HOUR, at), [{ userId: 'c', shiftStart: start, remindAt: at }]);
-  assert.deepEqual(remindersDue(s, at - HOUR, at - 1), []);
-  assert.deepEqual(remindersDue(s, at, at + HOUR), []); // (since, until]: already sent in the previous window
-  const wide = remindersDue(s, utc(2026, 3, 8), utc(2026, 4, 8));
-  assert.deepEqual(wide.map((r) => r.userId), ['b', 'c', 'a', 'b', 'c']);
-  assert.ok(wide.every((r) => r.remindAt === r.shiftStart - 24 * HOUR));
-  assert.deepEqual(remindersDue(s, 5, 5), []);
-  assert.equal(remindersDue(s, at - HOUR, at, 12 * HOUR).length, 0); // a different lead moves the moment
+  assert.deepEqual(remindersDue(s, at - HOUR, at), { reminders: [{ userId: 'c', shiftStart: start, remindAt: at }], skipped: null });
+  assert.deepEqual(remindersDue(s, at - HOUR, at - 1).reminders, []);
+  assert.deepEqual(remindersDue(s, at, at + HOUR).reminders, []); // (since, until]: already sent in the previous window
+  assert.deepEqual(remindersDue(s, 5, 5), { reminders: [], skipped: null });
+  assert.equal(remindersDue(s, at - HOUR, at, 12 * HOUR).reminders.length, 0); // a different lead moves the moment
+  // a worker that asks every 4 hours announces every shift of a month exactly once
+  const seen: string[] = [];
+  for (let t = utc(2026, 3, 8); t < utc(2026, 4, 8); t += 4 * HOUR) for (const r of remindersDue(s, t, t + 4 * HOUR).reminders) seen.push(`${r.userId} ${iso(r.shiftStart)}`);
+  assert.deepEqual(seen, ['b 2026-03-09T08:00Z', 'c 2026-03-16T08:00Z', 'a 2026-03-23T08:00Z', 'b 2026-03-30T07:00Z', 'c 2026-04-06T07:00Z']);
 });
 
 test('calendar export gives one event per run, optionally for one user, with stable ids', () => {
@@ -345,16 +365,15 @@ test('a malformed handoff time, anchor date, zone or weekday is an explicit nobo
   assert.deepEqual(criticalOnlyIntervals(weekly({ timezone: 'Mars/Base' }, { restrictions: [{ type: 'critical_only', from: '00:00', to: '08:00' }] }), 'primary', 0, DAY), []);
 });
 
-test('weekday numbering is a rule: ISO counts Monday as 1 and Sunday as 7', () => {
-  const iso = { ...RULES, dowNumbering: 'iso' as const };
-  assert.equal(onCallAt(weekly({ rules: iso, handoffDow: 1 }), utc(2026, 3, 10)).userId, 'b');
-  assert.equal(onCallAt(weekly({ rules: iso, handoffDow: 0 }), utc(2026, 3, 10)).nobody, 'invalid_schedule');
-  const sunday = weekly({ rules: iso, handoffDow: 7, anchorDate: '2026-03-01' });
+test('the handoff weekday is ISO: Monday is 1 and Sunday is 7, there is no 0', () => {
+  assert.equal(onCallAt(weekly({ handoffDow: 1 }), utc(2026, 3, 10)).userId, 'b');
+  assert.equal(onCallAt(weekly({ handoffDow: 0 }), utc(2026, 3, 10)).nobody, 'invalid_schedule');
+  const sunday = weekly({ handoffDow: 7, anchorDate: '2026-03-01' });
   assert.equal(onCallAt(sunday, utc(2026, 3, 10)).userId, 'b');
-  assert.equal(onCallAt(weekly({ handoffDow: 7, anchorDate: '2026-03-01' }), utc(2026, 3, 10)).nobody, 'invalid_schedule'); // 7 is not a sunday0 weekday
+  assert.equal(onCallAt(weekly({ handoffDow: 0, anchorDate: '2026-03-01' }), utc(2026, 3, 10)).nobody, 'invalid_schedule');
 });
 
-test('overrides replace the reserve layer only when the rule says so', () => {
+test('Q-32: an override replaces the primary layer only, whatever its kind', () => {
   const layers: Layer[] = [
     { kind: 'primary', rotationDays: 7, members: ['a', 'b'], offsetDays: 0 },
     { kind: 'secondary', rotationDays: 7, members: ['x', 'y'], offsetDays: 0 },
@@ -362,7 +381,8 @@ test('overrides replace the reserve layer only when the rule says so', () => {
   const o: Override = { id: 'o', kind: 'manual', createdAt: 0, userId: 'z', startsAt: utc(2026, 3, 10), endsAt: utc(2026, 3, 11) };
   const at = utc(2026, 3, 10, 5);
   assert.equal(onCallAt(weekly({ layers, overrides: [o] }), at, 'secondary').userId, 'y');
-  assert.equal(onCallAt(weekly({ layers, overrides: [o], rules: { ...RULES, overridesApplyTo: 'all_layers' } }), at, 'secondary').userId, 'z');
+  assert.equal(onCallAt(weekly({ layers, overrides: [{ ...o, kind: 'swap' }] }), at, 'secondary').userId, 'y');
+  assert.equal(onCallAt(weekly({ layers: layers.slice(0, 1), overrides: [o] }), at, 'secondary').nobody, 'no_layer');
   assert.equal(onCallAt(weekly({ layers, overrides: [o] }), at).userId, 'z');
 });
 
@@ -439,10 +459,13 @@ test('the cost is bounded: two years of daily shifts need a handful of zone look
   } finally {
     proto.formatToParts = original;
   }
-  assert.throws(() => finalTimeline(s, 0, MAX_RANGE_MS + 1), RangeError);
-  assert.throws(() => layerTimeline(s, 'primary', 0, MAX_RANGE_MS + 1), RangeError);
-  assert.throws(() => overrideTimeline(s, 0, MAX_RANGE_MS + 1), RangeError);
-  assert.throws(() => nextShift(s, 'a', 0, MAX_RANGE_MS + 1), RangeError);
+  assert.throws(() => finalTimeline(s, 0, MAX_RANGE_MS + 1), OnCallError);
+  assert.throws(() => layerTimeline(s, 'primary', 0, MAX_RANGE_MS + 1), OnCallError);
+  assert.throws(() => overrideTimeline(s, 0, MAX_RANGE_MS + 1), OnCallError);
+  assert.throws(() => criticalOnlyIntervals(s, 'primary', 0, MAX_RANGE_MS + 1), OnCallError);
+  assert.throws(() => sameInBothLayers(s, 0, MAX_RANGE_MS + 1), OnCallError);
+  assert.throws(() => calendarEvents(s, 0, MAX_RANGE_MS + 1), OnCallError);
+  assert.throws(() => nextShift(s, 'a', 0, MAX_RANGE_MS + 1), OnCallError);
 });
 
 test('nextShift returns the real end even when the horizon cuts the shift', () => {
@@ -470,9 +493,361 @@ test('reminders cover the reserve layer and shifts created late', () => {
   ];
   const s = weekly({ layers });
   const start = utc(2026, 3, 9, 8); // y starts
-  assert.deepEqual(remindersDue(s, start - 25 * HOUR, start - 23 * HOUR, undefined, 'secondary'), [{ userId: 'y', shiftStart: start, remindAt: start - 24 * HOUR }]);
-  assert.deepEqual(remindersDue(s, start - 25 * HOUR, start - 23 * HOUR).map((r) => r.userId), ['b']);
+  assert.deepEqual(remindersDue(s, start - 25 * HOUR, start - 23 * HOUR, undefined, 'secondary').reminders, [{ userId: 'y', shiftStart: start, remindAt: start - 24 * HOUR }]);
+  assert.deepEqual(remindersDue(s, start - 25 * HOUR, start - 23 * HOUR).reminders.map((r) => r.userId), ['b']);
   assert.deepEqual(reminderForNewShift('z', start, start - 2 * HOUR), { userId: 'z', shiftStart: start, remindAt: start - 2 * HOUR }); // too late for 24 h: now
   assert.deepEqual(reminderForNewShift('z', start, start - 3 * DAY), { userId: 'z', shiftStart: start, remindAt: start - 24 * HOUR });
   assert.equal(reminderForNewShift('z', start, start), null);
+});
+
+test('N3: reminders after a first start (since = 0) or a long outage still go out, and the skipped part is reported', () => {
+  const s = weekly();
+  const until = utc(2026, 3, 15, 12); // c starts on 16 Mar 08:00Z, the reminder was due on 15 Mar 08:00Z
+  const due = [{ userId: 'c', shiftStart: utc(2026, 3, 16, 8), remindAt: utc(2026, 3, 15, 8) }];
+  assert.deepEqual(remindersDue(s, 0, until), { reminders: due, skipped: { since: 0, until: until - DAY } });
+  assert.deepEqual(remindersDue(s, until - MAX_RANGE_MS * 3, until), { reminders: due, skipped: { since: until - MAX_RANGE_MS * 3, until: until - DAY } });
+  assert.deepEqual(remindersDue(s, until - DAY, until), { reminders: due, skipped: null }); // exactly one lead back: nothing is skipped
+  assert.deepEqual(remindersDue(s, until - DAY - 1, until).skipped, { since: until - DAY - 1, until: until - DAY });
+  // the boundary of a shift that begins right now: it is not announced any more, one that begins in a millisecond is
+  const start = utc(2026, 3, 16, 8);
+  assert.deepEqual(remindersDue(s, 0, start).reminders, []);
+  assert.deepEqual(remindersDue(s, 0, start - 1).reminders, due);
+});
+
+test('N3: a reminder window that runs backwards and a malformed lead are typed errors', () => {
+  const s = weekly();
+  assert.throws(() => remindersDue(s, 10, 9), { name: 'OnCallError', code: 'bad_range', field: 'until' });
+  for (const lead of [0, -1, MIN_REMINDER_LEAD_MS - 1, MAX_REMINDER_LEAD_MS + 1, Number.NaN]) {
+    assert.throws(() => remindersDue(s, 0, 10, lead), { name: 'OnCallError', code: 'bad_duration', field: 'leadMs' });
+    assert.throws(() => reminderForNewShift('a', 10, 5, lead), { name: 'OnCallError', code: 'bad_duration', field: 'leadMs' });
+  }
+  assert.equal(remindersDue(s, 0, utc(2026, 3, 15), MAX_REMINDER_LEAD_MS).reminders.length, 5); // up to 14 Apr
+  remindersDue(s, 0, 10, MIN_REMINDER_LEAD_MS);
+});
+
+function zoneLookups<T>(limit: number, run: () => T): { value: T; calls: number } {
+  const proto = Intl.DateTimeFormat.prototype;
+  const original = proto.formatToParts;
+  let calls = 0;
+  proto.formatToParts = function (this: Intl.DateTimeFormat, ...args: Parameters<Intl.DateTimeFormat['formatToParts']>) {
+    if (++calls > limit) throw new Error(`more than ${limit} zone lookups`);
+    return original.apply(this, args);
+  };
+  try {
+    const value = run();
+    return { value, calls };
+  } finally {
+    proto.formatToParts = original;
+  }
+}
+
+test('N6: the calendar of 731 days of daily shifts with 300 vacations and 300 overrides costs a few lookups per day', () => {
+  const from = utc(2026, 1, 1);
+  const members = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const vacations: Vacation[] = Array.from({ length: 300 }, (_, i) => ({ userId: members[i % 7] ?? 'a', startsAt: from + i * 2 * DAY + 3 * HOUR, endsAt: from + i * 2 * DAY + 30 * HOUR }));
+  const overrides: Override[] = Array.from({ length: 300 }, (_, i) => ({ id: `o${i}`, kind: 'manual', createdAt: i, userId: 'z', startsAt: from + i * 2 * DAY + 13 * HOUR, endsAt: from + i * 2 * DAY + 14 * HOUR }));
+  const s = weekly({ vacations, overrides }, { rotationDays: 1, members });
+  const { value } = zoneLookups(731 * 6, () => calendarEvents(s, from, from + MAX_RANGE_MS));
+  assert.ok(value.length > 1300);
+  const plain = weekly({ vacations }, { rotationDays: 1, members });
+  const { calls } = zoneLookups(731 * 5, () => calendarEvents(plain, from, from + MAX_RANGE_MS));
+  assert.ok(calls >= 731); // the counter counts
+  zoneLookups(731 * 5, () => calendarEvents(plain, from, from + MAX_RANGE_MS, 'a'));
+  // a window inside one shift looks at that shift and its neighbours, however long the schedule is
+  zoneLookups(60, () => calendarEvents(plain, from + 100 * DAY, from + 100 * DAY + HOUR));
+});
+
+test('N6: a chain of overrides is followed, an override of centuries costs no lookups per day', () => {
+  const start = utc(2026, 3, 16, 8); // c's shift
+  const overrides: Override[] = Array.from({ length: 40 }, (_, i) => ({ id: `o${i}`, kind: 'manual', createdAt: i, userId: 'c', startsAt: start + (7 + i) * DAY, endsAt: start + (8 + i) * DAY }));
+  const chain = weekly({ timezone: 'UTC', handoffTime: '08:00', overrides });
+  assert.deepEqual(calendarEvents(chain, start + 20 * DAY, start + 21 * DAY).map((e) => [e.start, e.end]), [[start, start + 49 * DAY]]); // until b takes over on 4 May
+  const century: Override = { id: 'c', kind: 'manual', createdAt: 1, userId: 'z', startsAt: utc(1990, 1, 1), endsAt: MAX_INSTANT };
+  const { value } = zoneLookups(40, () => calendarEvents(weekly({ overrides: [century] }, { rotationDays: 1 }), start, start + DAY));
+  assert.deepEqual(value.map((e) => [e.start, e.end]), [[utc(1990, 1, 1), MAX_INSTANT]]);
+});
+
+test('thousands of overlapping overrides are one sweep: steps grow with their number, not with its square', () => {
+  const n = 2000;
+  const reads = (overrides: Override[]): number => {
+    let count = 0;
+    const watched = overrides.map((o) => new Proxy(o, { get: (target, key, receiver): unknown => (count++, Reflect.get(target, key, receiver)) }));
+    assert.equal(overrideTimeline(weekly({ overrides: watched }), 0, 10 * n).length > 0, true);
+    return count;
+  };
+  const nested = Array.from({ length: n }, (_, i): Override => ({ id: `o${i}`, kind: 'manual', createdAt: 1, userId: `u${i}`, startsAt: i, endsAt: 2 * n - i }));
+  assert.ok(reads(nested) < n * 120, `${reads(nested)} field reads`); // n log n; comparing every pair would be 4 million
+  const t = overrideTimeline(weekly({ overrides: nested.map((o, i) => ({ ...o, createdAt: i })) }), 0, 10 * n);
+  assert.equal(t.length, 2 * n - 1);
+  assert.deepEqual([t[0]?.userId, t[n - 1]?.userId, t[2 * n - 2]?.userId], ['u0', `u${n - 1}`, 'u0']);
+});
+
+test('I9: a rotation of one member has one event per shift, with real handoffs and a uid that no window changes', () => {
+  const s = weekly({}, { members: ['solo'] });
+  const shift = { start: utc(2026, 3, 16, 8), end: utc(2026, 3, 23, 8) };
+  const uid = `s1:primary:solo:${shift.start}`;
+  const windows: [number, number][] = [
+    [utc(2026, 3, 18), utc(2026, 3, 19)],
+    [shift.start, shift.end],
+    [utc(2026, 1, 1), utc(2027, 1, 1)],
+    [utc(2025, 4, 1), utc(2027, 3, 1)],
+    [shift.end - 1, shift.end + 1],
+  ];
+  for (const [from, to] of windows) {
+    const found = calendarEvents(s, from, to).filter((e) => e.uid === uid);
+    assert.deepEqual(found, [{ uid, scheduleId: 's1', userId: 'solo', ...shift }]);
+  }
+  assert.equal(calendarEvents(s, shift.start, shift.end).length, 1);
+  const year = calendarEvents(s, utc(2026, 3, 2, 8), utc(2027, 3, 1, 8));
+  assert.equal(year.length, 52);
+  year.forEach((e, i) => assert.equal(e.start, i === 0 ? utc(2026, 3, 2, 8) : year[i - 1]?.end));
+  assert.deepEqual(nextShift(s, 'solo', utc(2026, 3, 18), 30 * DAY), { userId: 'solo', start: utc(2026, 3, 23, 8), end: utc(2026, 3, 30, 7) });
+  assert.deepEqual(nextShift(s, 'solo', utc(2026, 3, 18), 6 * DAY), { userId: 'solo', start: utc(2026, 3, 23, 8), end: utc(2026, 3, 30, 7) });
+  // the same when everybody else is away for years
+  const away = weekly({ vacations: ['a', 'b'].map((userId) => ({ userId, startsAt: utc(2020, 1, 1), endsAt: utc(2040, 1, 1) })) });
+  for (const [from, to] of windows) assert.ok(calendarEvents(away, from, to).some((e) => e.uid === `s1:primary:c:${shift.start}` && e.end === shift.end));
+});
+
+test('I9: every event has the same uid and bounds in any window that touches it', () => {
+  const s = weekly(
+    {
+      overrides: [
+        { id: '1', kind: 'manual', createdAt: 1, userId: 'a', startsAt: utc(2026, 3, 18), endsAt: utc(2026, 3, 20) },
+        { id: '2', kind: 'swap', createdAt: 2, userId: 'b', startsAt: utc(2026, 3, 22), endsAt: utc(2026, 4, 9) },
+        { id: '3', kind: 'manual', createdAt: 3, userId: 'c', startsAt: utc(2026, 4, 1), endsAt: utc(2026, 4, 2) },
+      ],
+      vacations: [{ userId: 'c', startsAt: utc(2026, 4, 5), endsAt: utc(2026, 5, 1, 13) }],
+    },
+    { rotationDays: 2 },
+  );
+  for (const kind of ['primary', 'secondary'] as const) {
+    const layers: Layer[] = [...s.layers, { kind: 'secondary', rotationDays: 3, members: ['c', 'a'], offsetDays: 1 }];
+    for (const rules of [RULES, { samePersonBothLayers: 'forbid' } as const]) {
+      const full: Schedule = { ...s, layers, rules };
+      const all = calendarEvents(full, utc(2026, 2, 1), utc(2026, 6, 1), undefined, kind);
+      const text = (e: { uid: string; start: number; end: number }): string => `${e.uid} ${iso(e.start)} ${iso(e.end)}`;
+      const reference = new Set(all.map(text));
+      assert.equal(new Set(all.map((e) => e.uid)).size, all.length);
+      for (let t = utc(2026, 3, 1); t < utc(2026, 5, 1); t += 17 * HOUR) {
+        const got = calendarEvents(full, t, t + 5 * HOUR, undefined, kind);
+        for (const e of got) assert.ok(reference.has(text(e)), text(e));
+        const expected = all.filter((e) => e.start < t + 5 * HOUR && e.end > t);
+        assert.deepEqual(got, expected);
+      }
+    }
+  }
+});
+
+test('a shift boundary is a handoff: a cover followed by the own shift is two shifts, a shift continued by an override is one', () => {
+  const cover = weekly({ vacations: [{ userId: 'b', startsAt: utc(2026, 3, 8), endsAt: utc(2026, 3, 20) }] }); // c covers b, then has the own shift
+  assert.deepEqual(calendarEvents(cover, utc(2026, 3, 10), utc(2026, 3, 20)).map((e) => [e.userId, iso(e.start), iso(e.end)]), [
+    ['c', '2026-03-09T08:00Z', '2026-03-16T08:00Z'],
+    ['c', '2026-03-16T08:00Z', '2026-03-23T08:00Z'],
+  ]);
+  assert.deepEqual(finalTimeline(cover, utc(2026, 3, 10), utc(2026, 3, 20)).length, 1); // R1 draws one bar
+  // inside one shift the vacation edges of somebody else do not cut the event
+  const irrelevant = weekly({ vacations: [{ userId: 'a', startsAt: utc(2026, 3, 11), endsAt: utc(2026, 3, 12) }] });
+  assert.equal(calendarEvents(irrelevant, utc(2026, 3, 10), utc(2026, 3, 13)).length, 1);
+});
+
+test('samePersonBothLayers acts on the actual assignment at a moment, not on the membership', () => {
+  const layers: Layer[] = [
+    { kind: 'primary', rotationDays: 7, members: ['a', 'b'], offsetDays: 0 },
+    { kind: 'secondary', rotationDays: 7, members: ['b', 'a'], offsetDays: 0 }, // the same people, never at the same time
+  ];
+  const forbid: ScheduleRules = { samePersonBothLayers: 'forbid' };
+  const from = utc(2026, 3, 9, 8);
+  const to = utc(2026, 3, 16, 8);
+  const shared = weekly({ layers, rules: forbid });
+  assert.deepEqual(sameInBothLayers(shared, from, to), []);
+  assert.deepEqual(brief(effectiveTimeline(shared, 'secondary', from, to)), ['2026-03-09T08:00Z..2026-03-16T08:00Z a']);
+
+  // b (primary) is away for a day, a covers and is the reserve as well
+  const vacations: Vacation[] = [{ userId: 'b', startsAt: utc(2026, 3, 11), endsAt: utc(2026, 3, 12) }];
+  const overlap = weekly({ layers, vacations, rules: forbid });
+  assert.deepEqual(sameInBothLayers(overlap, from, to), [{ userId: 'a', start: utc(2026, 3, 11), end: utc(2026, 3, 12) }]);
+  assert.deepEqual(brief(effectiveTimeline(overlap, 'secondary', from, to)), [
+    '2026-03-09T08:00Z..2026-03-11T00:00Z a',
+    '2026-03-11T00:00Z..2026-03-12T00:00Z -',
+    '2026-03-12T00:00Z..2026-03-16T08:00Z a',
+  ]);
+  assert.deepEqual(onCallAt(overlap, utc(2026, 3, 11, 5), 'secondary'), { userId: null, source: 'layer', nobody: 'same_as_primary', criticalOnly: false });
+  assert.equal(onCallAt(overlap, utc(2026, 3, 11, 5), 'primary').userId, 'a');
+  assert.equal(onCallAt(weekly({ layers, vacations }), utc(2026, 3, 11, 5), 'secondary').userId, 'a'); // 'allow'
+  // an override of the primary counts too, also when it ends inside the piece
+  const o: Override = { id: 'o', kind: 'manual', createdAt: 0, userId: 'a', startsAt: utc(2026, 3, 13), endsAt: utc(2026, 3, 14) };
+  assert.deepEqual(sameInBothLayers(weekly({ layers, overrides: [o] }), from, to), [{ userId: 'a', start: o.startsAt, end: o.endsAt }]);
+  // everybody away: two empty layers are not one person
+  const empty = weekly({ layers, rules: forbid, vacations: ['a', 'b'].map((userId) => ({ userId, startsAt: from, endsAt: to })) });
+  assert.deepEqual(sameInBothLayers(empty, from, to), []);
+  assert.equal(onCallAt(empty, from, 'secondary').nobody, 'all_on_vacation');
+});
+
+test('a zero-length or reversed vacation is no vacation', () => {
+  for (const endsAt of [utc(2026, 3, 11), utc(2026, 3, 10)]) {
+    const s = weekly({ vacations: [{ userId: 'b', startsAt: utc(2026, 3, 11), endsAt }] });
+    assert.equal(onCallAt(s, utc(2026, 3, 11)).userId, 'b');
+    assert.equal(calendarEvents(s, utc(2026, 3, 10), utc(2026, 3, 12)).length, 1);
+  }
+});
+
+test('overlapping and touching vacations of one person are one absence', () => {
+  const v = (a: number, b: number): Vacation => ({ userId: 'b', startsAt: utc(2026, 3, a), endsAt: utc(2026, 3, b) });
+  const s = weekly({ vacations: [v(12, 13), v(10, 15), v(11, 12), v(15, 16)] });
+  assert.deepEqual(brief(layerTimeline(s, 'primary', utc(2026, 3, 9, 8), utc(2026, 3, 16, 8))), [
+    '2026-03-09T08:00Z..2026-03-10T00:00Z b',
+    '2026-03-10T00:00Z..2026-03-16T00:00Z c',
+    '2026-03-16T00:00Z..2026-03-16T08:00Z b',
+  ]);
+});
+
+test('a shift of no length (a local day that does not exist) is passed over', () => {
+  const s = daily('Pacific/Apia', '2011-12-27', '09:00'); // 30 December 2011 did not exist there
+  const from = utc(2011, 12, 28);
+  const to = utc(2012, 1, 3);
+  assertGaplessAndNonEmpty(finalTimeline(s, from, to), from, to);
+  const events = calendarEvents(s, from, to);
+  events.forEach((e, i) => {
+    assert.ok(e.end > e.start);
+    if (i > 0) assert.equal(e.start, events[i - 1]?.end);
+  });
+  for (let t = from; t < to; t += HOUR) assert.equal(calendarEvents(s, t, t + 1).length, 1, iso(t));
+});
+
+test('the first and the last instants are usable, the ones beyond are typed errors', () => {
+  const s = weekly();
+  assert.notEqual(onCallAt(s, 0).userId, null);
+  assert.notEqual(onCallAt(s, MAX_INSTANT).userId, null);
+  assert.throws(() => onCallAt(s, -1), OnCallError);
+  assert.throws(() => onCallAt(s, MAX_INSTANT + 1), OnCallError);
+  assert.equal(calendarEvents(s, 0, 1).length, 1);
+  assert.equal(calendarEvents(s, MAX_INSTANT - 1, MAX_INSTANT).length, 1);
+  assert.equal(MAX_OFFSET_DAYS, 366);
+});
+
+test('one vacation inside another of the same person is one absence', () => {
+  const v = (a: number, b: number): Vacation => ({ userId: 'b', startsAt: utc(2026, 3, a), endsAt: utc(2026, 3, b) });
+  for (const vacations of [[v(10, 15), v(11, 12)], [v(11, 12), v(10, 15)]]) {
+    assert.equal(onCallAt(weekly({ vacations }), utc(2026, 3, 13)).userId, 'c');
+    assert.equal(onCallAt(weekly({ vacations }), utc(2026, 3, 15)).userId, 'b');
+  }
+});
+
+test('a vacation that is not a pair of instants is not in force', () => {
+  for (const over of [{ endsAt: Infinity }, { startsAt: -Infinity }, { startsAt: -1 }, { endsAt: MAX_INSTANT + 1 }]) {
+    const s = weekly({ vacations: [{ userId: 'b', startsAt: utc(2026, 3, 1), endsAt: utc(2026, 4, 1), ...over }] });
+    assert.equal(onCallAt(s, utc(2026, 3, 11)).userId, 'b', JSON.stringify(over));
+  }
+});
+
+test('segments say why nobody is on call, and only then; an empty range has no segments', () => {
+  const t = utc(2026, 3, 10);
+  assert.deepEqual(finalTimeline(weekly({ layers: [] }), t, t + 1), [{ start: t, end: t + 1, userId: null, source: 'layer', nobody: 'no_layer' }]);
+  assert.deepEqual(finalTimeline(weekly(), t, t + 1), [{ start: t, end: t + 1, userId: 'b', source: 'layer' }]);
+  const around: Override = { id: 'o', kind: 'manual', createdAt: 0, userId: 'z', startsAt: t - DAY, endsAt: t + DAY };
+  for (const s of [weekly(), weekly({ layers: [] }), weekly({ overrides: [around] })]) {
+    for (const to of [t, t - 1]) {
+      assert.deepEqual(timeline(s, t, to), { layers: [{ kind: 'primary', segments: [] }], overrides: [], final: [] });
+      assert.deepEqual(criticalOnlyIntervals(s, 'primary', t, to), []);
+      assert.deepEqual(calendarEvents(s, t, to), []);
+      assert.deepEqual(sameInBothLayers(s, t, to), []);
+    }
+  }
+});
+
+test('critical-only windows that touch are one interval', () => {
+  const s = weekly({}, { restrictions: [{ type: 'critical_only', from: '22:00', to: '24:00' }, { type: 'critical_only', from: '00:00', to: '06:00' }] });
+  assert.deepEqual(criticalOnlyIntervals(s, 'primary', utc(2026, 3, 10, 12), utc(2026, 3, 11, 12)).map((i) => [iso(i.start), iso(i.end)]), [['2026-03-10T21:00Z', '2026-03-11T05:00Z']]);
+});
+
+test('the engine agrees with a literal reading of the rules on random schedules', () => {
+  let seed = 20261201;
+  const rnd = (n: number): number => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed >>> 8) % n;
+  };
+  const from = utc(2026, 3, 20);
+  const to = utc(2026, 4, 12); // the Berlin spring transition is inside
+  const names = ['a', 'b', 'c', 'd'];
+  const pick = (): string => names[rnd(4)] ?? 'a';
+  const span = (): { startsAt: number; endsAt: number } => {
+    const startsAt = from - 3 * DAY + rnd(26 * 24) * HOUR;
+    return { startsAt, endsAt: startsAt + rnd(120) * HOUR }; // zero length happens too
+  };
+  const known = new Map<string, number>();
+  const startOf = (day: number, zone: string): number => {
+    const key = `${zone} ${day}`;
+    const found = known.get(key) ?? localToUtc(day, 9 * HOUR, zone);
+    known.set(key, found);
+    return found;
+  };
+  const literalLayer = (s: Schedule, l: Layer, t: number): string | null => {
+    let k = -60;
+    const start = (i: number): number => startOf(Date.parse(`${s.anchorDate}T00:00:00Z`) / DAY + l.offsetDays + i * l.rotationDays, s.timezone);
+    while (start(k + 1) <= t) k++;
+    const n = l.members.length;
+    for (let j = 0; j < n; j++) {
+      const m = l.members[(((k + j) % n) + n) % n] ?? null;
+      if (!s.vacations.some((v) => v.userId === m && v.startsAt <= t && t < v.endsAt)) return m;
+    }
+    return null;
+  };
+  const literalPrimary = (s: Schedule, l: Layer, t: number): string | null => {
+    const over = s.overrides.filter((o) => o.startsAt <= t && t < o.endsAt).sort((x, y) => y.createdAt - x.createdAt || (x.id < y.id ? 1 : -1))[0];
+    return over ? over.userId : literalLayer(s, l, t);
+  };
+  for (let round = 0; round < 20; round++) {
+    const layer = (kind: Layer['kind']): Layer => ({ kind, rotationDays: 1 + rnd(4), members: Array.from({ length: 1 + rnd(4) }, pick), offsetDays: rnd(5) - 2 });
+    const p = layer('primary');
+    const r = layer('secondary');
+    const s = weekly({
+      timezone: round % 2 === 0 ? 'UTC' : 'Europe/Berlin',
+      rules: { samePersonBothLayers: round % 3 === 0 ? 'allow' : 'forbid' },
+      layers: [p, r],
+      overrides: Array.from({ length: rnd(6) }, (_, i): Override => ({ id: `o${i}`, kind: rnd(2) === 0 ? 'manual' : 'swap', createdAt: rnd(3), userId: pick(), ...span() })),
+      vacations: Array.from({ length: rnd(5) }, (): Vacation => ({ userId: pick(), ...span() })),
+    });
+    const final = finalTimeline(s, from, to);
+    const reserve = effectiveTimeline(s, 'secondary', from, to);
+    const both = sameInBothLayers(s, from, to);
+    assertGaplessAndNonEmpty(final, from, to);
+    assertGaplessAndNonEmpty(reserve, from, to);
+    const at = (segs: readonly Segment[], t: number): string | null | undefined => segs.find((g) => g.start <= t && t < g.end)?.userId;
+    assert.equal(onCallAt(s, utc(2026, 4, 1, round)).userId, at(final, utc(2026, 4, 1, round)));
+    for (let t = from; t < to; t += HOUR * (2 + rnd(9))) {
+      const primary = literalPrimary(s, p, t);
+      const second = literalLayer(s, r, t);
+      const same = primary !== null && primary === second;
+      assert.equal(at(final, t), primary, `round ${round} ${iso(t)} primary`);
+      assert.equal(both.some((b) => b.userId === primary && b.start <= t && t < b.end), same, `round ${round} ${iso(t)} both`);
+      assert.equal(at(reserve, t), same && s.rules.samePersonBothLayers === 'forbid' ? null : second, `round ${round} ${iso(t)} reserve`);
+    }
+  }
+});
+
+test('moments on both layers are merged per person, across handoffs too, and never across people', () => {
+  const both = (members: string[]): Layer[] => [
+    { kind: 'primary', rotationDays: 7, members, offsetDays: 0 },
+    { kind: 'secondary', rotationDays: 7, members, offsetDays: 0 },
+  ];
+  const from = utc(2026, 3, 9, 8);
+  const to = utc(2026, 3, 23, 8);
+  assert.deepEqual(sameInBothLayers(weekly({ layers: both(['a']) }), from, to), [{ userId: 'a', start: from, end: to }]);
+  assert.deepEqual(sameInBothLayers(weekly({ layers: both(['a', 'b']) }), from, to), [
+    { userId: 'b', start: from, end: utc(2026, 3, 16, 8) },
+    { userId: 'a', start: utc(2026, 3, 16, 8), end: to },
+  ]);
+  const gap: Override = { id: 'o', kind: 'manual', createdAt: 0, userId: 'z', startsAt: utc(2026, 3, 11), endsAt: utc(2026, 3, 12) };
+  assert.deepEqual(sameInBothLayers(weekly({ layers: both(['a']), overrides: [gap] }), from, to), [
+    { userId: 'a', start: from, end: gap.startsAt },
+    { userId: 'a', start: gap.endsAt, end: to },
+  ]);
+});
+
+test('edges to the millisecond: a critical-only window, an override from the first instant', () => {
+  const s = weekly({}, { restrictions: [{ type: 'critical_only', from: '22:00', to: '23:00' }] });
+  const start = utc(2026, 3, 10, 21);
+  assert.deepEqual([start - 1, start, start + HOUR - 1, start + HOUR].map((t) => onCallAt(s, t).criticalOnly), [false, true, true, false]);
+  const o: Override = { id: 'o', kind: 'manual', createdAt: 0, userId: 'z', startsAt: 0, endsAt: DAY };
+  assert.deepEqual(calendarEvents(weekly({ overrides: [o] }), HOUR, 2 * HOUR).map((e) => [e.start, e.end]), [[0, DAY]]);
 });

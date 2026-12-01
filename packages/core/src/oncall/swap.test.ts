@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HOUR, acceptSwap, cancelSwap, createSwapRequest, declineSwap, expireSwapRequests, finalTimeline, onCallAt } from './index.ts';
+import { HOUR, MAX_RANGE_MS, acceptSwap, cancelSwap, createSwapRequest, declineSwap, expireSwapRequests, finalTimeline, onCallAt, sameInBothLayers } from './index.ts';
 import type { Override, Schedule, SwapRequest } from './index.ts';
 
 const utc = (y: number, m: number, d: number, h = 0): number => Date.UTC(y, m - 1, d, h);
@@ -11,7 +11,7 @@ const schedule: Schedule = {
   handoffDow: 1,
   handoffTime: '09:00',
   anchorDate: '2026-03-02',
-  rules: { dowNumbering: 'sunday0', overridesApplyTo: 'primary', overlapWinner: 'newer', samePersonBothLayers: 'allow' },
+  rules: { samePersonBothLayers: 'allow' },
   layers: [{ kind: 'primary', rotationDays: 7, members: ['a', 'b', 'c'], offsetDays: 0 }],
   overrides: [],
   vacations: [],
@@ -122,23 +122,20 @@ function accepted(sched: Schedule, swapInput: typeof input, at: number): Overrid
   return r.override;
 }
 
-test('a chained swap on the same interval takes effect, whatever the ids and the overlap rule', () => {
-  for (const overlapWinner of ['newer', 'narrower'] as const) {
-    const base: Schedule = { ...schedule, rules: { ...schedule.rules, overlapWinner } };
-    // ids are chosen so that the second swap sorts BEFORE the first one
-    const first = accepted(base, { ...input, id: 'z' }, now + HOUR);
-    const afterFirst: Schedule = { ...base, overrides: [first] };
-    assert.equal(onCallAt(afterFirst, shiftStart + HOUR).userId, 'c');
-    const second = accepted(afterFirst, { id: 'a', fromUserId: 'c', toUserId: 'a', startsAt: shiftStart, endsAt: shiftEnd }, now + 2 * HOUR);
-    const after: Schedule = { ...base, overrides: [first, second] };
-    const timeline = finalTimeline(after, shiftStart, shiftEnd);
-    assert.deepEqual(timeline.map((g) => [g.userId, g.start, g.end]), [['a', shiftStart, shiftEnd]], overlapWinner);
-  }
+test('a chained swap on the same interval takes effect, whatever the ids', () => {
+  // ids are chosen so that the second swap sorts BEFORE the first one
+  const first = accepted(schedule, { ...input, id: 'z' }, now + HOUR);
+  const afterFirst: Schedule = { ...schedule, overrides: [first] };
+  assert.equal(onCallAt(afterFirst, shiftStart + HOUR).userId, 'c');
+  const second = accepted(afterFirst, { id: 'a', fromUserId: 'c', toUserId: 'a', startsAt: shiftStart, endsAt: shiftEnd }, now + 2 * HOUR);
+  const after: Schedule = { ...schedule, overrides: [first, second] };
+  const timeline = finalTimeline(after, shiftStart, shiftEnd);
+  assert.deepEqual(timeline.map((g) => [g.userId, g.start, g.end]), [['a', shiftStart, shiftEnd]]);
 });
 
 test('a wider swap over an older narrower override of the same person still gives the whole interval to the recipient', () => {
   const narrow: Override = { id: 'n', kind: 'manual', createdAt: 1, userId: 'b', startsAt: shiftStart + 5 * HOUR, endsAt: shiftStart + 6 * HOUR };
-  const base: Schedule = { ...schedule, rules: { ...schedule.rules, overlapWinner: 'narrower' }, overrides: [narrow] };
+  const base: Schedule = { ...schedule, overrides: [narrow] };
   const swap = accepted(base, input, now + HOUR);
   const after: Schedule = { ...base, overrides: [narrow, swap] };
   assert.deepEqual(finalTimeline(after, shiftStart, shiftEnd).map((g) => g.userId), ['c']);
@@ -179,4 +176,119 @@ test('a stale pending request (its shift has begun) does not block a new one', (
   const old: SwapRequest = { ...created(), id: 'old', startsAt: now - 2 * HOUR, endsAt: shiftEnd };
   const r = createSwapRequest(schedule, { ...input, id: 'r9' }, [old], now);
   assert.equal(r.ok, true);
+});
+
+test('Q-44: a swap accepted later beats an older manual override, and a manual one made later beats the swap', () => {
+  const older: Override = { id: 'zz', kind: 'manual', createdAt: 1, userId: 'b', startsAt: shiftStart, endsAt: shiftEnd };
+  const base: Schedule = { ...schedule, overrides: [older] };
+  const swap = accepted(base, input, now + HOUR);
+  assert.equal(onCallAt({ ...base, overrides: [older, swap] }, shiftStart + HOUR).userId, 'c');
+  const later: Override = { id: 'aa', kind: 'manual', createdAt: now + 2 * HOUR, userId: 'a', startsAt: shiftStart, endsAt: shiftStart + HOUR };
+  const after: Schedule = { ...base, overrides: [older, swap, later] };
+  assert.deepEqual(finalTimeline(after, shiftStart, shiftEnd).map((g) => [g.userId, g.start, g.end]), [['a', shiftStart, shiftStart + HOUR], ['c', shiftStart + HOUR, shiftEnd]]);
+});
+
+test('accept rechecks its result: an override of the same instant with a greater id, or of a later instant, means no effect', () => {
+  const r = created();
+  const at = now + HOUR;
+  const rival = (id: string, createdAt: number, kind: Override['kind'] = 'manual'): Schedule => ({ ...schedule, overrides: [{ id, kind, createdAt, userId: 'b', startsAt: shiftStart + HOUR, endsAt: shiftStart + 2 * HOUR }] });
+  const code = (s: Schedule): string | null => {
+    const res = acceptSwap(s, r, 'c', at);
+    return res.ok ? null : res.error;
+  };
+  assert.equal(code(rival('zzz', at)), 'oncall.swap.no_effect');
+  assert.equal(code(rival('aaa', at)), null); // 'swap:r1' is the greater id
+  assert.equal(code(rival('aaa', at + 1)), 'oncall.swap.no_effect'); // a machine whose clock is ahead
+  assert.equal(code(rival('aaa', at + 1, 'swap')), 'oncall.swap.no_effect');
+  assert.equal(code(rival('zzz', at - 1)), null);
+  const ok = acceptSwap(rival('aaa', at), r, 'c', at);
+  assert.ok(ok.ok);
+  assert.deepEqual(finalTimeline({ ...schedule, overrides: [ok.override, ...rival('aaa', at).overrides] }, shiftStart, shiftEnd).map((g) => g.userId), ['c']);
+});
+
+test('a redelivered accept whose override is already stored does nothing the second time', () => {
+  const r = created();
+  const first = acceptSwap(schedule, r, 'c', now + HOUR);
+  assert.ok(first.ok);
+  assert.deepEqual(acceptSwap({ ...schedule, overrides: [first.override] }, r, 'c', now + 2 * HOUR), { ok: false, error: 'oncall.swap.already_handled' });
+});
+
+test('N3: a swap longer than the engine computes is an error of the swap, on create and on a stored request', () => {
+  const solo: Schedule = { ...schedule, layers: [{ kind: 'primary', rotationDays: 7, members: ['b'], offsetDays: 0 }, { kind: 'secondary', rotationDays: 7, members: ['c'], offsetDays: 0 }] };
+  const long = { ...input, endsAt: shiftStart + MAX_RANGE_MS };
+  assert.ok(createSwapRequest(solo, long, [], now).ok);
+  assert.deepEqual(createSwapRequest(solo, { ...long, endsAt: long.endsAt + 1 }, [], now), { ok: false, error: 'oncall.swap.too_long' });
+  assert.deepEqual(acceptSwap(solo, { ...created(), endsAt: long.endsAt + 1 }, 'c', now), { ok: false, error: 'oncall.swap.too_long' });
+});
+
+test('malformed intervals are refused by every transition, and the expiry job clears such requests', () => {
+  for (const over of [{ startsAt: Number.NaN }, { endsAt: Number.NaN }, { endsAt: Infinity }, { startsAt: shiftStart + 0.5 }, { endsAt: shiftStart }, { startsAt: -1 }]) {
+    const bad: SwapRequest = { ...created(), ...over };
+    const error = { ok: false, error: 'oncall.swap.invalid_range' };
+    assert.deepEqual(createSwapRequest(schedule, { ...input, ...over }, [], now), error);
+    assert.deepEqual(acceptSwap(schedule, bad, 'c', now), error);
+    assert.deepEqual(declineSwap(bad, 'c', now), error);
+    assert.deepEqual(cancelSwap(bad, 'b', now), error);
+    assert.equal(expireSwapRequests([bad], now).expired.length, 1);
+  }
+});
+
+test('a zero-length vacation does not block a swap', () => {
+  const s: Schedule = { ...schedule, vacations: [{ userId: 'c', startsAt: shiftStart + HOUR, endsAt: shiftStart + HOUR }] };
+  assert.ok(createSwapRequest(s, input, [], now).ok);
+  assert.ok(acceptSwap(s, created(), 'c', now).ok);
+});
+
+test('a swap hands over the primary shift only: nobody ends up on both layers, the reserve keeps theirs (Q-32)', () => {
+  const two: Schedule = {
+    ...schedule,
+    layers: [...schedule.layers, { kind: 'secondary', rotationDays: 7, members: ['x'], offsetDays: 0 }],
+  };
+  for (const samePersonBothLayers of ['allow', 'forbid'] as const) {
+    const s: Schedule = { ...two, rules: { ...two.rules, samePersonBothLayers } };
+    const after: Schedule = { ...s, overrides: [accepted(s, input, now + HOUR)] };
+    assert.equal(onCallAt(after, shiftStart + HOUR, 'primary').userId, 'c');
+    assert.equal(onCallAt(after, shiftStart + HOUR, 'secondary').userId, 'x');
+    assert.deepEqual(sameInBothLayers(after, shiftStart, shiftEnd), []);
+  }
+});
+
+test('a swap that would put the recipient on both layers is refused when the schedule forbids it, on create and on accept', () => {
+  const layers: Schedule['layers'] = [...schedule.layers, { kind: 'secondary', rotationDays: 7, members: ['x', 'c'], offsetDays: 0 }]; // c is the reserve of this week
+  const allow: Schedule = { ...schedule, layers };
+  const forbid: Schedule = { ...allow, rules: { ...allow.rules, samePersonBothLayers: 'forbid' } };
+  assert.equal(onCallAt(allow, shiftStart + HOUR, 'secondary').userId, 'c');
+  const refused = { ok: false, error: 'oncall.swap.same_person_both_layers' };
+  assert.deepEqual(createSwapRequest(forbid, input, [], now), refused);
+  assert.deepEqual(acceptSwap(forbid, created(), 'c', now), refused);
+  assert.ok(createSwapRequest(allow, input, [], now).ok);
+  assert.ok(acceptSwap(allow, created(), 'c', now).ok);
+  // another week, in which c is not the reserve, is fine
+  assert.ok(createSwapRequest(forbid, { ...input, fromUserId: 'a', startsAt: utc(2026, 3, 2, 8), endsAt: utc(2026, 3, 9, 8) }, [], now).ok);
+});
+
+test('create stores only the known fields of the input', () => {
+  const extra = { ...input, decidedAt: 5, note: 'x' };
+  const r = createSwapRequest(schedule, extra, [], now);
+  assert.ok(r.ok);
+  assert.deepEqual(r.request, { ...input, scheduleId: 's1', createdAt: now, status: 'pending' });
+});
+
+test('boundaries: a shift that starts exactly now is still open, touching intervals do not collide', () => {
+  assert.ok(createSwapRequest(schedule, input, [], shiftStart).ok);
+  const r = created();
+  assert.ok(acceptSwap(schedule, r, 'c', shiftStart).ok);
+  assert.ok(declineSwap(r, 'c', shiftStart).ok);
+  assert.ok(cancelSwap(r, 'b', shiftStart).ok);
+  const pending = (startsAt: number, endsAt: number): SwapRequest => ({ ...r, id: 'other', startsAt, endsAt });
+  const clash = (p: SwapRequest, at: number): boolean => !createSwapRequest(schedule, input, [p], at).ok;
+  assert.equal(clash(pending(shiftStart - HOUR, shiftStart), now), false);
+  assert.equal(clash(pending(shiftStart - HOUR, shiftStart + 1), now), true);
+  assert.equal(clash(pending(shiftEnd, shiftEnd + HOUR), now), false);
+  assert.equal(clash(pending(shiftEnd - 1, shiftEnd + HOUR), now), true);
+  assert.equal(clash(pending(shiftStart, shiftEnd), shiftStart), true); // starts exactly now: it can still be accepted
+  const vacation = (startsAt: number, endsAt: number): Schedule => ({ ...schedule, vacations: [{ userId: 'c', startsAt, endsAt }] });
+  assert.ok(acceptSwap(vacation(shiftStart - HOUR, shiftStart), r, 'c', now).ok);
+  assert.equal(acceptSwap(vacation(shiftStart - HOUR, shiftStart + 1), r, 'c', now).ok, false);
+  assert.equal(acceptSwap(vacation(shiftEnd - 1, shiftEnd + HOUR), r, 'c', now).ok, false);
 });

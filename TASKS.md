@@ -83,12 +83,12 @@
 |---|---|---|---|---|---|---|
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
-| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | merged; lint, typecheck and tests of @dozor/checkers run on main after the merge; integration 13 of 13 on the stand (agent's report); no PgBouncer, no real TLS broker; VERIFIED waits for a full gate … |  |
+| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | 🟡 IN_PROGRESS | 7bed3be on the branch: own Kafka decoder, kafkajs only as a test oracle; 755 tests, gate GREEN in the branch (agent's report); never run against a real target |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074, T-032 | ⬜ TODO |  |  |
-| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | 🔍 IN_REVIEW | 5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests w… |  |
+| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | 🟡 IN_PROGRESS | 5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests w… |  |
 
 ## Phase 6 — Reliability and platform
 

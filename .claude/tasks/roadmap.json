@@ -276,7 +276,7 @@
     },
     {
       "id": "Q-47",
-      "text": "Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics passes under ignore; a password may be sent in clear text or with a weak proof when TLS is off or not verified.",
+      "text": "Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics passes under ignore; a password may be sent in clear text or with a weak proof when TLS is off or not verified. T-018: which result codes alert and which do not (a checker limit such as 500 queues, the agent shutting down, an invalid config or a missing secret, an address refused by the policy); may DHE key exchange be switched off in all checks (a server chooses the prime and costs about half a second of CPU, but servers that offer only DHE would fail).",
       "status": "open"
     },
     {
@@ -2223,7 +2223,8 @@
         "6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not",
         "rework by opus on a new branch feat/T-072-data2 from main (the old branch holds a private key in its history and is never merged)",
         "0fec78d on feat/T-072-data2 (one commit, no key in its history, checked by the orchestrator): 492 tests, 13 of 13 integration tests on the stand, gate GREEN in the branch (agent's report); RabbitMQ management was read with the documented dev admin",
-        "merged; lint, typecheck and tests of @dozor/checkers run on main after the merge; integration 13 of 13 on the stand (agent's report); no PgBouncer, no real TLS broker; VERIFIED waits for a full gate on main"
+        "merged; lint, typecheck and tests of @dozor/checkers run on main after the merge; integration 13 of 13 on the stand (agent's report); no PgBouncer, no real TLS broker; VERIFIED waits for a full gate on main",
+        "correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use"
       ],
       "review": "accepted in round 2; N1, N2, M1-M6 in T-018 and T-071, N3 in Q-47",
       "blockers": [],
@@ -3276,7 +3277,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "N1: a queue list whose count differs from the items received is refused, with a test",
         "N2: discarded timers are counted in the payload",
@@ -3285,14 +3286,15 @@
         "M3: health answers other than the documented one and duplicate rows are refused",
         "M5: Transfer-Encoding trimmed by space and tab only",
         "M6: the fuzz has a Redis AUTH phase, a valid SCRAM exchange before the bad message, and no exempt passes",
-        "no product decision of Q-47 is made"
+        "no product decision of Q-47 is made",
+        "B1: no JSON of the target is parsed before a linear pass bounded its strings, objects and size (a 256 KiB queue list blocked the loop for 0.9 s), for both requests, measured in a test; I1 the bare JSON list is refused; I3 an exported set of codes that do not judge the target; m1-m3"
       ],
       "evidence": [
         "5037269 on the branch: N1, N2, M1, M2, M3, M5, M6 and one guard hole found by the new fuzz; 555 tests, integration 13 of 13, gate GREEN in the branch (agent's report); three read-only list requests with the dev admin beyond the brief"
       ],
-      "review": null,
+      "review": "round 1: follow-ups good, B1 blocks (JSON of the target freezes the loop)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-018",
       "claimedAt": "2026-12-01T14:46:21.636Z"
     }

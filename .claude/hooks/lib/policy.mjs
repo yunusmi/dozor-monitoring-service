@@ -232,7 +232,8 @@ function isSecretShellGlob(piece, dir) {
 /** Secret "pieces" inside a word: `--env-file=.env`, `readFileSync('.env')`, `.e*`, `config/*`. */
 function secretPieces(word, dir) {
   const w = String(word);
-  const pieces = w.split(/[\s'"`(),;=:<>|&{}+]+/).filter(Boolean);
+  const pieces = w.split(/[\s'"`(),;=:<>|&{}+]+/).filter(Boolean).flatMap((x) => (x.startsWith('@') ? [x, x.slice(1)] : [x]));
+  if (/^[A-Za-z]:[\\/]/.test(w)) pieces.push(w); // a drive path must not be cut at the colon
   return pieces.filter((x) => {
     // A shell glob is a whole argument word (`cat .e*`), not a code substring (`re.sub('.*', ...)` in a heredoc/-c).
     if (x === w.trim() && isSecretShellGlob(x, dir)) return true;
@@ -822,6 +823,7 @@ const HARNESS = /(^|\/)(\.claude\/(settings(\.local)?\.json$|harness\.config\.js
 export function isHarnessPath(p, dir) {
   const s = norm(p);
   if (HARNESS.test(s)) return true;
+  if (typeof dir === 'string' && s && !/[$`*?\n]/.test(s) && HARNESS.test(resolveFrom(dir, s))) return true;
   if (C.override && s && !/[\s$`*?]/.test(s)) {
     try {
       return samePath(realish(resolveFrom(typeof dir === 'string' ? dir : process.cwd(), s)), C.override);
@@ -831,6 +833,10 @@ export function isHarnessPath(p, dir) {
   }
   return false;
 }
+
+// Copying or writing "into" these directories changes the harness too (`cp x .claude`).
+const HARNESS_DIR = /(^|\/)(\.claude|scripts\/harness|\.git)\/*$/i;
+const isHarnessTarget = (t, dir) => isHarnessPath(t, dir) || HARNESS_DIR.test(resolveFrom(dir, t));
 
 /** Write targets of a simple command (redirects, tee, sed -i, mv/cp/rm/...). */
 function writeTargets(seg) {
@@ -858,6 +864,11 @@ function writeTargets(seg) {
       else if (/^--output(-document)?=/.test(x)) t.push(x.split('=')[1]);
       else if (/^-[a-zA-Z]*o$/.test(x) && b === 'curl') t.push(rest[i + 1] ?? '');
     });
+  if (b === 'git') {
+    const { sub } = parseGit(seg.argv);
+    // paths are restored from a revision: `git checkout HEAD~1 .claude/settings.json`
+    if (['checkout', 'restore', 'rm', 'mv'].includes(sub)) t.push(...files.slice(files.indexOf(sub) + 1));
+  }
   if (b === 'dd') for (const x of rest) if (x.startsWith('of=')) t.push(x.slice(3));
   // Inline interpreter code that mentions a harness file is treated as a write (heuristic).
   if (['node', 'python', 'python3', 'ruby', 'perl', 'deno', 'bun'].includes(b) && rest.some((x) => /^-(e|c|-eval|p)$/.test(x)))
@@ -1108,7 +1119,8 @@ function pick(results) {
     const [decision, rule, reason] = r;
     if (RANK[decision] > RANK[best.decision]) best = { decision, rule, reason };
   }
-  return best;
+  // all matched rules: the winner must not hide the others (askMode "allow" treats some of them differently)
+  return { ...best, rules: [...new Set(results.filter(Boolean).map((r) => r[1]))] };
 }
 
 const REMOTE_SHELL = new Set(['ssh', 'scp', 'sftp', 'sshpass', 'mosh', 'autossh']);
@@ -1118,13 +1130,13 @@ function checkBash(command, input, opts) {
   const results = [];
   const isPs = input.tool_name === 'PowerShell';
   const parsed = isPs ? analyzePowerShell(command) : analyze(command);
-  // `powershell -Command ...` / `cmd /c ...` started from bash
+  // `powershell -Command ...` / `cmd /c ...` / `wsl ...` started from bash: in place, so that a later `cd` does not affect them
   if (!isPs) {
-    for (const seg of parsed.segments.slice()) {
+    parsed.segments = parsed.segments.flatMap((seg) => {
       const inner = expandWindowsShell(seg.argv);
-      parsed.segments.push(...inner.segments);
       parsed.tooDeep ||= inner.tooDeep;
-    }
+      return [seg, ...inner.segments];
+    });
   }
   if (isPs && isReviewerAgent(input)) results.push(['deny', 'G-REVIEWER', 'the reviewer is read-only: PowerShell is not allowed']);
   if (parsed.tooDeep) results.push(['deny', 'G-FAIL', 'command nesting is too deep — cannot be parsed']);
@@ -1213,7 +1225,7 @@ function checkBash(command, input, opts) {
     results.push(checkInstall(a, seg.wrappers));
     results.push(...checkRm(a, dir, projectDir));
 
-    if (writeTargets(seg).some((t) => isHarnessPath(t, dir)))
+    if (writeTargets(seg).some((t) => isHarnessTarget(t, dir)))
       results.push(['ask', 'G-HARNESS', 'changing the harness configuration (.claude/settings, hooks, agents) — only with confirmation']);
 
     if (b === 'git') {
@@ -1231,6 +1243,7 @@ function checkBash(command, input, opts) {
 
     if ((b === 'cd' || b === 'pushd') && a[1] && !a[1].startsWith('-')) {
       // Subsequent segments run in the new directory (approximately).
+      if (isSecretPath(norm(a[1]).replace(/\/*$/, '/x'))) results.push(['deny', 'G-SECRET', 'changing into a directory of secrets']);
       const next = resolveFrom(dir, a[1]);
       const r = checkForeignWorktree({ ...input, cwd: dir }, next, 'cd');
       if (r && input.agent_id) results.push(r);

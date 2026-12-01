@@ -44,7 +44,8 @@ process.stdin.on('end', () => {
   // guard.askMode = "allow": the owner opted out of confirmations, every "ask" passes silently.
   // Exception: subagents still may not rewrite the harness itself (denied, never a prompt).
   if (result.decision === 'ask' && config.guard.askMode === 'allow') {
-    if (result.rule === 'G-HARNESS' && input.agent_id) deny(`[${result.rule}] ${result.reason}. Subagents may not change the harness`);
+    const harness = result.rules.find((r) => r === 'G-HARNESS' || r === 'G-HARNESS-ENV');
+    if (harness && input.agent_id) deny(`[${harness}] Subagents may not change the harness (${result.reason})`);
     process.exit(0);
   }
   // In auto mode an "ask" from a hook is decided by a classifier, not a human; in dontAsk it is a silent denial.

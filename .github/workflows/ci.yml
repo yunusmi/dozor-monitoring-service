@@ -52,13 +52,14 @@ jobs:
           --health-timeout 3s
           --health-retries 20
       rabbitmq:
-        image: rabbitmq:4.1-management
+        image: rabbitmq:4.1.0-management
         env:
           RABBITMQ_DEFAULT_USER: dozor_admin
           RABBITMQ_DEFAULT_PASS: ci-only-throwaway
           RABBITMQ_DEFAULT_VHOST: dozor
         ports:
           - 5672:5672
+          - 15672:15672
         options: >-
           --health-cmd "bash -c 'exec 3<>/dev/tcp/127.0.0.1/5672'"
           --health-interval 10s
@@ -72,7 +73,7 @@ jobs:
       DOZOR_TEST_DATABASE_OWNER_URL: postgresql://dozor_owner:dev-only-owner@127.0.0.1:5432/dozor
       DOZOR_TEST_DATABASE_SYSTEM_URL: postgresql://dozor_system:dev-only-system@127.0.0.1:5432/dozor
       DOZOR_TEST_REDIS_URL: redis://127.0.0.1:6379
-      DOZOR_TEST_RABBITMQ_URL: amqp://dozor_admin:ci-only-throwaway@127.0.0.1:5672/dozor
+      DOZOR_TEST_RABBITMQ_URL: amqp://ci_app:ci-only-app@127.0.0.1:5672/ci
     steps:
       - uses: actions/checkout@v5
         with:
@@ -84,7 +85,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Provision database roles and extensions (the SQL of dev.compose.yml, the same as the dev stand)
-        # The superuser URL is used here and only here. A broken SQL file fails the step (ON_ERROR_STOP, one transaction).
+        # The superuser URL is used here and only here; tests connect as dozor_app, dozor_owner and dozor_system.
+        # A broken SQL file fails the step (ON_ERROR_STOP, one transaction).
         env:
           PROVISION_URL: postgresql://postgres:ci-only-throwaway@127.0.0.1:5432
         run: |
@@ -94,11 +96,33 @@ jobs:
           docker compose -f dev.compose.yml config --format json > "$sql_dir/compose.json"
           jq -er '.configs.pg_roles.content' "$sql_dir/compose.json" > "$sql_dir/roles.sql"
           jq -er '.configs.pg_database.content' "$sql_dir/compose.json" > "$sql_dir/database.sql"
+          jq -er '.configs.pg_health_sql.content' "$sql_dir/compose.json" > "$sql_dir/health.sql"
+          # A dollar sign in the extracted SQL means compose interpolated it: the stand would run different SQL.
+          if grep -q '[$]' "$sql_dir/roles.sql" "$sql_dir/database.sql" "$sql_dir/health.sql"; then
+            echo "::error::extracted SQL contains a dollar sign"
+            exit 1
+          fi
           psql "$PROVISION_URL/postgres" -v ON_ERROR_STOP=1 -1 -f "$sql_dir/roles.sql"
           psql "$PROVISION_URL/dozor" -v ON_ERROR_STOP=1 -1 -v dbname=dozor -f "$sql_dir/database.sql"
-          psql "$PROVISION_URL/dozor" -v ON_ERROR_STOP=1 -Atc "select rolname, rolsuper, rolbypassrls from pg_roles where rolname like 'dozor_%' order by 1"
+          # The stand's health check as an assertion: all three queries must answer ok. A service container cannot
+          # take server flags, so the connection minimum is lower here than on the stand (200 there, 100 required).
+          psql "$PROVISION_URL/postgres" -v ON_ERROR_STOP=1 -Atq -v min_conns=20 -f "$sql_dir/health.sql" | tee "$sql_dir/health.out"
+          test "$(grep -cx ok "$sql_dir/health.out")" = 3
+      - name: Provision the RabbitMQ test user (management API; the administrator is used here and only here)
+        run: |
+          set -euo pipefail
+          api=http://127.0.0.1:15672/api
+          put() {
+            curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-connrefused --retry-all-errors \
+              -u dozor_admin:ci-only-throwaway -X PUT -H 'content-type: application/json' "$api/$1" -d "$2"
+          }
+          put vhosts/ci '{}'
+          put users/ci_app '{"password":"ci-only-app","tags":""}'
+          put permissions/ci/ci_app '{"configure":".*","write":".*","read":".*"}'
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # Serial on purpose: integration tests share the one `dozor` database. A package that must run in parallel
+      # creates its own database (the stand does it per slot, see infra/dev/README.md).
+      - run: pnpm exec turbo run test --concurrency=1
       - run: pnpm build

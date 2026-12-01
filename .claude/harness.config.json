@@ -66,7 +66,8 @@
       ".prettierrc.json",
       ".prettierignore",
       "eslint.config.js",
-      "eslint.config.mjs"
+      "eslint.config.mjs",
+      "vitest.workspace.ts"
     ],
     "noCheck": [
       "docs/**",
@@ -84,9 +85,26 @@
       ".gitattributes",
       ".gitignore",
       ".dockerignore",
-      ".vscode/**"
+      ".vscode/**",
+      "**/.env.example"
     ],
-    "extraChecks": [],
+    "extraChecks": [
+      {
+        "name": "dev stand: compose file",
+        "paths": [
+          "dev.compose.yml",
+          "infra/dev/**"
+        ],
+        "cmd": [
+          "docker",
+          "compose",
+          "-f",
+          "dev.compose.yml",
+          "config",
+          "--quiet"
+        ]
+      }
+    ],
     "manualChecks": []
   }
 }

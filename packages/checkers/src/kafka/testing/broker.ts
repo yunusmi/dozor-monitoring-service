@@ -22,7 +22,6 @@ export interface FakePartition {
 }
 export interface FakeGroup {
   readonly type?: string;
-  readonly state?: string;
   readonly coordinator?: number;
   readonly error?: number;
   readonly offsets: readonly (readonly [topic: string, partition: number, offset: bigint, error?: number])[];
@@ -90,14 +89,6 @@ export const bodies = {
       .done(),
   listGroups: (groups: readonly (readonly [string, string])[], error = 0): Buffer =>
     new Writer().int32(250).int16(error).array(groups, (w, [id, type]) => w.string(id).string(type)).done(),
-  describeGroups: (groups: readonly (readonly [string, string, number])[]): Buffer =>
-    new Writer()
-      .int32(0)
-      .array(groups, (w, [id, state, error]) => {
-        w.int16(error).string(id).string(state).string('consumer').string('range');
-        w.array(state === 'Stable' ? ['m1'] : [], (m, name) => m.string(name).string('client').string('/10.0.0.1').bytes(Buffer.from('meta')).bytes(Buffer.alloc(0)));
-      })
-      .done(),
   offsetFetch: (offsets: FakeGroup['offsets'], error = 0): Buffer => {
     const topics = new Map<string, FakeGroup['offsets'][number][]>();
     for (const row of offsets) {
@@ -223,8 +214,6 @@ export async function kafka(cluster: FakeCluster, override: Override = () => nul
       }
       case API.listGroups.key:
         return bodies.listGroups(Object.entries(cluster.groups).filter(([, g]) => coordinatorOf(g) === node).map(([id, g]) => [id, g.type ?? 'consumer']));
-      case API.describeGroups.key:
-        return bodies.describeGroups((input.list(input.string) ?? []).map((id) => [id, cluster.groups[id]?.state ?? (cluster.groups[id] === undefined ? 'Dead' : 'Stable'), 0]));
       case API.offsetFetch.key: {
         const group = cluster.groups[input.string()];
         return bodies.offsetFetch(group?.offsets ?? [], group?.error ?? 0);

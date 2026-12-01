@@ -38,7 +38,7 @@ const normal: FakeCluster = {
 };
 
 // ---- seeded: one answer of the run is changed, every kind in turn ----
-const KEYS = [18, 17, 36, 3, 16, 15, 9, 2];
+const KEYS = [18, 17, 36, 3, 16, 9, 2];
 let target = 0;
 let mode = 0;
 const fuzz: Override = (frame, socket) => {
@@ -66,7 +66,6 @@ function fakeBody(key: number): Buffer {
   if (key === 36) return bodies.saslAuthenticate(0, Buffer.from('r=abc,s=YWJj,i=4096'));
   if (key === 3) return bodies.metadata([{ nodeId: 1, host: 'b1', port: ports[0] ?? 1 }, { nodeId: 2, host: 'b2', port: ports[1] ?? 1 }], [['orders', 0, [{ replicas: [1, 2] }, { leader: 2 }]]]);
   if (key === 16) return bodies.listGroups([['events-a', 'consumer']]);
-  if (key === 15) return bodies.describeGroups([['events-a', 'Stable', 0]]);
   if (key === 9) return bodies.offsetFetch([['orders', 0, 90n]]);
   return bodies.listOffsets([['orders', [[0, 0, 100n], [1, 0, 50n]]]]);
 }
@@ -88,7 +87,6 @@ const large: readonly (readonly [string, number, Buffer])[] = [
   ['as many empty groups as fit', 16, Buffer.concat([zeros(6), count(699_999), zeros(699_999 * 4)])],
   ['as many empty topics as fit', 3, Buffer.concat([zeros(4), count(0), Buffer.from([0xff, 0xff]), zeros(4), count(460_000), zeros(460_000 * 9)])],
   ['as many empty partitions as fit', 3, Buffer.concat([zeros(4), count(0), Buffer.from([0xff, 0xff]), zeros(4), count(1), zeros(5), count(190_000), zeros(190_000 * 22)])],
-  ['a full frame of one group', 15, Buffer.concat([zeros(4), count(1), zeros(10), count(290_000), zeros(290_000 * 14)])],
   ['offsets', 9, Buffer.concat([zeros(4), count(1), zeros(2), count(260_000), zeros(260_000 * 16), zeros(2)])],
   ['versions', 18, Buffer.concat([zeros(2), count(690_000), zeros(690_000 * 6)])],
 ];
@@ -168,7 +166,6 @@ const cases: readonly (readonly [string, FakeCluster, Make])[] = [
   ['colliding group ids of another kind', plain, always(16, () => bodies.listGroups(numbers.map((id) => [id, 'connect'])))],
   ['colliding group ids, 200 of them', plain, always(16, () => listOf(numbers.slice(0, 200)))],
   ['group ids that are not UTF-8', plain, always(16, () => bodies.listGroups(Array.from({ length: 200_000 }, () => [notUtf8, ''] as const)))],
-  ['colliding names of states', plain, always(15, () => bodies.describeGroups(numbers.map((id) => [id, 'Empty', 0])))],
   ['colliding partitions', { topics: { mail: partitionsOf(integers) }, groups: manyGroups(40, [['mail', 0, 0n]]) }, usual],
   ['colliding committed partitions', plain, always(9, () => bodies.offsetFetch(integers.map((p) => ['mail', p, 0n] as const)))],
   ['colliding partitions of offsets', plain, always(2, () => bodies.listOffsets([['mail', integers.map((p) => [p, 0, 1n] as const)]]))],

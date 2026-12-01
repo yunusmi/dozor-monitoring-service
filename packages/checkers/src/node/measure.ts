@@ -95,12 +95,14 @@ export function measureDisk(scrape: Scrape, levels: Levels, ignoredFsTypes: Read
 
   const rows: { readonly name: string | null; readonly value: number | null; readonly level: Level }[] = [];
   let missing = 0;
+  let unreadable = 0;
   for (const disk of disks.values()) {
     const reading = readDisk(disk);
     if (reading.kind === 'empty') continue;
     const name = safeName(disk.mountpoint, MOUNTPOINT, 200, []);
     if (reading.kind === 'missing') {
       missing += 1;
+      if (reading.reason === 'device_error') unreadable += 1;
       rows.push({ name, value: null, level: 'no_data' });
     } else {
       rows.push({ name, value: reading.value, level: levelOf('disk', reading.value, levels) });
@@ -110,7 +112,9 @@ export function measureDisk(scrape: Scrape, levels: Levels, ignoredFsTypes: Read
   rows.sort((a, b) => (b.value ?? Infinity) - (a.value ?? Infinity) || 0);
   const level = worst(rows.map((r) => r.level));
   const fullest = rows.find((r) => r.value !== null);
-  const reason = rows.length === 0 ? 'no_filesystems' : level === 'no_data' ? 'not_measured' : 'threshold';
+  // `device_error` never alerts, so it is the reason only when there is no other one.
+  const unknown = missing > unreadable ? 'not_measured' : 'device_error';
+  const reason = rows.length === 0 ? 'no_filesystems' : level === 'no_data' ? unknown : 'threshold';
   return {
     condition: condition('disk', level, reason, {
       mountpoint: fullest?.name ?? null,

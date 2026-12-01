@@ -1,6 +1,6 @@
 // Result of one run of a check. `outcome` uses the words of @dozor/core/incidents (RunOutcome).
 import type { FailureCode, Params } from './failure.ts';
-import { CheckFailure, toFailure } from './failure.ts';
+import { CheckFailure, NOT_ABOUT_TARGET, toFailure } from './failure.ts';
 
 /** `failed`: a condition with one level, the severity is that of the check. */
 export type ConditionLevel = 'ok' | 'warning' | 'critical' | 'failed' | 'no_data';
@@ -42,7 +42,11 @@ export interface OutcomeRules {
   readonly partlyDenied: UnknownOutcome;
   /** The policy of the checker refuses the address; also of brokers a cluster advertises. */
   readonly addressRefused: UnknownOutcome;
-  /** A part of the cluster cannot be reached or understood, and what is known of the rest is fine (Kafka). */
+  /**
+   * A part of the target cannot be reached or understood, or answers with an error, and what is known of the rest is fine.
+   * Also for metrics or statuses that are missing in an answer. Everything that is not known for a reason without a rule of
+   * its own follows this one, except NEVER_ALERTS.
+   */
   readonly partlyUnreachable: UnknownOutcome;
   /** The target is larger than the limits of the checker. */
   readonly overLimit: UnknownOutcome;
@@ -58,31 +62,46 @@ function ruleOf(code: string, rules: OutcomeRules): UnknownOutcome | null {
   return null;
 }
 
-/** Reasons of a condition that could not be judged because a part of the target does not answer, or answers nonsense. */
-const UNREACHABLE: ReadonlySet<string> = new Set([
-  'address_unavailable',
-  'bad_response',
-  'connection_closed',
-  'connection_refused',
-  'connect_failed',
-  'coordinator_unavailable',
-  'internal_error',
-  'leader_unavailable',
-  'timeout',
-  'tls_failed',
-  'tls_verify_failed',
-  'unreachable',
+/**
+ * The only reasons that are no data for ever, whatever the rules are: the target answered completely, and the answer does not
+ * tell. Every other reason has a rule, so a new one is never silent by accident.
+ */
+export const NEVER_ALERTS: ReadonlySet<string> = new Set([
+  // The CPU needs two scrapes of the same counters, one of which is kept by the caller.
+  'no_previous_sample',
+  'previous_sample_unusable',
+  'counter_reset',
+  'cpu_set_changed',
+  // The exporter says that it could not read a file system: a broken disk, or a mount it has no rights for (Q-59).
+  'device_error',
+  // Restarts need the window to be observed by runs whose state the caller keeps.
+  'history_incomplete',
+  // A log that was cut or created again, and a partition the group never committed for (it has a rule: missingOffset).
+  'offset_ahead',
+  'offset_missing',
 ]);
 
 /** Level of a condition that could not be judged because of `reason`. */
 export function unknownLevel(reason: string, rules: OutcomeRules): 'failed' | 'no_data' {
-  let rule = ruleOf(reason, rules);
-  if (reason === 'forbidden' || reason === 'topic_forbidden') rule = rules.partlyDenied;
+  let rule = ruleOf(reason, rules) ?? rules.partlyUnreachable;
+  if (NEVER_ALERTS.has(reason)) rule = 'no_data';
+  else if (reason === 'forbidden' || reason === 'topic_forbidden') rule = rules.partlyDenied;
   else if (reason === 'auth_failed') rule = rules.denied;
-  else if (UNREACHABLE.has(reason)) rule = rules.partlyUnreachable;
   // A list that expires again and again is an answer of the server.
   else if (reason === 'list_expired') rule = 'fail';
   return rule === 'fail' ? 'failed' : 'no_data';
+}
+
+/** 2: judges the target; 1: does not, and the rules let it alert; 0: does not, and stays silent. */
+function weight(failure: CheckFailure, rules: OutcomeRules): number {
+  const { code } = failure;
+  const judges = !NOT_ABOUT_TARGET.has(code) && code !== 'unsupported' && code !== 'auth_failed' && code !== 'forbidden';
+  return judges ? 2 : failedRun(failure, 0, rules).outcome === 'fail' ? 1 : 0;
+}
+
+/** Two attempts failed: which failure is the answer. The order of the attempts must not decide whether an outage is seen. */
+export function graver(a: CheckFailure, b: CheckFailure, rules: OutcomeRules): CheckFailure {
+  return weight(b, rules) > weight(a, rules) ? b : a;
 }
 
 const RANK: Readonly<Record<ConditionLevel, number>> = { ok: 0, no_data: 1, warning: 2, failed: 3, critical: 4 };

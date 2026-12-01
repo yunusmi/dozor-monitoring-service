@@ -12,12 +12,13 @@ import { CheckFailure } from '../node/shared/failure.ts';
 /**
  * Everything that may ever be sent. There is no call that produces, commits, joins, creates or deletes, and none that does
  * so on the side: FindCoordinator is missing because a fresh cluster creates its offsets topic when it is asked.
+ * DescribeGroups is missing because nothing of K1 needs it: its answer grows with the members of a group, so a large healthy
+ * group would go over a limit and take its lag with it.
  */
 export const API = {
   listOffsets: { key: 2, version: 2 },
   metadata: { key: 3, version: 5 },
   offsetFetch: { key: 9, version: 3 },
-  describeGroups: { key: 15, version: 1 },
   listGroups: { key: 16, version: 1 },
   saslHandshake: { key: 17, version: 1 },
   apiVersions: { key: 18, version: 0 },
@@ -293,30 +294,6 @@ export const listGroups: Call<null, { error: number; groups: { groupId: string; 
     decode(body, budget, (r) => {
       r.int32();
       return { error: r.int16(), groups: r.array(4, (g) => ({ groupId: g.string(), protocolType: g.string() })) };
-    }),
-};
-
-export const describeGroups: Call<readonly string[], { groups: { error: number; groupId: string; state: string }[] }> = {
-  api: 'describeGroups',
-  request: (ids) => new Writer().array(ids, (w, id) => w.string(id)).done(),
-  read: (body, budget) =>
-    decode(body, budget, (r) => {
-      r.int32();
-      return {
-        groups: r.array(14, (g) => {
-          const group = { error: g.int16(), groupId: g.string(), state: g.string() };
-          g.skipString();
-          g.skipString();
-          g.array(14, (m) => {
-            m.skipString();
-            m.skipString();
-            m.skipString();
-            m.bytes();
-            m.bytes();
-          });
-          return group;
-        }),
-      };
     }),
 };
 

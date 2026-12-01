@@ -6,7 +6,7 @@ import { parseConfig, problemOf } from '../node/shared/config.ts';
 import { CheckFailure, toFailure } from '../node/shared/failure.ts';
 import { httpGet } from '../node/shared/http.ts';
 import type { CheckRun, Condition, Json, OutcomeRules, UnknownOutcome } from '../node/shared/result.ts';
-import { condition, failedRun, finishedRun, intOption, isRecord, oneOf, readOutcomes, safeName, unknownLevel, unknownOutcome } from '../node/shared/result.ts';
+import { condition, failedRun, finishedRun, graver, intOption, isRecord, oneOf, readOutcomes, safeName, unknownLevel, unknownOutcome } from '../node/shared/result.ts';
 import type { RunOptions, Scope } from '../node/shared/scope.ts';
 import { assertCa, inScope } from '../node/shared/scope.ts';
 import { beginsLikeList, parseJson } from './json.ts';
@@ -26,6 +26,7 @@ const SELECTOR = /^[A-Za-z0-9._/=!,()<> -]+$/;
 const MAX_SHOWN = 20;
 const NAME = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 const MAX_TOKEN = 16_384;
+const AT_LIMIT = ['passes', 'fails'] as const;
 
 const Config = CONFIGS.k8s('res');
 
@@ -48,16 +49,21 @@ export interface K8sRules {
   readonly restartScope: 'pod' | 'total';
   /** Exactly max_restarts_10m restarts. `passes`: K1, "more than"; BUSINESS_LOGIC 3 does not list restarts. */
   readonly restartsAtLimit: 'passes' | 'fails';
-  /** The selector finds pods but no deployment: judge the pods, or say that readiness is not known. */
-  readonly withoutDeployments: 'pods' | 'no_data';
-  /** Every selected deployment wants 0 replicas. */
-  readonly scaledToZero: 'ok' | 'no_data';
-  /** The selector (or the namespace) matches nothing: a typo would never alert with no_data. */
+  /** The selector finds pods but no deployment: judge the pods, or what it means that readiness is not known. */
+  readonly withoutDeployments: 'pods' | UnknownOutcome;
+  /** Every selected deployment wants 0 replicas. Only about deployments, never about pods that are gone or left out. */
+  readonly scaledToZero: 'ok' | UnknownOutcome;
+  /**
+   * Nothing to judge: the selector (or the namespace) matches nothing, no pod is left after failedPods, succeededPods and
+   * terminatingPods, or the deployments want replicas and their pods are not found. With no_data a typo and the loss of all
+   * pods never alert.
+   */
   readonly nothingSelected: UnknownOutcome;
   /** Labels of deployments and of their pods may differ; null: the selector of the check is used for both. */
   readonly deploymentSelector: string | null;
   /** Pods in phase Failed (an evicted pod stays until somebody deletes it), finished pods, pods being deleted. */
   readonly failedPods: 'count' | 'ignore';
+  /** A finished pod is never Ready: with `count` and without deployments, the pod of every finished job fails for ever. */
   readonly succeededPods: 'count' | 'ignore';
   readonly terminatingPods: 'count' | 'ignore';
   readonly ephemeralContainers: 'count' | 'ignore';
@@ -67,21 +73,30 @@ export interface K8sRules {
 export interface K8sOptions extends RunOptions {
   readonly access: K8sAccess;
   readonly nowMs: number;
-  /** `state` of the previous run, null for the first one. Without it restarts may be no_data. */
+  /**
+   * `state` of the previous run, null for the first one. Without it restarts may be no_data, and for ever when the caller
+   * loses it each time or runs less often than every 10 minutes.
+   */
   readonly previous: unknown;
   readonly rules: K8sRules;
 }
 
 // ---- what is refused, by the same functions when a check is saved and when it runs ----
-function readConfig(raw: unknown) {
+function readConfig(raw: unknown, restartsAtLimit: unknown) {
   const config = parseConfig(Config, raw);
   // `.` and `..` would become other paths of the API, also encoded.
   if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(config.namespace)) throw new CheckFailure('config_invalid', { field: 'namespace' });
   if (!SELECTOR.test(config.selector)) throw new CheckFailure('config_invalid', { field: 'selector' });
+  // "Fails at 0 restarts" is always true. The contract allows the number, the rules allow the choice.
+  if (oneOf('restartsAtLimit', restartsAtLimit, AT_LIMIT) === 'fails' && config.max_restarts_10m === 0) {
+    throw new CheckFailure('config_invalid', { field: 'max_restarts_10m' });
+  }
   return config;
 }
 
-export const k8sConfigProblem = (raw: unknown): CheckFailure | null => problemOf(() => readConfig(raw));
+/** What `runK8s` would refuse in this config with these rules, to be asked when a check is saved. */
+export const k8sConfigProblem = (raw: unknown, rules: Pick<K8sRules, 'restartsAtLimit'>): CheckFailure | null =>
+  problemOf(() => readConfig(raw, rules.restartsAtLimit));
 
 function readAccess(raw: unknown): K8sAccess & { readonly url: URL } {
   if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'access' });
@@ -111,9 +126,9 @@ function readRules(raw: unknown): K8sRules {
     minReadyPct: intOption('minReadyPct', raw.minReadyPct, 1, 100),
     readyScope: oneOf('readyScope', raw.readyScope, ['each', 'total']),
     restartScope: oneOf('restartScope', raw.restartScope, ['pod', 'total']),
-    restartsAtLimit: oneOf('restartsAtLimit', raw.restartsAtLimit, ['passes', 'fails']),
-    withoutDeployments: oneOf('withoutDeployments', raw.withoutDeployments, ['pods', 'no_data']),
-    scaledToZero: oneOf('scaledToZero', raw.scaledToZero, ['ok', 'no_data']),
+    restartsAtLimit: oneOf('restartsAtLimit', raw.restartsAtLimit, AT_LIMIT),
+    withoutDeployments: oneOf('withoutDeployments', raw.withoutDeployments, ['pods', 'fail', 'no_data']),
+    scaledToZero: oneOf('scaledToZero', raw.scaledToZero, ['ok', 'fail', 'no_data']),
     nothingSelected: unknownOutcome('nothingSelected', raw.nothingSelected),
     deploymentSelector,
     failedPods: oneOf('failedPods', raw.failedPods, ['count', 'ignore']),
@@ -214,10 +229,13 @@ interface Share {
   readonly desired: number;
 }
 
+const levelOf = (rule: UnknownOutcome): 'failed' | 'no_data' => (rule === 'fail' ? 'failed' : 'no_data');
+
+/** `shares`: not empty. */
 function readiness(shares: readonly Share[], rules: K8sRules): Condition {
   const wanted = shares.filter((s) => s.desired > 0);
   if (wanted.length === 0) {
-    return rules.scaledToZero === 'ok' ? condition('ready_replicas', 'ok') : condition('ready_replicas', 'no_data', 'scaled_to_zero');
+    return rules.scaledToZero === 'ok' ? condition('ready_replicas', 'ok') : condition('ready_replicas', levelOf(rules.scaledToZero), 'scaled_to_zero');
   }
   // Replicas over the wanted number are no credit for other deployments.
   const ready = wanted.reduce((sum, s) => sum + Math.min(s.ready, s.desired), 0);
@@ -236,8 +254,11 @@ function restartCondition(ranges: readonly Range[], unknownPods: number, max: nu
   const params = { at_least: lower, at_most: upper, max, unknown_pods: unknownPods };
   const fails = (n: number): boolean => (rules.restartsAtLimit === 'fails' ? n >= max : n > max);
   if (fails(lower)) return condition('restarts', 'failed', 'threshold', params);
-  if (fails(upper)) return condition('restarts', 'no_data', 'history_incomplete', params);
-  if (unknownPods > 0) return condition('restarts', 'no_data', 'statuses_missing', params);
+  const missing = unknownPods > 0 ? unknownLevel('statuses_missing', rules.outcomes) : null;
+  // Only the missing statuses can alert: the history must not hide them.
+  if (missing === 'failed') return condition('restarts', missing, 'statuses_missing', params);
+  if (fails(upper)) return condition('restarts', unknownLevel('history_incomplete', rules.outcomes), 'history_incomplete', params);
+  if (missing !== null) return condition('restarts', missing, 'statuses_missing', params);
   return condition('restarts', 'ok', null, params);
 }
 
@@ -251,7 +272,7 @@ export async function runK8s(rawConfig: unknown, options: K8sOptions): Promise<C
     outcomes = rules.outcomes;
     const access = readAccess(options.access);
     const nowMs = intOption('nowMs', options.nowMs, 0, Number.MAX_SAFE_INTEGER);
-    const config = readConfig(rawConfig);
+    const config = readConfig(rawConfig, rules.restartsAtLimit);
 
     const [pods, deployments] = await inScope(options, async (scope) => {
       const client: Client = { scope, access, bytesLeft: MAX_RUN_BYTES };
@@ -270,7 +291,7 @@ export async function runK8s(rawConfig: unknown, options: K8sOptions): Promise<C
       ] as const;
     });
     // Nothing could be read at all: that is the answer to the whole check.
-    if (!pods.ok && !deployments.ok) throw pods.failure;
+    if (!pods.ok && !deployments.ok) throw graver(pods.failure, deployments.failure, rules.outcomes);
     return judge(pods, deployments, { rules, config, nowMs, access, previous: options.previous, startedAt });
   } catch (error) {
     return failedRun(error, startedAt, outcomes);
@@ -279,14 +300,15 @@ export async function runK8s(rawConfig: unknown, options: K8sOptions): Promise<C
 
 interface Context {
   readonly rules: K8sRules;
-  readonly config: ReturnType<typeof readConfig>;
+  readonly config: Pick<ReturnType<typeof readConfig>, 'namespace' | 'selector' | 'max_restarts_10m'>;
   readonly nowMs: number;
   readonly access: K8sAccess;
   readonly previous: unknown;
   readonly startedAt: number;
 }
 
-function judge(pods: Reading<Pod>, deployments: Reading<Deployment>, context: Context): CheckRun<K8sState> {
+/** Pure. Exported for the table of all states and rules. */
+export function judge(pods: Reading<Pod>, deployments: Reading<Deployment>, context: Context): CheckRun<K8sState> {
   const { rules, config, nowMs, access } = context;
   const payload: Record<string, Json> = {};
   const empty = (!pods.ok || pods.list.items.length === 0) && (!deployments.ok || deployments.list.items.length === 0);
@@ -295,7 +317,7 @@ function judge(pods: Reading<Pod>, deployments: Reading<Deployment>, context: Co
   const unread = (name: string, failure: CheckFailure, what: string): void =>
     void conditions.push(condition(name, unknownLevel(failure.code, rules.outcomes), failure.code, { what }));
   const nothing = (name: string): void =>
-    void conditions.push(condition(name, rules.nothingSelected === 'fail' ? 'failed' : 'no_data', 'nothing_selected'));
+    void conditions.push(condition(name, levelOf(rules.nothingSelected), 'nothing_selected'));
 
   const ignored = (p: Pod): boolean =>
     (p.terminating && rules.terminatingPods === 'ignore') ||
@@ -309,7 +331,9 @@ function judge(pods: Reading<Pod>, deployments: Reading<Deployment>, context: Co
   else if (empty && pods.ok) nothing('ready_replicas');
   else if (empty && !pods.ok) unread('ready_replicas', pods.failure, 'pods');
   else if (deployments.list.items.length > 0) conditions.push(readiness(deployments.list.items, rules));
-  else if (rules.withoutDeployments === 'no_data') conditions.push(condition('ready_replicas', 'no_data', 'no_deployments'));
+  else if (rules.withoutDeployments !== 'pods') conditions.push(condition('ready_replicas', levelOf(rules.withoutDeployments), 'no_deployments'));
+  // All pods are failed, finished or being deleted: nobody wanted zero of them.
+  else if (live.length === 0) nothing('ready_replicas');
   else conditions.push(readiness(live.map((p) => ({ ready: p.ready ? 1 : 0, desired: 1 })), rules));
   if (deployments.ok) {
     payload.deployments = {
@@ -321,9 +345,11 @@ function judge(pods: Reading<Pod>, deployments: Reading<Deployment>, context: Co
     };
   }
 
+  // Only then no pod is what was wanted. Otherwise the pods are gone, or the selector does not find them.
+  const zeroWanted = deployments.ok && deployments.list.items.length > 0 && deployments.list.items.every((d) => d.desired === 0);
   if (!pods.ok) {
     for (const name of ['restarts', 'crash_loop']) unread(name, pods.failure, 'pods');
-  } else if (live.length === 0 && (empty || !deployments.ok)) {
+  } else if (live.length === 0 && !zeroWanted) {
     for (const name of ['restarts', 'crash_loop']) nothing(name);
   } else {
     const containers = live.reduce((sum, p) => sum + (p.containers?.length ?? 0), 0);
@@ -346,7 +372,7 @@ function judge(pods: Reading<Pod>, deployments: Reading<Deployment>, context: Co
     const crashing = live.filter((p) => p.containers?.some((c) => c.crashLoop) === true);
     const crash = { pods: crashing.length, unknown_pods: unknown };
     if (crashing.length > 0) conditions.push(condition('crash_loop', 'failed', 'crash_loop', crash));
-    else if (unknown > 0) conditions.push(condition('crash_loop', 'no_data', 'statuses_missing', crash));
+    else if (unknown > 0) conditions.push(condition('crash_loop', unknownLevel('statuses_missing', rules.outcomes), 'statuses_missing', crash));
     else conditions.push(condition('crash_loop', 'ok', null, crash));
     payload.pods = {
       total: live.length,

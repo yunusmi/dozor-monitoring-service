@@ -74,7 +74,10 @@ describe('disk: every partition', () => {
     ['1', 'device_error="input/output error",'],
   ])('a file system the exporter could not read (%s %s) is no data: it sends no size for it', (value, extra) => {
     const result = measureDisk(read(scrape({ disks: [['/', '100', '90']] }) + failing(value, 'ext4', extra)), [80, 95], ignored);
-    expect(result.condition).toMatchObject({ level: 'no_data', reason: 'not_measured', params: { not_measured: 1 } });
+    expect(result.condition).toMatchObject({ level: 'no_data', reason: 'device_error', params: { not_measured: 1 } });
+    // Another unknown file system is the reason: `device_error` never alerts and must not hide it.
+    const other = measureDisk(read(scrape({ disks: [['/', '100', '90'], ['/x', 'NaN', '1']] }) + failing(value, 'ext4', extra)), [80, 95], ignored);
+    expect(other.condition).toMatchObject({ level: 'no_data', reason: 'not_measured', params: { not_measured: 2 } });
     expect(result.payload).toMatchObject({ total: 2, list: [{ mountpoint: '/data', used_pct: null }, { mountpoint: '/' }] });
   });
   it('an error also makes the numbers of the same file system unusable, and does not hide a full one', () => {

@@ -11,7 +11,6 @@ import {
   MAX_ELEMENTS,
   Writer,
   apiVersions,
-  describeGroups,
   frame,
   listGroups,
   listOffsets,
@@ -50,7 +49,6 @@ describe('requests are those of kafkajs, byte by byte', () => {
     ['all topics', 'metadata', metadata.request(null), request('metadata', 5, { topics: [], allowAutoTopicCreation: false })],
     ['named topics', 'metadata', metadata.request(['a', 'b']), request('metadata', 5, { topics: ['a', 'b'], allowAutoTopicCreation: false })],
     ['groups', 'listGroups', listGroups.request(null), request('listGroups', 1)],
-    ['group states', 'describeGroups', describeGroups.request(['g1', 'группа']), request('describeGroups', 1, { groupIds: ['g1', 'группа'] })],
     ['committed offsets of all topics', 'offsetFetch', offsetFetch.request('g1'), request('offsetFetch', 3, { groupId: 'g1', topics: [] })],
     ['ends', 'listOffsets', listOffsets.request({ kind: 'latest', topics }), request('listOffsets', 2, { replicaId: -1, isolationLevel: 0, topics: mapped })],
     ['starts', 'listOffsets', listOffsets.request({ kind: 'earliest', topics }), request('listOffsets', 2, { replicaId: -1, isolationLevel: 0, topics: earliest })],
@@ -120,9 +118,6 @@ describe('answers are read like kafkajs reads them', () => {
     const list = bodies.listGroups([['g1', 'consumer'], ['группа', '']]);
     expect(read(listGroups, list)).toEqual({ error: 0, groups: [{ groupId: 'g1', protocolType: 'consumer' }, { groupId: 'группа', protocolType: '' }] });
     expect(await decode('listGroups', 1, list)).toMatchObject({ throttleTime: 250, groups: read(listGroups, list).groups });
-    const states = bodies.describeGroups([['g1', 'Stable', 0], ['g2', 'Empty', 0]]);
-    expect(read(describeGroups, states)).toEqual({ groups: [{ error: 0, groupId: 'g1', state: 'Stable' }, { error: 0, groupId: 'g2', state: 'Empty' }] });
-    expect(await decode('describeGroups', 1, states)).toMatchObject({ groups: [{ groupId: 'g1', state: 'Stable', members: [{ memberId: 'm1' }] }, { groupId: 'g2', state: 'Empty' }] });
   });
   it.each(I64)('offset %s is exact', async (value) => {
     const fetch = bodies.offsetFetch([['a', 3, value, 1]], 16);
@@ -150,7 +145,6 @@ describe('malformed answers', () => {
     [saslAuthenticate, bodies.saslAuthenticate(58, Buffer.from('abc'))],
     [metadata, bodies.metadata([{ nodeId: 1, host: 'b', port: 1 }], [['a', 0, [{ replicas: [1, 2] }, {}]]])],
     [listGroups, bodies.listGroups([['g', 'consumer']])],
-    [describeGroups, bodies.describeGroups([['g', 'Stable', 0]])],
     [offsetFetch, bodies.offsetFetch([['a', 0, 1n]])],
     [listOffsets, bodies.listOffsets([['a', [[0, 0, 1n]]]])],
   ];

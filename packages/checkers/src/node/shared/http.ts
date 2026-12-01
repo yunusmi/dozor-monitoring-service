@@ -61,7 +61,8 @@ function refusal(status: number, headers: ReadonlyMap<string, readonly string[]>
     return new CheckFailure('bad_response', { what: 'encoding' });
   }
   // A body that ends with the connection cannot be told from one that was cut: half of a page would look complete.
-  const chunked = headers.get('transfer-encoding')?.some((v) => v.trim().toLowerCase() === 'chunked') === true;
+  // Space and tab only, like the parser: for it `chunked` with a no-break space is another encoding, without an end of its own.
+  const chunked = headers.get('transfer-encoding')?.some((v) => /^[ \t]*chunked[ \t]*$/i.test(v)) === true;
   if (!chunked && headers.get('content-length') === undefined) return new CheckFailure('bad_response', { what: 'framing' });
   return null;
 }
@@ -94,7 +95,19 @@ function exchange(socket: Socket, request: HttpRequest): Promise<HttpAnswer> {
       guarded((error: Error) => fail(networkFailure(error))),
     );
 
+    // Also before node:http. The header cannot always tell how the parser reads the body: it takes `chunked` with a tab behind
+    // it for another encoding, and the tab is not in the headers any more. But a body with an end of its own has ended here.
+    let response: IncomingMessage | null = null;
+    let cutByClose = false;
+    socket.on(
+      'end',
+      guarded(() => {
+        cutByClose = response !== null && !response.complete;
+      }),
+    );
+
     const read = (res: IncomingMessage): void => {
+      response = res;
       const status = res.statusCode ?? 0;
       const headers = headerMap(res.rawHeaders);
       // The status comes before the size: the large error page of a proxy is an error, not a limit of the checker.
@@ -124,6 +137,7 @@ function exchange(socket: Socket, request: HttpRequest): Promise<HttpAnswer> {
         'end',
         guarded(() => {
           if (!res.complete) throw new CheckFailure('connection_closed');
+          if (cutByClose) throw new CheckFailure('bad_response', { what: 'framing' });
           done = true;
           resolve({ status, body: sink.bytes(), serverNowMs: parseDate(headers.get('date')) });
         }),

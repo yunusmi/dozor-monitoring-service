@@ -2,7 +2,7 @@
 import { CONFIGS } from '@dozor/contracts/checks';
 import { parseConfig, problemOf } from '../node/shared/config.ts';
 import { CheckFailure } from '../node/shared/failure.ts';
-import type { CheckRun, OutcomeRules } from '../node/shared/result.ts';
+import type { CheckRun, OutcomeRules, UnknownOutcome } from '../node/shared/result.ts';
 import { failedRun, finishedRun, intOption, isRecord, oneOf, readOutcomes, unknownOutcome } from '../node/shared/result.ts';
 import type { RunOptions, Scope, Target, TlsSettings } from '../node/shared/scope.ts';
 import { assertCa, inScope } from '../node/shared/scope.ts';
@@ -31,7 +31,7 @@ export interface KafkaRules extends InspectRules {
   readonly underReplicated: 'fail' | 'warning' | 'report';
   readonly expiredOffsets: 'count' | 'clamp';
   readonly missingOffset: 'no_data' | 'earliest';
-  readonly groupsWithoutOffsets: 'no_data' | 'ignore';
+  readonly groupsWithoutOffsets: UnknownOutcome | 'ignore';
   /** The contract allows `auth` without `sasl` and does not say what it means. */
   readonly authWithoutSasl: 'refuse' | 'ignore';
   /** SASL PLAIN sends the password as it is. */
@@ -57,18 +57,28 @@ function target(broker: string): Target {
   return { host: broker.slice(0, colon).replace(/^\[|\]$/g, ''), port: Number(broker.slice(colon + 1)) };
 }
 
-function readConfig(raw: unknown, authWithoutSasl: unknown) {
+type ConfigRules = Pick<KafkaRules, 'authWithoutSasl' | 'atThreshold' | 'criticalLag'>;
+
+const readCriticalLag = (value: unknown): number | null => (value === null ? null : intOption('criticalLag', value, 0, Number.MAX_SAFE_INTEGER - 1));
+const readAtThreshold = (value: unknown): KafkaRules['atThreshold'] => oneOf('atThreshold', value, ['fails', 'passes']);
+const readAuthWithoutSasl = (value: unknown): KafkaRules['authWithoutSasl'] => oneOf('authWithoutSasl', value, ['refuse', 'ignore']);
+
+function readConfig(raw: unknown, rules: ConfigRules) {
   const config = parseConfig(Config, raw);
   if (config.sasl !== undefined && config.auth === undefined) throw new CheckFailure('config_invalid', { field: 'auth' });
-  if (config.sasl === undefined && config.auth !== undefined && oneOf('authWithoutSasl', authWithoutSasl, ['refuse', 'ignore']) === 'refuse') {
+  if (config.sasl === undefined && config.auth !== undefined && readAuthWithoutSasl(rules.authWithoutSasl) === 'refuse') {
     throw new CheckFailure('config_invalid', { field: 'sasl' });
   }
+  // "Fails at a lag of 0" is always true. The contract allows the number, the rules allow the choice.
+  if (readAtThreshold(rules.atThreshold) === 'fails' && config.max_lag === 0) throw new CheckFailure('config_invalid', { field: 'max_lag' });
+  // The first level could never be reached.
+  const criticalLag = readCriticalLag(rules.criticalLag);
+  if (criticalLag !== null && criticalLag < config.max_lag) throw new CheckFailure('options_invalid', { field: 'criticalLag' });
   return config;
 }
 
 /** The answers the run would give, to be asked when a check or a secret is saved. */
-export const kafkaConfigProblem = (raw: unknown, rules: Pick<KafkaRules, 'authWithoutSasl'>): CheckFailure | null =>
-  problemOf(() => readConfig(raw, rules.authWithoutSasl));
+export const kafkaConfigProblem = (raw: unknown, rules: ConfigRules): CheckFailure | null => problemOf(() => readConfig(raw, rules));
 export const kafkaCredentialsProblem = (raw: unknown): CheckFailure | null => problemOf(() => readCredentials(raw));
 
 function readRules(raw: unknown): KafkaRules {
@@ -79,13 +89,13 @@ function readRules(raw: unknown): KafkaRules {
   };
   return {
     minBrokers: intOption('minBrokers', raw.minBrokers, 0, 1000),
-    atThreshold: oneOf('atThreshold', raw.atThreshold, ['fails', 'passes']),
-    criticalLag: raw.criticalLag === null ? null : intOption('criticalLag', raw.criticalLag, 0, Number.MAX_SAFE_INTEGER - 1),
+    atThreshold: readAtThreshold(raw.atThreshold),
+    criticalLag: readCriticalLag(raw.criticalLag),
     underReplicated: oneOf('underReplicated', raw.underReplicated, ['fail', 'warning', 'report']),
     expiredOffsets: oneOf('expiredOffsets', raw.expiredOffsets, ['count', 'clamp']),
     missingOffset: oneOf('missingOffset', raw.missingOffset, ['no_data', 'earliest']),
-    groupsWithoutOffsets: oneOf('groupsWithoutOffsets', raw.groupsWithoutOffsets, ['no_data', 'ignore']),
-    authWithoutSasl: oneOf('authWithoutSasl', raw.authWithoutSasl, ['refuse', 'ignore']),
+    groupsWithoutOffsets: oneOf('groupsWithoutOffsets', raw.groupsWithoutOffsets, ['fail', 'no_data', 'ignore']),
+    authWithoutSasl: readAuthWithoutSasl(raw.authWithoutSasl),
     noGroups: unknownOutcome('noGroups', raw.noGroups),
     allowPlainWithoutTls: flag('allowPlainWithoutTls', raw.allowPlainWithoutTls),
     allowScramWithoutTls: flag('allowScramWithoutTls', raw.allowScramWithoutTls),
@@ -109,18 +119,17 @@ export async function runKafka(rawConfig: unknown, options: KafkaOptions, open: 
     const rules = readRules(options.rules);
     outcomes = rules.outcomes;
     const tls = readTls(options.tls);
-    const config = readConfig(rawConfig, rules.authWithoutSasl);
+    const config = readConfig(rawConfig, rules);
     let sasl: ClusterSettings['sasl'] = null;
     if (config.sasl !== undefined) {
       sasl = { mechanism: config.sasl, credentials: readCredentials(options.credentials) };
       const allowed = config.sasl === 'plain' ? rules.allowPlainWithoutTls : rules.allowScramWithoutTls;
       if (tls === null && !allowed) throw new CheckFailure('plaintext_refused', { field: 'sasl' });
     }
-    if (rules.criticalLag !== null && rules.criticalLag < config.max_lag) throw new CheckFailure('options_invalid', { field: 'criticalLag' });
     const bootstrap = [...new Set(config.brokers)].map(target);
     const secrets = sasl === null ? [] : [sasl.credentials.password];
     const { conditions, payload } = await inScope(options, (scope) =>
-      inspect(open(scope, { bootstrap, tls, sasl }), scope, {
+      inspect(open(scope, { bootstrap, tls, sasl, outcomes: rules.outcomes }), scope, {
         groups: config.groups,
         threshold: { maxLag: config.max_lag, criticalLag: rules.criticalLag, atThreshold: rules.atThreshold },
         rules,

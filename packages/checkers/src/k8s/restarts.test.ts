@@ -92,11 +92,41 @@ describe('between runs', () => {
     for (let i = 0; i < 400; i += 1) state = trackRestarts(state, [pod([i])], 's', T0 + i * 1000, T0).state;
     const [tracked] = state?.containers ?? [];
     expect(tracked?.events.length).toBe(64);
-    // The merged record covers all its restarts, from the first run on.
-    expect(tracked?.events[0]?.slice(0, 2)).toEqual([T0, T0 + 336_000]);
+    // The merged records cover all restarts, from the first run on, and none of them much more than its share.
+    expect(tracked?.events.map((e) => e[0])).toEqual([T0, ...(tracked?.events.slice(0, -1) ?? []).map((e) => e[1])]);
+    expect(Math.max(...(tracked?.events ?? []).map((e) => e[1] - e[0]))).toBeLessThanOrEqual(8000);
     // Merging loses the moments, not the restarts.
     expect(tracked?.events.reduce((sum, e) => sum + e[2], 0)).toBe(399);
     expect(readState(state, 's', T0 + 1e9)).not.toBeNull();
+  });
+  /** `restarting` of `total` containers restart once in every run, one container in each pod. */
+  const cluster = (total: number, restarting: number, runs: number, stepMs: number): { last: Range; records: number } => {
+    let state: K8sState | null = null;
+    let last: Range = { lower: 0, upper: 0 };
+    for (let i = 0; i < runs; i += 1) {
+      const pods = Array.from({ length: total }, (_v, k) => pod([k < restarting ? i : 0], { uid: `pod-${k}` }));
+      const now = T0 + i * stepMs;
+      const result = trackRestarts(readState(state, 's', now), pods, 's', now, null);
+      state = result.state;
+      last = result.pods.get('pod-0') ?? last;
+    }
+    return { last, records: state?.containers.reduce((sum, c) => sum + c.events.length, 0) ?? 0 };
+  };
+  it.each([100, 2000, 3000, 4000, MAX_CONTAINERS])('one container that restarts every minute is seen exactly among %i', (total) => {
+    const { last } = cluster(total, 1, 15, MIN);
+    expect(last).toEqual({ lower: 10, upper: 10 });
+  });
+  it('more than all records are needed: every container keeps the same share, and enough to see four restarts in the window', () => {
+    const { last, records } = cluster(3000, 3000, 25, MIN);
+    expect(records).toBeLessThanOrEqual(10_000);
+    expect(last.lower).toBeGreaterThan(3);
+    // The old records leave the window.
+    expect(last.upper).toBeLessThanOrEqual(16);
+  });
+  it('exactly all records are kept, one more is merged', () => {
+    // 156 containers with 64 records are 9984, 157 are 10,048.
+    expect(cluster(156, 156, 66, 1000).records).toBe(9984);
+    expect(cluster(157, 157, 66, 1000).records).toBe(157 * 63);
   });
   it('the state of the largest cluster that restarts all the time is below 1 MB, and no restart is lost', () => {
     let state: K8sState | null = null;

@@ -60,6 +60,10 @@ describe('config', () => {
     ['disk.0', { disk: ['80', 95] }],
     ['mem', { mem: [95, 85] }],
     ['cpu.1', { cpu: [90, 101] }],
+    // "More or equal 0 %" would always alert.
+    ['disk', { disk: [0, 95] }],
+    ['mem', { mem: [0, 0] }],
+    ['cpu', { cpu: [0, null] }],
   ])('%s missing or wrong: nothing is invented, the field is named, nothing is sent', async (field, change) => {
     const bad = { ...NODE_SAMPLE, ...change };
     expect(nodeConfigProblem(bad)).toMatchObject({ code: 'config_invalid', params: { field } });
@@ -261,6 +265,22 @@ describe('a scrape', () => {
     const whole = scrape({ disks: [['/', '100', '90'], ['/data', '100', '1']] });
     const half = whole.slice(0, whole.indexOf('node_filesystem_size_bytes', whole.indexOf('"/"} 90')));
     const port = await serve((_head, s) => s.end(`HTTP/1.1 200 OK\r\n${header}\r\n${half}`));
+    expect(await run(port)).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'framing' } } });
+  });
+  const chunks = `${Buffer.byteLength(scrape()).toString(16)}\r\n${scrape()}\r\n0\r\n\r\n`;
+  it.each(['chunked', 'Chunked', ' \tchunked '])('%j is the encoding with an end of its own', async (value) => {
+    const port = await serve((_head, s) => s.end(`HTTP/1.1 200 OK\r\nTransfer-Encoding:${value}\r\n\r\n${chunks}`));
+    expect((await run(port)).error).toBeNull();
+  });
+  it('a framed body that arrives together with the end of the connection, or long before it, is read', async () => {
+    const body = http(200, scrape());
+    const port = await serve((head, s) => (head.includes('/late') ? s.write(body) : s.end(body)));
+    expect((await run(port)).error).toBeNull();
+    expect((await runNode(config(port, '/late'), options())).error).toBeNull();
+  });
+  it.each([0xa0, 0x85, 0x09])('chunked with the byte %i is another encoding: the body ends with the connection', async (byte) => {
+    const head = Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked'), Buffer.from([byte]), Buffer.from('\r\n\r\n')]);
+    const port = await serve((_head, s) => s.end(Buffer.concat([head, Buffer.from(scrape())])));
     expect(await run(port)).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'framing' } } });
   });
 });

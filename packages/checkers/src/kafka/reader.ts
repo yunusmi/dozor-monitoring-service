@@ -7,12 +7,6 @@ export interface GroupListing {
   readonly protocolType: string;
 }
 
-export interface GroupState {
-  readonly groupId: string;
-  readonly error: number;
-  readonly state: string;
-}
-
 export interface KafkaReader {
   /** Brokers and all topics the account may see. */
   cluster(): Promise<Metadata>;
@@ -20,7 +14,6 @@ export interface KafkaReader {
   topics(names: readonly string[]): Promise<readonly TopicMetadata[]>;
   /** Groups of which this broker is the coordinator. */
   groupsOf(broker: number): Promise<{ readonly error: number; readonly groups: readonly GroupListing[] }>;
-  states(broker: number, groupIds: readonly string[]): Promise<readonly GroupState[]>;
   committed(broker: number, groupId: string): Promise<{ readonly error: number; readonly topics: readonly CommittedTopic[] }>;
   offsets(broker: number, request: OffsetRequest): Promise<readonly OffsetTopic[]>;
 }

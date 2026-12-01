@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { FailureCode } from './failure.ts';
 import { CheckFailure, FAILURE_CODES, NOT_ABOUT_TARGET } from './failure.ts';
 import type { OutcomeRules } from './result.ts';
-import { failedRun, unknownLevel } from './result.ts';
-import { OUTCOMES } from './testing/rules.ts';
+import { NEVER_ALERTS, failedRun, graver, unknownLevel } from './result.ts';
+import { OUTCOMES, STRICT } from './testing/rules.ts';
 
 /** What every code says. A new code has no entry here and does not compile. */
 const ABOUT: Readonly<Record<FailureCode, 'target' | 'caller' | keyof OutcomeRules>> = {
@@ -68,12 +68,49 @@ describe('a condition that could not be judged', () => {
     ['connection_refused', 'partlyUnreachable'],
     ['coordinator_unavailable', 'partlyUnreachable'],
     ['bad_response', 'partlyUnreachable'],
+    ['coordinator_error', 'partlyUnreachable'],
+    ['coordinator_loading', 'partlyUnreachable'],
+    ['groups_error', 'partlyUnreachable'],
+    ['offset_error', 'partlyUnreachable'],
+    ['offset_invalid', 'partlyUnreachable'],
+    ['topic_unreadable', 'partlyUnreachable'],
+    ['not_measured', 'partlyUnreachable'],
+    ['statuses_missing', 'partlyUnreachable'],
+    ['a reason nobody thought of', 'partlyUnreachable'],
+    ['', 'partlyUnreachable'],
   ] as const)('%s follows %s', (reason, rule) => {
     expect(unknownLevel(reason, { ...OUTCOMES, [rule]: 'fail' })).toBe('failed');
     expect(unknownLevel(reason, { ...OUTCOMES, [rule]: 'no_data' })).toBe('no_data');
   });
-  it('every other reason is missing data', () => {
-    const all: OutcomeRules = { denied: 'fail', partlyDenied: 'fail', addressRefused: 'fail', partlyUnreachable: 'fail', overLimit: 'fail', unsupported: 'fail' };
-    for (const reason of ['not_measured', 'no_previous_sample', 'offset_missing', 'coordinator_loading', '']) expect(unknownLevel(reason, all)).toBe('no_data');
+  it('exactly these reasons are no data for ever; a new one needs a reason of its own', () => {
+    expect([...NEVER_ALERTS].sort()).toEqual([
+      'counter_reset',
+      'cpu_set_changed',
+      'device_error',
+      'history_incomplete',
+      'no_previous_sample',
+      'offset_ahead',
+      'offset_missing',
+      'previous_sample_unusable',
+    ]);
+    for (const reason of NEVER_ALERTS) expect(unknownLevel(reason, STRICT)).toBe('no_data');
+  });
+  it('a list that expires again and again fails whatever the rules are', () => expect(unknownLevel('list_expired', OUTCOMES)).toBe('failed'));
+});
+
+describe('two attempts failed', () => {
+  const pick = (a: FailureCode, b: FailureCode, rules: OutcomeRules) => graver(new CheckFailure(a), new CheckFailure(b), rules).code;
+  const judging = FAILURE_CODES.filter((code) => ABOUT[code] === 'target');
+  const other = FAILURE_CODES.filter((code) => ABOUT[code] !== 'target');
+  it('one that judges the target wins over one that does not, in both orders, whatever the rules are', () => {
+    for (const rules of [OUTCOMES, STRICT]) {
+      for (const a of judging) for (const b of other) expect([pick(a, b, rules), pick(b, a, rules)]).toEqual([a, a]);
+    }
+  });
+  it('among the others one that alerts wins, otherwise the first one', () => {
+    const rules: OutcomeRules = { ...OUTCOMES, denied: 'no_data', unsupported: 'fail' };
+    expect([pick('too_large', 'unsupported', rules), pick('unsupported', 'too_large', rules)]).toEqual(['unsupported', 'unsupported']);
+    expect([pick('too_large', 'forbidden', rules), pick('forbidden', 'too_large', rules)]).toEqual(['too_large', 'forbidden']);
+    expect([pick('timeout', 'tls_failed', rules), pick('tls_failed', 'timeout', rules)]).toEqual(['timeout', 'tls_failed']);
   });
 });

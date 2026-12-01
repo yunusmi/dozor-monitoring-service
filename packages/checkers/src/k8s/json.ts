@@ -22,8 +22,11 @@ const ESCAPED_DIGIT = /^(?:\d|\\u003\d)+$/;
 const MAX_ESCAPED = MAX_NUMERIC * 6;
 
 /**
- * A text of the document as it was sent. A real text of one capital letter A-J and digits cannot be told apart; names, uids
- * and continue tokens of Kubernetes do not look like that.
+ * A text of the document as it was sent. A real text of one capital letter A-J and up to 15 digits cannot be told apart from
+ * a text of digits: `"B23"` and `"123"` are parsed to the same text, and this gives `123` for both. Names, uids and continue
+ * tokens of Kubernetes do not look like that. If they did: two uids `123` and `B23` would be a `duplicate` (a failure, not a
+ * silent one), a token `B23` would be sent back as `123` (the server refuses it), a name would be shown changed, and of the
+ * keys `"0"` and `"A"` of one object the later one would stay (no key that is read looks like that).
  */
 export function textOf(parsed: string): string {
   return /^[A-J]\d{0,15}$/.test(parsed) ? String(parsed.charCodeAt(0) - FIRST_LETTER) + parsed.slice(1) : parsed;

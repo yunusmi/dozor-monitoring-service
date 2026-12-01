@@ -6,8 +6,8 @@ import { METRICS, cpuSample, cpuUsage, judgeCpu, measureDisk, measureMemory, rea
 import { parseConfig, problemOf } from './shared/config.ts';
 import { CheckFailure } from './shared/failure.ts';
 import { httpGet } from './shared/http.ts';
-import type { CheckRun, OutcomeRules } from './shared/result.ts';
-import { failedRun, finishedRun, intOption, isRecord, oneOf, readOutcomes } from './shared/result.ts';
+import type { CheckRun, Condition, OutcomeRules } from './shared/result.ts';
+import { failedRun, finishedRun, intOption, isRecord, oneOf, readOutcomes, unknownLevel } from './shared/result.ts';
 import type { RunOptions } from './shared/scope.ts';
 import { assertCa, inScope } from './shared/scope.ts';
 
@@ -29,11 +29,14 @@ export interface NodeRules {
   readonly ignoredFsTypes: readonly string[];
   /** CPU modes that count as not busy: `['idle']`, or also `iowait` and `steal`. */
   readonly cpuIdleModes: readonly string[];
-  /** A previous sample older than this is not used for CPU. */
+  /** A previous sample older than this is not used for CPU. Less than the interval of the check: the CPU is no data for ever. */
   readonly maxSampleAgeMs: number;
   /** How far a counter of idle or iowait may step back and still count as standing still, seconds; 0: not at all. */
   readonly cpuStepBackS: number;
-  /** The first run has nothing to compare the CPU with: no_data, or the run is judged without the CPU (Q-59). */
+  /**
+   * The first run has nothing to compare the CPU with: no_data, or the run is judged without the CPU (Q-59). `skip_cpu` holds
+   * for every run without a state: a caller that loses the state each time never judges the CPU, and the check is green.
+   */
   readonly withoutPreviousSample: 'no_data' | 'skip_cpu';
   readonly outcomes: OutcomeRules;
 }
@@ -58,6 +61,10 @@ function parse(raw: unknown): Parsed {
   const config = readConfig(raw);
   const url = new URL(config.url);
   if (url.port === '0') throw new CheckFailure('config_invalid', { field: 'url' });
+  // "More or equal 0 %" is always true. The contract allows it.
+  for (const field of ['disk', 'mem', 'cpu'] as const) {
+    if (config[field][0] === 0) throw new CheckFailure('config_invalid', { field });
+  }
   return { config, url };
 }
 
@@ -78,7 +85,8 @@ export async function runNode(rawConfig: unknown, options: NodeOptions): Promise
   try {
     const rules: unknown = options.rules;
     if (!isRecord(rules)) throw new CheckFailure('options_invalid', { field: 'rules' });
-    outcomes = readOutcomes(rules.outcomes);
+    const rulesOf = readOutcomes(rules.outcomes);
+    outcomes = rulesOf;
     const ignoredFsTypes = stringSet('ignoredFsTypes', rules.ignoredFsTypes);
     const idleModes = stringSet('cpuIdleModes', rules.cpuIdleModes);
     if (idleModes.size === 0) throw new CheckFailure('options_invalid', { field: 'cpuIdleModes' });
@@ -109,10 +117,12 @@ export async function runNode(rawConfig: unknown, options: NodeOptions): Promise
     const disk = measureDisk(scrape, config.disk, ignoredFsTypes);
     const memory = measureMemory(scrape, config.mem);
     const usage = cpuUsage(readState(options.previous), current, { levels: config.cpu, idleModes, maxSampleAgeMs, toleranceS });
-    const cpu = judgeCpu(usage, config.cpu, outcomes);
+    const cpu = judgeCpu(usage, config.cpu, rulesOf);
     const skipped = withoutPrevious === 'skip_cpu' && 'reason' in usage && usage.reason === 'no_previous_sample';
+    // What is missing in the page has a rule too.
+    const settled = (c: Condition): Condition => (c.level === 'no_data' ? { ...c, level: unknownLevel(c.reason ?? '', rulesOf) } : c);
     return finishedRun(
-      [disk.condition, memory.condition, ...(skipped ? [] : [cpu.condition])],
+      [settled(disk.condition), settled(memory.condition), ...(skipped ? [] : [cpu.condition])],
       { disk: disk.payload, memory: memory.payload, cpu: cpu.payload },
       startedAt,
       typeof current === 'string' ? null : current.state,

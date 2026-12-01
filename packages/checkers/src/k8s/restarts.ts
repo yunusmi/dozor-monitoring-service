@@ -79,16 +79,33 @@ export function readState(value: unknown, scope: string, nowMs: number): K8sStat
 
 const idOf = (pod: string, name: string): string => createHash('sha256').update(JSON.stringify([pod, name])).digest('base64url').slice(0, 22);
 
-/** The oldest records become one: their moments get less exact (a wider range), the number of restarts stays. */
+/**
+ * Neighbours become one record, those that together span the shortest time first: their moments get less exact (a wider
+ * range), the number of restarts stays, and no record grows on and on, so the old ones leave the window.
+ */
 function bounded(events: readonly Restart[], max: number): readonly Restart[] {
   if (events.length <= max) return events;
-  const merged = events.slice(0, events.length - max + 1);
-  const first: Restart = [
-    Math.min(...merged.map((e) => e[0])),
-    Math.max(...merged.map((e) => e[1])),
-    merged.reduce((sum, e) => sum + e[2], 0),
-  ];
-  return [first, ...events.slice(events.length - max + 1)];
+  const kept = [...events];
+  while (kept.length > max) {
+    let best = 0;
+    let shortest = Infinity;
+    for (let i = 0; i + 1 < kept.length; i += 1) {
+      const span = (kept[i + 1]?.[1] ?? 0) - (kept[i]?.[0] ?? 0);
+      if (span < shortest) [best, shortest] = [i, span];
+    }
+    const [a, b] = [kept[best], kept[best + 1]];
+    if (a === undefined || b === undefined) break;
+    kept.splice(best, 2, [Math.min(a[0], b[0]), Math.max(a[1], b[1]), a[2] + b[2]]);
+  }
+  return kept;
+}
+
+/** How many records each container may keep: as many as it needs, unless all of them together are too many. */
+function shareOf(sizes: readonly number[]): number {
+  const total = (max: number): number => sizes.reduce((sum, size) => sum + Math.min(size, max), 0);
+  let max = MAX_EVENTS;
+  while (max > 1 && total(max) > MAX_ALL_EVENTS) max -= 1;
+  return max;
 }
 
 export interface Restarts {
@@ -108,21 +125,26 @@ export function trackRestarts(previous: K8sState | null, pods: readonly Pod[], s
   const from = nowMs - WINDOW_MS;
   const ranges = new Map<string, Range>();
   const containers: Tracked[] = [];
-  const total = pods.reduce((sum, p) => sum + (p.containers?.length ?? 0), 0);
-  const maxEvents = Math.min(MAX_EVENTS, Math.max(1, Math.floor(MAX_ALL_EVENTS / Math.max(1, total))));
-  for (const pod of pods) {
-    if (pod.containers === null) continue;
-    let lower = 0;
-    let upper = 0;
-    const isNew = serverNowMs !== null && pod.createdMs !== null && pod.createdMs > serverNowMs - WINDOW_MS && pod.createdMs <= serverNowMs;
-    for (const { name, restarts, runningSinceMs } of pod.containers) {
+  const seen = pods.map((pod) =>
+    (pod.containers ?? []).map(({ name, restarts, runningSinceMs }) => {
       const id = idOf(pod.uid, name);
       const last = before.get(id);
       // A counter that went back has started again from zero.
       const delta = last === undefined ? 0 : restarts >= last.count ? restarts - last.count : restarts;
       const events = (last?.events ?? []).filter((e) => e[1] > from);
-      const kept = delta > 0 && usable !== null ? bounded([...events, [usable.at_ms, nowMs, delta]], maxEvents) : bounded(events, maxEvents);
-      const since_ms = last?.since_ms ?? nowMs;
+      if (delta > 0 && usable !== null) events.push([usable.at_ms, nowMs, delta]);
+      return { id, restarts, runningSinceMs, events, since_ms: last?.since_ms ?? nowMs };
+    }),
+  );
+  // Nearly all containers have no record at all: their share is for the few that restart.
+  const maxEvents = shareOf(seen.flatMap((list) => list.map((c) => c.events.length)));
+  for (const [i, pod] of pods.entries()) {
+    if (pod.containers === null) continue;
+    let lower = 0;
+    let upper = 0;
+    const isNew = serverNowMs !== null && pod.createdMs !== null && pod.createdMs > serverNowMs - WINDOW_MS && pod.createdMs <= serverNowMs;
+    for (const { id, restarts, runningSinceMs, events, since_ms } of seen[i] ?? []) {
+      const kept = bounded(events, maxEvents);
       containers.push({ id, count: restarts, since_ms, events: kept });
 
       const certain = kept.filter((e) => e[0] >= from).reduce((sum, e) => sum + e[2], 0);

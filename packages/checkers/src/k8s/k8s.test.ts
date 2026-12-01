@@ -45,8 +45,18 @@ const twoReady = [pod('api-1'), pod('api-2')];
 describe('config and options', () => {
   it('the sample of the contract is a valid config in both directions', () => {
     expect(CONFIGS.k8s('req').safeParse(K8S_SAMPLE).success).toBe(true);
-    expect(k8sConfigProblem(K8S_SAMPLE)).toBeNull();
-    for (const selector of ['a=b,c!=d', 'env in (a, b)', '!x', 'app.kubernetes.io/part-of=padel']) expect(k8sConfigProblem({ ...K8S_SAMPLE, selector })).toBeNull();
+    expect(k8sConfigProblem(K8S_SAMPLE, rules)).toBeNull();
+    for (const selector of ['a=b,c!=d', 'env in (a, b)', '!x', 'app.kubernetes.io/part-of=padel']) expect(k8sConfigProblem({ ...K8S_SAMPLE, selector }, rules)).toBeNull();
+  });
+  it.each([
+    ['fails', 0, 'max_restarts_10m'],
+    ['fails', 1, undefined],
+    ['passes', 0, undefined],
+  ] as const)('a limit that %s at %i restarts, refused (%s) when it is saved and when it runs', async (restartsAtLimit, max_restarts_10m, field) => {
+    const config = { ...K8S_SAMPLE, max_restarts_10m };
+    expect(k8sConfigProblem(config, { restartsAtLimit })?.params.field).toBe(field);
+    const result = await runK8s(config, options(1, { rules: { ...rules, restartsAtLimit }, approve: () => Promise.resolve(null) }));
+    expect(result.error).toMatchObject(field === undefined ? { code: 'address_refused' } : { code: 'config_invalid', params: { field } });
   });
 
   it.each([
@@ -64,7 +74,7 @@ describe('config and options', () => {
     ['max_restarts_10m', { max_restarts_10m: -1 }],
   ])('%s: refused when it is saved and when it runs, nothing is sent', async (field, change) => {
     const bad = { ...K8S_SAMPLE, ...change };
-    expect(k8sConfigProblem(bad)).toMatchObject({ code: 'config_invalid', params: { field } });
+    expect(k8sConfigProblem(bad, rules)).toMatchObject({ code: 'config_invalid', params: { field } });
     const { result, sockets } = await clientSockets(() => runK8s(bad, options(1)));
     expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'config_invalid', params: { field } } });
     expect(sockets).toEqual([]);
@@ -206,6 +216,32 @@ describe('ready replicas', () => {
     expect(await ready([], { [rule]: 'count' }, [pod('a'), pod('b', o)])).toMatchObject({ level: 'failed', params: { ready: 1, desired: 2 } });
     expect(await ready([], { [rule]: 'ignore' }, [pod('a'), pod('b', o)])).toMatchObject({ level: 'ok', params: { ready: 1, desired: 1 } });
   });
+  const gone: readonly (readonly [string, Partial<K8sRules>, PodOptions])[] = [
+    ['failed', { failedPods: 'ignore' }, { phase: 'Failed', ready: 'False' }],
+    ['finished', { succeededPods: 'ignore' }, { phase: 'Succeeded', ready: 'False' }],
+    ['being deleted', { terminatingPods: 'ignore' }, { deleted: true, ready: 'False' }],
+  ];
+  it.each(gone)('all pods are %s and left out: nothing is there to judge, that is never "scaled to zero"', async (_name, change, o) => {
+    const ask = async (extra: Partial<K8sRules>) => (await run(answers([pod('a', o), pod('b', o)], []), { rules: { ...rules, ...change, ...extra } })).result;
+    for (const scaledToZero of ['ok', 'no_data'] as const) {
+      const fail = await ask({ scaledToZero, nothingSelected: 'fail' });
+      expect(fail.outcome).toBe('fail');
+      expect(levels(fail)).toEqual({ ready_replicas: 'nothing_selected', restarts: 'nothing_selected', crash_loop: 'nothing_selected' });
+      expect((await ask({ scaledToZero, nothingSelected: 'no_data' })).outcome).toBe('no_data');
+      expect((await ask({ scaledToZero, nothingSelected: 'fail', withoutDeployments: 'no_data' })).outcome).toBe('fail');
+    }
+  });
+  it('the deployments want replicas and their pods are not found: restarts and loops are not "none"', async () => {
+    const ask = async (extra: Partial<K8sRules>, d = deployment('api', 2, 2)) => (await run(answers([], [d]), { rules: { ...rules, ...extra } })).result;
+    expect(await ask({ nothingSelected: 'fail' })).toMatchObject({ outcome: 'fail' });
+    expect(levels(await ask({}))).toEqual({ ready_replicas: 'ok', restarts: 'nothing_selected', crash_loop: 'nothing_selected' });
+    // Zero replicas are wanted: no pod is what was asked for.
+    expect(levels(await ask({ nothingSelected: 'fail' }, deployment('api', 0, 0)))).toEqual({ ready_replicas: 'ok', restarts: 'ok', crash_loop: 'ok' });
+  });
+  it('zero replicas and no deployments are a failure when the caller says so', async () => {
+    expect(await ready([deployment('a', 0, 0)], { scaledToZero: 'fail' })).toMatchObject({ level: 'failed', reason: 'scaled_to_zero' });
+    expect(await ready([], { withoutDeployments: 'fail' })).toMatchObject({ level: 'failed', reason: 'no_deployments' });
+  });
   it('more ready pods than wanted are not credit for others', async () => {
     expect(await ready([deployment('a', 1, 3)])).toMatchObject({ level: 'ok', params: { ready: 1, desired: 1 } });
   });
@@ -318,6 +354,13 @@ describe('restarts and CrashLoopBackOff', () => {
     const { result } = await run(answers([pod('a', { noStatuses: true })], [deployment('api', 1, 1)]));
     expect(levels(result)).toEqual({ ready_replicas: 'ok', restarts: 'statuses_missing', crash_loop: 'statuses_missing' });
   });
+  it('statuses that are missing alert when the caller says so, and an incomplete history does not hide them', async () => {
+    const change = withOutcomes({ partlyUnreachable: 'fail' });
+    const { result } = await run(answers([pod('a', { noStatuses: true }), p('b', 10)], [deployment('api', 1, 1)]), change);
+    expect(result.conditions.map((c) => [c.name, c.level, c.reason])).toEqual([['ready_replicas', 'ok', null], ['restarts', 'failed', 'statuses_missing'], ['crash_loop', 'failed', 'statuses_missing']]);
+    const quiet = await run(answers([pod('a', { noStatuses: true }), p('b', 10)], [deployment('api', 1, 1)]));
+    expect(levels(quiet.result)).toMatchObject({ restarts: 'history_incomplete', crash_loop: 'statuses_missing' });
+  });
   it('OOMKilled is shown and does not decide', async () => {
     const { result } = await run(answers([pod('a', { oom: true })], [deployment('api', 1, 1)]));
     expect(result).toMatchObject({ outcome: 'ok', payload: { pods: { oom_killed: 1 } } });
@@ -340,6 +383,14 @@ describe('missing and partial data', () => {
   it('a part that may not be read is a failure when the caller says so (Q-59)', async () => {
     const { result } = await run(({ path }) => (path === PODS ? list('PodList', twoReady) : http(403, '')), withOutcomes({ partlyDenied: 'fail' }));
     expect(result).toMatchObject({ outcome: 'fail', conditions: [{ name: 'ready_replicas', level: 'failed', reason: 'forbidden' }, { level: 'ok' }, { level: 'ok' }] });
+  });
+
+  it('neither list can be read, for different reasons: the one that judges the target is the answer', async () => {
+    const quiet = withOutcomes({ denied: 'no_data' });
+    const expired: Answer = ({ query }) => (query.get('continue') === null ? list('DeploymentList', [], 'c') : http(410, ''));
+    expect((await run((r, s) => (r.path === PODS ? http(403, '') : expired(r, s)), quiet)).result).toMatchObject({ outcome: 'fail', error: { code: 'list_expired' } });
+    const expiredPods: Answer = ({ query }) => (query.get('continue') === null ? list('PodList', [], 'c') : http(410, ''));
+    expect((await run((r, s) => (r.path === PODS ? expiredPods(r, s) : http(403, '')), quiet)).result).toMatchObject({ outcome: 'fail', error: { code: 'list_expired' } });
   });
 
   it('deployments may not be read: pods are judged, readiness is not known', async () => {

@@ -17,8 +17,21 @@ export interface LagRules {
 const NONE = -1n;
 
 /** Why a partition is not known. `offset_error` is also the state of a partition nobody answered for. */
-export const REASONS = ['offset_error', 'no_leader', 'leader_unavailable', 'offset_invalid'] as const;
+export const REASONS = [
+  'offset_error',
+  'no_leader',
+  'leader_unavailable',
+  'offset_invalid',
+  'topic_forbidden',
+  // Codes of failures that have a rule of their own.
+  'address_refused',
+  'auth_failed',
+  'too_large',
+  'unsupported',
+] as const;
 export type Reason = (typeof REASONS)[number];
+/** Value of Rows.errors for an offset that may not be read. */
+export const FORBIDDEN = 2;
 const KNOWN = REASONS.length;
 
 type PartitionLag = { readonly lag: bigint; readonly expired: boolean } | { readonly reason: string };
@@ -108,7 +121,7 @@ export class TopicLog {
 /** deleted: the broker says it does not exist; unknown: it is not shown to this account, or its state cannot be read. */
 export type TopicState = TopicLog | { readonly kind: 'deleted' } | { readonly kind: 'unknown'; readonly reason: string };
 
-/** Committed rows of one group: position of the topic, partition, offset, error (0 or 1). */
+/** Committed rows of one group: position of the topic, partition, offset, error (0, 1 or FORBIDDEN). */
 export interface Rows {
   readonly topics: Uint32Array;
   readonly partitions: Int32Array;
@@ -191,7 +204,7 @@ export function groupLag(group: number, rows: Rows, states: readonly TopicState[
       sum.records -= records;
     }
     const start = log.starts[partition] ?? 0n;
-    const part = failed ? { reason: 'offset_error' } : partitionLag(offset, start, log.ends[partition] ?? 0n, rules);
+    const part = failed ? { reason: rows.errors[i] === FORBIDDEN ? 'topic_forbidden' : 'offset_error' } : partitionLag(offset, start, log.ends[partition] ?? 0n, rules);
     if ('reason' in part) note(part.reason);
     else {
       sum.lag += part.lag;

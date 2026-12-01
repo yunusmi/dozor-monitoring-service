@@ -2,18 +2,22 @@
 // approval of the scope; a failed broker is not asked again in this run.
 import { Hostname, Port } from '@dozor/contracts/common';
 import { CheckFailure, toFailure } from '../node/shared/failure.ts';
+import type { OutcomeRules } from '../node/shared/result.ts';
+import { graver } from '../node/shared/result.ts';
 import type { Scope, Target, TlsSettings } from '../node/shared/scope.ts';
 import { KafkaConnection } from './connection.ts';
-import type { GroupListing, GroupState, KafkaReader } from './reader.ts';
+import type { GroupListing, KafkaReader } from './reader.ts';
 import type { Credentials, Mechanism } from './sasl.ts';
 import { SaltedPasswords, authenticate, mechanismName } from './sasl.ts';
 import type { Call, CommittedTopic, Metadata, OffsetRequest, OffsetTopic, TopicMetadata } from './wire.ts';
-import { API, Budget, apiVersions, describeGroups, listGroups, listOffsets, metadata, offsetFetch, saslAuthenticate, saslHandshake } from './wire.ts';
+import { API, Budget, apiVersions, listGroups, listOffsets, metadata, offsetFetch, saslAuthenticate, saslHandshake } from './wire.ts';
 
 export interface ClusterSettings {
   readonly bootstrap: readonly Target[];
   readonly tls: TlsSettings | null;
   readonly sasl: { readonly mechanism: Mechanism; readonly credentials: Credentials } | null;
+  /** Which of several failures of the configured brokers is the answer. */
+  readonly outcomes: OutcomeRules;
 }
 
 export const MAX_BROKERS = 100;
@@ -58,10 +62,6 @@ export class Cluster implements KafkaReader {
     return this.ask(await this.broker(broker), listGroups, null);
   }
 
-  async states(broker: number, groupIds: readonly string[]): Promise<readonly GroupState[]> {
-    return (await this.ask(await this.broker(broker), describeGroups, groupIds)).groups;
-  }
-
   async committed(broker: number, groupId: string): Promise<{ readonly error: number; readonly topics: readonly CommittedTopic[] }> {
     return this.ask(await this.broker(broker), offsetFetch, groupId);
   }
@@ -96,7 +96,7 @@ export class Cluster implements KafkaReader {
   private async bootstrap(): Promise<KafkaConnection> {
     if (this.first !== null) return this.first;
     const { bootstrap } = this.settings;
-    let last = new CheckFailure('config_invalid', { field: 'brokers' });
+    let answer: CheckFailure | null = null;
     for (const [i, target] of bootstrap.entries()) {
       const left = bootstrap.length - i;
       const ms = Math.max(1, Math.floor(this.scope.remainingMs() / Math.min(left, MAX_SLICES)));
@@ -104,12 +104,13 @@ export class Cluster implements KafkaReader {
         this.first = await this.open(target, ms);
         return this.first;
       } catch (error) {
-        last = toFailure(error);
+        const failure = toFailure(error);
         // Wrong credentials are wrong everywhere; offering them to every broker could lock the account.
-        if (last.code === 'auth_failed') break;
+        if (failure.code === 'auth_failed') throw failure;
+        answer = answer === null ? failure : graver(answer, failure, this.settings.outcomes);
       }
     }
-    throw last;
+    throw answer ?? new CheckFailure('config_invalid', { field: 'brokers' });
   }
 
   private broker(nodeId: number): Promise<KafkaConnection> {

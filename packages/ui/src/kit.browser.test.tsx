@@ -73,6 +73,7 @@ const PROBE_SCRIPT = `${PAGE_HELPERS}
   o.toggleOff = { track: css(off, ['background-color']), knob: css(off, ['left', 'background-color'], '::after') };
   var tOn = probe('toggle-on'); var tOff = probe('toggle-off');
   var rOn = tOn.getBoundingClientRect(); var rOff = tOff.getBoundingClientRect();
+  o.toggleBefore = css(on, ['content', 'position'], '::before');
   o.toggleRows = { cursor: css(tOn, ['cursor']), overlap: !(rOn.right <= rOff.left || rOff.right <= rOn.left || rOn.bottom <= rOff.top || rOff.bottom <= rOn.top) };
   var cells = probe('code-input').querySelectorAll('.dz-code-cell');
   o.code = { cell: Object.assign(box(cells[0]), css(cells[0], ['font-size', 'border-top-color', 'background-color', 'border-top-left-radius'])), next: css(cells[4], ['border-top-color']), gap: css(probe('code-input'), ['column-gap']) };
@@ -298,6 +299,8 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
   it('I11: toggle rows are clickable labels and their hit areas do not overlap', () => {
     expect(r('toggleRows', 'cursor', 'cursor')).toBe('pointer');
     expect(r('toggleRows', 'overlap')).toBe(false);
+    // no pseudo-element grows the hit area of the 20px track beyond its row
+    expect(['none', 'normal']).toContain(r('toggleBefore', 'content'));
   });
 
   it('code input (A1): 52x60 cells, 24px, radius 8, gap 10, accent border on the cell being filled', () => {

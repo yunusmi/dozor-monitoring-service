@@ -3,13 +3,13 @@
 export type PathSegment = string | number;
 
 const MAX_SEGMENTS = 32;
-const MAX_PATH_LENGTH = 256;
+export const MAX_JSON_PATH_LENGTH = 256;
 const NAME = /^[A-Za-z_][A-Za-z0-9_-]*/;
 const INDEX = /^\[(0|[1-9]\d{0,8})\]/; // no leading zeros: [01] is ambiguous
 const QUOTED = /^\[(?:'([^'\\]*)'|"([^"\\]*)")\]/;
 
 export function parseJsonPath(path: string): readonly PathSegment[] | null {
-  if (path.length === 0 || path.length > MAX_PATH_LENGTH) return null;
+  if (path.length === 0 || path.length > MAX_JSON_PATH_LENGTH) return null;
   let rest: string;
   if (path.startsWith('$')) rest = path.slice(1);
   else if (path === 'body' || path.startsWith('body.') || path.startsWith('body[')) rest = path.slice(4);

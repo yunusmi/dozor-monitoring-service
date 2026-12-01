@@ -153,7 +153,7 @@
     },
     {
       "id": "Q-24",
-      "text": "Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key",
+      "text": "Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key Also: DATABASE_MIGRATION_URL and the system role in the server environment?",
       "status": "open"
     },
     {
@@ -184,7 +184,7 @@
     },
     {
       "id": "Q-30",
-      "text": "only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning?",
+      "text": "only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning? Also: directly named people; postponed push, Telegram and email all arrive at the same minute after quiet hours",
       "status": "open"
     },
     {
@@ -632,7 +632,7 @@
       "owns": [
         "packages/core/src/notify/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "backoff 30s*2^(n-1), 60 min expiry, attempt limit as a parameter; routes event x channel; quiet hours except critical; only_on_shift; safe template renderer with variables of N5",
         "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
@@ -642,9 +642,9 @@
         "core tests 50, gate GREEN in worktree, check-diff OK; merged cfcdbbc; 197 core tests green on main after the merge",
         "round 1 fixes merged (09c4868), check-diff OK"
       ],
-      "review": "round 1: no critical, I1-I14 (self-closing tags, unverified contacts, fail-open checks, silent decisions)",
+      "review": "round 2: changes requested, no critical: I8 not fixed, N1-N3 (fail closed loses critical alerts)",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-014",
       "claimedAt": "2026-12-01T10:56:55.849Z"
     },
@@ -807,18 +807,20 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "docker compose up gives working Postgres 16 + Timescale and Redis",
         "CI runs lint, typecheck, test",
-        "no secrets"
+        "no secrets",
+        "review round 1 (I1-I6) fixed",
+        "RabbitMQ rabbitmq:4-management: pinned, 127.0.0.1 only, user and vhost per slot, health check, memory limit, CI service; .env.example with the key format of packages/crypto but no usable key"
       ],
       "evidence": [
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK"
       ],
-      "review": null,
+      "review": "round 1: changes requested, I1-I6",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-021",
       "claimedAt": "2026-12-01T11:27:40.224Z"
     },
@@ -842,7 +844,8 @@
       "acceptance": [
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
-        "up-down-up"
+        "up-down-up",
+        "grants per table in the migrations, no default privileges for the system role; catalog test: every table in public has ENABLE and FORCE RLS or is on an explicit list"
       ],
       "evidence": [],
       "review": null,
@@ -872,7 +875,10 @@
         "outbox",
         "swap_requests, heartbeat_runs, ack_tokens",
         "RLS tests",
-        "up-down-up"
+        "up-down-up",
+        "decided and proven on the stand first: RLS on a hypertable is bypassed by querying chunks directly, and continuous aggregates and compression are refused on tables with RLS",
+        "columns for the decisions of core/incidents (kind, agent, maintenance label, escalation level and so on), unique index for agent incidents per environment",
+        "outbox: due time and time of the last attempt; schedules: anchor date and policy version"
       ],
       "evidence": [],
       "review": null,
@@ -2900,13 +2906,15 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "pinned image, 127.0.0.1 only, own user and vhost per agent slot, health check, memory limit",
         "CI service",
         "review findings of T-021"
       ],
-      "evidence": [],
+      "evidence": [
+        "folded into the rework of T-021 (same files)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

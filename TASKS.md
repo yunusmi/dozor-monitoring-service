@@ -18,14 +18,14 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-010 | Workspace skeleton without third-party dependencies | orchestrator |  | 🔍 IN_REVIEW | round 2 fixes: run-tests.test.mjs 28 cases (3 green, 25 red) pass; mutations of the runner are caught |  |
-| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⬜ TODO |  |  |
-| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | ⬜ TODO |  |  |
-| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | ⬜ TODO |  |  |
-| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | ⬜ TODO |  |  |
-| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | ⬜ TODO |  |  |
-| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | ⬜ TODO |  |  |
-| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | ⬜ TODO |  |  |
+| T-010 | Workspace skeleton without third-party dependencies | orchestrator |  | ⚙️ CONFIGURED | owner, 2026-12-01: start the agents now; gate GREEN at da2e9cc; final reviewer confirmation is still running and decides VERIFIED |  |
+| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS |  |  |
+| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS |  |  |
+| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🟡 IN_PROGRESS |  |  |
+| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🟡 IN_PROGRESS |  |  |
+| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS |  |  |
+| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🟡 IN_PROGRESS |  |  |
+| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS |  |  |
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | ⬜ TODO |  |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |

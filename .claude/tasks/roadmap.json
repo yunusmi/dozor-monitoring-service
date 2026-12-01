@@ -373,7 +373,7 @@
         "packages/core/scripts/**",
         "packages/core/src/smoke/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "pnpm -r test runs node:test on TypeScript without dependencies",
         "the gate covers packages/core",
@@ -382,7 +382,8 @@
       "evidence": [
         "pnpm install: no packages; pnpm run test (@dozor/core) starts and is covered by the gate; gate GREEN",
         "runner: 1 real TypeScript test green; 12 red cases exit 1 (no tests, no src, failing, syntax error, enum, empty file, only skipped, empty suite, spec name, domain without tests, loose file, process.exit in a test)",
-        "round 2 fixes: run-tests.test.mjs 28 cases (3 green, 25 red) pass; mutations of the runner are caught"
+        "round 2 fixes: run-tests.test.mjs 28 cases (3 green, 25 red) pass; mutations of the runner are caught",
+        "owner, 2026-12-01: start the agents now; gate GREEN at da2e9cc; final reviewer confirmation is still running and decides VERIFIED"
       ],
       "review": "round 2: changes requested (narrow) - R1 misnamed tests green, R2 process.exit mid-run green",
       "blockers": [],
@@ -403,7 +404,7 @@
       "owns": [
         "packages/core/src/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "HTTP assertions with json_path and error texts (BUSINESS_LOGIC 3)",
         "two-level thresholds incl. inverted SSL",
@@ -416,8 +417,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-011",
+      "claimedAt": "2026-12-01T10:56:55.559Z"
     },
     {
       "id": "T-012",
@@ -432,7 +433,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -446,8 +447,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-012",
+      "claimedAt": "2026-12-01T10:56:55.661Z"
     },
     {
       "id": "T-013",
@@ -462,7 +463,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -477,8 +478,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-013",
+      "claimedAt": "2026-12-01T10:56:55.762Z"
     },
     {
       "id": "T-014",
@@ -493,7 +494,7 @@
       "owns": [
         "packages/core/src/notify/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "backoff 30s*2^(n-1), 60 min expiry, attempt limit as a parameter; routes event x channel; quiet hours except critical; only_on_shift; safe template renderer with variables of N5",
         "canonical string for the webhook signature (the HMAC itself lives in packages/crypto)",
@@ -503,8 +504,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-014",
+      "claimedAt": "2026-12-01T10:56:55.849Z"
     },
     {
       "id": "T-015",
@@ -519,7 +520,7 @@
       "owns": [
         "packages/core/src/slo/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "99.5% over 30 days = 216 min",
         "multi-window burn alerts",
@@ -532,8 +533,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-015",
+      "claimedAt": "2026-12-01T10:56:55.962Z"
     },
     {
       "id": "T-016",
@@ -548,7 +549,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "host rewrite {service} with matched flag, no regex injection",
         "slug rules",
@@ -560,8 +561,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-016",
+      "claimedAt": "2026-12-01T10:56:56.051Z"
     },
     {
       "id": "T-020",
@@ -619,7 +620,7 @@
         "apps/status/vitest.config.ts",
         "apps/site/vitest.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -634,8 +635,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-020",
+      "claimedAt": "2026-12-01T10:56:56.147Z"
     },
     {
       "id": "T-021",

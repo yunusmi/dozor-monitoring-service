@@ -125,10 +125,9 @@ export class KafkaConnection {
         at += part.length;
         if (this.headRead >= 4 && this.head.readInt32BE(0) < 4) throw new CheckFailure('bad_response', { what: 'frame' });
         if (this.headRead < HEAD_BYTES) return;
-        this.start(this.waiting);
+        this.body = this.start(this.waiting);
       }
       const { body } = this;
-      if (body === null) continue;
       const part = chunk.subarray(at, at + this.bodySize - body.length);
       body.push(part);
       at += part.length;
@@ -136,7 +135,7 @@ export class KafkaConnection {
     }
   }
 
-  private start(waiting: Waiting): void {
+  private start(waiting: Waiting): ByteSink {
     const size = this.head.readInt32BE(0);
     // Before the size is judged: the greeting of another service read as a size is not a large answer of a broker.
     if (this.head.readInt32BE(4) !== waiting.correlationId) throw new CheckFailure('bad_response', { what: 'correlation' });
@@ -144,8 +143,7 @@ export class KafkaConnection {
     if (size > MAX_FRAME_BYTES) throw new CheckFailure('too_large', { what: 'frame' });
     this.budget.takeBytes(size);
     this.bodySize = size - 4;
-    this.body = new ByteSink(this.bodySize);
-    if (this.bodySize === 0) this.complete(waiting, Buffer.alloc(0));
+    return new ByteSink(this.bodySize);
   }
 
   private complete(waiting: Waiting, bytes: Buffer): void {

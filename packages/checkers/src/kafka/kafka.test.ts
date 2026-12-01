@@ -799,7 +799,9 @@ describe('protocol', () => {
   });
   it('a frame in more pieces than any network makes is given up long before its end', async () => {
     const net = await import('node:net');
+    // Not connected to anything: what it receives comes from here.
     const socket = new net.Socket();
+    vi.spyOn(socket, 'write').mockReturnValue(true);
     const connection = new KafkaConnection(socket, new Budget(), noTurn);
     const answer = connection.call(metadata, null).then(() => 'answered', (e: unknown) => (e instanceof CheckFailure ? e.params.what : 'other'));
     await Promise.resolve();

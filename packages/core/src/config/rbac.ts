@@ -1,7 +1,8 @@
 // Roles, actions and access (BUSINESS_LOGIC 1, API tokens T2). Deny by default: an action that is not in the
 // matrix, a role that is not known, a malformed scope, or an environment that cannot be proven all give "no".
-// Open question Q-39 (org-wide objects for limited scopes, token lifetime versus its creator): both are
-// parameters or denials here, nothing is decided.
+// Answers of the owner (2026-12-01): Q-34 gives a role to the actions the matrix does not mention; Q-39 denies
+// company-wide objects to limited scopes, takes a right from a token as soon as its creator loses it, and lets a
+// member leave on their own (except the last owner).
 
 export const ROLES = ['owner', 'admin', 'engineer', 'viewer'] as const;
 export type Role = (typeof ROLES)[number];
@@ -11,11 +12,15 @@ const RANK: Readonly<Record<Role, number>> = { viewer: 0, engineer: 1, admin: 2,
 interface ActionSpec {
   /** The lowest role that may do it (the matrix is cumulative: every row is a superset of the one below). */
   readonly minRole: Role;
-  /** True when the action happens inside environments and is limited by env_scope. */
+  /**
+   * True when the object of the action lives in environments, so a limited subject may act inside its own.
+   * False for company-wide objects: any limited scope is denied, whatever environment the request names
+   * (a policy, a schedule or a status page serves all environments at once).
+   */
   readonly envBound: boolean;
 }
 
-// One entry per row-cell of the matrix in BUSINESS_LOGIC 1.
+// One entry per row-cell of the matrix in BUSINESS_LOGIC 1, then the answer to Q-34. Anything else is denied.
 const MATRIX = {
   'org.delete': { minRole: 'owner', envBound: false },
   'org.transfer_ownership': { minRole: 'owner', envBound: false },
@@ -27,14 +32,36 @@ const MATRIX = {
   'services.manage': { minRole: 'engineer', envBound: true },
   'checks.manage': { minRole: 'engineer', envBound: true },
   'rules.manage': { minRole: 'engineer', envBound: true },
-  'schedules.manage': { minRole: 'engineer', envBound: true },
-  'policies.manage': { minRole: 'engineer', envBound: true },
+  'schedules.manage': { minRole: 'engineer', envBound: false },
+  'policies.manage': { minRole: 'engineer', envBound: false },
   'incidents.ack': { minRole: 'engineer', envBound: true },
   'incidents.escalate': { minRole: 'engineer', envBound: true },
   'incidents.resolve': { minRole: 'engineer', envBound: true },
   'incidents.note': { minRole: 'engineer', envBound: true },
-  'status_page.manage': { minRole: 'engineer', envBound: true },
+  'status_page.manage': { minRole: 'engineer', envBound: false },
   view: { minRole: 'viewer', envBound: true },
+  // Q-34, owner only
+  'org.export': { minRole: 'owner', envBound: false },
+  'org.mfa_policy': { minRole: 'owner', envBound: false },
+  // Q-34, owner and admin: company-level
+  'environments.create': { minRole: 'admin', envBound: false },
+  'environments.copy': { minRole: 'admin', envBound: false },
+  'environments.edit': { minRole: 'admin', envBound: false },
+  'environments.delete': { minRole: 'admin', envBound: false },
+  'audit.view': { minRole: 'admin', envBound: false },
+  'org.settings': { minRole: 'admin', envBound: false },
+  'org.ai': { minRole: 'admin', envBound: false },
+  'agents.manage': { minRole: 'admin', envBound: false },
+  'status_page.domain': { minRole: 'admin', envBound: false },
+  'imports.manage': { minRole: 'admin', envBound: false },
+  // Q-34, owner, admin and engineer. An SLO and a maintenance window belong to services and have no environment of
+  // their own (DATA_MODEL slos, maintenance_windows): they reach every environment, so a limited subject is denied.
+  'slo.manage': { minRole: 'engineer', envBound: false },
+  'maintenance.manage': { minRole: 'engineer', envBound: false },
+  'deploys.mark': { minRole: 'engineer', envBound: true },
+  'postmortems.manage': { minRole: 'engineer', envBound: true },
+  'incidents.create': { minRole: 'engineer', envBound: true },
+  'checks.test': { minRole: 'engineer', envBound: true },
 } as const satisfies Record<string, ActionSpec>;
 
 export type Action = keyof typeof MATRIX;
@@ -61,16 +88,25 @@ export interface Subject {
 }
 
 /**
- * Every environment the object of the action touches. A list needs all of them inside a limited scope.
- * `'all'` is for org-wide objects (policies, schedules, status pages, services and checks without `env_ids`):
- * a limited subject never gets them until Q-39 is answered. An empty or missing list is never enough.
+ * Every environment the object of the action touches. A list needs all of them inside a limited scope: a service or
+ * a check is changed only by a subject who covers ALL its environments, not just the one of the request.
+ * `'all'` is for objects without `env_ids` (services, checks and rules of every environment, the schedule being
+ * viewed): a limited subject never gets them. An empty or missing list is never enough.
+ * The list is the UNION of the environments before and after the change: the stored ones, so that the request cannot hide
+ * any, and the requested ones, so that a limited subject cannot widen an object into environments outside the scope. For a
+ * new object it is the requested ones, for a deletion the stored ones. "All environments" (null) on either side makes it
+ * `'all'`. Company-wide actions ignore the list (see the matrix).
  */
 export interface AccessContext {
   readonly envIds?: readonly string[] | 'all';
 }
 
 function isIdList(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((x) => typeof x === 'string' && x !== '');
+  if (!Array.isArray(value)) return false;
+  // A plain loop: `every` skips the holes of a sparse array and would accept it.
+  const list: readonly unknown[] = value;
+  for (let i = 0; i < list.length; i++) if (typeof list[i] !== 'string' || list[i] === '') return false;
+  return true;
 }
 
 /** `'invalid'` for anything that is not null or a list of ids: such a subject is denied everything. */
@@ -121,8 +157,9 @@ export const TOKEN_SCOPES = [
 ] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 
-// The role a person needs to use the same right themselves.
-const SCOPE_MIN_ROLE: Readonly<Record<TokenScope, Role>> = {
+// The role a person needs to use the same right themselves. Only unlimited admins and owners issue tokens, so no
+// scope may ask for more than an admin has: the type keeps it that way.
+const SCOPE_MIN_ROLE: Readonly<Record<TokenScope, Exclude<Role, 'owner'>>> = {
   'deploys:write': 'engineer',
   'incidents:read': 'viewer',
   'incidents:write': 'engineer',
@@ -143,44 +180,60 @@ export interface TokenSubject {
   readonly expiresAt: number | null;
 }
 
-/** Q-39: does a token keep working after its creator lost rights? Asked of the caller, no default. */
-export interface TokenCreatorPolicy {
-  readonly outlivesCreatorRights: boolean;
-  /** The creator's current role; null when the creator is gone. */
-  readonly creatorRole: string | null;
+/** What a token may do now. */
+export interface TokenRights {
+  readonly scopes: readonly TokenScope[];
+  readonly envScope: EnvScope;
+}
+
+const NO_RIGHTS: TokenRights = { scopes: [], envScope: [] };
+
+/**
+ * Rights of a token: the intersection of what it was issued with and what its creator may do with the CURRENT role,
+ * env_scope and membership (Q-39). `creator` is the membership in the company of the token; null when there is none
+ * any more. Comparing the result for the membership now and after a change gives the warning shown in advance.
+ */
+export function tokenRights(token: TokenSubject, creator: MemberRecord | null): TokenRights {
+  if (creator === null || creator === undefined || !isRole(creator.role)) return NO_RIGHTS;
+  const rank = RANK[creator.role];
+  const own = readScope(token.envScope);
+  const limit = readScope(creator.envScope);
+  if (own === 'invalid' || limit === 'invalid' || !Array.isArray(token.scopes)) return NO_RIGHTS;
+  // An owner is never limited: such a record is corrupt (see `can`).
+  if (creator.role === 'owner' && limit !== null) return NO_RIGHTS;
+  return {
+    scopes: TOKEN_SCOPES.filter((s) => token.scopes.includes(s) && rank >= RANK[SCOPE_MIN_ROLE[s]]),
+    envScope: own === null ? limit : limit === null ? own : own.filter((id) => limit.includes(id)),
+  };
 }
 
 /**
  * Scope check for a token request. `now` is epoch milliseconds and must be finite.
  * A token without the scope is denied (writes do not imply reads); the same for a malformed token.
+ * `creator` is read from the database for this request, not stored with the token.
  */
-export function tokenCan(token: TokenSubject, scope: string, now: number, ctx: AccessContext, policy: TokenCreatorPolicy): boolean {
+export function tokenCan(token: TokenSubject, scope: string, now: number, ctx: AccessContext, creator: MemberRecord | null): boolean {
   if (!isTokenScope(scope) || !Number.isFinite(now)) return false;
   const exp: unknown = token.expiresAt;
   if (exp !== null && (typeof exp !== 'number' || !Number.isFinite(exp) || now >= exp)) return false;
-  if (!Array.isArray(token.scopes) || !token.scopes.includes(scope)) return false;
-  if (!policy.outlivesCreatorRights) {
-    if (!isRole(policy.creatorRole) || RANK[policy.creatorRole] < RANK[SCOPE_MIN_ROLE[scope]]) return false;
-  }
-  const envScope = readScope(token.envScope);
-  if (envScope === 'invalid') return false;
-  if (envScope === null) return true;
-  return envsInScope(envScope, ctx.envIds);
+  const rights = tokenRights(token, creator);
+  if (!rights.scopes.includes(scope)) return false;
+  return rights.envScope === null || envsInScope(rights.envScope, ctx.envIds);
 }
 
 export type TokenGrantError =
   | { readonly code: 'not_allowed' }
   | { readonly code: 'no_scopes' }
   | { readonly code: 'unknown_scope'; readonly scope: string }
-  | { readonly code: 'scope_above_role'; readonly scope: TokenScope }
   | { readonly code: 'env_scope_invalid' }
   | { readonly code: 'env_scope_empty' }
+  | { readonly code: 'now_invalid' }
   | { readonly code: 'expiry_invalid' }
   | { readonly code: 'expiry_in_past' };
 
 /**
  * Whether `creator` may issue this token. Creating tokens is org-level, so only an unlimited admin or owner may.
- * `expiresAt` is epoch milliseconds or null (no expiry); `now` must be finite.
+ * `expiresAt` is epoch milliseconds or null (no expiry); `now` must be finite, otherwise nothing is issued.
  */
 export function validateTokenGrant(
   creator: Subject,
@@ -194,18 +247,17 @@ export function validateTokenGrant(
   if (!Array.isArray(scopes) || scopes.length === 0) errors.push({ code: 'no_scopes' });
   else {
     for (const s of new Set<unknown>(scopes)) {
-      if (!isTokenScope(s)) errors.push({ code: 'unknown_scope', scope: String(s) });
-      else if (!isRole(creator.role) || RANK[creator.role] < RANK[SCOPE_MIN_ROLE[s]]) {
-        errors.push({ code: 'scope_above_role', scope: s });
-      }
+      // Not `String(s)`: it throws on objects without a prototype.
+      if (!isTokenScope(s)) errors.push({ code: 'unknown_scope', scope: typeof s === 'string' ? s : typeof s });
     }
   }
   const scope = readScope(envScope);
   if (scope === 'invalid') errors.push({ code: 'env_scope_invalid' });
   else if (scope !== null && scope.length === 0) errors.push({ code: 'env_scope_empty' });
+  if (!Number.isFinite(now)) errors.push({ code: 'now_invalid' });
   const exp: unknown = expiresAt;
   if (exp !== null && (typeof exp !== 'number' || !Number.isFinite(exp))) errors.push({ code: 'expiry_invalid' });
-  else if (typeof exp === 'number' && Number.isFinite(now) && exp <= now) errors.push({ code: 'expiry_in_past' });
+  else if (typeof exp === 'number' && exp <= now) errors.push({ code: 'expiry_in_past' });
   return errors;
 }
 
@@ -252,6 +304,9 @@ export type MemberChangeError =
   | 'role_invalid'
   | 'owner_via_transfer_only'
   | 'last_owner'
+  | 'owner_count_invalid'
+  | 'target_role_invalid'
+  | 'self_removal_is_leaving'
   | 'env_scope_invalid'
   | 'env_scope_empty'
   | 'owner_cannot_be_limited'
@@ -269,13 +324,20 @@ function scopeErrors(role: string, envScope: unknown): MemberChangeError[] {
   return errors;
 }
 
+/** The number of owners comes from the database: anything but a whole number of at least one is not an answer. */
+function ownerCountErrors(ownerCount: unknown): MemberChangeError[] {
+  return typeof ownerCount === 'number' && Number.isSafeInteger(ownerCount) && ownerCount >= 1 ? [] : ['owner_count_invalid'];
+}
+
 /**
  * Changing a member's role and environments. Only an owner touches an owner; nobody becomes an owner this way
- * (that is a transfer); the last owner keeps the role. `ownerCount` is the number of owners now.
+ * (that is a transfer); the last owner keeps the role. `ownerCount` is the number of owners now, read in the same
+ * transaction that writes the change (two owners demoting each other at once would otherwise leave none).
  */
 export function validateMemberUpdate(actor: Subject, target: MemberRecord, newRole: string, newEnvScope: EnvScope, ownerCount: number): readonly MemberChangeError[] {
   if (!can(actor, 'roles.manage')) return ['not_allowed'];
-  const errors: MemberChangeError[] = [];
+  const errors: MemberChangeError[] = ownerCountErrors(ownerCount);
+  if (!isRole(target.role)) errors.push('target_role_invalid');
   if (target.role === 'owner' && actor.role !== 'owner') errors.push('target_is_owner');
   if (!isRole(newRole)) errors.push('role_invalid');
   else if (newRole === 'owner' && target.role !== 'owner') errors.push('owner_via_transfer_only');
@@ -284,10 +346,12 @@ export function validateMemberUpdate(actor: Subject, target: MemberRecord, newRo
   return errors;
 }
 
-/** Removing a member (or a member leaving). */
-export function validateMemberRemoval(actor: Subject, target: MemberRecord, ownerCount: number): readonly MemberChangeError[] {
+/** Removing another member. A member who removes themselves leaves: that is `validateMemberLeave`. */
+export function validateMemberRemoval(actor: Subject, target: MemberRecord, targetIsActor: boolean, ownerCount: number): readonly MemberChangeError[] {
   if (!can(actor, 'members.manage')) return ['not_allowed'];
-  const errors: MemberChangeError[] = [];
+  const errors: MemberChangeError[] = ownerCountErrors(ownerCount);
+  if (targetIsActor !== false) errors.push('self_removal_is_leaving');
+  if (!isRole(target.role)) errors.push('target_role_invalid');
   if (target.role === 'owner') {
     if (actor.role !== 'owner') errors.push('target_is_owner');
     if (ownerCount <= 1) errors.push('last_owner');
@@ -295,11 +359,19 @@ export function validateMemberRemoval(actor: Subject, target: MemberRecord, owne
   return errors;
 }
 
+/** A member leaving on their own (Q-39): everybody may, without the right to manage members; the last owner may not. */
+export function validateMemberLeave(member: MemberRecord, ownerCount: number): readonly MemberChangeError[] {
+  const errors: MemberChangeError[] = ownerCountErrors(ownerCount);
+  if (!isRole(member.role)) errors.push('target_role_invalid');
+  if (member.role === 'owner' && ownerCount <= 1) errors.push('last_owner');
+  return errors;
+}
+
 /** Handing the ownership to another member. The target must not have a limited scope (an owner is never limited). */
 export function validateOwnershipTransfer(actor: Subject, target: MemberRecord, targetIsActor: boolean): readonly MemberChangeError[] {
   if (!can(actor, 'org.transfer_ownership')) return ['not_allowed'];
   const errors: MemberChangeError[] = [];
-  if (targetIsActor) errors.push('transfer_to_self');
+  if (targetIsActor !== false) errors.push('transfer_to_self');
   if (!isRole(target.role)) errors.push('role_invalid');
   if (target.envScope !== null) errors.push('transfer_target_limited');
   return errors;
@@ -316,4 +388,49 @@ export function validateInvite(inviter: Subject, role: string, envScope: EnvScop
   if (!isInviteRole(role)) errors.push('role_invalid');
   errors.push(...scopeErrors(role, envScope));
   return errors;
+}
+
+/**
+ * Does an invite stay usable after the person who sent it lost the right to invite? Neither the spec nor Q-39 says it:
+ * asked of the caller, no default; anything but a real `true` checks the inviter as they are now.
+ */
+export type InviterPolicy =
+  | { readonly outlivesInviterRights: true }
+  | {
+      readonly outlivesInviterRights: false;
+      /** The inviter's membership in the company now; null when there is none any more. */
+      readonly inviter: MemberRecord | null;
+    };
+
+export type InviteAcceptError = 'invite_expired' | 'invite_accepted' | 'inviter_lost_rights' | MemberChangeError;
+
+/** The invite as stored: its role and scope are checked again, the row may be older than the rules. */
+export interface StoredInvite extends InviteState {
+  readonly role: string;
+  readonly envScope: EnvScope;
+}
+
+/**
+ * Everything that may have changed between sending an invite and accepting it. `existingMemberRole` is the role of a
+ * member that has the invited email now, or null. The address is taken from the invite and is not an input here.
+ * Two acceptances at once are the caller's transaction: mark `accepted_at` with a conditional update.
+ */
+export function validateInviteAcceptance(
+  invite: StoredInvite,
+  existingMemberRole: string | null,
+  now: number,
+  policy: InviterPolicy,
+): readonly InviteAcceptError[] {
+  const errors: InviteAcceptError[] = [];
+  const status = inviteStatus(invite, now);
+  if (status !== 'valid') errors.push(status === 'accepted' ? 'invite_accepted' : 'invite_expired');
+  if (existingMemberRole !== null) errors.push('already_member');
+  if (!isInviteRole(invite.role)) errors.push('role_invalid');
+  errors.push(...scopeErrors(invite.role, invite.envScope));
+  if (policy.outlivesInviterRights !== true && !inviterStillMay(policy.inviter)) errors.push('inviter_lost_rights');
+  return errors;
+}
+
+function inviterStillMay(inviter: MemberRecord | null | undefined): boolean {
+  return inviter !== null && inviter !== undefined && can(inviter, 'members.manage');
 }

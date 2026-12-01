@@ -83,12 +83,12 @@ test('environment name: required, bounded, unique ignoring case', () => {
 });
 
 test('environment name: hidden characters are refused, comparison is NFC', () => {
-  for (const bad of ['stag​ing', 'stag‮ing', 'stag\u0000ing', 'stag\ting', '﻿staging', 'a b']) {
+  for (const bad of ['stag\u200bing', 'stag\u202eing', 'stag\u0000ing', 'stag\ting', '\ufeffstaging', 'a\u2028b']) {
     assert.deepEqual(validateEnvironmentName(bad, []), { ok: false, error: 'env_name_invalid_chars' }, JSON.stringify(bad));
   }
   // "é" written as e + combining accent equals the precomposed "é".
-  assert.deepEqual(validateEnvironmentName('café', ['café']), { ok: false, error: 'env_name_taken' });
-  assert.deepEqual(validateEnvironmentName('café', ['café']), { ok: false, error: 'env_name_taken' });
+  assert.deepEqual(validateEnvironmentName('cafe\u0301', ['café']), { ok: false, error: 'env_name_taken' });
+  assert.deepEqual(validateEnvironmentName('café', ['cafe\u0301']), { ok: false, error: 'env_name_taken' });
 });
 
 test('environment key', () => {
@@ -118,12 +118,15 @@ test('production is mandatory, recognised by key only, and cannot be removed', (
   assert.equal(canRemoveEnvironment({ name: 'staging', key: 'stage' }), true);
 });
 
-test('validateEnvironmentSet is linear for many environments', () => {
-  const envs = Array.from({ length: 20_000 }, (_, i) => ({ name: `env ${i}`, key: `k${i}` }));
-  const started = performance.now();
-  const errors = validateEnvironmentSet(envs);
-  assert.ok(errors.some((e) => e.code === 'production_required'));
-  assert.ok(performance.now() - started < 1500);
+test('validateEnvironmentSet reads every environment a bounded number of times', () => {
+  let reads = 0;
+  const n = 300;
+  const envs = Array.from({ length: n }, (_, i) => ({
+    get name() { reads++; return `env ${i}`; },
+    get key() { reads++; return `k${i}`; },
+  }));
+  assert.ok(validateEnvironmentSet(envs).some((e) => e.code === 'production_required'));
+  assert.ok(reads <= 10 * n, `${reads} reads of ${n} environments`);
 });
 
 test('suggestEnvironmentKey', () => {
@@ -131,4 +134,84 @@ test('suggestEnvironmentKey', () => {
   assert.equal(suggestEnvironmentKey('Pre Production Env X'), 'pre-production-e');
   assert.equal(suggestEnvironmentKey('1'), '');
   assert.equal(suggestEnvironmentKey('тест'), '');
+});
+
+const cp = (n: number): string => String.fromCodePoint(n);
+
+test('prod and production are the same environment: a company has one of them', () => {
+  assert.deepEqual(validateEnvironmentKey('production', ['prod', 'dev']), { ok: false, error: 'env_key_production_exists' });
+  assert.deepEqual(validateEnvironmentKey('prod', ['production']), { ok: false, error: 'env_key_production_exists' });
+  assert.deepEqual(validateEnvironmentKey('prod', ['prod']), { ok: false, error: 'env_key_taken' });
+  assert.deepEqual(validateEnvironmentKey('prod', ['preprod', 'prod-eu']), { ok: true });
+  assert.deepEqual(validateEnvironmentKey('prod-eu', ['prod']), { ok: true });
+  const set = [{ name: 'a', key: 'prod' }, { name: 'b', key: 'dev' }, { name: 'c', key: 'production' }];
+  assert.deepEqual(validateEnvironmentSet(set), [{ code: 'env_key', index: 2, error: 'env_key_production_exists' }]);
+  assert.deepEqual(validateEnvironmentSet([{ name: 'a', key: 'production' }]), []);
+  assert.equal(canRemoveEnvironment({ name: 'a', key: 'production' }), false);
+});
+
+// The endpoints of API.md, copied by hand: the specification is not in git. `/heartbeat` also answers as /hb (BUSINESS_LOGIC 3).
+const API_PATHS = `
+  /auth/signup /auth/verify-email /auth/login /auth/mfa /auth/password/forgot /auth/password/reset /auth/oauth/{provider}/callback
+  /me /me/sessions /me/sessions/{id} /me/mfa/setup /me/mfa/enable /me/devices /me/pairing-code /me/notification-rules
+  /orgs /orgs/{org} /orgs/{org}/members /orgs/{org}/members/{user} /orgs/{org}/invites /invites/{token}/accept
+  /orgs/{org}/api-tokens /orgs/{org}/audit /orgs/{org}/export
+  /environments /environments/{id}/copy /services /services/{id} /services/{id}/envs/{env} /services/{id}/deps /services/graph
+  /services/{id}/checks /checks/{id} /checks/test /checks/{id}/results /secrets /agents /agents/{id}
+  /heartbeat/{token} /heartbeat/{token}/start /heartbeat/{token}/finish /heartbeat/{token}/fail /hb/{token}
+  /incidents /incidents/{id} /incidents/{id}/ack /incidents/{id}/escalate /incidents/{id}/snooze /incidents/{id}/notes
+  /incidents/{id}/resolve /incidents/{id}/status-page /incidents/{id}/postmortem /incidents/{id}/postmortem/draft
+  /analytics /maintenance
+  /schedules /schedules/{id}/timeline /schedules/{id}/overrides /schedules/{id}/swap-requests /swap-requests/{id}/accept
+  /escalation-policies /escalation-policies/{id}/simulate /alert-rules /channels /channels/{id}/test /routes
+  /templates/{event}/{channel} /digest /slos /slos/{id}/budget /deploys /status-pages /status-pages/{id}/verify-domain
+  /imports/{source} /imports/{source}/apply
+  /public/v1/{page}/status /public/v1/{page}/components /public/v1/{page}/incidents /public/v1/{page}/badge.svg /public/v1/{page}/subscribe
+  /ws /agent /api/v1
+`;
+
+test('every first path segment of API.md is reserved', () => {
+  const segments = [...new Set(API_PATHS.trim().split(/ +|\n +/).map((p) => p.split('/')[1] ?? ''))].sort();
+  assert.deepEqual(segments, [
+    'agent', 'agents', 'alert-rules', 'analytics', 'api', 'auth', 'channels', 'checks', 'deploys', 'digest', 'environments',
+    'escalation-policies', 'hb', 'heartbeat', 'imports', 'incidents', 'invites', 'maintenance', 'me', 'orgs', 'public', 'routes',
+    'schedules', 'secrets', 'services', 'slos', 'status-pages', 'swap-requests', 'templates', 'ws',
+  ]);
+  for (const s of segments) assert.deepEqual(validateSlug(s), { ok: false, error: 'slug_reserved' }, s);
+});
+
+test('pages of the panel and the site are reserved; the list has no duplicates and no names that could not be slugs', () => {
+  for (const s of ['settings', 'signin', 'signup', 'sign-in', 'sign-up', 'signout', 'sign-out', 'login', 'logout', 'register', 'account', 'onboarding', 'dashboard']) {
+    assert.deepEqual(validateSlug(s), { ok: false, error: 'slug_reserved' }, s);
+  }
+  assert.equal(new Set(DEFAULT_RESERVED_SLUGS).size, DEFAULT_RESERVED_SLUGS.length);
+  for (const s of DEFAULT_RESERVED_SLUGS) assert.match(s, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  // A company name that contains a reserved word is fine.
+  for (const s of ['channels-ru', 'my-settings', 'padelapp']) assert.deepEqual(validateSlug(s), { ok: true }, s);
+});
+
+test('N6: one rule for invisible characters and separators in environment names', () => {
+  for (const c of [0xa0, 0x2028, 0x2029, 0x3000, 0x2003, 0x202f, 0x1680, 0xad, 0x200b, 0xfeff, 0xfe0f, 0x034f, 0x115f, 0x3164, 0x2800, 0x09, 0x0a, 0x7f, 0x85, 0xd800, 0xe0020]) {
+    for (const name of [`${cp(c)}staging`, `staging${cp(c)}`, `sta${cp(c)}ging`, cp(c)]) {
+      assert.deepEqual(validateEnvironmentName(name, []), { ok: false, error: 'env_name_invalid_chars' }, c.toString(16));
+    }
+  }
+  assert.deepEqual(validateEnvironmentName(' pre prod ', []), { ok: true });
+  assert.deepEqual(validateEnvironmentName(`cafe${cp(0x301)}`, []), { ok: true });
+});
+
+test('zero-width characters do not split a word when a name becomes a slug or a key', () => {
+  assert.equal(slugify(`Ac${cp(0xad)}me${cp(0x200b)}`), 'acme');
+  assert.equal(slugify(`Ac${cp(0xa0)}me${cp(0x3000)}x`), 'ac-me-x');
+  assert.equal(suggestEnvironmentKey(`sta${cp(0x200b)}ging`), 'staging');
+});
+
+test('limits of names and keys are inclusive', () => {
+  assert.deepEqual(validateEnvironmentName('x'.repeat(40), []), { ok: true });
+  assert.deepEqual(validateEnvironmentKey('a'.repeat(16), []), { ok: true });
+  assert.deepEqual(validateEnvironmentKey('ab', []), { ok: true });
+});
+
+test('slugify drops every combining mark of the Latin range', () => {
+  for (const mark of [0x300, 0x301, 0x302, 0x308, 0x336, 0x36f]) assert.equal(slugify(`bx${cp(mark)}b`), 'bxb', mark.toString(16));
 });

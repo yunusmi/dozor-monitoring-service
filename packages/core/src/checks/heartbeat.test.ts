@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateHeartbeat, parseCron } from './index.ts';
-import type { HeartbeatEvents, HeartbeatInput, HeartbeatState } from './index.ts';
+import type { HeartbeatEvents, HeartbeatInput, HeartbeatState, StartedRunRules } from './index.ts';
 
 const MIN = 60_000;
 const utc = (d: number, h: number, mi = 0): number => Date.UTC(2026, 11, d, h, mi);
-const none: HeartbeatEvents = { ping: null, start: null, finish: null, fail: null };
+const none: Omit<HeartbeatEvents, 'firstStart'> = { ping: null, start: null, finish: null, fail: null };
 const schedule = (expr: string) => {
   const p = parseCron(expr);
   assert.ok(p.ok, expr);
@@ -13,17 +13,19 @@ const schedule = (expr: string) => {
 };
 const daily = schedule('0 2 * * *');
 
-// Q-35 parameters are explicit in every call; the base case is the strictest reading.
-const input = (nowMs: number, events: Partial<HeartbeatEvents> = {}, extra: Partial<HeartbeatInput> = {}): HeartbeatInput => ({
+// Q-35 parameters are explicit in every call; the base case is the strictest reading. A run has one /start unless said otherwise.
+const input = (
+  nowMs: number,
+  events: Partial<HeartbeatEvents> = {},
+  { startCovers = 'nothing', maxRunMs = null, startClearsFail = false, ...extra }: Partial<HeartbeatInput & StartedRunRules> = {},
+): HeartbeatInput => ({
   schedule: daily,
   timeZone: 'UTC',
   graceMin: 15,
   nowMs,
-  events: { ...none, ...events },
+  events: { ...none, firstStart: events.start ?? null, ...events },
   sinceMs: utc(1, 0),
-  maxRunMs: null,
-  startSatisfiesDeadline: false,
-  startClearsFail: false,
+  startedRun: { startCovers, maxRunMs, startClearsFail },
   dst: { overlap: 'first', gap: 'shift' },
   ...extra,
 });
@@ -152,15 +154,15 @@ test('I-2: equal timestamps: /fail wins', () => {
 
 test('I-4: does /start satisfy the deadline (parameter)', () => {
   const events = { start: utc(1, 2, 1) };
-  assert.equal(state(utc(1, 2, 10), events, { startSatisfiesDeadline: false }), 'running');
-  assert.equal(state(utc(1, 2, 16), events, { startSatisfiesDeadline: false }), 'missed'); // never finished, deadline passed
-  assert.equal(state(utc(1, 2, 16), events, { startSatisfiesDeadline: true }), 'running');
-  assert.equal(state(utc(1, 9), events, { startSatisfiesDeadline: true }), 'running');
-  assert.equal(evaluateHeartbeat(input(utc(1, 9), events, { startSatisfiesDeadline: true })).deadlineMs, utc(2, 2, 15));
+  assert.equal(state(utc(1, 2, 10), events, { startCovers: 'nothing' }), 'running');
+  assert.equal(state(utc(1, 2, 16), events, { startCovers: 'nothing' }), 'missed'); // never finished, deadline passed
+  assert.equal(state(utc(1, 2, 16), events, { startCovers: 'own_fires' }), 'running');
+  assert.equal(state(utc(1, 9), events, { startCovers: 'own_fires' }), 'running');
+  assert.equal(evaluateHeartbeat(input(utc(1, 9), events, { startCovers: 'own_fires' })).deadlineMs, utc(2, 2, 15));
   assert.equal(evaluateHeartbeat(input(utc(1, 2, 10), events)).deadlineMs, utc(1, 2, 15));
   // a start alone does not make the next cycle ok
-  assert.equal(state(utc(2, 2, 5), events, { startSatisfiesDeadline: true }), 'running');
-  assert.equal(state(utc(2, 2, 5), { start: utc(1, 2, 1), finish: utc(1, 2, 2) }, { startSatisfiesDeadline: true }), 'late');
+  assert.equal(state(utc(2, 2, 5), events, { startCovers: 'own_fires' }), 'running');
+  assert.equal(state(utc(2, 2, 5), { start: utc(1, 2, 1), finish: utc(1, 2, 2) }, { startCovers: 'own_fires' }), 'late');
 });
 
 test('I-4: does /start after /fail clear the failure (parameter)', () => {
@@ -174,9 +176,9 @@ test('I-4: does /start after /fail clear the failure (parameter)', () => {
 test('I-4: maxRunMs: too long is missed, boundary is not; null means unlimited', () => {
   const events = { start: utc(1, 2, 0) };
   assert.equal(state(utc(1, 5), events), 'missed'); // never finished, past the deadline
-  assert.equal(state(utc(1, 5), events, { startSatisfiesDeadline: true }), 'running');
-  assert.equal(state(utc(1, 3), events, { startSatisfiesDeadline: true, maxRunMs: 60 * MIN }), 'running');
-  const r = evaluateHeartbeat(input(utc(1, 3) + 1, events, { startSatisfiesDeadline: true, maxRunMs: 60 * MIN }));
+  assert.equal(state(utc(1, 5), events, { startCovers: 'own_fires' }), 'running');
+  assert.equal(state(utc(1, 3), events, { startCovers: 'own_fires', maxRunMs: 60 * MIN }), 'running');
+  const r = evaluateHeartbeat(input(utc(1, 3) + 1, events, { startCovers: 'own_fires', maxRunMs: 60 * MIN }));
   assert.equal(r.state, 'missed');
   assert.equal(r.deadlineMs, utc(1, 3));
 });
@@ -213,4 +215,101 @@ test('a schedule that never fires has no deadline and stays ok', () => {
   assert.equal(r.state, 'ok');
   assert.equal(r.deadlineMs, null);
   assert.equal(r.dueFireMs, null);
+});
+
+const COVERS = ['nothing', 'own_fires', 'whole_run'] as const;
+
+test('a /start of the same millisecond as the end of a run does not open a run', () => {
+  const t = utc(1, 2, 5);
+  for (const startCovers of COVERS) {
+    assert.equal(state(utc(1, 2, 10), { start: t, finish: t }, { startCovers }), 'ok');
+    assert.equal(state(utc(1, 2, 10), { start: t, ping: t }, { startCovers }), 'ok');
+    assert.equal(state(utc(1, 2, 10), { start: t + 1, finish: t }, { startCovers }), 'running');
+    assert.equal(state(utc(2, 2, 10), { start: t - 1, finish: t }, { startCovers }), 'late');
+  }
+});
+
+test('a /start older than the last success is neither a signal nor a run', () => {
+  for (const startCovers of COVERS) {
+    const r = evaluateHeartbeat(input(utc(1, 9), { start: utc(1, 2, 1), finish: utc(1, 2, 20) }, { startCovers, maxRunMs: MIN }));
+    assert.equal(r.state, 'ok');
+    assert.equal(r.dueFireMs, utc(2, 2));
+    // fires lie between the /start and the success: the reference is the success
+    const s = schedule('0 * * * *');
+    const hourly = evaluateHeartbeat(input(utc(1, 4, 5), { start: utc(1, 2, 1), finish: utc(1, 4, 1) }, { startCovers, schedule: s }));
+    assert.equal(hourly.state, 'ok');
+    assert.equal(hourly.dueFireMs, utc(1, 5));
+  }
+});
+
+test('a failure followed by a success is over, also when a new run has started since', () => {
+  const events = { fail: utc(1, 2, 1), ping: utc(1, 2, 5), start: utc(1, 2, 7) };
+  assert.equal(state(utc(1, 2, 10), events), 'running');
+  assert.equal(state(utc(1, 2, 10), { ...events, start: utc(1, 2, 3) }), 'ok');
+  assert.equal(state(utc(1, 2, 10), { ...events, finish: utc(1, 2, 8) }), 'ok');
+});
+
+test('a /start that a /fail has ended neither clears the failure nor satisfies a fire', () => {
+  for (const startCovers of COVERS) {
+    const r = evaluateHeartbeat(input(utc(1, 2, 10), { start: utc(1, 2, 1), fail: utc(1, 2, 5) }, { startCovers, startClearsFail: true }));
+    assert.equal(r.state, 'failed');
+    assert.equal(r.dueFireMs, utc(1, 2));
+    assert.equal(r.deadlineMs, utc(1, 2, 15));
+  }
+});
+
+test('flapping: a job that fails and is retried alternates failed and running, never ok', () => {
+  const rules = { startClearsFail: true };
+  for (let m = 1; m < 12; m += 2) {
+    assert.equal(state(utc(1, 2, m), { fail: utc(1, 2, m), start: utc(1, 2, m - 1) }, rules), 'failed');
+    assert.equal(state(utc(1, 2, m + 1), { fail: utc(1, 2, m), start: utc(1, 2, m + 1) }, rules), 'running');
+  }
+});
+
+test('broken input throws instead of reading as "nothing is overdue"', () => {
+  const now = utc(1, 3);
+  const i = input(now);
+  const missing = undefined as unknown as number;
+  for (const bad of [NaN, Infinity, -1, 8.64e15, missing]) {
+    assert.throws(() => evaluateHeartbeat({ ...i, nowMs: bad }), RangeError, `now ${bad}`);
+    assert.throws(() => evaluateHeartbeat({ ...i, sinceMs: bad }), RangeError, `since ${bad}`);
+    for (const kind of ['ping', 'start', 'finish', 'fail', 'firstStart'] as const) {
+      assert.throws(() => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: bad } }), /events\.\w+ is not a time/, `${kind} ${bad}`);
+    }
+  }
+  for (const bad of [NaN, Infinity, -1, missing]) assert.throws(() => evaluateHeartbeat({ ...i, graceMin: bad }), RangeError, `grace ${bad}`);
+  for (const bad of [NaN, Infinity, 0, -1, missing]) {
+    const startedRun = { ...i.startedRun, maxRunMs: bad };
+    assert.throws(() => evaluateHeartbeat({ ...i, startedRun }), RangeError, `maxRunMs ${bad}`);
+  }
+  for (const part of [{ startCovers: undefined }, { startCovers: 'everything' }, { startClearsFail: undefined }]) {
+    const startedRun = { ...i.startedRun, ...part } as unknown as StartedRunRules;
+    assert.throws(() => evaluateHeartbeat({ ...i, startedRun }), RangeError, JSON.stringify(part));
+  }
+  for (const dst of [undefined, null, {}, { overlap: 'first' }, { gap: 'skip' }, { overlap: 'x', gap: 'skip' }, { overlap: 'first', gap: 'x' }]) {
+    assert.throws(() => evaluateHeartbeat({ ...i, dst: dst as unknown as HeartbeatInput['dst'] }), RangeError, JSON.stringify(dst));
+  }
+  // the edges that are valid
+  assert.equal(state(utc(1, 2), { start: utc(1, 2) }, { maxRunMs: 1, graceMin: 0 }), 'running');
+  assert.equal(state(utc(1, 2) + 1, { start: utc(1, 2) }, { maxRunMs: 1, graceMin: 0 }), 'missed');
+  assert.equal(state(0, {}, { sinceMs: 0 }), 'ok');
+  assert.equal(state(utc(1, 3), { start: utc(1, 2) }, { startCovers: 'whole_run', maxRunMs: Number.MAX_SAFE_INTEGER }), 'running');
+});
+
+test('firstStart must belong to the open run, otherwise the age of the run is unknown', () => {
+  const start = utc(1, 2, 30);
+  const bad: Partial<HeartbeatEvents>[] = [
+    { start, firstStart: null },
+    { start, firstStart: start + 1 }, // later than the latest /start
+    { start, firstStart: utc(1, 0) - 1 }, // before since
+    { start, firstStart: utc(1, 2, 10), finish: utc(1, 2, 10) }, // not later than the end of the previous run
+    { start, firstStart: utc(1, 2, 10), ping: utc(1, 2, 20) },
+    { start, firstStart: utc(1, 2, 10), fail: utc(1, 2, 20) },
+  ];
+  for (const events of bad) assert.throws(() => state(utc(1, 3), events), /firstStart/, JSON.stringify(events));
+  assert.equal(state(utc(1, 2, 31), { start, firstStart: start, finish: start - 1 }), 'running');
+  assert.equal(state(utc(1, 1), { start: utc(1, 0), firstStart: utc(1, 0) }), 'running'); // both at since
+  // without an open run the value is not used
+  assert.equal(state(utc(1, 2, 31), { start, firstStart: null, finish: start }), 'ok');
+  assert.equal(state(utc(1, 2, 31), { ping: start, firstStart: utc(1, 2) }), 'ok');
 });

@@ -25,8 +25,8 @@ export { THRESHOLD_METRICS, thresholdDirection, evaluateThreshold, validateThres
 export type { SslEvaluation } from './ssl.ts';
 export { sslDaysLeft, evaluateSsl } from './ssl.ts';
 export type { CronSchedule, CronParseResult, DstPolicy } from './cron.ts';
-export { parseCron, nextFire, previousFire, isValidTimeZone, canonicalTimeZone, canEverFire } from './cron.ts';
-export type { HeartbeatState, HeartbeatEvents, HeartbeatInput, HeartbeatEvaluation } from './heartbeat.ts';
+export { parseCron, nextFire, previousFire, firesInZone, isDstPolicy, isValidTimeZone, canonicalTimeZone, canEverFire } from './cron.ts';
+export type { HeartbeatState, HeartbeatEvents, StartedRunRules, HeartbeatInput, HeartbeatEvaluation } from './heartbeat.ts';
 export { evaluateHeartbeat } from './heartbeat.ts';
 export type { TimeoutBounds, HeartbeatConfig } from './config.ts';
 export {

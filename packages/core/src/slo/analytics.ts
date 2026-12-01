@@ -3,7 +3,7 @@
 
 import { addDays, dayNumber, firstDayOfMonthIndex, localDayExists, localTime, monthIndex, startOfLocalDay } from './day.ts';
 import type { DayKey } from './day.ts';
-import { assertFinite, invalid, SloError } from './errors.ts';
+import { assertArray, assertBoolean, assertFinite, assertObject, invalid, SloError } from './errors.ts';
 
 export interface IncidentRecord {
   readonly id: string;
@@ -130,15 +130,23 @@ function inRange(ms: number, p: Period): boolean {
   return ms >= p.fromMs && ms < p.toMs;
 }
 
+const MAX_PERIOD_MS = 3660 * 86_400_000;
+
 function assertPeriod(p: Period, name: string): void {
+  assertObject(p, name);
   assertFinite(p.fromMs, `${name}.fromMs`);
   assertFinite(p.toMs, `${name}.toMs`);
   if (p.toMs <= p.fromMs) throw invalid(`${name} must be a non-empty range`);
+  if (p.toMs - p.fromMs > MAX_PERIOD_MS) throw invalid(`${name} must not be longer than 3660 days`);
 }
 
 /** The period the comparison is made against. See PreviousPeriodSpec. */
 export function previousPeriod(period: Period, timeZone: string, spec: PreviousPeriodSpec): Period {
   assertPeriod(period, 'period');
+  assertObject(spec, 'previous');
+  if (spec.kind !== 'explicit' && spec.kind !== 'same_length' && spec.kind !== 'local_days' && spec.kind !== 'local_months') {
+    throw invalid('unknown kind of the previous period');
+  }
   if (spec.kind === 'explicit') {
     const p = { fromMs: spec.fromMs, toMs: spec.toMs };
     assertPeriod(p, 'previous');
@@ -169,6 +177,10 @@ interface Stats {
 }
 
 function validateIncident(i: IncidentRecord): void {
+  assertObject(i, 'incident');
+  // undefined must not silently mean "not raised during maintenance"
+  assertBoolean(i.maintenance, 'incident.maintenance');
+  if (i.ackedBy !== null && typeof i.ackedBy !== 'string') throw invalid('ackedBy must be a string or null');
   if (i.severity !== 'warning' && i.severity !== 'critical') throw new SloError('unknown_severity', `unknown severity ${String(i.severity)}`);
   assertFinite(i.startedAtMs, 'startedAtMs');
   if (i.ackedAtMs !== null) assertFinite(i.ackedAtMs, 'ackedAtMs');
@@ -194,8 +206,12 @@ function isNight(minuteOfDay: number, from: number, to: number): boolean {
 
 export function computeAnalytics(input: AnalyticsInput): Analytics {
   const { period, timeZone, night, noisy } = input;
-  assertPeriod(period, 'period');
   const prevPeriod = previousPeriod(period, timeZone, input.previous);
+  assertObject(night, 'night');
+  assertObject(noisy, 'noisy');
+  assertArray(input.incidents, 'incidents');
+  assertArray(input.alerts, 'alerts');
+  assertArray(input.pages, 'pages');
   const minuteOk = (m: number): boolean => Number.isInteger(m) && m >= 0 && m <= 1439;
   if (!minuteOk(night.fromMinuteOfDay) || !minuteOk(night.toMinuteOfDay) || night.fromMinuteOfDay === night.toMinuteOfDay) {
     throw invalid('night minutes must be integers in 0..1439 and differ');
@@ -207,8 +223,15 @@ export function computeAnalytics(input: AnalyticsInput): Analytics {
     throw invalid('maintenanceIncidents must be include or exclude');
   }
   for (const i of input.incidents) validateIncident(i);
-  for (const a of input.alerts) assertFinite(a.atMs, 'alert.atMs');
-  for (const p of input.pages) assertFinite(p.atMs, 'page.atMs');
+  for (const a of input.alerts) {
+    assertObject(a, 'alert');
+    assertFinite(a.atMs, 'alert.atMs');
+    assertBoolean(a.suppressed, 'alert.suppressed');
+  }
+  for (const p of input.pages) {
+    assertObject(p, 'page');
+    assertFinite(p.atMs, 'page.atMs');
+  }
 
   const counted = input.incidents.filter((i) => input.maintenanceIncidents === 'include' || !i.maintenance);
   const ownNow = counted.filter((i) => inRange(i.startedAtMs, period));

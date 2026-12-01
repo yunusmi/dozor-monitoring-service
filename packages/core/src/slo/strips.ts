@@ -5,7 +5,7 @@
 import { addDays, dayNumber, weekdayOf } from './day.ts';
 import type { DayKey } from './day.ts';
 import { TARGET_SCALE } from './budget.ts';
-import { assertCounts, invalid } from './errors.ts';
+import { assertArray, assertBoolean, assertCounts, assertObject, invalid } from './errors.ts';
 import { uptimePercent } from './sli.ts';
 
 export type StripState = 'none' | 'up' | 'degraded' | 'down';
@@ -25,6 +25,8 @@ export interface DayCell {
 
 /** Heat map length of mockup K6. */
 export const HEATMAP_DAYS = 91;
+/** Longest strip or heat map. */
+export const MAX_STRIP_DAYS = 3660;
 
 function assertDownBelow(v: number): void {
   if (!Number.isInteger(v) || v < 1 || v > TARGET_SCALE) throw invalid('downBelowMilli must be an integer in 1..100000');
@@ -47,10 +49,12 @@ export function classify(good: number, total: number, downBelowMilli: number): S
  * A day after `endDay` or a duplicate day is an error; days older than the range are ignored.
  */
 export function fillDays(days: readonly DayAggregate[], endDay: DayKey, count: number): DayCell[] {
-  if (!Number.isInteger(count) || count <= 0) throw invalid('count must be a positive integer');
+  if (!Number.isInteger(count) || count <= 0 || count > MAX_STRIP_DAYS) throw invalid(`count must be an integer in 1..${MAX_STRIP_DAYS}`);
+  assertArray(days, 'days');
   const end = dayNumber(endDay);
   const byDay = new Map<DayKey, DayAggregate>();
   for (const d of days) {
+    assertObject(d, 'day');
     if (dayNumber(d.day) > end) throw invalid(`day ${d.day} is after endDay ${endDay}`);
     assertCounts(d.good, d.total);
     if (byDay.has(d.day)) throw invalid(`duplicate day ${d.day}`);
@@ -68,7 +72,7 @@ export function fillDays(days: readonly DayAggregate[], endDay: DayKey, count: n
 export interface StripBar {
   readonly fromDay: DayKey;
   readonly toDay: DayKey;
-  /** Days in the bar; the oldest (anchor 'end') or newest (anchor 'start') bar may be shorter. */
+  /** Days in the bar; the oldest (anchor 'end'), the newest (anchor 'start') or both (epoch) may be shorter. */
   readonly days: number;
   readonly good: number;
   readonly total: number;
@@ -88,6 +92,13 @@ export interface UptimeStrip {
 
 const SEVERITY: Record<StripState, number> = { none: 0, up: 1, degraded: 2, down: 3 };
 
+/**
+ * Where bars begin (Q-09). 'end': the newest bar ends at endDay and the oldest may be short. 'start': the oldest bar is
+ * full and the newest may be short. Both regroup the days into other bars every day. An epoch keeps them: a bar begins
+ * on every daysPerBar-th day from (and before) `epochDay`, whatever endDay is.
+ */
+export type StripAnchor = 'end' | 'start' | { readonly epochDay: DayKey };
+
 export interface StripParams {
   readonly days: readonly DayAggregate[];
   readonly endDay: DayKey;
@@ -95,8 +106,8 @@ export interface StripParams {
   readonly windowDays: number;
   /** Q-09. */
   readonly daysPerBar: number;
-  /** Q-09. 'end': the newest bar ends at endDay and the oldest may be short; 'start': the oldest bar is full and the newest may be short. */
-  readonly anchor: 'end' | 'start';
+  /** Q-09. */
+  readonly anchor: StripAnchor;
   /** Q-09. 'worst_day': the worst state of the bar's days; 'pooled': classified from the pooled counts (agrees with the percentage). */
   readonly barState: 'worst_day' | 'pooled';
   /** false while `endDay` is still running: the bar holding it is marked partial. */
@@ -104,17 +115,28 @@ export interface StripParams {
   readonly downBelowMilli: number;
 }
 
+/** Length of the first bar when it is short, otherwise 0. */
+function headDays(anchor: StripAnchor, firstDay: number, windowDays: number, daysPerBar: number): number {
+  if (anchor === 'start') return 0;
+  if (anchor === 'end') return windowDays % daysPerBar;
+  if (typeof anchor !== 'object' || anchor === null || typeof anchor.epochDay !== 'string') {
+    throw invalid('anchor must be end, start or an epoch day');
+  }
+  const ahead = (dayNumber(anchor.epochDay) - firstDay) % daysPerBar;
+  return ahead < 0 ? ahead + daysPerBar : ahead;
+}
+
 /** Bars of up to `daysPerBar` days over the last `windowDays` days. */
 export function buildUptimeStrip(input: StripParams): UptimeStrip {
   const { windowDays, daysPerBar, downBelowMilli } = input;
   if (!Number.isInteger(daysPerBar) || daysPerBar <= 0) throw invalid('daysPerBar must be a positive integer');
-  if (input.anchor !== 'end' && input.anchor !== 'start') throw invalid('anchor must be end or start');
   if (input.barState !== 'worst_day' && input.barState !== 'pooled') throw invalid('barState must be worst_day or pooled');
+  assertBoolean(input.endDayComplete, 'endDayComplete');
   assertDownBelow(downBelowMilli);
   const cells = fillDays(input.days, input.endDay, windowDays);
-  const first = input.anchor === 'start' ? 0 : cells.length % daysPerBar;
+  const first = headDays(input.anchor, dayNumber(input.endDay) - windowDays + 1, windowDays, daysPerBar);
   const cuts: number[] = [];
-  if (input.anchor === 'end' && first > 0) cuts.push(0);
+  if (first > 0) cuts.push(0);
   for (let i = first; i < cells.length; i += daysPerBar) cuts.push(i);
   const bars: StripBar[] = [];
   let allGood = 0;
@@ -169,6 +191,7 @@ export function buildHeatmap(input: {
   endDayComplete: boolean;
   downBelowMilli: number;
 }): HeatmapCell[] {
+  assertBoolean(input.endDayComplete, 'endDayComplete');
   return fillDays(input.days, input.endDay, input.count).map((c) => ({
     day: c.day,
     weekday: weekdayOf(c.day),

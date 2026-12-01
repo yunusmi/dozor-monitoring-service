@@ -18,11 +18,12 @@ export interface Layer {
   readonly restrictions?: readonly Restriction[];
 }
 
+/** Replaces whoever the primary layer puts on call; the reserve layer is never overridden (Q-32). */
 export interface Override {
   readonly id: string;
-  /** 'swap' overrides come from an accepted swap request and always beat 'manual' ones (see overlap order in schedule.ts). */
+  /** 'swap' overrides come from an accepted swap request. The kind does not decide which of two overlapping overrides wins (Q-44). */
   readonly kind: 'manual' | 'swap';
-  /** Creation instant: the order of overlapping overrides needs it. */
+  /** Creation instant. Of two overlapping overrides the one created later wins (Q-44, see schedule.ts). */
   readonly createdAt: number;
   readonly userId: string;
   readonly startsAt: number;
@@ -38,16 +39,15 @@ export interface Vacation {
 }
 
 /**
- * Product decisions that are still open (Q-32, Q-40). They have no default on purpose: every schedule says what it means.
+ * Product decisions that are still open (Q-40). They have no default on purpose: every schedule says what it means,
+ * and a missing or unknown value makes the schedule invalid.
  */
 export interface ScheduleRules {
-  /** Q-32. 'sunday0': 0 = Sunday .. 6 = Saturday. 'iso': 1 = Monday .. 7 = Sunday. */
-  readonly dowNumbering: 'sunday0' | 'iso';
-  /** Q-32. Whether overrides replace only the primary layer or every layer. */
-  readonly overridesApplyTo: 'primary' | 'all_layers';
-  /** Q-40. Which of two overlapping manual overrides wins: the one created later or the shorter one. */
-  readonly overlapWinner: 'newer' | 'narrower';
-  /** Q-40. Whether one person may be in both the primary and the reserve layer (validation reports it when 'forbid'). */
+  /**
+   * Q-40. Whether one person may be primary and reserve at the same moment. 'forbid' acts on the actual assignment
+   * (vacations and overrides applied), not on who is listed where: at such a moment the reserve is an explicit nobody
+   * ('same_as_primary'), and a swap that would produce it is refused. Being listed in both layers is fine.
+   */
   readonly samePersonBothLayers: 'allow' | 'forbid';
 }
 
@@ -55,7 +55,7 @@ export interface Schedule {
   readonly id: string;
   /** IANA zone; handoffs happen at its wall-clock time. */
   readonly timezone: string;
-  /** Numbered as `rules.dowNumbering` says. */
+  /** ISO weekday (Q-32): 1 = Monday .. 7 = Sunday. */
   readonly handoffDow: number;
   /** "HH:MM" or "HH:MM:SS" local. */
   readonly handoffTime: string;
@@ -70,8 +70,11 @@ export interface Schedule {
   readonly vacations: readonly Vacation[];
 }
 
-/** invalid_schedule: zone, handoff time/day or anchor date is malformed or inconsistent; the engine never guesses midnight or 1970. */
-export type NobodyReason = 'no_layer' | 'invalid_layer' | 'invalid_schedule' | 'all_on_vacation';
+/**
+ * invalid_schedule: zone, handoff time/day, anchor date or rules are malformed or inconsistent; the engine never guesses midnight or 1970.
+ * same_as_primary: the reserve would be the primary person and the schedule forbids that.
+ */
+export type NobodyReason = 'no_layer' | 'invalid_layer' | 'invalid_schedule' | 'all_on_vacation' | 'same_as_primary';
 
 /** Half-open [start, end), epoch ms. userId null = nobody is on call (see `nobody`). */
 export interface Segment {

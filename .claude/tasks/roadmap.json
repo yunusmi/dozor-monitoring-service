@@ -864,7 +864,7 @@
         ".github/workflows/ci.yml",
         "infra/dev/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "docker compose up gives working Postgres 16 + Timescale and Redis",
         "CI runs lint, typecheck, test",
@@ -876,9 +876,9 @@
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
         "round 1 fixes and RabbitMQ merged (117c207): verified on a fresh throwaway stand by the executor; CI never ran on GitHub; check-diff 8 files OK"
       ],
-      "review": "round 1: changes requested, I1-I6",
+      "review": "round 2: nothing critical in roles and isolation; N1 health check cannot tell an old volume, N2 slot admin deletes the RabbitMQ administrator, N3 cleanup removes foreign things",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "agent-T-021",
       "claimedAt": "2026-12-01T11:27:40.224Z"
     },

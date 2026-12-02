@@ -1,7 +1,15 @@
+/* Handoff A2: grid 56px 20px 1fr, gap 12, min-height 52; time 12px neutral-400; dot 10px with a 1px ring; a 1px neutral-800 line runs down. */
 .dz-timeline { list-style: none; margin: 0; padding: 0; }
-.dz-tl-row { display: grid; grid-template-columns: 56px 12px 1fr; column-gap: var(--space-3); align-items: start; padding: var(--space-2) 0; }
-.dz-tl-time { font-size: 11px; font-variant-numeric: tabular-nums; font-family: var(--font-mono); color: var(--color-neutral-400); padding-top: 2px; }
-.dz-tl-dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--color-neutral-600); }
-.dz-tl-key .dz-tl-dot { background: var(--color-accent); box-shadow: var(--glow-dot); }
-.dz-tl-title { font-size: 13px; }
-.dz-tl-detail { margin-top: 1px; font-size: 11px; color: var(--color-neutral-400); }
+.dz-tl-row { display: grid; grid-template-columns: 56px 20px minmax(0, 1fr); gap: 12px; min-height: 52px; }
+.dz-tl-row:last-child { min-height: 0; }
+.dz-tl-time { font-size: 12px; color: var(--color-neutral-400); font-variant-numeric: tabular-nums; padding-top: 2px; }
+.dz-tl-rail { display: flex; flex-direction: column; align-items: center; }
+.dz-tl-dot { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; box-sizing: border-box; background: var(--color-bg); border: 1px solid var(--color-neutral-500); }
+.dz-tl-key .dz-tl-dot { background: var(--color-accent); border-color: var(--color-accent); }
+.dz-tl-done .dz-tl-dot { background: var(--color-accent-700); border-color: var(--color-accent-400); }
+.dz-tl-line { flex: 1; width: 1px; background: var(--color-neutral-800); }
+.dz-tl-row:last-child .dz-tl-line { display: none; }
+.dz-tl-body { display: flex; flex-direction: column; gap: 2px; padding-bottom: 14px; }
+.dz-tl-title { font-size: 14px; }
+.dz-tl-detail { font-size: 12px; color: var(--color-neutral-400); }
+@media (forced-colors: active) { .dz-tl-dot { forced-color-adjust: none; border-color: CanvasText; background: Canvas; } .dz-tl-key .dz-tl-dot { background: Highlight; border-color: Highlight; } }

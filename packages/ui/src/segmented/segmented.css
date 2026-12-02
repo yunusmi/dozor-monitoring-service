@@ -13,3 +13,6 @@
 .dz-seg-opt:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
 .dz-seg-opt:not(:has(input:checked)):not(:has(input:disabled)):hover { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
 .dz-seg-opt:has(input:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .dz-seg-opt:has(input:checked) { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}

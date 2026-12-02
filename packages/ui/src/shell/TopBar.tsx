@@ -16,7 +16,7 @@ export function TopBar({ leading, title, actions, className }: TopBarProps) {
   return (
     <header className={cx('dz-topbar', className)}>
       {leading}
-      <p className="dz-topbar-title">{title}</p>
+      <div className="dz-topbar-title">{title}</div>
       {actions !== undefined && <div className="dz-topbar-actions">{actions}</div>}
     </header>
   );

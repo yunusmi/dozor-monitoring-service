@@ -1,14 +1,21 @@
+/* Handoff: healthy = neutral-500, degraded = accent-600, problem = accent + glow 0 0 10px accent. */
 .dz-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }
-/* healthy: neutral, quiet */
 .dz-dot-healthy { background: var(--color-neutral-500); }
-/* degraded: a ring, a different shape from the solid dots, in accent-700/600 */
-.dz-dot-degraded { background: transparent; box-shadow: inset 0 0 0 2px var(--color-accent-600); }
-/* problem: accent dot with glow (README "Семантика шагов") */
+.dz-dot-degraded { background: var(--color-accent-600); }
 .dz-dot-problem { background: var(--color-accent); box-shadow: var(--glow-dot); }
 .dz-dot-unknown { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-neutral-600); }
+/* Cue that does not rely on colour (cue="shape", Q-45): a problem dot carries a thin ring, so healthy (plain dot) and problem differ in shape. */
+.dz-dot-cue.dz-dot-problem { outline: 1px solid var(--color-accent); outline-offset: 2px; }
 .dz-dot-pulse { animation: dz-pulse 1.6s infinite; }
 @keyframes dz-pulse {
   0% { box-shadow: var(--glow-dot), 0 0 0 0 color-mix(in srgb, var(--color-accent) 60%, transparent); }
   100% { box-shadow: var(--glow-dot), 0 0 0 10px transparent; }
 }
 @media (prefers-reduced-motion: reduce) { .dz-dot-pulse { animation: none; } }
+@media (forced-colors: active) {
+  .dz-dot { forced-color-adjust: none; }
+  .dz-dot-healthy { background: CanvasText; }
+  .dz-dot-degraded { background: transparent; box-shadow: inset 0 0 0 2px CanvasText; }
+  .dz-dot-problem { background: Highlight; box-shadow: none; outline: 2px solid Highlight; outline-offset: 2px; }
+  .dz-dot-unknown { box-shadow: inset 0 0 0 1px GrayText; }
+}

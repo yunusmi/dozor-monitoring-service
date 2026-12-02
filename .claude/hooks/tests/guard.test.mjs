@@ -393,9 +393,26 @@ describe('G-WORKTREE: a subagent from the main checkout takes one worktree', () 
     expect(res, 'deny', 'G-WORKTREE');
     assert.ok(!fs.existsSync(path.join(other, '.claude')));
   });
+  it('a subagent may not run the release script in any spelling, nor remove or move a worktree', () => {
+    for (const cmd of [
+      `node scripts/harness/worktree-claims.mjs release ${bashPath(wt)}`,
+      'node ./scripts/harness/worktree-claims.mjs list',
+      'cd scripts/harness && node worktree-claims.mjs release x',
+      'pnpm exec node scripts/harness/worktree-claims.mjs release x',
+    ]) {
+      const res = bash(cmd, sub('s7'));
+      assert.ok(res.rules.includes('G-HARNESS') && res.decision !== 'allow', `${cmd}: ${res.decision} ${res.rules}`);
+    }
+    for (const cmd of [`git worktree remove --force ${bashPath(wt)}`, `git worktree move ${bashPath(wt)} ${bashPath(path.join(tmp, 'moved'))}`, 'git worktree prune'])
+      expect(bash(cmd, sub('s7')), 'deny', 'G-WORKTREE');
+    expect(bash('git worktree list', sub('s7')), 'allow');
+    const r = runGuard({ tool_name: 'Bash', tool_input: { command: `node scripts/harness/worktree-claims.mjs release ${bashPath(wt)}` }, ...sub('s7') });
+    assert.match(`${r.stdout}${r.stderr}`, /G-HARNESS/);
+    assert.notEqual(r.status === 0 && !/"permissionDecision":"ask"/.test(r.stdout), true, 'never a silent pass');
+  });
   it('the orchestrator releases a claim with worktree-claims.mjs', () => {
     const cli = path.join(HERE, '..', '..', '..', 'scripts', 'harness', 'worktree-claims.mjs');
-    const r = spawnSync(process.execPath, [cli, 'release', wt], { cwd: repo, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [cli, '--repo', repo, 'release', wt], { cwd: repo, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /released/);
     assert.ok(!Object.keys(saved()).some((k) => k.toLowerCase() === wt.replace(/\\/g, '/').toLowerCase()));

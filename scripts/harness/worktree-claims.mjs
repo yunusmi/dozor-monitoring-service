@@ -3,17 +3,24 @@
 //   node scripts/harness/worktree-claims.mjs list
 //   node scripts/harness/worktree-claims.mjs release <worktree path>   (before another agent takes over the task)
 // The claims live in <main checkout>/.claude/state/worktree-claims.json (git-ignored). Subagents may not run this: the guard
-// refuses them every change of the harness state.
+// treats any call that names this script as a harness change (G-HARNESS), which it denies to subagents.
+// The repository is the one this script belongs to, not the current directory.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CLAIMS_FILE, readClaims, withClaimsLock } from '../../.claude/hooks/lib/policy.mjs';
 
 const norm = (p) => path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '');
 const same = (a, b) => (process.platform === 'win32' ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b));
 
+// --repo <path> only for the harness tests; by default the repository of this script
+const repoAt = process.argv.indexOf('--repo');
+const repoArg = repoAt > 1 ? process.argv.splice(repoAt, 2)[1] : null;
+
 function mainCheckout() {
-  const out = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+  const own = repoArg ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const out = execFileSync('git', ['-C', own, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
   const first = out.split('\n').find((l) => l.startsWith('worktree '));
   if (!first) throw new Error('not inside a git repository');
   return fs.realpathSync.native(first.slice(9));

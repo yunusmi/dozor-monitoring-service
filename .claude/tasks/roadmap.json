@@ -396,19 +396,27 @@
       "owns": [
         ".claude/hooks/**",
         ".claude/settings.json",
-        ".claude/harness.config.json"
+        ".claude/harness.config.json",
+        "scripts/harness/worktree-claims.mjs",
+        ".claude/skills/orchestrate/SKILL.md"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
         "no new failing harness tests",
-        "a subagent started in the main checkout may enter the first worktree it touches and no other (claims in .claude/state/worktree-claims.json); a worktree taken by another agent stays foreign; the reviewer may change into any worktree and writes nothing; the main session is unchanged; an unreadable or locked claims file refuses (owner chose this on 2026-12-02)"
+        "a subagent started in the main checkout may enter the first worktree it touches and no other (claims in .claude/state/worktree-claims.json); a worktree taken by another agent stays foreign; the reviewer may change into any worktree and writes nothing; the main session is unchanged; an unreadable or locked claims file refuses (owner chose this on 2026-12-02)",
+        "B1 (older hole): a subagent may delete or move a directory that CONTAINS worktrees (rm -rf .claude/worktrees, mv of it) or .git/worktrees; deny writes whose target contains a foreign worktree, .git/worktrees as a harness path",
+        "the N1 rule for worktree-claims.mjs blocks reads of the file too; narrow it to running a script under scripts/harness (globs and variables in the script argument count)",
+        "deny git worktree add --force and check git update-ref as mutating for subagents",
+        "parser gaps: cd -P, cd --, cd \"$W\", cd .. && cd <wt>, UNC paths"
       ],
       "evidence": [
         "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures",
         "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN",
-        "2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped"
+        "2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped",
+        "2026-12-02 claims review round 2 (N1-N6 and worktree remove/move): all harness tests 2275 pass, 0 fail, 2 skipped",
+        "2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait"
       ],
       "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
       "blockers": [],
@@ -908,7 +916,8 @@
         "apps/admin/vitest.config.ts",
         "apps/status/vitest.config.ts",
         "apps/site/vitest.config.ts",
-        ".npmrc"
+        ".npmrc",
+        "packages/database/src/tooling/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -19,6 +19,7 @@ import type { FlapParams } from './flapping.ts';
 import { acknowledge } from './fsm.ts';
 import type { AlertWake, OpenParams } from './opening.ts';
 import type { QuorumParams, Round } from './quorum.ts';
+import { carriesFor } from './grouping.ts';
 import { decideRound } from './round.ts';
 import type { RoundInput, RoundParams } from './round.ts';
 import type { Incident } from './types.ts';
@@ -40,7 +41,6 @@ const raises: readonly OpenParams['severityRaise'][] = [
 
 const randomParams = (rnd: Rng): RoundParams => ({
   severityRaise: pick(rnd, ...raises),
-  escalationDelayMs: pick<number | null>(rnd, 60_000, 300_000),
   ownVsGrouping: pick(rnd, 'own_first', 'group_first_absorb_own', 'group_first_keep_own'),
   groupIntoMutedRoot: pick(rnd, 'group', 'open_own'),
   muteExistingDuringWindow: bool(rnd),
@@ -50,10 +50,14 @@ const randomParams = (rnd: Rng): RoundParams => ({
   recoveryForMaintenance: bool(rnd),
   ackOnResolve: pick(rnd, 'leave_null', 'set_resolved_at'),
 });
-const randomQuorum = (rnd: Rng): QuorumParams => ({
+const ALL_READINGS = ['too_few_or_could_confirm', 'could_confirm', 'not_counted'] as const;
+// The readings of Q-55 under which a missing location never makes a round healthy.
+const MONOTONE = ['too_few_or_could_confirm', 'could_confirm'] as const;
+const randomQuorum = (rnd: Rng, readings: readonly QuorumParams['whenSilent'][] = ALL_READINGS): QuorumParams => ({
   minLocations: pick(rnd, 1, 2, 3),
   underProvisioned: pick(rnd, 'block', 'use_available'),
   agentWithClouds: pick(rnd, 'confirms_alone', 'counts_as_location', 'never_confirms'),
+  whenSilent: pick(rnd, ...readings),
 });
 const randomFlap = (rnd: Rng): FlapParams => {
   const n = pick(rnd, 1, 2, 3);
@@ -96,6 +100,7 @@ test('N4: a round that confirms the failure never closes, a round that closes ne
       dependency: { kind: 'graph', dependsOn: new Map([['svc-1', ['svc-db']]]) },
       maintenanceWindows: bool(rnd) ? [window(0, 2_000_000)] : [],
       newIncidentId: 'inc-new',
+      escalation: { kind: 'gap', ms: pick(rnd, 0, 300_000) },
       params: randomParams(rnd),
     };
     const d = decideRound(input);
@@ -118,7 +123,7 @@ test('N4: no oscillation with a constant set of failing locations, whoever fails
   for (let n = 0; n < 500; n++) {
     const clouds = spec(rnd, pick(rnd, 0, 1, 2, 3, 4), 'F.');
     const agents = spec(rnd, clouds === '' ? pick(rnd, 1, 2) : pick(rnd, 0, 1), 'F.');
-    const quorum = randomQuorum(rnd);
+    const quorum = randomQuorum(rnd, MONOTONE);
     const world = new World({ checks: [check()], params: randomParams(rnd), quorum, flap: randomFlap(rnd) });
     let opens = 0;
     for (let i = 1; i <= 40; i++) {
@@ -174,10 +179,8 @@ function story(seed: number): { world: World; config: WorldConfig; acks: number 
       ['svc-api', ['svc-db']],
       ['svc-web', ['svc-api']],
     ]),
-    windows: bool(rnd)
-      ? [window(start, start + 300_000, pick(rnd, 'svc-db', 'svc-api', 'svc-web'))]
-      : [],
-    gapsMs: [params.escalationDelayMs ?? 300_000, 120_000, 0, 60_000],
+    windows: bool(rnd) ? [window(start, start + 300_000, pick(rnd, 'svc-db', 'svc-api', 'svc-web'))] : [],
+    gapsMs: [pick(rnd, 0, 60_000, 300_000), 120_000, 0, 60_000],
     escalate: {
       muteExistingDuringWindow: params.muteExistingDuringWindow,
       manualWhenAcknowledged: pick(rnd, 'allow', 'refuse'),
@@ -229,6 +232,10 @@ function story(seed: number): { world: World; config: WorldConfig; acks: number 
       assert.ok(d.outcome.action === 'update' || d.outcome.action === 'group', label);
       const speaker = world.store.get(d.outcome.change.incidentId);
       assert.deepEqual([speaker.maintenance, speaker.groupedInto, speaker.lastNotifiedAt === null], [false, null, false], label);
+      // F2: whatever is absorbed is absorbed into something that pages somebody and will page further.
+      for (const i of world.store.open().filter((x) => x.groupedInto !== null && x.status === 'triggered')) {
+        assert.ok(carriesFor(world.rootOf(i), i, false), `${label}: ${i.id} is silenced by ${i.groupedInto}`);
+      }
       if (c.severity === 'critical') assert.equal(d.outcome.alert.wake, 'done', label);
     }
     checkNothingLost(world, config, `seed ${seed}, end`);
@@ -277,7 +284,15 @@ test('random stories: invariants hold, escalations are never lost, nobody is wok
     }
   }
   // Not vacuous: everything the engine can say was said.
-  for (const reason of ['opened', 'repeat', 'escalation', 'recovery', 'critical_in_quiet_root', 'maintenance_ended', 'severity_raised', 'dependency_closed']) {
+  for (const reason of [
+    'opened',
+    'repeat',
+    'escalation',
+    'recovery',
+    'critical_in_quiet_root',
+    'maintenance_ended',
+    'severity_raised',
+  ]) {
     assert.ok((total.get(reason) ?? 0) > 10, `${reason}: ${total.get(reason)}`);
   }
   assert.ok(acks > 100);
@@ -288,7 +303,12 @@ test('every decision committed twice is refused the second time, and decided aga
   let refused = 0;
   for (let n = 0; n < 300; n++) {
     const params = { ...randomParams(rnd), ownVsGrouping: 'own_first' } as const;
-    const config: WorldConfig = { checks: [check({ serviceId: 'svc-api' })], params, flap: { n: 1, m: 1 }, gapsMs: [60_000, 60_000] };
+    const config: WorldConfig = {
+      checks: [check({ serviceId: 'svc-api' })],
+      params,
+      flap: { n: 1, m: 1 },
+      gapsMs: [60_000, 60_000],
+    };
     const world = new World({ ...config, dependsOn: new Map([['svc-api', ['svc-1']]]) });
     const status = pick(rnd, 'triggered', 'acknowledged');
     const root = incident({
@@ -392,6 +412,7 @@ test('the arrival order of results and a late duplicate do not change the decisi
         dependency: { kind: 'resolved', rootIncidentId: null },
         maintenanceWindows: [],
         newIncidentId: 'x',
+        escalation: { kind: 'none' },
         params: roundParams(),
       });
     assert.deepEqual(run(shuffled), run(base));

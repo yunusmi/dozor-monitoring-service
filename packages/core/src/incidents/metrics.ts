@@ -1,5 +1,5 @@
-import { cmp, isFiniteNumber, isPositive } from "./types.ts";
-import type { Incident, IncidentEventDraft } from "./types.ts";
+import { cmp, isFiniteNumber, isPositive } from './types.ts';
+import type { Incident, IncidentEventDraft } from './types.ts';
 
 // The clocks of two hosts may disagree: a duration is never negative, and a broken number is no duration.
 function duration(from: number, to: number | null): number | null {
@@ -7,12 +7,12 @@ function duration(from: number, to: number | null): number | null {
 }
 
 // MTTA = acked_at - started_at; null until acknowledged.
-export function timeToAck(incident: Pick<Incident, "startedAt" | "ackedAt">): number | null {
+export function timeToAck(incident: Pick<Incident, 'startedAt' | 'ackedAt'>): number | null {
   return duration(incident.startedAt, incident.ackedAt);
 }
 
 // MTTR = resolved_at - started_at; null until resolved.
-export function timeToResolve(incident: Pick<Incident, "startedAt" | "resolvedAt">): number | null {
+export function timeToResolve(incident: Pick<Incident, 'startedAt' | 'resolvedAt'>): number | null {
   return duration(incident.startedAt, incident.resolvedAt);
 }
 
@@ -39,20 +39,18 @@ export interface DeployLink {
 }
 
 export type DeployLinkResult =
-  | { readonly status: "linked"; readonly link: DeployLink }
-  | { readonly status: "none" }
-  | { readonly status: "invalid_params" };
+  { readonly status: 'linked'; readonly link: DeployLink } | { readonly status: 'none' } | { readonly status: 'invalid_params' };
 
-// "Possibly caused by deploy": the latest deploy in the same environment, of a related service, that happened
+// 'Possibly caused by deploy': the latest deploy in the same environment, of a related service, that happened
 // at most `windowMs` before the incident started. Q-23 is open (30 min or 2 h), so the window is required.
 export function findDeployLink(input: {
-  incident: Pick<Incident, "envId" | "startedAt">;
+  incident: Pick<Incident, 'envId' | 'startedAt'>;
   relatedServiceIds: ReadonlySet<string>;
   deploys: readonly Deploy[];
   windowMs: number;
 }): DeployLinkResult {
   const { incident, windowMs } = input;
-  if (!isPositive(windowMs) || !isFiniteNumber(incident.startedAt)) return { status: "invalid_params" };
+  if (!isPositive(windowMs) || !isFiniteNumber(incident.startedAt)) return { status: 'invalid_params' };
   let best: Deploy | null = null;
   for (const d of input.deploys) {
     const age = incident.startedAt - d.at;
@@ -60,18 +58,18 @@ export function findDeployLink(input: {
     if (!(age >= 0 && age <= windowMs)) continue;
     if (best === null || d.at > best.at || (d.at === best.at && cmp(d.id, best.id) > 0)) best = d;
   }
-  if (best === null) return { status: "none" };
+  if (best === null) return { status: 'none' };
   return {
-    status: "linked",
+    status: 'linked',
     link: {
       deployId: best.id,
       version: best.version,
       minutesBefore: Math.floor((incident.startedAt - best.at) / 60_000),
       event: {
-        type: "note",
+        type: 'note',
         at: incident.startedAt,
         actorId: null,
-        data: { kind: "possible_deploy", deployId: best.id, version: best.version },
+        data: { kind: 'possible_deploy', deployId: best.id, version: best.version },
       },
     },
   };

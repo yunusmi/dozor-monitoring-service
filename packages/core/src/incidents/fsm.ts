@@ -1,4 +1,4 @@
-import { expectOf, firstInvalid, isFiniteNumber, isId, isNullOr, isValidIncident, oneOf } from './types.ts';
+import { brokenColumn, expectOf, firstInvalid, isFiniteNumber, isId, isNullOr, oneOf } from './types.ts';
 import type {
   Expect,
   Incident,
@@ -38,9 +38,7 @@ export interface Changed extends IncidentChange {
 }
 
 export type TransitionResult =
-  | Changed
-  | { readonly kind: 'no_change'; readonly incident: Incident; readonly reason: NoChangeReason }
-  | TransitionFailed;
+  Changed | { readonly kind: 'no_change'; readonly incident: Incident; readonly reason: NoChangeReason } | TransitionFailed;
 
 export const transitionError = (
   code: TransitionError['code'],
@@ -61,17 +59,18 @@ export function applied(
 }
 
 // Clocks of two hosts may disagree; a duration is never negative.
-const elapsed = (from: number, to: number): number => Math.max(0, to - from);
+const elapsed = (from: number, to: number): number | null => (isFiniteNumber(from) ? Math.max(0, to - from) : null);
 
 // triggered -> acknowledged. A repeat is "no change"; acking a resolved incident is illegal.
 // Status and the cancellation of all timers are one decision, so they are applied in one transaction. It depends on the
 // status alone: a concurrent repeat, raise or escalation never makes an ack fail.
 export function acknowledge(incident: Incident, input: { at: number; actorId: string }): TransitionResult {
-  const field = firstInvalid([
-    ['incident', isValidIncident(incident)],
-    ['at', isFiniteNumber(input.at)],
-    ['actorId', isId(input.actorId)],
-  ]);
+  const field =
+    brokenColumn(incident) ??
+    firstInvalid([
+      ['at', isFiniteNumber(input.at)],
+      ['actorId', isId(input.actorId)],
+    ]);
   if (field !== null) return transitionError('invalid_input', 'ack', incident.status, field);
   if (incident.status === 'acknowledged') return { kind: 'no_change', incident, reason: 'already_applied' };
   if (incident.status === 'resolved') return transitionError('illegal_transition', 'ack', incident.status);
@@ -106,14 +105,15 @@ export interface ResolveInput {
 
 // triggered|acknowledged -> resolved. Resolving a resolved incident is "no change". It depends on the status alone.
 export function resolve(incident: Incident, input: ResolveInput): TransitionResult {
-  const field = firstInvalid([
-    ['incident', isValidIncident(incident)],
-    ['at', isFiniteNumber(input.at)],
-    ['reason', oneOf(input.reason, 'auto', 'manual', 'orphaned')],
-    ['actorId', isId(input.actorId) || (input.actorId === null && input.reason !== 'manual')],
-    ['ackOnResolve', isAckOnResolve(input.ackOnResolve)],
-    ['roundAt', isNullOr(input.roundAt, isFiniteNumber)],
-  ]);
+  const field =
+    brokenColumn(incident) ??
+    firstInvalid([
+      ['at', isFiniteNumber(input.at)],
+      ['reason', oneOf(input.reason, 'auto', 'manual', 'orphaned')],
+      ['actorId', isId(input.actorId) || (input.actorId === null && input.reason !== 'manual')],
+      ['ackOnResolve', isAckOnResolve(input.ackOnResolve)],
+      ['roundAt', isNullOr(input.roundAt, isFiniteNumber)],
+    ]);
   if (field !== null) return transitionError('invalid_input', 'resolve', incident.status, field);
   if (incident.status === 'resolved') return { kind: 'no_change', incident, reason: 'already_applied' };
   const patch: IncidentPatch = { status: 'resolved', resolvedAt: input.at, escalateAt: null, closedRoundAt: input.roundAt };

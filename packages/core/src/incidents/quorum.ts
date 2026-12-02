@@ -1,4 +1,4 @@
-import { isBool, isCount, isFiniteNumber, isId, oneOf } from './types.ts';
+import { isBool, isCount, isFiniteNumber, isId, isNullOr, oneOf } from './types.ts';
 
 export type RunOutcome = 'ok' | 'fail' | 'no_data';
 export type LocationSource = 'cloud' | 'agent';
@@ -23,12 +23,28 @@ export interface LocationResult {
 export interface Round {
   // The scheduled instant; identifies the round of the check and environment.
   readonly at: number;
-  // From this instant on a location that has not reported counts as no_data.
+  // From this instant on a location that has not reported counts as no_data. At most MAX_ROUND_SPAN_MS after `at`.
   readonly deadlineAt: number;
   readonly expected: readonly ExpectedLocation[];
-  // Results of locations that are not expected are ignored.
+  // Results of locations that are not expected are ignored; any number of them, they are read in one pass.
   readonly results: readonly LocationResult[];
+  // The verdict stored when the round was decided (RoundDecision.judged.verdict, written in the same transaction as the
+  // cursor), null while it is not decided. A decided round is never judged again: a result that arrives after the decision
+  // changes neither the decision nor the flapping window of later rounds.
+  readonly verdict: RoundVerdict | null;
 }
+
+// A heartbeat round may wait for its grace time; a round open longer than this is broken.
+export const MAX_ROUND_SPAN_MS = 3_600_000;
+
+// Q-55, open: what a location that did not report says when the round did not confirm the failure.
+//  - "too_few_or_could_confirm": the round is blind when fewer locations reported than the quorum needs, or when the
+//    silent ones could have confirmed the failure. Never closes on partial evidence; an incident may stay open while a
+//    location stays silent (the round says "blind").
+//  - "could_confirm": blind only when the silent ones could have confirmed the failure.
+//  - "not_counted": a silent location is simply not counted (the letter of Q-43); blind only when nobody reported. A location
+//    that drops out now and then during a 2-of-3 failure closes and reopens the incident.
+export type WhenSilent = 'too_few_or_could_confirm' | 'could_confirm' | 'not_counted';
 
 // What to do when fewer locations are selected than min_locations (e.g. 1 selected, min 2); always reported as misconfigured.
 //  - "block": the quorum can never be met, the incident is not opened.
@@ -45,12 +61,14 @@ export interface QuorumParams {
   readonly minLocations: number;
   readonly underProvisioned: UnderProvisionedPolicy;
   readonly agentWithClouds: AgentWithClouds;
+  readonly whenSilent: WhenSilent; // Q-55
 }
 
 // fail: confirmed by the required number of distinct locations. unconfirmed: somebody failed, too few to confirm.
-// ok: nobody failed. blind: too few locations reported to tell, or the missing ones could have confirmed the failure.
-// For a fixed set of failing locations and any pattern of missing reports, "fail" and "ok"/"unconfirmed" exclude each other:
-// the rule is monotone in the failing locations, and a missing location may turn a round blind but never healthy.
+// ok: nobody failed. blind: the round cannot tell (see WhenSilent).
+// Under "too_few_or_could_confirm" and "could_confirm", for a fixed set of failing locations and any pattern of missing
+// reports, "fail" and "ok"/"unconfirmed" exclude each other: the rule is monotone in the failing locations, and a missing
+// location may turn a round blind but never healthy. "not_counted" gives that up on purpose.
 export type RoundVerdict = 'fail' | 'unconfirmed' | 'ok' | 'blind';
 
 export interface JudgedRound {
@@ -70,24 +88,28 @@ export type RoundJudgement =
   | { readonly status: 'invalid'; readonly field: string };
 
 export const MAX_LOCATIONS = 64;
-export const MAX_RESULTS = 1024;
 
 export function invalidQuorumField(p: QuorumParams): string | null {
   if (!isCount(p.minLocations, 1)) return 'quorum.minLocations';
   if (!oneOf(p.underProvisioned, 'block', 'use_available')) return 'quorum.underProvisioned';
   if (!oneOf(p.agentWithClouds, 'confirms_alone', 'counts_as_location', 'never_confirms')) return 'quorum.agentWithClouds';
+  if (!oneOf(p.whenSilent, 'too_few_or_could_confirm', 'could_confirm', 'not_counted')) return 'quorum.whenSilent';
   return null;
 }
 
-function invalidRoundField(r: Round): string | null {
+export const isVerdict = (v: unknown): v is RoundVerdict => oneOf(v, 'fail', 'unconfirmed', 'ok', 'blind');
+
+export function invalidRoundField(r: Round): string | null {
   if (!isFiniteNumber(r.at)) return 'round.at';
-  if (!isFiniteNumber(r.deadlineAt) || r.deadlineAt < r.at) return 'round.deadlineAt';
+  if (!isFiniteNumber(r.deadlineAt) || r.deadlineAt < r.at || r.deadlineAt - r.at > MAX_ROUND_SPAN_MS) return 'round.deadlineAt';
+  if (!isNullOr(r.verdict, isVerdict)) return 'round.verdict';
+  if (r.verdict !== null) return null; // decided: only its instant and its verdict are read
   const validExpected = (e: ExpectedLocation): boolean =>
     isId(e.location) && oneOf(e.source, 'cloud', 'agent') && isBool(e.offline);
   if (r.expected.length < 1 || r.expected.length > MAX_LOCATIONS || !r.expected.every(validExpected)) return 'round.expected';
   if (new Set(r.expected.map((e) => e.location)).size !== r.expected.length) return 'round.expected';
-  const validResult = (x: LocationResult): boolean => isId(x.location) && oneOf(x.outcome, 'ok', 'fail', 'no_data');
-  return r.results.length > MAX_RESULTS || !r.results.every(validResult) ? 'round.results' : null;
+  const validResult = (x: LocationResult): boolean => isId(x?.location) && oneOf(x.outcome, 'ok', 'fail', 'no_data');
+  return r.results.every(validResult) ? null : 'round.results';
 }
 
 interface Seen {
@@ -96,12 +118,19 @@ interface Seen {
   readonly outcome: RunOutcome;
 }
 
-// One entry per distinct location. A location reported twice counts once; when the reports disagree, a failure wins over an
-// ok and an ok over no_data, whatever the order of arrival.
-function seenLocation(e: ExpectedLocation, results: readonly LocationResult[]): Seen {
-  const own = e.offline ? [] : results.filter((r) => r.location === e.location).map((r) => r.outcome);
-  const outcome = own.includes('fail') ? 'fail' : own.includes('ok') ? 'ok' : 'no_data';
-  return { source: e.source, reported: e.offline || own.length > 0, outcome };
+// One entry per distinct location, in one pass over the results. A location reported twice counts once; when the reports
+// disagree, a failure wins over an ok and an ok over no_data, whatever the order of arrival.
+function seenLocations(round: Round): Seen[] {
+  const rank: Readonly<Record<RunOutcome, number>> = { no_data: 0, ok: 1, fail: 2 };
+  const best = new Map<string, RunOutcome>();
+  for (const r of round.results) {
+    const before = best.get(r.location);
+    if (before === undefined || rank[r.outcome] > rank[before]) best.set(r.location, r.outcome);
+  }
+  return round.expected.map((e) => {
+    const outcome = e.offline ? undefined : best.get(e.location);
+    return { source: e.source, reported: e.offline || outcome !== undefined, outcome: outcome ?? 'no_data' };
+  });
 }
 
 interface Counts {
@@ -112,7 +141,7 @@ interface Counts {
 export function judgeRound(round: Round, now: number, params: QuorumParams): RoundJudgement {
   const field = invalidQuorumField(params) ?? invalidRoundField(round) ?? (isFiniteNumber(now) ? null : 'at');
   if (field !== null) return { status: 'invalid', field };
-  const locations = round.expected.map((e) => seenLocation(e, round.results));
+  const locations = seenLocations(round);
   if (now < round.deadlineAt && locations.some((l) => !l.reported)) return { status: 'pending', decideAt: round.deadlineAt };
 
   const count = (...outcomes: RunOutcome[]): Counts => {
@@ -124,27 +153,27 @@ export function judgeRound(round: Round, now: number, params: QuorumParams): Rou
   const missing = count('no_data');
   const mode = params.agentWithClouds;
   const agentOnly = all.cloud === 0;
-  // A blocked quorum requires more locations than there are, so it is never met.
   // The locations the quorum is counted over. Without clouds there is no quorum: any agent confirms.
   const inQuorum = (c: Counts): number => (agentOnly ? c.agent : mode === 'counts_as_location' ? c.cloud + c.agent : c.cloud);
   const selected = inQuorum(all);
   const misconfigured = !agentOnly && selected < params.minLocations;
   const blocked = misconfigured && params.underProvisioned === 'block';
   const required = agentOnly ? 1 : misconfigured && !blocked ? selected : params.minLocations;
-  const confirms = (c: Counts): boolean =>
-    inQuorum(c) >= required || (mode === 'confirms_alone' && c.agent >= 1);
+  // A blocked quorum requires more locations than there are, so it is never met.
+  const confirms = (c: Counts): boolean => inQuorum(c) >= required || (mode === 'confirms_alone' && c.agent >= 1);
 
+  const silent = params.whenSilent;
+  const nobodyReported = missing.cloud + missing.agent === locations.length;
   const tooFewReported = inQuorum(count('ok', 'fail')) < Math.min(required, selected);
   const missingCouldConfirm = confirms({ cloud: failing.cloud + missing.cloud, agent: failing.agent + missing.agent });
   // The quorum cannot be met at all, so "not confirmed" would say nothing about the check.
   const cannotJudge = blocked && inQuorum(failing) > 0;
-  const verdict = confirms(failing)
-    ? 'fail'
-    : tooFewReported || missingCouldConfirm || cannotJudge
-      ? 'blind'
-      : failing.cloud + failing.agent > 0
-        ? 'unconfirmed'
-        : 'ok';
+  const blind =
+    nobodyReported ||
+    cannotJudge ||
+    (silent !== 'not_counted' && missingCouldConfirm) ||
+    (silent === 'too_few_or_could_confirm' && tooFewReported);
+  const verdict = confirms(failing) ? 'fail' : blind ? 'blind' : failing.cloud + failing.agent > 0 ? 'unconfirmed' : 'ok';
   return {
     status: 'judged',
     verdict,

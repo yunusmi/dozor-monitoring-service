@@ -1,10 +1,27 @@
-import { cmp, isValidIncident } from './types.ts';
+import { brokenColumn, cmp, SPEAKING } from './types.ts';
 import type { Incident } from './types.ts';
 
 // Either the dependency graph (service -> services it depends on), or a root already resolved by the caller.
 export type DependencyInput =
   | { readonly kind: 'graph'; readonly dependsOn: ReadonlyMap<string, readonly string[]> }
   | { readonly kind: 'resolved'; readonly rootIncidentId: string | null };
+
+const RANK: Readonly<Record<string, number>> = { warning: 1, critical: 2 };
+
+// Whether `root` carries the alarm of `own` (group_first_absorb_own): somebody is being paged by it and will be paged
+// further - triggered, not muted (`rootMuted`: the label, or a window that mutes it), not absorbed itself, its timer armed
+// (its plan goes on), and at least as severe. Anything else and the own incident speaks for itself.
+export function carriesFor(root: Incident | null, own: Incident, rootMuted: boolean): boolean {
+  return (
+    root !== null &&
+    root.status === 'triggered' &&
+    !rootMuted &&
+    !root.maintenance &&
+    root.groupedInto === null &&
+    root.escalateAt !== null &&
+    (RANK[root.severity] ?? 0) >= (RANK[own.severity] ?? 3)
+  );
+}
 
 // Services reachable through "depends on" edges, excluding the start. Safe on cycles. A service is expanded
 // further only if `expand` allows it (used to stop at healthy services).
@@ -49,7 +66,7 @@ export function findRoot(input: {
   accepts: (root: Incident) => boolean;
 }): Incident | null {
   const { serviceId, open, dependency } = input;
-  const usable = (i: Incident): boolean => i.id !== input.ownId && isValidIncident(i) && input.accepts(i);
+  const usable = (i: Incident): boolean => i.id !== input.ownId && brokenColumn(i, ...SPEAKING) === null && input.accepts(i);
   const speakers = (list: readonly Incident[]): Incident[] => [...new Set(list.map((i) => speaker(i, open)))].filter(usable);
   if (dependency.kind === 'resolved') {
     return speakers(open.filter((i) => i.id === dependency.rootIncidentId && i.id !== input.ownId))[0] ?? null;

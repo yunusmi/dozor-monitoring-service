@@ -3,15 +3,17 @@ import { test } from 'node:test';
 import { incident, scope, window } from './fixtures.ts';
 import { decideMaintenanceLift, isSuppressedByMaintenance, isSuppressedForServices, mutedUntil } from './maintenance.ts';
 import type { LiftParams, MuteScope } from './maintenance.ts';
+import type { EscalationGap } from './types.ts';
 
 const none: unknown = undefined;
 const AT = 5_000_000;
-const lp: LiftParams = { onWindowEnd: 'lift_and_notify', escalationDelayMs: 300_000 };
+const lp: LiftParams = { onWindowEnd: 'lift_and_notify' };
+const gap = { kind: 'gap', ms: 300_000 } as const;
 const w = (over: Partial<ReturnType<typeof window>> = {}) => ({ ...window(AT - 10, AT + 10), ...over });
 const label = incident({ maintenance: true, lastNotifiedAt: null });
 
 const lift = (over: Partial<Parameters<typeof decideMaintenanceLift>[0]> = {}) =>
-  decideMaintenanceLift({ at: AT, incident: label, stillFailing: true, mute: scope(), params: lp, ...over });
+  decideMaintenanceLift({ at: AT, incident: label, stillFailing: true, mute: scope(), escalation: gap, params: lp, ...over });
 
 test('after the window the label is lifted, the incident notifies and escalation is armed: the whole decision', () => {
   const patch = { maintenance: false, lastNotifiedAt: AT, escalateAt: AT + 300_000 };
@@ -38,7 +40,7 @@ test('after the window the label is lifted, the incident notifies and escalation
 });
 
 test('without an escalation policy only the notification happens', () => {
-  const r = lift({ params: { ...lp, escalationDelayMs: null } });
+  const r = lift({ escalation: { kind: 'none' } });
   assert.deepEqual(r.kind === 'changed' && [r.patch, r.timers], [{ maintenance: false, lastNotifiedAt: AT }, []]);
 });
 
@@ -47,12 +49,29 @@ test('the timer is armed for the step after the last one sent', () => {
   assert.deepEqual(r.kind === 'changed' && r.timers.map((t) => t.kind === 'schedule' && t.index), [3]);
 });
 
-test('an acknowledged or absorbed incident loses the label but nobody is woken', () => {
-  for (const over of [{ status: 'acknowledged', ackedAt: 1 }, { groupedInto: 'inc-9' }] as const) {
-    const r = lift({ incident: { ...label, ...over } });
-    const got = r.kind === 'changed' && [r.patch, r.events.map((e) => e.type), r.timers, r.notify];
-    assert.deepEqual(got, [{ maintenance: false }, ['note'], [], false]);
-  }
+test('an acknowledged or absorbed incident loses the label but nobody is woken; the absorbed one keeps a waiting timer', () => {
+  const acked = lift({ incident: { ...label, status: 'acknowledged', ackedAt: 1 } });
+  const got = acked.kind === 'changed' && [acked.patch, acked.events.map((e) => e.type), acked.timers, acked.notify];
+  assert.deepEqual(got, [{ maintenance: false }, ['note'], [], false]);
+  const absorbed = lift({ incident: { ...label, groupedInto: 'inc-9' } });
+  const timer = { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: AT + 300_000, index: 1 };
+  assert.deepEqual(absorbed.kind === 'changed' && [absorbed.patch, absorbed.timers, absorbed.notify], [
+    { maintenance: false, escalateAt: AT + 300_000 },
+    [timer],
+    false,
+  ]);
+});
+
+test('F1: a wait of 0 after the lift is legal; an unknown or broken policy lifts anyway and arms the timer for now', () => {
+  const armedAt = (escalation: EscalationGap) => {
+    const r = lift({ escalation });
+    return r.kind === 'changed' ? [r.patch.escalateAt, r.notify] : r.kind;
+  };
+  assert.deepEqual(armedAt({ kind: 'gap', ms: 0 }), [AT, true]);
+  assert.deepEqual(armedAt({ kind: 'unknown' }), [AT, true]);
+  assert.deepEqual(armedAt({ kind: 'gap', ms: -1 }), [AT, true]);
+  assert.deepEqual(armedAt({ kind: 'gap', ms: 86_400_001 }), [AT, true]);
+  assert.deepEqual(armedAt({ kind: 'gap', ms: 86_400_000 }), [AT + 86_400_000, true]);
 });
 
 test('nothing happens inside the window, when the check is healthy again, or by policy', () => {
@@ -70,13 +89,10 @@ test('nothing happens inside the window, when the check is healthy again, or by 
 test('N11: invalid input is a typed error that names the field', () => {
   const bad: [Partial<Parameters<typeof decideMaintenanceLift>[0]>, string][] = [
     [{ at: NaN }, 'at'],
-    [{ incident: incident({ startedAt: NaN }) }, 'incident'],
+    [{ incident: incident({ escalationLevel: NaN }) }, 'incident'],
     [{ stillFailing: none as boolean }, 'stillFailing'],
     [{ mute: { ...scope(), suppressWhen: none as 'any_service' } }, 'mute.suppressWhen'],
     [{ params: { ...lp, onWindowEnd: none as 'keep_muted' } }, 'params.onWindowEnd'],
-    [{ params: { ...lp, escalationDelayMs: 0 } }, 'params.escalationDelayMs'],
-    [{ params: { ...lp, escalationDelayMs: NaN } }, 'params.escalationDelayMs'],
-    [{ params: { ...lp, escalationDelayMs: none as null } }, 'params.escalationDelayMs'],
   ];
   for (const [over, field] of bad) {
     const error = { code: 'invalid_input', action: 'lift', from: 'triggered', field };
@@ -121,7 +137,11 @@ test('mutedUntil: the first unsuppressed instant, across adjacent, overlapping a
   const overlapping = [w(), window(AT + 5, AT + 30), window(AT + 30, AT + 40), window(AT + 41, AT + 50)];
   assert.equal(mutedUntil(scope(overlapping), AT), AT + 40);
   assert.equal(mutedUntil(scope([w(), window(AT - 5, AT + 3, 'svc-9')]), AT), AT + 10);
-  const two: MuteScope = { windows: [w(), window(AT - 5, AT + 3, 'svc-2')], serviceIds: ['svc-1', 'svc-2'], suppressWhen: 'all_services' };
+  const two: MuteScope = {
+    windows: [w(), window(AT - 5, AT + 3, 'svc-2')],
+    serviceIds: ['svc-1', 'svc-2'],
+    suppressWhen: 'all_services',
+  };
   assert.equal(mutedUntil(two, AT), AT + 3);
   assert.equal(mutedUntil({ ...two, suppressWhen: 'any_service' }, AT), AT + 10);
   assert.equal(mutedUntil(scope([w()]), NaN), null);

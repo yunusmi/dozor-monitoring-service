@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { incident } from './fixtures.ts';
 import { acknowledge, resolve } from './fsm.ts';
 import type { ResolveInput } from './fsm.ts';
-import { isValidIncident } from './types.ts';
+import { brokenColumn, isValidIncident } from './types.ts';
 import type { Incident } from './types.ts';
 
 const none: unknown = undefined;
@@ -45,8 +45,14 @@ test('ack of a resolved incident is a typed illegal transition; bad input names 
   for (const actorId of ['', none as string]) {
     assert.deepEqual(acknowledge(incident(), { at: 1, actorId }), error('invalid_input', 'ack', 'triggered', 'actorId'));
   }
-  const broken = incident({ escalateAt: NaN });
-  assert.deepEqual(acknowledge(broken, { at: 1, actorId: 'u' }), error('invalid_input', 'ack', 'triggered', 'incident'));
+  // F5: an ack needs the id and the status alone - a row broken anywhere else is still acknowledged.
+  const broken = incident({ escalateAt: NaN, startedAt: NaN, lastAlertAt: NaN, severity: none as 'critical' });
+  const acked = acknowledge(broken, { at: 1, actorId: 'u' });
+  assert.deepEqual(acked.kind === 'changed' && [acked.patch.status, acked.events[0]?.data], ['acknowledged', { mttaMs: null }]);
+  for (const bad of [incident({ id: '' }), incident({ status: none as 'triggered' })]) {
+    const r = acknowledge(bad, { at: 1, actorId: 'u' });
+    assert.equal(r.kind === 'error' && r.error.field?.startsWith('incident.'), true);
+  }
 });
 
 test('durations are never negative when the clocks of two hosts disagree', () => {
@@ -99,14 +105,24 @@ test('resolve is idempotent and validates every input', () => {
   }
   assert.equal(resolve(incident(), { ...manual, reason: 'auto', actorId: null, roundAt: null }).kind, 'changed');
   assert.equal(resolve(incident(), { ...manual, reason: 'orphaned', actorId: null }).kind, 'changed');
-  const broken = resolve(incident({ startedAt: NaN }), manual);
-  assert.equal(broken.kind === 'error' && broken.error.field, 'incident');
+  // F5: a person can always end an incident whose row is broken anywhere but in its id and status.
+  const broken = resolve(incident({ startedAt: NaN, lastAlertAt: NaN, kind: none as 'check', escalationLevel: NaN }), manual);
+  assert.deepEqual(broken.kind === 'changed' && [broken.patch.status, broken.events[0]?.data], [
+    'resolved',
+    { reason: 'manual', mttrMs: null },
+  ]);
+  const noStatus = resolve(incident({ status: none as 'triggered' }), manual);
+  assert.equal(noStatus.kind === 'error' && noStatus.error.field, 'incident.status');
 });
 
-test('N11: a row with a missing column, a NaN or an unknown value is not an incident', () => {
+test('N11: a row with a missing column, a NaN or an unknown value is not an incident; each decision names the column', () => {
   assert.equal(isValidIncident(incident()), true);
   const all = incident({ groupedInto: 'r', escalateAt: 1, lastNotifiedAt: null, lastAlertAt: null, openedRoundAt: null });
   assert.equal(isValidIncident(all), true);
+  assert.equal(isValidIncident(incident({ kind: 'agent_offline', rootCheckId: null, agentId: 'a' })), true);
+  assert.equal(brokenColumn(incident({ escalateAt: NaN }), 'severity'), null);
+  assert.equal(brokenColumn(incident({ escalateAt: NaN }), 'severity', 'escalateAt'), 'incident.escalateAt');
+  assert.equal(brokenColumn(incident({ status: none as 'triggered' })), 'incident.status');
   const bad: Partial<Record<keyof Incident, readonly unknown[]>> = {
     id: ['', none],
     kind: ['x', none],
@@ -114,7 +130,6 @@ test('N11: a row with a missing column, a NaN or an unknown value is not an inci
     status: ['x', none],
     startedAt: [NaN, null, none],
     lastNotifiedAt: [NaN, none],
-    lastAlertAt: [NaN, none],
     escalateAt: [NaN, none],
     openedRoundAt: [NaN, none],
     escalationLevel: [-1, 0.5, NaN, null, none],

@@ -41,7 +41,37 @@ test('repeat: never notified yet; resolved; maintenance label; absorbed into a d
   assert.equal(what(dec({ lastNotifiedAt: null }, 1)), 'notify');
   assert.deepEqual(dec({ status: 'resolved' }), skip('resolved'));
   assert.deepEqual(dec({ maintenance: true }), skip('maintenance'));
-  assert.deepEqual(dec({ groupedInto: 'inc-9' }), skip('grouped'));
+  const carrying = incident({ id: 'inc-9', rootCheckId: 'chk-9', escalateAt: LATER + 1 });
+  assert.deepEqual(dec({ groupedInto: 'inc-9' }, LATER, { root: carrying }), skip('grouped'));
+});
+
+test('F3: an absorbed incident repeats again, with its own cooldown, as soon as its root does not carry the alarm', () => {
+  const root = (over: Parameters<typeof incident>[0]) =>
+    incident({ id: 'inc-9', rootCheckId: 'chk-9', escalateAt: LATER + 1, ...over });
+  for (const r of [
+    null,
+    root({ status: 'resolved' }),
+    root({ status: 'acknowledged', escalateAt: null }),
+    root({ escalateAt: null }),
+    root({ id: 'inc-other' }),
+  ]) {
+    const d = dec({ groupedInto: 'inc-9' }, LATER, { root: r });
+    assert.deepEqual(d.status === 'notify' && [d.change.patch, d.change.events, d.change.expect.groupedInto], [
+      { lastNotifiedAt: LATER, groupedInto: null },
+      [
+        { type: 'note', at: LATER, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-9' } },
+        { type: 'notified', at: LATER, actorId: null, data: { reason: 'repeat' } },
+      ],
+      'inc-9',
+    ]);
+  }
+  // The cooldown counts from its own last notification, released or not.
+  assert.deepEqual(dec({ groupedInto: 'inc-9' }, last + 1000, { root: null }), skip('cooldown', last + 5 * MINUTE_MS));
+});
+
+test('F5: a last notification from the future does not mute the repeats for good', () => {
+  assert.equal(what(dec({ lastNotifiedAt: LATER + 10 * MINUTE_MS + 1 })), 'notify');
+  assert.deepEqual(dec({ lastNotifiedAt: LATER + 10 * MINUTE_MS }), skip('cooldown', LATER + 15 * MINUTE_MS));
 });
 
 test('repeat: a window mutes an incident opened before it only by parameter (Q-29), until its end', () => {
@@ -70,6 +100,7 @@ test('N11: invalid input sends nothing and names the field', () => {
     [{ at: NaN }, 'at'],
     [{ mute: { ...scope(), suppressWhen: none as 'any_service' } }, 'mute.suppressWhen'],
     [{ checkDeleted: none as boolean }, 'checkDeleted'],
+    [{ root: incident({ id: 'inc-9', severity: none as 'critical' }) }, 'root'],
     [{ checkNoData: none as boolean }, 'checkNoData'],
     [p({ cooldownMs: { warning: 0, critical: 1 } }), 'params.cooldownMs.warning'],
     [p({ cooldownMs: { warning: 1, critical: NaN } }), 'params.cooldownMs.critical'],
@@ -80,5 +111,5 @@ test('N11: invalid input sends nothing and names the field', () => {
     [p({ repeatsWhileNoData: 'x' }), 'params.repeatsWhileNoData'],
   ];
   for (const [over, field] of bad) assert.deepEqual(dec({}, LATER, over), { status: 'invalid', field }, field);
-  assert.deepEqual(dec({ lastNotifiedAt: NaN }), { status: 'invalid', field: 'incident' });
+  assert.deepEqual(dec({ lastNotifiedAt: NaN }), { status: 'invalid', field: 'incident.lastNotifiedAt' });
 });

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { check, flapParams, incident, quorumParams, round, roundParams, seq } from './fixtures.ts';
 import type { Round } from './quorum.ts';
-import { decideRound, MAX_ROUND_SKEW_MS, MAX_ROUNDS } from './round.ts';
+import { decideRound, MAX_ROUNDS } from './round.ts';
+import { MAX_CLOCK_SKEW_MS } from './types.ts';
 import type { RoundDecision, RoundInput, RoundParams } from './round.ts';
 import type { Incident } from './types.ts';
 
@@ -22,6 +23,7 @@ const decide = (over: Partial<RoundInput> = {}): RoundDecision =>
     dependency: { kind: 'graph', dependsOn: new Map() },
     maintenanceWindows: [],
     newIncidentId: 'inc-new',
+    escalation: { kind: 'gap', ms: 300_000 },
     params: roundParams(),
     ...over,
   });
@@ -62,15 +64,13 @@ test('quorum and flapping use the same rounds', () => {
 
 test('Q-41: an unconfirmed failure in the window counts as ok, is skipped or counts as a failure', () => {
   const rounds = [round(1000, 'FF.'), round(2000, 'F..'), round(3000, 'F..'), round(4000, 'FF.')];
-  const run = (unconfirmedCountsAs: RoundParams['unconfirmedCountsAs'], list = rounds) =>
-    opens(list, P({ unconfirmedCountsAs }));
+  const run = (unconfirmedCountsAs: RoundParams['unconfirmedCountsAs'], list = rounds) => opens(list, P({ unconfirmedCountsAs }));
   assert.deepEqual([run('ok'), run('skip'), run('fail')], ['flapping_not_tripped', 'open', 'open']);
   const one = [round(1000, 'F..'), round(2000, 'FF.')];
-  assert.deepEqual([run('ok', one), run('skip', one), run('fail', one)], [
-    'flapping_not_tripped',
-    'flapping_not_tripped',
-    'open',
-  ]);
+  assert.deepEqual(
+    [run('ok', one), run('skip', one), run('fail', one)],
+    ['flapping_not_tripped', 'flapping_not_tripped', 'open'],
+  );
   // Even then the current round itself has to be confirmed.
   assert.equal(run('fail', [round(1000, 'FF.'), round(2000, 'F..')]), 'nothing_open');
 });
@@ -90,7 +90,11 @@ test('Q-27/N6: after a close the window restarts or keeps old failures, on the r
 
 test('a fixed configuration is signalled on every decision: misconfigured and blind', () => {
   const d = decide({ rounds: [round(1000, 'F'), round(2000, 'F')], openIncidents: [] });
-  assert.deepEqual(d.status === 'decided' && [d.judged.misconfigured, d.judged.verdict, d.outcome], [true, 'blind', none_('blind')]);
+  assert.deepEqual(d.status === 'decided' && [d.judged.misconfigured, d.judged.verdict, d.outcome], [
+    true,
+    'blind',
+    none_('blind'),
+  ]);
   const lowered = decide({
     rounds: [round(1000, 'F'), round(2000, 'F')],
     quorum: quorumParams({ underProvisioned: 'use_available' }),
@@ -113,15 +117,16 @@ test('every decided round moves the cursor by compare-and-set, whatever it decid
     return d.status === 'decided' && d.cursor;
   };
   const want = { checkId: 'chk-1', envId: 'prod', expect: 7_000_000, set: 8_000_000 };
-  for (const spec of ['...', 'F..', 'FFF', 'xxx']) assert.deepEqual(at(spec), want, spec);
-  assert.deepEqual(at('...', cursor(null)), { ...want, expect: null });
+  const verdicts = { '...': 'ok', 'F..': 'unconfirmed', FFF: 'fail', xxx: 'blind' } as const;
+  for (const [spec, verdict] of Object.entries(verdicts)) assert.deepEqual(at(spec), { ...want, verdict }, spec);
+  assert.deepEqual(at('...', cursor(null)), { ...want, expect: null, verdict: 'ok' });
 });
 
 test('a round not newer than the last decided one changes nothing', () => {
-  assert.deepEqual(decide(cursor(8_000_000)), { status: 'stale' });
-  assert.deepEqual(decide(cursor(8_000_001)), { status: 'stale' });
+  assert.deepEqual(decide(cursor(8_000_000)), { status: 'stale', lastRoundAt: 8_000_000 });
+  assert.deepEqual(decide(cursor(8_000_001)), { status: 'stale', lastRoundAt: 8_000_001 });
   assert.equal(brief(decide(cursor(7_999_999))), 'close');
-  assert.deepEqual(decide({ rounds: seq('FF'), openIncidents: [], ...cursor(2000) }), { status: 'stale' });
+  assert.deepEqual(decide({ rounds: seq('FF'), openIncidents: [], ...cursor(2000) }), { status: 'stale', lastRoundAt: 2000 });
 });
 
 test('N5: an incomplete round decides nothing and does not consume its instant', () => {
@@ -235,14 +240,82 @@ test('Q-31: recovery per record - maintenance records follow the parameter, the 
 });
 
 test('a corrupt record stays open and is reported; the others close', () => {
-  const broken = incident({ id: 'x', startedAt: NaN });
+  const broken = incident({ id: 'x', status: none as 'triggered' });
   const only = outcome(decide({ openIncidents: [broken] }));
   assert.deepEqual(only, { action: 'close', closed: [], notifyRecovery: false, corruptIncidentIds: ['x'] });
   const both = outcome(decide({ openIncidents: [broken, incident()] }));
   assert.deepEqual('closed' in both && [both.closed.length, both.notifyRecovery, both.corruptIncidentIds], [1, true, ['x']]);
-  // A missing opened_round_at is a missing column, not "no round".
-  const missing = outcome(decide({ openIncidents: [incident({ openedRoundAt: none as null })] }));
-  assert.deepEqual('corruptIncidentIds' in missing && missing.corruptIncidentIds, ['inc-1']);
+});
+
+// F5, F6, F8
+
+const decidedRound = (at: number, spec: string, verdict: Round['verdict']) => ({ ...round(at, spec), verdict });
+const warningsOf = (d: RoundDecision) => (d.status === 'decided' ? d.warnings : d.status);
+
+test('F5: an old undecided round with a deadline far away does not hold the newer ones; it is reported', () => {
+  const late = round(7_000_000, 'F??', 7_000_000 + 365 * 86_400_000);
+  const d = decide({ rounds: [late, round(8_000_000, '...')], ...cursor(6_000_000) });
+  assert.equal(brief(d), 'close');
+  assert.deepEqual(warningsOf(d), ['rounds[0]: round.deadlineAt']);
+  // Within the bound it is waited for, at most an hour.
+  const near = round(7_000_000, 'F??', 7_000_000 + 3_600_000);
+  assert.deepEqual(decide({ at: 7_100_000, rounds: [near, round(7_050_000, '...')], ...cursor(6_000_000) }), {
+    status: 'pending',
+    roundAt: 7_000_000,
+    decideAt: 10_600_000,
+  });
+});
+
+test('F5: a malformed round that is already decided does not block the check; it counts as blind and is reported', () => {
+  const broken = [
+    { ...round(7_000_000, 'FFF'), deadlineAt: NaN },
+    { ...round(7_500_000, ''), verdict: null },
+  ];
+  for (const [i, r] of broken.entries()) {
+    const d = decide({ rounds: [r, round(8_000_000, '...')], ...cursor(7_900_000) });
+    assert.deepEqual([brief(d), warningsOf(d)], ['close', [`rounds[0]: ${i === 0 ? 'round.deadlineAt' : 'round.expected'}`]]);
+  }
+  // A broken round being decided now is invalid.
+  assert.deepEqual(decide({ rounds: [round(8_000_000, '')] }), { status: 'invalid', field: 'round.expected' });
+});
+
+test('F5: a cursor or a closing round from the future is not trusted; a worker a little behind is fine', () => {
+  const future = AT + MAX_CLOCK_SKEW_MS + 1;
+  const d = decide({ ...cursor(future) });
+  assert.deepEqual([brief(d), warningsOf(d)], ['close', ['cursor.lastRoundAt is in the future']]);
+  // The compare-and-set still expects what is stored.
+  assert.equal(d.status === 'decided' && d.cursor.expect, future);
+  assert.deepEqual(decide({ ...cursor(AT + MAX_CLOCK_SKEW_MS) }), { status: 'stale', lastRoundAt: AT + MAX_CLOCK_SKEW_MS });
+  const restart = decide({
+    rounds: seq('FF'),
+    openIncidents: [],
+    ...cursor(null, future),
+    ...P({ windowAfterClose: 'restart' }),
+  });
+  assert.deepEqual([brief(restart), warningsOf(restart)], ['open', ['cursor.closedRoundAt is in the future']]);
+  // A worker 61 s behind the round clock.
+  assert.equal(brief(decide({ at: 8_000_000 - 61_000 })), 'close');
+});
+
+test('F6: the flapping window counts rounds that are not blind; a history too short is visible', () => {
+  const fxxf = [round(1000, 'FFF'), round(2000, 'xxx'), round(3000, 'xxx'), round(4000, 'FFF')];
+  const full = decide({ rounds: fxxf, openIncidents: [] });
+  assert.deepEqual(full.status === 'decided' && [brief(full), full.window], ['open', { counted: 2, needed: 3 }]);
+  const cut = decide({ rounds: fxxf.slice(1), openIncidents: [] });
+  assert.deepEqual(cut.status === 'decided' && [brief(cut), cut.window], ['flapping_not_tripped', { counted: 1, needed: 3 }]);
+  const consecutive = decide({ rounds: fxxf, openIncidents: [], flap: flapParams({ window: 'consecutive' }) });
+  assert.deepEqual(consecutive.status === 'decided' && consecutive.window, { counted: 2, needed: 2 });
+});
+
+test('F8: the verdict of a decided round is frozen - a result that arrives later rewrites nothing', () => {
+  // Decided blind; a failure of the silent locations arrives after the decision and is stored with the round.
+  const late = { ...round(1000, 'FFF'), verdict: 'blind' as const };
+  assert.equal(brief(decide({ rounds: [late, round(2000, 'FFF')], openIncidents: [], ...cursor(1000) })), 'flapping_not_tripped');
+  // Not frozen (null), the same results would count.
+  assert.equal(brief(decide({ rounds: [round(1000, 'FFF'), round(2000, 'FFF')], openIncidents: [], ...cursor(1000) })), 'open');
+  assert.equal(brief(decide({ rounds: [decidedRound(1000, '...', 'fail'), round(2000, 'FFF')], openIncidents: [] })), 'open');
+  // A round that carries a verdict is decided: deciding it again is stale.
+  assert.deepEqual(decide({ rounds: [decidedRound(8_000_000, '...', 'ok')] }), { status: 'stale', lastRoundAt: null });
 });
 
 // N11
@@ -258,8 +331,8 @@ test('N11: every number and enum is validated, a missing one is a typed error; N
     [cursor(null, NaN), 'cursor.closedRoundAt'],
     [{ rounds: [] }, 'rounds'],
     [{ rounds: [round(NaN, '...')] }, 'rounds.at'],
-    [{ rounds: [round(AT + MAX_ROUND_SKEW_MS + 1, '...')] }, 'rounds.at'],
-    [{ rounds: [round(7_000_000, '', 8_000_000), round(8_000_000, '...')] }, 'round.expected'],
+    [{ rounds: [round(AT + MAX_CLOCK_SKEW_MS + 1, '...')] }, 'round.at'],
+    [{ rounds: [round(8_000_000, '')] }, 'round.expected'],
     [{ check: check({ id: '' }) }, 'check.id'],
     [{ check: check({ envId: none as string }) }, 'check.envId'],
     [p({ unconfirmedCountsAs: none }), 'params.unconfirmedCountsAs'],
@@ -274,7 +347,7 @@ test('N11: every number and enum is validated, a missing one is a typed error; N
     [{ flap: flapParams({ window: none as 'lastM' }) }, 'flap.window'],
   ];
   for (const [over, field] of bad) assert.deepEqual(decide(over), { status: 'invalid', field }, field);
-  assert.equal(brief(decide({ rounds: [round(AT + MAX_ROUND_SKEW_MS, '...')] })), 'close');
+  assert.equal(brief(decide({ rounds: [round(AT + MAX_CLOCK_SKEW_MS, '...')] })), 'close');
   const many = (n: number) => Array.from({ length: n }, (_, i) => round(i, '...'));
   assert.equal(brief(decide({ rounds: many(MAX_ROUNDS) })), 'nothing_open');
   assert.deepEqual(decide({ rounds: many(MAX_ROUNDS + 1) }), { status: 'invalid', field: 'rounds' });
@@ -285,9 +358,9 @@ test('the instant 0 and negative instants are instants, null is "none"', () => {
   assert.equal(opens(rounds), 'open');
   assert.equal(opens(rounds, P({ windowAfterClose: 'restart' })), 'open');
   assert.equal(opens(rounds, cursor(-1)), 'open');
-  assert.deepEqual(closedIds(decide({ rounds: [round(0, '...')], openIncidents: [incident({ openedRoundAt: null })] })), ['inc-1']);
-  const pending = decide({ rounds: [round(-1000, 'F??', 9e12), round(0, 'FFF')] });
-  assert.equal(pending.status, 'pending');
+  assert.deepEqual(closedIds(decide({ rounds: [round(0, '...')], openIncidents: [incident({ openedRoundAt: null })] })), [
+    'inc-1',
+  ]);
   assert.deepEqual(decide({ rounds: [round(-Infinity, '...')] }), { status: 'invalid', field: 'rounds.at' });
 });
 

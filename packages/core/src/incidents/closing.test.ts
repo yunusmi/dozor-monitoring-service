@@ -21,13 +21,16 @@ test('the janitor closes records of a removed check after 7 days, exactly, witho
   assert.deepEqual(ids(orphan({ candidates: [candidate(AT - 7 * DAY_MS + 1)] })), []);
   const r = orphan({ candidates: [candidate(AT - 8 * DAY_MS, { escalateAt: 5 })] });
   const c = r.status === 'ok' ? r.closed[0] : undefined;
-  assert.deepEqual([c?.notifyRecovery, c?.patch, c?.expect, c?.events, c?.timers], [
-    false,
-    { status: 'resolved', resolvedAt: AT, escalateAt: null, closedRoundAt: 777 },
-    { status: 'triggered' },
-    [{ type: 'resolved', at: AT, actorId: null, data: { reason: 'orphaned', mttrMs: AT - 1_000_000 } }],
-    [{ kind: 'cancel_all', incidentId: 'inc-1' }],
-  ]);
+  assert.deepEqual(
+    [c?.notifyRecovery, c?.patch, c?.expect, c?.events, c?.timers],
+    [
+      false,
+      { status: 'resolved', resolvedAt: AT, escalateAt: null, closedRoundAt: 777 },
+      { status: 'triggered' },
+      [{ type: 'resolved', at: AT, actorId: null, data: { reason: 'orphaned', mttrMs: AT - 1_000_000 } }],
+      [{ kind: 'cancel_all', incidentId: 'inc-1' }],
+    ],
+  );
 });
 
 test('the janitor skips existing checks, resolved records and unknown dates; a corrupt row is reported', () => {
@@ -36,7 +39,7 @@ test('the janitor skips existing checks, resolved records and unknown dates; a c
     candidate(NaN, { id: 'b' }),
     candidate(none as number, { id: 'c' }),
     candidate(0, { id: 'd', status: 'resolved' }),
-    candidate(0, { id: 'e', startedAt: NaN }),
+    candidate(0, { id: 'e', status: none as 'triggered' }),
     candidate(0, { id: 'f', status: 'acknowledged' }),
   ];
   const r = orphan({ candidates: list });
@@ -90,7 +93,7 @@ test('a late heartbeat from before the incident closes nothing; a corrupt row is
     return r.status === 'ok' && r.closed.length;
   };
   assert.deepEqual([run(3_999_999), run(4_000_000)], [0, 1]);
-  const r = online({ openIncidents: [agentInc({ escalationLevel: NaN })] });
+  const r = online({ openIncidents: [agentInc({ status: none as 'triggered' })] });
   assert.deepEqual(r.status === 'ok' && [r.closed, r.corruptIncidentIds], [[], ['inc-1']]);
 });
 
@@ -102,5 +105,6 @@ test('N11: the agent recovery validates its input', () => {
     [{ params: { ...params, recoveryForMaintenance: none as boolean } }, 'params.recoveryForMaintenance'],
     [{ params: { ...params, ackOnResolve: none as 'leave_null' } }, 'params.ackOnResolve'],
   ];
-  for (const [over, field] of bad) assert.deepEqual(online({ openIncidents: [agentInc()], ...over }), { status: 'invalid', field });
+  for (const [over, field] of bad)
+    assert.deepEqual(online({ openIncidents: [agentInc()], ...over }), { status: 'invalid', field });
 });

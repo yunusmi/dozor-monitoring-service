@@ -1,7 +1,7 @@
 import { isSuppressedForServices, isSuppressWhen } from './maintenance.ts';
 import type { MaintenanceWindow, SuppressWhen } from './maintenance.ts';
-import { firstInvalid, isFiniteNumber, isId, isNullOr, isPositive, oneOf, scheduleEscalation } from './types.ts';
-import type { Incident, IncidentEventDraft, Severity, TimerCommand } from './types.ts';
+import { armAfter, firstInvalid, isFiniteNumber, isId, MAX_CLOCK_SKEW_MS, oneOf, scheduleEscalation } from './types.ts';
+import type { EscalationGap, Incident, IncidentEventDraft, Severity, TimerCommand } from './types.ts';
 
 // BUSINESS_LOGIC 3: unavailable for more than 60 s.
 export const AGENT_OFFLINE_AFTER_MS = 60_000;
@@ -22,8 +22,6 @@ export interface AgentRef {
 
 export interface AgentOfflineParams {
   readonly severity: Severity;
-  // The gap after the opening notification (oncall step 0); null = no policy.
-  readonly escalationDelayMs: number | null;
   // Suppressed only when all of the agent's services are in a window, or when any of them is.
   readonly suppressWhen: SuppressWhen;
 }
@@ -61,6 +59,8 @@ export function decideAgentOffline(input: {
   maintenanceWindows: readonly MaintenanceWindow[];
   // A new incident id for each environment that has no open incident of the agent.
   newIncidentIds: ReadonlyMap<string, string>;
+  // The wait after the opening notification (step 0) of the agent's policy; see EscalationGap.
+  escalation: EscalationGap;
   params: AgentOfflineParams;
 }): AgentDecision {
   const { at, agent, params } = input;
@@ -69,11 +69,11 @@ export function decideAgentOffline(input: {
   const field = firstInvalid([
     ['at', isFiniteNumber(at)],
     ['agent.id', isId(agent.id)],
-    ['agent.lastSeenAt', isFiniteNumber(agent.lastSeenAt)],
+    // A heartbeat from the future would keep the agent online for ever.
+    ['agent.lastSeenAt', isFiniteNumber(agent.lastSeenAt) && agent.lastSeenAt <= at + MAX_CLOCK_SKEW_MS],
     ['agent.environments', new Set(envIds).size === envIds.length],
     ['newIncidentIds', ids.every(isId) && new Set(ids).size === ids.length],
     ['params.severity', oneOf(params.severity, 'warning', 'critical')],
-    ['params.escalationDelayMs', isNullOr(params.escalationDelayMs, isPositive)],
     ['params.suppressWhen', isSuppressWhen(params.suppressWhen)],
   ]);
   if (field !== null) return { status: 'invalid', field };
@@ -84,14 +84,15 @@ export function decideAgentOffline(input: {
     .map((i) => i.id);
   const envs: AgentEnvDecision[] = [];
   for (const env of agent.environments) {
-    if (open.some((i) => i.kind === 'agent_offline' && i.agentId === agent.id && i.envId === env.envId)) {
+    // Matched like the unique index (agent, environment), whatever else the row says: a broken kind must not open a second.
+    if (open.some((i) => i.kind !== 'check' && i.agentId === agent.id && i.envId === env.envId)) {
       envs.push({ envId: env.envId, action: 'none', reason: 'already_open' });
       continue;
     }
     const id = input.newIncidentIds.get(env.envId);
     if (id === undefined) return { status: 'invalid', field: 'newIncidentIds' };
     const scope = { windows: input.maintenanceWindows, serviceIds: env.serviceIds, suppressWhen: params.suppressWhen };
-    envs.push(openFor(agent.id, env.envId, id, at, params, isSuppressedForServices(scope, at)));
+    envs.push(openFor(agent.id, env.envId, id, at, params, input.escalation, isSuppressedForServices(scope, at)));
   }
   return { status: 'offline', noDataCheckIds: agent.checkIds, affectedIncidentIds, envs };
 }
@@ -102,9 +103,10 @@ function openFor(
   id: string,
   at: number,
   params: AgentOfflineParams,
+  escalation: EscalationGap,
   muted: boolean,
 ): AgentEnvDecision {
-  const escalateAt = !muted && params.escalationDelayMs !== null ? at + params.escalationDelayMs : null;
+  const escalateAt = muted ? null : armAfter(escalation, at).escalateAt;
   const incident: Incident = {
     id,
     kind: 'agent_offline',

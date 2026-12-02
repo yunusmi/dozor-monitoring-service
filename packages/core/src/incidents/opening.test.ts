@@ -24,6 +24,7 @@ function input(over: Partial<RoundInput> = {}): RoundInput {
     dependency: { kind: 'graph', dependsOn: svc1 },
     maintenanceWindows: [],
     newIncidentId: 'inc-new',
+    escalation: { kind: 'gap', ms: 300_000 },
     params: roundParams(),
     ...over,
   };
@@ -84,7 +85,7 @@ test('a tripped failed run opens a new incident: every field, events, timer, ale
 });
 
 test('no escalation policy: nothing is scheduled', () => {
-  const o = as(decide(P({ escalationDelayMs: null })), 'open');
+  const o = as(decide({ escalation: { kind: 'none' } }), 'open');
   assert.deepEqual([o.timers, o.incident.escalateAt, o.notify], [[], null, true]);
 });
 
@@ -96,7 +97,7 @@ test('an open incident of the same check/env: last_alert and the alert row, star
       incidentId: 'inc-1',
       incident: { ...own, lastAlertAt: NOW },
       patch: { lastAlertAt: NOW },
-      expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: null },
+      expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: null, escalateAt: null },
       events: [],
       timers: [],
     },
@@ -126,7 +127,9 @@ const graph = new Map<string, readonly string[]>([
   ['svc-db', ['svc-disk']],
 ]);
 const dependency = { kind: 'graph', dependsOn: graph } as const;
-const db = (over: Partial<Incident> = {}) => incident({ id: 'inc-db', rootCheckId: 'chk-db', rootServiceId: 'svc-db', ...over });
+// An escalating critical dependency incident.
+const db = (over: Partial<Incident> = {}) =>
+  incident({ id: 'inc-db', rootCheckId: 'chk-db', rootServiceId: 'svc-db', escalateAt: NOW + 100_000, ...over });
 const disk = (over: Partial<Incident> = {}) =>
   incident({ id: 'inc-disk', rootCheckId: 'chk-disk', rootServiceId: 'svc-disk', ...over });
 const groupedEvent = { type: 'grouped', at: NOW, actorId: null, data: { checkId: 'chk-1', serviceId: 'svc-api' } };
@@ -139,12 +142,12 @@ test('a failed dependency in the same environment: grouped, the whole decision',
       incidentId: 'inc-db',
       incident: { ...root, lastAlertAt: NOW },
       patch: { lastAlertAt: NOW },
-      expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: null },
+      expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: null, escalateAt: NOW + 100_000 },
       events: [groupedEvent],
       timers: [],
     },
     alert: { incidentId: 'inc-db', checkId: 'chk-1', at: NOW, isNew: true, expectWake: null, wake: 'done' },
-    absorbed: null,
+    own: null,
     notify: false,
   });
 });
@@ -213,10 +216,33 @@ test('a root resolved by the caller is used; a missing or foreign one falls thro
   assert.equal(run('inc-db', db({ rootServiceId: null })), 'group inc-db');
 });
 
-test('a corrupt row is not a root (somebody is woken instead); a corrupt own row is reported', () => {
-  assert.equal(to(decide({ openIncidents: [db({ startedAt: NaN })], dependency })), 'open');
+test('a corrupt row is not a root (somebody is woken instead, and it is reported); a corrupt own row is invalid', () => {
+  const d0 = decideRound(input({ openIncidents: [db({ escalationLevel: NaN })], dependency }));
+  assert.deepEqual(d0.status === 'decided' && [d0.outcome.action, d0.warnings], ['open', ['inc-db: incident.escalationLevel']]);
   const d = decideRound(input({ openIncidents: [incident({ escalationLevel: NaN })] }));
-  assert.deepEqual(d, { status: 'invalid', field: 'openIncidents' });
+  assert.deepEqual(d, { status: 'invalid', field: 'own incident.escalationLevel' });
+});
+
+test('F5: a column the decision does not read never blocks it; a broken kind cannot open a second incident', () => {
+  // NaN in last_alert_at, start time or opened round: the round still updates the incident (and repairs last_alert_at).
+  const broken = incident({ lastAlertAt: NaN, startedAt: NaN, openedRoundAt: NaN, rootServiceId: 'svc-api' });
+  const o = as(decide({ openIncidents: [broken] }), 'update');
+  assert.deepEqual(o.change.patch, { lastAlertAt: NOW });
+  // A row of this check with a broken kind is the own incident (the unique index says so), not a reason to open another.
+  assert.equal(to(decide({ openIncidents: [incident({ kind: none as 'check' })] })), 'update inc-1');
+  assert.equal(to(decide({ openIncidents: [incident({ kind: 'agent_offline' })] })), 'open');
+});
+
+test('F5: a bad alert row of another incident or another check is not read; a bad row of this check is reported', () => {
+  const bad = (incidentId: string, checkId = 'chk-1') => ({ incidentId, checkId, wake: 'x' as 'none' });
+  const d = decideRound(input({ openIncidents: [db()], dependency, alerts: [bad('other'), bad('inc-db', 'chk-2')] }));
+  assert.deepEqual(d.status === 'decided' && [d.outcome.action, d.warnings], ['group', []]);
+  const own = decideRound(input({ openIncidents: [db({ status: 'acknowledged' })], dependency, alerts: [bad('inc-db')] }));
+  assert.ok(own.status === 'decided' && own.outcome.action === 'group');
+  if (own.status !== 'decided' || own.outcome.action !== 'group') return;
+  // Read as "none": the critical check wakes once; the update expects the stored value.
+  assert.deepEqual([own.outcome.notify, own.outcome.alert.expectWake, own.outcome.alert.wake], [true, 'x', 'done']);
+  assert.deepEqual(own.warnings, ['alert inc-db/chk-1: wake']);
 });
 
 // Q-31 / N12
@@ -247,36 +273,117 @@ test('the own incident is never its own root', () => {
   }
 });
 
-test('N12: absorbing silences the own incident - pointer, timer, precondition; keeping leaves it alone', () => {
+test('N12: absorbing silences the own incident - pointer and precondition, its timer only waits; keeping leaves it alone', () => {
   const mine = own();
   const o = as(decide({ openIncidents: [mine, db()], dependency, ...P({ ownVsGrouping: 'group_first_absorb_own' }) }), 'group');
-  assert.deepEqual(o.absorbed, {
+  assert.deepEqual(o.own, {
     incidentId: 'inc-own',
-    incident: { ...mine, groupedInto: 'inc-db', escalateAt: null },
-    patch: { groupedInto: 'inc-db', escalateAt: null },
-    expect: {
-      status: 'triggered',
-      severity: 'critical',
-      escalateAt: NOW + 100_000,
-      groupedInto: null,
-      lastNotifiedAt: 1_000_000,
-    },
+    incident: { ...mine, groupedInto: 'inc-db' },
+    patch: { groupedInto: 'inc-db' },
+    expect: { status: 'triggered', severity: 'critical', groupedInto: null },
     events: [{ type: 'note', at: NOW, actorId: null, data: { kind: 'absorbed', rootIncidentId: 'inc-db' } }],
-    timers: [{ kind: 'cancel', incidentId: 'inc-own', name: 'escalate' }],
+    timers: [],
   });
   const keep = as(decide({ openIncidents: [own(), db()], dependency, ...P({ ownVsGrouping: 'group_first_keep_own' }) }), 'group');
-  assert.equal(keep.absorbed, null);
+  assert.equal(keep.own, null);
+});
+
+const absorbOwn = P({ ownVsGrouping: 'group_first_absorb_own' });
+const ownChange = (mine: Incident, root: Incident, over: Partial<RoundInput> = {}) => {
+  const o = as(decide({ openIncidents: [mine, root], dependency, ...absorbOwn, ...over }), 'group');
+  return [o.own === null ? 'unchanged' : o.own.patch.groupedInto, o.notify, o.alert.wake];
+};
+
+test('F2: an unacknowledged critical incident is never silenced by a root that does not carry the alarm', () => {
+  // The root is a warning, acknowledged by somebody else, not escalating, muted, or itself absorbed: the own incident keeps
+  // speaking, and the critical check is "done" in the root because its own chain goes on.
+  for (const root of [db({ severity: 'warning' }), db({ status: 'acknowledged', escalateAt: null }), db({ escalateAt: null })]) {
+    assert.deepEqual(ownChange(own(), root), ['unchanged', false, 'done'], JSON.stringify(root));
+  }
+  // A muted root is not even joined by an incident that speaks for itself.
+  assert.equal(to(decide({ openIncidents: [own(), db({ maintenance: true })], dependency, ...absorbOwn })), 'update inc-own');
+  // A root in its window (muting existing incidents) is not joined by it either.
+  const rootInWindow = {
+    openIncidents: [own(), db()],
+    dependency,
+    maintenanceWindows: [window(0, NOW + 1, 'svc-db')],
+    ...absorbOwn,
+  };
+  assert.equal(to(decide(rootInWindow)), 'update inc-own');
+  // An escalating critical root carries it.
+  assert.deepEqual(ownChange(own(), db()), ['inc-db', false, 'done']);
+  // A warning own incident is carried by an escalating warning root, a critical one is not.
+  // (The check itself is critical now, so the warning root wakes somebody once for it - Q-28.)
+  assert.deepEqual(ownChange(own({ severity: 'warning' }), db({ severity: 'warning' })), ['inc-db', true, 'done']);
+  assert.deepEqual(ownChange(own(), db({ severity: 'warning' })), ['unchanged', false, 'done']);
+  // An acknowledged own incident is absorbed whatever the root does: somebody took it.
+  const acked = own({ status: 'acknowledged', escalateAt: null });
+  assert.deepEqual(ownChange(acked, db({ status: 'acknowledged', escalateAt: null })), ['inc-db', false, 'done']);
+});
+
+test('F2: an own incident whose page went unanswered and whose chain ended does not count as awake', () => {
+  // Plan ended (no timer), never acknowledged: the quiet root wakes somebody once for the critical check.
+  const ended = own({ escalateAt: null });
+  assert.deepEqual(ownChange(ended, db({ status: 'acknowledged', escalateAt: null })), ['unchanged', true, 'done']);
+  // A chain that goes on, or an acknowledgement, is awake.
+  assert.deepEqual(ownChange(own(), db({ status: 'acknowledged', escalateAt: null })), ['unchanged', false, 'done']);
+  assert.deepEqual(
+    ownChange(own({ status: 'acknowledged', escalateAt: null }), db({ status: 'acknowledged', escalateAt: null })),
+    ['inc-db', false, 'done'],
+  );
+});
+
+test('F2: an absorbed incident whose root went into a window is released, and a stale pointer is no chain', () => {
+  // Joined in "group" mode (it is absorbed into it already), but a muted root carries nobody's alarm.
+  const absorbed = own({ groupedInto: 'inc-db' });
+  const inRootWindow = { maintenanceWindows: [window(0, NOW + 1, 'svc-db')] };
+  assert.deepEqual(ownChange(absorbed, db(), inRootWindow), [null, false, 'owed']);
+  // Absorbed into some other incident that is gone: its chain does not go on here, the quiet root wakes somebody once.
+  const stale = own({ groupedInto: 'inc-gone' });
+  const keep = P({ ownVsGrouping: 'group_first_keep_own' });
+  const o = as(
+    decide({ openIncidents: [stale, db({ status: 'acknowledged', escalateAt: null })], dependency, ...keep }),
+    'group',
+  );
+  assert.deepEqual([o.notify, o.own], [true, null]);
+  // A sound alert row of this check is no warning.
+  const d = decideRound(input({ openIncidents: [db()], dependency, alerts: [row('inc-db', 'done')] }));
+  assert.deepEqual(d.status === 'decided' && d.warnings, []);
+});
+
+test('F2/F3: an absorbed incident is released when its root stops carrying the alarm; nothing is sent by the release', () => {
+  const absorbed = own({ groupedInto: 'inc-db' });
+  const o = as(
+    decide({ openIncidents: [absorbed, db({ status: 'acknowledged', escalateAt: null })], dependency, ...absorbOwn }),
+    'group',
+  );
+  assert.deepEqual(o.own, {
+    incidentId: 'inc-own',
+    incident: { ...absorbed, groupedInto: null },
+    patch: { groupedInto: null },
+    expect: { status: 'triggered', groupedInto: 'inc-db' },
+    events: [{ type: 'note', at: NOW, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-db' } }],
+    timers: [],
+  });
+  // While the own check is in a window (muting existing incidents) it stays absorbed.
+  const muted = as(
+    decide({
+      openIncidents: [absorbed, db({ status: 'acknowledged', escalateAt: null })],
+      dependency,
+      maintenanceWindows: [window(0, NOW + 1, 'svc-api')],
+      ...absorbOwn,
+    }),
+    'group',
+  );
+  assert.equal(muted.own, null);
 });
 
 test('N12: absorbed once; another root moves the pointer; an absorbed candidate leads to its speaker', () => {
-  const p = P({ ownVsGrouping: 'group_first_absorb_own' });
-  const again = as(decide({ openIncidents: [own({ groupedInto: 'inc-db', escalateAt: null }), db()], dependency, ...p }), 'group');
-  assert.equal(again.absorbed, null);
-  const moved = as(
-    decide({ openIncidents: [own({ groupedInto: 'inc-old', escalateAt: null }), db()], dependency, ...p }),
-    'group',
-  );
-  assert.equal(moved.absorbed?.patch.groupedInto, 'inc-db');
+  const p = absorbOwn;
+  const again = as(decide({ openIncidents: [own({ groupedInto: 'inc-db' }), db()], dependency, ...p }), 'group');
+  assert.equal(again.own, null);
+  const moved = as(decide({ openIncidents: [own({ groupedInto: 'inc-old' }), db()], dependency, ...p }), 'group');
+  assert.equal(moved.own?.patch.groupedInto, 'inc-db');
   // B was absorbed into C: an alert that depends only on B goes to C, which is the one that speaks.
   const onlyDb = { kind: 'graph', dependsOn: new Map([['svc-api', ['svc-db']]]) } as const;
   const list = [db({ groupedInto: 'inc-disk' }), disk()];
@@ -289,33 +396,22 @@ test('N12: absorbed once; another root moves the pointer; an absorbed candidate 
   assert.equal(decide({ openIncidents: ring, dependency: onlyDb, ...p }).action, 'group');
 });
 
-test('N12: when the dependency incident is gone and the check still fails, the own incident speaks again', () => {
-  const absorbed = own({ groupedInto: 'inc-db', escalateAt: null, escalationLevel: 1 });
+test('F3: when the dependency incident is gone and the check still fails, the own incident is released - without a message', () => {
+  // Its timer was kept while it was absorbed: the next step comes when that timer is due, not a fresh first gap; its
+  // repeats count from its last notification. Nothing is sent by the release itself, so a flapping root sends nothing.
+  const absorbed = own({ groupedInto: 'inc-db', escalationLevel: 3, escalateAt: NOW - 5 });
   const o = as(decide({ openIncidents: [absorbed], dependency, alerts: [row('inc-own', 'done')] }), 'update');
   assert.deepEqual(o.change, {
     incidentId: 'inc-own',
-    incident: { ...absorbed, groupedInto: null, escalateAt: NOW + 300_000, lastNotifiedAt: NOW, lastAlertAt: NOW },
-    patch: { lastAlertAt: NOW, groupedInto: null, escalateAt: NOW + 300_000, lastNotifiedAt: NOW },
-    expect: {
-      status: 'triggered',
-      severity: 'critical',
-      maintenance: false,
-      groupedInto: 'inc-db',
-      escalationLevel: 1,
-      escalateAt: null,
-      lastNotifiedAt: 1_000_000,
-    },
-    events: [
-      { type: 'note', at: NOW, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-db' } },
-      { type: 'notified', at: NOW, actorId: null, data: { reason: 'dependency_closed' } },
-    ],
-    timers: [{ kind: 'schedule', incidentId: 'inc-own', name: 'escalate', at: NOW + 300_000, index: 2 }],
+    incident: { ...absorbed, groupedInto: null, lastAlertAt: NOW },
+    patch: { lastAlertAt: NOW, groupedInto: null },
+    expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: 'inc-db', escalateAt: NOW - 5 },
+    events: [{ type: 'note', at: NOW, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-db' } }],
+    timers: [],
   });
-  assert.equal(o.notify, true);
-  const noPolicy = as(decide({ openIncidents: [absorbed], ...P({ escalationDelayMs: null }) }), 'update');
-  assert.deepEqual([noPolicy.change.patch.escalateAt, noPolicy.change.timers, noPolicy.notify], [undefined, [], true]);
-  const acked = as(decide({ openIncidents: [own({ ...absorbed, status: 'acknowledged' })] }), 'update');
-  assert.deepEqual([acked.change.patch, acked.change.timers, acked.notify], [{ lastAlertAt: NOW, groupedInto: null }, [], false]);
+  assert.equal(o.notify, false);
+  const acked = as(decide({ openIncidents: [own({ ...absorbed, status: 'acknowledged', escalateAt: null })] }), 'update');
+  assert.deepEqual([acked.change.patch, acked.notify], [{ lastAlertAt: NOW, groupedInto: null }, false]);
   // In a window it stays absorbed, so the notification is not lost.
   const muted = as(decide({ openIncidents: [absorbed], maintenanceWindows: [window(0, NOW + 1, 'svc-api')] }), 'update');
   assert.deepEqual([muted.change.patch, muted.notify], [{ lastAlertAt: NOW }, false]);
@@ -342,9 +438,8 @@ test('maintenance with suppress_alerts: opened with the label, nobody notified, 
   assert.deepEqual([label(NOW - 5, NOW), label(NOW, NOW + 1), label(NOW - 5, NOW + 5, 'svc-x')], [false, true, false]);
 });
 
-const muted = ['group', 'open_own'] as const;
 test('N8: an alert outside a window and a root that is muted - by the label or by a window - by parameter', () => {
-  const run = (groupIntoMutedRoot: (typeof muted)[number], over: Partial<RoundInput>, p: Partial<RoundParams> = {}) =>
+  const run = (groupIntoMutedRoot: RoundParams['groupIntoMutedRoot'], over: Partial<RoundInput>, p: Partial<RoundParams> = {}) =>
     to(decide({ dependency, ...over, ...P({ groupIntoMutedRoot, ...p }) }));
   const label = { openIncidents: [db({ maintenance: true, lastNotifiedAt: null })] };
   assert.deepEqual([run('group', label), run('open_own', label)], ['group inc-db', 'open']);
@@ -445,7 +540,10 @@ test('N8: a raise that notifies waits for the end of the window and stays a rais
 
 test('N8: a raise of a grouping root respects the window of the check and the window of the root', () => {
   const run = (over: Partial<RoundInput>, p: Partial<RoundParams> = {}) => {
-    const o = as(decide({ openIncidents: [db({ severity: 'warning' })], dependency, ...over, ...P({ ...raise(true), ...p }) }), 'group');
+    const o = as(
+      decide({ openIncidents: [db({ severity: 'warning' })], dependency, ...over, ...P({ ...raise(true), ...p }) }),
+      'group',
+    );
     return [o.change.patch.severity ?? 'same', o.notify, o.alert.wake];
   };
   assert.deepEqual(run({}), ['critical', true, 'done']);
@@ -484,6 +582,13 @@ test('N1/Q-28: a critical check that newly failed in a warning or acknowledged r
   assert.deepEqual(wake(db({ status: 'acknowledged' }), done), [false, 'done', 'done']);
   // Another check of the same incident is another newly failed check.
   assert.deepEqual(wake(db({ status: 'acknowledged' }), { alerts: [row('inc-db', 'done', 'chk-2')] }), [true, null, 'done']);
+});
+
+test('F7: a critical root that is not escalating any more (plan ended, or no policy) wakes nobody by itself: once per check', () => {
+  assert.deepEqual(wake(db({ escalateAt: null })), [true, null, 'done']);
+  assert.deepEqual(wake(db({ escalateAt: null }), { alerts: [row('inc-db', 'done')] }), [false, 'done', 'done']);
+  // Still escalating: somebody is being paged for it anyway.
+  assert.deepEqual(wake(db({ escalateAt: NOW + 1 })), [false, null, 'done']);
 });
 
 test('Q-28: a triggered critical root already wakes somebody; the check does not become "new" when it is acknowledged', () => {
@@ -529,9 +634,35 @@ test('Q-28: a check whose own critical incident already woke somebody is not new
     return [o.notify, o.alert.wake];
   };
   assert.deepEqual(run(own()), [false, 'done']);
-  assert.deepEqual(run(own(), inWindow), [false, 'done']);
+  // In its own window its chain waits too: the notification is owed, and dropped silently when the chain goes on after it.
+  assert.deepEqual(run(own(), inWindow), [false, 'owed']);
   assert.deepEqual(run(own({ severity: 'warning' })), [true, 'done']);
   assert.deepEqual(run(own({ lastNotifiedAt: null })), [true, 'done']);
+});
+
+// F1
+
+test('F1: a legal wait of 0 after step 0 opens and arms the timer for now; nothing about escalation stops a round', () => {
+  const opened = (escalation: RoundInput['escalation']) => {
+    const d = decideRound(input({ escalation }));
+    return d.status === 'decided' && d.outcome.action === 'open'
+      ? [d.outcome.incident.escalateAt, d.outcome.notify, d.warnings]
+      : d;
+  };
+  assert.deepEqual(opened({ kind: 'gap', ms: 0 }), [NOW, true, []]);
+  // The policy could not be loaded: the incident opens anyway, armed for now, so the timer path asks again.
+  assert.deepEqual(opened({ kind: 'unknown' }), [NOW, true, []]);
+  // A broken wait is armed like "unknown" and reported.
+  for (const ms of [NaN, -1, Infinity, 86_400_001])
+    assert.deepEqual(opened({ kind: 'gap', ms }), [NOW, true, ['escalation gap']]);
+  assert.deepEqual(opened(none as RoundInput['escalation']), [NOW, true, ['escalation gap']]);
+  // Closing and updating never read it.
+  for (const escalation of [{ kind: 'gap', ms: NaN }, none] as RoundInput['escalation'][]) {
+    const close = decideRound(input({ rounds: seq('..'), openIncidents: [incident({ openedRoundAt: null })], escalation }));
+    assert.deepEqual(close.status === 'decided' && [close.outcome.action, close.warnings], ['close', []]);
+    const update = decideRound(input({ openIncidents: [incident()], escalation }));
+    assert.deepEqual(update.status === 'decided' && [update.outcome.action, update.warnings], ['update', []]);
+  }
 });
 
 // N11
@@ -542,13 +673,9 @@ test('N11: every number and enum of the opening parameters is validated, a missi
     [{ check: check({ serviceId: '' }) }, 'check.serviceId'],
     [{ check: check({ severity: none as 'warning' }) }, 'check.severity'],
     [{ newIncidentId: '' }, 'newIncidentId'],
-    [{ alerts: [row('inc-1', none as 'none')] }, 'alerts'],
     [{ dependency: { kind: none as 'graph', dependsOn: new Map() } }, 'dependency.kind'],
     [p({ severityRaise: { mode: none } }), 'params.severityRaise'],
     [p({ severityRaise: { mode: 'raise' } }), 'params.severityRaise'],
-    [p({ escalationDelayMs: 0 }), 'params.escalationDelayMs'],
-    [p({ escalationDelayMs: NaN }), 'params.escalationDelayMs'],
-    [p({ escalationDelayMs: none }), 'params.escalationDelayMs'],
     [p({ ownVsGrouping: 'group_first' }), 'params.ownVsGrouping'],
     [p({ ownVsGrouping: none }), 'params.ownVsGrouping'],
     [p({ groupIntoMutedRoot: none }), 'params.groupIntoMutedRoot'],
@@ -571,9 +698,16 @@ test('grouping details: depth, rings of absorbed incidents, a caller that names 
   assert.equal(decide({ openIncidents: [...ring, x], dependency }).action, 'group');
   const named = { kind: 'resolved', rootIncidentId: 'inc-own' } as const;
   const list = [own({ groupedInto: 'inc-disk', escalateAt: null }), disk()];
-  assert.equal(to(decide({ openIncidents: list, dependency: named, ...P({ ownVsGrouping: 'group_first_absorb_own' }) })), 'update inc-own');
+  assert.equal(
+    to(decide({ openIncidents: list, dependency: named, ...P({ ownVsGrouping: 'group_first_absorb_own' }) })),
+    'update inc-own',
+  );
 });
 
 test('Q-28: a window does not make a notification that was sent owed again', () => {
-  assert.deepEqual(wake(db({ status: 'acknowledged' }), { alerts: [row('inc-db', 'done')], ...inWindow }), [false, 'done', 'done']);
+  assert.deepEqual(wake(db({ status: 'acknowledged' }), { alerts: [row('inc-db', 'done')], ...inWindow }), [
+    false,
+    'done',
+    'done',
+  ]);
 });

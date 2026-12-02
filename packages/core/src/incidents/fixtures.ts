@@ -12,7 +12,7 @@ import type { AlertUpsert, AlertWake, CheckRef } from './opening.ts';
 import type { ExpectedLocation, LocationResult, QuorumParams, Round, RunOutcome } from './quorum.ts';
 import { decideRound } from './round.ts';
 import type { CursorUpdate, RoundDecision, RoundInput, RoundParams } from './round.ts';
-import type { ExpectKey, Incident, IncidentChange, IncidentEventDraft, TimerCommand } from './types.ts';
+import type { EscalationGap, ExpectKey, Incident, IncidentChange, IncidentEventDraft, TimerCommand } from './types.ts';
 
 export function incident(over: Partial<Incident> = {}): Incident {
   return {
@@ -45,6 +45,7 @@ export const quorumParams = (over: Partial<QuorumParams> = {}): QuorumParams => 
   minLocations: 2,
   underProvisioned: 'block',
   agentWithClouds: 'confirms_alone',
+  whenSilent: 'too_few_or_could_confirm',
   ...over,
 });
 
@@ -52,7 +53,6 @@ export const flapParams = (over: Partial<FlapParams> = {}): FlapParams => ({ n: 
 
 export const roundParams = (over: Partial<RoundParams> = {}): RoundParams => ({
   severityRaise: { mode: 'ignore' },
-  escalationDelayMs: 300_000,
   ownVsGrouping: 'own_first',
   groupIntoMutedRoot: 'group',
   muteExistingDuringWindow: true,
@@ -102,6 +102,7 @@ export const escalateInput = (over: Partial<EscalateInput> = {}): EscalateInput 
   trigger: { kind: 'timer' },
   step: { index: 1, gapMs: 600_000 },
   mute: scope(),
+  root: null,
   checkDeleted: false,
   checkNoData: false,
   params: escalateParams(),
@@ -111,6 +112,7 @@ export const escalateInput = (over: Partial<EscalateInput> = {}): EscalateInput 
 export const repeatInput = (over: Partial<RepeatInput> = {}): RepeatInput => ({
   at: 2_000_000,
   mute: scope(),
+  root: null,
   checkDeleted: false,
   checkNoData: false,
   params: repeatParams(),
@@ -134,7 +136,7 @@ export function round(at: number, spec: string, deadlineAt = at + 10_000): Round
   const results: LocationResult[] = expected.flatMap((e, i) =>
     marks[i] === '?' ? [] : [{ location: e.location, outcome: outcomeOf(marks[i] === 'o' ? 'F' : (marks[i] ?? 'x')) }],
   );
-  return { at, deadlineAt, expected, results };
+  return { at, deadlineAt, expected, results, verdict: null };
 }
 
 // A sequence of rounds in which all three cloud locations agree: F fail, "." ok, x no_data. Round i is at start + i * 1000.
@@ -261,7 +263,6 @@ export class Store {
       if ((t?.at ?? null) !== i.escalateAt) out.push(`${i.id}: timer ${t?.at} and escalateAt ${i.escalateAt} differ`);
       if (t !== null && t.index !== i.escalationLevel + 1) out.push(`${i.id}: timer for step ${t.index} at ${i.escalationLevel}`);
       if (i.status !== 'triggered' && i.escalateAt !== null) out.push(`${i.id}: a timer on a ${i.status} incident`);
-      if (i.groupedInto !== null && i.escalateAt !== null) out.push(`${i.id}: a timer on an absorbed incident`);
     }
     const keys = this.open().map((i) => `${i.kind}/${i.rootCheckId}/${i.agentId}/${i.envId}`);
     if (new Set(keys).size !== keys.length) out.push('two open incidents of one check');
@@ -299,7 +300,7 @@ export function txOfRound(d: RoundDecision, at: number): Tx | null {
     case 'update':
       return { cursor, alert: o.alert, changes: [o.change], sent: sentFor(o.change.incidentId, o.change.events) };
     case 'group': {
-      const changes = o.absorbed === null ? [o.change] : [o.change, o.absorbed];
+      const changes = o.own === null ? [o.change] : [o.change, o.own];
       return { cursor, alert: o.alert, changes, sent: sentFor(o.change.incidentId, o.change.events) };
     }
   }
@@ -353,6 +354,17 @@ export class World {
     return this.gaps[index] ?? null;
   }
 
+  // The wait after step `index` as the caller passes it at an opening or a lift.
+  gapOf(index: number): EscalationGap {
+    const ms = this.gapAfter(index);
+    return this.gaps.length === 0 ? { kind: 'none' } : ms === null ? { kind: 'none' } : { kind: 'gap', ms };
+  }
+
+  // The incident `i` is absorbed into, as the caller loads it.
+  rootOf(i: Incident): Incident | null {
+    return i.groupedInto === null ? null : (this.store.incidents.get(i.groupedInto) ?? null);
+  }
+
   private muteOf(i: Incident): MuteScope {
     return {
       windows: this.config.windows ?? [],
@@ -382,7 +394,8 @@ export class World {
       dependency: { kind: 'graph', dependsOn: this.config.dependsOn ?? new Map() },
       maintenanceWindows: this.config.windows ?? [],
       newIncidentId: `inc-${this.nextId}`,
-      params: roundParams({ escalationDelayMs: this.gapAfter(0), ...this.config.params }),
+      escalation: this.gapOf(0),
+      params: roundParams(this.config.params),
       ...over,
     };
   }
@@ -398,6 +411,14 @@ export class World {
       if (tx === null) return d;
       if (!this.store.commit(tx)) continue;
       if (tx.insert !== undefined) this.nextId += 1;
+      // The verdict is stored with the round, in the same transaction as the cursor.
+      if (d.status === 'decided') {
+        const list = this.history.get(checkId) ?? [];
+        this.history.set(
+          checkId,
+          list.map((x) => (x.at === r.at ? { ...x, verdict: d.cursor.verdict } : x)),
+        );
+      }
       if (d.status === 'decided' && d.judged.verdict === 'fail') this.afterFailure(checkId, at);
       return d;
     }
@@ -413,7 +434,8 @@ export class World {
           incident: this.store.get(id),
           stillFailing: true,
           mute: this.muteOf(this.store.get(id)),
-          params: { onWindowEnd: 'lift_and_notify', escalationDelayMs: this.gapAfter(0), ...this.config.lift },
+          escalation: this.gapOf(0),
+          params: { onWindowEnd: 'lift_and_notify', ...this.config.lift },
         });
         if (lift.kind === 'changed') this.store.commit(txOfChange(lift, at));
       }
@@ -423,7 +445,10 @@ export class World {
 
   repeat(id: string, at: number): void {
     const i = this.store.get(id);
-    const d = decideRepeatNotification(i, repeatInput({ at, mute: this.muteOf(i), params: repeatParams(this.config.repeat) }));
+    const d = decideRepeatNotification(
+      i,
+      repeatInput({ at, mute: this.muteOf(i), root: this.rootOf(i), params: repeatParams(this.config.repeat) }),
+    );
     if (d.status === 'notify') this.store.commit(txOfChange(d.change, at));
   }
 
@@ -432,7 +457,7 @@ export class World {
     const index = i.escalationLevel + 1;
     const step = index <= this.gaps.length ? { index, gapMs: this.gapAfter(index) } : null;
     const params = escalateParams(this.config.escalate);
-    const r = escalate(i, escalateInput({ at, trigger, step, mute: this.muteOf(i), params }));
+    const r = escalate(i, escalateInput({ at, trigger, step, mute: this.muteOf(i), root: this.rootOf(i), params }));
     const tx = txOfEscalation(r, at);
     if (tx !== null) this.store.commit(tx);
     return r;

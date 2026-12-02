@@ -108,13 +108,21 @@ test('N3: a timer that is 1 ms early is re-armed at its instant, exactly due it 
 const rearmed = (r: EscalateResult) =>
   r.kind === 'rearm' && [r.reason, r.rearmAt, r.patch.escalateAt, r.incident.escalateAt, r.timers[1], r.incident.escalationLevel];
 const schedule = (at: number) => ({ kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at, index: 1 });
+const pair = (r: EscalateResult) => (r.kind === 'rearm' ? [r.reason, r.rearmAt] : what(r));
 
 test('N3: a window mutes an incident opened before it, and the timer moves to the end of the window', () => {
   const mute = scope([window(DUE - 10, DUE + 500)]);
   assert.deepEqual(rearmed(run({}, { mute })), ['window', DUE + 500, DUE + 500, DUE + 500, schedule(DUE + 500), 0]);
   // Adjacent windows are followed to the end of the last one.
   const chain = scope([window(DUE + 500, DUE + 900), window(DUE - 10, DUE + 500)]);
-  assert.deepEqual(rearmed(run({}, { mute: chain }))?.valueOf(), ['window', DUE + 900, DUE + 900, DUE + 900, schedule(DUE + 900), 0]);
+  assert.deepEqual(rearmed(run({}, { mute: chain }))?.valueOf(), [
+    'window',
+    DUE + 900,
+    DUE + 900,
+    DUE + 900,
+    schedule(DUE + 900),
+    0,
+  ]);
   assert.equal(what(run({}, { mute, ...with_({ muteExistingDuringWindow: false }) })), 'changed');
   assert.equal(what(run({}, { mute: scope([window(DUE - 10, DUE)]) })), 'changed');
   assert.equal(what(run({}, { mute: scope([window(DUE - 10, DUE + 10, 'svc-9')]) })), 'changed');
@@ -168,8 +176,68 @@ test('timer: an ended plan stops the timer; a missing timer, an ack, a resolve a
   assert.equal(what(run({}, { step: null, at: DUE - 1 })), 'rearm:not_due');
   assert.equal(what(run({ escalateAt: null })), 'no_change:not_scheduled');
   assert.equal(what(run({ escalateAt: null }, { step: null })), 'no_change:not_scheduled');
-  assert.equal(what(run({ groupedInto: 'inc-9' })), 'no_change:grouped');
   assert.equal(what(run({ status: 'resolved' })), 'no_change:resolved');
+});
+
+const root9 = (over: Partial<Incident> = {}) =>
+  incident({ id: 'inc-9', rootCheckId: 'chk-9', rootServiceId: 'svc-9', escalateAt: DUE + 50_000, ...over });
+
+test('F3: an absorbed incident waits while its root carries the alarm, and speaks when it does not', () => {
+  const absorbed = { groupedInto: 'inc-9' };
+  // Carried: the timer waits one recheck, the chain is neither restarted nor lost.
+  assert.deepEqual(rearmed(run(absorbed, { root: root9() })), [
+    'grouped',
+    DUE + 30_000,
+    DUE + 30_000,
+    DUE + 30_000,
+    schedule(DUE + 30_000),
+    0,
+  ]);
+  // Not carried - closed, acknowledged, not escalating, a warning, labelled, itself absorbed, or not loaded: the step is
+  // taken and the incident released in the same update.
+  for (const root of [
+    null,
+    root9({ status: 'resolved' }),
+    root9({ status: 'acknowledged', escalateAt: null }),
+    root9({ escalateAt: null }),
+    root9({ severity: 'warning' }),
+    root9({ maintenance: true }),
+    root9({ groupedInto: 'inc-x' }),
+    root9({ id: 'inc-other' }),
+  ]) {
+    const r = run(absorbed, { root });
+    assert.equal(r.kind, 'changed', JSON.stringify(root));
+    if (r.kind !== 'changed') continue;
+    assert.deepEqual(
+      [r.patch.groupedInto, r.events[0], r.expect.groupedInto],
+      [null, { type: 'note', at: DUE, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-9' } }, 'inc-9'],
+    );
+  }
+  // Not due yet: it waits for its own instant first.
+  assert.equal(what(run(absorbed, { root: null, at: DUE - 1 })), 'rearm:not_due');
+});
+
+test('F4: a window re-arm never sleeps past the next look, so a shortened or deleted window is noticed', () => {
+  const week = scope([window(DUE - 10, DUE + 7 * 86_400_000)]);
+  assert.deepEqual(rearmed(run({}, { mute: week })), [
+    'window',
+    DUE + 30_000,
+    DUE + 30_000,
+    DUE + 30_000,
+    schedule(DUE + 30_000),
+    0,
+  ]);
+  assert.deepEqual(pair(run({ maintenance: true }, { mute: week })), ['label', DUE + 30_000]);
+  // The window was deleted after an hour: the next look escalates.
+  assert.equal(what(run({ escalateAt: DUE + 30_000 }, { at: DUE + 30_000 })), 'changed');
+  // A short window still ends where it ends.
+  assert.deepEqual(pair(run({}, { mute: scope([window(DUE - 10, DUE + 500)]) })), ['window', DUE + 500]);
+});
+
+test('F5: an escalate_at further away than any wait can be is broken and is due now', () => {
+  const far = DUE + 86_400_000 + 10 * 60_000;
+  assert.equal(what(run({ escalateAt: far + 1 })), 'changed');
+  assert.deepEqual(pair(run({ escalateAt: far })), ['not_due', far]);
 });
 
 test('N2: the timer never runs on an acknowledged incident, whatever the parameters and the instant', () => {
@@ -228,7 +296,8 @@ test('manual while muted is a parameter; an absorbed or labelled incident gets n
   const armsAt = (r: EscalateResult) => (r.kind === 'changed' ? r.patch.escalateAt : what(r));
   assert.equal(armsAt(run({}, { trigger: manual, mute, ...allow })), DUE + 600_000);
   assert.equal(armsAt(run({ maintenance: true, escalateAt: null }, { trigger: manual, ...allow })), null);
-  assert.equal(armsAt(run({ groupedInto: 'inc-9', escalateAt: null }, { trigger: manual })), null);
+  // An absorbed incident keeps its timer, which only waits while the root carries the alarm.
+  assert.equal(armsAt(run({ groupedInto: 'inc-9', escalateAt: null }, { trigger: manual })), DUE + 600_000);
   // Neither a deleted check nor missing data stops a person.
   const quiet = with_({ whileDeletedCheck: 'mute', whileNoData: 'mute' });
   assert.equal(what(run({}, { trigger: manual, checkDeleted: true, checkNoData: true, ...quiet })), 'changed');
@@ -242,7 +311,9 @@ test('manual: an ended plan and a resolved incident', () => {
 });
 
 test('N11: every number and enum is validated, a missing one is a typed error that names the field', () => {
-  const p = (over: Partial<Record<keyof EscalateParams, unknown>>) => ({ params: { ...escalateParams(), ...over } as EscalateParams });
+  const p = (over: Partial<Record<keyof EscalateParams, unknown>>) => ({
+    params: { ...escalateParams(), ...over } as EscalateParams,
+  });
   const bad: [Partial<EscalateInput>, string][] = [
     [{ at: NaN }, 'at'],
     [{ at: none as number }, 'at'],
@@ -264,6 +335,8 @@ test('N11: every number and enum is validated, a missing one is a typed error th
     [p({ whileNoData: 'x' }), 'params.whileNoData'],
     [p({ recheckMs: 0 }), 'params.recheckMs'],
     [p({ recheckMs: NaN }), 'params.recheckMs'],
+    [p({ recheckMs: 86_400_001 }), 'params.recheckMs'],
+    [{ root: incident({ id: 'inc-9', escalationLevel: NaN }) }, 'root'],
     [p({ manualWhenAcknowledged: none }), 'params.manualWhenAcknowledged'],
     [p({ manualWhileMuted: none }), 'params.manualWhileMuted'],
   ];
@@ -272,5 +345,5 @@ test('N11: every number and enum is validated, a missing one is a typed error th
     assert.deepEqual(run({}, over), { kind: 'error', error }, field);
   }
   const broken = run({ escalationLevel: NaN });
-  assert.equal(broken.kind === 'error' && broken.error.field, 'incident');
+  assert.equal(broken.kind === 'error' && broken.error.field, 'incident.escalationLevel');
 });

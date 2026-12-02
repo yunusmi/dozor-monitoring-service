@@ -1,48 +1,68 @@
 // CONTRACT WITH core/oncall. Domains do not import each other, so the mapping is fixed here and the caller joins the two.
 //
 // 1. This domain is the ONLY writer of the escalation state (escalated, escalation_level, escalate_at, last_notified_at).
-//    core/oncall keeps none: from a policy snapshot and an index it gives the step (index, targets) and the gap after it.
+//    core/oncall keeps none: from a policy snapshot and an index it gives the step (index, targets) and the wait after it.
+//    Its own state machine (nextStep, EscalationState) is for display and simulation only and is never written.
 // 2. `index` is oncall's PlanStep.index: 0-based and global over the whole plan, repeated cycles included. It is never
 //    PlanStep.level, which is 1-based and starts again in every cycle: levels 1,2,1,2 are the indexes 0,1,2,3.
 // 3. Index 0 is the notification of the opening or of the maintenance lift. Those decisions send it and arm escalate_at with
-//    the gap after step 0. Incident.escalationLevel is the index of the last step sent, hence
+//    the wait after step 0 (EscalationGap). Incident.escalationLevel is the index of the last step sent, hence
 //        sentCount = escalationLevel + 1 = the index to ask oncall for.
-//    A caller that still builds oncall's EscalationState derives it on every call and never stores it: sentCount as above,
-//    lastSentAt = the time of the opening, of the lift or of the last "escalated" event.
-// 4. The due time is incidents.escalate_at and nothing else. oncall's own due time, "wait" and "cancelled" are not consulted:
-//    windows, an ack and an absorbing root move or clear escalate_at in ways oncall does not see.
-// 5. The gap may be 0 (no pause between cycles): escalate_at is then "now" and the next step is due at once. gapMs null means
+// 4. The due time is incidents.escalate_at and nothing else; oncall's due times are not consulted.
+// 5. A wait may be 0 (no pause between cycles): escalate_at is then "now" and the next step is due at once. gapMs null means
 //    the step is the last one of the plan.
-// 6. The order is: load the incident; ask oncall for the step at escalationLevel + 1 (null when there is none); call
-//    `escalate`; apply the result as one conditional UPDATE (see Expect) together with its events and timers and, ONLY for the
-//    kind "changed", the outbox rows of step.targets. No other kind sends anything:
+// 6. The lookup. `step` is null ONLY when the index lies past the end of a sound plan. A policy that cannot be loaded, is
+//    invalid, or is stale for the incident is never null: the lookup throws a typed error, the caller writes nothing and the
+//    timer stays due. At an opening, a lift or an agent incident the same lookup failure is passed as EscalationGap
+//    "unknown": the incident opens (or is lifted) anyway and its timer is armed for "now", so the timer path asks again.
+//    Q-56 (what an edited policy does to open incidents) is open: this domain stores nothing about policy versions. It works
+//    unchanged with "the snapshot taken at the opening until the end" and with "the live policy at the same index" (a
+//    shorter plan ends with "stop"); "restart from level 1" would need the start index of the current plan stored in the
+//    same update, which is not built.
+// 7. Who fires timers: a sweep over `escalate_at <= now` (oldest first, in batches) is the only thing that must run; queued
+//    jobs (TimerCommand) are an optimisation. A job consumed by an error or a crash is fired again by the sweep, so "the timer
+//    stays due" holds.
+// 8. The order is: load the incident (and the incident it is absorbed into, if any); ask oncall for the step at
+//    escalationLevel + 1; call `escalate`; apply the result as one conditional UPDATE (see Expect) together with its events
+//    and timers and, ONLY for the kind "changed", the outbox rows of step.targets. No other kind sends anything:
 //      changed    the step is taken: send it;
 //      rearm      a temporary refusal: patch and timers move the timer to rearmAt. Apply them;
 //      stop       there is nothing left for the timer: patch and timers clear it. Apply them;
-//      no_change  nothing to write, a running timer stays as it is;
-//      error      wrong input or a corrupt row. Nothing is written, so the timer stays due; report it.
+//      no_change  nothing to write;
+//      error      wrong input or a broken row. Nothing is written, the timer stays due (and is swept again); report it.
 //    A conflict on the UPDATE means "reload and decide again", also for rearm and stop.
-// 7. Timer and manual are separate triggers with separate rules. The timer needs a due escalate_at, never runs on an
+// 9. Timer and manual are separate triggers with separate rules. The timer needs a due escalate_at, never runs on an
 //    acknowledged incident (BUSINESS_LOGIC 4: an ack cancels all timers) and waits while muted. Manual is a person's action:
 //    no due time and no running timer needed, mutes and acks are ruled by their own parameters.
+// 10. An absorbed incident (Q-31 group_first_absorb_own) keeps its timer; while the dependency incident carries the alarm
+//    the timer only waits (rearm "grouped", at most recheckMs). When it does not carry it any more the step is taken and the
+//    incident is released in the same update.
+// 11. A repeat (notify.ts) and a step can fall on the same instant. The step sets last_notified_at first, so a repeat decided
+//    after it waits a cooldown; a repeat decided first does not stop the step. Then both go out, the repeat along the routes
+//    of the incident and the step to its level - by design, they reach different people.
 import { applied, transitionError } from './fsm.ts';
 import type { Changed, TransitionFailed } from './fsm.ts';
+import { carriesFor } from './grouping.ts';
 import { isOnWindowEnd, isSuppressWhen, mutedUntil } from './maintenance.ts';
 import type { MuteScope, OnWindowEnd } from './maintenance.ts';
 import {
+  brokenColumn,
   expectOf,
   firstInvalid,
   isBool,
   isCount,
   isFiniteNumber,
+  isGapMs,
   isId,
   isNullOr,
   isPositive,
-  isValidIncident,
+  MAX_CLOCK_SKEW_MS,
+  MAX_ESCALATION_WAIT_MS,
   oneOf,
   scheduleEscalation,
+  SPEAKING,
 } from './types.ts';
-import type { Expect, Incident, IncidentChange, IncidentPatch, TimerCommand } from './types.ts';
+import type { Expect, Incident, IncidentChange, IncidentEventDraft, IncidentPatch, TimerCommand } from './types.ts';
 
 // Every field is an open decision; none has a default.
 export interface EscalateParams {
@@ -52,7 +72,8 @@ export interface EscalateParams {
   // The timer of an incident whose check was deleted/disabled, or whose results are no_data because the agent is offline.
   readonly whileDeletedCheck: 'keep' | 'mute';
   readonly whileNoData: 'keep' | 'mute';
-  // How soon to look again when the end of a mute is not known in advance (deleted check, no_data, a label not lifted yet).
+  // How soon a waiting timer looks again: a mute whose end is not known in advance (deleted check, no_data, a label not
+  // lifted yet), an absorbed incident, and also a window, which may be shortened or deleted. At most MAX_ESCALATION_WAIT_MS.
   readonly recheckMs: number;
   // Q-40: a person escalates an incident that is already acknowledged. It never re-arms the timers the ack cancelled.
   readonly manualWhenAcknowledged: 'allow' | 'refuse';
@@ -71,22 +92,23 @@ export type EscalationTrigger = { readonly kind: 'timer' } | { readonly kind: 'm
 export interface EscalateInput {
   readonly at: number;
   readonly trigger: EscalationTrigger;
-  // The step of the plan to take, normally escalationLevel + 1; null = the plan has no more steps.
+  // The step of the plan to take, normally escalationLevel + 1; null = the index is past the end of the plan (item 6).
   readonly step: EscalationStep | null;
   readonly mute: MuteScope;
+  // The incident that groupedInto points to, as loaded; null when it is not absorbed or that row does not exist.
+  readonly root: Incident | null;
   readonly checkDeleted: boolean;
   // The agent of the check is offline or its last round was blind.
   readonly checkNoData: boolean;
   readonly params: EscalateParams;
 }
 
-export type RearmReason = 'not_due' | 'label' | 'window' | 'deleted_check' | 'no_data';
+export type RearmReason = 'not_due' | 'label' | 'window' | 'deleted_check' | 'no_data' | 'grouped';
 
 export type EscalateNoChange =
   | 'resolved'
   | 'acknowledged'
   | 'already_applied'
-  | 'grouped' // absorbed: the dependency incident escalates; leaving it arms the timer again
   | 'not_scheduled' // no timer is armed: a stale job, or a label whose lift will arm it
   | 'muted' // a refused manual escalation; a running timer is untouched
   | 'exhausted';
@@ -100,24 +122,27 @@ export type EscalateResult =
 
 function invalidField(incident: Incident, input: EscalateInput): string | null {
   const { params: p, step, trigger } = input;
-  return firstInvalid([
-    ['incident', isValidIncident(incident)],
-    ['at', isFiniteNumber(input.at)],
-    ['trigger.kind', oneOf(trigger.kind, 'timer', 'manual')],
-    ['trigger.actorId', trigger.kind !== 'manual' || isId(trigger.actorId)],
-    ['step.index', step === null || isCount(step?.index, 1)],
-    ['step.gapMs', step === null || isNullOr(step?.gapMs, (v) => isFiniteNumber(v) && v >= 0)],
-    ['mute.suppressWhen', isSuppressWhen(input.mute.suppressWhen)],
-    ['checkDeleted', isBool(input.checkDeleted)],
-    ['checkNoData', isBool(input.checkNoData)],
-    ['params.muteExistingDuringWindow', isBool(p.muteExistingDuringWindow)],
-    ['params.onWindowEnd', isOnWindowEnd(p.onWindowEnd)],
-    ['params.whileDeletedCheck', oneOf(p.whileDeletedCheck, 'keep', 'mute')],
-    ['params.whileNoData', oneOf(p.whileNoData, 'keep', 'mute')],
-    ['params.recheckMs', isPositive(p.recheckMs)],
-    ['params.manualWhenAcknowledged', oneOf(p.manualWhenAcknowledged, 'allow', 'refuse')],
-    ['params.manualWhileMuted', oneOf(p.manualWhileMuted, 'allow', 'refuse')],
-  ]);
+  return (
+    brokenColumn(incident, ...SPEAKING) ??
+    firstInvalid([
+      ['at', isFiniteNumber(input.at)],
+      ['trigger.kind', oneOf(trigger.kind, 'timer', 'manual')],
+      ['trigger.actorId', trigger.kind !== 'manual' || isId(trigger.actorId)],
+      ['step.index', step === null || isCount(step?.index, 1)],
+      ['step.gapMs', step === null || isNullOr(step?.gapMs, isGapMs)],
+      ['mute.suppressWhen', isSuppressWhen(input.mute.suppressWhen)],
+      ['root', input.root === null || brokenColumn(input.root, ...SPEAKING) === null],
+      ['checkDeleted', isBool(input.checkDeleted)],
+      ['checkNoData', isBool(input.checkNoData)],
+      ['params.muteExistingDuringWindow', isBool(p.muteExistingDuringWindow)],
+      ['params.onWindowEnd', isOnWindowEnd(p.onWindowEnd)],
+      ['params.whileDeletedCheck', oneOf(p.whileDeletedCheck, 'keep', 'mute')],
+      ['params.whileNoData', oneOf(p.whileNoData, 'keep', 'mute')],
+      ['params.recheckMs', isPositive(p.recheckMs) && p.recheckMs <= MAX_ESCALATION_WAIT_MS],
+      ['params.manualWhenAcknowledged', oneOf(p.manualWhenAcknowledged, 'allow', 'refuse')],
+      ['params.manualWhileMuted', oneOf(p.manualWhileMuted, 'allow', 'refuse')],
+    ])
+  );
 }
 
 const expectation = (i: Incident): Expect =>
@@ -141,29 +166,28 @@ function moveTimer(incident: Incident, escalateAt: number | null): IncidentChang
   };
 }
 
-// The flag, the index and the notification time are set in this decision, i.e. before anything is sent (BUSINESS_LOGIC 4),
-// so a repeat notification does not go out at the same moment.
-function take(incident: Incident, input: EscalateInput, step: EscalationStep): Changed {
+// The flag, the index and the notification time are set in this decision, i.e. before anything is sent (BUSINESS_LOGIC 4).
+function take(incident: Incident, input: EscalateInput, step: EscalationStep, release: boolean): Changed {
   const { at, trigger } = input;
-  // An acknowledged, absorbed or labelled incident has no running timer: its ack, its root or its lift is in charge.
-  const arms = incident.status === 'triggered' && incident.groupedInto === null && !incident.maintenance;
+  // An acknowledged or labelled incident has no running timer: its ack or its lift is in charge.
+  const arms = incident.status === 'triggered' && !incident.maintenance;
   const escalateAt = arms && step.gapMs !== null ? at + step.gapMs : null;
-  return applied(
-    incident,
-    { escalated: true, escalationLevel: step.index, escalateAt, lastNotifiedAt: at },
-    expectation(incident),
-    [
-      {
-        type: 'escalated',
-        at,
-        actorId: trigger.kind === 'manual' ? trigger.actorId : null,
-        data: { index: step.index, trigger: trigger.kind },
-      },
-      { type: 'notified', at, actorId: null, data: { reason: 'escalation', index: step.index } },
-    ],
-    timersFor(incident.id, step.index, escalateAt),
-    true,
+  const patch: IncidentPatch = { escalated: true, escalationLevel: step.index, escalateAt, lastNotifiedAt: at };
+  const events: IncidentEventDraft[] = [];
+  if (release) {
+    patch.groupedInto = null;
+    events.push({ type: 'note', at, actorId: null, data: { kind: 'released', rootIncidentId: incident.groupedInto } });
+  }
+  events.push(
+    {
+      type: 'escalated',
+      at,
+      actorId: trigger.kind === 'manual' ? trigger.actorId : null,
+      data: { index: step.index, trigger: trigger.kind },
+    },
+    { type: 'notified', at, actorId: null, data: { reason: 'escalation', index: step.index } },
   );
+  return applied(incident, patch, expectation(incident), events, timersFor(incident.id, step.index, escalateAt), true);
 }
 
 export function escalate(incident: Incident, input: EscalateInput): EscalateResult {
@@ -183,18 +207,22 @@ export function escalate(incident: Incident, input: EscalateInput): EscalateResu
 
 const unchanged = (incident: Incident, reason: EscalateNoChange): EscalateResult => ({ kind: 'no_change', incident, reason });
 
+// The incident it is absorbed into still pages somebody and will page further (grouping.ts).
+const absorbed = (incident: Incident, input: EscalateInput): boolean =>
+  incident.groupedInto !== null && input.root?.id === incident.groupedInto && carriesFor(input.root, incident, false);
+
 function byPerson(incident: Incident, input: EscalateInput): EscalateResult {
   const { params, step } = input;
-  if (incident.status === 'acknowledged' && params.manualWhenAcknowledged === 'refuse') return unchanged(incident, 'acknowledged');
+  if (incident.status === 'acknowledged' && params.manualWhenAcknowledged === 'refuse')
+    return unchanged(incident, 'acknowledged');
   const inWindow = params.muteExistingDuringWindow && mutedUntil(input.mute, input.at) !== null;
   if ((incident.maintenance || inWindow) && params.manualWhileMuted === 'refuse') return unchanged(incident, 'muted');
-  return step === null ? unchanged(incident, 'exhausted') : take(incident, input, step);
+  return step === null ? unchanged(incident, 'exhausted') : take(incident, input, step, false);
 }
 
 function byTimer(incident: Incident, input: EscalateInput): EscalateResult {
   const { at, params, step } = input;
   if (incident.status === 'acknowledged') return unchanged(incident, 'acknowledged');
-  if (incident.groupedInto !== null) return unchanged(incident, 'grouped');
   if (incident.escalateAt === null) return unchanged(incident, 'not_scheduled');
   const rearm = (reason: RearmReason, rearmAt: number): EscalateResult => ({
     kind: 'rearm',
@@ -202,16 +230,22 @@ function byTimer(incident: Incident, input: EscalateInput): EscalateResult {
     rearmAt,
     ...moveTimer(incident, rearmAt),
   });
-  if (at < incident.escalateAt) return rearm('not_due', incident.escalateAt);
+  // Nothing in this domain arms a timer further away than the longest wait; such a value is broken and is due now.
+  const broken = incident.escalateAt > at + MAX_ESCALATION_WAIT_MS + MAX_CLOCK_SKEW_MS;
+  if (at < incident.escalateAt && !broken) return rearm('not_due', incident.escalateAt);
   if (step === null) return { kind: 'stop', reason: 'exhausted', ...moveTimer(incident, null) };
+  // A window may be shortened or deleted: never sleep past the next look.
+  const recheck = at + params.recheckMs;
   const windowEnd = mutedUntil(input.mute, at);
+  const untilWindowEnds = (end: number): number => Math.min(end, recheck);
   if (incident.maintenance) {
-    if (windowEnd !== null) return rearm('label', windowEnd);
+    if (windowEnd !== null) return rearm('label', untilWindowEnds(windowEnd));
     if (params.onWindowEnd === 'keep_muted') return { kind: 'stop', reason: 'label_kept', ...moveTimer(incident, null) };
-    return rearm('label', at + params.recheckMs);
+    return rearm('label', recheck);
   }
-  if (windowEnd !== null && params.muteExistingDuringWindow) return rearm('window', windowEnd);
-  if (input.checkDeleted && params.whileDeletedCheck === 'mute') return rearm('deleted_check', at + params.recheckMs);
-  if (input.checkNoData && params.whileNoData === 'mute') return rearm('no_data', at + params.recheckMs);
-  return take(incident, input, step);
+  if (windowEnd !== null && params.muteExistingDuringWindow) return rearm('window', untilWindowEnds(windowEnd));
+  if (absorbed(incident, input)) return rearm('grouped', recheck);
+  if (input.checkDeleted && params.whileDeletedCheck === 'mute') return rearm('deleted_check', recheck);
+  if (input.checkNoData && params.whileNoData === 'mute') return rearm('no_data', recheck);
+  return take(incident, input, step, incident.groupedInto !== null);
 }

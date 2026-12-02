@@ -34,14 +34,7 @@ test('a plain outage: opened, escalated twice, repeated by cooldown, recovered',
   const w = one();
   run(w, 0, 20, 'FFF');
   run(w, 20, 25, '...');
-  assert.deepEqual(timeline(w), [
-    '0 opened',
-    '5 repeat',
-    '5 escalation',
-    '11 repeat',
-    '15 escalation',
-    '20 recovery',
-  ]);
+  assert.deepEqual(timeline(w), ['0 opened', '5 repeat', '5 escalation', '11 repeat', '15 escalation', '20 recovery']);
   assert.equal(w.store.incidents.size, 1);
 });
 
@@ -212,7 +205,11 @@ test('Q-28 in a window: the notification that fell into the maintenance of the A
 });
 
 test('Q-31/N12: the API fails first, the database after it - one voice, and the API speaks again when the database is back', () => {
-  const absorb = services({ params: { ownVsGrouping: 'group_first_absorb_own' } });
+  // The database keeps escalating the whole time (a long plan): it carries the alarm of the API.
+  const absorb = services({
+    params: { ownVsGrouping: 'group_first_absorb_own' },
+    gapsMs: [5, 10, 10, 10, 10].map((m) => m * MINUTE_MS),
+  });
   runAll(absorb, 0, 2, { 'chk-api': 'FFF', 'chk-db': '...' });
   runAll(absorb, 2, 30, { 'chk-api': 'FFF', 'chk-db': 'FFF' });
   // The API's incident was told about once and stays silent, the database is escalated and repeated.
@@ -221,7 +218,8 @@ test('Q-31/N12: the API fails first, the database after it - one voice, and the 
   assert.deepEqual(timeline(absorb, dbIncident).slice(0, 3), ['2 opened', '7 repeat', '7 escalation']);
   assert.equal(absorb.store.get('inc-1').groupedInto, dbIncident);
   runAll(absorb, 30, 36, { 'chk-db': '...', 'chk-api': 'FFF' });
-  assert.deepEqual(timeline(absorb, 'inc-1'), ['0 opened', '30 dependency_closed', '35 repeat', '35 escalation']);
+  // Released without a message of its own; its overdue step goes out at once, its repeat counts from its last message.
+  assert.deepEqual(timeline(absorb, 'inc-1'), ['0 opened', '30 repeat', '30 escalation', '35 repeat']);
   runAll(absorb, 36, 37, { 'chk-db': '...', 'chk-api': '...' });
   assert.deepEqual([absorb.count('recovery'), absorb.store.open()], [2, []]);
 
@@ -229,6 +227,37 @@ test('Q-31/N12: the API fails first, the database after it - one voice, and the 
   runAll(keep, 0, 2, { 'chk-api': 'FFF', 'chk-db': '...' });
   runAll(keep, 2, 8, { 'chk-api': 'FFF', 'chk-db': 'FFF' });
   assert.deepEqual(timeline(keep, 'inc-1'), ['0 opened', '5 repeat', '5 escalation']);
+});
+
+test('F3: the database flaps 3 min down / 3 min up for 2 hours, the API is down all the time - its chain goes on', () => {
+  const gapsMs = [5, 10, 10].map((m) => m * MINUTE_MS);
+  const w = services({ params: { ownVsGrouping: 'group_first_absorb_own' }, gapsMs });
+  runAll(w, 0, 2, { 'chk-api': 'FFF', 'chk-db': '...' });
+  for (let m = 2; m < 122; m += 6) {
+    runAll(w, m, m + 3, { 'chk-api': 'FFF', 'chk-db': 'FFF' });
+    runAll(w, m + 3, m + 6, { 'chk-api': 'FFF', 'chk-db': '...' });
+  }
+  const api = w.store.get('inc-1');
+  // The whole plan of the API was sent, and nothing was sent by the releases.
+  assert.equal(api.escalationLevel, 3);
+  assert.equal(w.count('dependency_closed'), 0);
+  assert.equal(w.count('escalation', 'inc-1'), 3);
+  // Its repeats keep their cooldown (5 min): at most one per 5 minutes over 2 hours.
+  assert.ok(w.count('repeat', 'inc-1') <= 24, String(w.count('repeat', 'inc-1')));
+});
+
+test('F3: a closed root and an absorbed check that turned blind - the absorbed incident is not left silent', () => {
+  const w = services({
+    params: { ownVsGrouping: 'group_first_absorb_own' },
+    gapsMs: [5 * MINUTE_MS, 10 * MINUTE_MS, 10 * MINUTE_MS],
+  });
+  runAll(w, 0, 2, { 'chk-api': 'FFF', 'chk-db': '...' });
+  runAll(w, 2, 4, { 'chk-api': 'FFF', 'chk-db': 'FFF' });
+  assert.notEqual(w.store.get('inc-1').groupedInto, null);
+  // The database recovers, the API's locations fall silent: no failing round of the API ever releases it.
+  runAll(w, 4, 40, { 'chk-api': 'xxx', 'chk-db': '...' });
+  const api = w.store.get('inc-1');
+  assert.deepEqual([api.status, api.groupedInto, api.escalationLevel], ['triggered', null, 3]);
 });
 
 test('N2: "escalate" pressed right after the opening works, and the timer goes on from there', () => {

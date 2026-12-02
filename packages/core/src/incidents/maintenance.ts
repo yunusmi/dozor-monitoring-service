@@ -5,13 +5,13 @@ import {
   firstInvalid,
   isBool,
   isFiniteNumber,
-  isNullOr,
-  isPositive,
-  isValidIncident,
+  armAfter,
+  brokenColumn,
   oneOf,
   scheduleEscalation,
+  SPEAKING,
 } from './types.ts';
-import type { Incident, IncidentEventDraft, IncidentPatch, TimerCommand } from './types.ts';
+import type { EscalationGap, Incident, IncidentEventDraft, IncidentPatch, TimerCommand } from './types.ts';
 
 export interface MaintenanceWindow {
   readonly startsAt: number;
@@ -66,28 +66,27 @@ export const isOnWindowEnd = (v: unknown): boolean => oneOf(v, 'lift_and_notify'
 
 export interface LiftParams {
   readonly onWindowEnd: OnWindowEnd;
-  // The gap after the first notification (which this is); null = no escalation policy.
-  readonly escalationDelayMs: number | null;
 }
 
 // Call on every failing round (verdict "fail") or offline tick of an incident that carries the maintenance label; a refusal
 // consumes nothing. Lifts the label, notifies and arms the escalation, unless somebody acknowledged the incident or a
-// dependency incident speaks for it.
+// dependency incident speaks for it. `escalation` is the wait after step 0 (the notification of the lift); a broken one is
+// armed like "unknown" (types.ts). An absorbed incident gets its timer too: it only waits while it is absorbed.
 export function decideMaintenanceLift(input: {
   at: number;
   incident: Incident;
   stillFailing: boolean;
   mute: MuteScope;
+  escalation: EscalationGap;
   params: LiftParams;
 }): TransitionResult {
   const { at, incident, params, mute } = input;
   const field = firstInvalid([
-    ['incident', isValidIncident(incident)],
+    ['incident', brokenColumn(incident, ...SPEAKING) === null],
     ['at', isFiniteNumber(at)],
     ['stillFailing', isBool(input.stillFailing)],
     ['mute.suppressWhen', isSuppressWhen(mute.suppressWhen)],
     ['params.onWindowEnd', isOnWindowEnd(params.onWindowEnd)],
-    ['params.escalationDelayMs', isNullOr(params.escalationDelayMs, isPositive)],
   ]);
   if (field !== null) return transitionError('invalid_input', 'lift', incident.status, field);
   if (!incident.maintenance || incident.status === 'resolved') return { kind: 'no_change', incident, reason: 'not_muted' };
@@ -101,19 +100,12 @@ export function decideMaintenanceLift(input: {
   if (notify) {
     patch.lastNotifiedAt = at;
     events.push({ type: 'notified', at, actorId: null, data: { reason: 'maintenance_ended' } });
-    if (params.escalationDelayMs !== null) {
-      patch.escalateAt = at + params.escalationDelayMs;
-      timers.push(scheduleEscalation(incident, patch.escalateAt));
-    }
   }
-  const expect = expectOf(
-    incident,
-    'status',
-    'escalationLevel',
-    'escalateAt',
-    'maintenance',
-    'groupedInto',
-    'lastNotifiedAt',
-  );
+  const { escalateAt } = armAfter(input.escalation, at);
+  if (incident.status === 'triggered' && escalateAt !== null) {
+    patch.escalateAt = escalateAt;
+    timers.push(scheduleEscalation(incident, escalateAt));
+  }
+  const expect = expectOf(incident, 'status', 'escalationLevel', 'escalateAt', 'maintenance', 'groupedInto', 'lastNotifiedAt');
   return applied(incident, patch, expect, events, timers, notify);
 }

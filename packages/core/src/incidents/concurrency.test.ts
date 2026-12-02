@@ -53,6 +53,7 @@ function roundOf(store: Store, spec: string, over: Partial<RoundInput>): Tx | nu
     dependency: { kind: 'graph', dependsOn: new Map([['svc-api', ['svc-1']], ['svc-1', ['svc-db']]]) }, // prettier-ignore
     maintenanceWindows: [],
     newIncidentId: 'inc-new',
+    escalation: { kind: 'gap', ms: 300_000 },
     params: roundParams(),
     ...over,
   };
@@ -60,9 +61,14 @@ function roundOf(store: Store, spec: string, over: Partial<RoundInput>): Tx | nu
 }
 
 const sent = (reason: string): Sent[] => [{ at: AT, incidentId: ID, reason }];
-const esc = (store: Store, over: Partial<EscalateInput>): Tx | null => {
-  const i = store.get(ID);
-  return txOfEscalation(escalate(i, escalateInput({ at: AT, step: { index: i.escalationLevel + 1, gapMs: 600_000 }, ...over })), AT);
+const rootOf = (s: Store, i: Incident): Incident | null =>
+  i.groupedInto === null ? null : (s.incidents.get(i.groupedInto) ?? null);
+const esc = (s: Store, over: Partial<EscalateInput>): Tx | null => {
+  const i = s.get(ID);
+  return txOfEscalation(
+    escalate(i, escalateInput({ at: AT, root: rootOf(s, i), step: { index: i.escalationLevel + 1, gapMs: 600_000 }, ...over })),
+    AT,
+  );
 };
 const api = (id: string) => ({ check: check({ id, serviceId: 'svc-api' }) });
 const raise = { severityRaise: { mode: 'raise', notifyImmediately: true } } as const;
@@ -78,7 +84,7 @@ const ACTIONS: Record<string, Action> = {
   },
   close: (s) => roundOf(s, '...', {}),
   repeat: (s) => {
-    const d = decideRepeatNotification(s.get(ID), repeatInput({ at: AT }));
+    const d = decideRepeatNotification(s.get(ID), repeatInput({ at: AT, root: rootOf(s, s.get(ID)) }));
     return d.status === 'notify' ? { changes: [d.change], sent: sent('repeat') } : null;
   },
   timer: (s) => esc(s, {}),
@@ -95,7 +101,8 @@ const ACTIONS: Record<string, Action> = {
       incident: s.get(ID),
       stillFailing: true,
       mute: scope(),
-      params: { onWindowEnd: 'lift_and_notify', escalationDelayMs: 300_000 },
+      escalation: { kind: 'gap', ms: 300_000 },
+      params: { onWindowEnd: 'lift_and_notify' },
     });
     return r.kind === 'changed' ? { changes: [r], sent: r.notify ? sent('maintenance_ended') : [] } : null;
   },
@@ -107,7 +114,7 @@ const ACTIONS: Record<string, Action> = {
   absorb: (s) => roundOf(s, 'FFF', { params: roundParams({ ownVsGrouping: 'group_first_absorb_own' }) }),
 };
 
-const db = incident({ id: 'inc-db', rootCheckId: 'chk-db', rootServiceId: 'svc-db', startedAt: 1 });
+const db = incident({ id: 'inc-db', rootCheckId: 'chk-db', rootServiceId: 'svc-db', startedAt: 1, escalateAt: 1_500_000 });
 const base = incident({ severity: 'warning', escalateAt: 1_300_000 });
 const SNAPSHOTS: Record<string, readonly Incident[]> = {
   triggered: [base],
@@ -115,7 +122,7 @@ const SNAPSHOTS: Record<string, readonly Incident[]> = {
   acknowledged: [{ ...base, status: 'acknowledged', ackedAt: 1_100_000, ackedBy: 'u0', escalateAt: null }],
   labelled: [{ ...base, maintenance: true, escalateAt: null, lastNotifiedAt: null }],
   'next to a failed dependency': [base, db],
-  absorbed: [{ ...base, groupedInto: 'inc-db', escalateAt: null }],
+  absorbed: [{ ...base, groupedInto: 'inc-db' }, db],
 };
 
 const NOTIFIES = ['repeat', 'timer', 'manual', 'lift', 'raise', 'wakeA', 'wakeB', 'raiseByA'];
@@ -150,7 +157,8 @@ for (const [name, rows] of Object.entries(SNAPSHOTS)) {
           if (sendsTo(txA) && sendsTo(txB)) assert.equal(held, false, `${label}: two notifications from one snapshot`);
           // After an ack nothing that was decided for an unacknowledged incident may be sent.
           if (a === 'ack' && sendsTo(txB)) assert.equal(held, false, `${label}: sent after the ack`);
-          if (afterA.groupedInto !== rows[0]?.groupedInto && sendsTo(txB)) assert.equal(held, false, `${label}: sent although the speaker changed`);
+          if (afterA.groupedInto !== rows[0]?.groupedInto && sendsTo(txB))
+            assert.equal(held, false, `${label}: sent although the speaker changed`);
         }
         if (held) continue;
 
@@ -162,7 +170,8 @@ for (const [name, rows] of Object.entries(SNAPSHOTS)) {
         if (a === 'ack') assert.deepEqual([end.ackedBy, end.escalateAt], ['u1', null], label);
         // Too late for an ack: a typed error, not a silent loss.
         if (b === 'ack') assert.deepEqual([again, end.status], [null, a === 'ack' ? 'acknowledged' : 'resolved'], label);
-        if (a === 'ack' && (b === 'timer' || b === 'repeat')) assert.equal(again, null, `${label}: nobody is woken after the ack`);
+        if (a === 'ack' && (b === 'timer' || b === 'repeat'))
+          assert.equal(again, null, `${label}: nobody is woken after the ack`);
         if (a === 'timer' && b === 'timer') assert.equal(again?.sent?.length ?? 0, 0, `${label}: the step was sent twice`);
         if (a === 'repeat' && b === 'repeat') assert.equal(again, null, `${label}: the repeat was sent twice`);
         // N1: two different newly failed checks are two notifications, the same check decided twice is one.
@@ -185,8 +194,8 @@ test('the pairs are not vacuous: every action is possible in some snapshot, ever
     );
     assert.equal(
       txs.some((t) => t !== null && sendsTo(t)),
-      // Releasing an absorbed incident notifies too.
-      NOTIFIES.includes(name) || name === 'touch' || name === 'absorb',
+      // A release sends nothing by itself (F3).
+      NOTIFIES.includes(name),
       name,
     );
   }
@@ -208,7 +217,7 @@ test('a redelivered round, two workers with the same round, and two workers that
 
 test('two checks that depend on each other cannot absorb each other at the same time', () => {
   const ring = new Map([['svc-1', ['svc-db']], ['svc-db', ['svc-1']]]); // prettier-ignore
-  const store = new Store([base, { ...db, escalateAt: null }]);
+  const store = new Store([{ ...base, severity: 'critical' }, db]);
   const absorb = (c: ReturnType<typeof check>) =>
     roundOf(store, 'FFF', {
       check: c,

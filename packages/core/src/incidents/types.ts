@@ -90,13 +90,7 @@ export type IncidentPatch = { -readonly [K in PatchKey]?: Incident[K] };
 //                        with a notification also escalationLevel, escalateAt, lastNotifiedAt
 //   absorb (own row)     status, severity, escalateAt, groupedInto, lastNotifiedAt
 export type ExpectKey =
-  | 'status'
-  | 'severity'
-  | 'escalationLevel'
-  | 'escalateAt'
-  | 'lastNotifiedAt'
-  | 'maintenance'
-  | 'groupedInto';
+  'status' | 'severity' | 'escalationLevel' | 'escalateAt' | 'lastNotifiedAt' | 'maintenance' | 'groupedInto';
 export type Expect = { readonly [K in ExpectKey]?: Incident[K] };
 
 export function expectOf(i: Incident, ...keys: readonly ExpectKey[]): Expect {
@@ -133,22 +127,72 @@ export function firstInvalid(checks: readonly (readonly [field: string, valid: b
   return checks.find(([, valid]) => !valid)?.[0] ?? null;
 }
 
-// A row read from the database: a missing column (undefined) or a NaN must not pass for a value.
+// A row read from the database: a missing column (undefined) or a NaN must not pass for a value. Every decision checks only
+// the columns it reads, so a broken column it does not need never blocks it: an ack and a resolve need the id and the status
+// alone, and a person can always end an incident whatever else is broken in its row.
+const COLUMN: { readonly [K in keyof Incident]?: (v: unknown) => boolean } = {
+  id: isId,
+  kind: (v) => oneOf(v, 'check', 'agent_offline'),
+  severity: (v) => oneOf(v, 'warning', 'critical'),
+  status: (v) => oneOf(v, 'triggered', 'acknowledged', 'resolved'),
+  startedAt: isFiniteNumber,
+  lastNotifiedAt: (v) => isNullOr(v, isFiniteNumber),
+  escalateAt: (v) => isNullOr(v, isFiniteNumber),
+  openedRoundAt: (v) => isNullOr(v, isFiniteNumber),
+  escalationLevel: (v) => isCount(v, 0),
+  maintenance: isBool,
+  groupedInto: (v) => isNullOr(v, isId),
+};
+
+// The first column of `columns` that is broken, null when all are sound; the id and the status are always checked.
+export function brokenColumn(i: Incident, ...columns: readonly (keyof Incident)[]): string | null {
+  for (const c of ['id', 'status', ...columns] as const) {
+    const test = COLUMN[c];
+    if (test !== undefined && !test(i[c])) return `incident.${c}`;
+  }
+  return null;
+}
+
+// The columns a decision that may notify or escalate reads.
+export const SPEAKING: readonly (keyof Incident)[] = [
+  'severity',
+  'escalationLevel',
+  'escalateAt',
+  'lastNotifiedAt',
+  'maintenance',
+  'groupedInto',
+];
+
 export function isValidIncident(i: Incident): boolean {
-  return (
-    isId(i.id) &&
-    oneOf(i.kind, 'check', 'agent_offline') &&
-    oneOf(i.severity, 'warning', 'critical') &&
-    oneOf(i.status, 'triggered', 'acknowledged', 'resolved') &&
-    isFiniteNumber(i.startedAt) &&
-    isNullOr(i.lastNotifiedAt, isFiniteNumber) &&
-    isNullOr(i.lastAlertAt, isFiniteNumber) &&
-    isNullOr(i.escalateAt, isFiniteNumber) &&
-    isNullOr(i.openedRoundAt, isFiniteNumber) &&
-    isCount(i.escalationLevel, 0) &&
-    isBool(i.maintenance) &&
-    isNullOr(i.groupedInto, isId)
-  );
+  return brokenColumn(i, 'kind', 'startedAt', 'openedRoundAt', ...SPEAKING) === null;
+}
+
+// Clocks of two hosts may disagree by this much; an instant further in the future than that is a broken one.
+export const MAX_CLOCK_SKEW_MS = 10 * MINUTE_MS;
+// The longest wait between two escalation steps (core/oncall: a delay or a pause of at most 1440 minutes). An escalate_at
+// further away than that (and the skew) is broken and is treated as due.
+export const MAX_ESCALATION_WAIT_MS = DAY_MS;
+
+// What the escalation policy says about the wait after the step that is being sent (index 0 at an opening or a lift):
+//  - "none": the incident has no policy, nothing is armed;
+//  - "gap": wait this long, 0 included (core/oncall gives it);
+//  - "unknown": the policy could not be loaded or is stale or invalid. The decision is made anyway (an escalation problem
+//    never stops an incident from opening or closing): the timer is armed for "now", and the timer path asks for the policy
+//    again and leaves the timer due while it still fails (see escalation.ts, item 6).
+export type EscalationGap =
+  { readonly kind: 'none' } | { readonly kind: 'gap'; readonly ms: number } | { readonly kind: 'unknown' };
+
+export const isGapMs = (v: unknown): v is number => isFiniteNumber(v) && v >= 0 && v <= MAX_ESCALATION_WAIT_MS;
+
+// When to arm the timer after a step sent at `at`, and the input problem to report (a broken gap is armed like "unknown").
+export function armAfter(
+  gap: EscalationGap,
+  at: number,
+): { readonly escalateAt: number | null; readonly problem: string | null } {
+  const kind: unknown = gap?.kind;
+  if (kind === 'none') return { escalateAt: null, problem: null };
+  if (kind === 'gap' && gap.kind === 'gap' && isGapMs(gap.ms)) return { escalateAt: at + gap.ms, problem: null };
+  return { escalateAt: at, problem: kind === 'unknown' ? null : 'escalation gap' };
 }
 
 export const scheduleEscalation = (i: Pick<Incident, 'id' | 'escalationLevel'>, at: number): TimerCommand => ({

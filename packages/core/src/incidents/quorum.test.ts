@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agent, cloud, quorumParams, round } from './fixtures.ts';
-import { judgeRound, MAX_LOCATIONS, MAX_RESULTS } from './quorum.ts';
+import { judgeRound, MAX_LOCATIONS, MAX_ROUND_SPAN_MS } from './quorum.ts';
 import type { QuorumParams, Round } from './quorum.ts';
 
 const LATE = 10_000_000;
-const judge = (spec: string, over: Partial<QuorumParams> = {}, now = LATE) => judgeRound(round(1000, spec), now, quorumParams(over));
+const judge = (spec: string, over: Partial<QuorumParams> = {}, now = LATE) =>
+  judgeRound(round(1000, spec), now, quorumParams(over));
 const verdict = (spec: string, over: Partial<QuorumParams> = {}): string => {
   const j = judge(spec, over);
   return j.status === 'judged' ? j.verdict : j.status;
@@ -60,7 +61,10 @@ test('N7: a location that reports twice counts once; contradicting reports do no
     const k = judgeRound({ ...round(1000, '?'), results }, LATE, quorumParams({ minLocations: 1 }));
     return k.status === 'judged' ? k.verdict : k.status;
   };
-  assert.deepEqual([both('ok', 'fail'), both('fail', 'ok'), both('ok', 'no_data'), both('no_data', 'ok')], ['fail', 'fail', 'ok', 'ok']);
+  assert.deepEqual(
+    [both('ok', 'fail'), both('fail', 'ok'), both('ok', 'no_data'), both('no_data', 'ok')],
+    ['fail', 'fail', 'ok', 'ok'],
+  );
 });
 
 test('N7: a result of a location that is not expected is ignored', () => {
@@ -172,6 +176,7 @@ test('N11: every number and every enum is validated, a missing one is a typed er
   for (const v of [bad, 'other', null]) {
     assert.equal(invalid(ok, { underProvisioned: v as QuorumParams['underProvisioned'] }), 'quorum.underProvisioned');
     assert.equal(invalid(ok, { agentWithClouds: v as QuorumParams['agentWithClouds'] }), 'quorum.agentWithClouds');
+    assert.equal(invalid(ok, { whenSilent: v as QuorumParams['whenSilent'] }), 'quorum.whenSilent');
   }
   for (const n of [NaN, Infinity, bad as number]) {
     assert.equal(invalid({ ...ok, at: n }), 'round.at');
@@ -180,6 +185,14 @@ test('N11: every number and every enum is validated, a missing one is a typed er
   }
   assert.equal(invalid({ ...ok, deadlineAt: 999 }), 'round.deadlineAt');
   assert.equal(invalid({ ...ok, deadlineAt: 1000 }), null);
+  // F5: a deadline is bounded, so an undecided round cannot hold the newer ones for a year.
+  assert.equal(invalid({ ...ok, deadlineAt: 1000 + MAX_ROUND_SPAN_MS }), null);
+  assert.equal(invalid({ ...ok, deadlineAt: 1001 + MAX_ROUND_SPAN_MS }), 'round.deadlineAt');
+  assert.equal(invalid({ ...ok, verdict: 'x' as 'ok' }), 'round.verdict');
+  for (const v of ['fail', 'unconfirmed', 'ok', 'blind'] as const) assert.equal(invalid({ ...ok, verdict: v }), null, v);
+  assert.equal(invalid({ ...ok, verdict: bad as null }), 'round.verdict');
+  // A decided round is only read for its verdict; its locations are not checked again.
+  assert.equal(invalid({ ...ok, expected: [], verdict: 'blind' }), null);
   const expected = (list: Round['expected']) => invalid({ ...ok, expected: list });
   assert.equal(expected([]), 'round.expected');
   assert.equal(expected([cloud('a'), agent('a')]), 'round.expected');
@@ -193,13 +206,35 @@ test('N11: every number and every enum is validated, a missing one is a typed er
   assert.equal(results([{ location: 'l0', outcome: bad as 'ok' }]), 'round.results');
   assert.equal(results([{ location: '', outcome: 'ok' }]), 'round.results');
   const flood = (n: number) => Array.from({ length: n }, () => ({ location: 'l0', outcome: 'ok' as const }));
-  assert.equal(results(flood(MAX_RESULTS)), null);
-  assert.equal(results(flood(MAX_RESULTS + 1)), 'round.results');
+  // F5: any number of results is read in one pass; a flood of duplicates changes nothing.
+  assert.equal(results(flood(100_000)), null);
 });
 
 test('the counts include clouds and agents; the limits are what they say', () => {
   const j = judge('F.x|Fx', { agentWithClouds: 'counts_as_location' });
   assert.deepEqual(j.status === 'judged' && [j.failing, j.reporting, j.missing], [2, 3, 2]);
   assert.equal(verdict('...|F', { agentWithClouds: 'never_confirms' }), 'unconfirmed');
-  assert.deepEqual([MAX_LOCATIONS, MAX_RESULTS], [64, 1024]);
+  assert.deepEqual([MAX_LOCATIONS, MAX_ROUND_SPAN_MS], [64, 3_600_000]);
+});
+
+test('Q-55: what a silent location says is a parameter; nobody reporting is blind under every reading', () => {
+  const v = (spec: string, whenSilent: QuorumParams['whenSilent'], over: Partial<QuorumParams> = {}) =>
+    verdict(spec, { whenSilent, ...over });
+  const strict = 'too_few_or_could_confirm';
+  // Fewer reported than the quorum, the silent ones could not confirm (2 of 2).
+  assert.deepEqual([v('.x', strict), v('.x', 'could_confirm'), v('.x', 'not_counted')], ['blind', 'ok', 'ok']);
+  // The silent one could confirm.
+  assert.deepEqual([v('F.x', strict), v('F.x', 'could_confirm'), v('F.x', 'not_counted')], ['blind', 'blind', 'unconfirmed']);
+  assert.deepEqual([v('.xx', strict), v('.xx', 'could_confirm'), v('.xx', 'not_counted')], ['blind', 'blind', 'ok']);
+  // Nobody reported.
+  for (const w of [strict, 'could_confirm', 'not_counted'] as const) {
+    assert.equal(v('xxx', w), 'blind', w);
+    assert.equal(v('|o', w), 'blind', w);
+    assert.equal(v('FFx', w), 'fail', w);
+    assert.equal(v('..x', w), 'ok', w);
+    // A blocked quorum with a failing location says nothing.
+    assert.equal(v('F', w), 'blind', w);
+  }
+  // An agent-only check with one of two agents offline.
+  assert.deepEqual([v('|.o', strict), v('|.o', 'could_confirm'), v('|.o', 'not_counted')], ['blind', 'blind', 'ok']);
 });

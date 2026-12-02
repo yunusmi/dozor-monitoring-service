@@ -26,7 +26,7 @@ export function closeByRound(input: RoundInput, roundAt: number): RoundOutcome {
   const closed: Closure[] = [];
   const corruptIncidentIds: string[] = [];
   for (const i of input.openIncidents) {
-    if (i.kind !== 'check' || i.rootCheckId !== check.id || i.envId !== check.envId) continue;
+    if (i.kind === 'agent_offline' || i.rootCheckId !== check.id || i.envId !== check.envId) continue;
     if (i.openedRoundAt !== null && roundAt <= i.openedRoundAt) continue;
     const resolution: ResolveInput = { at, actorId: null, reason: 'auto', ackOnResolve: params.ackOnResolve, roundAt };
     const c = closeIncident(i, resolution, !i.maintenance || params.recoveryForMaintenance);
@@ -99,7 +99,7 @@ export function decideAgentOnline(input: {
   const closed: Closure[] = [];
   const corruptIncidentIds: string[] = [];
   for (const i of input.openIncidents) {
-    if (i.kind !== 'agent_offline' || i.agentId !== input.agentId) continue;
+    if (i.kind === 'check' || i.agentId !== input.agentId) continue;
     if (seenAt < i.startedAt) continue;
     const resolution: ResolveInput = { at, actorId: null, reason: 'auto', ackOnResolve: params.ackOnResolve, roundAt: null };
     const c = closeIncident(i, resolution, !i.maintenance || params.recoveryForMaintenance);

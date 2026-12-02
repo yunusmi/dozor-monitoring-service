@@ -1,7 +1,21 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve as resolvePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build, loadEnv } from 'vite';
+import type * as ViteModule from 'vite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// the real loadEnv, observed: the test asks WHERE the guard reads env files from
+vi.mock('vite', async (original) => {
+  const real = await original<typeof ViteModule>();
+  return { ...real, loadEnv: vi.fn(real.loadEnv) };
+});
 import configFactory from '../../../vite.config';
 import { cssOrderProblems, APP_MARKER } from './css-order';
-import { DEMO_MARKER, assertNoDemoSwitches, demoSwitchProblem, filesWithDemoMarker } from './demo-guard';
+import { demoLoaders } from '../demo';
+import { createFakeBootstrap } from '../session/fake';
+import { DEMO_MARKER, demoMarkerPlugin, assertNoDemoSwitches, demoSwitchProblem, filesWithDemoMarker } from './demo-guard';
 
 afterEach(() => {
   delete process.env['VITE_DOZOR_FAKE_SESSION'];
@@ -75,5 +89,58 @@ describe('the CSS order check', () => {
     expect(problems.join()).toContain('.dz-menu');
     expect(cssOrderProblems('.dz-btn{a:b}')).toEqual([]);
     expect(cssOrderProblems('')).toEqual([]);
+  });
+});
+
+// F1: the marker is carried by what the demo and fake code DO, so a real bundle with either contains it and the plugin fails it
+describe('the demo marker in a real bundle', () => {
+  const appDir = resolvePath(fileURLToPath(new URL('..', import.meta.url)));
+
+  async function bundle(entrySource: string): Promise<unknown> {
+    const dir = mkdtempSync(join(tmpdir(), 'dozor-t088-'));
+    const entry = join(dir, 'entry.ts');
+    writeFileSync(entry, entrySource);
+    return build({
+      configFile: false,
+      root: dir,
+      logLevel: 'silent',
+      plugins: [demoMarkerPlugin()],
+      build: { write: false, minify: true, lib: { entry, formats: ['es'], fileName: 'out' } },
+    });
+  }
+  const fromApp = (path: string): string => JSON.stringify(join(appDir, path).replaceAll('\\', '/'));
+
+  it('the fake session and the demo loaders carry the marker at run time', () => {
+    expect(createFakeBootstrap().marker).toBe(DEMO_MARKER);
+    expect(Object.getOwnPropertyDescriptor(demoLoaders, 'marker')).toMatchObject({ value: DEMO_MARKER, enumerable: false });
+    expect(Object.keys(demoLoaders).every((k) => typeof demoLoaders[k] === 'function')).toBe(true);
+  });
+
+  it('fails a bundle that imports and uses the fake session', async () => {
+    await expect(bundle(`import { createFakeBootstrap } from ${fromApp('session/fake.ts')};
+console.log(createFakeBootstrap().loads);`)).rejects.toThrow(/fake session is in the bundle/);
+  });
+
+  it('fails a bundle that imports the demo loaders', async () => {
+    await expect(bundle(`import { demoLoaders } from ${fromApp('demo/index.ts')};
+console.log(Object.keys(demoLoaders));`)).rejects.toThrow(/in the bundle/);
+  });
+
+  it('passes a bundle without them', async () => {
+    await expect(bundle('console.log(1);')).resolves.toBeDefined();
+  });
+});
+
+describe('where the guard reads env files', () => {
+  it('the folder of the config, not the working directory', () => {
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmpdir());
+    try {
+      vi.mocked(loadEnv).mockClear();
+      resolve('build', 'production');
+      const dir = vi.mocked(loadEnv).mock.calls[0]?.[1];
+      expect(dir).toBe(resolvePath(fileURLToPath(new URL('../../..', import.meta.url))));
+    } finally {
+      cwd.mockRestore();
+    }
   });
 });

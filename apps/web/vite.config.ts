@@ -1,3 +1,5 @@
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
 import { budgetPlugin, type Budget } from './src/app/build/budget.ts';
@@ -12,10 +14,13 @@ const BUDGET: Budget = { initialJs: 200 * 1024, initialCss: 30 * 1024, anyChunk:
 // session is same-site and there is no CORS. DOZOR_API_ORIGIN overrides the address of the local API.
 const apiOrigin = process.env['DOZOR_API_ORIGIN'] ?? 'http://127.0.0.1:3000';
 
+// Env files are read from the folder of this config (where vite itself looks), not from wherever the command was started.
+const configDir = dirname(fileURLToPath(import.meta.url));
+
 export default defineConfig(({ command, mode }) => {
   // A build with the demo mode or the fake session on is refused, whatever NODE_ENV is (vite derives DEV from NODE_ENV, and
   // `NODE_ENV=development vite build --mode demo` would otherwise ship them). The environment is read the way vite reads it.
-  assertNoDemoSwitches({ command, mode, env: { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env } });
+  assertNoDemoSwitches({ command, mode, env: { ...loadEnv(mode, configDir, 'VITE_'), ...process.env } });
   return {
     plugins: [react(), cspPlugin(), cssOrderPlugin(), demoMarkerPlugin(), budgetPlugin(BUDGET)],
     server: {

@@ -3702,7 +3702,7 @@
       "owns": [
         "packages/checkers/src/node/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "node.test.ts 'a closed port is refused' (and any other test that dials a just-closed port) uses a port that cannot be reused meanwhile, for example a listening socket that refuses (a server that destroys every connection) or a reserved address",
         "the tests stay green when other agents run tests in parallel"
@@ -3711,8 +3711,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T10:19:24.005Z"
     }
   ]
 }

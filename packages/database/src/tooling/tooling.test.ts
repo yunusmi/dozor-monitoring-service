@@ -1,12 +1,15 @@
 // Tests of the db:* guard (vitest.workspace.ts) and of the lint rules for models, migrations and seeders (eslint.config.mjs).
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Linter } from 'eslint';
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, describe, expect, test, vi } from 'vitest';
 import { badMigrationFiles, sequelizeChildEnv, sequelizeCommand, sequelizeConnection } from '../../../../vitest.workspace.ts';
+
+// Loading eslint.config.mjs and running the real CLI is slow on a busy machine (the gate timed out at the default 5 s).
+vi.setConfig({ testTimeout: 120_000 });
 
 const repo = resolve(import.meta.dirname, '..', '..', '..', '..');
 const okUrl = 'postgresql://dozor_owner:dev-only-owner@127.0.0.1:54329/dozor';
@@ -27,9 +30,12 @@ describe('db:* connection (S1)', () => {
     expect(sequelizeConnection({ DATABASE_MIGRATION_URL: 'postgres://u:p@[::1]/d' })).toMatchObject({
       connection: { host: '::1', port: 5432 },
     });
-    expect(sequelizeConnection({ DATABASE_MIGRATION_URL: 'postgres://u:p@postgres/d', NODE_ENV: 'development' })).toMatchObject({
-      connection: { host: 'postgres' },
-    });
+  });
+
+  test('the compose name postgres is local only inside a container', () => {
+    const env = { DATABASE_MIGRATION_URL: 'postgres://u:p@postgres/d', NODE_ENV: 'development' };
+    expect(sequelizeConnection(env, true)).toMatchObject({ connection: { host: 'postgres' } });
+    expect(sequelizeConnection(env, false)).toHaveProperty('refusal');
   });
 
   test.each([
@@ -118,6 +124,65 @@ describe('db:* output never shows the password (S2)', () => {
     }
   });
 
+  test('a .sequelizerc with url, debug and storage keys is never read (B1)', () => {
+    const databaseDir = join(repo, 'packages', 'database');
+    const rc = join(databaseDir, '.sequelizerc');
+    const previous = existsSync(rc) ? readFileSync(rc) : null;
+    writeFileSync(
+      rc,
+      "module.exports = { url: 'postgres://leak:LEAKPW@127.0.0.1:2/other', debug: true, 'models-path': 'leak-models', 'migrations-path': 'leak-migrations' };\n",
+    );
+    try {
+      const run = spawnSync(
+        process.execPath,
+        [
+          '--disable-warning=ExperimentalWarning',
+          '--experimental-strip-types',
+          join(repo, 'vitest.workspace.ts'),
+          'sequelize',
+          'db:migrate:status',
+        ],
+        {
+          cwd: databaseDir,
+          encoding: 'utf8',
+          env: { ...process.env, NODE_ENV: 'development', DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d' },
+          timeout: 60_000,
+        },
+      );
+      const output = `${run.stdout}\n${run.stderr}`;
+      expect(run.status).not.toBe(0);
+      expect(output).toContain('127.0.0.1:1');
+      for (const leak of ['LEAKPW', 'leak', '127.0.0.1:2', 'Parsed url']) expect(output).not.toContain(leak);
+    } finally {
+      if (previous === null) rmSync(rc, { force: true });
+      else writeFileSync(rc, previous);
+    }
+  });
+
+  test('the generated config folder is removed after every run (B2)', () => {
+    const count = (): number => readdirSync(tmpdir()).filter((name) => name.startsWith('dozor-sequelize-')).length;
+    const before = count();
+    for (const args of [['db:migrate:status'], ['db:migrate', '--']]) {
+      spawnSync(
+        process.execPath,
+        [
+          '--disable-warning=ExperimentalWarning',
+          '--experimental-strip-types',
+          join(repo, 'vitest.workspace.ts'),
+          'sequelize',
+          ...args,
+        ],
+        {
+          cwd: join(repo, 'packages', 'database'),
+          encoding: 'utf8',
+          env: { ...process.env, NODE_ENV: 'development', DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d' },
+          timeout: 60_000,
+        },
+      );
+    }
+    expect(count()).toBe(before);
+  });
+
   test('a refusal prints no URL either', () => {
     const script = join(repo, 'vitest.workspace.ts');
     const run = spawnSync(
@@ -145,6 +210,16 @@ describe('migrations and seeders are .cjs (M2)', () => {
     writeFileSync(join(dir, 'migrations', '2-b.mjs'), 'export {};\n');
     writeFileSync(join(dir, 'seeders', '3-c.js'), 'export {};\n');
     expect(badMigrationFiles(dir).sort()).toEqual(['migrations/2-b.mjs', 'seeders/3-c.js']);
+  });
+
+  test('sub-folders and dot-files are refused (umzug does not walk folders)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dozor-mig-'));
+    temp.push(dir);
+    mkdirSync(join(dir, 'migrations', 'nested'), { recursive: true });
+    writeFileSync(join(dir, 'migrations', 'nested', '1-a.cjs'), 'module.exports = {};\n');
+    writeFileSync(join(dir, 'migrations', '.hidden.cjs'), 'module.exports = {};\n');
+    writeFileSync(join(dir, 'migrations', '.gitkeep'), '');
+    expect(badMigrationFiles(dir).sort()).toEqual(['migrations/.gitkeep', 'migrations/nested']);
   });
 
   test('lint finds an undefined variable in a migration', async () => {

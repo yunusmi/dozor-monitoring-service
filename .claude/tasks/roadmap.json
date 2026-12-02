@@ -3340,7 +3340,7 @@
         "packages/crypto/src/totp/**",
         "packages/crypto/src/backup-codes/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "parameters of argon2id recorded and bounded concurrency",
         "TOTP with replay protection data and constant-time comparison",
@@ -3351,8 +3351,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-009",
+      "claimedAt": "2026-12-02T09:29:36.513Z"
     },
     {
       "id": "T-017",
@@ -3541,7 +3541,7 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "F1 the result says whether the TLS peer was verified",
         "F2 a CA secret that is not a valid certificate (each PEM block parsed with X509Certificate) is secret_invalid, not a target failure, for postgres, redis and rabbitmq",
@@ -3551,8 +3551,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-096",
+      "claimedAt": "2026-12-02T09:29:36.677Z"
     }
   ]
 }

@@ -2282,7 +2282,7 @@
       "owns": [
         "apps/agent/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "outgoing connections only",
         "reconnect with backoff",
@@ -2297,8 +2297,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-071",
+      "claimedAt": "2026-12-02T09:37:09.579Z"
     },
     {
       "id": "T-072",
@@ -3569,7 +3569,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every release writes escalationWaits null",
         "lastStepAt in the future trusted only within the clock skew",
@@ -3581,8 +3581,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-095",
+      "claimedAt": "2026-12-02T09:37:09.743Z"
     }
   ]
 }

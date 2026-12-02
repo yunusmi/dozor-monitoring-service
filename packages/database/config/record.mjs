@@ -13,7 +13,17 @@ if (!/^dozor_t\d{1,4}[a-z]?$/.test(database)) throw new Error('usage: node --exp
 const wanted = new RegExp(filter);
 
 // Development password of infra/dev/README.md, the local stand only.
-const client = new pg.Client({ host: '127.0.0.1', port: 54329, user: 'dozor_owner', password: 'dev-only-owner', database, ssl: false });
+const client = new pg.Client({
+  host: '127.0.0.1',
+  port: 54329,
+  user: 'dozor_owner',
+  password: 'dev-only-owner',
+  database,
+  ssl: false,
+  connectionTimeoutMillis: 15_000,
+  statement_timeout: 60_000,
+  query_timeout: 70_000,
+});
 await client.connect();
 const catalog = await readCatalog(client);
 await client.end();

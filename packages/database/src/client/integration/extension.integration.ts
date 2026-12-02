@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkS
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cliOk, DATABASES, MAIN, PACKAGE } from './support.ts';
+import { cliOk, DATABASES, diskProblem, MAIN, PACKAGE } from './support.ts';
 
 const ROOT = path.resolve(PACKAGE, '..', '..');
 let copy = '';
@@ -146,18 +146,31 @@ export const area: Area = {
 const recordedFile = (recorded: unknown, migrations: unknown): string =>
   `import type { Recorded } from '../../client/area.ts';\nexport const recorded: Recorded = ${JSON.stringify(recorded)};\nexport const migrations: Readonly<Record<string, string>> = ${JSON.stringify(migrations)};\n`;
 
-function run(args: string[], env: Record<string, string> = {}): { status: number | null; output: string } {
+/** Every child run has a time limit and starts only when there is room. */
+function run(args: string[], env: Record<string, string> = {}, timeoutMs = 600_000): { status: number | null; output: string } {
+  const disk = diskProblem();
+  if (disk !== null) return { status: null, output: `not started: ${disk}` };
   const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:PG|DEBUG$|NODE_ENV$|VITEST|TEST$|DATABASE_|MODE$|PROD$|DEV$)/.test(key)));
-  const result = spawnSync(process.execPath, args, { cwd: database, encoding: 'utf8', env: { ...clean, ...env }, maxBuffer: 64 * 1024 * 1024 });
-  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+  const result = spawnSync(process.execPath, args, {
+    cwd: database,
+    encoding: 'utf8',
+    env: { ...clean, ...env },
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+  });
+  const timedOut = result.error !== undefined ? `\n${result.error.name}: timed out after ${timeoutMs} ms or did not start` : '';
+  return { status: result.status, output: `${result.stdout}${result.stderr}${timedOut}` };
 }
 const VITEST = 'node_modules/vitest/vitest.mjs';
 const integration = (...files: string[]) =>
-  run([VITEST, 'run', '--config', 'config/vitest.integration.mjs', ...files], { DOZOR_IT_DATABASES: DATABASES.join(',') });
+  run([VITEST, 'run', '--config', 'config/vitest.integration.mjs', ...files], { DOZOR_IT_DATABASES: DATABASES.join(','), DOZOR_IT_DISKS: process.env.DOZOR_IT_DISKS ?? '' }, 840_000);
 const sequelize = (name: string, command: string) =>
-  run(['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '../../vitest.workspace.ts', 'sequelize', command], {
-    DATABASE_MIGRATION_URL: `postgresql://dozor_owner:dev-only-owner@127.0.0.1:54329/${name}`,
-  });
+  run(
+    ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '../../vitest.workspace.ts', 'sequelize', command],
+    { DATABASE_MIGRATION_URL: `postgresql://dozor_owner:dev-only-owner@127.0.0.1:54329/${name}` },
+    300_000,
+  );
 
 const links = (): string[] => [path.join(copy, 'node_modules'), path.join(database, 'node_modules')];
 

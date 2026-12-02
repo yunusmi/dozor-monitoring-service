@@ -16,8 +16,11 @@ const code = async (work: () => Promise<unknown>): Promise<string> => {
 const visible = async (scope: Pick<Scope<unknown>, 'query'>): Promise<unknown[]> =>
   (await scope.query('SELECT DISTINCT org_id FROM services ORDER BY 1')).map((row) => row.org_id);
 const pidOf = async (scope: Pick<Scope<unknown>, 'transaction'>): Promise<unknown> => (await raw(scope, 'SELECT pg_backend_pid() AS pid'))[0]?.pid;
-/** A slow statement the filter allows: about the same on every machine, far longer than any timeout here. */
-const SLOW = 'SELECT count(*) FROM generate_series(1, 2000000000)';
+/**
+ * A slow statement that writes nothing and ends by itself, longer than the short timeouts here. It goes past the filter (which refuses
+ * pg_sleep): what is tested is the scope around it. A statement of the filter that could run long would also write.
+ */
+const slow = (scope: Pick<Scope<unknown>, 'transaction'>, seconds = 5): Promise<unknown> => raw(scope, 'SELECT pg_sleep($1)', [seconds]);
 /** What a caller can do with the connection of the transaction. */
 const throughHandle = (scope: Pick<Scope<unknown>, 'transaction'>, sql: string): Promise<unknown> =>
   new Promise((resolve, reject) => {
@@ -98,7 +101,7 @@ describe('the next user of the same connection', () => {
 
   it('sees nothing after a timeout while a statement runs', async () => {
     const started = Date.now();
-    expect(await code(() => one.tenant(a.orgId, { timeoutMs: 300 }, (scope) => scope.query(SLOW)))).toBe('timeout');
+    expect(await code(() => one.tenant(a.orgId, { timeoutMs: 300 }, (scope) => slow(scope)))).toBe('timeout');
     expect(Date.now() - started).toBeLessThan(4_000);
     await nextUserSeesNothingOfA();
   });
@@ -137,7 +140,7 @@ describe('the next user of the same connection', () => {
     const running = code(() =>
       one.tenant(a.orgId, { signal: during.signal }, async (scope) => {
         during.abort();
-        return scope.query(SLOW);
+        return slow(scope);
       }),
     );
     expect(await running).toBe('cancelled');
@@ -214,10 +217,10 @@ describe('the connection itself after a scope', () => {
     expect(await onRawConnection()).toEqual(clean);
     await failure(() => one.tenant(a.orgId, ({ query }) => query('SELECT 1 / 0')));
     expect(await onRawConnection()).toEqual(clean);
-    await failure(() => one.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query(SLOW)));
+    await failure(() => one.tenant(a.orgId, { timeoutMs: 100 }, (scope) => slow(scope)));
     expect(await onRawConnection()).toEqual(clean);
     const abort = new AbortController();
-    const cancelled = failure(() => one.tenant(a.orgId, { signal: abort.signal }, ({ query }) => query(SLOW)));
+    const cancelled = failure(() => one.tenant(a.orgId, { signal: abort.signal }, (scope) => slow(scope)));
     setTimeout(() => {
       abort.abort();
     }, 50);
@@ -297,6 +300,52 @@ describe('the connection itself after a scope', () => {
     const first = await one.tenant(a.orgId, pidOf);
     spy.mockRestore();
     expect(await one.tenant(a.orgId, pidOf)).not.toBe(first);
+  });
+
+  /** Whether the backend still runs a statement, seen by another session of the same role. */
+  const active = (pid: unknown): Promise<unknown> =>
+    withClient('dozor_app', async (other) => (await other.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1 AND state = 'active'`, [pid])).rows[0]?.n);
+
+  it.each([
+    ['a cancellation', () => ({ signal: AbortSignal.timeout(200) })],
+    ['a timeout of the client before the one of the server', () => ({ timeoutMs: 300 })],
+    ['an un-awaited statement', () => ({})],
+  ] as const)('after %s the statement ends on the server at once, not when it would end by itself', async (name, scopeOptions) => {
+    let pid: unknown = null;
+    const started = Date.now();
+    await failure(() =>
+      one.tenant(a.orgId, scopeOptions(), async (scope) => {
+        pid = await pidOf(scope);
+        // Longer than every bound of the test: only a cancel request ends it in time. The server bound of the timeout case is set higher.
+        if (name.startsWith('a timeout')) await raw(scope, `SELECT set_config('statement_timeout', '60s', true)`);
+        const running = slow(scope, 60);
+        if (name === 'an un-awaited statement') {
+          void running.catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          return;
+        }
+        await running;
+      }),
+    );
+    expect(pid).not.toBeNull();
+    expect(Date.now() - started).toBeLessThan(5_000);
+    let still: unknown = 1;
+    for (let i = 0; i < 20 && still !== 0; i += 1) {
+      still = await active(pid);
+      if (still !== 0) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(still).toBe(0);
+  });
+
+  it('a cancel request never reaches the next user of the pool', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      await failure(() => one.tenant(a.orgId, { signal: AbortSignal.timeout(50) }, (scope) => slow(scope)));
+      // At once the next scope, with a statement of its own: it is not cancelled.
+      await one.tenant(b.orgId, async (scope) => {
+        expect(await slow(scope, 0.3)).toEqual([{ pg_sleep: '' }]);
+        expect(await visible(scope)).toEqual([b.orgId]);
+      });
+    }
   });
 
   it('is not reused after a cancellation, even when nothing runs any more', async () => {
@@ -764,7 +813,7 @@ describe('logging', () => {
     const err = vi.spyOn(process.stderr, 'write');
     await many.tenant(a.orgId, visible);
     await failure(() => many.tenant(a.orgId, ({ query }) => query('SELECT $1::uuid', ['secret-value'])));
-    await failure(() => many.tenant(a.orgId, { timeoutMs: 100 }, ({ query }) => query(SLOW)));
+    await failure(() => many.tenant(a.orgId, { timeoutMs: 100 }, (scope) => slow(scope)));
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     expect(out).not.toHaveBeenCalled();
     expect(err).not.toHaveBeenCalled();

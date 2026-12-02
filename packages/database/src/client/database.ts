@@ -246,6 +246,33 @@ class Engine<M> {
     return connection;
   }
 
+  /**
+   * A cancel request of the protocol, on a connection of its own, for the statement that runs on `client`. Closing the socket alone does not
+   * stop the server: it notices only when it next writes, and a statement may run until statement_timeout. The request names the backend
+   * and its secret key, so it can never reach another session; the connection is closed afterwards anyway. Waits at most 2 s, never throws.
+   */
+  async #cancel(client: pg.Client): Promise<void> {
+    const processId: unknown = Reflect.get(client, 'processID');
+    const secretKey: unknown = Reflect.get(client, 'secretKey');
+    if (typeof processId !== 'number' || typeof secretKey !== 'number') return;
+    const tls = this.#options.tls === false ? false : { rejectUnauthorized: true, ...(this.#options.tls.ca === undefined ? {} : { ca: this.#options.tls.ca }) };
+    const connection = new pg.Connection({ ssl: tls });
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        connection.stream.destroy();
+        resolve();
+      };
+      const timer = setTimeout(done, 2_000);
+      connection.on('error', done);
+      connection.on('end', done);
+      connection.on('connect', () => {
+        Reflect.apply(Reflect.get(connection, 'cancel') as (pid: number, key: number) => void, connection, [processId, secretKey]);
+      });
+      Reflect.apply(Reflect.get(connection, 'connect') as (port: number, host: string) => void, connection, [this.#options.port, this.#options.host]);
+    });
+  }
+
   async #destroy(client: pg.Client): Promise<void> {
     try {
       await this.#sequelize.connectionManager.destroyConnection(client);
@@ -343,9 +370,10 @@ class Engine<M> {
     } catch (error) {
       disarm();
       finish('rollback');
-      // A statement may still be running: the connection is closed, never reused. The server rolls back.
+      // A statement may still be running: it is cancelled on the server, the connection is closed, never reused. The server rolls back.
       if (interrupted || lease.pending > 0) {
         lease.detach();
+        await this.#cancel(client);
         await this.#destroy(client);
       } else await this.#rollback(lease, client);
       throw error;

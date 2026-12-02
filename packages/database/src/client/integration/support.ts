@@ -1,6 +1,8 @@
 // Support of the database tests. Only the dev stand and only slot databases can ever be reached from here.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { statfsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import pg from 'pg';
 import type { Sequelize } from 'sequelize';
 import { type CoreModels, defineCoreModels } from '../../models/core/index.ts';
@@ -25,10 +27,42 @@ function slots(): readonly string[] {
 export const DATABASES = slots();
 export const MAIN = DATABASES[0] ?? '';
 
+/** Time limit of one call of sequelize-cli. */
+export const CLI_TIMEOUT_MS = 300_000;
+const MIN_FREE_BYTES = 20 * 1024 ** 3;
+/** Temporary files a whole run may make the server write, per slot. The tests write next to nothing. */
+export const TEMP_BYTES_LIMIT = 1024 ** 3;
+
+/**
+ * Less than 20 GB free where this run or the dev stand writes: the temporary directory, the package, and the directories in
+ * DOZOR_IT_DISKS (separated by ";"), for example the drive of the data of Docker.
+ */
+export function diskProblem(): string | null {
+  const dirs = new Set([tmpdir(), PACKAGE, ...(process.env.DOZOR_IT_DISKS ?? '').split(';').filter((dir) => dir !== '')]);
+  for (const dir of dirs) {
+    const stats = statfsSync(dir);
+    const free = stats.bavail * stats.bsize;
+    if (free < MIN_FREE_BYTES) return `${dir} has ${Math.floor(free / 1024 ** 3)} GB free, at least 20 are needed`;
+  }
+  return null;
+}
+
+/** Bytes of temporary files the server has written for this database since its statistics began. */
+export async function tempBytes(database: string): Promise<number> {
+  return withClient(
+    'dozor_owner',
+    async (client) => {
+      const { rows } = await client.query<{ bytes: string }>('SELECT temp_bytes::text AS bytes FROM pg_stat_database WHERE datname = current_database()');
+      return Number(rows[0]?.bytes ?? Number.NaN);
+    },
+    database,
+  );
+}
+
 export const params = (role: Role, database: string) => ({ host: HOST, port: PORT, user: role, password: PASSWORDS[role], database });
 
 export async function connect(role: Role, database: string = MAIN): Promise<pg.Client> {
-  const client = new pg.Client({ ...params(role, database), ssl: false, connectionTimeoutMillis: 15_000, statement_timeout: 60_000 });
+  const client = new pg.Client({ ...params(role, database), ssl: false, connectionTimeoutMillis: 15_000, statement_timeout: 60_000, query_timeout: 70_000 });
   // A connection that dies in a test is reported by the query that needs it.
   client.on('error', () => undefined);
   await client.connect();
@@ -79,9 +113,10 @@ export function cli(
   const result = spawnSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '../../vitest.workspace.ts', 'sequelize', command],
-    { cwd: PACKAGE, encoding: 'utf8', env: { ...env, DATABASE_MIGRATION_URL: url, ...change.env } },
+    { cwd: PACKAGE, encoding: 'utf8', env: { ...env, DATABASE_MIGRATION_URL: url, ...change.env }, timeout: CLI_TIMEOUT_MS, killSignal: 'SIGKILL' },
   );
-  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+  const timedOut = result.error !== undefined ? `\n${result.error.name}: timed out or did not start` : '';
+  return { status: result.status, output: `${result.stdout}${result.stderr}${timedOut}` };
 }
 
 export function cliOk(database: string, command: string, env: Record<string, string> = {}): string {

@@ -1,6 +1,7 @@
 // Database tests: `pnpm --filter @dozor/database exec vitest run --config config/vitest.integration.mjs`. They need the dev stand and two
 // slot databases of their own (src/client/integration/support.ts). The normal `test` script does not collect *.integration.ts. Without
-// the stand the run fails in the global setup, it never skips.
+// the stand the run fails in the global setup, it never skips. It does not start with less than 20 GB free, and it stops when that happens or
+// when it made the server write more than 1 GB of temporary files (src/client/integration/global-setup.ts).
 import { defineConfig } from 'vitest/config';
 
 const noSkippedTests = {

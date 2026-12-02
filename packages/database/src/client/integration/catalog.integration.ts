@@ -152,10 +152,14 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
     expect(rows.length).toBeGreaterThan(2_500);
     const passes = rows.filter(({ name }) => statementProblem(`SELECT ${name}(1)`) === null || statementProblem(`SELECT "${name}"(1)`) === null);
     expect(passes.length).toBeLessThan(260);
+    // Nothing that makes rows or text of any size from a number alone.
+    for (const name of ['generate_series', 'generate_subscripts', 'repeat', 'lpad', 'rpad', 'time_bucket_gapfill']) {
+      expect(passes.map((row) => row.name), name).not.toContain(name);
+    }
     const names = [...new Set(passes.filter((row) => row.volatility === 'v').map((row) => row.name))];
-    // Volatile for another reason than an effect: a clock, random ids, the place holders of time_bucket_gapfill, and an internal function
-    // of Timescale with the name of to_timestamp, whose schema the filter refuses.
-    expect(names.sort()).toEqual(['clock_timestamp', 'gen_random_uuid', 'interpolate', 'locf', 'time_bucket_gapfill', 'to_timestamp']);
+    // Volatile for another reason than an effect: a clock, random ids, and an internal function of Timescale with the name of to_timestamp,
+    // whose schema the filter refuses.
+    expect(names.sort()).toEqual(['clock_timestamp', 'gen_random_uuid', 'to_timestamp']);
   });
 
   it('the app and the system role own nothing and can create nothing', async () => {

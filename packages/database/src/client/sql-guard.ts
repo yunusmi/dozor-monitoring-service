@@ -6,6 +6,9 @@
 // set_config, setseed, nextval, query_to_xml, lo_*, dblink, the administration functions of Timescale and whatever a later version of Postgres or of
 // an extension adds) is refused because it is not here. NAMES of system objects (pg_*, information_schema, _timescaledb*) are refused
 // everywhere: pg_stat_activity shows the statements of other companies, and no product query needs a catalog.
+// Functions that make rows or text of any size from a number alone (generate_series, generate_subscripts, repeat, lpad, rpad,
+// time_bucket_gapfill) are not listed either: in FROM a set is written to temporary files, and there is no temp_file_limit (T-021). A query
+// over the rows of tables can still sort or join a lot; statement_timeout of the scope is the only bound there.
 // Literals and comments are skipped by a small lexer, so a value such as 'set_config' in a search is not an obstacle.
 
 const FUNCTIONS: ReadonlySet<string> = new Set(
@@ -17,17 +20,17 @@ const FUNCTIONS: ReadonlySet<string> = new Set(
     // values and conditions
     'coalesce nullif greatest least num_nonnulls num_nulls cast',
     // text
-    'lower upper length char_length octet_length substr substring left right position strpos split_part btrim ltrim rtrim trim lpad rpad replace',
-    'translate concat concat_ws format initcap reverse starts_with ascii chr md5 normalize overlay repeat regexp_replace regexp_match',
+    'lower upper length char_length octet_length substr substring left right position strpos split_part btrim ltrim rtrim trim replace',
+    'translate concat concat_ws format initcap reverse starts_with ascii chr md5 normalize overlay regexp_replace regexp_match',
     'regexp_matches regexp_like regexp_count regexp_split_to_array string_to_array array_to_string to_char to_number encode decode sha256 quote_literal',
     // numbers
     'abs ceil ceiling floor round trunc mod power sqrt exp ln log sign width_bucket',
     // time (no pg_sleep)
     'now statement_timestamp transaction_timestamp clock_timestamp date_trunc date_part date_bin extract age to_timestamp make_interval make_date',
-    'make_timestamptz justify_hours justify_days isfinite timezone time_bucket time_bucket_gapfill locf interpolate first last histogram',
+    'make_timestamptz justify_hours justify_days isfinite timezone time_bucket first last histogram',
     // arrays and sets
-    'array_length array_position array_positions array_remove array_append array_prepend array_cat array_replace cardinality unnest generate_series',
-    'array_lower array_upper array_ndims generate_subscripts',
+    'array_length array_position array_positions array_remove array_append array_prepend array_cat array_replace cardinality unnest',
+    'array_lower array_upper array_ndims',
     // json
     'to_json to_jsonb row_to_json json_build_object jsonb_build_object json_build_array jsonb_build_array jsonb_set jsonb_set_lax jsonb_insert',
     'jsonb_strip_nulls jsonb_typeof json_typeof jsonb_array_length json_array_length jsonb_array_elements jsonb_array_elements_text json_array_elements',

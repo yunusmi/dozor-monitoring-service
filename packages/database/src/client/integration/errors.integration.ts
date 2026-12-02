@@ -97,7 +97,7 @@ describe('errors of the database', () => {
       (app) =>
         app.tenant(a.orgId, ({ models, transaction }) => models.Service.create({ ...service(SECRET), orgId: uuidv7() }, { transaction })),
     ],
-    ['timeout', '', (app) => app.tenant(a.orgId, { timeoutMs: 150 }, ({ query }) => query('SELECT count(*), $1::text FROM generate_series(1, 2000000000)', [SECRET]))],
+    ['timeout', '', (app) => app.tenant(a.orgId, { timeoutMs: 150 }, ({ transaction }) => raw({ transaction }, 'SELECT pg_sleep(3), $1::text', [SECRET]))],
   ];
 
   it.each(cases)('%s (%s) has a code, names and no values', async (code, constraint, work) => {

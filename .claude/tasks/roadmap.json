@@ -2225,7 +2225,7 @@
         "apps/web/src/features/search/**",
         "apps/web/src/features/states/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "keyboard control",
         "role-aware actions"
@@ -2234,8 +2234,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-067",
+      "claimedAt": "2026-12-02T09:46:52.447Z"
     },
     {
       "id": "T-070",
@@ -3603,7 +3603,7 @@
         "apps/web/vite.config.ts",
         "apps/web/src/main.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "R3-1 a role or scope change clears the cache of the company (a page that stays allowed is tested)",
         "m1 a build refuses the demo mode or the fake session in any NODE_ENV (vite.config throws for build) and a bundle check finds no demo marker",
@@ -3619,8 +3619,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-089",
+      "claimedAt": "2026-12-02T09:46:52.262Z"
     }
   ]
 }

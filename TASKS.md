@@ -16,7 +16,7 @@
 | T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9 |  |
 | T-096 | Data checkers: follow-ups of the T-097 review | backend | T-097 | 🔍 IN_REVIEW | 8965ff6: F1 tls_verified, F2 CA secrets parsed as certificates, F3 one command per write; 805 tests, gate GREEN in the branch (agent's report) |  |
 | T-095 | Incident engine: follow-ups of the T-012 review round 5 | backend | T-012 | 🟡 IN_PROGRESS |  |  |
-| T-089 | Web foundation: follow-ups of the T-027 review round 3 | frontend | T-027 | ⬜ TODO |  |  |
+| T-089 | Web foundation: follow-ups of the T-027 review round 3 | frontend | T-027 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -80,7 +80,7 @@
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-061, T-032, T-031, T-080 | ⬜ TODO |  |  |
 | T-065 | Web team: T1, T2, X2, X3 | frontend | T-027, T-031 | ⬜ TODO |  |  |
 | T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-030, T-061, T-053 | ⬜ TODO |  |  |
-| T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | ⬜ TODO |  |  |
+| T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 5 — Agent and checks
 

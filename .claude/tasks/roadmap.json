@@ -3780,7 +3780,7 @@
         "packages/crypto/src/totp/**",
         "packages/crypto/src/internal/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "password zeroing documented as best-effort, not a control",
         "TOTP issuer and account labels refuse \\p{Cf}",
@@ -3791,8 +3791,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T10:41:53.075Z"
     }
   ]
 }

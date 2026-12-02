@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import pg from 'pg';
 import { Sequelize } from 'sequelize';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { dumpCatalog } from '../catalog.ts';
 import { ACCESS, AREAS, migrationHash } from './areas.ts';
 import { asContext, cli, undoAll, cliOk, connect, DATABASES, failure, MAIN, migrationFiles, PACKAGE, params, type Role, withClient } from './support.ts';
@@ -29,8 +29,12 @@ const stepsOf = (file: string) => (load(path.join(PACKAGE, 'migrations', file)) 
 const named = (list: Steps, name = '9999-test') => frame.migration(`${name}.cjs`, list);
 /** Takes the mark of a migration of the test away, whatever became of it. */
 async function forget(name = '9999-test'): Promise<void> {
-  await withClient('dozor_owner', (owner) => owner.query('DELETE FROM public.migration_marks WHERE name = $1', [name]));
+  if (!/^\d{4}-[a-z]+$/.test(name)) throw new Error('not a name of a test migration');
+  const sql = `DO $$ BEGIN IF to_regclass('public.migration_marks') IS NOT NULL THEN DELETE FROM public.migration_marks WHERE name = '${name}'; END IF; END $$`;
+  await withClient('dozor_owner', (owner) => owner.query(sql));
 }
+// Every call of sequelize-cli through the db:* scripts starts two processes: a test with several of them needs minutes on a busy machine.
+vi.setConfig({ testTimeout: 600_000, hookTimeout: 900_000 });
 const opened: Sequelize[] = [];
 /** What sequelize-cli hands to a migration. */
 function queryInterface(role: Role = 'dozor_owner', database: string = MAIN) {

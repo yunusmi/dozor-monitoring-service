@@ -179,7 +179,8 @@ beforeAll(() => {
   copy = mkdtempSync(path.join(tmpdir(), 'dozor-database-extension-'));
   database = path.join(copy, 'packages', 'database');
   mkdirSync(database, { recursive: true });
-  for (const file of ['package.json', 'vitest.workspace.ts', 'tsconfig.base.json']) cpSync(path.join(ROOT, file), path.join(copy, file));
+  // The tooling tests of the package (T-020) read the lint configuration of the repository.
+  for (const file of ['package.json', 'vitest.workspace.ts', 'tsconfig.base.json', 'eslint.config.mjs']) cpSync(path.join(ROOT, file), path.join(copy, file));
   for (const entry of ['.sequelizerc', 'package.json', 'tsconfig.json', 'config', 'migrations', 'seeders', 'src']) {
     cpSync(path.join(PACKAGE, entry), path.join(database, entry), { recursive: true });
   }

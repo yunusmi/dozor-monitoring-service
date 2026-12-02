@@ -126,6 +126,63 @@ describe('differential against 55a9d33', () => {
     expect(regressions.map((item) => item.title).slice(0, 20)).toEqual([]);
   });
 
+  describe('bound parameters of queries', () => {
+    // Strings that end a list or a string too early when the end is searched for without the brackets of the text.
+    const TRICKY = ['a]', 'b"c', 'd\\', "e'f", 'g[h]', '])}', 'x'.repeat(70)];
+    const NAMES = ['params', 'parameters', 'bindings', 'bind', 'replacements'];
+    const SQL = 'insert into t values ($1, $2, $3)';
+    const NOTATIONS: readonly (readonly [string, (name: string, list: string[], container: object) => string])[] = [
+      ['JSON', (_name, _list, container) => JSON.stringify(container)],
+      ['indented JSON', (_name, _list, container) => JSON.stringify(container, null, 2)],
+      ['inspect', (_name, _list, container) => inspect(container, { breakLength: Infinity })],
+      ['inspect in lines', (_name, _list, container) => inspect(container, { breakLength: 30 })],
+      ['log line', (name, list) => `${SQL}\n${name}: ${JSON.stringify(list)}`],
+      ['log lines', (name, list) => `${SQL}\n${name}: ${JSON.stringify(list, null, 1)}`],
+    ];
+    const parameterCases = NAMES.flatMap((name) =>
+      TRICKY.flatMap((tricky) => {
+        const lists = [[tricky, marker(true)], [marker(true), tricky], [tricky, 'y'.repeat(70), marker(true)]];
+        return lists.flatMap((list) => {
+          const containers = [
+            { name: 'SequelizeDatabaseError', message: 'x', sql: SQL, [name]: list },
+            { [name]: list },
+          ];
+          return containers.flatMap((container) =>
+            NOTATIONS.map(([notation, print]) => {
+              const text = print(name, list, container);
+              const secrets = list.filter((item) => item.startsWith('Sx'));
+              return { title: `${notation} | ${name} | ${JSON.stringify(list[0]).slice(0, 12)}`, text, container, secrets, oldText: oldRedactText(text), newText: redactText(text) };
+            }),
+          );
+        });
+      }),
+    );
+
+    it('the corpus has the cases of the review', () => {
+      expect(parameterCases.length).toBeGreaterThan(1000);
+      expect(parameterCases.some((item) => item.text.includes("'a]'") && item.text.includes('\n'))).toBe(true);
+    });
+
+    it('text: nothing the old redaction hid is shown', () => {
+      const regressions = parameterCases.filter((item) => item.secrets.some((secret) => !item.oldText.includes(secret) && item.newText.includes(secret)));
+      expect(regressions.map((item) => item.title).slice(0, 20)).toEqual([]);
+    });
+
+    it('structured values: nothing the old redaction hid is shown', () => {
+      const regressions = parameterCases.filter((item) => {
+        const before = JSON.stringify(oldRedact(item.container));
+        const after = JSON.stringify(redact(item.container));
+        return item.secrets.some((secret) => !before.includes(secret) && after.includes(secret));
+      });
+      expect(regressions.map((item) => item.title).slice(0, 20)).toEqual([]);
+    });
+
+    it('every bound value is hidden, in text and as a structure', () => {
+      const shown = parameterCases.filter((item) => item.secrets.some((secret) => item.newText.includes(secret) || JSON.stringify(redact(item.container)).includes(secret)));
+      expect(shown.map((item) => item.title).slice(0, 20)).toEqual([]);
+    });
+  });
+
   // Not only no regression: in the notations with brackets every secret of the corpus is hidden.
   it('JSON, inspect and JSON in JSON hide every secret value', () => {
     const strict = new Set(['JSON', 'indented JSON', 'inspect', 'inspect in lines', 'JSON in JSON']);

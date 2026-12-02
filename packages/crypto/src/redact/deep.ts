@@ -178,15 +178,22 @@ function pairRule(target: object, keys: readonly string[]): KeyRule {
  */
 function pemMask(values: readonly unknown[], state: State): readonly boolean[] {
   const mask = values.map(() => false);
-  // Base64 of the key, or a header line of an encrypted PEM (`Proc-Type: 4,ENCRYPTED`).
+  // Could be a line of a key: base64, an empty line, or a header line of an encrypted PEM (`Proc-Type: 4,ENCRYPTED`).
   const isKeyLine = (value: unknown): boolean =>
-    typeof value === 'string' && value.length <= 4096 && (/^\s*[A-Za-z0-9+/]{4,}={0,2}\s*$/.test(value) || /^(?:Proc-Type|DEK-Info|Comment): /.test(value));
+    typeof value === 'string' && value.length <= 4096 && (/^\s*[A-Za-z0-9+/]*={0,2}\s*$/.test(value) || /^(?:Proc-Type|DEK-Info|Comment): /.test(value));
+  // Is a line of a key without an END to prove it: long, or with a character that words do not have. `note` is not.
+  const isSureKeyLine = (value: string): boolean =>
+    /^(?:Proc-Type|DEK-Info|Comment): /.test(value) || ((value.trim().length >= 16 || /[0-9+/=]/.test(value)) && isKeyLine(value));
   let open = false;
+  /** Lines after a BEGIN that are hidden only if an END follows. */
+  let pending: number[] = [];
   for (const [index, value] of values.entries()) {
     if (typeof value !== 'string') continue;
     // Only lines of key material follow a BEGIN: a BEGIN in a field of its own cannot hide the fields after it.
     open &&= isKeyLine(value) || value.includes('-----END');
-    mask[index] = open;
+    if (!open) pending = [];
+    if (open && !value.includes('-----END') && !isSureKeyLine(value)) pending.push(index);
+    else mask[index] = open;
     if (!value.includes('PRIVATE KEY')) continue;
     const text = value.slice(0, MAX_TEXT_LENGTH);
     if (!pay(state, text.length)) {
@@ -196,6 +203,8 @@ function pemMask(values: readonly unknown[], state: State): readonly boolean[] {
     const event = lastPemEvent(text);
     if (event === 'begin') open = true;
     if (event === 'end') {
+      for (const line of pending) mask[line] = true;
+      pending = [];
       if (!open && !value.includes('-----BEGIN')) {
         // The lines of key material right before an END without a BEGIN.
         for (let i = index - 1; i >= 0 && isKeyLine(values[i]); i -= 1) mask[i] = true;

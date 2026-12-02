@@ -102,8 +102,11 @@ function parameterSpans(scan: Scan, hasQuery: boolean): void {
     // one, and a list that is cut by a line end goes on to the next closing bracket.
     let lineEnd = endOfLine(scan, start);
     while (lineEnd < text.length && text.slice(start, lineEnd).trimEnd().endsWith(',')) lineEnd = endOfLine(scan, lineEnd + 1);
-    const opened = /^\\{0,4}[[{]/.test(next) ? text.indexOf(next.charAt(next.search(/[[{]/)) === '[' ? ']' : '}', start) : -1;
-    scan.add(start, Math.max(lineEnd, opened === -1 ? lineEnd : opened));
+    // The end of a bracketed list from the brackets of the text: a bracket inside a string of the list does not end it. Without
+    // its closing bracket the list runs to the end of the text.
+    const bracket = /^\\{0,4}[[{]/.test(next) ? start + text.slice(start, start + 16).search(/[[{]/) : -1;
+    const opened = bracket === -1 ? -1 : (scan.structure().end(bracket) ?? text.length);
+    scan.add(start, Math.max(lineEnd, opened));
     return;
   }
 }

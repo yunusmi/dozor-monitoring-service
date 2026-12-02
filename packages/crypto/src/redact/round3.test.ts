@@ -142,10 +142,42 @@ describe('the reserve: a string may not cost more than its share', () => {
   });
 });
 
+describe('review 4: a bracket inside a bound value does not end the list', () => {
+  const error = Object.assign(new Error('duplicate key value violates unique constraint "u"'), {
+    // Only the query and its parameters: no other mark of a database error helps.
+    sql: 'insert into "users" ("a","b","c") values ($1,$2,$3)', parameters: ['a]', 'y'.repeat(70), S],
+  });
+
+  it('util.inspect of the error', () => {
+    const text = inspect(error, { depth: 5 });
+    expect(text.includes(S)).toBe(true);
+    expect(redactText(text).includes(S)).toBe(false);
+  });
+
+  it('indented JSON of the error', () => {
+    const text = JSON.stringify({ ...error, message: error.message }, null, 2);
+    expect(text.includes(S)).toBe(true);
+    expect(redactText(text).includes(S)).toBe(false);
+  });
+
+  it('a list of bindings across lines', () => {
+    expect(redactText(`bindings: [\n "a]",\n "${S}"\n]\nnext line stays`)).toBe('bindings:[redacted]\nnext line stays');
+  });
+});
+
 describe('follow-up 2: content cannot hide what follows it', () => {
   it('parameters hide their line, not the lines after it', () => {
     expect(redactText(`params: ["${S}"]\nnext line stays`)).toBe('params:[redacted]\nnext line stays');
     expect(redactText(`insert into t values ($1)\nparams: ${S},\n${S}\nnext line stays`)).toBe('insert into t values ($1)\nparams:[redacted]\nnext line stays');
+  });
+
+  it('a word after a BEGIN line is not key material unless an END follows', () => {
+    expect(redact({ a: '-----BEGIN PRIVATE KEY-----', b: 'note' })).toMatchObject({ b: 'note' });
+    expect(redact(['-----BEGIN PRIVATE KEY-----', 'note', 'other'])).toEqual(['[redacted]', 'note', 'other']);
+    // With an END, the short last line of a key goes too, and so does an empty line.
+    expect(redact(['-----BEGIN PRIVATE KEY-----', `MIIB${S}0123456789`, '', 'abcd', '-----END PRIVATE KEY-----', 'after'])).toEqual([
+      '[redacted]', '[redacted]', '[redacted]', '[redacted]', '[redacted]', 'after',
+    ]);
   });
 
   it('a BEGIN line in a field of its own hides only key material after it', () => {

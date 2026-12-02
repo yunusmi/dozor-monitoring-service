@@ -133,7 +133,7 @@ describe('headers', () => {
   const keys = (headers: readonly CheckHeader[]): readonly string[] => validateHeaders(headers, 8192).map((issue) => issue.key);
 
   it('accepts ordinary headers, also latin-1 values', () => {
-    expect(keys([header('Authorization', 'Bearer abc', true), header('X-Trace', 'caf\xe9\tx'), header('X-Empty', '')])).toEqual([]);
+    expect(keys([header('Authorization', 'Bearer abc', true), header('X-Trace', 'caf\xe9 x'), header('X-Empty', '')])).toEqual([]);
   });
 
   it.each([
@@ -147,7 +147,8 @@ describe('headers', () => {
     expect(keys([header(name)])).toEqual(['checks.config.header_name_invalid']);
   });
 
-  it.each(['a\r\nHost: evil', 'a\nb', 'a\rb', 'a\u0000b', 'a\x7f', 'a\x85b', 'тест', '😀', 'x'.repeat(4137)])('refuses the value %j', (value) => {
+  // the tab too: the rule of the contract
+  it.each(['a\tb', 'a\r\nHost: evil', 'a\nb', 'a\rb', 'a\u0000b', 'a\x7f', 'a\x85b', 'тест', '😀', 'x'.repeat(4137)])('refuses the value %j', (value) => {
     expect(keys([header('X-A', value)])).toEqual(['checks.config.header_value_invalid']);
   });
 

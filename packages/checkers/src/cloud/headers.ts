@@ -26,7 +26,9 @@ const FORBIDDEN: ReadonlySet<string> = new Set([
 const ALWAYS_SECRET = /^(?:authorization|cookie)$|token|secret|api-?key|passw|session|signature|credential/i;
 
 const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-const VALUE = /^[\t\x20-\x7e\xa0-\xff]*$/;
+// The rule of the contract (isHeaderText of @dozor/contracts): printable ASCII and latin-1 on one line, no tab either. HTTP
+// would carry a tab; the checker follows the contract, so a secret is judged by the same rule as a literal value.
+const VALUE = /^[\x20-\x7e\xa0-\xff]*$/;
 
 const valueOk = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_VALUE && VALUE.test(value);
 

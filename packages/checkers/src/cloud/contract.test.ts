@@ -2,9 +2,9 @@
 import { DnsConfig, HttpConfig, MAX_PATH_LENGTH, SslConfig, TcpConfig } from '@dozor/contracts/common';
 import { describe, expect, it } from 'vitest';
 import { toDnsConfig, toHttpConfig, toSslConfig, toTcpConfig } from './contract.ts';
-import { type DnsCheckOptions, runDnsCheck, validateDnsCheck } from './dns.ts';
+import { type DnsCheckConfig, type DnsCheckOptions, runDnsCheck, validateDnsCheck } from './dns.ts';
 import { MAX_HEADER_CHARS, type SecretInHeader, secretHeaderIssues } from './headers.ts';
-import { HTTP_METHODS, type HttpCheckOptions, runHttpCheck, validateHttpCheck, validateHttpUrl } from './http.ts';
+import { HTTP_METHODS, type HttpCheckConfig, type HttpCheckOptions, runHttpCheck, validateHttpCheck, validateHttpUrl } from './http.ts';
 import { type SslCheckOptions, runSslCheck, validateSslCheck } from './ssl.ts';
 import { runTcpCheck, validateTcpCheck } from './tcp.ts';
 import { FakeDns, HTTP_OPTIONS, makeEnv } from './testing/fakes.ts';
@@ -13,6 +13,27 @@ const OPTIONS: HttpCheckOptions = { ...HTTP_OPTIONS, timeoutMs: 600_000, maxHead
 const secret = (name: string): string => `value of ${name}`;
 const http = (config: object, value: (name: string) => string = secret, rule: SecretInHeader = 'exact') =>
   toHttpConfig(HttpConfig('req').parse({ method: 'GET', path: '/', expect: { status: 200 }, ...config }), 'https://www.example.com', value, rule);
+// The same config as the checker gets it, without the contract in between (the second line of defence).
+interface RawHeader {
+  readonly k: string;
+  readonly v?: string;
+  readonly secret?: string;
+  readonly prefix?: string;
+}
+interface RawHttp {
+  readonly path?: string;
+  readonly headers?: readonly RawHeader[];
+  readonly expect?: HttpCheckConfig['expect'];
+}
+const bypassing = (config: RawHttp): HttpCheckConfig => ({
+  baseUrl: 'https://www.example.com',
+  method: 'GET',
+  path: config.path ?? '/',
+  headers: (config.headers ?? []).map((h) =>
+    h.secret === undefined ? { name: h.k, value: h.v ?? '', secret: false } : { name: h.k, value: `${h.prefix ?? ''}${secret(h.secret)}`, secret: true, secretValue: secret(h.secret) },
+  ),
+  expect: config.expect ?? { status: 200 },
+});
 // resolves nothing and dials nothing: a config that runs ends with ENOTFOUND, a config that does not with a refusal
 const env = makeEnv({ dialer: { dial: () => Promise.reject(new Error('no network in this test')) }, dns: new FakeDns({}) });
 
@@ -28,7 +49,7 @@ describe('http', () => {
     ['query', { path: '/a?b=c&d=%20' }],
     ['50 headers of the longest size', { headers: Array.from({ length: 50 }, (_, i) => ({ k: `x-${i}`.padEnd(100, 'a'), v: 'v'.repeat(4096) })) }],
     ['duplicate headers', { headers: [{ k: 'X-A', v: '1' }, { k: 'x-a', v: '2' }] }],
-    ['a header with a tab and latin-1', { headers: [{ k: 'X-A', v: 'caf\xe9\tx' }] }],
+    ['a header with latin-1', { headers: [{ k: 'X-A', v: 'caf\xe9 x' }] }],
     ['an empty header', { headers: [{ k: 'X-A', v: '' }] }],
     ['a secret with a prefix', { headers: [{ k: 'Authorization', secret: 'gateway-health-token', prefix: 'Bearer ' }] }],
     ['json_path and equals', { expect: { status: 200, json_path: 'body.status', equals: 'ok', max_ms: 600_000 } }],
@@ -41,7 +62,8 @@ describe('http', () => {
     expect(await runHttpCheck(env, check, OPTIONS)).toMatchObject({ kind: 'failed', code: 'ENOTFOUND' });
   });
 
-  // what T-024 has to refuse as well
+  // The contract refuses these when the check is saved (first line). A config that reaches the checker another way (an older
+  // row, a caller that skipped the contract) is refused by the checker's own rule at run time (second line).
   it.each<readonly [string, object, string]>([
     ['Host', { headers: [{ k: 'Host', v: 'a' }] }, 'checks.config.header_forbidden'],
     ['Content-Length', { headers: [{ k: 'Content-Length', v: '5' }] }, 'checks.config.header_forbidden'],
@@ -49,16 +71,20 @@ describe('http', () => {
     ['Proxy-Authorization', { headers: [{ k: 'Proxy-Authorization', secret: 'a' }] }, 'checks.config.header_forbidden'],
     ['a value outside latin-1', { headers: [{ k: 'X-A', v: 'тест' }] }, 'checks.config.header_value_invalid'],
     ['a control character', { headers: [{ k: 'X-A', v: 'a\x01b' }] }, 'checks.config.header_value_invalid'],
+    // the contract and the checker disagreed here (HTTP carries a tab); the checker now follows the contract
+    ['a tab', { headers: [{ k: 'X-A', v: 'a\tb' }] }, 'checks.config.header_value_invalid'],
     ['a json_path that is not one', { expect: { status: 200, json_path: 'status..x', equals: 'ok' } }, 'checks.config.json_path_invalid'],
     ['a json_path over 256 characters', { expect: { status: 200, json_path: `$.${'a'.repeat(300)}`, equals: 'ok' } }, 'checks.config.json_path_invalid'],
-  ])('is refused when it is saved and when it runs: %s', async (_name, config, issue) => {
-    const check = http(config);
+  ])('refused by the contract when saved, by the checker when run: %s', async (_name, config, issue) => {
+    expect(HttpConfig('req').safeParse({ method: 'GET', path: '/', expect: { status: 200 }, ...config }).success).toBe(false);
+    const check = bypassing(config);
     expect(validateHttpCheck(check, OPTIONS).map(({ key }) => key)).toContain(issue);
     expect(await runHttpCheck(env, check, OPTIONS)).toMatchObject({ kind: 'refused', ok: false, reason: 'config_invalid', error: { params: { issue } } });
   });
 
-  it.each(['/../admin', '/%2e%2e/admin', '/a/%252e%252e/b'])('the path %s is refused when it is saved and when it runs', async (path) => {
-    const check = http({ path });
+  it.each(['/../admin', '/%2e%2e/admin', '/a/%252e%252e/b'])('the path %s: refused by the contract when saved, by the checker when run', async (path) => {
+    expect(HttpConfig('req').safeParse({ method: 'GET', path, expect: { status: 200 } }).success).toBe(false);
+    const check = bypassing({ path });
     expect(validateHttpUrl(check.baseUrl, check.path, OPTIONS.url)).toEqual([{ key: 'endpoint_path_invalid', params: {} }]);
     expect(await runHttpCheck(env, check, OPTIONS)).toMatchObject({ kind: 'refused', reason: 'url_invalid' });
   });
@@ -129,13 +155,14 @@ describe('dns', () => {
     expect(await runDnsCheck(env, check, options)).toMatchObject({ kind: 'failed', code: 'ENOTFOUND' });
   });
 
-  // what T-024 has to refuse as well
-  it.each<readonly [object, string]>([
+  // refused by the contract when saved; the checker's own rule refuses the same config at run time
+  it.each<readonly [Partial<DnsCheckConfig>, string]>([
     [{ name: '1.1.1.1' }, 'checks.config.name_invalid'], [{ expect_cidr: 'anything' }, 'checks.config.expect_cidr_invalid'], [{ expect_cidr: '84.201.147.22' }, 'checks.config.expect_cidr_invalid'],
     [{ expect_cidr: '84.201.147.22/16' }, 'checks.config.expect_cidr_invalid'], [{ type: 'TXT', expect_cidr: '84.201.0.0/16' }, 'checks.config.expect_cidr_invalid'],
     [{ type: 'AAAA', expect_cidr: '84.201.0.0/16' }, 'checks.config.expect_cidr_invalid'],
-  ])('is refused when it is saved and when it runs: %j', async (config, issue) => {
-    const check = toDnsConfig(DnsConfig('req').parse({ name: 'www.example.com', ...config }));
+  ])('refused by the contract when saved, by the checker when run: %j', async (config, issue) => {
+    expect(DnsConfig('req').safeParse({ name: 'www.example.com', ...config }).success).toBe(false);
+    const check: DnsCheckConfig = { name: 'www.example.com', type: 'A', ...config };
     expect(validateDnsCheck(check, options).map(({ key }) => key)).toEqual([issue]);
     expect(await runDnsCheck(env, check, options)).toMatchObject({ kind: 'refused', ok: false });
   });

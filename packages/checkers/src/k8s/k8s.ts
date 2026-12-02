@@ -2,7 +2,7 @@
 // Two kinds of lists are read with GET and nothing else; no kubectl, no kubeconfig, no service account files.
 import { createHash } from 'node:crypto';
 import { CONFIGS } from '@dozor/contracts/checks';
-import { parseConfig, problemOf } from '../node/shared/config.ts';
+import { parseConfig, problemOf, secretValue } from '../node/shared/config.ts';
 import { CheckFailure, toFailure } from '../node/shared/failure.ts';
 import { httpGet } from '../node/shared/http.ts';
 import type { CheckRun, Condition, Json, OutcomeRules, UnknownOutcome } from '../node/shared/result.ts';
@@ -30,19 +30,20 @@ const AT_LIMIT = ['passes', 'fails'] as const;
 
 const Config = CONFIGS.k8s('res');
 
-/** How the API server is reached. The contract has no keys for it: in the mockup it is the cluster of the agent. */
-export interface K8sAccess {
-  /** https only: the token must not leave over anything else. A path prefix is allowed, a query is not. */
+/** How the API server is reached: `api_url` of the config and the values of its secrets. */
+interface K8sAccess {
   readonly apiUrl: string;
+  readonly url: URL;
   readonly token: string;
   /** CA of the API server (PEM); null: the built-in roots. */
   readonly ca: string | null;
 }
 
-/** Nothing here has a default: what the documents do not say is stated by the caller. */
+/**
+ * Nothing here has a default: what the documents do not say is stated by the caller. The share of ready replicas
+ * (`min_ready_pct`) is a key of the config.
+ */
 export interface K8sRules {
-  /** K1 "ready replicas less than": percent of the wanted replicas, 1..100. */
-  readonly minReadyPct: number;
   /** Every deployment is judged by itself, or all of them together. */
   readonly readyScope: 'each' | 'total';
   /** Whether max_restarts_10m is compared with each pod or with the sum of all selected pods. */
@@ -71,7 +72,10 @@ export interface K8sRules {
 }
 
 export interface K8sOptions extends RunOptions {
-  readonly access: K8sAccess;
+  /** Value of the secret the config names in `token`. */
+  readonly token: string;
+  /** Value of the secret the config names in `ca` (PEM); null when it names none: then the built-in roots. */
+  readonly ca: string | null;
   readonly nowMs: number;
   /**
    * `state` of the previous run, null for the first one. Without it restarts may be no_data, and for ever when the caller
@@ -82,11 +86,10 @@ export interface K8sOptions extends RunOptions {
 }
 
 // ---- what is refused, by the same functions when a check is saved and when it runs ----
+// The contract refuses a namespace that is not a DNS label (`.` and `..` would become other paths of the API), a selector
+// with other characters, and an api_url that is not https or has credentials, a query or a fragment.
 function readConfig(raw: unknown, restartsAtLimit: unknown) {
   const config = parseConfig(Config, raw);
-  // `.` and `..` would become other paths of the API, also encoded.
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(config.namespace)) throw new CheckFailure('config_invalid', { field: 'namespace' });
-  if (!SELECTOR.test(config.selector)) throw new CheckFailure('config_invalid', { field: 'selector' });
   // "Fails at 0 restarts" is always true. The contract allows the number, the rules allow the choice.
   if (oneOf('restartsAtLimit', restartsAtLimit, AT_LIMIT) === 'fails' && config.max_restarts_10m === 0) {
     throw new CheckFailure('config_invalid', { field: 'max_restarts_10m' });
@@ -98,23 +101,27 @@ function readConfig(raw: unknown, restartsAtLimit: unknown) {
 export const k8sConfigProblem = (raw: unknown, rules: Pick<K8sRules, 'restartsAtLimit'>): CheckFailure | null =>
   problemOf(() => readConfig(raw, rules.restartsAtLimit));
 
-function readAccess(raw: unknown): K8sAccess & { readonly url: URL } {
-  if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'access' });
-  const { apiUrl, token, ca } = raw;
-  if (typeof token !== 'string' || token === '') throw new CheckFailure('secret_missing', { field: 'token' });
+function readToken(value: unknown): string {
+  const token = secretValue('token', true, value) ?? '';
   // A space or line end would end the header, anything outside ASCII cannot be sent.
   if (token.length > MAX_TOKEN || !/^[\x21-\x7e]+$/.test(token)) throw new CheckFailure('options_invalid', { field: 'token' });
-  if (ca !== null && typeof ca !== 'string') throw new CheckFailure('options_invalid', { field: 'ca' });
-  assertCa(ca);
-  const url = typeof apiUrl === 'string' && apiUrl.length <= 2048 ? URL.parse(apiUrl) : null;
-  if (url === null || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '' || url.port === '0') {
-    throw new CheckFailure('options_invalid', { field: 'apiUrl' });
-  }
-  if (url.protocol !== 'https:') throw new CheckFailure('plaintext_refused', { field: 'apiUrl' });
-  return { apiUrl: url.href, token, ca, url };
+  return token;
 }
 
-export const k8sAccessProblem = (raw: unknown): CheckFailure | null => problemOf(() => readAccess(raw));
+/** What `runK8s` would refuse in the value of the token secret, to be asked when the secret is saved. */
+export const k8sTokenProblem = (value: unknown): CheckFailure | null => problemOf(() => readToken(value));
+
+function readAccess(config: ReturnType<typeof readConfig>, options: Pick<K8sOptions, 'token' | 'ca'>): K8sAccess {
+  const token = readToken(options.token);
+  const ca = secretValue('ca', config.ca !== undefined, options.ca);
+  assertCa(ca);
+  // The contract asks for exactly this already; the URL is needed anyway.
+  const url = URL.parse(config.api_url);
+  if (url === null || url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '' || url.port === '0') {
+    throw new CheckFailure('config_invalid', { field: 'api_url' });
+  }
+  return { apiUrl: url.href, url, token, ca };
+}
 
 function readRules(raw: unknown): K8sRules {
   if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'rules' });
@@ -123,7 +130,6 @@ function readRules(raw: unknown): K8sRules {
     throw new CheckFailure('options_invalid', { field: 'deploymentSelector' });
   }
   return {
-    minReadyPct: intOption('minReadyPct', raw.minReadyPct, 1, 100),
     readyScope: oneOf('readyScope', raw.readyScope, ['each', 'total']),
     restartScope: oneOf('restartScope', raw.restartScope, ['pod', 'total']),
     restartsAtLimit: oneOf('restartsAtLimit', raw.restartsAtLimit, AT_LIMIT),
@@ -147,7 +153,7 @@ interface Listed<T> {
 
 interface Client {
   readonly scope: Scope;
-  readonly access: K8sAccess & { readonly url: URL };
+  readonly access: K8sAccess;
   /** Of the whole run: pages, kinds and repeated lists together. */
   bytesLeft: number;
 }
@@ -232,7 +238,7 @@ interface Share {
 const levelOf = (rule: UnknownOutcome): 'failed' | 'no_data' => (rule === 'fail' ? 'failed' : 'no_data');
 
 /** `shares`: not empty. */
-function readiness(shares: readonly Share[], rules: K8sRules): Condition {
+function readiness(shares: readonly Share[], rules: K8sRules, minReadyPct: number): Condition {
   const wanted = shares.filter((s) => s.desired > 0);
   if (wanted.length === 0) {
     return rules.scaledToZero === 'ok' ? condition('ready_replicas', 'ok') : condition('ready_replicas', levelOf(rules.scaledToZero), 'scaled_to_zero');
@@ -241,8 +247,8 @@ function readiness(shares: readonly Share[], rules: K8sRules): Condition {
   const ready = wanted.reduce((sum, s) => sum + Math.min(s.ready, s.desired), 0);
   const desired = wanted.reduce((sum, s) => sum + s.desired, 0);
   // Whole numbers: 100 % is exactly all of them.
-  const short = (rules.readyScope === 'total' ? [{ ready, desired }] : wanted).filter((s) => s.ready * 100 < rules.minReadyPct * s.desired);
-  const params = { ready, desired, failing: short.length, min_ready_pct: rules.minReadyPct };
+  const short = (rules.readyScope === 'total' ? [{ ready, desired }] : wanted).filter((s) => s.ready * 100 < minReadyPct * s.desired);
+  const params = { ready, desired, failing: short.length, min_ready_pct: minReadyPct };
   return short.length > 0 ? condition('ready_replicas', 'failed', 'not_ready', params) : condition('ready_replicas', 'ok', null, params);
 }
 
@@ -270,9 +276,9 @@ export async function runK8s(rawConfig: unknown, options: K8sOptions): Promise<C
   try {
     const rules = readRules(options.rules);
     outcomes = rules.outcomes;
-    const access = readAccess(options.access);
     const nowMs = intOption('nowMs', options.nowMs, 0, Number.MAX_SAFE_INTEGER);
     const config = readConfig(rawConfig, rules.restartsAtLimit);
+    const access = readAccess(config, options);
 
     const [pods, deployments] = await inScope(options, async (scope) => {
       const client: Client = { scope, access, bytesLeft: MAX_RUN_BYTES };
@@ -300,9 +306,9 @@ export async function runK8s(rawConfig: unknown, options: K8sOptions): Promise<C
 
 interface Context {
   readonly rules: K8sRules;
-  readonly config: Pick<ReturnType<typeof readConfig>, 'namespace' | 'selector' | 'max_restarts_10m'>;
+  readonly config: Pick<ReturnType<typeof readConfig>, 'namespace' | 'selector' | 'max_restarts_10m' | 'min_ready_pct'>;
   readonly nowMs: number;
-  readonly access: K8sAccess;
+  readonly access: Pick<K8sAccess, 'apiUrl' | 'token'>;
   readonly previous: unknown;
   readonly startedAt: number;
 }
@@ -330,11 +336,11 @@ export function judge(pods: Reading<Pod>, deployments: Reading<Deployment>, cont
   if (!deployments.ok) unread('ready_replicas', deployments.failure, 'deployments');
   else if (empty && pods.ok) nothing('ready_replicas');
   else if (empty && !pods.ok) unread('ready_replicas', pods.failure, 'pods');
-  else if (deployments.list.items.length > 0) conditions.push(readiness(deployments.list.items, rules));
+  else if (deployments.list.items.length > 0) conditions.push(readiness(deployments.list.items, rules, config.min_ready_pct));
   else if (rules.withoutDeployments !== 'pods') conditions.push(condition('ready_replicas', levelOf(rules.withoutDeployments), 'no_deployments'));
   // All pods are failed, finished or being deleted: nobody wanted zero of them.
   else if (live.length === 0) nothing('ready_replicas');
-  else conditions.push(readiness(live.map((p) => ({ ready: p.ready ? 1 : 0, desired: 1 })), rules));
+  else conditions.push(readiness(live.map((p) => ({ ready: p.ready ? 1 : 0, desired: 1 })), rules, config.min_ready_pct));
   if (deployments.ok) {
     payload.deployments = {
       total: deployments.list.items.length,

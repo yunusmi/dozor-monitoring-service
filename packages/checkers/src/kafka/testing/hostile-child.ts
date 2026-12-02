@@ -17,12 +17,12 @@ const user = { name: 'mon', password: 'secret-of-the-check' };
 
 const check = async (bootstrap: readonly string[], timeoutMs: number, sasl: boolean) => {
   const result = await runKafka(
-    { brokers: bootstrap, groups: '*', max_lag: 5000, ...(sasl ? { sasl: 'scram-sha-256', auth: { secret: 'a' } } : {}) },
+    { brokers: bootstrap, tls: false, min_brokers: 1, groups: '*', max_lag: 5000, ...(sasl ? { sasl: 'scram-sha-256', auth: { secret: 'a' } } : {}) },
     {
       timeoutMs,
       approve: loopback().approve,
-      tls: null,
-      credentials: sasl ? { username: user.name, password: user.password } : null,
+      ca: null,
+      auth: sasl ? `${user.name}:${user.password}` : null,
       rules: { ...RULES, underReplicated: 'fail' },
     },
   );

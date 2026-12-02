@@ -18,6 +18,7 @@
 | T-095 | Incident engine: follow-ups of the T-012 review round 5 | backend | T-012 | 🟡 IN_PROGRESS | af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report) |  |
 | T-089 | Web foundation: follow-ups of the T-027 review round 3 | frontend | T-027 | ⚙️ CONFIGURED | merged; 355 web tests run by the reviewer |  |
 | T-088 | Web: follow-ups of the T-089 review | frontend | T-089 | ⬜ TODO |  |  |
+| T-079 | Tooling test: the config-folder check counts only its own folder (found by the gate of T-089) | backend | T-020 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

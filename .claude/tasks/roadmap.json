@@ -3658,6 +3658,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-079",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Tooling test: the config-folder check counts only its own folder (found by the gate of T-089)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-020"
+      ],
+      "owns": [
+        "packages/database/src/tooling/**",
+        "vitest.workspace.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the B2 test of tooling.test.ts checks the folder of its own run (path returned or injected), not a count of all dozor-sequelize-* folders in the system temp directory, so parallel db:* runs of other agents cannot make it fail",
+        "three runs in a row green while another db:* run is active"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-079",
+      "claimedAt": "2026-12-02T10:12:58.081Z"
     }
   ]
 }

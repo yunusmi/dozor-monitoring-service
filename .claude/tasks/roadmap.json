@@ -1118,7 +1118,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -1137,9 +1137,10 @@
         "second fix attempt, the last one within the budget; a third review round needs the owner",
         "050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running",
         "owner, 2026-12-02: block lifted; fixes of the last review round",
-        "8030b06: N1-N3, isKnown, region URLs, checker and database gaps; 234 tests, lint and typecheck clean (agent's report); breaks 530 checker tests on purpose (new required keys): merged together with T-097 and T-098"
+        "8030b06: N1-N3, isKnown, region URLs, checker and database gaps; 234 tests, lint and typecheck clean (agent's report); breaks 530 checker tests on purpose (new required keys): merged together with T-097 and T-098",
+        "merged into main 2026-12-02 together with the checker follow-ups"
       ],
-      "review": "round 3: B1-B4, B6 closed, N1-N3 block",
+      "review": "accepted (contracts round 4 on reading plus the orchestrator's green tests; UI kit round 3, code accepted, tests run by the orchestrator: 558 of 558)",
       "blockers": [
         "retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner"
       ],
@@ -1207,7 +1208,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
@@ -1222,9 +1223,10 @@
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
         "d0b833d on the branch: B0, I1-I13 and minors; 455 tests, Chromium tests, gate GREEN in the branch, check-diff 91 files OK (agent's report); tests not run against the old code",
         "owner, 2026-12-02: block lifted; fixes of the last review round",
-        "389786d: N1-N13 and minors, 558 ui tests incl. Chromium, new tests red on d0b833d (agent's report); gate red only on the database tooling timeout, fixed on main; rail tooltip not done"
+        "389786d: N1-N13 and minors, 558 ui tests incl. Chromium, new tests red on d0b833d (agent's report); gate red only on the database tooling timeout, fixed on main; rail tooltip not done",
+        "merged into main 2026-12-02 together with the checker follow-ups"
       ],
-      "review": "round 2: N1 critical (CI), N2-N13 important",
+      "review": "accepted (contracts round 4 on reading plus the orchestrator's green tests; UI kit round 3, code accepted, tests run by the orchestrator: 558 of 558)",
       "blockers": [
         "a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner"
       ],
@@ -1255,7 +1257,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1268,15 +1270,22 @@
       ],
       "evidence": [
         "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet",
-        "482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back"
+        "482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back",
+        "owner, 2026-12-02: block lifted; round 2 findings B1-B4, R2-1 to R2-8"
       ],
       "review": "round 2: B1-B4 critical (from the fixes of I4 and I5), R2-1 to R2-8 important; C1-C4 of round 1 fixed",
       "blockers": [
         "critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner"
       ],
-      "retries": 1,
+      "retries": 0,
       "claimedBy": "agent-T-027",
-      "claimedAt": "2026-12-01T12:09:22.103Z"
+      "claimedAt": "2026-12-01T12:09:22.103Z",
+      "history": [
+        {
+          "at": "2026-12-02T09:06:45.731Z",
+          "note": "retries reset (was 1) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-028",
@@ -3495,7 +3504,7 @@
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "all tests of kafka, k8s and node pass against the contract of T-024 (kafka tls, ca, min_brokers, crit_lag, sasl with auth",
         "k8s api_url, token, ca, min_ready_pct, namespace label",
@@ -3503,8 +3512,10 @@
         "options that the contract now carries come from the config, not from run options",
         "nothing else changes"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9"
+      ],
+      "review": "CONFIGURED by the owner's order; short review runs",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-098",

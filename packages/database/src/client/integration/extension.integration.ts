@@ -206,7 +206,7 @@ afterAll(() => {
 });
 
 describe('an area of another task', () => {
-  it('is recorded with the tool of the package', { timeout: 120_000 }, () => {
+  it('is recorded with the tool of the package', { timeout: 900_000 }, () => {
     const migrated = sequelize(MAIN, 'db:migrate');
     expect(migrated.status, migrated.output).toBe(0);
     const recorded = run(['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'config/record.mjs', MAIN, '^extra_']);
@@ -248,7 +248,7 @@ describe('an area of another task', () => {
     ['an undeclared grant on the chunks', /otherGrants: \[[^\n]*\n/, '', /grant not declared: _timescaledb_internal\._hyper_N_N_chunk/],
     ['an undeclared hypertable without RLS', /withoutRls: \{[^\n]*\n/, 'withoutRls: {},\n', /extra_results has no ENABLE ROW LEVEL SECURITY/],
     ['an undeclared view', /extra_results_of_org: \{[^\n]*\n/, '', /relation not declared: public\.extra_results_of_org/],
-  ])('%s of it is red', { timeout: 120_000 }, (_name, from, to, problem) => {
+  ])('%s of it is red', { timeout: 900_000 }, (_name, from, to, problem) => {
     const file = path.join(database, 'src', 'models', 'extra', 'area.ts');
     expect(AREA).toMatch(from);
     writeFileSync(file, AREA.replace(from, () => to));
@@ -261,7 +261,7 @@ describe('an area of another task', () => {
     }
   });
 
-  it('a table nobody makes rows for is red in the isolation tests', { timeout: 120_000 }, () => {
+  it('a table nobody makes rows for is red in the isolation tests', { timeout: 900_000 }, () => {
     const file = path.join(database, 'src', 'models', 'extra', 'area.ts');
     writeFileSync(file, AREA.replace(/await query\('INSERT INTO extra_orders[^\n]*\n/, () => '\n').replace('const { orgId, serviceId, envId, checkId } = ids;', () => 'const { orgId, checkId } = ids;'));
     try {

@@ -58,8 +58,9 @@ export type ErrorBudget =
   | {
       readonly status: 'ok';
       readonly budgetMs: number;
+      /** Downtime to a microsecond; from counts, whole ms. */
       readonly usedMs: number;
-      /** Never negative. */
+      /** Never negative; 0 exactly when the verdict is exhausted. */
       readonly leftMs: number;
       /** How far the budget is overspent; 0 while something is left. */
       readonly overMs: number;
@@ -85,13 +86,16 @@ export function errorBudget(input: { targetMilli: number; windowDays: number; us
   if (usedMs > observedMs) throw invalid('usedMs cannot exceed observedMs');
   if (observedMs === 0) return { status: 'no_data' };
   // downtime may be fractional: scale by 1000 to compare as integers (exact to a microsecond)
-  const { verdict, leftShare } = judgeBig(BigInt(budgetMs) * 1000n, BigInt(Math.round(usedMs * 1000)));
+  const usedUs = Math.round(usedMs * 1000);
+  const { verdict, leftShare } = judgeBig(BigInt(budgetMs) * 1000n, BigInt(usedUs));
+  // the amounts come from the same rounded value as the verdict, so they cannot contradict it
+  const diffUs = budgetMs * 1000 - usedUs;
   return {
     status: 'ok',
     budgetMs,
-    usedMs,
-    leftMs: Math.max(0, budgetMs - usedMs),
-    overMs: Math.max(0, usedMs - budgetMs),
+    usedMs: usedUs / 1000,
+    leftMs: Math.max(0, diffUs) / 1000,
+    overMs: Math.max(0, -diffUs) / 1000,
     leftShare,
     verdict,
     coverageShare: observedMs / windowMs,
@@ -112,13 +116,21 @@ export function errorBudgetFromCounts(input: { targetMilli: number; windowDays: 
     BigInt(total) * BigInt(TARGET_SCALE - input.targetMilli),
     BigInt(bad) * BigInt(TARGET_SCALE),
   );
-  const usedMs = (bad / total) * input.windowDays * MS_PER_DAY;
+  // the exact amount left in ms is diff / total. Whole ms are rounded towards the verdict: never 0 while something is
+  // left, never 20% of the budget or more on a warning, never less than that when normal.
+  const n = BigInt(total);
+  const diff = BigInt(budgetMs) * n - BigInt(bad) * BigInt(input.windowDays * MS_PER_DAY);
+  let leftMs = 0;
+  let overMs = 0;
+  if (verdict === 'exhausted') overMs = Number((-diff + n - 1n) / n);
+  else if (verdict === 'warning') leftMs = Math.max(1, Number(diff / n));
+  else leftMs = Number((diff + n - 1n) / n);
   return {
     status: 'ok',
     budgetMs,
-    usedMs,
-    leftMs: Math.max(0, budgetMs - usedMs),
-    overMs: Math.max(0, usedMs - budgetMs),
+    usedMs: budgetMs - leftMs + overMs,
+    leftMs,
+    overMs,
     leftShare,
     verdict,
     coverageShare: null,

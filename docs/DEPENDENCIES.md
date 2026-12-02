@@ -6,8 +6,9 @@ CLAUDE.md requires the owner's explicit "yes" for every new dependency. The list
 | Area | Packages | Source |
 |---|---|---|
 | Build | turbo, typescript, eslint, typescript-eslint, prettier, vitest, tsx, @types/node | turbo: handoff; rest: proposal |
+| Lint and type checks | eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check | owner, 2026-12-01 |
 | API | @nestjs/{common,core,platform-express,websockets,platform-ws,throttler,testing}, express, cookie-parser, reflect-metadata, rxjs, their @types, zod | NestJS + Express: owner, 2026-12-01, instead of Fastify; exact list confirmed by the owner the same day (rxjs and reflect-metadata are required by Nest, testing is for tests); zod: handoff |
-| Database | drizzle-orm, drizzle-kit, pg, @types/pg | drizzle: handoff; pg: proposal |
+| Database | sequelize (6.x), sequelize-cli, pg, pg-hstore, @types/pg | Sequelize instead of Drizzle: owner, 2026-12-01; pg: proposal |
 | Queues | amqplib, @types/amqplib (RabbitMQ) instead of bullmq; ioredis stays for WebSocket pub/sub and locks | owner, 2026-12-01 |
 | Auth | @node-rs/argon2, otpauth | proposal |
 | Checks | undici | handoff |

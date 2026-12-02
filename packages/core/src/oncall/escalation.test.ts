@@ -1,8 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DAY,
+  MAX_DELAY_MIN,
+  MAX_LEVELS,
+  MAX_MEMBERS,
+  MAX_REPEAT_PAUSE_MIN,
   MAX_REPEAT_TIMES,
+  MAX_SNOOZE_MIN,
+  MAX_TARGETS_PER_LEVEL,
   MINUTE,
+  OnCallError,
   acknowledge,
   applyStepPatch,
   buildPlan,
@@ -12,16 +20,18 @@ import {
   markResolved,
   nextStep,
   pendingSteps,
+  policyWarnings,
   resolveTargets,
   simulate,
   snooze,
   startEscalation,
+  stateProblem,
 } from './index.ts';
 import type { EscalationState, Policy, ResolveContext, Schedule, ScheduleRules } from './index.ts';
 
 const t0 = Date.UTC(2026, 3, 10, 12, 0); // a Friday, 12:00 UTC
 const at = (min: number): number => t0 + min * MINUTE;
-const opts = { repeatPauseMin: 20 };
+const opts = { repeatPauseMin: 20, onPolicyChange: 'report' } as const;
 
 // R2: level 1 at once, level 2 after 5 min, level 3 after 10 more; the last level stores a delay of 0.
 const policy: Policy = {
@@ -35,7 +45,7 @@ const policy: Policy = {
   ],
 };
 
-const RULES: ScheduleRules = { dowNumbering: 'sunday0', overridesApplyTo: 'primary', overlapWinner: 'newer', samePersonBothLayers: 'allow' };
+const RULES: ScheduleRules = { samePersonBothLayers: 'allow' };
 const schedule: Schedule = {
   id: 's1',
   timezone: 'UTC',
@@ -80,9 +90,12 @@ test('the last level needs no delay: any value, 0 included, gives the same plan'
 });
 
 test('the repeat pause is required and must be a sane number', () => {
-  assert.throws(() => buildPlan(policy, t0, { repeatPauseMin: -1 }), RangeError);
-  assert.throws(() => buildPlan(policy, t0, { repeatPauseMin: Number.NaN }), RangeError);
-  assert.throws(() => nextStep(policy, startEscalation(policy, t0), t0, { repeatPauseMin: Number.NaN }), RangeError);
+  for (const repeatPauseMin of [-1, Number.NaN, Infinity, 1e300, 2.5, MAX_REPEAT_PAUSE_MIN + 1]) {
+    assert.throws(() => buildPlan(policy, t0, { repeatPauseMin }), OnCallError);
+    assert.throws(() => nextStep(policy, startEscalation(policy, t0), t0, { ...opts, repeatPauseMin }), OnCallError);
+    assert.throws(() => pendingSteps(policy, startEscalation(policy, t0), { ...opts, repeatPauseMin }), OnCallError);
+  }
+  assert.equal(buildPlan(policy, t0, { repeatPauseMin: MAX_REPEAT_PAUSE_MIN }).length, 6);
   assert.equal(buildPlan(policy, t0, { repeatPauseMin: 0 })[3]?.at, at(15)); // a zero pause is a decision, not an error
 });
 
@@ -235,8 +248,8 @@ test('snooze mutes one person for N minutes, a shorter snooze never shortens a l
   assert.deepEqual(pendingSteps(policy, snoozed, opts), pendingSteps(policy, state, opts));
   assert.equal(nextStep(policy, snoozed, t0, opts).kind, 'send');
   assert.equal(snoozed.acked, false);
-  assert.equal(snooze(state, 'u1', t0, 0), state);
-  assert.equal(snooze(state, 'u1', t0, Number.NaN), state);
+  for (const minutes of [0, -5, 0.5, Number.NaN, Infinity, 1e300, MAX_SNOOZE_MIN + 1]) assert.throws(() => snooze(state, 'u1', t0, minutes), OnCallError);
+  assert.equal(isSnoozed(snooze(state, 'u1', t0, MAX_SNOOZE_MIN), 'u1', at(MAX_SNOOZE_MIN) - 1), true);
   const longer = snooze(snoozed, 'u1', at(1), 120);
   assert.equal(isSnoozed(longer, 'u1', at(100)), true);
   const shorter = snooze(longer, 'u1', at(2), 5);
@@ -341,4 +354,296 @@ test('duplicate targets collapse, and primary equal to reserve is reported', () 
 test('a person reached by a muted route and an unmuted one is not muted', () => {
   const r = resolveTargets([{ type: 'schedule', scheduleId: 's1', layer: 'primary' }, { type: 'user', userId: 'p1' }], t0 + 5 * MINUTE, { ...ctx, severity: 'warning' });
   assert.deepEqual(r.recipients, [{ type: 'user', userId: 'p1', via: { scheduleId: 's1', layer: 'primary' }, muted: false }]);
+});
+
+const restart = { repeatPauseMin: 20, onPolicyChange: 'restart' } as const;
+
+test('an edited policy never stops the escalation of a caller that only has the live policy: the plan restarts at once', () => {
+  const mid = sent(sent(startEscalation(policy, t0), t0).state, at(5)).state; // two of six steps are sent
+  const edited: Policy = { id: 'p1', version: 2, repeatTimes: 0, levels: [{ delayMin: 7, targets: [{ type: 'user', userId: 'new' }] }, { delayMin: 0, targets: [{ type: 'user', userId: 'boss' }] }] };
+  const r = nextStep(edited, mid, at(6), restart);
+  assert.equal(r.kind, 'send');
+  if (r.kind !== 'send') return;
+  assert.deepEqual([r.step.index, r.step.cycle, r.step.level], [2, 0, 1]); // the index goes on, the levels start again
+  assert.deepEqual(r.step.targets, edited.levels[0]?.targets);
+  assert.deepEqual(r.patch.expect, { sentCount: 2, acked: false, resolved: false });
+  assert.deepEqual(r.patch.set, { sentCount: 3, lastSentAt: at(6), escalated: true, escalateAt: at(13), policyId: 'p1', policyVersion: 2, planBase: 2, finished: false });
+  assert.deepEqual(applyStepPatch(mid, r.patch), r.state);
+  // the new plan runs to its own end and restarts no more
+  assert.deepEqual(nextStep(edited, r.state, at(12), restart), { kind: 'wait', at: at(13) });
+  const last = nextStep(edited, r.state, at(13), restart);
+  assert.equal(last.kind, 'send');
+  if (last.kind !== 'send') return;
+  assert.deepEqual([last.step.index, last.step.level, last.patch.set.escalateAt, last.patch.set.planBase], [3, 2, null, 2]);
+  assert.deepEqual(nextStep(edited, last.state, at(500), restart), { kind: 'done' });
+  assert.deepEqual(pendingSteps(edited, r.state, restart).map((p) => [p.index, p.level, p.at]), [[3, 2, at(13)]]);
+  assert.deepEqual(pendingSteps(edited, mid, restart).map((p) => [p.index, p.level, p.at]), [[2, 1, at(5)], [3, 2, at(12)]]);
+});
+
+test('a restart also covers another policy, a shorter one and a change before the first step; ack and resolve still win', () => {
+  const mid = { ...startEscalation(policy, t0), sentCount: 5, lastSentAt: at(40), escalated: true };
+  const short: Policy = { id: 'other', version: 1, repeatTimes: 0, levels: [{ delayMin: 0, targets: [{ type: 'user', userId: 'u' }] }] };
+  const r = nextStep(short, mid, at(41), restart);
+  assert.equal(r.kind === 'send' && r.patch.set.policyId, 'other');
+  assert.equal(r.kind === 'send' && r.patch.set.escalateAt, null);
+  const first = nextStep({ ...policy, version: 9 }, startEscalation(policy, t0), t0, restart);
+  assert.equal(first.kind === 'send' && first.step.index, 0);
+  assert.equal(first.kind === 'send' && first.patch.set.escalated, false);
+  assert.deepEqual(nextStep({ ...policy, version: 9 }, startEscalation(policy, t0), t0 - 1, restart), { kind: 'wait', at: t0 });
+  assert.equal(nextStep(short, acknowledge(mid, at(41)), at(42), restart).kind, 'cancelled');
+  assert.equal(nextStep(short, markResolved(mid, at(41)), at(42), restart).kind, 'cancelled');
+  assert.deepEqual(nextStep({ ...short, levels: [] }, mid, at(42), restart), { kind: 'invalid_policy' });
+  // the same policy is not restarted
+  assert.equal(nextStep(policy, { ...mid, sentCount: 1, lastSentAt: t0 }, at(4), restart).kind, 'wait');
+});
+
+test('a restarted step is one compare-and-set against another worker that still has the old policy', () => {
+  const state = sent(startEscalation(policy, t0), t0).state;
+  const oldWorker = nextStep(policy, state, at(5), restart);
+  const newWorker = nextStep({ ...policy, version: 2 }, state, at(5), restart);
+  assert.ok(oldWorker.kind === 'send' && newWorker.kind === 'send');
+  const applied = applyStepPatch(state, newWorker.patch);
+  assert.ok(applied);
+  assert.equal(applyStepPatch(applied, oldWorker.patch), null);
+  assert.deepEqual([applied.policyVersion, applied.planBase, applied.sentCount], [2, 1, 2]);
+});
+
+test('"report" refuses a changed policy in pendingSteps too', () => {
+  assert.throws(() => pendingSteps({ ...policy, version: 2 }, startEscalation(policy, t0), opts), { name: 'OnCallError', code: 'stale_policy' });
+});
+
+test('a contradictory state is an explicit answer, not a burst of pages or silence', () => {
+  const s = startEscalation(policy, t0);
+  const cases: [Partial<EscalationState>, string][] = [
+    [{ sentCount: 1, lastSentAt: null }, 'lastSentAt'], // the due time is unknown
+    [{ sentCount: 0, lastSentAt: t0 }, 'lastSentAt'],
+    [{ sentCount: 1, lastSentAt: Number.NaN }, 'lastSentAt'],
+    [{ sentCount: -1 }, 'sentCount'],
+    [{ sentCount: 1.5, lastSentAt: t0 }, 'sentCount'],
+    [{ sentCount: 1e300, lastSentAt: t0 }, 'sentCount'],
+    [{ planBase: 1 }, 'planBase'],
+    [{ planBase: -1 }, 'planBase'],
+    [{ startedAt: Number.NaN }, 'startedAt'],
+  ];
+  for (const [over, field] of cases) {
+    const bad = { ...s, ...over };
+    assert.equal(stateProblem(bad), field);
+    for (const o of [opts, restart]) {
+      assert.deepEqual(nextStep(policy, bad, at(500), o), { kind: 'invalid_state', field });
+      assert.throws(() => pendingSteps(policy, bad, o), { name: 'OnCallError', code: 'bad_state', field });
+    }
+  }
+  for (const key of ['acked', 'resolved', 'escalated', 'lastSentAt', 'planBase'] as const) {
+    const bad = { ...s };
+    Reflect.deleteProperty(bad, key);
+    assert.deepEqual(nextStep(policy, bad, at(500), opts), { kind: 'invalid_state', field: key });
+  }
+  assert.equal(stateProblem(s), null);
+  assert.equal(stateProblem({ ...s, sentCount: 3, planBase: 3, lastSentAt: t0 }), null);
+});
+
+test('policy numbers are bounded at run time exactly as in validation', () => {
+  const level = (delayMin: number): Policy => ({ ...policy, levels: [{ delayMin, targets: [] }, { delayMin: 0, targets: [] }] });
+  const last = (delayMin: number): Policy => ({ ...policy, levels: [{ delayMin, targets: [] }] });
+  assert.deepEqual([0, 1, MAX_DELAY_MIN, MAX_DELAY_MIN + 1, 1.5].map((d) => isPlannable(level(d))), [false, true, true, false, false]);
+  assert.deepEqual([-1, 0, MAX_DELAY_MIN, MAX_DELAY_MIN + 1].map((d) => isPlannable(last(d))), [false, true, true, false]);
+  assert.deepEqual([-1, 0, MAX_REPEAT_TIMES, MAX_REPEAT_TIMES + 1].map((repeatTimes) => isPlannable({ ...policy, repeatTimes })), [false, true, true, false]);
+  assert.equal(isPlannable({ ...policy, version: 0.5 }), false);
+  assert.equal(isPlannable({ ...policy, id: '' }), false);
+  const broken = { ...policy };
+  Reflect.deleteProperty(broken, 'levels');
+  assert.equal(isPlannable(broken), false);
+  const noTargets = { ...(policy.levels[0] ?? { delayMin: 1, targets: [] }) };
+  Reflect.deleteProperty(noTargets, 'targets');
+  assert.equal(isPlannable({ ...policy, levels: [noTargets] }), false);
+});
+
+test('a malformed stored snooze mutes nobody, and names of object members are not snoozes', () => {
+  const s = { ...startEscalation(policy, t0), snoozedUntil: { u: Infinity, v: Number.NaN, w: at(5) + 0.5 } };
+  for (const u of ['u', 'v', 'w', 'constructor', '__proto__', 'toString']) assert.equal(isSnoozed(s, u, t0), false, u);
+  assert.equal(isSnoozed(snooze(s, 'u', t0, 5), 'u', at(4)), true);
+  for (const u of ['constructor', '__proto__']) assert.equal(isSnoozed(snooze(s, u, t0, 5), u, at(4)), true, u);
+});
+
+test('N5: notify_members never ends in an empty list: whoever cannot be paged is an explicit nobody with the reason', () => {
+  const notify: ResolveContext = { ...ctx, onNobody: 'notify_members' };
+  const target = [{ type: 'schedule', scheduleId: 's1', layer: 'primary' }] as const;
+  const variants: [Schedule, string][] = [
+    [{ ...schedule, layers: [] }, 'no_layer'],
+    [{ ...schedule, layers: [{ kind: 'primary', rotationDays: 7, members: [], offsetDays: 0 }] }, 'invalid_layer'],
+    [{ ...schedule, layers: [{ kind: 'primary', rotationDays: 7, members: [''], offsetDays: 0 }] }, 'invalid_layer'],
+    [{ ...schedule, timezone: 'Mars/Base', layers: [] }, 'invalid_schedule'],
+  ];
+  for (const [s, reason] of variants) {
+    assert.deepEqual(resolveTargets(target, t0, { ...notify, schedules: { s1: s } }).recipients, [{ type: 'nobody', scheduleId: 's1', layer: 'primary', reason }]);
+  }
+  assert.deepEqual(resolveTargets(target, t0, { ...notify, schedules: {} }).recipients, [{ type: 'nobody', scheduleId: 's1', layer: 'primary', reason: 'unknown_schedule' }]);
+  // an invalid schedule still knows its members
+  const broken = resolveTargets(target, t0, { ...notify, schedules: { s1: { ...schedule, timezone: 'Mars/Base' } } });
+  assert.deepEqual(broken.recipients.map((r) => (r.type === 'user' ? r.userId : r.type)), ['p1', 'p2']);
+  for (const onNobody of ['skip', 'notify_members'] as const) {
+    assert.deepEqual(resolveTargets([], t0, { ...ctx, onNobody }).recipients, [{ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' }]);
+    // a plan with an empty level still gives every step a recipient entry
+    const sim = simulate({ ...policy, levels: [{ delayMin: 0, targets: [] }] }, t0, opts, { ...ctx, onNobody });
+    assert.ok(sim.rows.every((r) => r.recipients.length > 0));
+  }
+});
+
+test('a malformed target is an explicit nobody and does not cost the others their page', () => {
+  const unknown = { type: 'user', userId: 'x' } as const;
+  const odd = { ...unknown };
+  Reflect.set(odd, 'type', 'group');
+  const layerless = { type: 'schedule', scheduleId: 's1', layer: 'primary' } as const;
+  const noLayer = { ...layerless };
+  Reflect.set(noLayer, 'layer', 'third');
+  const r = resolveTargets([odd, noLayer, { type: 'user', userId: '' }, { type: 'channel', channelId: '' }, { type: 'schedule', scheduleId: '', layer: 'primary' }, { type: 'user', userId: 'u1' }], t0, ctx);
+  const nobody = { type: 'nobody', scheduleId: null, layer: null, reason: 'invalid_target' };
+  assert.deepEqual(r.recipients, [nobody, nobody, nobody, nobody, nobody, { type: 'user', userId: 'u1', via: null, muted: false }]);
+  assert.deepEqual(resolveTargets([{ type: 'schedule', scheduleId: 'constructor', layer: 'primary' }], t0, ctx).recipients, [{ type: 'nobody', scheduleId: 'constructor', layer: 'primary', reason: 'unknown_schedule' }]);
+});
+
+test('notify_members pages at most the members two full layers may have, and says when it cut the list', () => {
+  const members = Array.from({ length: 2 * MAX_MEMBERS + 1 }, (_, i) => `m${i}`);
+  const run = (n: number) => resolveTargets([{ type: 'schedule', scheduleId: 's1', layer: 'primary' }], t0, { ...ctx, onNobody: 'notify_members', schedules: { s1: { ...schedule, layers: [{ kind: 'primary', rotationDays: 7, members: members.slice(0, n), offsetDays: 0 }] } } });
+  const cut = run(2 * MAX_MEMBERS + 1);
+  assert.equal(cut.recipients.length, 2 * MAX_MEMBERS);
+  assert.deepEqual(cut.warnings, [{ code: 'members_truncated', scheduleId: 's1' }]);
+  assert.equal(run(2 * MAX_MEMBERS).recipients.length, 2 * MAX_MEMBERS);
+  assert.deepEqual(run(2 * MAX_MEMBERS).warnings, []);
+});
+
+const twoLevels: Policy = {
+  id: 'r2',
+  version: 1,
+  repeatTimes: 1,
+  levels: [
+    { delayMin: 5, targets: [{ type: 'schedule', scheduleId: 's1', layer: 'primary' }] },
+    { delayMin: 10, targets: [{ type: 'user', userId: 'lead' }] },
+    { delayMin: 0, targets: [{ type: 'schedule', scheduleId: 's1', layer: 'secondary' }] },
+  ],
+};
+
+test('I11: primary equal to reserve is found across the levels of a policy (the R2 layout), with the levels', () => {
+  const same: Schedule = { ...schedule, layers: [{ kind: 'primary', rotationDays: 7, members: ['ann'], offsetDays: 0 }, { kind: 'secondary', rotationDays: 7, members: ['ann'], offsetDays: 0 }] };
+  const c: ResolveContext = { ...ctx, schedules: { s1: same } };
+  const warning = (cycle: number) => ({ code: 'primary_equals_reserve', scheduleId: 's1', userId: 'ann', cycle, levels: [1, 3] });
+  const sim = simulate(twoLevels, t0, opts, c);
+  assert.deepEqual(sim.warnings, [warning(0), warning(1)]);
+  assert.ok(sim.rows.every((r) => r.warnings.length === 0)); // no single level shows it
+  assert.deepEqual(policyWarnings(twoLevels, t0, c), [warning(0)]);
+  const different: Schedule = { ...same, layers: same.layers.map((l, i) => ({ ...l, members: [`m${i}`] })) };
+  assert.deepEqual(simulate(twoLevels, t0, opts, { ...c, schedules: { s1: different } }).warnings, []);
+  assert.deepEqual(policyWarnings(twoLevels, t0, { ...c, schedules: { s1: different } }), []);
+  assert.deepEqual(policyWarnings({ ...twoLevels, levels: [] }, t0, c), []);
+  // reached twice through one layer, or through two schedules, is not "primary equals reserve"
+  const twice: Policy = { ...twoLevels, levels: twoLevels.levels.map((l) => ({ ...l, targets: [{ type: 'schedule', scheduleId: 's1', layer: 'primary' }] })) };
+  assert.deepEqual(policyWarnings(twice, t0, c), []);
+  const split: Policy = { ...twoLevels, levels: [{ delayMin: 5, targets: [{ type: 'schedule', scheduleId: 's1', layer: 'primary' }] }, { delayMin: 0, targets: [{ type: 'schedule', scheduleId: 's2', layer: 'secondary' }] }] };
+  assert.deepEqual(policyWarnings(split, t0, { ...c, schedules: { s1: same, s2: { ...same, id: 's2' } } }), []);
+});
+
+test('I11: the simulation takes each level at its own time, the fixed check takes all levels at one moment', () => {
+  // the reserve hands over at 12:10: at 12:00 the reserve is "bob", at 12:15 it is "ann", who is the primary all day
+  const s: Schedule = {
+    ...schedule,
+    handoffTime: '12:10',
+    layers: [{ kind: 'primary', rotationDays: 7, members: ['ann'], offsetDays: 0 }, { kind: 'secondary', rotationDays: 1, members: ['ann', 'bob', 'ann', 'bob'], offsetDays: 0 }],
+  };
+  const c: ResolveContext = { ...ctx, schedules: { s1: s } };
+  const once: Policy = { ...twoLevels, repeatTimes: 0 };
+  assert.deepEqual(policyWarnings(once, t0, c), []);
+  assert.deepEqual(simulate(once, t0, opts, c).warnings, [{ code: 'primary_equals_reserve', scheduleId: 's1', userId: 'ann', cycle: 0, levels: [1, 3] }]);
+  assert.deepEqual(simulate(once, t0 - DAY, opts, c).warnings, []);
+});
+
+test('I11: where the schedule forbids it, the reserve level is an explicit nobody at that moment instead of a second page', () => {
+  const same: Schedule = { ...schedule, rules: { ...RULES, samePersonBothLayers: 'forbid' }, layers: [{ kind: 'primary', rotationDays: 7, members: ['ann'], offsetDays: 0 }, { kind: 'secondary', rotationDays: 7, members: ['ann'], offsetDays: 0 }] };
+  const sim = simulate(twoLevels, t0, opts, { ...ctx, schedules: { s1: same } });
+  assert.deepEqual(sim.rows[2]?.recipients, [{ type: 'nobody', scheduleId: 's1', layer: 'secondary', reason: 'same_as_primary' }]);
+  assert.deepEqual(sim.warnings, []);
+  const all = simulate(twoLevels, t0, opts, { ...ctx, onNobody: 'notify_members', schedules: { s1: same } });
+  assert.deepEqual(all.rows[2]?.recipients, [{ type: 'user', userId: 'ann', via: { scheduleId: 's1', layer: 'secondary' }, muted: false }]);
+});
+
+test('the largest policy that is allowed can be planned', () => {
+  const target = { type: 'user', userId: 'u' } as const;
+  const levels = Array.from({ length: MAX_LEVELS }, () => ({ delayMin: 1, targets: Array.from({ length: MAX_TARGETS_PER_LEVEL }, () => target) }));
+  const big: Policy = { id: 'big', version: 0, repeatTimes: MAX_REPEAT_TIMES, levels };
+  assert.equal(isPlannable(big), true);
+  assert.equal(buildPlan(big, t0, opts).length, MAX_LEVELS * (MAX_REPEAT_TIMES + 1));
+  assert.equal(isPlannable({ ...big, levels: levels.map((l) => ({ ...l, targets: [...l.targets, target] })) }), false);
+});
+
+test('a person whose every route is muted stays muted; duplicates and warnings of one schedule appear once', () => {
+  const s2: Schedule = { ...schedule, id: 's2' };
+  const c: ResolveContext = { schedules: { s1: schedule, s2 }, severity: 'warning', onNobody: 'skip' };
+  const s = (scheduleId: string, layer: 'primary' | 'secondary' = 'primary') => ({ type: 'schedule', scheduleId, layer }) as const;
+  assert.deepEqual(resolveTargets([s('s1'), s('s2')], at(5), c).recipients, [{ type: 'user', userId: 'p1', via: { scheduleId: 's1', layer: 'primary' }, muted: true }]);
+  assert.equal(resolveTargets([s('s1', 'secondary'), s('s1', 'secondary'), s('gone'), s('gone')], at(5), c).recipients.length, 2);
+  const flawed: Schedule = { ...schedule, vacations: [{ userId: 'p2', startsAt: 5, endsAt: 5 }] };
+  const r = resolveTargets([s('s1'), s('s1', 'secondary')], at(5), { ...c, schedules: { s1: flawed } });
+  assert.deepEqual(r.warnings, [{ code: 'ignored_entries', scheduleId: 's1', paths: ['vacations[0]'] }]);
+});
+
+test('the shortest snooze is a minute, and rows of the simulation carry minutes from the start', () => {
+  const s = snooze(startEscalation(policy, t0), 'u1', t0, 1);
+  assert.deepEqual([isSnoozed(s, 'u1', at(1) - 1), isSnoozed(s, 'u1', at(1))], [true, false]);
+  assert.deepEqual(simulate(policy, t0, opts, ctx).rows.map((r) => r.offsetMin), [0, 5, 15, 35, 40, 50]);
+});
+
+test('a policy that cannot be planned has no warnings even when its levels collide', () => {
+  const same: Schedule = { ...schedule, layers: [{ kind: 'primary', rotationDays: 7, members: ['ann'], offsetDays: 0 }, { kind: 'secondary', rotationDays: 7, members: ['ann'], offsetDays: 0 }] };
+  const c: ResolveContext = { ...ctx, schedules: { s1: same } };
+  assert.equal(policyWarnings(twoLevels, t0, c).length, 1);
+  assert.deepEqual(policyWarnings({ ...twoLevels, repeatTimes: -1 }, t0, c), []);
+});
+
+test('a finished plan stays finished when the policy is edited, unless the caller explicitly asks to start again', () => {
+  let state = startEscalation(policy, t0);
+  let now = t0;
+  for (let n = nextStep(policy, state, now, restart); n.kind === 'send' || n.kind === 'wait'; n = nextStep(policy, state, now, restart)) {
+    if (n.kind === 'wait') {
+      now = n.at;
+      continue;
+    }
+    const applied = applyStepPatch(state, n.patch);
+    assert.ok(applied);
+    assert.deepEqual(applied, n.state);
+    assert.equal(applied.finished, applied.sentCount === 6); // together with the last step, not before it
+    assert.equal(n.patch.set.escalateAt === null, n.patch.set.finished);
+    state = applied;
+  }
+  assert.deepEqual([state.sentCount, state.finished], [6, true]);
+  const edited: Policy = { ...policy, version: 2 };
+  for (const p of [policy, edited, { ...policy, id: 'other' }, { ...edited, levels: [] }]) {
+    for (const o of [opts, restart]) {
+      assert.deepEqual(nextStep(p, state, at(600), o), { kind: 'done' });
+      assert.deepEqual(pendingSteps(p, state, o), []);
+    }
+  }
+  const explicit = { repeatPauseMin: 20, onPolicyChange: 'restart_finished' } as const;
+  assert.deepEqual(nextStep(policy, state, at(600), explicit), { kind: 'done' }); // the same policy has nothing new to say
+  assert.deepEqual(pendingSteps(policy, state, explicit), []);
+  const cut = { ...state, sentCount: 2 }; // an ended plan of an unchanged policy does not go on, whatever the count says
+  assert.deepEqual(nextStep(policy, cut, at(600), explicit), { kind: 'done' });
+  assert.deepEqual(pendingSteps(policy, cut, explicit), []);
+  const again = nextStep(edited, state, at(600), explicit);
+  assert.equal(again.kind, 'send');
+  if (again.kind !== 'send') return;
+  assert.deepEqual([again.step.index, again.step.level, again.state.planBase, again.state.finished], [6, 1, 6, false]);
+  assert.equal(pendingSteps(edited, state, explicit).length, 6);
+  assert.equal(nextStep(edited, again.state, at(601), explicit).kind, 'wait');
+  // an unfinished plan restarts under both
+  const mid = sent(startEscalation(policy, t0), t0).state;
+  assert.equal(mid.finished, false);
+  for (const o of [restart, explicit]) assert.equal(nextStep(edited, mid, at(1), o).kind, 'send');
+  assert.equal(nextStep(edited, acknowledge(state, at(600)), at(601), explicit).kind, 'cancelled');
+});
+
+test('the finished flag of a stored state is checked: missing, or set before anything was sent', () => {
+  const s = startEscalation(policy, t0);
+  assert.equal(stateProblem({ ...s, finished: true }), 'finished');
+  const missing = { ...s };
+  Reflect.deleteProperty(missing, 'finished');
+  assert.deepEqual(nextStep(policy, missing, at(5), opts), { kind: 'invalid_state', field: 'finished' });
 });

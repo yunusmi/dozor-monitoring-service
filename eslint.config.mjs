@@ -1,22 +1,169 @@
-// ESLint flat config of the monorepo: typescript-eslint, type-aware. The config is found from the package directory upwards.
-// React rules: eslint-plugin-react(-hooks) are not in docs/DEPENDENCIES.md, so only typescript-eslint rules apply (JSX is parsed).
+// ESLint flat config of the monorepo: typescript-eslint (type-aware) plus the react plugins for the React packages.
+// The config is found from the package directory upwards.
+//
+// What lint does NOT see: .astro files (no astro parser/plugin is approved; `astro check` type-checks them, see apps/status),
+// and .mdx. JavaScript files are linted without type information.
 import { builtinModules } from 'node:module';
+import path from 'node:path';
+import react from 'eslint-plugin-react';
+import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
-const nodeBuiltins = builtinModules.filter((name) => !name.startsWith('_'));
+const nodeBuiltins = new Set(builtinModules.map((name) => name.replace(/^node:/, '')));
+const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+const literal = (node) => {
+  if (node?.type === 'Literal') return node.value;
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) return node.quasis[0].value.cooked;
+  return undefined;
+};
+
+// ---- packages/core isolation (custom rule) --------------------------------------------------------------------------------
+// Core is pure domain logic that also runs in the browser, so in every file under packages/core/src:
+//  1. relative imports are resolved against the file (`./../x`, `./a/../../x` included) and must stay inside the own domain
+//     directory (src/<domain>) or go to src/time; product code never imports test files;
+//  2. package imports are forbidden (core has no dependencies, `@dozor/*` included); only tests may import `node:` built-ins;
+//  3. dynamic `import()` needs a string literal (checked like a static import);
+//  4. product code uses no host globals: process (also aliased or destructured), globalThis, require, Buffer, fetch,
+//     WebSocket, XMLHttpRequest, performance and the timers. Time and I/O come in as arguments;
+//  5. core tests are named *.test.ts (the runner of core ignores *.spec.*), and inline eslint comments are disabled.
+const coreSrc = path.join(import.meta.dirname, 'packages', 'core', 'src');
+const hostGlobals = new Set([
+  'process',
+  'global',
+  'globalThis',
+  'require',
+  'module',
+  'exports',
+  '__dirname',
+  '__filename',
+  'Buffer',
+  'fetch',
+  'WebSocket',
+  'XMLHttpRequest',
+  'performance',
+  'setTimeout',
+  'setInterval',
+  'setImmediate',
+  'clearTimeout',
+  'clearInterval',
+  'clearImmediate',
+  'queueMicrotask',
+]);
+
+const coreIsolation = {
+  meta: { type: 'problem', schema: [], messages: { bad: '{{message}}' } },
+  create(context) {
+    const file = path.normalize(context.filename);
+    const isTest = testFile.test(file);
+    const fromSrc = path.relative(coreSrc, path.dirname(file)).split(path.sep);
+    const ownDomain = fromSrc[0] === '' ? null : fromSrc[0];
+    const report = (node, message) => context.report({ node, messageId: 'bad', data: { message } });
+
+    function checkSpecifier(node, spec) {
+      if (typeof spec !== 'string') return;
+      if (spec.startsWith('.')) {
+        const target = path.relative(coreSrc, path.resolve(path.dirname(file), spec)).split(path.sep);
+        if (target[0] === '..') return report(node, `'${spec}' leaves packages/core/src.`);
+        const top = target[0];
+        if (!(top === 'time' || (ownDomain === null ? target.length === 1 : top === ownDomain))) {
+          return report(node, `'${spec}': a core domain must not import another domain (only src/time is shared).`);
+        }
+        if (!isTest && testFile.test(spec)) return report(node, `'${spec}': product code must not import test files.`);
+        return undefined;
+      }
+      if (/^[a-zA-Z]:|^\//.test(spec)) return report(node, `'${spec}': absolute paths are forbidden in core.`);
+      if (spec.startsWith('node:') || nodeBuiltins.has(spec)) {
+        if (!isTest) report(node, `'${spec}': no Node.js built-ins in core product code (tests only).`);
+        return undefined;
+      }
+      return report(node, `'${spec}': core has no dependencies (packages and @dozor/* are forbidden, use relative imports).`);
+    }
+
+    function checkDynamic(node, argument) {
+      const spec = literal(argument);
+      if (spec === undefined) return report(node, 'Dynamic import/require needs a string literal in core.');
+      return checkSpecifier(node, spec);
+    }
+
+    return {
+      Program(node) {
+        if (/\.spec\.[cm]?[jt]sx?$/.test(file))
+          report(node, 'Core tests are named *.test.ts (the core runner ignores *.spec.*).');
+      },
+      ImportDeclaration: (node) => checkSpecifier(node, node.source.value),
+      ExportAllDeclaration: (node) => checkSpecifier(node, node.source.value),
+      ExportNamedDeclaration: (node) => node.source && checkSpecifier(node, node.source.value),
+      ImportExpression: (node) => checkDynamic(node, node.source),
+      TSImportType: (node) => checkSpecifier(node, node.argument?.literal?.value ?? node.argument?.value),
+      TSExternalModuleReference: (node) => checkSpecifier(node, literal(node.expression)),
+      CallExpression(node) {
+        if (isTest && node.callee.type === 'Identifier' && node.callee.name === 'require') checkDynamic(node, node.arguments[0]);
+      },
+      'Program:exit'() {
+        if (isTest) return;
+        const globalScope = context.sourceCode.scopeManager.globalScope;
+        if (!globalScope) return;
+        const references = [...globalScope.through];
+        for (const variable of globalScope.variables) if (variable.defs.length === 0) references.push(...variable.references);
+        for (const reference of references) {
+          if (hostGlobals.has(reference.identifier.name)) {
+            report(
+              reference.identifier,
+              `'${reference.identifier.name}': host globals are forbidden in core product code (pass time and I/O in).`,
+            );
+          }
+        }
+      },
+    };
+  },
+};
+
+// ---- Nest constructor injection (apps/api) ----------------------------------------------------------------------------------
+// emitDecoratorMetadata is off, so a constructor parameter without an explicit @Inject(Token) is injected as undefined.
+// Applies to every decorated or abstract class (aliased and namespaced decorators included); @Optional() alone is not enough.
+const decoratorName = (decorator) => {
+  let node = decorator.expression;
+  if (node.type === 'CallExpression') node = node.callee;
+  if (node.type === 'MemberExpression') return node.property.name ?? '';
+  return node.name ?? '';
+};
+
+const nestInject = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      missing: 'Constructor parameters of Nest classes need an explicit @Inject(Token) (emitDecoratorMetadata is off).',
+    },
+  },
+  create(context) {
+    const check = (node) => {
+      if (!(node.decorators?.length > 0 || node.abstract === true)) return;
+      const constructor = node.body.body.find((member) => member.type === 'MethodDefinition' && member.kind === 'constructor');
+      if (!constructor) return;
+      for (const param of constructor.value.params) {
+        const decorators = [
+          ...(param.decorators ?? []),
+          ...(param.parameter?.decorators ?? []),
+          ...(param.left?.decorators ?? []),
+        ];
+        if (!decorators.some((decorator) => decoratorName(decorator).startsWith('Inject')))
+          context.report({ node: param, messageId: 'missing' });
+      }
+    };
+    return { ClassDeclaration: check, ClassExpression: check };
+  },
+};
+
+const anchoredIgnores = ['dist', 'coverage', '.turbo', '.astro'].flatMap((dir) => [
+  `${dir}/**`,
+  `apps/*/${dir}/**`,
+  `packages/*/${dir}/**`,
+]);
 
 const baseConfigs = tseslint.config(
-  {
-    ignores: [
-      '**/node_modules/**',
-      '**/dist/**',
-      '**/coverage/**',
-      '**/.turbo/**',
-      '**/.astro/**',
-      'design_handoffs/**',
-      '.claude/**',
-    ],
-  },
+  { ignores: ['**/node_modules/**', ...anchoredIgnores, 'design_handoffs/**', '.claude/**'] },
 
   {
     files: ['**/*.{ts,tsx,mts,cts}'],
@@ -27,6 +174,14 @@ const baseConfigs = tseslint.config(
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
+      // Sequelize models: a class field without `declare` is (re)defined by the constructor and shadows the model attribute.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "ClassDeclaration[superClass.name='Model'] > ClassBody > PropertyDefinition[static=false][declare=false]",
+          message: 'Sequelize model attributes must be declared with `declare` (useDefineForClassFields would shadow them).',
+        },
+      ],
     },
   },
 
@@ -37,49 +192,32 @@ const baseConfigs = tseslint.config(
   },
 );
 
-// packages/core: pure domain logic.
-//  1. no `node:` built-ins outside tests (the code also runs in the browser);
-//  2. a domain (src/<domain>) does not import other domains; src/time is the only shared one;
-//  3. nothing outside src and no `@dozor/core/<other domain>` by package name.
-// `no-restricted-imports` replaces its options per file, so every depth gets one complete object (product code, then tests).
-const coreSrc = 'packages/core/src';
-const domainMessage = 'A core domain must not import another domain (only src/time is shared).';
-
-function domainPatterns(depth) {
-  // A file `depth` directories below src (src/<domain>/... ): `../` x depth is src itself, i.e. the other domains.
-  const toSrc = '../'.repeat(depth);
-  return [
-    { group: [`${toSrc}*`, `!${toSrc}time`, `!${toSrc}time/**`], message: domainMessage },
-    { group: [`${toSrc}../**`], message: 'A core domain must not import files outside src.' },
-    { group: ['@dozor/core/*', '!@dozor/core/time'], message: domainMessage },
-  ];
-}
-
-const nodeRestriction = {
-  paths: nodeBuiltins.map((name) => ({
-    name,
-    message: 'No Node.js built-ins in core product code (use them in *.test.ts only).',
-  })),
-  patterns: [{ group: ['node:*'], message: 'No node: imports in core product code (use them in *.test.ts only).' }],
+const coreConfig = {
+  files: ['packages/core/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
+  linterOptions: { noInlineConfig: true },
+  plugins: { dozor: { rules: { 'core-isolation': coreIsolation } } },
+  rules: { 'dozor/core-isolation': 'error' },
 };
 
-const coreConfigs = [];
-for (let depth = 1; depth <= 4; depth += 1) {
-  const dirs = '*/'.repeat(depth);
-  coreConfigs.push({
-    files: [`${coreSrc}/${dirs}*.ts`],
-    ignores: [`${coreSrc}/${dirs}*.test.ts`],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        { paths: nodeRestriction.paths, patterns: [...nodeRestriction.patterns, ...domainPatterns(depth)] },
-      ],
-    },
-  });
-  coreConfigs.push({
-    files: [`${coreSrc}/${dirs}*.test.ts`],
-    rules: { 'no-restricted-imports': ['error', { patterns: domainPatterns(depth) }] },
-  });
-}
+const nestConfig = {
+  files: ['apps/api/**/*.{ts,mts,cts}'],
+  plugins: { dozor: { rules: { 'nest-inject': nestInject } } },
+  rules: { 'dozor/nest-inject': 'error' },
+};
 
-export default [...baseConfigs, ...coreConfigs];
+// React rules only from the approved plugins (eslint-plugin-react, eslint-plugin-react-hooks).
+const reactConfig = {
+  files: ['apps/web/**/*.{ts,tsx}', 'apps/admin/**/*.{ts,tsx}', 'packages/ui/**/*.{ts,tsx}'],
+  plugins: { react, 'react-hooks': reactHooks },
+  settings: { react: { version: '19' } },
+  rules: {
+    'react-hooks/rules-of-hooks': 'error',
+    'react-hooks/exhaustive-deps': 'error',
+    'react/jsx-key': 'error',
+    'react/no-danger': 'error',
+    'react/jsx-no-target-blank': 'error',
+    'react/no-unstable-nested-components': 'error',
+  },
+};
+
+export default [...baseConfigs, coreConfig, nestConfig, reactConfig];

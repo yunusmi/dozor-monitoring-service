@@ -21,3 +21,4 @@ design_handoffs/
 
 # Agent worktrees
 .claude/worktrees/
+.astro/

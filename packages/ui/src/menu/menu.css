@@ -1,0 +1,17 @@
+.dz-menu-wrap { position: relative; display: inline-block; }
+.dz-menu {
+  position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; min-width: 200px; padding: var(--space-2);
+  display: flex; flex-direction: column; gap: 1px; border-radius: var(--radius-md);
+  background: var(--color-surface); box-shadow: var(--shadow-md);
+}
+.dz-menu[data-align="end"] { left: auto; right: 0; }
+.dz-menu-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; text-align: left;
+  font: inherit; font-size: 13px; color: var(--color-text); background: transparent; border: 0;
+  border-radius: var(--radius-sm); cursor: pointer;
+}
+.dz-menu-item:hover, .dz-menu-item:focus-visible { background: var(--color-neutral-800); }
+.dz-menu-item:focus-visible { outline-offset: -2px; }
+.dz-menu-item[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.dz-menu-item[data-danger="true"] { color: var(--color-accent-200); }
+.dz-menu-sep { height: 1px; margin: var(--space-2) 0; background: var(--color-divider); border: 0; }

@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts guard && tsc --noEmit",
     "test": "vitest run",
     "dev": "tsx watch src/main.ts",
-    "build": "node -e \"process.exit(+require('fs').existsSync('src/main.ts'))\" || esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --sourcemap --outfile=dist/main.cjs --external:@node-rs/argon2 --external:@node-rs/argon2-* --external:pg-native --external:bufferutil --external:utf-8-validate --external:@nestjs/microservices --external:@nestjs/platform-socket.io --external:class-validator --external:class-transformer",
+    "build": "node --disable-warning=ExperimentalWarning --experimental-strip-types ../../vitest.workspace.ts has-source || esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --sourcemap --outfile=dist/main.cjs --external:@node-rs/argon2 --external:@node-rs/argon2-* --external:pg-native --external:bufferutil --external:utf-8-validate --external:@nestjs/microservices --external:@nestjs/platform-socket.io --external:class-validator --external:class-transformer --external:mysql2 --external:mariadb --external:sqlite3 --external:tedious --external:oracledb --external:snowflake-sdk --external:ibm_db",
     "start": "node dist/main.cjs"
   },
   "dependencies": {
@@ -25,7 +25,8 @@
     "@nestjs/platform-ws": "12.6.3",
     "@nestjs/throttler": "6.8.0",
     "@nestjs/websockets": "12.6.3",
-    "bullmq": "6.7.10",
+    "@node-rs/argon2": "2.2.2",
+    "amqplib": "2.4.3",
     "cookie-parser": "1.4.7",
     "express": "5.3.0",
     "ioredis": "6.1.0",
@@ -35,6 +36,7 @@
   },
   "devDependencies": {
     "@nestjs/testing": "12.6.3",
+    "@types/amqplib": "2.2.1",
     "@types/cookie-parser": "1.4.10",
     "@types/express": "5.0.6",
     "@types/node": "22.20.7",

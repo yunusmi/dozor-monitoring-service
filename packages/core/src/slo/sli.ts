@@ -1,6 +1,6 @@
 // SLI: share of good events. "No data" is its own result: an empty window must never read as 100%.
 
-import { assertCounts, assertFinite, invalid } from './errors.ts';
+import { assertArray, assertBoolean, assertCounts, assertFinite, assertObject, invalid } from './errors.ts';
 
 export type Sli =
   | { readonly status: 'no_data' }
@@ -15,7 +15,12 @@ export function sliFromCounts(good: number, total: number): Sli {
 /** Availability: share of successful checks. */
 export function availabilitySli(results: readonly { readonly ok: boolean }[]): Sli {
   let good = 0;
-  for (const r of results) if (r.ok) good++;
+  assertArray(results, 'results');
+  for (const r of results) {
+    assertObject(r, 'result');
+    assertBoolean(r.ok, 'ok');
+    if (r.ok) good++;
+  }
   return sliFromCounts(good, results.length);
 }
 

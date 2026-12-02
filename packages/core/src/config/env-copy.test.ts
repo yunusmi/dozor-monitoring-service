@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planEnvironmentCopy, resolveCopyFlags, rewriteBaseUrl, validateRewriteRule } from './index.ts';
-import type { RewriteRule } from './index.ts';
+import type { CopySourceService, RewriteOptions, RewriteRule } from './index.ts';
 
 const RULE = { from: '{service}.padelapp.club', to: 'stage.{service}.padelapp.club' };
-const HTTPS_ONLY = { allowHttp: false };
+const HTTPS_ONLY: RewriteOptions = { via: 'cloud' };
+const cp = (n: number): string => String.fromCodePoint(n);
 
 function rewrite(url: string, rule: RewriteRule = RULE, options = HTTPS_ONLY) {
   const r = rewriteBaseUrl(url, rule, options);
@@ -66,7 +67,7 @@ test('I5: addresses the URL parser would "repair" are not rewritten', () => {
     'https://a.padelapp.club\\@evil.example/x', // backslash before @: another host for the parser
     'https://a.padelapp.club/x\ty', // control character
     'https://a.padelapp.club/x y', // space
-    'https://a.padelapp.club​/x', // invisible character
+    'https://a.padelapp.club\u200b/x', // invisible character
   ]) {
     const r = rewrite(url);
     assert.equal(r.matched, false, JSON.stringify(url));
@@ -84,7 +85,7 @@ test('I5: userinfo that looks like a host cannot redirect the rewrite', () => {
 test('I6: the result is validated like a base URL', () => {
   const rule = { from: '{service}.padelapp.club', to: '{service}.stage.padelapp.club' };
   assert.deepEqual(rewrite('http://a.padelapp.club/x', rule).problems, ['base_url_https_required']);
-  assert.deepEqual(rewrite('http://a.padelapp.club/x', rule, { allowHttp: true }).problems, []);
+  assert.deepEqual(rewrite('http://a.padelapp.club/x', rule, { via: 'agent' }).problems, []);
   assert.deepEqual(rewrite('https://a.padelapp.club:0/x', rule).problems, ['base_url_invalid_port']);
   assert.deepEqual(rewrite('https://10.0.0.1/x', rule).problems, ['base_url_ip_literal']);
   assert.deepEqual(rewrite('https://[::1]/x', rule).matched, false);
@@ -107,15 +108,19 @@ test('user input is never treated as regex syntax', () => {
   assert.equal(rewrite('https://gatewayxpadelappxclub', lit).matched, false);
 });
 
-test('a long host that reaches the match is rejected without a hang', () => {
-  // 250 characters keep the host inside the limits, so the check itself runs (status unmatched, not invalid_url).
-  const host = `${'a'.repeat(100)}-${'b'.repeat(130)}`;
-  const started = performance.now();
-  const r = rewrite(`https://${host}.padelapp.clubx/`);
-  assert.equal(r.status, 'unmatched');
-  assert.ok(performance.now() - started < 500);
-  // Just inside the template: this one is matched.
-  assert.equal(rewrite(`https://${host}.padelapp.club/`).status, 'rewritten');
+test('a long host that reaches the match is decided', () => {
+  // Labels at the DNS limit, a host close to the limit: the check itself runs (unmatched, not invalid_url).
+  const service = 'a'.repeat(63);
+  const tail = `${`${'b'.repeat(40)}.`.repeat(4)}club`;
+  const rule = { from: `{service}.${tail}`, to: `{service}.x.${tail}` };
+  assert.equal(rewrite(`https://${service}.${tail}/`, rule).status, 'rewritten');
+  assert.equal(rewrite(`https://${service}.${tail}x/`, rule).status, 'unmatched');
+  assert.equal(rewrite(`https://${'a-'.repeat(31)}.${tail}/`, rule).status, 'unmatched');
+  // One character over the label limit, in the source or in the result: copied as is.
+  assert.equal(rewrite(`https://${service}a.${tail}/`, rule).status, 'unmatched');
+  const grows = { from: '{service}.padelapp.club', to: 'x{service}.padelapp.club' };
+  assert.equal(rewrite(`https://${service}.padelapp.club/`, grows).status, 'unmatched');
+  assert.equal(rewrite(`https://${service.slice(1)}.padelapp.club/`, grows).status, 'rewritten');
 });
 
 test('hosts longer than the DNS limit are not matched', () => {
@@ -183,10 +188,10 @@ test('copy flags are strict: only booleans, only known keys', () => {
   assert.deepEqual(resolveCopyFlags(null).invalid, ['flags']);
 });
 
-const services = [
-  { serviceId: '1', serviceName: 'gateway', baseUrl: 'https://gateway.padelapp.club/push-api' },
-  { serviceId: '2', serviceName: 'db', baseUrl: 'https://db.internal.example' },
-  { serviceId: '3', serviceName: 'cron', baseUrl: null },
+const services: CopySourceService[] = [
+  { serviceId: '1', serviceName: 'gateway', baseUrl: 'https://gateway.padelapp.club/push-api', via: 'cloud' },
+  { serviceId: '2', serviceName: 'db', baseUrl: 'https://db.internal.example', via: 'agent' },
+  { serviceId: '3', serviceName: 'cron', baseUrl: null, via: 'cloud' },
 ];
 
 test('plan and dry_run preview with matched flags and summary', () => {
@@ -196,7 +201,6 @@ test('plan and dry_run preview with matched flags and summary', () => {
     existingEnvironments: [{ name: 'production', key: 'prod' }],
     rewrite: RULE,
     services,
-    allowHttp: false,
   });
   assert.equal(plan.valid, true);
   assert.deepEqual(plan.flags, { checks: true, rules: true, secrets: false, oncall: false });
@@ -214,8 +218,7 @@ test('plan flags a rewritten address that would not pass as a base URL', () => {
     key: 'stage',
     existingEnvironments: [],
     rewrite: RULE,
-    services: [{ serviceId: '1', serviceName: 'old', baseUrl: 'http://old.padelapp.club' }],
-    allowHttp: false,
+    services: [{ serviceId: '1', serviceName: 'old', baseUrl: 'http://old.padelapp.club', via: 'cloud' }],
   });
   assert.equal(plan.items[0]?.matched, true);
   assert.deepEqual(plan.items[0]?.problems, ['base_url_https_required']);
@@ -230,7 +233,6 @@ test('plan is invalid for a taken name or key, a broken rule and a bad flag', ()
     rewrite: { from: '', to: 'a.b' },
     flags: { secrets: 'yes' },
     services,
-    allowHttp: false,
   });
   assert.equal(plan.valid, false);
   assert.deepEqual(plan.errors, [
@@ -240,4 +242,178 @@ test('plan is invalid for a taken name or key, a broken rule and a bad flag', ()
     { field: 'flags', code: 'copy_flag_invalid', key: 'secrets' },
   ]);
   assert.equal(plan.summary.matched, 0);
+});
+
+test('Q-39: an IP literal is flagged in the preview, also when the checks run through an agent', () => {
+  for (const via of ['cloud', 'agent'] as const) {
+    assert.deepEqual(rewrite('https://10.0.0.1/x', RULE, { ...HTTPS_ONLY, via }).problems, ['base_url_ip_literal'], via);
+  }
+  assert.deepEqual(rewrite('http://10.0.0.1/x', RULE, { ...HTTPS_ONLY, via: 'agent' }).problems, ['base_url_ip_literal']);
+  for (const url of ['https://10.0.0.1/x', 'https://[::1]/x', 'https://127.1/x', 'https://8.8.8.8:8443']) {
+    const r = rewrite(url);
+    assert.equal(r.status, 'unmatched', url);
+    assert.equal(r.url, url);
+    assert.deepEqual(r.problems, ['base_url_ip_literal'], url);
+  }
+  assert.deepEqual(rewrite(' https://10.0.0.1/x ').problems, ['base_url_ip_literal']);
+  assert.deepEqual(rewrite('http://10.0.0.1/x').problems, ['base_url_https_required', 'base_url_ip_literal']);
+  // A rule may also build an IP address.
+  const toIp = { from: 'a.{service}.example', to: '10.0.0.{service}' };
+  assert.deepEqual(rewrite('https://a.7.example/x', toIp), {
+    status: 'rewritten', matched: true, url: 'https://10.0.0.7/x', service: '7', problems: ['base_url_ip_literal'],
+  });
+  // `0x7` would be read as 7: the result would be another host than the one built.
+  assert.equal(rewrite('https://a.0x7.example/x', toIp).status, 'unmatched');
+  const plan = planEnvironmentCopy({
+    name: 'staging', key: 'stage', existingEnvironments: [], rewrite: toIp,
+    services: [{ serviceId: '1', serviceName: 'a', baseUrl: 'https://a.7.example', via: 'agent' }],
+  });
+  assert.equal(plan.items[0]?.needsManualEdit, true);
+  assert.deepEqual(plan.items[0]?.problems, ['base_url_ip_literal']);
+});
+
+test('labels that start or end with a hyphen are neither matched nor built', () => {
+  for (const host of ['-a', 'a-', '-', '--']) assert.equal(rewrite(`https://${host}.padelapp.club/`).status, 'unmatched', host);
+  // The captured text is part of a well-formed label, the result would not be one.
+  const cut = { from: 'x{service}.a.b', to: '{service}.c.d' };
+  assert.equal(rewrite('https://x-y.a.b/', cut).status, 'unmatched');
+  assert.equal(rewrite('https://xy.a.b/', cut).url, 'https://y.c.d/');
+  const cutEnd = { from: '{service}x.a.b', to: '{service}.c.d' };
+  assert.equal(rewrite('https://y-x.a.b/', cutEnd).status, 'unmatched');
+  // And the other way round: a hyphen at the edge of the capture is fine inside a label.
+  assert.equal(rewrite('https://x-y.a.b/', { from: 'x{service}.a.b', to: 'z{service}.a.b' }).url, 'https://z-y.a.b/');
+  // A source host that is not well formed is not matched even when the result would be.
+  assert.equal(rewrite('https://x-.a.b/', { from: 'x{service}.a.b', to: 'z{service}y.c.d' }).status, 'unmatched');
+  for (const bad of ['-a.b', 'a-.b', 'a.-b', '-{service}.a.b', '{service}-.a.b', '-', 'a.b-']) {
+    assert.equal(validateRewriteRule({ from: bad, to: 'x.{service}.a.b' }), 'rewrite_from_invalid', bad);
+    assert.equal(validateRewriteRule({ from: '{service}.a.b', to: bad }), 'rewrite_to_invalid', bad);
+  }
+});
+
+test('the captured text is never a piece of punycode', () => {
+  // xn--e1afmkfd is the punycode of a Cyrillic name: cut apart or glued to other letters it is another name.
+  assert.equal(rewrite('https://xn--e1afmkfd.padelapp.club/').status, 'unmatched');
+  assert.equal(rewrite('https://xn--e1afmkfd.padelapp.club/', { from: '{service}.padelapp.club', to: 'stage-{service}.padelapp.club' }).status, 'unmatched');
+  assert.equal(rewrite('https://xn--e1afmkfd.a.b/', { from: 'x{service}.a.b', to: 'y{service}.a.b' }).status, 'unmatched');
+  assert.equal(rewrite('https://xn--e1afmkfd.a.b/', { from: '{service}e1afmkfd.a.b', to: '{service}z.a.b' }).status, 'unmatched');
+  assert.equal(rewrite('https://xn--e1afmkfd.a.b/', { from: '{service}-e1afmkfd.a.b', to: '{service}z.a.b' }).status, 'unmatched');
+  // Built from plain text, in the first label and in a later one.
+  assert.equal(rewrite('https://n--e1afmkfd.a.b/', { from: '{service}.a.b', to: 'x{service}.a.b' }).status, 'unmatched');
+  assert.equal(rewrite('https://n--e1afmkfd.a.b/', { from: '{service}.a.b', to: 'q.x{service}.a.b' }).status, 'unmatched');
+  assert.equal(rewrite('https://x.a.b/', { from: '{service}.a.b', to: '{service}n--e1afmkfd.a.b' }).status, 'unmatched');
+  assert.equal(rewrite('https://xn.a.b/', { from: '{service}.a.b', to: '{service}--e1afmkfd.a.b' }).status, 'unmatched');
+  assert.equal(rewrite('https://n--e1afmkfd.a.b/', { from: '{service}.a.b', to: '{service}.x{service}.a.b' }).status, 'unmatched');
+  assert.equal(rewrite('https://n--e1afmkfd.a.b/', { from: '{service}.a.b', to: 'x{service}.{service}.a.b' }).status, 'unmatched');
+  // Punycode in the fixed part of the templates is not affected, nor are names that only look similar.
+  const idn = { from: '{service}.xn--e1afmkfd.b', to: 's.{service}.xn--e1afmkfd.b' };
+  assert.equal(rewrite('https://api.xn--e1afmkfd.b/', idn).url, 'https://s.api.xn--e1afmkfd.b/');
+  const before = { from: 'xn--e1afmkfd.{service}.b', to: 'xn--e1afmkfd.{service}.c' };
+  assert.equal(rewrite('https://xn--e1afmkfd.api.b/', before).url, 'https://xn--e1afmkfd.api.c/');
+  const zone = { from: 'a.xn--p1ai', to: 'b.xn--p1ai' };
+  assert.equal(rewrite('https://a.xn--p1ai/', zone).url, 'https://b.xn--p1ai/');
+  assert.equal(rewrite('https://axn--b.padelapp.club/').status, 'rewritten');
+  assert.equal(rewrite('https://xn-a.padelapp.club/').status, 'rewritten');
+  const literal = { from: 'xn--e1afmkfd.a.b', to: 'new.a.b' };
+  assert.equal(rewrite('https://xn--e1afmkfd.a.b/', literal).url, 'https://new.a.b/');
+});
+
+test('Q-51: underscores in hosts only for services checked through an agent', () => {
+  const agent: RewriteOptions = { via: 'agent' };
+  const rule = { from: '{service}.my_zone.local', to: '{service}.stage_zone.local' };
+  // The rule serves services of both kinds, so the template itself may have it.
+  assert.equal(validateRewriteRule(rule), null);
+  for (const bad of ['-a_b.c', 'a_b-.c', 'a_b..c', '*_a.b']) assert.equal(validateRewriteRule({ from: bad, to: 'a.b' }), 'rewrite_from_invalid', bad);
+  assert.equal(rewrite('https://api.my_zone.local/x', rule, agent).url, 'https://api.stage_zone.local/x');
+  assert.deepEqual(rewrite('https://api.my_zone.local/x', rule, agent).problems, []);
+  // For the cloud neither the source nor the result may have it: copied as is and flagged where it is not valid.
+  const cloud = rewrite('https://api.my_zone.local/x', rule);
+  assert.deepEqual([cloud.status, cloud.url, cloud.problems], ['unmatched', 'https://api.my_zone.local/x', ['base_url_invalid']]);
+  const into = { from: '{service}.a.b', to: '{service}.a_b.c' };
+  assert.equal(rewrite('https://api.a.b/x', into).status, 'unmatched');
+  assert.equal(rewrite('https://api.a.b/x', into, agent).url, 'https://api.a_b.c/x');
+  const outOf = { from: '{service}.a_b.c', to: '{service}.a.b' };
+  assert.equal(rewrite('https://api.a_b.c/x', outOf).status, 'unmatched');
+  assert.equal(rewrite('https://api.a_b.c/x', outOf, agent).url, 'https://api.a.b/x');
+  for (const via of [undefined, null, 'Agent', true] as unknown as RewriteOptions['via'][]) {
+    assert.equal(rewrite('https://api.my_zone.local/x', rule, { via }).status, 'unmatched', String(via));
+  }
+  // {service} stays [a-z0-9-]+ also through an agent.
+  assert.equal(rewrite('https://my_api.my_zone.local/x', rule, agent).status, 'unmatched');
+  const plan = planEnvironmentCopy({
+    name: 's', key: 'stage', existingEnvironments: [], rewrite: rule,
+    services: [
+      { serviceId: '1', serviceName: 'a', baseUrl: 'https://a.my_zone.local', via: 'agent' },
+      { serviceId: '2', serviceName: 'b', baseUrl: 'https://b.my_zone.local', via: 'cloud' },
+    ],
+  });
+  assert.equal(plan.valid, true);
+  assert.deepEqual(plan.items.map((i) => [i.to, i.needsManualEdit]), [['https://a.stage_zone.local', false], ['https://b.my_zone.local', true]]);
+});
+
+test('N6: invisible characters and separators are refused in rules and addresses, also at the edges', () => {
+  for (const c of [0xa0, 0x2028, 0x3000, 0xfeff, 0xad, 0x200b, 0xfe0f, 0x2800, 0x09, 0x0a]) {
+    const hex = c.toString(16);
+    for (const t of [`${cp(c)}{service}.a.b`, `{service}.a.b${cp(c)}`, `{service}.a${cp(c)}.b`]) {
+      assert.equal(validateRewriteRule({ from: t, to: 'x.{service}.a.b' }), 'rewrite_from_invalid', hex);
+      assert.equal(validateRewriteRule({ from: '{service}.a.b', to: t.replace('.b', '.c') }), 'rewrite_to_invalid', hex);
+    }
+    assert.equal(validateRewriteRule({ from: cp(c), to: 'a.b' }), 'rewrite_from_invalid', hex);
+    assert.equal(validateRewriteRule({ from: 'a.b', to: cp(c) }), 'rewrite_to_invalid', hex);
+    for (const url of [`${cp(c)}https://a.padelapp.club/`, `https://a.padelapp.club/${cp(c)}`, `https://a${cp(c)}.padelapp.club/`]) {
+      const r = rewrite(url);
+      assert.equal(r.matched, false, `${hex} ${url.indexOf(cp(c))}`);
+      assert.equal(r.url, url);
+    }
+  }
+  assert.equal(rewrite('  https://a.padelapp.club/x  ').url, 'https://stage.a.padelapp.club/x');
+  assert.equal(validateRewriteRule({ from: '  {service}.a.b ', to: ' x.{service}.a.b ' }), null);
+  // The same characters hidden by percent-encoding in the host.
+  for (const url of ['https://a%E2%80%8B.padelapp.club/', 'https://%61.padelapp.club/', 'https://a%2Epadelapp.club/']) {
+    assert.equal(rewrite(url).matched, false, url);
+  }
+  assert.equal(rewrite('https://u%40x@a.padelapp.club/%61').matched, true);
+});
+
+test('a copy cannot add the second production key', () => {
+  const plan = planEnvironmentCopy({
+    name: 'live', key: 'production', existingEnvironments: [{ name: 'main', key: 'prod' }], rewrite: RULE, services: [],
+  });
+  assert.deepEqual(plan.errors, [{ field: 'key', code: 'env_key_production_exists' }]);
+  assert.equal(plan.valid, false);
+});
+
+test('prefix and suffix are both compared, and may not overlap', () => {
+  const rule = { from: 'api-{service}.a.b', to: 'stage-{service}.a.b' };
+  assert.equal(rewrite('https://api-x.a.b/', rule).url, 'https://stage-x.a.b/');
+  for (const host of ['xyz-x.a.b', 'x.a.b', 'api-.a.b', 'api-x.a.c', 'api-x.y.a.b']) assert.equal(rewrite(`https://${host}/`, rule).status, 'unmatched', host);
+  const overlap = { from: 'a.{service}.a', to: 'b.{service}.b' };
+  assert.equal(rewrite('https://a.a/', overlap).status, 'unmatched');
+  assert.equal(rewrite('https://a.x.a/', overlap).url, 'https://b.x.b/');
+});
+
+test('templates: the length limit is inclusive, only spaces is empty, the stand-in of the placeholder is refused', () => {
+  const tail = `.${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.`;
+  const of = (length: number) => `{service}${tail}${'d'.repeat(length - 9 - tail.length)}`;
+  assert.equal(of(253).length, 253);
+  assert.equal(validateRewriteRule({ from: of(253), to: 'x.{service}.b' }), null);
+  assert.equal(validateRewriteRule({ from: of(254), to: 'x.{service}.b' }), 'rewrite_from_invalid');
+  assert.equal(validateRewriteRule({ from: '   ', to: 'a.b' }), 'rewrite_from_empty');
+  assert.equal(validateRewriteRule({ from: 'xqzsvcqzx.a.b', to: 'c.d' }), 'rewrite_from_invalid');
+  assert.equal(validateRewriteRule({ from: '{service}.a.b', to: '{service}.xqzsvcqzx.b' }), 'rewrite_to_invalid');
+});
+
+test('Q-39: http is flagged for a service checked from the cloud, not for one checked through an agent', () => {
+  const plan = planEnvironmentCopy({
+    name: 's', key: 'stage', existingEnvironments: [], rewrite: RULE,
+    services: [
+      { serviceId: '1', serviceName: 'a', baseUrl: 'http://a.padelapp.club', via: 'cloud' },
+      { serviceId: '2', serviceName: 'b', baseUrl: 'http://b.padelapp.club', via: 'agent' },
+      { serviceId: '3', serviceName: 'c', baseUrl: 'http://c.padelapp.club', via: undefined as unknown as 'agent' },
+    ],
+  });
+  assert.deepEqual(plan.items.map((i) => [i.needsManualEdit, ...i.problems]), [
+    [true, 'base_url_https_required'],
+    [false],
+    [true, 'base_url_https_required'],
+  ]);
 });

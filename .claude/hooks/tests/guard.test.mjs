@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bashPath } from './_paths.mjs';
 import { fileURLToPath } from 'node:url';
-import { evaluate } from '../lib/policy.mjs';
+import { commitClaims, evaluate } from '../lib/policy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GUARD = path.join(HERE, '..', 'guard.mjs');
@@ -42,6 +42,8 @@ before(() => {
   git(repo, 'remote', 'add', 'origin', bare);
   for (const b of ['development', 'release/1.0', 'feat/T-1']) git(repo, 'branch', b);
   git(repo, 'worktree', 'add', '-b', 'feat/T-2', wt);
+  // created here, before the first evaluate(): the list of worktrees is cached per process
+  git(repo, 'worktree', 'add', '-b', 'feat/T-3', path.join(tmp, 'wt3'));
   secretsDir = path.join(tmp, 'secrets');
   fs.mkdirSync(secretsDir);
   fs.writeFileSync(path.join(secretsDir, '.env'), 'FAKE_SECRET=synthetic-not-a-real-value\n');
@@ -257,6 +259,147 @@ describe('G-WORKTREE', () => {
     expect(bash(`git -C ${bashPath(repo)} commit -m x`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
   it('a redirect write into a foreign worktree from a subagent → deny', () =>
     expect(bash(`echo x > ${bashPath(path.join(repo, 'f.txt'))}`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
+});
+
+describe('G-WORKTREE: a subagent from the main checkout takes one worktree', () => {
+  let wt3;
+  const claims = () => path.join(repo, '.claude/state/worktree-claims.json');
+  const saved = () => (fs.existsSync(claims()) ? JSON.parse(fs.readFileSync(claims(), 'utf8')) : {});
+  const holders = () => Object.values(saved());
+  // like guard.mjs: the claims are written only when the call is let through
+  const go = (res) => {
+    if (res.decision !== 'deny') assert.equal(commitClaims(res.claims), null);
+    return res;
+  };
+  const sb = (cmd, extra) => go(bash(cmd, extra));
+  const tl = (t, ti, extra) => go(tool(t, ti, extra));
+  const runGuard = (input) => spawnSync(process.execPath, [GUARD], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: repo } });
+  before(() => {
+    wt3 = path.join(tmp, 'wt3');
+    fs.rmSync(path.join(repo, '.claude/state'), { recursive: true, force: true });
+  });
+  after(() => fs.rmSync(path.join(repo, '.claude/state'), { recursive: true, force: true }));
+  const sub = (id, type = 'backend') => ({ cwd: repo, agent_id: id, agent_type: type });
+
+  it('a denied call takes nothing (G-REMOTE after cd, a secret, a reviewer write)', () => {
+    expect(sb(`cd ${bashPath(wt)} && ssh host`, sub('s0')), 'deny', 'G-REMOTE');
+    expect(tl('Write', { file_path: path.join(wt, '.env'), content: 'x' }, sub('s0')), 'deny', 'G-SECRET');
+    expect(tl('Edit', { file_path: path.join(wt, 'README.md'), old_string: 'a', new_string: 'b' }, sub('r0', 'reviewer')), 'deny');
+    expect(sb(`echo x > ${bashPath(path.join(wt, 'f.txt'))}`, sub('r0', 'reviewer')), 'deny');
+    assert.deepEqual(holders(), []);
+  });
+  it('the guard process writes nothing for a denied call either', () => {
+    const r = runGuard({ tool_name: 'Bash', tool_input: { command: `cd ${bashPath(wt)} && ssh host` }, ...sub('s0') });
+    assert.equal(r.status, 2, r.stderr);
+    assert.deepEqual(holders(), []);
+  });
+  it('the first allowed cd takes the worktree, through the guard process', () => {
+    const r = runGuard({ tool_name: 'Bash', tool_input: { command: `cd ${bashPath(wt)} && git status` }, ...sub('s1') });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(holders(), ['s1']);
+  });
+  it('the same agent again: cd, git commit -C and a file edit → allow', () => {
+    expect(sb(`cd ${bashPath(wt)} && pnpm test`, sub('s1')), 'allow');
+    expect(sb(`git -C ${bashPath(wt)} commit -m x`, sub('s1')), 'allow');
+    expect(tl('Edit', { file_path: path.join(wt, 'README.md'), old_string: 'a', new_string: 'b' }, sub('s1')), 'allow');
+  });
+  it('the same agent in a second worktree → deny', () => expect(sb(`cd ${bashPath(wt3)}`, sub('s1')), 'deny', 'G-WORKTREE'));
+  it('two worktrees in one command → deny', () =>
+    expect(sb(`cd ${bashPath(wt3)} && touch a && cd ${bashPath(wt)}`, sub('s9')), 'deny', 'G-WORKTREE'));
+  it('another agent in the taken worktree → deny (cd, write, git, edit)', () => {
+    expect(sb(`cd ${bashPath(wt)}`, sub('s2')), 'deny', 'G-WORKTREE');
+    expect(sb(`echo x > ${bashPath(path.join(wt, 'f.txt'))}`, sub('s2')), 'deny', 'G-WORKTREE');
+    expect(sb(`git -C ${bashPath(wt)} commit -m x`, sub('s2')), 'deny', 'G-WORKTREE');
+    expect(tl('Write', { file_path: path.join(wt, 'x.md'), content: 'x' }, sub('s2')), 'deny', 'G-WORKTREE');
+  });
+  it('another agent takes a free worktree → allow', () => expect(sb(`cd ${bashPath(wt3)} && ls`, sub('s2')), 'allow'));
+  it('an agent working inside a worktree holds it against agents from the main checkout', () => {
+    fs.rmSync(claims(), { force: true });
+    expect(tl('Edit', { file_path: path.join(wt, 'README.md'), old_string: 'a', new_string: 'b' }, { cwd: wt, agent_id: 'in1', agent_type: 'backend' }), 'allow');
+    expect(tl('Edit', { file_path: path.join(wt, 'README.md'), old_string: 'a', new_string: 'b' }, sub('y1')), 'deny', 'G-WORKTREE');
+    assert.deepEqual(holders(), ['in1']);
+  });
+  it('an agent inside a worktree another agent holds → deny', () =>
+    expect(tl('Edit', { file_path: path.join(wt, 'README.md'), old_string: 'a', new_string: 'b' }, { cwd: wt, agent_id: 'in2', agent_type: 'backend' }), 'deny', 'G-WORKTREE'));
+  it('from inside its worktree the main checkout stays foreign → deny', () =>
+    expect(tl('Edit', { file_path: path.join(repo, 'README.md'), old_string: 'a', new_string: 'b' }, { cwd: wt, agent_id: 'in1' }), 'deny', 'G-WORKTREE'));
+  it('a reviewer may change into any worktree, but takes none and writes nothing', () => {
+    expect(sb(`cd ${bashPath(wt)} && git diff --stat`, sub('r9', 'reviewer')), 'allow');
+    expect(sb(`cd ${bashPath(wt)} && touch f`, sub('r9', 'reviewer')), 'deny', 'G-REVIEWER');
+    assert.ok(!holders().includes('r9'));
+  });
+  it('the main session is unchanged: a foreign worktree is ask, nothing is taken', () => {
+    expect(tl('Write', { file_path: path.join(wt3, 'x.md'), content: 'x' }, { cwd: repo }), 'ask', 'G-WORKTREE');
+    assert.equal(holders().length, 1);
+  });
+  it('an unreadable claims file → deny, nothing is overwritten', () => {
+    const keep = fs.readFileSync(claims(), 'utf8');
+    fs.writeFileSync(claims(), '[broken');
+    try {
+      expect(sb(`cd ${bashPath(wt3)}`, sub('s3')), 'deny', 'G-WORKTREE');
+      assert.equal(fs.readFileSync(claims(), 'utf8'), '[broken');
+    } finally {
+      fs.writeFileSync(claims(), keep);
+    }
+  });
+  it('a stale lock (a file or a non-empty directory) is taken over, a fresh one blocks', () => {
+    const lock = `${claims()}.lock`;
+    fs.mkdirSync(path.join(lock, 'x'), { recursive: true });
+    const old = new Date(Date.now() - 60000);
+    fs.utimesSync(lock, old, old);
+    fs.rmSync(claims(), { force: true });
+    expect(sb(`cd ${bashPath(wt3)}`, sub('s4')), 'allow');
+    assert.ok(!fs.existsSync(lock));
+    assert.deepEqual(holders(), ['s4']);
+    fs.writeFileSync(lock, 'busy');
+    try {
+      const res = bash(`cd ${bashPath(wt)}`, sub('s5'));
+      assert.match(String(commitClaims(res.claims)), /locked/);
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+  });
+  it('stale entries of removed worktrees are dropped on the next write', () => {
+    fs.writeFileSync(claims(), JSON.stringify({ [path.join(tmp, 'gone').replace(/\\/g, '/')]: 'old', ...saved() }));
+    expect(sb(`cd ${bashPath(wt)}`, sub('s6')), 'allow');
+    assert.ok(!holders().includes('old'));
+  });
+  it('a subagent never edits the claims file or its lock silently (G-HARNESS)', () => {
+    expect(tool('Write', { file_path: claims(), content: '{}' }, sub('s1')), 'ask', 'G-HARNESS');
+    expect(bash(`mkdir -p ${bashPath(claims())}.lock/x`, sub('s1')), 'ask', 'G-HARNESS');
+    for (const cmd of ['git clean -fdX', 'git clean -fdx .', 'git clean -x -f']) {
+      const res = bash(cmd, sub('s1'));
+      expect(res, 'ask');
+      // guard.mjs denies a subagent whenever G-HARNESS is among the rules
+      assert.ok(res.rules.includes('G-HARNESS'), `${cmd}: ${res.rules}`);
+    }
+    const plain = bash('git clean -fd', sub('s1'));
+    expect(plain, 'ask', 'G-GIT-DESTR');
+    assert.ok(!plain.rules.includes('G-HARNESS'), 'without -x/-X the harness state is kept');
+    const r = runGuard({ tool_name: 'Write', tool_input: { file_path: claims(), content: '{}' }, ...sub('s1') });
+    assert.match(`${r.stdout}${r.stderr}`, /G-HARNESS/);
+    assert.ok(r.status === 2 || /"permissionDecision":"ask"/.test(r.stdout));
+  });
+  it('another repository is not this project: no claims are written there', () => {
+    const other = path.join(tmp, 'other');
+    const otherWt = path.join(tmp, 'other-wt');
+    fs.mkdirSync(other);
+    git(other, 'init');
+    fs.writeFileSync(path.join(other, 'a.txt'), 'a\n');
+    git(other, 'add', '.');
+    git(other, 'commit', '-m', 'init');
+    git(other, 'worktree', 'add', '-b', 'x', otherWt);
+    const res = evaluate({ tool_name: 'Write', tool_input: { file_path: path.join(otherWt, 'f.txt'), content: 'x' }, cwd: other, agent_id: 'o1', agent_type: 'backend' }, { projectDir: repo });
+    expect(res, 'deny', 'G-WORKTREE');
+    assert.ok(!fs.existsSync(path.join(other, '.claude')));
+  });
+  it('the orchestrator releases a claim with worktree-claims.mjs', () => {
+    const cli = path.join(HERE, '..', '..', '..', 'scripts', 'harness', 'worktree-claims.mjs');
+    const r = spawnSync(process.execPath, [cli, 'release', wt], { cwd: repo, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /released/);
+    assert.ok(!Object.keys(saved()).some((k) => k.toLowerCase() === wt.replace(/\\/g, '/').toLowerCase()));
+  });
 });
 
 describe('G-REVIEWER', () => {

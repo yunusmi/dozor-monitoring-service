@@ -9,34 +9,34 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN |  |
-| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | 🟡 IN_PROGRESS | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
+| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | 2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped |  |
+| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | ♻️ CHANGES_REQUESTED | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; re-review is running and decides VERIFIED |  |
-| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered | critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus) |
-| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (ef4ac7a), check-diff OK |  |
-| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (09c4868), check-diff OK |  |
-| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | 🟡 IN_PROGRESS | round 1 fixes merged (592a9ed): 327 core tests in the branch, check-diff OK |  |
-| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | 🔍 IN_REVIEW | round 1 fixes merged (d2165df), check-diff OK |  |
-| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-01: start the next wave at once; independent review is running and decides VERIFIED |  |
-| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | 🔍 IN_REVIEW | merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK |  |
-| T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⬜ TODO |  |  |
+| T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⚙️ CONFIGURED | accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML) |  |
+| T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round | review round 3 (the extra one): 2 critical (F1 a legal gap of 0 stops all alerting of a check, F2 absorb silences an unacknowledged critical outage) and F3-F8; only the owner lifts the block; Q-55 is… |
+| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | ⛔ BLOCKED | S1 accepted by the reviewer (12,906 old/new comparisons, 0 differences) and merged; core tests exit 0 on main after the merge | step 2 (escalation contract) waits for the owner: Q-56, an edited policy and open incidents |
+| T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | ⚙️ CONFIGURED | merged cc80126: core tests exit 0 on main after the merge; gate GREEN only in the branch (agent's report); VERIFIED waits for a full gate on main and the YAML check |  |
+| T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | ⚙️ CONFIGURED | accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML) |  |
+| T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | ⚙️ CONFIGURED | accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML) |  |
+| T-020 | Toolchain with dependencies: turbo, TypeScript, ESLint, Vitest, package skeletons | implementer | T-010 | 🟡 IN_PROGRESS | owner, 2026-12-02: block lifted; S1, S2, M1-M3 first, the astro part waits for the dependency decision | owner lifted the block on 2026-12-02; waits for a free agent slot (limit 8); the astro part waits for the dependency decision |
+| T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | ⚙️ CONFIGURED | review: accepted at 4e3a822. By reading, not verified: CI on GitHub (has never run), an AMQP login as a slot user, a really failed init |  |
+| T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | 🟡 IN_PROGRESS | incident 2026-12-01 21:40: test queries of the rework (generate_series in FROM, cancelled only on the client) filled the Docker disk to 101 GB and drive C to 0 bytes; the owner wiped Docker data and … |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
-| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🔍 IN_REVIEW | merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK |  |
+| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | ⛔ BLOCKED | 050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running | retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner |
 | T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
-| T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | 🟡 IN_PROGRESS |  |  |
-| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⬜ TODO |  |  |
-| T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | 🔍 IN_REVIEW | merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK |  |
-| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029 | ⬜ TODO |  |  |
-| T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016 | ⬜ TODO |  |  |
-| T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033 | ⬜ TODO |  |  |
+| T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⛔ BLOCKED | d0b833d on the branch: B0, I1-I13 and minors; 455 tests, Chromium tests, gate GREEN in the branch, check-diff 91 files OK (agent's report); tests not run against the old code | a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner |
+| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⛔ BLOCKED | 482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
+| T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⛔ BLOCKED | 810b196 on the branch: B1 and follow-ups 1, 3, 4, 5, 8; 1100 tests, gate GREEN in the branch (agent's report); follow-ups 2, 6, 7, 9 open | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
+| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | ⬜ TODO |  |  |
+| T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016, T-017 | ⬜ TODO |  |  |
+| T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⬜ TODO |  |  |
-| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | 🟡 IN_PROGRESS |  |  |
+| T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⛔ BLOCKED | 6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report) | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
 | T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030, T-031 | ⬜ TODO |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
@@ -45,9 +45,10 @@
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-032, T-033, T-070 | ⬜ TODO |  |  |
 | T-041 | Web environments S1 and copy dialog | frontend | T-027, T-032 | ⬜ TODO |  |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-033 | ⬜ TODO |  |  |
-| T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020 | ⬜ TODO |  |  |
-| T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⬜ TODO |  |  |
-| T-008 | Dev stand and CI: RabbitMQ (rabbitmq:4-management) for the internal queues | implementer | T-021 | ⬜ TODO |  |  |
+| T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-013, T-014, T-015, T-016, T-020, T-017 | ⬜ TODO |  |  |
+| T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⛔ BLOCKED | 79ba718 on the branch: R1, N1 (narrower than ordered: any 2xx at QUIT would bring I1 back), N2, N4, N5; 786 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report) | retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner |
+| T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⬜ TODO |  |  |
+| T-017 | core/config: answers to Q-51 (viewing with a limited scope, invites, underscore hosts) | backend | T-016 | ⚙️ CONFIGURED | merged; core tests exit 0 on main after the merge; gate GREEN in the branch (agent's report); VERIFIED waits for a full gate on main and the YAML check |  |
 
 ## Phase 3 — Incidents and notifications
 
@@ -82,11 +83,12 @@
 |---|---|---|---|---|---|---|
 | T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⬜ TODO |  |  |
-| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | 🔍 IN_REVIEW | 6a19e01 on the branch (not merged before the review): 138 tests; Redis checked against a real server, Postgres was not |  |
-| T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⬜ TODO |  |  |
+| T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
+| T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⬜ TODO |  |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-070, T-074, T-032 | ⬜ TODO |  |  |
+| T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | ⚙️ CONFIGURED | merged 104fe19; lint, typecheck and 761 tests of @dozor/checkers green on main; VERIFIED waits for a full gate on main |  |
 
 ## Phase 6 — Reliability and platform
 
@@ -106,9 +108,9 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025, T-055, T-015, T-052 | ⬜ TODO |  |  |
-| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026 | ⬜ TODO |  |  |
+| T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⬜ TODO |  |  |
 | T-092 | Web status page editor P1 | frontend | T-027, T-090 | ⬜ TODO |  |  |
-| T-093 | Landing L1 and docs Q2 | frontend | T-026 | ⬜ TODO |  |  |
+| T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⬜ TODO |  |  |
 | T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |
 
 ## Phase 8 — iOS
@@ -138,7 +140,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 
-Closed: 5 — `tasks.mjs render --scope all`
+Closed: 7 — `tasks.mjs render --scope all`
 
 ## Open questions
 
@@ -149,8 +151,7 @@ Closed: 5 — `tasks.mjs render --scope all`
 - **Q-06** O1 promises "no limits on checks", BUSINESS_LOGIC 12 limits unverified domains to 20 checks, one per 5 min. Which text is correct?
 - **Q-07** M1 has "own server" login and docs have Self-hosted, but self-hosted is out of scope. Remove from the apps?
 - **Q-08** CPU critical threshold: none (G2) or 98% (DATA_MODEL, prototype 2)? MFA backup codes: 10 (BUSINESS_LOGIC) or 8 (A4)?
-- **Q-09** Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says "45 days". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks
-- **Q-10** Two data regions with one login: users and sessions are global. Where do they live and how is a request routed to the region of the org?
+- **Q-09** Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says "45 days". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks With fixed 2-day bars the strip has 45 or 46 bars depending on the day
 - **Q-11** Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?
 - **Q-12** Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region
 - **Q-13** AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)
@@ -164,21 +165,31 @@ Closed: 5 — `tasks.mjs render --scope all`
 - **Q-21** Which channels win: the routes matrix (BUSINESS_LOGIC 4), the channels of a policy step (R2) or the personal rules (X1, BUSINESS_LOGIC 6)? DATA_MODEL has no place for step channels
 - **Q-22** AI: "similar incidents" as a source and "the model sees only this incident" exclude each other (BUSINESS_LOGIC 11, N2)
 - **Q-23** Deploy link: 30 min after a deploy (BUSINESS_LOGIC 10) or 2 h (N2, EN2)?
-- **Q-24** Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key
+- **Q-24** Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key Also: DATABASE_MIGRATION_URL and the system role in the server environment?
 - **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? (The closing part is answered, see Q-43)
 - **Q-26** Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions
 - **Q-27** Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure)
 - **Q-29** Incident opened during maintenance and still failing after the window ends: notify then? Incident opened before the window: mute during it?
-- **Q-30** only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning?
+- **Q-30** only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning? Also: directly named people; postponed push, Telegram and email all arrive at the same minute after quiet hours
 - **Q-31** May an incident of a service go into the dependency incident when the service already has its own open one? Is recovery sent for maintenance incidents?
-- **Q-32** Schedule: rotation start date (DATA_MODEL has none), handoff_dow numbering, which layer overrides replace
-- **Q-33** Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column)
-- **Q-34** Roles for actions the matrix does not mention: environments, audit, company settings, SLO, deploys, postmortem, manual incidents, AI, check test
-- **Q-35** Heartbeat: does /start satisfy "no signal by cron + grace", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: "first" is blind for */5, "both" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps
+- **Q-33** Status page: which incident severity gives degraded, partial and major outage? From which share of failures is a day down, not degraded? Also: rank of maintenance, components without services or data, manual override (no column) Also: what does a component show when data is unknown during planned works?
+- **Q-35** Heartbeat: does /start satisfy "no signal by cron + grace", does it clear a previous /fail, how long may a run last? Jobs in the repeated or missing DST hour? The DST policy has to be chosen per schedule: "first" is blind for */5, "both" gives a false alert for a daily job; a ping a second before the fire; repeated fail/start flaps May maxRunMs be unlimited together with own_fires or whole_run (a…
 - **Q-36** HTTP conditions: status list or 2xx, json_path without a value, text equality, max_ms strict or inclusive; timeout bounds
-- **Q-37** SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30
-- **Q-38** Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? Extra packages: eslint-plugin-react, eslint-plugin-react-hooks, @astrojs/check
-- **Q-39** Who may edit org-wide objects (policies, schedules, status pages, services without env) with a limited env_scope? Does a token outlive the rights of its creator? http base URLs allowed outside onboarding? Do unconfirmed traffic edges count for root cause?
-- **Q-40** On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute; which override wins (newer or narrower)?
+- **Q-37** SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted? Minimum coverage for a forecast?
+- **Q-38** Node 22.12 on this machine is too old for some dev dependencies: upgrade to >= 22.23? SECURITY reason (2026-12-01, reproduced on 22.12.0 in reviews): chosen numeric keys and strings make Map, Set and JSON.parse quadratic (HashDoS, 600 KB of JSON blocks 2.3 s), and a response header named constructor or __proto__ throws inside http; both are believed to be fixed in later 22.x releases (from knowle…
+- **Q-40** On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members Also: forbid makes the reserve level nobody (its delay is lost), a swap is refused when the recipien…
 - **Q-41** Incidents: a check with both cloud and agent locations, may one failing agent confirm a failure while all clouds are OK? Is an unconfirmed failure counted as OK in the flapping window?
-- **Q-42** Heartbeat: keep the token also encrypted so that X5 can show the URL again, or show it once and store only a hash? Affects T-022 and T-074
+- **Q-45** Light theme: 9 text/background pairs of the handoff fail WCAG AA (for example accent on background 3.62 instead of 4.5), dark theme: card meta text 4.26. Retune the tokens or accept? Are the added shapes of degraded/down bars and dots fine? Also (T-026 round 2): a stack of 3 toasts (the prototype replaces the current one); the shape cue on by default; the last timeline line (the mockup shows it);…
+- **Q-46** API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report); /me/orgs and who is on call now: the web foundation guesses their shape
+- **Q-47** Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics…
+- **Q-48** Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email Also: mask shows the last 4 characters, Telegram webhook secret at least 32, IP addresses and names are not hidden in logs, limits of redaction
+- **Q-53** Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: par…
+- **Q-54** API rights: who edits notification routes, templates and the digest (now admin, alert rules are engineer); may engineers see the names of secrets (now admin only); what a repeated idempotency key returns for an operation whose answer is not stored
+- **Q-55** Incidents, readings of T-012 to confirm: (1) DIFFERS FROM THE LETTER OF Q-43: a round with a silent location that could still confirm the failure is blind and does not close the incident; (2) the wake of Q-28 is once per check per incident, a check that recovers and fails again does not wake again; (3) an absorbed own incident may be escalated by hand; (4) in an agent-only check any one agent con…
+- **Q-56** Does an edit of an escalation policy reach incidents that are already open? A) no: the policy is copied into the incident when it opens (recommended by T-013: no restart edge cases); B) yes, the escalation restarts at level 1 of the edited policy: the incident stores policyVersion and planBase; C) yes, the index continues in the edited policy: a shorter policy ends the escalation silently (advise…
+- **Q-57** Limited access, readings of T-017 to confirm: a check without its own environments takes those of its service; a visible SLO, maintenance window or status page shows names of services from other environments; who may see members, integrations and agents without changing them (now: not members with a limited scope); emoji joiners allowed in environment names only
+- **Q-58** SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; depende…
+- **Q-59** Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured. …
+- **Q-60** Panel: a switch of company or environment drops an unsaved form without a question, is a confirmation wanted? Should users see that live updates are off?
+- **Q-61** Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second. T-029 round 1: also refused are local parts starting with _ or + or ending with -, an…
+- **Q-62** Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then rep…

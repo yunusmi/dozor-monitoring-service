@@ -2,25 +2,38 @@
   "$schema": "https://turbo.build/schema.json",
   "ui": "stream",
   "envMode": "strict",
-  "globalDependencies": ["tsconfig.base.json", "eslint.config.mjs", "vitest.workspace.ts", "pnpm-lock.yaml"],
+  "concurrency": "4",
+  "globalDependencies": [
+    "package.json",
+    ".npmrc",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.base.json",
+    "eslint.config.mjs",
+    "vitest.workspace.ts",
+    ".prettierrc.json"
+  ],
   "globalEnv": ["NODE_ENV", "CI"],
   "tasks": {
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
     "lint": {
-      "inputs": ["$TURBO_DEFAULT$", "!**/*.md"],
-      "outputs": []
+      "dependsOn": ["transit"],
+      "cache": false
     },
     "typecheck": {
-      "inputs": ["$TURBO_DEFAULT$", "!**/*.md"],
-      "outputs": []
+      "dependsOn": ["transit"],
+      "cache": false
     },
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "!**/*.md"],
-      "outputs": [],
-      "env": ["DOZOR_*"]
+      "dependsOn": ["transit"],
+      "cache": false,
+      "passThroughEnv": ["DOZOR_TEST_*"]
     },
     "build": {
-      "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "!**/*.md", "!**/*.test.{ts,tsx}"],
+      "dependsOn": ["^build", "transit"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.md", "!**/*.{test,spec}.*", "!e2e/**"],
       "outputs": ["dist/**"],
       "env": ["DOZOR_*"]
     },

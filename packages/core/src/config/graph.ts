@@ -7,6 +7,16 @@ export interface DepEdge {
   readonly from: string;
   readonly to: string;
   readonly source: DepSource;
+  /**
+   * Whether a person confirmed the edge. Matters for `traffic` (found by the agent): until confirmed it is shown
+   * (dashed) but takes no part in root cause, failure path, dependents, layers and cycle checks (Q-39). A manual edge always counts.
+   */
+  readonly confirmed: boolean;
+}
+
+// Anything but a real `true` is unconfirmed; only `traffic` edges need a confirmation.
+function counts(e: DepEdge): boolean {
+  return e.source !== 'traffic' || e.confirmed === true;
 }
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -38,9 +48,9 @@ function adjacency(edges: readonly DepEdge[]): Adjacency {
   return { deps, dependents };
 }
 
-/** A cycle as a closed path `[a, b, c, a]`, or null when the graph is acyclic. */
+/** A cycle of counting edges as a closed path `[a, b, c, a]`, or null when there is none. */
 export function findCycle(edges: readonly DepEdge[]): readonly string[] | null {
-  const { deps } = adjacency(edges);
+  const { deps } = adjacency(edges.filter(counts));
   const state = new Map<string, 1 | 2>(); // 1 = on the current path, 2 = finished
   const starts = [...deps.keys()];
   for (const start of starts) {
@@ -74,11 +84,10 @@ export function findCycle(edges: readonly DepEdge[]): readonly string[] | null {
 
 /**
  * Whether adding `from -> to` closes a cycle. Returns the cycle path `[from, to, ..., from]` or null.
- * A service depending on itself is a cycle `[x, x]`.
+ * A service depending on itself is a cycle `[x, x]`. Ask before adding a manual edge and before confirming a traffic one.
  */
 export function wouldCreateCycle(edges: readonly DepEdge[], candidate: { readonly from: string; readonly to: string }): readonly string[] | null {
-  if (candidate.from === candidate.to) return [candidate.from, candidate.from];
-  const { deps } = adjacency(edges);
+  const { deps } = adjacency(edges.filter(counts));
   const parent = new Map<string, string>();
   const queue: string[] = [candidate.to];
   parent.set(candidate.to, candidate.to);
@@ -114,8 +123,39 @@ export interface Dependent {
   readonly through: string | null;
 }
 
-/** Everything that depends on `serviceId` directly or through other services, nearest first. Linear in the graph. */
+/**
+ * Everything that depends on `serviceId` directly or through other services, nearest first. Unconfirmed traffic edges do
+ * not count: what is known only through them is `unconfirmedDependents`. Linear in the graph.
+ */
 export function transitiveDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
+  return reachDependents(edges.filter(counts), serviceId);
+}
+
+/**
+ * What would depend on `serviceId` if the unconfirmed traffic edges were true: services that are NOT in
+ * `transitiveDependents`, for a separate, clearly marked list on K2. A chain that reaches a known service goes on the way
+ * that service is known, so `dependentPath` over both lists joined has exactly `depth + 1` services. Linear in the graph.
+ * Q-58 is open: names of services outside the scope of a limited member are not filtered here.
+ */
+export function unconfirmedDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
+  const known = new Map(transitiveDependents(edges, serviceId).map((d) => [d.id, d.depth] as const));
+  const { dependents } = adjacency(edges);
+  const levels: string[][] = [[serviceId]];
+  for (const [id, depth] of known) (levels[depth] ??= []).push(id);
+  const found = new Map<string, Dependent>();
+  for (let depth = 0; depth < levels.length; depth++) {
+    for (const node of levels[depth] ?? []) {
+      for (const e of dependents.get(node) ?? []) {
+        if (e.from === serviceId || known.has(e.from) || found.has(e.from)) continue;
+        found.set(e.from, { id: e.from, depth: depth + 1, how: depth === 0 ? e.source : 'transitive', through: depth === 0 ? null : node });
+        (levels[depth + 1] ??= []).push(e.from);
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => a.depth - b.depth || cmp(a.id, b.id));
+}
+
+function reachDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
   const { dependents } = adjacency(edges);
   const next = new Map<string, DepEdge>(); // node -> the edge toward the service
   const queue: string[] = [serviceId];
@@ -153,11 +193,6 @@ export function dependentPath(dependents: readonly Dependent[], serviceId: strin
   return null;
 }
 
-/** Q-39: do unconfirmed `traffic` edges count when looking for a root cause? Asked of the caller, no default. */
-export interface RootCauseOptions {
-  readonly countTrafficEdges: boolean;
-}
-
 export interface RootCauses {
   /**
    * Failed services that no other failed service explains: members of a strongly connected group
@@ -178,9 +213,8 @@ interface Analysis {
 }
 
 // Strongly connected components of the failed subgraph (Tarjan, iterative). Components come out dependencies first.
-function analyze(edges: readonly DepEdge[], failed: ReadonlySet<string>, options: RootCauseOptions): Analysis {
-  const used = options.countTrafficEdges ? edges : edges.filter((e) => e.source === 'manual');
-  const { deps } = adjacency(used);
+function analyze(edges: readonly DepEdge[], failed: ReadonlySet<string>): Analysis {
+  const { deps } = adjacency(edges.filter(counts));
   const nodes = [...failed].sort(cmp);
   const failedDeps = new Map<string, string[]>();
   for (const id of nodes) {
@@ -241,8 +275,8 @@ function analyze(edges: readonly DepEdge[], failed: ReadonlySet<string>, options
  * Root cause among failed services: a failure explained by a failed dependency is not a root. Cycles are condensed
  * into one group, so the answer does not depend on the order of the input and always exists for a failed service.
  */
-export function rootCauses(edges: readonly DepEdge[], failed: ReadonlySet<string>, options: RootCauseOptions): RootCauses {
-  const a = analyze(edges, failed, options);
+export function rootCauses(edges: readonly DepEdge[], failed: ReadonlySet<string>): RootCauses {
+  const a = analyze(edges, failed);
   const rootsOfComponent: (readonly string[])[] = [];
   // Components are listed dependencies first, so every successor is ready when it is needed.
   a.components.forEach((members, i) => {
@@ -267,16 +301,15 @@ export function rootCauses(edges: readonly DepEdge[], failed: ReadonlySet<string
 
 /**
  * The failure path for the dependency map (K2): `[service, dependency, ..., root]` through failed services only,
- * the shortest one, ending in a root of `rootCauses` (same options, same answer). Null when the service did not fail.
+ * the shortest one, ending in a root of `rootCauses` (same edges, same answer). Null when the service did not fail.
  */
 export function failurePath(
   edges: readonly DepEdge[],
   failed: ReadonlySet<string>,
   serviceId: string,
-  options: RootCauseOptions,
 ): readonly string[] | null {
   if (!failed.has(serviceId)) return null;
-  const a = analyze(edges, failed, options);
+  const a = analyze(edges, failed);
   const isRoot = (id: string): boolean => a.sink[a.componentOf.get(id) as number] === true;
   const parent = new Map<string, string>([[serviceId, serviceId]]);
   const queue = [serviceId];
@@ -309,9 +342,12 @@ export interface Layers {
   readonly unlayered: readonly string[];
 }
 
-/** Layers from the graph alone (not from stored coordinates); ids inside a layer are sorted for a stable result. */
+/**
+ * Layers from the graph alone (not from stored coordinates); ids inside a layer are sorted for a stable result.
+ * Unconfirmed traffic edges move nothing and form no cycle here, their services are still placed.
+ */
 export function layers(nodes: readonly string[], edges: readonly DepEdge[]): Layers {
-  const { deps, dependents } = adjacency(edges);
+  const { deps, dependents } = adjacency(edges.filter(counts));
   const all = new Set<string>(nodes);
   for (const e of edges) {
     all.add(e.from);

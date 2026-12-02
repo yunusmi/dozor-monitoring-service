@@ -26,6 +26,22 @@ export function assertFinite(value: number, name: string): void {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(`${name} must be a finite number`);
 }
 
+export function assertSafeInteger(value: number, name: string): void {
+  if (!Number.isSafeInteger(value)) throw invalid(`${name} must be a safe integer`);
+}
+
+export function assertBoolean(value: boolean, name: string): void {
+  if (typeof value !== 'boolean') throw invalid(`${name} must be true or false`);
+}
+
+export function assertArray(value: readonly unknown[], name: string): void {
+  if (!Array.isArray(value)) throw invalid(`${name} must be an array`);
+}
+
+export function assertObject(value: object, name: string): void {
+  if (typeof value !== 'object' || value === null) throw invalid(`${name} must be an object`);
+}
+
 /** Counters must be exact: safe integers only. */
 export function assertCounts(good: number, total: number): void {
   if (!Number.isSafeInteger(good) || !Number.isSafeInteger(total) || good < 0 || good > total) {

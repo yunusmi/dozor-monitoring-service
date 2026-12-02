@@ -67,7 +67,7 @@ export function statusMatches(expected: HttpExpect['status'], actual: number, fo
 }
 
 export function describeStatus(expected: HttpExpect['status']): string {
-  return typeof expected === 'object' ? expected.join(',') : String(expected);
+  return Array.isArray(expected) ? expected.join(',') : String(expected);
 }
 
 function scalarEquals(expected: JsonScalar, actual: unknown, loose: boolean): boolean {

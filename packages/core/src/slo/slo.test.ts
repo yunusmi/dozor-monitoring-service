@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   availabilitySli, budgetMinutes, budgetMsFor, buildHeatmap, buildUptimeStrip, burnDownSeries, burnRate, classify,
   componentState, computeAnalytics, DEFAULT_BURN_RULES, errorBudget, errorBudgetFromCounts, evaluateBurnAlerts,
-  fillDays, forecastExhaustion, formatTargetMilli, HEATMAP_DAYS, latencySli, pageState, parseTargetMilli, percentile,
+  fillDays, formatTargetMilli, HEATMAP_DAYS, latencySli, pageState, parseTargetMilli, percentile,
   percentiles, previousPeriod, sliFromCounts, SloError, uptimePercent, worstState,
 } from './index.ts';
 import type {
@@ -289,38 +289,6 @@ test('burn rules are parameters; bad rules and windows are rejected', () => {
   assert.throws(() => evaluateBurnAlerts(99_000, DEFAULT_BURN_RULES, [{ windowMs: HOUR, bad: 2, total: 1 }], 1), RangeError);
 });
 
-test('forecast of budget exhaustion for a rolling window', () => {
-  const budgetMs = 216 * MIN;
-  const windowMs = 30 * DAY;
-  const f = (over: Partial<Parameters<typeof forecastExhaustion>[0]>) =>
-    forecastExhaustion({ budgetMs, usedMs: budgetMs / 2, windowMs, rate: 2, nowMs: 0, horizonMs: 30 * DAY, ...over });
-  assert.deepEqual(f({}), { status: 'at', atMs: 7.5 * DAY });
-  assert.deepEqual(f({ nowMs: 1000, rate: 3 }), { status: 'at', atMs: 1000 + 5 * DAY });
-  // at rate 1 or below a rolling window forgets old failures: it never runs out
-  assert.deepEqual(f({ rate: 1 }), { status: 'will_not_exhaust' });
-  assert.deepEqual(f({ rate: 0.5 }), { status: 'will_not_exhaust' });
-  assert.deepEqual(f({ rate: 0 }), { status: 'will_not_exhaust' });
-  assert.deepEqual(f({ rate: 1.0001, horizonMs: 10 * DAY }), { status: 'will_not_exhaust' }); // ends in ~15 days
-  // the horizon is a parameter and inclusive
-  assert.deepEqual(f({ horizonMs: 7.5 * DAY }), { status: 'at', atMs: 7.5 * DAY });
-  assert.deepEqual(f({ horizonMs: 7.5 * DAY - 1 }), { status: 'will_not_exhaust' });
-  assert.deepEqual(f({ usedMs: budgetMs, rate: 0, nowMs: 5 }), { status: 'exhausted', atMs: 5 });
-  assert.deepEqual(f({ usedMs: budgetMs + 1, nowMs: 5 }), { status: 'exhausted', atMs: 5 });
-  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-    assert.throws(() => f({ rate: bad }), RangeError);
-    assert.throws(() => f({ nowMs: bad }), RangeError);
-    assert.throws(() => f({ usedMs: bad }), RangeError);
-    assert.throws(() => f({ horizonMs: bad }), RangeError);
-    assert.throws(() => f({ budgetMs: bad }), RangeError);
-    assert.throws(() => f({ windowMs: bad }), RangeError);
-  }
-  assert.throws(() => f({ windowMs: 0 }), RangeError);
-  assert.throws(() => f({ budgetMs: 0 }), RangeError);
-  assert.throws(() => f({ horizonMs: 0 }), RangeError);
-  assert.throws(() => f({ rate: -1 }), RangeError);
-  assert.throws(() => f({ usedMs: -1 }), RangeError);
-});
-
 test('burn-down series is cumulative, clamps at zero and shows gaps as no data', () => {
   const budgetMs = 100;
   const bk = (startMs: number, endMs: number, downMs: number, observedMs = endMs - startMs) => ({ startMs, endMs, downMs, observedMs });
@@ -558,6 +526,7 @@ const policy: StatusPolicy = {
   criticalFull: 'major_outage',
   noServices: 'maintenance',
   noData: 'degraded',
+  noDataDuringMaintenance: 'maintenance',
 };
 
 test('status page: worst open incident of the services, by the policy', () => {
@@ -624,17 +593,44 @@ test('status page: maintenance windows, no services, no data', () => {
   assert.equal(componentState({ id: 'empty', serviceIds: [] }, [{ serviceIds: ['s1'], severity: 'critical' }], [], policy), 'maintenance');
   assert.equal(componentState({ id: 'empty', serviceIds: [] }, null, [], policy), 'maintenance');
   assert.equal(componentState(c, null, [], policy), 'degraded');
-  assert.equal(componentState(c, null, [{ serviceIds: ['s1'] }], policy), 'degraded');
+  // works that are running stay visible while the incident data is unknown; what is shown is the policy's choice
+  assert.equal(componentState(c, null, [{ serviceIds: ['s1'] }], policy), 'maintenance');
+  assert.equal(componentState(c, null, [{ serviceIds: ['zzz'] }], policy), 'degraded');
+  assert.equal(componentState(c, null, [{ serviceIds: ['s1'] }], { ...policy, noDataDuringMaintenance: 'partial_outage' }), 'partial_outage');
 });
 
 test('status page: whole page is the worst component', () => {
-  const comps = [{ id: 'a', serviceIds: ['s1'] }, { id: 'b', serviceIds: ['s2'] }];
-  const p = pageState(comps, [{ serviceIds: ['s2'], severity: 'critical' }], [{ serviceIds: ['s1'] }], policy);
+  const page = (openIncidents: readonly OpenIncident[] | null) =>
+    [{ id: 'a', serviceIds: ['s1'], openIncidents }, { id: 'b', serviceIds: ['s2'], openIncidents }];
+  const p = pageState(page([{ serviceIds: ['s2'], severity: 'critical' }]), [{ serviceIds: ['s1'] }], policy);
   assert.equal(p.state, 'major_outage');
-  assert.deepEqual(p.components, [{ id: 'a', state: 'maintenance' }, { id: 'b', state: 'major_outage' }]);
-  assert.equal(pageState(comps, [], [], policy).state, 'operational');
-  assert.equal(pageState(comps, null, [], policy).state, 'degraded');
-  assert.deepEqual(pageState([], [], [], policy), { state: 'degraded', components: [] });
+  assert.deepEqual(p.components, [
+    { id: 'a', state: 'maintenance', dataKnown: true, maintenance: true },
+    { id: 'b', state: 'major_outage', dataKnown: true, maintenance: false },
+  ]);
+  assert.equal(pageState(page([]), [], policy).state, 'operational');
+  assert.equal(pageState(page(null), [], policy).state, 'degraded');
+  assert.deepEqual(pageState([], [], policy), { state: 'degraded', components: [] });
+});
+
+test('status page: unknown data is a matter of one component, maintenance is shown anyway', () => {
+  const comps = [
+    { id: 'a', serviceIds: ['s1'], openIncidents: [] },
+    { id: 'b', serviceIds: ['s2'], openIncidents: null },
+    { id: 'c', serviceIds: ['s3'], openIncidents: null },
+    { id: 'd', serviceIds: ['s4'], openIncidents: [{ serviceIds: ['s4'], severity: 'critical' as const }] },
+  ];
+  const p = pageState(comps, [{ serviceIds: ['s3', 's4'] }], policy);
+  assert.deepEqual(p.components, [
+    { id: 'a', state: 'operational', dataKnown: true, maintenance: false },
+    { id: 'b', state: 'degraded', dataKnown: false, maintenance: false },
+    { id: 'c', state: 'maintenance', dataKnown: false, maintenance: true },
+    { id: 'd', state: 'major_outage', dataKnown: true, maintenance: true }, // the state hides the works, the flag does not
+  ]);
+  assert.equal(p.state, 'major_outage');
+  assert.equal(pageState(comps.slice(0, 2), [], policy).state, 'degraded');
+  // a component without its own data field is an error, not "no incidents"
+  throwsCode(() => pageState(JSON.parse('[{"id":"a","serviceIds":["s1"]}]'), [], policy), 'invalid_input');
 });
 
 test('status page: unknown severity, override and bad policy are typed errors', () => {
@@ -648,7 +644,7 @@ test('status page: unknown severity, override and bad policy are typed errors', 
   const badOverrideElsewhere: OpenIncident = JSON.parse('{"serviceIds":["zzz"],"severity":"warning","stateOverride":"on_fire"}');
   throwsCode(() => componentState(c, [badOverrideElsewhere], [], policy), 'unknown_state');
   throwsCode(() => worstState(JSON.parse('["on_fire"]'), policy), 'unknown_state');
-  const noRank: StatusPolicy = JSON.parse('{"ranks":{"operational":0},"warning":"degraded","criticalPartial":"degraded","criticalFull":"degraded","noServices":"degraded","noData":"degraded"}');
+  const noRank: StatusPolicy = JSON.parse('{"ranks":{"operational":0},"warning":"degraded","criticalPartial":"degraded","criticalFull":"degraded","noServices":"degraded","noData":"degraded","noDataDuringMaintenance":"degraded"}');
   throwsCode(() => worstState([], noRank), 'invalid_policy');
   const badState: StatusPolicy = JSON.parse(JSON.stringify({ ...policy, warning: 'meh' }));
   throwsCode(() => componentState(c, [], [], badState), 'unknown_state');

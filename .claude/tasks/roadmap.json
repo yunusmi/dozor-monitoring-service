@@ -3783,15 +3783,17 @@
         "packages/crypto/src/totp/**",
         "packages/crypto/src/internal/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "password zeroing documented as best-effort, not a control",
         "TOTP issuer and account labels refuse \\p{Cf}",
         "TOTP code input: NFKC and every white space stripped, like backup codes",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; on main 1430 crypto tests green, tsc clean"
+      ],
+      "review": "security reviewer accepted; invisible characters escaped in b3303e0 (checked by the orchestrator)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

@@ -668,7 +668,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -689,7 +689,8 @@
         "b579998 on the branch, not merged: 579 core tests, gate GREEN in the branch (agent's report), 38 surviving mutants judged equivalent by the executor; Q-55 asks about a deviation from Q-43",
         "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
         "7042e83: F1-F8 fixed, reproduced on b579998 by a probe; 1061 core tests, tsc and eslint clean, gate GREEN in the branch (agent's report); Q-55 is the parameter whenSilent",
-        "fix attempt after round 4"
+        "fix attempt after round 4",
+        "33f1dbe: B1-B3, I4, minors; 1072 core tests (agent's report); gate red only on a checkers timeout from the old base"
       ],
       "review": "round 4: F1-F8 fixed or mostly; B1 (unknown gap pages level 2 at once), B2 (round span 1 h against heartbeat grace up to 24 h), B3 (root muted by deleted check or no data still carries) block",
       "blockers": [
@@ -1096,7 +1097,8 @@
         "due times of checks in a table of their own, claimed with FOR UPDATE SKIP LOCKED (T-022, I3); devices push tokens need a crypto purpose or an exemption; isolation tests for its own tables",
         "views over the hypertable never join a FORCE RLS table as the owner (they would be empty) and are never owned by dozor_system or another BYPASSRLS role (one grant would show every company); constraints added to filled tables are checked under the frame that makes hidden rows an error; FOR UPDATE SKIP LOCKED by dozor_system: UPDATE on one harmless column only; Timescale chunk numbers differ after a rollback",
         "rounds table with a verdict column written with the cursor; an index on incidents.escalate_at for the escalation sweep (T-012 round 4)",
-        "columns of core/incidents not in DATA_MODEL: incidents kind, agent_id, escalation_level, last_alert_at, maintenance, grouped_into, opened_round_at, closed_round_at; unique open index for agent incidents; incident_alerts.wake; cursor last_round_at; rounds at, deadline_at, expected; check_results round_at and a three-valued outcome"
+        "columns of core/incidents not in DATA_MODEL: incidents kind, agent_id, escalation_level, last_alert_at, maintenance, grouped_into, opened_round_at, closed_round_at; unique open index for agent incidents; incident_alerts.wake; cursor last_round_at; rounds at, deadline_at, expected; check_results round_at and a three-valued outcome",
+        "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)"
       ],
       "evidence": [],
       "review": null,
@@ -1300,7 +1302,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -1314,9 +1316,10 @@
         "55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction",
         "810b196 on the branch: B1 and follow-ups 1, 3, 4, 5, 8; 1100 tests, gate GREEN in the branch (agent's report); follow-ups 2, 6, 7, 9 open",
         "owner, 2026-12-02: block lifted; fixes of the last review round",
-        "5d546ca: X1, X2, stripped copies, reserve, follow-ups 2, 6, 7, differential test against 55a9d33 (12,960 texts); 1234 crypto tests (agent's report); gate red only on the database tooling timeout, fixed on main"
+        "5d546ca: X1, X2, stripped copies, reserve, follow-ups 2, 6, 7, differential test against 55a9d33 (12,960 texts); 1234 crypto tests (agent's report); gate red only on the database tooling timeout, fixed on main",
+        "cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key"
       ],
-      "review": "round 3: X1, X2, stripped copies, reserve, follow-ups fixed; B blocks (a bracketed params list ends at the first ] even inside a string, regression)",
+      "review": "accepted: the one blocker of review 4 fixed as the reviewer specified, with the reviewer's cases as tests",
       "blockers": [
         "retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner"
       ],

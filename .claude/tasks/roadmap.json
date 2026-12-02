@@ -3213,7 +3213,6 @@
       "deps": [
         "T-011",
         "T-012",
-        "T-013",
         "T-014",
         "T-015",
         "T-016",
@@ -3226,7 +3225,7 @@
         "packages/core/tsconfig.json",
         "packages/core/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "core has lint and typecheck scripts and both are green",
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
@@ -3242,8 +3241,9 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T12:12:00.253Z",
+      "notes": "2026-12-02: dependency on T-013 removed (T-013 step 2 waits for Q-56 and blocked the whole API chain); T-013 step 2 merges main after T-019"
     },
     {
       "id": "T-029",

@@ -1080,7 +1080,7 @@
         "packages/database/migrations/0002*",
         "packages/database/seeders/0002*"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "hypertable, continuous aggregates and retention",
         "one_open_per_check index",
@@ -1106,7 +1106,9 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "Q-49 proof (2026-12-02): everything the owner asked holds (no rights of dozor_app on the hypertable, chunks, aggregates, internal tables; views by app.org_id isolate; compression, retention, aggregates work), but the acceptance item 'no USAGE on _timescaledb_internal' cannot hold: Timescale 2.17 needs USAGE for every querying role (PUBLIC grant), revoking it breaks every query. Also Timescale metadata functions show cross-company totals and sizes (not rows) to a raw app connection; the SQL filter refuses them. Owner: A) keep variant a, drop the USAGE item, accept the metadata residual risk; or B) variant b"
+      ],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-02T11:38:53.015Z"

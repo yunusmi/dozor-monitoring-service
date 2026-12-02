@@ -3707,13 +3707,15 @@
       "owns": [
         "packages/checkers/src/node/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "node.test.ts 'a closed port is refused' (and any other test that dials a just-closed port) uses a port that cannot be reused meanwhile, for example a listening socket that refuses (a server that destroys every connection) or a reserved address",
         "the tests stay green when other agents run tests in parallel"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; on main src/node 448 tests green; implementer ran 3 times green, lint and typecheck clean"
+      ],
+      "review": "orchestrator: 3-line test-only change, dials reserved port 1 instead of a just-closed port",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

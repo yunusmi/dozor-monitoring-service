@@ -31,12 +31,12 @@ interface KindDef {
 }
 
 // The roles are the assumed ones, to be confirmed with the owner: adding a service/check = engineer (BUSINESS_LOGIC 1), schedules and
-// agents = administrator, schedules need an unrestricted scope like every company-level setting (Q-39). Notification channels of the
+// agents = administrator, schedules = engineer (BUSINESS_LOGIC 1) and they need an unrestricted scope like every company-level setting (Q-39). Notification channels of the
 // person and incident history are for everybody.
 export const EMPTY_KINDS: Readonly<Record<EmptyKind, KindDef>> = {
   services: { icon: <Cube size={30} />, title: 'emptyServicesTitle', text: 'emptyServicesText', cta: 'emptyServicesCta', noRight: 'emptyServicesNoRight', minRole: 'engineer', to: '/services/new' },
   incidents: { icon: <Sun size={30} />, title: 'emptyIncidentsTitle', text: 'emptyIncidentsText', cta: 'emptyIncidentsCta', minRole: 'viewer', to: '/incidents/history' },
-  schedules: { icon: <CalendarBlank size={30} />, title: 'emptySchedulesTitle', text: 'emptySchedulesText', cta: 'emptySchedulesCta', noRight: 'emptySchedulesNoRight', minRole: 'admin', unrestrictedScope: true, to: '/schedules/new' },
+  schedules: { icon: <CalendarBlank size={30} />, title: 'emptySchedulesTitle', text: 'emptySchedulesText', cta: 'emptySchedulesCta', noRight: 'emptySchedulesNoRight', minRole: 'engineer', unrestrictedScope: true, to: '/schedules/new' },
   agents: { icon: <Cpu size={30} />, title: 'emptyAgentsTitle', text: 'emptyAgentsText', cta: 'emptyAgentsCta', noRight: 'emptyAgentsNoRight', minRole: 'admin', to: '/agents/new' },
   channels: { icon: <BellSimpleSlash size={30} />, title: 'emptyChannelsTitle', text: 'emptyChannelsText', cta: 'emptyChannelsCta', minRole: 'viewer', to: '/profile' },
   search: { icon: <MagnifyingGlass size={30} />, title: 'emptySearchTitle', text: 'emptySearchText', cta: 'emptySearchCta', minRole: 'viewer' },

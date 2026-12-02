@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
-import { renderProbe, probeLoaders, type RoleOptions } from '../search/testing';
+import { renderProbe, probeLoaders, type RoleOptions } from '../search/probe.test-utils';
 import { NoticeBanner, OfflineBanner } from './Banners';
 import { ErrorScreen } from './ErrorScreen';
 import { EMPTY_KINDS, ListEmpty, type EmptyKind } from './ListEmpty';
@@ -57,22 +57,28 @@ describe('X7 empty states: the right next step per role', () => {
     expect(screen.getByText(/добавляет инженер или администратор/)).toBeTruthy();
   });
 
-  it('schedules and agents: an administrator only; schedules also need an unrestricted environment scope', async () => {
+  it('schedules: an engineer or above with an unrestricted scope (BUSINESS_LOGIC 1, Q-51); agents: an administrator', async () => {
     const node = <><ListEmpty kind="schedules" headingLevel={3} /><ListEmpty kind="agents" headingLevel={3} /></>;
-    await renderProbe(node, role('engineer'));
+    await renderProbe(node, role('viewer'));
     await screen.findByRole('heading', { name: 'Агентов нет' });
     expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Подключить агента' })).toBeNull();
+    cleanup();
+
+    await renderProbe(node, role('engineer', false));
+    await screen.findByRole('heading', { name: 'Агентов нет' });
+    expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
+    expect(screen.getByText(/Расписание создаёт инженер или администратор с доступом ко всем окружениям/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Подключить агента' })).toBeNull();
     cleanup();
 
     await renderProbe(node, role('admin', false));
     await screen.findByRole('heading', { name: 'Агентов нет' });
     expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
-    expect(screen.getByText(/Расписание создаёт администратор компании/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Подключить агента' })).toBeTruthy();
     cleanup();
 
-    const app = await renderProbe(node, role('admin', true));
+    const app = await renderProbe(node, role('engineer', true));
     fireEvent.click(await screen.findByRole('button', { name: 'Создать расписание' }));
     await waitFor(() => { expect(path(app)).toBe('/schedules/new'); });
   });
@@ -168,7 +174,9 @@ describe('X8 error pages', () => {
   it('the three pages are reachable by address, with a title, even for a signed-in member', async () => {
     for (const [p, heading, title] of [['/offline', 'Нет связи', 'Нет связи'], ['/maintenance', 'Плановые работы', 'Плановые работы'], ['/server-error', 'Dozor не отвечает', 'Ошибка сервера']] as const) {
       const { unmount } = await renderApp({ path: p, fake: { snapshot: snapshotWithRole('viewer') }, boot: { loaders: probeLoaders } });
-      expect(await screen.findByRole('heading', { name: heading })).toBeTruthy();
+      expect(await screen.findByRole('heading', { level: 2, name: heading })).toBeTruthy();
+      // the bare layout has no h1 of its own: the page brings one
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
       await waitFor(() => { expect(document.title).toContain(title); });
       unmount();
     }

@@ -87,7 +87,7 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
     if (term === '') return [];
     const hits: readonly SearchHit[] = result.data ?? [];
     const go = (to: string, search?: Readonly<Record<string, string>>) => () => { void navigate(search === undefined ? { to } : { to, search }); };
-    const list: Row[] = hits.map((h) => ({ id: `${h.kind}:${h.id}`, group: h.kind, label: h.title, hint: h.hint, go: go(hitPath(h)) }));
+    const list: Row[] = hits.map((h) => ({ id: '', group: h.kind, label: h.title, hint: h.hint, go: go(hitPath(h)) }));
     if (hits.length > 0) {
       const topService = hits.find((h) => h.kind === 'service') ?? null;
       const words = term.toLocaleLowerCase().split(/\s+/).filter((w) => w !== '');
@@ -100,7 +100,12 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
         list.push(actionRow(a, label, go));
       }
     }
-    return list;
+    // The list is shown grouped, so the keyboard must walk it in the SHOWN order (a stable sort keeps the server's order inside a group).
+    // Ids come from the position: a server id may repeat or hold spaces, which would break aria-activedescendant.
+    return list
+      .map((row, i) => ({ row, i }))
+      .sort((a, b) => GROUP_ORDER.indexOf(a.row.group) - GROUP_ORDER.indexOf(b.row.group) || a.i - b.i)
+      .map(({ row }, position) => ({ ...row, id: `o${position}` }));
   }, [term, result.data, company, navigate, t]);
 
   const activeIndex = Math.min(index, Math.max(0, rows.length - 1));
@@ -131,7 +136,8 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
       setIndex(n - 1);
     } else if (e.key === 'Enter' && active !== undefined) {
       e.preventDefault();
-      choose(active);
+      // the rows may still belong to the previous query (debounce, request in flight): never open from those
+      if (settled) choose(active);
     } else if (e.key === 'Escape') {
       if (query !== '') {
         e.preventDefault();
@@ -189,7 +195,7 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
         </Banner>
       )}
 
-      <div id={`${baseId}-list`} role="listbox" aria-label={t('listLabel')} hidden={rows.length === 0} className="search-list">
+      <div id={`${baseId}-list`} role="listbox" aria-label={t('listLabel')} aria-busy={term !== '' && !settled && !failed ? true : undefined} hidden={rows.length === 0} className="search-list">
         {groups.map((g) => (
           <div key={g.id} role="group" aria-labelledby={`${baseId}-g-${g.id}`} className="search-group">
             <span id={`${baseId}-g-${g.id}`} className="search-group-title">{t(GROUP_TITLE[g.id])}</span>
@@ -217,7 +223,7 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
       <p role="status" className={term === '' ? 'search-status dz-text-muted' : 'search-status'}>
         {status}
       </p>
-      {settled && rows.length === 0 && !failed && <p className="search-status dz-text-muted">{t('nothingHint')}</p>}
+      {settled && rows.length === 0 && !failed && <p className="search-status dz-text-muted">{t(envId === null ? 'nothingHintAll' : 'nothingHint')}</p>}
     </div>
   );
 }

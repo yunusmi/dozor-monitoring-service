@@ -33,7 +33,7 @@ interface ActionDef {
 // Targets are assumed paths of other features (services, maintenance, incidents, schedules); listed in the report for Q-46.
 const DEFS: readonly ActionDef[] = [
   { id: 'add-check', label: 'actionAddCheck', keywords: 'keywordsAddService', minRole: 'engineer', forService: (s) => ({ target: { to: `/services/${encodeURIComponent(s.id)}/checks/new` }, params: { name: s.title } }) },
-  { id: 'silence', label: 'actionSilence', keywords: 'keywordsSilence', minRole: 'engineer', forService: (s) => ({ target: { to: '/maintenance/new', search: { service: s.id } }, params: { name: s.title } }) },
+  { id: 'silence', label: 'actionSilence', keywords: 'keywordsSilence', minRole: 'engineer', unrestrictedScope: true, forService: (s) => ({ target: { to: '/maintenance/new', search: { service: s.id } }, params: { name: s.title } }) },
   { id: 'add-service', label: 'actionAddService', keywords: 'keywordsAddService', minRole: 'engineer', target: { to: '/services/new' } },
   { id: 'history', label: 'actionHistory', keywords: 'keywordsHistory', minRole: 'viewer', target: { to: '/incidents/history' } },
   { id: 'schedules', label: 'actionSchedules', keywords: null, minRole: 'viewer', target: { to: '/schedules' } },

@@ -1,11 +1,11 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { offeredActions } from './actions';
 import { createFakeSearchSource, SAMPLE_HITS } from './fake';
 import { SearchBox } from './SearchBox';
-import { createHttpSearchSource, hitPath, parseSearchResponse } from './source';
-import { renderProbe } from './testing';
+import { createHttpSearchSource, hitPath, parseSearchResponse, type SearchHit } from './source';
+import { probe, probeLoaders, renderProbe } from './probe.test-utils';
 
 afterEach(() => {
   cleanup();
@@ -64,7 +64,7 @@ describe('keyboard control', () => {
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/services/s-gw-stage'); });
   });
 
-  it('Enter does nothing when nothing is chosen, and a key press elsewhere in the list is not swallowed', async () => {
+  it('Enter with nothing typed does nothing (no row, no navigation)', async () => {
     const { app, input } = await mountBox();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(app.app.router.state.location.pathname).toBe('/probe');
@@ -142,6 +142,7 @@ describe('announcements (live region) and the three states', () => {
     let failing = true;
     const source = createFakeSearchSource(SAMPLE_HITS, { fail: () => (failing ? new Error('boom') : null) });
     const { input } = await mountBox(OWNER, source);
+    input.focus();
     type(input, 'gateway');
     const alert = await screen.findByRole('alert', {}, { timeout: 4000 });
     expect(alert.textContent).toContain('Поиск не сработал');
@@ -149,7 +150,7 @@ describe('announcements (live region) and the three states', () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
     await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull(); });
     expect((await screen.findAllByRole('option')).length).toBeGreaterThan(0);
-    expect(document.activeElement === input || document.activeElement === document.body).toBe(true);
+    expect(document.activeElement).toBe(input);
   });
 
   it('English: labels, group titles and the count', async () => {
@@ -192,6 +193,8 @@ describe('role-aware actions', () => {
     expect(offeredActions({ role: undefined, unrestrictedScope: true }, service)).toEqual([]);
     expect(offeredActions({ role: 'viewer', unrestrictedScope: true }, service).map((a) => a.id)).toEqual(['history', 'schedules']);
     expect(offeredActions({ role: 'engineer', unrestrictedScope: false }, null).map((a) => a.id)).toEqual(['add-service', 'history', 'schedules']);
+    // Q-51: a member with a limited scope may not change maintenance windows (silence), the rest stays
+    expect(offeredActions({ role: 'engineer', unrestrictedScope: false }, service).map((a) => a.id)).toEqual(['add-check:s-gw-prod', 'add-service', 'history', 'schedules']);
     expect(offeredActions({ role: 'owner', unrestrictedScope: true }, service).map((a) => a.id)).toEqual(['add-check:s-gw-prod', 'silence:s-gw-prod', 'add-service', 'history', 'schedules']);
   });
 });
@@ -234,6 +237,84 @@ describe('the palette entry', () => {
     const { app } = await mountBox();
     const command = app.app.registry.commands.find((c) => c.id === 'search.open');
     expect(command?.action).toEqual({ kind: 'navigate', to: '/search' });
-    await act(async () => { await Promise.resolve(); });
+  });
+
+  it('Ctrl+K, typing the command and Enter really opens /search', async () => {
+    const { app } = await mountBox();
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByRole('dialog');
+    const field = within(palette).getByRole('combobox');
+    fireEvent.change(field, { target: { value: 'Искать по сервисам' } });
+    await within(palette).findByRole('option', { name: 'Искать по сервисам и инцидентам' });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/search'); });
+  });
+});
+
+describe('order, staleness, ids, Escape and the hint (review round 1)', () => {
+  const MIXED: readonly SearchHit[] = [
+    { kind: 'incident', id: 'INC-1', title: 'gateway incident', hint: null },
+    { kind: 'service', id: 's-1', title: 'gateway service', hint: null },
+  ];
+
+  it('the keyboard walks the list in the SHOWN (grouped) order: a reply [incident, service] opens the service first', async () => {
+    const { app, input } = await mountBox({ role: 'viewer' }, createFakeSearchSource(MIXED));
+    type(input, 'gateway');
+    const options = await screen.findAllByRole('option');
+    expect(options.slice(0, 2).map((o) => o.textContent)).toEqual(['gateway service', 'gateway incident']);
+    expect(options[0]?.getAttribute('aria-selected')).toBe('true');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/services/s-1'); });
+  });
+
+  it('Enter ignores rows of the previous query while a new one is loading', async () => {
+    const source = createFakeSearchSource(SAMPLE_HITS, { delayMs: 40 });
+    const { app, input } = await mountBox(OWNER, source);
+    type(input, 'gateway');
+    await waitFor(() => { expect(live().textContent).toMatch(/Найдено/); });
+    type(input, 'gatewa');
+    await waitFor(() => { expect(screen.getByRole('listbox').getAttribute('aria-busy')).toBe('true'); });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(app.app.router.state.location.pathname).toBe('/probe');
+    await waitFor(() => { expect(screen.getByRole('listbox').getAttribute('aria-busy')).toBeNull(); });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/services/s-gw-prod'); });
+  });
+
+  it('duplicate and odd server ids still give unique option ids that aria-activedescendant can point at', async () => {
+    const odd: readonly SearchHit[] = [
+      { kind: 'service', id: 'a b', title: 'gw one', hint: null },
+      { kind: 'service', id: 'a b', title: 'gw two', hint: null },
+      { kind: 'incident', id: 'a b', title: 'gw three', hint: null },
+    ];
+    const { input } = await mountBox({ role: 'viewer' }, createFakeSearchSource(odd));
+    type(input, 'gw');
+    const options = await screen.findAllByRole('option');
+    const ids = options.map((o) => o.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) expect(/\s/.test(id)).toBe(false);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(document.getElementById(input.getAttribute('aria-activedescendant') ?? '')?.textContent).toBe('gw two');
+  });
+
+  it('Escape on an empty field of the page leaves for the overview when there is no in-app history', async () => {
+    const app = await renderProbe(null, OWNER, { path: '/search', boot: { fetch: () => Promise.resolve(new Response(JSON.stringify({ items: [] }))) } });
+    const input = await screen.findByRole('combobox', { name: 'Что вы ищете' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/'); });
+  });
+
+  it('the "nothing found" hint is about the selected environment, or about all of them when none is selected', async () => {
+    const withEnv = await mountBox();
+    type(withEnv.input, 'zzz');
+    expect(await screen.findByText(/поиск идёт только в выбранном/)).toBeTruthy();
+    cleanup();
+    const snapshot = snapshotWithRole('owner', { environments: [] });
+    probe.node = <SearchBox source={createFakeSearchSource([])} debounceMs={0} />;
+    await renderApp({ path: '/probe', fake: { snapshot }, boot: { loaders: probeLoaders } });
+    const input = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Что вы ищете' });
+    type(input, 'zzz');
+    expect(await screen.findByText(/по всем окружениям, которые вам доступны/)).toBeTruthy();
   });
 });

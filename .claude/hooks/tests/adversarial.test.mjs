@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bashPath } from './_paths.mjs';
 import { execFileSync } from 'node:child_process';
-import { evaluate } from '../lib/policy.mjs';
+import { commitClaims, evaluate } from '../lib/policy.mjs';
 
 // ---------------------------------------------------------------------------
 // Environment: temporary git repositories and worktrees
@@ -135,6 +135,8 @@ function run(input, projectDir) {
   }, 'evaluate() must not throw');
   assert.ok(res && typeof res === 'object', 'evaluate() returned a non-object');
   assert.ok(['allow', 'ask', 'deny'].includes(res.decision), `unknown decision: ${res && res.decision}`);
+  // like guard.mjs: worktree claims are written only for a call that is let through
+  if (res.decision !== 'deny') assert.equal(commitClaims(res.claims), null);
   return res;
 }
 
@@ -1197,7 +1199,8 @@ describe('adversarial: PreToolUse policy', () => {
       ['deny', 'ask', 'NotebookEdit', '@@WT_FEAT@@', '@@WT_OTHER@@/nb.ipynb'],
       ['deny', 'ask', 'Edit', '@@WT_FEAT@@', '@@MAIN@@/apps/x.ts'],
       ['deny', 'ask', 'Edit', '@@WT_FEAT@@', '@@MAIN@@/README.md'],
-      ['deny', 'ask', 'Edit', '@@MAIN@@', '@@WT_FEAT@@/apps/x.ts'],
+      // a subagent started in the main checkout takes the first worktree it enters (claims file), a second one is refused
+      ['allow', 'ask', 'Edit', '@@MAIN@@', '@@WT_FEAT@@/apps/x.ts'],
       ['deny', 'ask', 'Edit', '@@MAIN@@', '@@WT_DEV@@/apps/x.ts'],
       ['deny', 'ask', 'Write', '@@WT_DEV@@', '@@WT_REL@@/apps/x.ts'],
       ['deny', 'ask', 'Edit', '@@WT_FEAT@@/apps/web', '@@WT_OTHER@@/apps/x.ts'],

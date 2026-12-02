@@ -47,7 +47,7 @@ function countPlaceholders(t: string): number {
 }
 
 /** Lower-case ASCII (punycode) form of a template, placeholders kept; null when it is not a plain host template. */
-function normalizeTemplate(raw: string, allowUnderscore: boolean): string | null {
+function normalizeTemplate(raw: string): string | null {
   const t = trimSpaces(raw).toLowerCase();
   if (t.length > MAX_HOST_LENGTH || hasInvisibleCharacters(t)) return null;
   const count = countPlaceholders(t);
@@ -63,26 +63,22 @@ function normalizeTemplate(raw: string, allowUnderscore: boolean): string | null
   // The placeholder cannot share a label with non-ASCII letters: punycode would encode them together.
   if (host.split('.').some((label) => label.startsWith('xn--') && label.includes(SENTINEL))) return null;
   const out = host.split(SENTINEL).join(PLACEHOLDER);
-  if (!isHostName(out.split(PLACEHOLDER).join('x'), allowUnderscore)) return null;
+  // `_` is fine in a template: whether an address may have it depends on where its checks run from (`usableHosts`).
+  if (!isHostName(out.split(PLACEHOLDER).join('x'), true)) return null;
   return out;
-}
-
-export interface TemplateOptions {
-  /** May host labels contain `_`? Asked of the caller, no default (the `{service}` value never contains it). */
-  readonly allowUnderscoreHosts: boolean;
 }
 
 type CompileResult =
   | { readonly ok: true; readonly rule: CompiledRule }
   | { readonly ok: false; readonly error: RewriteRuleError };
 
-function compileRule(rule: RewriteRule, options: TemplateOptions): CompileResult {
+function compileRule(rule: RewriteRule): CompileResult {
   if (trimSpaces(rule.from) === '') return { ok: false, error: 'rewrite_from_empty' };
   if (trimSpaces(rule.to) === '') return { ok: false, error: 'rewrite_to_empty' };
   if (countPlaceholders(rule.from.toLowerCase()) > 1) return { ok: false, error: 'rewrite_from_multiple_placeholders' };
-  const from = normalizeTemplate(rule.from, options.allowUnderscoreHosts);
+  const from = normalizeTemplate(rule.from);
   if (from === null) return { ok: false, error: 'rewrite_from_invalid' };
-  const to = normalizeTemplate(rule.to, options.allowUnderscoreHosts);
+  const to = normalizeTemplate(rule.to);
   if (to === null) return { ok: false, error: 'rewrite_to_invalid' };
   const at = from.indexOf(PLACEHOLDER);
   const toCount = countPlaceholders(to);
@@ -102,8 +98,8 @@ function compileRule(rule: RewriteRule, options: TemplateOptions): CompileResult
 }
 
 /** Checks both templates; null when the rule is usable. */
-export function validateRewriteRule(rule: RewriteRule, options: TemplateOptions): RewriteRuleError | null {
-  const c = compileRule(rule, options);
+export function validateRewriteRule(rule: RewriteRule): RewriteRuleError | null {
+  const c = compileRule(rule);
   return c.ok ? null : c.error;
 }
 
@@ -129,15 +125,15 @@ export interface RewriteResult {
   readonly problems: readonly BaseUrlError[];
 }
 
-export interface RewriteOptions extends TemplateOptions {
-  /** Where the checks of the address run from: decides whether an http result is flagged. */
+export interface RewriteOptions {
+  /** Where the checks of the address run from: decides about http (flagged) and `_` in hosts (not matched, flagged). */
   readonly via: CheckVia;
 }
 
 // An IP literal is always flagged here, also for an agent: a copied one still points at the machine of the source.
 function problemsOf(url: string, options: RewriteOptions): readonly BaseUrlError[] {
   const problems: BaseUrlError[] = [];
-  const r = parseBaseUrl(url, { via: options.via, onboarding: false, allowUnderscoreHosts: options.allowUnderscoreHosts });
+  const r = parseBaseUrl(url, { via: options.via, onboarding: false });
   if (!r.ok && r.error.code !== 'base_url_ip_literal') problems.push(r.error.code);
   const parsed = parseStrictUrl(trimSpaces(url));
   if (parsed !== null && isIpLiteral(parsed.hostname)) problems.push('base_url_ip_literal');
@@ -179,7 +175,8 @@ function sameExceptHost(a: URL, b: URL, newHost: string): boolean {
  * to other letters gives another name, and `{service}` is meant for `[a-z0-9-]+` as people write it.
  */
 function usableHosts(host: string, newHost: string, service: string, r: CompiledRule, options: RewriteOptions): boolean {
-  if (!isHostName(host, options.allowUnderscoreHosts) || !isHostName(newHost, options.allowUnderscoreHosts)) return false;
+  const agent = options.via === 'agent';
+  if (!isHostName(host, agent) || !isHostName(newHost, agent)) return false;
   if (!r.captures) return true;
   const touched = `${r.prefix.slice(r.prefix.lastIndexOf('.') + 1)}${service}${r.suffix.split('.', 1)[0] ?? ''}`;
   const built = r.to.split('.').filter((label) => label.includes(PLACEHOLDER));
@@ -230,7 +227,7 @@ export type RewriteOutcome =
 
 /** Rewrites one base URL: host from the rule, scheme, credentials, port, path, query and fragment untouched. */
 export function rewriteBaseUrl(baseUrl: string, rule: RewriteRule, options: RewriteOptions): RewriteOutcome {
-  const c = compileRule(rule, options);
+  const c = compileRule(rule);
   if (!c.ok) return { ok: false, error: c.error };
   return { ok: true, result: rewriteCompiled(baseUrl, c.rule, options) };
 }
@@ -321,8 +318,6 @@ export interface CopyInput {
   readonly rewrite: RewriteRule;
   readonly flags?: unknown;
   readonly services: readonly CopySourceService[];
-  /** May host labels contain `_`? No default. */
-  readonly allowUnderscoreHosts: boolean;
 }
 
 /**
@@ -336,7 +331,7 @@ export function planEnvironmentCopy(input: CopyInput): CopyPlan {
   const keyCheck = validateEnvironmentKey(input.key, input.existingEnvironments.map((e) => e.key));
   if (!keyCheck.ok) errors.push({ field: 'key', code: keyCheck.error });
 
-  const compiled = compileRule(input.rewrite, input);
+  const compiled = compileRule(input.rewrite);
   if (!compiled.ok) errors.push({ field: 'rewrite', code: compiled.error });
 
   const resolved = resolveCopyFlags(input.flags);
@@ -349,7 +344,7 @@ export function planEnvironmentCopy(input: CopyInput): CopyPlan {
     if (!compiled.ok) {
       return { serviceId: s.serviceId, serviceName: s.serviceName, from: s.baseUrl, to: null, matched: false, status: 'unmatched', problems: [], needsManualEdit: true };
     }
-    const r = rewriteCompiled(s.baseUrl, compiled.rule, { via: s.via, allowUnderscoreHosts: input.allowUnderscoreHosts });
+    const r = rewriteCompiled(s.baseUrl, compiled.rule, { via: s.via });
     return {
       serviceId: s.serviceId,
       serviceName: s.serviceName,

@@ -840,13 +840,21 @@ const CLAIM_CTX = { project: '', pending: [] };
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export function readClaims(mainWt) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(mainWt, CLAIMS_FILE), 'utf8'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.values(parsed).every((v) => typeof v === 'string'))
-      return { ok: true, claims: parsed };
-    return { ok: false };
-  } catch (e) {
-    return e?.code === 'ENOENT' ? { ok: true, claims: {} } : { ok: false };
+  for (let i = 0; ; i += 1) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(mainWt, CLAIMS_FILE), 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.values(parsed).every((v) => typeof v === 'string'))
+        return { ok: true, claims: parsed };
+      return { ok: false };
+    } catch (e) {
+      if (e?.code === 'ENOENT') return { ok: true, claims: {} };
+      // Windows: a read during another guard's rename or a virus scan fails for a moment
+      if ((e?.code === 'EPERM' || e?.code === 'EBUSY' || e?.code === 'EACCES') && i < 5) {
+        sleepMs(20);
+        continue;
+      }
+      return { ok: false };
+    }
   }
 }
 
@@ -887,9 +895,18 @@ export function withClaimsLock(mainWt, fn) {
       try {
         const st = fs.statSync(lock);
         if (Date.now() - st.mtimeMs > 10000) {
-          // take it away under a unique name first: of two guards only one can rename the same lock
+          // Take it away under a unique name first: of two guards only one can rename the same lock. Another guard may have
+          // replaced the stale lock by a fresh one between our age check and the rename: then the fresh one is put back.
           const away = `${lock}.${process.pid}.${Date.now()}.stale`;
           fs.renameSync(lock, away);
+          if (Date.now() - fs.statSync(away).mtimeMs <= 10000) {
+            try {
+              // link fails when a lock exists again (rename would replace it on Windows)
+              fs.linkSync(away, lock);
+            } catch {
+              // a newer lock is in place, or the fresh one was a directory: it is dropped, its holder fails closed
+            }
+          }
           fs.rmSync(away, { recursive: true, force: true });
           continue;
         }
@@ -1344,10 +1361,16 @@ function checkBash(command, input, opts) {
 
     if (writeTargets(seg).some((t) => isHarnessTarget(t, dir)))
       results.push(['ask', 'G-HARNESS', 'changing the harness configuration (.claude/settings, hooks, agents) — only with confirmation']);
+    // the release of worktree claims belongs to the orchestrator, in any spelling of the script
+    if (a.some((x) => /(^|[\\/])worktree-claims\.mjs$/i.test(String(x))))
+      results.push(['ask', 'G-HARNESS', 'worktree claims are released by the orchestrator only — only with confirmation']);
 
     if (b === 'git') {
       const { out, sub, effDir } = checkGit(a, dir, seg.viaXargs, [...seg.assigns, ...shellEnv.git]);
       results.push(...out);
+      // removing or moving a worktree destroys another agent's work and frees its claim
+      if (sub === 'worktree' && input.agent_id && a.some((x) => ['remove', 'move', 'prune'].includes(x)))
+        results.push(['deny', 'G-WORKTREE', 'subagents may not remove, move or prune worktrees — the orchestrator does it']);
       // `git clean -x/-X` removes ignored files, among them the harness state (.claude/state: gate result, worktree claims)
       if (sub === 'clean' && a.some((x) => /^-[a-zA-Z]*[xX]/.test(x)))
         results.push(['ask', 'G-HARNESS', 'git clean -x/-X removes ignored files, among them the harness state (.claude/state) — only with confirmation']);

@@ -60,6 +60,13 @@ A worktree starts from the default branch, so the first step is mandatory. If th
 (`cd <worktree> && node "$CLAUDE_PROJECT_DIR/scripts/harness/gate.mjs" run`). NEVER switch the main checkout to a branch
 without `.claude/settings.json` and hooks - the guard would switch off for the whole session.
 
+Where `isolation: worktree` fails (on this Windows machine: drive-letter case), the orchestrator creates the worktree with
+`git worktree add .claude/worktrees/T-NNN -b feat/T-NNN-slug main` and the subagent starts in the main checkout: its first
+`cd` into that worktree takes it (G-WORKTREE claims in `.claude/state/worktree-claims.json`); every other worktree stays
+foreign to it. When a task changes hands (a new agent for a rework), release the old claim first:
+`node scripts/harness/worktree-claims.mjs list | release <worktree>`. Subagents may not run this script, nor remove, move or
+prune worktrees.
+
 ## Acceptance
 Every task: evidence (command -> result), review by someone other than the executor, `check-diff` OK, gate green.
 

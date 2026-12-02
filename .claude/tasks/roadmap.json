@@ -396,7 +396,9 @@
       "owns": [
         ".claude/hooks/**",
         ".claude/settings.json",
-        ".claude/harness.config.json"
+        ".claude/harness.config.json",
+        "scripts/harness/worktree-claims.mjs",
+        ".claude/skills/orchestrate/SKILL.md"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [
@@ -408,7 +410,8 @@
       "evidence": [
         "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures",
         "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN",
-        "2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped"
+        "2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped",
+        "2026-12-02 claims review round 2 (N1-N6 and worktree remove/move): all harness tests 2275 pass, 0 fail, 2 skipped"
       ],
       "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
       "blockers": [],

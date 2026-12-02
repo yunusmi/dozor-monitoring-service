@@ -910,7 +910,7 @@
         "apps/site/vitest.config.ts",
         ".npmrc"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -934,7 +934,8 @@
         "merged 4548ddf; full gate on main GREEN at 4548ddf (43 tasks, 0 cached, read by the orchestrator; YAML of .github skipped)",
         "correction: CONFIGURED was set by the orchestrator before the verdict of the round 2 fixes; the verdict is changes requested",
         "correction: in the gate of 4548ddf the typecheck of @dozor/status and @dozor/site did nothing (2 of the 43 green tasks); these apps have no source yet, so nothing was hidden; nothing was installed (package.json files and lockfile unchanged everywhere)",
-        "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round"
+        "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
+        "owner, 2026-12-02: block lifted; S1, S2, M1-M3 first, the astro part waits for the dependency decision"
       ],
       "review": "round 3: no critical; S1, S2, M1-M3 important",
       "blockers": [
@@ -949,6 +950,10 @@
         {
           "at": "2026-12-02T08:08:58.796Z",
           "note": "retries reset (was 2) on leaving BLOCKED"
+        },
+        {
+          "at": "2026-12-02T08:09:23.062Z",
+          "note": "retries reset (was 0) on leaving BLOCKED"
         }
       ]
     },

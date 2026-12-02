@@ -1080,7 +1080,7 @@
         "packages/database/migrations/0002*",
         "packages/database/seeders/0002*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "hypertable, continuous aggregates and retention",
         "one_open_per_check index",
@@ -1108,8 +1108,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T11:38:53.015Z"
     },
     {
       "id": "T-024",

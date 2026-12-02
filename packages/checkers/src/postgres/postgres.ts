@@ -4,6 +4,7 @@ import type { ClientConfig } from 'pg';
 import {
   approveTarget,
   bareHost,
+  caSecretState,
   CheckFailure,
   DeadlineError,
   elapsedMs,
@@ -74,6 +75,8 @@ export interface PostgresPayload {
   readonly ssl: boolean;
   // Negotiated TLS protocol ("TLSv1.3"), null without TLS.
   readonly tls_version: string | null;
+  // Whether the certificate of the server was verified; false with reject_unauthorized: false, null without TLS.
+  readonly tls_verified: boolean | null;
   readonly read_only: true;
 }
 
@@ -128,6 +131,13 @@ function invalid(code: PostgresErrorCode, params: Params = {}): PostgresFailure 
 function requireSecret(field: 'password' | 'ca', value: string | undefined): string {
   const state = secretState(value);
   if (state !== 'ok' || value === undefined) throw invalid(state === 'ok' ? 'secret_missing' : state, { field });
+  return value;
+}
+
+function requireCa(value: string | undefined): string {
+  const state = caSecretState(value);
+  if (state !== 'ok') throw invalid(state, { field: 'ca' });
+  if (value === undefined) throw invalid('secret_missing', { field: 'ca' });
   return value;
 }
 
@@ -197,6 +207,7 @@ async function probe(cfg: PostgresCheckConfig, password: string, forms: readonly
       server_version: versionNumber(firstText(version.rows), forms),
       ssl: cfg.ssl,
       tls_version: socket instanceof TLSSocket ? socket.getProtocol() : null,
+      tls_verified: socket instanceof TLSSocket ? cfg.reject_unauthorized : null,
       read_only: true,
     };
   } catch (error) {
@@ -231,7 +242,7 @@ export async function runPostgres(config: unknown, secrets: PostgresSecrets, opt
     const password = requireSecret('password', secrets.password);
     // a zero ends the password on the wire: what follows would be read by the server as something else
     if (password.includes('\0')) throw invalid('secret_invalid', { field: 'password' });
-    const ca = cfg.ca === undefined ? null : requireSecret('ca', secrets.ca);
+    const ca = cfg.ca === undefined ? null : requireCa(secrets.ca);
     const socket = await connect(cfg, ca, options, scope, deadline);
     const payload = await probe(cfg, password, leakForms([password]), socket, scope, options.timeoutMs, deadline);
     return done(null, {}, payload);

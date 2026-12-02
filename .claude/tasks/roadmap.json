@@ -310,7 +310,7 @@
     },
     {
       "id": "Q-53",
-      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: parameters without defaults: header size, TLS minimum for HTTPS, http and IP base URLs, the default DNS resolver, hiding of forbidden names; changed: timeout up to 600 s, banner 512 characters; still fixed, to confirm: body 10 MiB, 10 redirects, 64 addresses, 4 dial attempts, 16 KiB response headers, 50 ms resolution delay (a forbidden answer of the second family after 50 ms no longer refuses the name, it is never dialled), json_path values always masked. From T-034 round 3: does a pasted secret keep or lose its trailing line breaks in a header (SecretInHeader, no default); JSON bounds 100,000 strings, 16,000 bytes per string, depth 512; TLS without close_notify accepted as complete; which codes do not judge the target; the base64 tail of at most 6 bits. T-034 round 3: one string over 16,000 bytes or a number over 400 characters anywhere in a JSON answer fails every json_path condition (body_not_json); one hostile check can hold about one core for its whole timeout (up to 600 s)",
+      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: parameters without defaults: header size, TLS minimum for HTTPS, http and IP base URLs, the default DNS resolver, hiding of forbidden names; changed: timeout up to 600 s, banner 512 characters; still fixed, to confirm: body 10 MiB, 10 redirects, 64 addresses, 4 dial attempts, 16 KiB response headers, 50 ms resolution delay (a forbidden answer of the second family after 50 ms no longer refuses the name, it is never dialled), json_path values always masked. From T-034 round 3: does a pasted secret keep or lose its trailing line breaks in a header (SecretInHeader, no default); JSON bounds 100,000 strings, 16,000 bytes per string, depth 512; TLS without close_notify accepted as complete; which codes do not judge the target; the base64 tail of at most 6 bits. T-034 round 3: one string over 16,000 bytes or a number over 400 characters anywhere in a JSON answer fails every json_path condition (body_not_json); one hostile check can hold about one core for its whole timeout (up to 600 s). From T-096: CA bundles with comment lines (curl cacert.pem, openssl s_client output, TRUSTED CERTIFICATE blocks) are refused as invalid: allow lines outside the blocks, or explain it in the UI?",
       "status": "open"
     },
     {
@@ -668,7 +668,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -690,9 +690,10 @@
         "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
         "7042e83: F1-F8 fixed, reproduced on b579998 by a probe; 1061 core tests, tsc and eslint clean, gate GREEN in the branch (agent's report); Q-55 is the parameter whenSilent",
         "fix attempt after round 4",
-        "33f1dbe: B1-B3, I4, minors; 1072 core tests (agent's report); gate red only on a checkers timeout from the old base"
+        "33f1dbe: B1-B3, I4, minors; 1072 core tests (agent's report); gate red only on a checkers timeout from the old base",
+        "merged; tsc clean and 1092 core test marks green in the worktree with main merged (orchestrator)"
       ],
-      "review": "round 4: F1-F8 fixed or mostly; B1 (unknown gap pages level 2 at once), B2 (round span 1 h against heartbeat grace up to 24 h), B3 (root muted by deleted check or no data still carries) block",
+      "review": "accepted in round 5; minors in T-095; I5 (oncall's text) stays with T-013 and Q-56",
       "blockers": [
         "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
         "review round 3 (the extra one): 2 critical (F1 a legal gap of 0 stops all alerting of a check, F2 absorb silences an unacknowledged critical outage) and F3-F8; only the owner lifts the block; Q-55 is wider than stated"
@@ -1259,7 +1260,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1273,9 +1274,11 @@
       "evidence": [
         "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet",
         "482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back",
-        "owner, 2026-12-02: block lifted; round 2 findings B1-B4, R2-1 to R2-8"
+        "owner, 2026-12-02: block lifted; round 2 findings B1-B4, R2-1 to R2-8",
+        "21f899e: B1-B4, R2-1 to R2-8, minors, contracts and kit merged in, workaround removed; 335 web tests, lint, typecheck, build (agent's report); demo mode served at 127.0.0.1:5199 by the orchestrator",
+        "merged 582b7c7; demo mode served at 127.0.0.1:5199"
       ],
-      "review": "round 2: B1-B4 critical (from the fixes of I4 and I5), R2-1 to R2-8 important; C1-C4 of round 1 fixed",
+      "review": "accepted in round 3 (335 web tests and typecheck run by the reviewer); follow-ups in T-089",
       "blockers": [
         "critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner"
       ],
@@ -1460,7 +1463,8 @@
         "CA expiry",
         "plaintextProblem before writing a secret; webhookSecretProblem when a reference is saved and when the value is replaced",
         "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)",
-        "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)"
+        "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
+        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)"
       ],
       "evidence": [],
       "review": null,
@@ -1483,7 +1487,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1495,9 +1499,10 @@
         "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times",
         "6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report)",
         "owner, 2026-12-02: block lifted; fixes of the last review round",
-        "fc7150a: C2, C3, I5-I8, minors, bounded JSON, judgesTarget; 3112 checker tests, each fix proven red on 6ccb56b (agent's report); gate red only on the database tooling timeout, fixed on main by T-020"
+        "fc7150a: C2, C3, I5-I8, minors, bounded JSON, judgesTarget; 3112 checker tests, each fix proven red on 6ccb56b (agent's report); gate red only on the database tooling timeout, fixed on main by T-020",
+        "73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main"
       ],
-      "review": "round 3: all round 2 findings fixed and reproduced; N1 blocks (dialAny reports the first address error, an outage can end as a probe fault)",
+      "review": "accepted: round 3 confirmed every round 2 fix; N1 fixed and checked by the orchestrator's diff reading",
       "blockers": [
         "critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner"
       ],
@@ -1766,7 +1771,9 @@
         "grouping by dependency",
         "parallel result race tests",
         "an incident is created only for a service whose environments the member may change (T-017, T1)",
-        "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)"
+        "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)",
+        "send per change by the reason of its notified event (contract item 3): the group outcome notify flag covers the root change and the own change; a first_notice goes to the opening audience, never step.targets nor repeat routes (T-095 review)",
+        "a manual escalation of a never-told incident: send step 0 first or record the choice (T-095 review, minor 2)"
       ],
       "evidence": [],
       "review": null,
@@ -2221,7 +2228,7 @@
         "apps/web/src/features/search/**",
         "apps/web/src/features/states/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "keyboard control",
         "role-aware actions"
@@ -2230,8 +2237,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-067",
+      "claimedAt": "2026-12-02T09:46:52.447Z"
     },
     {
       "id": "T-070",
@@ -2278,9 +2285,11 @@
         "T-073"
       ],
       "owns": [
-        "apps/agent/src/**"
+        "apps/agent/src/**",
+        "apps/agent/package.json",
+        "pnpm-lock.yaml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "outgoing connections only",
         "reconnect with backoff",
@@ -2295,8 +2304,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-071",
+      "claimedAt": "2026-12-02T09:37:09.579Z"
     },
     {
       "id": "T-072",
@@ -3541,18 +3550,206 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "F1 the result says whether the TLS peer was verified",
         "F2 a CA secret that is not a valid certificate (each PEM block parsed with X509Certificate) is secret_invalid, not a target failure, for postgres, redis and rabbitmq",
         "F3 the Redis guard parses exactly one complete command per write"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "8965ff6: F1 tls_verified, F2 CA secrets parsed as certificates, F3 one command per write; 805 tests, gate GREEN in the branch (agent's report)",
+        "merged; checkers tests on main after the merge"
+      ],
+      "review": "accepted: F1-F3 verified by the reviewer on loopback; f1 in Q-53, f2 in T-033",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-096",
       "claimedAt": "2026-12-02T09:29:36.677Z"
+    },
+    {
+      "id": "T-095",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident engine: follow-ups of the T-012 review round 5",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-012"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "every release writes escalationWaits null",
+        "lastStepAt in the future trusted only within the clock skew",
+        "a one-step plan after an unknown lift still sends first_notice from the timer",
+        "a broken root row counts as not carrying instead of blocking the own incident",
+        "a repeat deferred by first_step_pending is not held back for a whole first gap"
+      ],
+      "evidence": [
+        "af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report)",
+        "f3277fb: B-1, sends discriminant, one audience for step 0; 1077 core tests, tsc clean (agent's report); gate red only on a checkers port race (T-078)",
+        "merged; 1077 core tests run by the reviewer, tsc clean (orchestrator)"
+      ],
+      "review": "accepted; minors in T-050",
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "agent-T-095",
+      "claimedAt": "2026-12-02T09:37:09.743Z"
+    },
+    {
+      "id": "T-089",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web foundation: follow-ups of the T-027 review round 3",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/web/vite.config.ts",
+        "apps/web/src/main.tsx"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "R3-1 a role or scope change clears the cache of the company (a page that stays allowed is tested)",
+        "m1 a build refuses the demo mode or the fake session in any NODE_ENV (vite.config throws for build) and a bundle check finds no demo marker",
+        "m2 the switch timeout path tested, slow chunks do not show an error while navigation still runs, the error reported once",
+        "m3 a follower resyncs only after being away",
+        "m4 the refusal retry respects visibility",
+        "m5 the refusal counter resets after a stable open",
+        "m6 demo features do not collide with real ones",
+        "m7 the CSS cascade checked in a real build",
+        "minor 10 SignedOutPage offers sign-in"
+      ],
+      "evidence": [
+        "62f9ad6: R3-1, m1-m7, minor 10; 355 web tests, lint, typecheck, build (agent's report); gate running",
+        "merged; 355 web tests run by the reviewer"
+      ],
+      "review": "accepted; F1-F3 in T-088",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-089",
+      "claimedAt": "2026-12-02T09:46:52.262Z"
+    },
+    {
+      "id": "T-088",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: follow-ups of the T-089 review",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-089"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**",
+        "apps/web/src/app/demo/**",
+        "apps/web/src/app/session/fake.ts",
+        "apps/web/vite.config.ts",
+        "apps/web/src/app/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "F1 the demo marker is load-bearing (used by createFakeBootstrap and demoLoaders) and a real build test proves the plugin fails a bundle with a fake import",
+        "the guard reads env files from the config's own directory",
+        "F2 rights remembered per company (T-089 review F2: App.tsx remembers only the last company, so a role drop in company A while the user is in B leaves A pages cached under the old rights; remember rights per company and clear that company cache when its rights change)",
+        "F3 .app-slow styled, SignedOutPage keeps the return address"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-02T10:18:58.109Z"
+    },
+    {
+      "id": "T-079",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Tooling test: the config-folder check counts only its own folder (found by the gate of T-089)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-020"
+      ],
+      "owns": [
+        "packages/database/src/tooling/**",
+        "vitest.workspace.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "the B2 test of tooling.test.ts checks the folder of its own run (path returned or injected), not a count of all dozor-sequelize-* folders in the system temp directory, so parallel db:* runs of other agents cannot make it fail",
+        "three runs in a row green while another db:* run is active"
+      ],
+      "evidence": [
+        "merged; on main 41 tooling tests green; lint and typecheck of packages/database clean (implementer)"
+      ],
+      "review": "accepted; 2 minors fixed in 0c23784 (checked by the orchestrator)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-079",
+      "claimedAt": "2026-12-02T10:12:58.081Z"
+    },
+    {
+      "id": "T-078",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-073"
+      ],
+      "owns": [
+        "packages/checkers/src/node/**"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "node.test.ts 'a closed port is refused' (and any other test that dials a just-closed port) uses a port that cannot be reused meanwhile, for example a listening socket that refuses (a server that destroys every connection) or a reserved address",
+        "the tests stay green when other agents run tests in parallel"
+      ],
+      "evidence": [
+        "merged; on main src/node 448 tests green; implementer ran 3 times green, lint and typecheck clean"
+      ],
+      "review": "orchestrator: 3-line test-only change, dials reserved port 1 instead of a just-closed port",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T10:19:24.005Z"
+    },
+    {
+      "id": "T-105",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-067"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/search/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ErrorScreen replaces or reuses app NotFoundPage/ForbiddenPage (no duplicate pages)",
+        "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
+        "X6: entity results inside the Ctrl+K palette as in the mockup, or the /search page confirmed by the owner",
+        "optional: ApiClient reads bounded response bodies",
+        "search parser stops at SEARCH_LIMIT"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

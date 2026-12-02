@@ -1,12 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { z } from 'zod';
 import { CHECK_KINDS } from '../common/index.ts';
-import { CONFIGS, Check, CheckSpec, CreateCheckRequest, TestCheckRequest, UpdateCheckRequest } from './index.ts';
+import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HttpPath, TestCheckRequest, UpdateCheckRequest } from './index.ts';
 
 const ID = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
 const common = { run_from: ['fra', 'hel'] };
 
 const samples: Record<string, object> = {
-  http: { method: 'GET', path: '/health', headers: [{ k: 'Authorization', v: { secret: 'api-token' } }], expect: { status: 200, json_path: '$.ok', equals: true, max_ms: 800 } },
+  http: { method: 'GET', path: '/health', headers: [{ k: 'Authorization', secret: 'api-token', prefix: 'Bearer ' }], expect: { status: 200, json_path: '$.ok', equals: true, max_ms: 800 } },
   ssl: { host: 'padelapp.club' },
   dns: { name: 'padelapp.club', type: 'A', max_ms: 200 },
   tcp: { host: '10.0.0.5', port: 5432 },
@@ -19,6 +20,9 @@ const samples: Record<string, object> = {
   heartbeat: { cron: '0 2 * * *', tz: 'Europe/Moscow', grace_min: 15 },
 };
 const sample = (kind: string): object => samples[kind] ?? {};
+/** A check request of a kind: heartbeats have no locations, the others do. */
+const request = (kind: string, config: object = sample(kind), extra: object = {}): object =>
+  kind === 'heartbeat' ? { kind, config, ...extra } : { kind, config, ...common, ...extra };
 
 describe('check config is a discriminated union over every kind of DATA_MODEL', () => {
   it('has a sample for each kind and no kind without a config schema', () => {
@@ -28,25 +32,26 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
 
   for (const kind of CHECK_KINDS) {
     it(`${kind}: accepts a valid config and creates with the DATA_MODEL defaults`, () => {
-      const parsed = CreateCheckRequest.parse({ kind, config: sample(kind), ...common });
+      const parsed = CreateCheckRequest.parse(request(kind));
       expect(parsed.kind).toBe(kind);
-      expect(parsed.interval_s).toBe(30);
-      expect(parsed.timeout_ms).toBe(5000);
       expect(parsed.severity).toBe('critical');
-      expect(parsed.flap_n).toBe(2);
-      expect(parsed.flap_m).toBe(3);
-      expect(parsed.min_locations).toBe(2);
       expect(parsed.env_ids).toBeNull();
+      if (parsed.kind !== 'heartbeat') {
+        expect(parsed.interval_s).toBe(30);
+        expect(parsed.timeout_ms).toBe(5000);
+        expect(parsed.flap_n).toBe(2);
+        expect(parsed.flap_m).toBe(3);
+        expect(parsed.min_locations).toBe(2);
+      }
     });
 
     it(`${kind}: rejects an unknown key inside the config`, () => {
-      const config = { ...sample(kind), surprise: 1 };
-      expect(CreateCheckRequest.safeParse({ kind, config, ...common }).success).toBe(false);
+      expect(CreateCheckRequest.safeParse(request(kind, { ...sample(kind), surprise: 1 })).success).toBe(false);
     });
 
     it(`${kind}: rejects the config of another kind`, () => {
       const other = kind === 'http' ? 'tcp' : 'http';
-      expect(CreateCheckRequest.safeParse({ kind, config: sample(other), ...common }).success).toBe(false);
+      expect(CreateCheckRequest.safeParse(request(kind, sample(other))).success).toBe(false);
     });
   }
 
@@ -56,35 +61,70 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
     expect(CheckSpec.safeParse({ kind: 'tcp', config: sample('tcp') }).success).toBe(true);
   });
 
+  it('DATA_MODEL defaults of every kind that has one, applied on the way in only', () => {
+    const cfg = (kind: string, config: object): unknown => {
+      const parsed = CreateCheckRequest.parse(request(kind, config));
+      return parsed.config;
+    };
+    expect(cfg('ssl', { host: 'a.example' })).toEqual({ host: 'a.example', port: 443, warn_days: 14, crit_days: 3 });
+    expect(cfg('rabbitmq', { mgmt_url: 'https://mq.example.com', auth: { secret: 'a' }, vhost: '/' })).toMatchObject({ queues: '*', max_ready: 1000, no_consumers_s: 120 });
+    expect(cfg('kafka', { brokers: ['k:9092'], groups: 'g' })).toMatchObject({ max_lag: 5000 });
+    expect(cfg('k8s', { namespace: 'n', selector: 's' })).toMatchObject({ max_restarts_10m: 3 });
+    expect(cfg('node', { url: 'http://h:9100/metrics' })).toMatchObject({ disk: [80, 95], mem: [85, 95], cpu: [90, 98] });
+    expect(cfg('heartbeat', { cron: '0 2 * * *', tz: 'UTC' })).toMatchObject({ grace_min: 15 });
+    expect(cfg('dns', { name: 'a.example' })).toMatchObject({ type: 'A' });
+    // a response is read as stored: a missing field is an error, never filled in
+    const row = { id: ID, service_id: ID, kind: 'ssl', interval_s: 30, timeout_ms: 5000, severity: 'critical', run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 2, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z' };
+    expect(Check.safeParse({ ...row, config: { host: 'a.example' } }).success).toBe(false);
+    expect(Check.safeParse({ ...row, config: { host: 'a.example', port: 443, warn_days: 14, crit_days: 3 } }).success).toBe(true);
+  });
+
   it('secrets are references only: a literal password is rejected, a value next to the reference too', () => {
-    const literal = { ...sample('postgres'), password: 'hunter2' };
-    expect(CreateCheckRequest.safeParse({ kind: 'postgres', config: literal, ...common }).success).toBe(false);
-    const withValue = { ...sample('postgres'), password: { secret: 'pw', value: 'hunter2' } };
-    expect(CreateCheckRequest.safeParse({ kind: 'postgres', config: withValue, ...common }).success).toBe(false);
+    expect(CreateCheckRequest.safeParse(request('postgres', { ...sample('postgres'), password: 'hunter2' })).success).toBe(false);
+    expect(CreateCheckRequest.safeParse(request('postgres', { ...sample('postgres'), password: { secret: 'pw', value: 'hunter2' } })).success).toBe(false);
   });
 
-  it('an http header value is a literal or a reference, bounded', () => {
+  describe('http headers have the shapes of DATA_MODEL: {k, v} or {k, secret}', () => {
     const base = sample('http');
-    const mk = (headers: unknown[]) => CreateCheckRequest.safeParse({ kind: 'http', config: { ...base, headers }, ...common }).success;
-    expect(mk([{ k: 'X-Env', v: 'prod' }])).toBe(true);
-    expect(mk([{ k: 'bad header', v: 'x' }])).toBe(false);
-    expect(mk(Array.from({ length: 51 }, () => ({ k: 'X', v: 'y' })))).toBe(false);
-    expect(mk([{ k: 'X', v: 'y'.repeat(4097) }])).toBe(false);
+    const mk = (headers: unknown[]): boolean => CreateCheckRequest.safeParse(request('http', { ...base, headers })).success;
+    it('accepts a literal value and a secret with an optional prefix', () => {
+      expect(mk([{ k: 'X-Env', v: 'prod' }])).toBe(true);
+      expect(mk([{ k: 'Authorization', secret: 'api-token', prefix: 'Bearer ' }])).toBe(true);
+      expect(mk([{ k: 'X-Key', secret: 'api-token' }])).toBe(true);
+    });
+    it('refuses a literal Authorization, Cookie, API-key header (a secret reference is the way)', () => {
+      for (const k of ['Authorization', 'authorization', 'Proxy-Authorization', 'Cookie', 'X-Api-Key', 'X-Auth-Token']) {
+        expect(mk([{ k, v: 'Bearer abc' }]), k).toBe(false);
+      }
+    });
+    it('refuses CR, LF and NUL in a value or prefix, and a value together with a secret', () => {
+      expect(mk([{ k: 'X-A', v: 'a\r\nHost: evil' }])).toBe(false);
+      expect(mk([{ k: 'X-A', v: 'a\nb' }])).toBe(false);
+      expect(mk([{ k: 'X-A', v: 'a\u0000b' }])).toBe(false);
+      expect(mk([{ k: 'X-A', secret: 's', prefix: 'a\r\n' }])).toBe(false);
+      expect(mk([{ k: 'X-A', v: 'x', secret: 's' }])).toBe(false);
+      expect(mk([{ k: 'X-A' }])).toBe(false);
+    });
+    it('bounds the header list, the name and the value', () => {
+      expect(mk([{ k: 'bad header', v: 'x' }])).toBe(false);
+      expect(mk(Array.from({ length: 51 }, () => ({ k: 'X', v: 'y' })))).toBe(false);
+      expect(mk([{ k: 'X', v: 'y'.repeat(4097) }])).toBe(false);
+    });
   });
 
-  it('http path: one leading slash, no whitespace, bounded', () => {
-    const mk = (path: string) => CreateCheckRequest.safeParse({ kind: 'http', config: { method: 'GET', path, expect: { status: 200 } }, ...common }).success;
-    expect(mk('/')).toBe(true);
-    expect(mk('health')).toBe(false);
-    expect(mk('//evil.example')).toBe(false);
-    expect(mk('/a b')).toBe(false);
-    expect(mk('/a#frag')).toBe(false);
-    expect(mk(`/${'a'.repeat(2047)}`)).toBe(true);
-    expect(mk(`/${'a'.repeat(2048)}`)).toBe(false);
+  describe('http path follows validateHttpPath of @dozor/core/checks (cases copied from its tests)', () => {
+    const mk = (path: string): boolean => HttpPath.safeParse(path).success;
+    it('accepts the valid paths of core', () => {
+      for (const p of ['/health', '/', '/a/b?x=1&y=2', '/%5Cevil.test', `/${'a'.repeat(2047)}`]) expect(mk(p), p).toBe(true);
+    });
+    it('refuses what core refuses', () => {
+      const bad = ['health', '', 'https://evil.test/', '//evil.test', '/\\evil.com', '/a\\b', '/a\tb', '/a b', '/a\r\nHost: x', '/a\u0000b', '/a\u007fb', '/a\u0085b', '/a\u009fb', '/a b', '/a#frag', '//\\x', `/${'a'.repeat(2048)}`];
+      for (const p of bad) expect(mk(p), JSON.stringify(p)).toBe(false);
+    });
   });
 
   it('http expectation: status code, class or list; equals needs json_path', () => {
-    const mk = (e: unknown) => CreateCheckRequest.safeParse({ kind: 'http', config: { method: 'GET', path: '/', expect: e }, ...common }).success;
+    const mk = (e: unknown): boolean => CreateCheckRequest.safeParse(request('http', { method: 'GET', path: '/', expect: e })).success;
     expect(mk({ status: 204 })).toBe(true);
     expect(mk({ status: '2xx' })).toBe(true);
     expect(mk({ status: [200, 301] })).toBe(true);
@@ -99,46 +139,83 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
     expect(mk({ status: 200, max_ms: Number.NaN })).toBe(false);
   });
 
-  it('ssl: defaults 443 / 14 / 3 and critical never above warning', () => {
-    const parsed = CreateCheckRequest.parse({ kind: 'ssl', config: { host: 'a.example' }, ...common });
-    expect(parsed.kind === 'ssl' ? parsed.config : null).toEqual({ host: 'a.example', port: 443, warn_days: 14, crit_days: 3 });
-    const mk = (warn_days: number, crit_days: number) => CreateCheckRequest.safeParse({ kind: 'ssl', config: { host: 'a.example', warn_days, crit_days }, ...common }).success;
+  it('ssl: critical never above warning', () => {
+    const mk = (warn_days: number, crit_days: number): boolean => CreateCheckRequest.safeParse(request('ssl', { host: 'a.example', warn_days, crit_days })).success;
     expect(mk(14, 14)).toBe(true);
     expect(mk(14, 15)).toBe(false);
     expect(mk(14, -1)).toBe(false);
   });
 
   it('node: thresholds are pairs of percents, warning not above critical, cpu critical may be absent', () => {
-    const mk = (disk: unknown, cpu: unknown = [90, 98]) =>
-      CreateCheckRequest.safeParse({ kind: 'node', config: { url: 'http://h:9100/metrics', disk, mem: [85, 95], cpu }, ...common }).success;
+    const mk = (disk: unknown, cpu: unknown = [90, 98]): boolean =>
+      CreateCheckRequest.safeParse(request('node', { url: 'http://h:9100/metrics', disk, mem: [85, 95], cpu })).success;
     expect(mk([80, 95])).toBe(true);
     expect(mk([95, 80])).toBe(false);
     expect(mk([80, 101])).toBe(false);
     expect(mk([80])).toBe(false);
     expect(mk([80, 95], [90, null])).toBe(true);
+    expect(mk([80, 95], [99, 90])).toBe(false);
   });
 
-  it('kafka: brokers bounded, lag bounded', () => {
-    const mk = (c: object) => CreateCheckRequest.safeParse({ kind: 'kafka', config: { ...sample('kafka'), ...c }, ...common }).success;
-    expect(mk({})).toBe(true);
-    expect(mk({ brokers: [] })).toBe(false);
-    expect(mk({ brokers: Array.from({ length: 51 }, () => 'k:9092') })).toBe(false);
-    expect(mk({ sasl: 'ntlm' })).toBe(false);
-    expect(mk({ max_lag: -1 })).toBe(false);
+  describe('hosts, urls and connection strings', () => {
+    const tcp = (host: string): boolean => CreateCheckRequest.safeParse(request('tcp', { host, port: 80 })).success;
+    it('host names: DNS names, IPv4, IPv6; no scheme, path, port, space or userinfo', () => {
+      for (const h of ['db', 'db.internal', 'a-b.example.com', '10.0.0.5', '::1', 'fe80::1', 'EXAMPLE.com']) expect(tcp(h), h).toBe(true);
+      for (const h of ['http://db', 'db/x', 'db:5432', 'a b', 'user@db', '', 'a..b', '-a.com', 'a'.repeat(64) + '.com', '999.1.1.1.1', 'a\u0000b']) expect(tcp(h), JSON.stringify(h)).toBe(false);
+    });
+    it('urls with userinfo are refused everywhere a url is taken', () => {
+      const rabbit = (mgmt_url: string): boolean => CreateCheckRequest.safeParse(request('rabbitmq', { ...sample('rabbitmq'), mgmt_url })).success;
+      expect(rabbit('https://mq.example.com:15672')).toBe(true);
+      expect(rabbit('https://guest:guest@mq.example.com')).toBe(false);
+      expect(rabbit('https://guest@mq.example.com')).toBe(false);
+      expect(rabbit('ftp://mq.example.com')).toBe(false);
+      const node = (url: string): boolean => CreateCheckRequest.safeParse(request('node', { ...sample('node'), url })).success;
+      expect(node('http://u:p@10.0.0.7:9100/metrics')).toBe(false);
+    });
+    it('a url is validated and returned as sent, not rewritten', () => {
+      const url = 'https://MQ.example.com:15672/a/../b?x=1#f';
+      const parsed = CreateCheckRequest.parse(request('rabbitmq', { ...sample('rabbitmq'), mgmt_url: url }));
+      expect(parsed.kind === 'rabbitmq' ? parsed.config.mgmt_url : null).toBe(url);
+    });
+    it('kafka brokers are host:port, no scheme and no credentials', () => {
+      const mk = (brokers: string[]): boolean => CreateCheckRequest.safeParse(request('kafka', { ...sample('kafka'), brokers })).success;
+      expect(mk(['k1:9092', '[::1]:9092'])).toBe(true);
+      for (const b of ['k1', 'k1:0', 'k1:70000', 'kafka://k1:9092', 'u:p@k1:9092', 'k1:90a2', ':9092']) expect(mk([b]), b).toBe(false);
+      expect(mk([])).toBe(false);
+      expect(mk(Array.from({ length: 51 }, () => 'k:9092'))).toBe(false);
+    });
+    it('kafka: sasl and lag are bounded', () => {
+      const mk = (c: object): boolean => CreateCheckRequest.safeParse(request('kafka', { ...sample('kafka'), ...c })).success;
+      expect(mk({ sasl: 'ntlm' })).toBe(false);
+      expect(mk({ max_lag: -1 })).toBe(false);
+    });
   });
 
-  it('heartbeat: token optional on write, cron and grace bounded', () => {
-    const base = sample('heartbeat');
-    const mk = (c: object) => CreateCheckRequest.safeParse({ kind: 'heartbeat', config: { ...base, ...c }, ...common }).success;
-    expect(mk({})).toBe(true);
-    expect(mk({ token: 'abc_DEF-123' })).toBe(true);
-    expect(mk({ token: 'bad token!' })).toBe(false);
-    expect(mk({ grace_min: 1441 })).toBe(false);
-    expect(mk({ cron: 'x'.repeat(101) })).toBe(false);
+  describe('heartbeat', () => {
+    const mk = (c: object, extra: object = {}): boolean => CreateCheckRequest.safeParse(request('heartbeat', { ...sample('heartbeat'), ...c }, extra)).success;
+    it('the token is never accepted in a request (it is issued by the server)', () => {
+      expect(mk({})).toBe(true);
+      expect(mk({ token: 'abc_DEF-123' })).toBe(false);
+      expect(UpdateCheckRequest.safeParse({ kind: 'heartbeat', config: { ...sample('heartbeat'), token: 'abc' } }).success).toBe(false);
+    });
+    it('a response carries the token for the roles that may see it, and parses without it', () => {
+      const base = { id: ID, service_id: ID, kind: 'heartbeat', severity: 'critical', env_ids: null, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z' };
+      const withToken = Check.parse({ ...base, config: { ...sample('heartbeat'), token: 'abc_DEF-123' } });
+      expect(withToken.kind === 'heartbeat' && 'token' in withToken.config ? withToken.config.token : null).toBe('abc_DEF-123');
+      expect(Check.safeParse({ ...base, config: sample('heartbeat') }).success).toBe(true);
+    });
+    it('has no locations, interval or flapping window; cron, time zone and grace are bounded', () => {
+      expect(mk({}, { run_from: ['fra'] })).toBe(false);
+      expect(mk({}, { interval_s: 60 })).toBe(false);
+      expect(mk({ grace_min: 1441 })).toBe(false);
+      expect(mk({ cron: 'x'.repeat(101) })).toBe(false);
+      expect(mk({ tz: 'Mars/Base' })).toBe(false);
+      expect(mk({ tz: 'UTC' })).toBe(true);
+    });
   });
 
-  it('check settings: interval 30 s to a day, flapping n <= m, bounded run_from', () => {
-    const mk = (extra: object, runFrom: unknown = ['fra']) => CreateCheckRequest.safeParse({ kind: 'tcp', config: sample('tcp'), run_from: runFrom, ...extra }).success;
+  it('check settings: interval 30 s to a day, flapping n <= m, bounded and unique run_from', () => {
+    const mk = (extra: object, runFrom: unknown = ['fra']): boolean => CreateCheckRequest.safeParse({ kind: 'tcp', config: sample('tcp'), run_from: runFrom, ...extra }).success;
     expect(mk({ interval_s: 30 })).toBe(true);
     expect(mk({ interval_s: 29 })).toBe(false);
     expect(mk({ interval_s: 86_400 })).toBe(true);
@@ -148,7 +225,8 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
     expect(mk({ flap_n: 4 })).toBe(false); // the default flap_m is 3
     expect(mk({ timeout_ms: 0 })).toBe(false);
     expect(mk({}, [])).toBe(false);
-    expect(mk({}, Array.from({ length: 21 }, () => 'fra'))).toBe(false);
+    expect(mk({}, ['fra', 'fra'])).toBe(false);
+    expect(mk({}, Array.from({ length: 21 }, (_, i) => `agent:018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d${String(10 + i)}`))).toBe(false);
     expect(mk({ severity: 'info' })).toBe(false);
     expect(mk({ unknown_field: 1 })).toBe(false);
   });
@@ -158,6 +236,7 @@ describe('update does not apply defaults', () => {
   it('a partial update stays partial', () => {
     expect(UpdateCheckRequest.parse({ kind: 'http', interval_s: 60 })).toEqual({ kind: 'http', interval_s: 60 });
     expect(UpdateCheckRequest.parse({ kind: 'ssl' })).toEqual({ kind: 'ssl' });
+    expect(UpdateCheckRequest.parse({ kind: 'ssl', config: { host: 'a.example' } })).toEqual({ kind: 'ssl', config: { host: 'a.example', port: 443, warn_days: 14, crit_days: 3 } });
   });
   it('still validates what is sent, and needs the kind', () => {
     expect(UpdateCheckRequest.safeParse({ interval_s: 60 }).success).toBe(false);
@@ -168,31 +247,43 @@ describe('update does not apply defaults', () => {
   });
 });
 
+describe('types: config is exact on create and read, and optional (never `| undefined` on create) on update', () => {
+  it('create and stored checks always have a config', () => {
+    type Created = z.output<typeof CreateCheckRequest>;
+    type Stored = z.output<typeof Check>;
+    expectTypeOf<Created['config']>().not.toBeUndefined();
+    expectTypeOf<Stored['config']>().not.toBeUndefined();
+    expectTypeOf<undefined>().not.toExtend<Created['config']>();
+    expectTypeOf<undefined>().not.toExtend<Stored['config']>();
+  });
+  it('an update may omit it', () => {
+    type Updated = z.output<typeof UpdateCheckRequest>;
+    expectTypeOf<Updated>().toHaveProperty('kind');
+    expectTypeOf<{ kind: 'http' }>().toExtend<Updated>();
+  });
+  it('narrowing on kind gives the config of that kind', () => {
+    type Stored = z.output<typeof Check>;
+    type Ssl = Extract<Stored, { kind: 'ssl' }>;
+    expectTypeOf<Ssl['config']['host']>().toBeString();
+    expectTypeOf<Ssl['config']>().not.toHaveProperty('brokers');
+  });
+});
+
 describe('test run', () => {
-  it('needs the environment and one place to run from', () => {
+  it('needs the environment and one place to run from; a heartbeat cannot be test-run from a location', () => {
     const body = { kind: 'tcp', config: sample('tcp'), env_id: ID, run_from: 'fra' };
     expect(TestCheckRequest.safeParse(body).success).toBe(true);
     expect(TestCheckRequest.safeParse({ ...body, run_from: ['fra'] }).success).toBe(false);
     expect(TestCheckRequest.safeParse({ ...body, env_id: undefined }).success).toBe(false);
+    expect(TestCheckRequest.safeParse({ kind: 'heartbeat', config: sample('heartbeat'), env_id: ID, run_from: 'fra' }).success).toBe(false);
   });
 });
 
 describe('stored check (response)', () => {
   const stored = {
-    id: ID,
-    service_id: ID,
-    kind: 'tcp',
-    config: sample('tcp'),
-    interval_s: 30,
-    timeout_ms: 5000,
-    severity: 'critical',
-    run_from: ['fra'],
-    env_ids: null,
-    flap_n: 2,
-    flap_m: 3,
-    min_locations: 2,
-    created_at: '2026-12-01T10:00:00Z',
-    updated_at: '2026-12-01T10:00:00Z',
+    id: ID, service_id: ID, kind: 'tcp', config: sample('tcp'), interval_s: 30, timeout_ms: 5000, severity: 'critical',
+    run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 2,
+    created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z',
   };
   it('parses, and tolerates fields a newer server adds (also inside the config)', () => {
     expect(Check.safeParse(stored).success).toBe(true);

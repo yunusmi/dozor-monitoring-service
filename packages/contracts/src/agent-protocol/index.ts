@@ -1,7 +1,7 @@
 // Agent protocol: the agent opens `wss://dozor.dev/agent` itself with `Authorization: Bearer dz_agent_...`
 // (no inbound ports). One JSON object per message, discriminated by `type`.
 import { z } from 'zod';
-import { JsonPayload, ServiceType, Uuid, checkVariants, list, text, SecretName } from '../common/index.ts';
+import { CHECK_KINDS, JsonPayload, LIMITS, agentCheckVariants, SecretName, SecretValue, ServiceType, Uuid, list, text } from '../common/index.ts';
 
 /** Seconds between agent heartbeats; an agent silent for more than AGENT_LOST_AFTER_S is "unavailable". */
 export const AGENT_HEARTBEAT_INTERVAL_S = 15;
@@ -9,20 +9,75 @@ export const AGENT_LOST_AFTER_S = 60;
 export const MAX_AGENT_CHECKS = 5000;
 
 /** A check as the agent runs it: only checks and secrets of this agent are sent. */
-export const AgentCheck = checkVariants('res', {
+export const AgentTarget = z.object({
+  env_id: Uuid,
+  /** The address of the service in this environment, already resolved (service_envs.base_url). */
+  base_url: text(2048).nullable(),
+});
+const agentShape = {
   id: Uuid,
-  env_ids: z.array(Uuid).max(100).nullable(),
+  /** Environments the check runs in: one `targets` entry for each. */
+  env_ids: z.array(Uuid).max(LIMITS.environments),
+  targets: list(AgentTarget, LIMITS.environments),
   interval_s: z.int().min(1),
   timeout_ms: z.int().min(1),
-});
+};
+export const AgentCheck = agentCheckVariants(agentShape);
 /** The name (and environment) of a secret the agent needs; the value never travels in this message. */
 export const SecretNeeded = z.object({ name: SecretName, env_id: Uuid.nullable() });
 
+/**
+ * What the server emits. An agent in the field must not parse it with this schema: one check of a kind it does
+ * not know would drop the whole sync. It uses parseConfigSync, which reads the items one by one.
+ */
 export const ConfigSync = z.object({
   type: z.literal('config.sync'),
   checks: list(AgentCheck, MAX_AGENT_CHECKS),
   secrets_needed: list(SecretNeeded, 5000),
 });
+export const ConfigSyncEnvelope = z.object({
+  type: z.literal('config.sync'),
+  checks: z.array(z.unknown()),
+  secrets_needed: list(SecretNeeded, 5000),
+});
+export interface SkippedCheck {
+  readonly index: number;
+  readonly kind: string | null;
+  readonly reason: 'unknown_kind' | 'invalid';
+}
+export type ParsedConfigSync =
+  | { readonly ok: true; readonly checks: z.infer<typeof AgentCheck>[]; readonly secretsNeeded: z.infer<typeof SecretNeeded>[]; readonly skipped: SkippedCheck[] }
+  | { readonly ok: false };
+
+const KNOWN_KINDS: ReadonlySet<string> = new Set(CHECK_KINDS);
+/** Parses a config.sync item by item: a check of an unknown kind or a broken one is skipped and reported. */
+export function parseConfigSync(raw: unknown): ParsedConfigSync {
+  const envelope = ConfigSyncEnvelope.safeParse(raw);
+  if (!envelope.success) return { ok: false };
+  const checks: z.infer<typeof AgentCheck>[] = [];
+  const skipped: SkippedCheck[] = [];
+  envelope.data.checks.forEach((item, index) => {
+    const parsed = AgentCheck.safeParse(item);
+    if (parsed.success) {
+      checks.push(parsed.data);
+      return;
+    }
+    const kind = typeof item === 'object' && item !== null && 'kind' in item && typeof item.kind === 'string' ? item.kind : null;
+    skipped.push({ index, kind, reason: kind !== null && KNOWN_KINDS.has(kind) ? 'invalid' : 'unknown_kind' });
+  });
+  return { ok: true, checks, secretsNeeded: envelope.data.secrets_needed, skipped };
+}
+
+/**
+ * PROPOSED, NOT DECIDED (needs the decision of T-070): how secret values reach the agent. Until it is decided
+ * this message is not part of ServerToAgent and no server may send it.
+ */
+export const SECRET_DELIVERY_DECIDED = false;
+export const SecretsDeliver = z.object({
+  type: z.literal('secrets.deliver'),
+  secrets: list(z.object({ name: SecretName, env_id: Uuid.nullable(), value: SecretValue }), 5000),
+});
+
 export const CheckRunNow = z.object({ type: z.literal('check.run_now'), check_id: Uuid });
 export const UpdateAvailable = z.object({
   type: z.literal('update.available'),
@@ -54,8 +109,3 @@ export const DiscoverResult = z.strictObject({ type: z.literal('discover.result'
 export const AgentHeartbeat = z.strictObject({ type: z.literal('heartbeat') });
 export const AgentToServer = z.discriminatedUnion('type', [Hello, CheckResult, DiscoverResult, AgentHeartbeat]);
 export type AgentToServer = z.infer<typeof AgentToServer>;
-
-/** An older agent must ignore a message type it does not know (the server may be newer). */
-export function isKnownServerMessageType(type: unknown): boolean {
-  return typeof type === 'string' && ['config.sync', 'check.run_now', 'update.available'].includes(type);
-}

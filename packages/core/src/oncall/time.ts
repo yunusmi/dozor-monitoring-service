@@ -67,9 +67,43 @@ export function mod(a: number, b: number): number {
   return ((a % b) + b) % b;
 }
 
+/** Offsets of one zone, remembered for the duration of one computation: many instants of a year cost a lookup per day. */
+export interface Zone {
+  offsetAt(ms: number): number;
+}
+
+/**
+ * Samples the zone at UTC midnights. Between two equal samples the offset is taken as constant (no zone changes its clocks
+ * twice within a day and back), between different ones the zone is asked for the exact instant.
+ */
+export function zoneView(timeZone: string): Zone {
+  const samples = new Map<number, number>();
+  const sample = (day: number): number => {
+    const found = samples.get(day) ?? zoneOffsetMs(day * DAY, timeZone);
+    samples.set(day, found);
+    return found;
+  };
+  return {
+    offsetAt: (ms) => {
+      const day = floorDiv(ms, DAY);
+      const offset = sample(day);
+      return offset === sample(day + 1) ? offset : zoneOffsetMs(ms, timeZone);
+    },
+  };
+}
+
+/** Zone views shared by the schedules of one computation. */
+export type ZoneCache = Map<string, Zone>;
+
+export function zoneOf(timeZone: string, cache: ZoneCache): Zone {
+  const found = cache.get(timeZone) ?? zoneView(timeZone);
+  cache.set(timeZone, found);
+  return found;
+}
+
 /** Local calendar day as a number of days since 1970-01-01. */
-export function localDayNumber(ms: number, timeZone: string): number {
-  return floorDiv(ms + zoneOffsetMs(ms, timeZone), DAY);
+export function localDayNumber(ms: number, zone: Zone): number {
+  return floorDiv(ms + zone.offsetAt(ms), DAY);
 }
 
 /** ISO weekday of a day number: 1 = Monday .. 7 = Sunday. */
@@ -87,13 +121,18 @@ export function localToUtc(day: number, msOfDay: number, timeZone: string): numb
   if (!isIntIn(day, MIN_DAY, MAX_DAY)) throw new OnCallError('bad_day', 'day');
   if (!isIntIn(msOfDay, 0, DAY)) throw new OnCallError('bad_duration', 'msOfDay');
   if (!isValidTimeZone(timeZone)) throw new OnCallError('bad_zone', 'timeZone');
+  return localToUtcIn({ offsetAt: (ms) => zoneOffsetMs(ms, timeZone) }, day, msOfDay);
+}
+
+/** The same for validated arguments and a zone view. */
+export function localToUtcIn(zone: Zone, day: number, msOfDay: number): number {
   const guess = day * DAY + msOfDay;
-  const before = zoneOffsetMs(guess - DAY, timeZone);
-  const after = zoneOffsetMs(guess + DAY, timeZone);
+  const before = zone.offsetAt(guess - DAY);
+  const after = zone.offsetAt(guess + DAY);
   let best: number | null = null;
   for (const offset of new Set([before, after])) {
     const t = guess - offset;
-    if (zoneOffsetMs(t, timeZone) === offset && (best === null || t < best)) best = t;
+    if (zone.offsetAt(t) === offset && (best === null || t < best)) best = t;
   }
   return best ?? guess - before;
 }

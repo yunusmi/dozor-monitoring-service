@@ -52,9 +52,16 @@ export const SloBudget = z.object({
 
 const IdParams = z.strictObject({ id: Uuid });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'slos.list', method: 'GET', path: '/api/v1/slos', auth: USER, query: z.strictObject(pageQueryShape), response: Page(Slo), summary: 'SLOs' }),
-  defineEndpoint({ ...NONE, id: 'slos.create', method: 'POST', path: '/api/v1/slos', auth: USER, body: CreateSloRequest, response: Slo, summary: 'Create an SLO' }),
-  defineEndpoint({ ...NONE, id: 'slos.update', method: 'PATCH', path: '/api/v1/slos/{id}', auth: USER, params: IdParams, body: UpdateSloRequest, response: Slo, summary: 'Change an SLO' }),
-  defineEndpoint({ ...NONE, id: 'slos.budget', method: 'GET', path: '/api/v1/slos/{id}/budget', auth: USER, params: IdParams, response: SloBudget, summary: 'Error budget and burn rate' }),
-] as const;
+/** SLOs */
+export const slosList = defineEndpoint({ ...NONE, id: 'slos.list', method: 'GET', path: '/api/v1/slos', auth: USER, query: z.strictObject(pageQueryShape), response: Page(Slo), summary: 'SLOs' });
+
+/** Create an SLO */
+export const slosCreate = defineEndpoint({ ...NONE, id: 'slos.create', minRole: 'engineer', method: 'POST', path: '/api/v1/slos', auth: USER, body: CreateSloRequest, response: Slo, summary: 'Create an SLO' });
+
+/** Change an SLO */
+export const slosUpdate = defineEndpoint({ ...NONE, id: 'slos.update', minRole: 'engineer', method: 'PATCH', path: '/api/v1/slos/{id}', auth: USER, params: IdParams, body: UpdateSloRequest, response: Slo, summary: 'Change an SLO' });
+
+/** Error budget and burn rate */
+export const slosBudget = defineEndpoint({ ...NONE, id: 'slos.budget', method: 'GET', path: '/api/v1/slos/{id}/budget', auth: USER, params: IdParams, response: SloBudget, summary: 'Error budget and burn rate' });
+
+export const endpoints = [slosList, slosCreate, slosUpdate, slosBudget] as const;

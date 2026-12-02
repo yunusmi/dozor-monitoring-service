@@ -54,8 +54,23 @@ export function children(node: Node): { readonly name: string; readonly schema: 
     case 'readonly':
     case 'catch':
       return [{ name: '', schema: d['innerType'] }];
-    default:
+    case 'string':
+    case 'number':
+    case 'boolean':
+    case 'enum':
+    case 'literal':
+    case 'null':
+    case 'undefined':
+    case 'unknown':
+    case 'any':
+    case 'never':
+    case 'transform':
+    case 'template_literal':
+    case 'lazy': // z.json(): bounded by the check of the record that holds it
       return [];
+    default:
+      // An unknown node type must not pass silently: a walker that skips it would miss a secret or a bound.
+      throw new TypeError(`schema-walk: unknown node type ${node.type}`);
   }
 }
 

@@ -9,7 +9,7 @@ export interface DepEdge {
   readonly source: DepSource;
   /**
    * Whether a person confirmed the edge. Matters for `traffic` (found by the agent): until confirmed it is shown
-   * (dashed) but takes no part in root cause, failure path and cycle checks (Q-39). A manual edge always counts.
+   * (dashed) but takes no part in root cause, failure path, dependents, layers and cycle checks (Q-39). A manual edge always counts.
    */
   readonly confirmed: boolean;
 }
@@ -123,8 +123,39 @@ export interface Dependent {
   readonly through: string | null;
 }
 
-/** Everything that depends on `serviceId` (unconfirmed edges included, for the map) directly or through other services, nearest first. Linear in the graph. */
+/**
+ * Everything that depends on `serviceId` directly or through other services, nearest first. Unconfirmed traffic edges do
+ * not count: what is known only through them is `unconfirmedDependents`. Linear in the graph.
+ */
 export function transitiveDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
+  return reachDependents(edges.filter(counts), serviceId);
+}
+
+/**
+ * What would depend on `serviceId` if the unconfirmed traffic edges were true: services that are NOT in
+ * `transitiveDependents`, for a separate, clearly marked list on K2. A chain that reaches a known service goes on the way
+ * that service is known, so `dependentPath` over both lists joined has exactly `depth + 1` services. Linear in the graph.
+ * Q-58 is open: names of services outside the scope of a limited member are not filtered here.
+ */
+export function unconfirmedDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
+  const known = new Map(transitiveDependents(edges, serviceId).map((d) => [d.id, d.depth] as const));
+  const { dependents } = adjacency(edges);
+  const levels: string[][] = [[serviceId]];
+  for (const [id, depth] of known) (levels[depth] ??= []).push(id);
+  const found = new Map<string, Dependent>();
+  for (let depth = 0; depth < levels.length; depth++) {
+    for (const node of levels[depth] ?? []) {
+      for (const e of dependents.get(node) ?? []) {
+        if (e.from === serviceId || known.has(e.from) || found.has(e.from)) continue;
+        found.set(e.from, { id: e.from, depth: depth + 1, how: depth === 0 ? e.source : 'transitive', through: depth === 0 ? null : node });
+        (levels[depth + 1] ??= []).push(e.from);
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => a.depth - b.depth || cmp(a.id, b.id));
+}
+
+function reachDependents(edges: readonly DepEdge[], serviceId: string): readonly Dependent[] {
   const { dependents } = adjacency(edges);
   const next = new Map<string, DepEdge>(); // node -> the edge toward the service
   const queue: string[] = [serviceId];
@@ -311,9 +342,12 @@ export interface Layers {
   readonly unlayered: readonly string[];
 }
 
-/** Layers from the graph alone (not from stored coordinates); ids inside a layer are sorted for a stable result. */
+/**
+ * Layers from the graph alone (not from stored coordinates); ids inside a layer are sorted for a stable result.
+ * Unconfirmed traffic edges move nothing and form no cycle here, their services are still placed.
+ */
 export function layers(nodes: readonly string[], edges: readonly DepEdge[]): Layers {
-  const { deps, dependents } = adjacency(edges);
+  const { deps, dependents } = adjacency(edges.filter(counts));
   const all = new Set<string>(nodes);
   for (const e of edges) {
     all.add(e.from);

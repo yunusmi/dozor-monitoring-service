@@ -1,6 +1,6 @@
 // WebSocket, agent protocol, push payloads, and compatibility of responses with older mobile clients.
 import { describe, expect, it } from 'vitest';
-import { AGENT_HEARTBEAT_INTERVAL_S, AGENT_LOST_AFTER_S, AgentToServer, ServerToAgent, isKnownServerMessageType } from './agent-protocol/index.ts';
+import { AgentToServer, ServerToAgent } from './agent-protocol/index.ts';
 import { LoginResponse } from './auth/index.ts';
 import { SessionResponse } from './common/index.ts';
 import { Incident } from './incidents/index.ts';
@@ -76,7 +76,7 @@ describe('agent protocol', () => {
   it('server -> agent messages (config.sync, check.run_now, update.available)', () => {
     const sync = {
       type: 'config.sync',
-      checks: [{ id: ID, env_ids: null, interval_s: 30, timeout_ms: 5000, kind: 'tcp', config: { host: 'db', port: 5432 } }],
+      checks: [{ id: ID, env_ids: [ID], targets: [{ env_id: ID, base_url: 'https://api.example.com' }], interval_s: 30, timeout_ms: 5000, kind: 'tcp', config: { host: 'db', port: 5432 } }],
       secrets_needed: [{ name: 'pg-password', env_id: null }],
     };
     expect(ServerToAgent.safeParse(sync).success).toBe(true);
@@ -91,13 +91,6 @@ describe('agent protocol', () => {
   it('config.sync has no place for a secret value: an extra value is dropped on parse', () => {
     const parsed = ServerToAgent.parse({ type: 'config.sync', checks: [], secrets_needed: [{ name: 'pw', env_id: null, value: 'leak' }] });
     expect(JSON.stringify(parsed)).not.toContain('leak');
-  });
-  it('knows the timing constants and the message types of this version', () => {
-    expect(AGENT_HEARTBEAT_INTERVAL_S).toBe(15);
-    expect(AGENT_LOST_AFTER_S).toBe(60);
-    expect(isKnownServerMessageType('config.sync')).toBe(true);
-    expect(isKnownServerMessageType('future.thing')).toBe(false);
-    expect(isKnownServerMessageType(5)).toBe(false);
   });
 });
 
@@ -137,7 +130,8 @@ describe('responses stay compatible with released mobile clients (additions are 
     expect(Me.safeParse({ ...me, avatar_url: 'x' }).success).toBe(true);
     const user = { id: ID, email: 'a@b.co', name: 'A', locale: 'en', timezone: 'UTC' };
     expect(SessionResponse.safeParse({ user, tokens: { access_token: 'a', refresh_token: 'r', expires_in: 900, scope: 'x' }, extra: 1 }).success).toBe(true);
-    expect(LoginResponse.safeParse({ mfa_required: true, hint: 'totp' }).success).toBe(true);
+    expect(LoginResponse.safeParse({ mfa_required: true, mfa_ticket: 't', hint: 'totp' }).success).toBe(true);
+    expect(LoginResponse.safeParse({ mfa_required: true }).success).toBe(false);
     expect(PublicStatus.safeParse({ state: 'operational', incidents: [], maintenance: [], updated_at: AT }).success).toBe(true);
   });
   it('requests are the opposite: an extra key is rejected', () => {

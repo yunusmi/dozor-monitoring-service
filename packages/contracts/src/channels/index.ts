@@ -15,29 +15,43 @@ export const EmailConfig = (m: Mode) => obj(m, { addresses: z.array(Email).min(1
 export const WebhookConfig = (m: Mode) => obj(m, { url: Url, hmac_secret: secretRef(m).optional() });
 export const PushConfig = (m: Mode) => obj(m, {});
 
-const cfg = <C extends z.ZodType>(config: C, optional: boolean): C | z.ZodOptional<C> => (optional ? config.optional() : config);
-
-function variants<S extends z.ZodRawShape>(m: Mode, shape: S, optionalConfig = false) {
+function variants<S extends z.ZodRawShape>(m: Mode, shape: S) {
   return z.discriminatedUnion('type', [
-    obj(m, { ...shape, type: z.literal('telegram'), config: cfg(TelegramConfig(m), optionalConfig) }),
-    obj(m, { ...shape, type: z.literal('email'), config: cfg(EmailConfig(m), optionalConfig) }),
-    obj(m, { ...shape, type: z.literal('webhook'), config: cfg(WebhookConfig(m), optionalConfig) }),
-    obj(m, { ...shape, type: z.literal('push'), config: cfg(PushConfig(m), optionalConfig) }),
+    obj(m, { ...shape, type: z.literal('telegram'), config: TelegramConfig(m) }),
+    obj(m, { ...shape, type: z.literal('email'), config: EmailConfig(m) }),
+    obj(m, { ...shape, type: z.literal('webhook'), config: WebhookConfig(m) }),
+    obj(m, { ...shape, type: z.literal('push'), config: PushConfig(m) }),
+  ]);
+}
+/** The same variants for a change: `config` is optional, and when sent it replaces the whole config. */
+function patchVariants<S extends z.ZodRawShape>(shape: S) {
+  return z.discriminatedUnion('type', [
+    obj('req', { ...shape, type: z.literal('telegram'), config: TelegramConfig('req').optional() }),
+    obj('req', { ...shape, type: z.literal('email'), config: EmailConfig('req').optional() }),
+    obj('req', { ...shape, type: z.literal('webhook'), config: WebhookConfig('req').optional() }),
+    obj('req', { ...shape, type: z.literal('push'), config: PushConfig('req').optional() }),
   ]);
 }
 
 export const Channel = variants('res', { id: Uuid, name: Name, enabled: z.boolean(), created_at: Timestamp.optional() });
 export const CreateChannelRequest = variants('req', { name: Name, enabled: z.boolean().default(true) });
-/** `type` is required and cannot change; a sent `config` replaces the whole config. */
-export const UpdateChannelRequest = variants('req', { name: Name.optional(), enabled: z.boolean().optional() }, true);
+/** `type` is required and cannot change. */
+export const UpdateChannelRequest = patchVariants({ name: Name.optional(), enabled: z.boolean().optional() });
 
 export const ChannelTestResult = z.object({ ok: z.boolean(), error: text(1000).nullable().optional() });
 
 const IdParams = z.strictObject({ id: Uuid });
 
-export const endpoints = [
-  defineEndpoint({ ...NONE, id: 'channels.list', method: 'GET', path: '/api/v1/channels', auth: USER, response: list(Channel, 500), summary: 'Notification channels' }),
-  defineEndpoint({ ...NONE, id: 'channels.create', method: 'POST', path: '/api/v1/channels', auth: USER, body: CreateChannelRequest, response: Channel, summary: 'Create a channel' }),
-  defineEndpoint({ ...NONE, id: 'channels.update', method: 'PATCH', path: '/api/v1/channels/{id}', auth: USER, params: IdParams, body: UpdateChannelRequest, response: Channel, summary: 'Change a channel' }),
-  defineEndpoint({ ...NONE, id: 'channels.test', method: 'POST', path: '/api/v1/channels/{id}/test', auth: USER, params: IdParams, response: ChannelTestResult, status: 200, summary: 'Send a test message' }),
-] as const;
+/** Notification channels */
+export const channelsList = defineEndpoint({ ...NONE, id: 'channels.list', method: 'GET', path: '/api/v1/channels', auth: USER, response: list(Channel, 500), summary: 'Notification channels' });
+
+/** Create a channel */
+export const channelsCreate = defineEndpoint({ ...NONE, id: 'channels.create', minRole: 'admin', method: 'POST', path: '/api/v1/channels', auth: USER, body: CreateChannelRequest, response: Channel, summary: 'Create a channel' });
+
+/** Change a channel */
+export const channelsUpdate = defineEndpoint({ ...NONE, id: 'channels.update', minRole: 'admin', method: 'PATCH', path: '/api/v1/channels/{id}', auth: USER, params: IdParams, body: UpdateChannelRequest, response: Channel, summary: 'Change a channel' });
+
+/** Send a test message */
+export const channelsTest = defineEndpoint({ ...NONE, id: 'channels.test', minRole: 'admin', audited: false, idempotent: false, method: 'POST', path: '/api/v1/channels/{id}/test', auth: USER, params: IdParams, response: ChannelTestResult, status: 200, summary: 'Send a test message' });
+
+export const endpoints = [channelsList, channelsCreate, channelsUpdate, channelsTest] as const;

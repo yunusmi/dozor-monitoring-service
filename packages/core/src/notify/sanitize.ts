@@ -7,6 +7,17 @@ export function stripUnsafe(text: string, keepTabAndLf: boolean): string {
   return text.replace(UNSAFE, (c) => (keepTabAndLf && (c === '\t' || c === '\n') ? c : ''));
 }
 
+/** Offset of the first unsafe character (tab and LF are allowed), -1 when there is none. */
+export function firstUnsafe(text: string): number {
+  for (const m of text.matchAll(UNSAFE)) if (m[0] !== '\t' && m[0] !== '\n') return m.index;
+  return -1;
+}
+
+/** Nothing a reader could see: spaces, zero-width and other invisible characters, the blank braille pattern. */
+export function isBlank(text: string): boolean {
+  return /^[\s\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u.test(text);
+}
+
 /** Cuts to `max` code points (an ellipsis counts), never inside a surrogate pair. */
 export function capCodePoints(text: string, max: number): string {
   if (text.length <= max) return text;

@@ -3677,13 +3677,15 @@
         "packages/database/src/tooling/**",
         "vitest.workspace.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the B2 test of tooling.test.ts checks the folder of its own run (path returned or injected), not a count of all dozor-sequelize-* folders in the system temp directory, so parallel db:* runs of other agents cannot make it fail",
         "three runs in a row green while another db:* run is active"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; on main 41 tooling tests green; lint and typecheck of packages/database clean (implementer)"
+      ],
+      "review": "accepted; 2 minors fixed in 0c23784 (checked by the orchestrator)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-079",

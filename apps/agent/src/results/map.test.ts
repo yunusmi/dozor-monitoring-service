@@ -3,6 +3,7 @@ import { CheckResult } from '@dozor/contracts/agent-protocol';
 import { POSTGRES_CODE_SUBJECTS } from '@dozor/checkers/postgres';
 import { REDIS_CODE_SUBJECTS } from '@dozor/checkers/redis';
 import { RABBIT_CODE_SUBJECTS } from '@dozor/checkers/rabbitmq';
+import type { CodeSubjects } from '@dozor/checkers/data-shared';
 import type { RawRun } from '../checks/runners.ts';
 import { encodeAgentMessage } from '../protocol/messages.ts';
 import { boundedJson, toResultMessage, withoutDetails } from './map.ts';
@@ -38,7 +39,7 @@ describe('mapping of checker results (one owner)', () => {
   });
 
   it('every code that does not judge the target is no_data, never a failure of the target', () => {
-    const families: [RawRun['kind'], Readonly<Record<string, string>>][] = [
+    const families: [RawRun['kind'], CodeSubjects<string>][] = [
       ['postgres', POSTGRES_CODE_SUBJECTS],
       ['redis', REDIS_CODE_SUBJECTS],
       ['rabbitmq', RABBIT_CODE_SUBJECTS],

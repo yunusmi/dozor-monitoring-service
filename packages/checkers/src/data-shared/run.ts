@@ -52,6 +52,8 @@ export type SharedErrorCode =
   | 'secret_invalid'
   | 'network_denied'
   | 'address_invalid'
+  | 'dial_failed'
+  | 'dial_timeout'
   | 'timeout'
   | 'aborted'
   | 'connect_refused'
@@ -161,8 +163,12 @@ export async function approveTarget(target: DialTarget, dial: Dial, deadline: De
     // the call itself may throw synchronously
     decision = await deadline.race(Promise.resolve().then(() => dial(target, deadline.signal)));
   } catch (error) {
-    if (error instanceof DeadlineError) throw error;
-    throw new CheckFailure('connect_failed');
+    if (error instanceof DeadlineError) {
+      // the deadline passed while the policy (and its name resolution) was at work: the target was not even asked
+      if (error.why === 'timeout') throw new CheckFailure('dial_timeout');
+      throw error;
+    }
+    throw new CheckFailure('dial_failed');
   }
   if (decision.ok !== true) throw new CheckFailure('network_denied');
   if (typeof decision.address !== 'string' || isIP(decision.address) === 0) throw new CheckFailure('address_invalid');

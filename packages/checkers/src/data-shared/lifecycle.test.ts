@@ -2,9 +2,9 @@
 // before the result is returned, no timer survives, every answer is bounded while it is received.
 import { Socket, type Socket as NetSocket } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runPostgres } from '../postgres/index.ts';
-import { runRabbit } from '../rabbitmq/index.ts';
-import { runRedis } from '../redis/index.ts';
+import { POSTGRES_NOT_A_VERDICT, runPostgres } from '../postgres/index.ts';
+import { RABBIT_NOT_A_VERDICT, runRabbit } from '../rabbitmq/index.ts';
+import { REDIS_NOT_A_VERDICT, runRedis } from '../redis/index.ts';
 import type { Dial } from './index.ts';
 import { cstring, int32, PG_STARTED, pgMessage } from './testing/hostile-cases.ts';
 import { activeResources, closedPort, rawServer, settled, type RawServer } from './testing/harness.ts';
@@ -147,13 +147,14 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
     ],
   ];
 
-  describe.each(stages)('when %s', (_stage, prepare) => {
+  describe.each(stages)('when %s', (stage, prepare) => {
     it('returns at the total timeout', async () => {
       const { port, extra } = await prepare();
       const started = performance.now();
       const work = subject.run(port, { ...extra, timeoutMs: 250 });
       const result = await work;
-      expect(result.error?.code).toBe('timeout');
+      // the name resolution of the policy is not the target: it has a code of its own
+      expect(result.error?.code).toBe(stage.startsWith('the network policy') ? 'dial_timeout' : 'timeout');
       for (const socket of clientSockets) expect(socket.destroyed).toBe(true);
       expect(performance.now() - started).toBeLessThan(1500);
     });
@@ -204,6 +205,14 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
     expect(performance.now() - before).toBeLessThan(1500);
     expect(started).toHaveLength(2);
     for (const socket of started) expect(socket.destroyed).toBe(true);
+  });
+
+  it('a name that does not resolve, or resolves too late, judges the target until the policy can say why', async () => {
+    const codeOf = async (dial: Dial, timeoutMs: number): Promise<string> => (await subject.run(1, { dial, timeoutMs })).error?.code ?? 'ok';
+    const missing = await codeOf(() => Promise.reject(Object.assign(new Error('getaddrinfo ENOTFOUND name.invalid'), { code: 'ENOTFOUND' })), 5000);
+    const late = await codeOf(() => new Promise(silent), 80);
+    expect([missing, late]).toEqual(['dial_failed', 'dial_timeout']);
+    for (const code of [missing, late]) for (const set of [POSTGRES_NOT_A_VERDICT, REDIS_NOT_A_VERDICT, RABBIT_NOT_A_VERDICT]) expect(new Set<string>(set).has(code), code).toBe(false);
   });
 
   it('does not start anything when the signal was aborted before', async () => {
@@ -304,6 +313,18 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
     expect(server.connections()).toBe(2);
   });
 
+  it('gives the policy the host without the root dot', async () => {
+    const server = await serve((socket) => socket.destroy());
+    const seen: string[] = [];
+    const dial: Dial = (target) => {
+      seen.push(target.host);
+      return Promise.resolve({ ok: true, address: '127.0.0.1' });
+    };
+    await subject.run(server.port, { dial, host: 'name.invalid.' });
+    await subject.run(server.port, { dial, host: 'name.invalid' });
+    expect(seen).toEqual(['name.invalid', 'name.invalid']);
+  });
+
   describe('the network policy', () => {
     it.each(['', 'localhost', '127.0.0.1:80', 'db.example', '/tmp/socket', ' 127.0.0.1', '0x7f.1', '127.1'])('%j is not an address and gets no connection', async (address) => {
       const server = await serve(silent);
@@ -322,7 +343,7 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
         },
       });
       for (const result of [rejecting, throwing]) {
-        expect(result.ok).toBe(false);
+        expect(result.error).toEqual({ code: 'dial_failed', params: {} });
         expect(JSON.stringify(result)).not.toContain('exploded');
       }
       expect(clientSockets).toHaveLength(0);
@@ -336,7 +357,7 @@ describe.each(subjects)('$name: lifecycle', (subject) => {
           late = () => resolve({ ok: true, address: '127.0.0.1' });
         });
       const result = await subject.run(server.port, { dial, timeoutMs: 60 });
-      expect(result.error?.code).toBe('timeout');
+      expect(result.error?.code).toBe('dial_timeout');
       late?.();
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(clientSockets).toHaveLength(0);

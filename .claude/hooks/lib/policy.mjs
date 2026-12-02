@@ -811,7 +811,74 @@ function checkForeignWorktree(input, targetAbs, why) {
   const theirs = ownerWorktree(list, realish(norm(path.resolve(targetAbs))));
   if (!mine || !theirs || samePath(mine, theirs)) return null;
   const isSub = Boolean(input.agent_id);
+  // A subagent starts in the main checkout (list[0]) and goes to the worktree of its task. It may take ONE worktree, the first
+  // one it enters; a worktree taken by another agent, a second worktree and the main checkout seen from a worktree stay foreign.
+  // The reviewer may only change into a worktree: everything it could change there is refused by G-REVIEWER anyway.
+  if (isSub && samePath(mine, list[0]) && !samePath(theirs, list[0])) {
+    if (why === 'cd' && isReviewerAgent(input)) return null;
+    const claim = claimWorktree(list[0], theirs, String(input.agent_id));
+    if (claim === true) return null;
+    if (claim) return ['deny', 'G-WORKTREE', `${why} in a foreign worktree (${theirs}): ${claim}`];
+  }
   return [isSub ? 'deny' : 'ask', 'G-WORKTREE', `${why} in a foreign worktree (${theirs}) — another agent's area`];
+}
+
+// Claims of worktrees by subagents: { "<worktree>": "<agent_id>" } in the main checkout. The orchestrator (main session) clears an
+// entry when a task changes hands. Returns true when the agent holds or now takes the worktree, otherwise the reason of the refusal.
+const CLAIMS_FILE = '.claude/state/worktree-claims.json';
+function claimWorktree(mainWt, worktree, agentId) {
+  const file = path.join(mainWt, CLAIMS_FILE);
+  const lock = `${file}.lock`;
+  let locked = false;
+  for (let i = 0; i < 50 && !locked; i += 1) {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.mkdirSync(lock);
+      locked = true;
+    } catch (e) {
+      if (e?.code !== 'EEXIST') return 'the claims of worktrees cannot be written';
+      try {
+        // a lock left by a crashed guard is removed after 10 s
+        if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmdirSync(lock);
+      } catch {
+        // another guard removed or took it meanwhile
+      }
+      const until = Date.now() + 20;
+      while (Date.now() < until) {
+        // a short wait without timers: the guard is synchronous
+      }
+    }
+  }
+  if (!locked) return 'the claims of worktrees are locked';
+  try {
+    let claims = {};
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) claims = parsed;
+      else return 'the claims of worktrees are unreadable';
+    } catch (e) {
+      if (e?.code !== 'ENOENT') return 'the claims of worktrees are unreadable';
+    }
+    const key = norm(worktree);
+    const owner = Object.entries(claims).find(([wt]) => samePath(wt, key))?.[1];
+    if (owner === agentId) return true;
+    if (owner !== undefined) return `taken by another agent (${owner})`;
+    const other = Object.entries(claims).find(([, id]) => id === agentId);
+    if (other) return `this agent already works in ${other[0]}`;
+    claims[key] = agentId;
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(claims, null, 2)}\n`);
+    fs.renameSync(tmp, file);
+    return true;
+  } catch {
+    return 'the claims of worktrees cannot be written';
+  } finally {
+    try {
+      fs.rmdirSync(lock);
+    } catch {
+      // nothing to release
+    }
+  }
 }
 
 // ---------------------------------------------------------------- harness

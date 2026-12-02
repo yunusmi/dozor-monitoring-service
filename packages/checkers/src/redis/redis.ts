@@ -12,15 +12,18 @@ import {
   isTlsMinVersion,
   isValidTimeout,
   leakForms,
+  notAVerdict,
   openTcp,
   parseRedis,
   secretState,
   secureContext,
+  SHARED_CODE_SUBJECTS,
   SocketScope,
   startDeadline,
   startTls,
   versionNumber,
   type CheckResult,
+  type CodeSubjects,
   type Deadline,
   type Params,
   type RedisCheckConfig,
@@ -43,6 +46,24 @@ export type RedisErrorCode =
   | RedisViolation;
 
 export type RedisViolation = 'hit_rate_low' | 'no_traffic' | 'memory_high' | 'memory_unlimited';
+
+export const REDIS_CODE_SUBJECTS: CodeSubjects<RedisErrorCode> = {
+  ...SHARED_CODE_SUBJECTS,
+  auth_failed: 'target',
+  auth_required: 'target',
+  auth_not_configured: 'target',
+  acl_denied: 'target',
+  too_many_connections: 'target',
+  protected_mode: 'target',
+  unavailable: 'target',
+  command_failed: 'target',
+  response_too_large: 'target',
+  hit_rate_low: 'target',
+  memory_high: 'target',
+  no_traffic: 'policy',
+  memory_unlimited: 'policy',
+};
+export const REDIS_NOT_A_VERDICT: ReadonlySet<RedisErrorCode> = notAVerdict(REDIS_CODE_SUBJECTS);
 
 export interface RedisSecrets {
   readonly password?: string | undefined;

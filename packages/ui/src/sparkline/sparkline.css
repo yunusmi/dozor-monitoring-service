@@ -1,6 +1,12 @@
 .dz-spark { display: block; overflow: visible; }
-.dz-spark path, .dz-spark polyline { fill: none; stroke: var(--color-neutral-400); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.dz-spark path { fill: none; stroke: var(--color-neutral-400); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .dz-spark circle { fill: var(--color-neutral-400); }
 .dz-spark rect { fill: var(--color-neutral-600); }
-.dz-spark-problem polyline, .dz-spark-problem path { stroke: var(--color-accent); }
-.dz-spark-problem circle, .dz-spark-problem rect.dz-spark-hot { fill: var(--color-accent); }
+.dz-spark-problem path { stroke: var(--color-accent); }
+.dz-spark-problem circle { fill: var(--color-accent); }
+.dz-spark rect.dz-spark-hot { fill: var(--color-accent); }
+@media (forced-colors: active) {
+  .dz-spark path { stroke: CanvasText; }
+  .dz-spark circle, .dz-spark rect { fill: CanvasText; }
+  .dz-spark rect.dz-spark-hot { fill: Highlight; }
+}

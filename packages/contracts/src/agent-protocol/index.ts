@@ -1,7 +1,7 @@
-// Agent protocol: the agent opens `wss://dozor.dev/agent` itself with `Authorization: Bearer dz_agent_...`
+// Agent protocol: the agent opens `wss://<region host>/agent` (regionEndpoints(region).agent) itself with `Authorization: Bearer dz_agent_...`
 // (no inbound ports). One JSON object per message, discriminated by `type`.
 import { z } from 'zod';
-import { CHECK_KINDS, JsonPayload, LIMITS, agentCheckVariants, SecretName, SecretValue, ServiceType, Uuid, list, text } from '../common/index.ts';
+import { CHECK_KINDS, HttpsUrl, JsonPayload, LIMITS, agentCheckVariants, SecretName, SecretValue, ServiceType, Uuid, list, text } from '../common/index.ts';
 
 /** Seconds between agent heartbeats; an agent silent for more than AGENT_LOST_AFTER_S is "unavailable". */
 export const AGENT_HEARTBEAT_INTERVAL_S = 15;
@@ -17,7 +17,7 @@ export const AgentTarget = z.object({
 const agentShape = {
   id: Uuid,
   /** Environments the check runs in: one `targets` entry for each. */
-  env_ids: z.array(Uuid).max(LIMITS.environments),
+  env_ids: z.array(Uuid).min(1).max(LIMITS.environments),
   targets: list(AgentTarget, LIMITS.environments),
   interval_s: z.int().min(1),
   timeout_ms: z.int().min(1),
@@ -37,8 +37,8 @@ export const ConfigSync = z.object({
 });
 export const ConfigSyncEnvelope = z.object({
   type: z.literal('config.sync'),
-  checks: z.array(z.unknown()),
-  secrets_needed: list(SecretNeeded, 5000),
+  checks: z.array(z.unknown()).max(5000),
+  secrets_needed: z.array(z.unknown()).max(5000),
 });
 export interface SkippedCheck {
   readonly index: number;
@@ -46,7 +46,14 @@ export interface SkippedCheck {
   readonly reason: 'unknown_kind' | 'invalid';
 }
 export type ParsedConfigSync =
-  | { readonly ok: true; readonly checks: z.infer<typeof AgentCheck>[]; readonly secretsNeeded: z.infer<typeof SecretNeeded>[]; readonly skipped: SkippedCheck[] }
+  | {
+      readonly ok: true;
+      readonly checks: z.infer<typeof AgentCheck>[];
+      readonly secretsNeeded: z.infer<typeof SecretNeeded>[];
+      readonly skipped: SkippedCheck[];
+      /** Indexes of secrets_needed items that were not understood (one bad name must not drop the whole sync). */
+      readonly skippedSecrets: number[];
+    }
   | { readonly ok: false };
 
 const KNOWN_KINDS: ReadonlySet<string> = new Set(CHECK_KINDS);
@@ -65,7 +72,14 @@ export function parseConfigSync(raw: unknown): ParsedConfigSync {
     const kind = typeof item === 'object' && item !== null && 'kind' in item && typeof item.kind === 'string' ? item.kind : null;
     skipped.push({ index, kind, reason: kind !== null && KNOWN_KINDS.has(kind) ? 'invalid' : 'unknown_kind' });
   });
-  return { ok: true, checks, secretsNeeded: envelope.data.secrets_needed, skipped };
+  const secretsNeeded: z.infer<typeof SecretNeeded>[] = [];
+  const skippedSecrets: number[] = [];
+  envelope.data.secrets_needed.forEach((item, index) => {
+    const parsed = SecretNeeded.safeParse(item);
+    if (parsed.success) secretsNeeded.push(parsed.data);
+    else skippedSecrets.push(index);
+  });
+  return { ok: true, checks, secretsNeeded, skipped, skippedSecrets };
 }
 
 /**
@@ -82,7 +96,7 @@ export const CheckRunNow = z.object({ type: z.literal('check.run_now'), check_id
 export const UpdateAvailable = z.object({
   type: z.literal('update.available'),
   version: text(64, 1),
-  url: z.url({ protocol: /^https$/ }).max(2048),
+  url: HttpsUrl,
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export const ServerToAgent = z.discriminatedUnion('type', [ConfigSync, CheckRunNow, UpdateAvailable]);

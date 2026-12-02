@@ -1,7 +1,16 @@
+/* Handoff: bars 2px apart, 20-22px high, radius 1px; up = neutral-600, degraded = accent-700, down = accent. */
 .dz-bars { display: flex; align-items: flex-end; gap: 2px; height: 20px; }
 .dz-bars-lg { height: 22px; }
+.dz-bars-xl { height: 28px; }
 .dz-bar { flex: 1 1 0; min-width: 1px; height: 100%; border-radius: 1px; background: var(--color-neutral-600); }
-/* The state is also a shape, not only a colour: degraded is shorter, no data is a hairline, down is full height + accent. */
-.dz-bar-degraded { height: 60%; background: var(--color-accent-600); }
+.dz-bar-degraded { background: var(--color-accent-700); }
 .dz-bar-down { background: var(--color-accent); }
 .dz-bar-none { height: 2px; background: var(--color-neutral-800); }
+/* Cue that does not rely on colour (cue="shape", Q-45): a day that was down is 3px taller than the others. */
+.dz-bars-cue .dz-bar-down { height: calc(100% + 3px); }
+@media (forced-colors: active) {
+  .dz-bar { forced-color-adjust: none; background: CanvasText; }
+  .dz-bar-degraded { background: GrayText; height: 60%; }
+  .dz-bar-down { background: Highlight; }
+  .dz-bar-none { background: GrayText; }
+}

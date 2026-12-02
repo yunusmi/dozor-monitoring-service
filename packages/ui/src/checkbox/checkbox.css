@@ -11,3 +11,8 @@
 .dz-check input:checked + .dz-check-box .dz-check-on { display: block; }
 .dz-check input:indeterminate + .dz-check-box .dz-check-mixed { display: block; }
 .dz-check input:focus-visible + .dz-check-box { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.dz-check-touch, .dz-radio-touch { min-height: 44px; }
+@media (forced-colors: active) {
+  .dz-check-box, .dz-radio .dz-radio-dot { border-color: ButtonText; }
+  .dz-check input:checked + .dz-check-box, .dz-check input:indeterminate + .dz-check-box { border-color: Highlight; color: Highlight; }
+}

@@ -1,2 +1,2 @@
-export { CodeInput, applyDigits } from './CodeInput';
+export { CodeInput, applyDigits, parsePaste } from './CodeInput';
 export type { CodeInputProps } from './CodeInput';

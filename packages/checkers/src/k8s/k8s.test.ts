@@ -7,11 +7,11 @@ import type { OutcomeRules } from '../node/shared/result.ts';
 import { collidingNumbers } from '../node/shared/testing/rules.ts';
 import { LIMITS, beginsLikeList, parseJson } from './json.ts';
 import type { K8sOptions, K8sRules } from './k8s.ts';
-import { MAX_PAGES, MAX_PAGE_BYTES, MAX_RUN_BYTES, PAGE_SIZE, k8sAccessProblem, k8sConfigProblem, runK8s } from './k8s.ts';
+import { MAX_PAGES, MAX_PAGE_BYTES, MAX_RUN_BYTES, PAGE_SIZE, k8sConfigProblem, k8sTokenProblem, runK8s } from './k8s.ts';
 import type { Answer, Api, PodOptions } from './testing/api.ts';
 import { MAX_CONTAINERS } from './restarts.ts';
 import { RULES } from './testing/rules.ts';
-import { DEPLOYMENTS, K8S_SAMPLE, PODS, SERVER_NOW, TOKEN, answers, api, deployment, list, pod } from './testing/api.ts';
+import { DEPLOYMENTS, K8S_SAMPLE, PODS, SERVER_NOW, TOKEN, answers, api, deployment, k8sConfig, list, pod } from './testing/api.ts';
 
 const certificate = testCertificate({ dns: ['k8s.test'] });
 const started: Api[] = [];
@@ -26,19 +26,22 @@ async function serve(answer: Answer): Promise<Api> {
 
 const rules = RULES;
 const withOutcomes = (change: Partial<OutcomeRules>): Partial<K8sOptions> => ({ rules: { ...rules, outcomes: { ...rules.outcomes, ...change } } });
-const options = (port: number, extra: Partial<K8sOptions> = {}): K8sOptions => ({
+const options = (extra: Partial<K8sOptions> = {}): K8sOptions => ({
   timeoutMs: 5000,
   approve: loopback().approve,
-  access: { apiUrl: `https://k8s.test:${port}`, token: TOKEN, ca: certificate.cert },
+  token: TOKEN,
+  ca: certificate.cert,
   nowMs: SERVER_NOW,
   previous: null,
   rules,
   ...extra,
 });
-const run = async (answer: Answer, extra: Partial<K8sOptions> = {}, config: unknown = K8S_SAMPLE) => {
+const run = async (answer: Answer, extra: Partial<K8sOptions> = {}, config: object = {}) => {
   const server = await serve(answer);
-  return { server, result: await runK8s(config, options(server.port, extra)) };
+  return { server, result: await runK8s(k8sConfig(server.port, config), options(extra)) };
 };
+/** A config of a server that is never reached. */
+const NOWHERE = k8sConfig(1);
 const levels = (result: Awaited<ReturnType<typeof runK8s>>) => Object.fromEntries(result.conditions.map((c) => [c.name, c.reason ?? c.level]));
 const twoReady = [pod('api-1'), pod('api-2')];
 
@@ -55,7 +58,7 @@ describe('config and options', () => {
   ] as const)('a limit that %s at %i restarts, refused (%s) when it is saved and when it runs', async (restartsAtLimit, max_restarts_10m, field) => {
     const config = { ...K8S_SAMPLE, max_restarts_10m };
     expect(k8sConfigProblem(config, { restartsAtLimit })?.params.field).toBe(field);
-    const result = await runK8s(config, options(1, { rules: { ...rules, restartsAtLimit }, approve: () => Promise.resolve(null) }));
+    const result = await runK8s(config, options({ rules: { ...rules, restartsAtLimit }, approve: () => Promise.resolve(null) }));
     expect(result.error).toMatchObject(field === undefined ? { code: 'address_refused' } : { code: 'config_invalid', params: { field } });
   });
 
@@ -72,57 +75,71 @@ describe('config and options', () => {
     ['selector', { selector: 'имя=1' }],
     ['max_restarts_10m', { max_restarts_10m: undefined }],
     ['max_restarts_10m', { max_restarts_10m: -1 }],
+    ['api_url', { api_url: undefined }],
+    ['api_url', { api_url: 'x' }],
+    ['api_url', { api_url: 'http://k8s.test' }],
+    ['api_url', { api_url: 'https://user:pw@k8s.test' }],
+    ['api_url', { api_url: 'https://k8s.test/?a=b' }],
+    ['api_url', { api_url: 'https://k8s.test/#a' }],
+    ['api_url', { api_url: 'https://k8s.test:0' }],
+    ['token', { token: undefined }],
+    ['token', { token: 'the token itself' }],
+    ['min_ready_pct', { min_ready_pct: undefined }],
+    ['min_ready_pct', { min_ready_pct: 0 }],
+    ['min_ready_pct', { min_ready_pct: 101 }],
+    ['min_ready_pct', { min_ready_pct: 99.5 }],
   ])('%s: refused when it is saved and when it runs, nothing is sent', async (field, change) => {
     const bad = { ...K8S_SAMPLE, ...change };
     expect(k8sConfigProblem(bad, rules)).toMatchObject({ code: 'config_invalid', params: { field } });
-    const { result, sockets } = await clientSockets(() => runK8s(bad, options(1)));
+    const { result, sockets } = await clientSockets(() => runK8s(bad, options()));
     expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'config_invalid', params: { field } } });
     expect(sockets).toEqual([]);
   });
 
-  const access = { apiUrl: 'https://k8s.test', token: TOKEN, ca: certificate.cert };
   it.each([
-    ['options_invalid', { apiUrl: 'x' }],
-    ['options_invalid', { apiUrl: undefined }],
-    ['options_invalid', { apiUrl: 'https://user:pw@k8s.test' }],
-    ['options_invalid', { apiUrl: 'https://k8s.test/?a=b' }],
-    ['plaintext_refused', { apiUrl: 'http://k8s.test' }],
-    ['secret_missing', { token: '' }],
-    ['secret_missing', { token: undefined }],
-    ['options_invalid', { token: 'a\n' }],
-    ['options_invalid', { token: 'a b' }],
-    ['options_invalid', { token: 'ключ' }],
-    ['options_invalid', { token: 'a'.repeat(16_385) }],
-    ['options_invalid', { ca: undefined }],
-    ['options_invalid', { ca: 'x' }],
-    ['options_invalid', { ca: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----' }],
-  ])('%s: the same when the access is saved and when it is used, nothing is sent', async (code, change) => {
-    const bad = { ...access, ...change };
-    expect(k8sAccessProblem(bad)?.code).toBe(code);
-    expect(k8sAccessProblem(access)).toBeNull();
-    const broken = options(1, { access: bad as unknown as K8sOptions['access'] });
-    const { result, sockets } = await clientSockets(() => runK8s(K8S_SAMPLE, broken));
-    expect(result).toMatchObject({ outcome: 'no_data', error: { code } });
+    ['secret_missing', ''],
+    ['secret_missing', undefined],
+    ['secret_missing', null],
+    ['options_invalid', 'a\n'],
+    ['options_invalid', 'a b'],
+    ['options_invalid', 'ключ'],
+    ['options_invalid', 'a'.repeat(16_385)],
+  ])('%s: the same when the token is saved and when it is used, nothing is sent', async (code, token) => {
+    expect(k8sTokenProblem(token)?.code).toBe(code);
+    expect(k8sTokenProblem(TOKEN)).toBeNull();
+    const { result, sockets } = await clientSockets(() => runK8s(NOWHERE, options({ token: token as string })));
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code, params: { field: 'token' } } });
+    expect(sockets).toEqual([]);
+  });
+  it.each([
+    // The config names a CA, its value is missing.
+    ['secret_missing', {}, { ca: null }],
+    ['secret_missing', {}, { ca: '' }],
+    // A value the config does not ask for: the config decides, never an option on its own.
+    ['options_invalid', { ca: undefined }, {}],
+    // A value that is not a certificate.
+    ['options_invalid', {}, { ca: 'x' }],
+    ['options_invalid', {}, { ca: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----' }],
+  ])('%s: the CA of the options and of the config disagree, nothing is sent', async (code, cfg, extra) => {
+    const { result, sockets } = await clientSockets(() => runK8s(k8sConfig(1, cfg), options(extra)));
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code, params: { field: 'ca' } } });
     expect(sockets).toEqual([]);
   });
 
   it.each(Object.keys(rules))('rule %s has no default', async (field) => {
-    const broken = options(1, { rules: { ...rules, [field]: undefined } });
-    expect(await runK8s(K8S_SAMPLE, broken)).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field } } });
+    const broken = options({ rules: { ...rules, [field]: undefined } });
+    expect(await runK8s(NOWHERE, broken)).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field } } });
   });
   it.each([
-    ['minReadyPct', { rules: { ...rules, minReadyPct: 0 } }],
-    ['minReadyPct', { rules: { ...rules, minReadyPct: 101 } }],
     ['deploymentSelector', { rules: { ...rules, deploymentSelector: 'a=b&limit=1' } }],
     ['deploymentSelector', { rules: { ...rules, deploymentSelector: 'a'.repeat(1025) } }],
     ['denied', { rules: { ...rules, outcomes: { ...rules.outcomes, denied: 'x' } } }],
     ['nowMs', { nowMs: NaN }],
     ['timeoutMs', { timeoutMs: 1.5 }],
     ['rules', { rules: undefined }],
-    ['access', { access: undefined }],
   ])('%s out of bounds', async (field, change) => {
-    const broken = { ...options(1), ...change } as unknown as K8sOptions;
-    expect((await runK8s(K8S_SAMPLE, broken)).error).toMatchObject({ code: 'options_invalid', params: { field } });
+    const broken = { ...options(), ...change } as unknown as K8sOptions;
+    expect((await runK8s(NOWHERE, broken)).error).toMatchObject({ code: 'options_invalid', params: { field } });
   });
 });
 
@@ -150,7 +167,7 @@ describe('requests', () => {
 
   it('a path prefix of the API server is kept', async () => {
     const server = await serve(({ path }) => (path === `/k8s/c1${PODS}` ? list('PodList', []) : list('DeploymentList', [])));
-    await runK8s(K8S_SAMPLE, options(server.port, { access: { apiUrl: `https://k8s.test:${server.port}/k8s/c1/`, token: TOKEN, ca: certificate.cert } }));
+    await runK8s(k8sConfig(server.port, { api_url: `https://k8s.test:${server.port}/k8s/c1/` }), options());
     expect(server.asked.map((a) => a.path)).toEqual([`/k8s/c1${PODS}`, `/k8s/c1${DEPLOYMENTS}`]);
   });
 
@@ -159,14 +176,14 @@ describe('requests', () => {
     ['the built-in roots', null],
   ])('%s does not know the server: the token is not sent', async (_name, ca) => {
     const server = await serve(answers(twoReady, []));
-    const result = await runK8s(K8S_SAMPLE, options(server.port, { access: { apiUrl: `https://k8s.test:${server.port}`, token: TOKEN, ca } }));
+    const result = await runK8s(k8sConfig(server.port, ca === null ? { ca: undefined } : {}), options({ ca }));
     expect(result).toMatchObject({ outcome: 'fail', error: { code: 'tls_verify_failed' } });
     expect(server.asked).toEqual([]);
   });
 
   it('a certificate of another name: the token is not sent', async () => {
     const server = await serve(answers(twoReady, []));
-    const result = await runK8s(K8S_SAMPLE, options(server.port, { access: { apiUrl: `https://other.test:${server.port}`, token: TOKEN, ca: certificate.cert } }));
+    const result = await runK8s(k8sConfig(server.port, { api_url: `https://other.test:${server.port}` }), options());
     expect(result.error?.code).toBe('tls_verify_failed');
     expect(server.asked).toEqual([]);
   });
@@ -180,8 +197,10 @@ describe('requests', () => {
 });
 
 describe('ready replicas', () => {
-  const ready = async (deployments: readonly unknown[], change: Partial<K8sRules> = {}, pods: readonly unknown[] = twoReady) =>
-    (await run(answers(pods, deployments), { rules: { ...rules, ...change } })).result.conditions.find((c) => c.name === 'ready_replicas');
+  const ready = async (deployments: readonly unknown[], change: Partial<K8sRules> = {}, pods: readonly unknown[] = twoReady, config: object = {}) =>
+    (await run(answers(pods, deployments), { rules: { ...rules, ...change } }, config)).result.conditions.find((c) => c.name === 'ready_replicas');
+  /** `min_ready_pct` of the config. */
+  const pct = async (deployments: readonly unknown[], min_ready_pct: number, change: Partial<K8sRules> = {}) => ready(deployments, change, twoReady, { min_ready_pct });
 
   it.each([
     [100, 10, 10, 'ok'],
@@ -193,19 +212,19 @@ describe('ready replicas', () => {
     [1, 1000, 9, 'failed'],
     [1, 1000, 10, 'ok'],
   ])('at least %i %% of %i, ready %i: %s', async (minReadyPct, desired, n, level) => {
-    expect((await ready([deployment('api', desired, n)], { minReadyPct }))?.level).toBe(level);
+    expect((await pct([deployment('api', desired, n)], minReadyPct))?.level).toBe(level);
   });
 
   it('a missing readyReplicas is zero, as the API server writes it', async () => {
     expect(await ready([deployment('api', 1, undefined)])).toMatchObject({ level: 'failed', reason: 'not_ready', params: { ready: 0, desired: 1, failing: 1 } });
   });
   it('every deployment counts for itself', async () => {
-    expect(await ready([deployment('big', 1000, 1000), deployment('small', 1, 0)], { minReadyPct: 90 })).toMatchObject({ level: 'failed', params: { failing: 1 } });
+    expect(await pct([deployment('big', 1000, 1000), deployment('small', 1, 0)], 90)).toMatchObject({ level: 'failed', params: { failing: 1 } });
   });
   it('or all deployments together, when the caller says so (Q-59)', async () => {
     const both = [deployment('big', 99, 99), deployment('small', 1, 0)];
-    expect(await ready(both, { minReadyPct: 99, readyScope: 'total' })).toMatchObject({ level: 'ok', params: { ready: 99, desired: 100, failing: 0 } });
-    expect(await ready(both, { minReadyPct: 100, readyScope: 'total' })).toMatchObject({ level: 'failed', params: { failing: 1 } });
+    expect(await pct(both, 99, { readyScope: 'total' })).toMatchObject({ level: 'ok', params: { ready: 99, desired: 100, failing: 0 } });
+    expect(await pct(both, 100, { readyScope: 'total' })).toMatchObject({ level: 'failed', params: { failing: 1 } });
     expect(await ready([deployment('big', 1, 9), deployment('small', 1, 0)], { readyScope: 'total' })).toMatchObject({ level: 'failed', params: { ready: 1, desired: 2 } });
   });
   it.each([
@@ -274,9 +293,9 @@ describe('restarts and CrashLoopBackOff', () => {
   const twice = async (before: readonly unknown[], after: readonly unknown[], change: Partial<K8sRules> = {}) => {
     let pods = before;
     const server = await serve((r) => answers(pods, [deployment('api', 1, 1)])(r, undefined as never));
-    const first = await runK8s(K8S_SAMPLE, options(server.port, { rules: { ...rules, ...change } }));
+    const first = await runK8s(k8sConfig(server.port), options({ rules: { ...rules, ...change } }));
     pods = after;
-    return runK8s(K8S_SAMPLE, options(server.port, { rules: { ...rules, ...change }, nowMs: SERVER_NOW + 30_000, previous: JSON.parse(JSON.stringify(first.state)) }));
+    return runK8s(k8sConfig(server.port), options({ rules: { ...rules, ...change }, nowMs: SERVER_NOW + 30_000, previous: JSON.parse(JSON.stringify(first.state)) }));
   };
   // Running for a short time only: nothing can be concluded from the start time.
   const p = (name: string, restarts: number) => pod(name, { restarts: [restarts], runningForMs: 1000 });
@@ -331,10 +350,10 @@ describe('restarts and CrashLoopBackOff', () => {
   });
   it('a state of another namespace, selector or cluster is not used', async () => {
     const server = await serve(({ path }) => (path.endsWith('pods') ? list('PodList', [p('a', 14)]) : list('DeploymentList', [])));
-    const other = await runK8s({ ...K8S_SAMPLE, selector: 'app=other' }, options(server.port));
+    const other = await runK8s(k8sConfig(server.port, { selector: 'app=other' }), options());
     const later = { nowMs: SERVER_NOW + 30_000, previous: other.state };
-    expect(levels(await runK8s(K8S_SAMPLE, options(server.port, later)))).toMatchObject({ restarts: 'history_incomplete' });
-    expect(levels(await runK8s({ ...K8S_SAMPLE, namespace: 'stage', selector: 'app=other' }, options(server.port, later)))).toMatchObject({ restarts: 'history_incomplete' });
+    expect(levels(await runK8s(k8sConfig(server.port), options(later)))).toMatchObject({ restarts: 'history_incomplete' });
+    expect(levels(await runK8s(k8sConfig(server.port, { namespace: 'stage', selector: 'app=other' }), options(later)))).toMatchObject({ restarts: 'history_incomplete' });
   });
   it('restarts of init containers count', async () => {
     const result = await twice([pod('a', { init: [0], runningForMs: 1000 })], [pod('a', { init: [4], runningForMs: 1000 })]);
@@ -692,7 +711,7 @@ describe('deadline', () => {
       setTimeout(() => socket.end(http(200, JSON.stringify(list('PodList', [pod(`p${n}`)], `c${n}`)))), 60);
       return null;
     });
-    const { result, sockets } = await clientSockets(() => runK8s(K8S_SAMPLE, options(server.port, { timeoutMs: 300 })));
+    const { result, sockets } = await clientSockets(() => runK8s(k8sConfig(server.port), options({ timeoutMs: 300 })));
     expect(result).toMatchObject({ outcome: 'fail', error: { code: 'timeout' } });
     expect(performance.now() - start).toBeLessThan(1200);
     expect(n).toBeGreaterThan(1);

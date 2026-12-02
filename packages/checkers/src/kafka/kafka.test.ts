@@ -13,7 +13,7 @@ import { kafkaConfigProblem, kafkaCredentialsProblem, runKafka } from './kafka.t
 import type { KafkaReader } from './reader.ts';
 import { MAX_ITERATIONS, MIN_ITERATIONS, SaltedPasswords } from './sasl.ts';
 import type { Broker, FakeCluster, FakeGroup, FakePartition, Override } from './testing/broker.ts';
-import { KAFKA_SAMPLE, bodies, kafka, response } from './testing/broker.ts';
+import { KAFKA_SAMPLE, bodies, kafka, plainConfig, response } from './testing/broker.ts';
 import { RULES } from './testing/rules.ts';
 import { API, Budget, MAX_FRAME_BYTES, RUN_LIMITS, Writer, apiVersions, metadata } from './wire.ts';
 
@@ -29,8 +29,15 @@ const withOutcomes = (change: Partial<OutcomeRules>): Partial<KafkaOptions> => (
 /** The head of an answer that is larger than the checker takes. */
 const tooLarge = (id: number): Buffer => new Writer().int32(MAX_FRAME_BYTES + 1).int32(id).done();
 const noTurn =(): Promise<void> => Promise.resolve();
-const options = (extra: Partial<KafkaOptions> = {}): KafkaOptions => ({ timeoutMs: 4000, approve: loopback().approve, tls: null, credentials: null, rules, ...extra });
-const config = (broker: Pick<Broker, 'bootstrap'>, extra: object = {}): object => ({ brokers: broker.bootstrap.slice(0, 1), groups: 'events-*', max_lag: 5000, ...extra });
+const options = (extra: Partial<KafkaOptions> = {}): KafkaOptions => ({ timeoutMs: 4000, approve: loopback().approve, auth: null, ca: null, rules, ...extra });
+const config = (broker: Pick<Broker, 'bootstrap'>, extra: object = {}): object => plainConfig(broker.bootstrap.slice(0, 1), extra);
+/** `sasl` and `auth` of the config, with the value of the login secret for the options. */
+const LOGIN = 'u:p';
+/** `min_brokers` may not be more than the configured brokers: the first one is named as often as needed. */
+const atLeast = (broker: Pick<Broker, 'bootstrap'>, min: number): object => ({
+  min_brokers: min,
+  brokers: Array.from({ length: Math.max(min, broker.bootstrap.length) }, (_v, i) => broker.bootstrap[i] ?? broker.bootstrap[0]),
+});
 const withRules = (change: Partial<KafkaRules>): Partial<KafkaOptions> => ({ rules: { ...rules, ...change } });
 
 async function cluster(value: Partial<FakeCluster> = {}, override?: Override, certificate?: ReturnType<typeof testCertificate>): Promise<Broker> {
@@ -38,9 +45,11 @@ async function cluster(value: Partial<FakeCluster> = {}, override?: Override, ce
   brokers.push(broker);
   return broker;
 }
-const run = async (value: Partial<FakeCluster> = {}, extra: Partial<KafkaOptions> = {}, cfg: object = {}, override?: Override) => {
+type Cfg = Readonly<Record<string, unknown>> | ((broker: Broker) => object);
+const run = async (value: Partial<FakeCluster> = {}, extra: Partial<KafkaOptions> = {}, cfg: Cfg = {}, override?: Override) => {
   const broker = await cluster(value, override);
-  return { broker, result: await runKafka(config(broker, cfg), options(extra)) };
+  const own: object = typeof cfg === 'function' ? cfg(broker) : cfg;
+  return { broker, result: await runKafka(config(broker, own), options(extra)) };
 };
 type Result = Awaited<ReturnType<typeof runKafka>>;
 const reasons = (r: Result) => Object.fromEntries(r.conditions.map((c) => [c.name, c.reason ?? c.level]));
@@ -50,21 +59,22 @@ describe('config and options', () => {
   it('the sample of the contract is a valid config in both directions', () => {
     expect(CONFIGS.kafka('req').safeParse(KAFKA_SAMPLE).success).toBe(true);
     expect(kafkaConfigProblem(KAFKA_SAMPLE, rules)).toBeNull();
-    expect(kafkaConfigProblem({ brokers: ['k:1'], groups: 'g', max_lag: 1 }, rules)).toBeNull();
+    expect(kafkaConfigProblem(plainConfig(['k:1'], { max_lag: 1 }), rules)).toBeNull();
   });
   it('thresholds that contradict the rules are refused when the check is saved and when it runs', async () => {
-    const check = (max_lag: number) => ({ brokers: ['k:1'], groups: 'g', max_lag });
-    const both = async (max_lag: number, change: Partial<KafkaRules>) => {
-      const { result, sockets } = await clientSockets(() => runKafka(check(max_lag), options({ ...withRules(change), approve: () => Promise.resolve(null) })));
+    const check = (max_lag: number, extra: object = {}) => plainConfig(['k:1'], { max_lag, ...extra });
+    const both = async (max_lag: number, change: Partial<KafkaRules>, extra: object = {}) => {
+      const { result, sockets } = await clientSockets(() => runKafka(check(max_lag, extra), options({ ...withRules(change), approve: () => Promise.resolve(null) })));
       expect(sockets).toEqual([]);
-      return [kafkaConfigProblem(check(max_lag), { ...rules, ...change })?.params.field, result.error?.code === 'address_refused' ? undefined : result.error?.params.field];
+      return [kafkaConfigProblem(check(max_lag, extra), { ...rules, ...change })?.params.field, result.error?.code === 'address_refused' ? undefined : result.error?.params.field];
     };
     // "Fails at a lag of 0" would always alert.
     expect(await both(0, { atThreshold: 'fails' })).toEqual(['max_lag', 'max_lag']);
     expect(await both(0, { atThreshold: 'passes' })).toEqual([undefined, undefined]);
     expect(await both(1, { atThreshold: 'fails' })).toEqual([undefined, undefined]);
-    expect(await both(5000, { criticalLag: 4999 })).toEqual(['criticalLag', 'criticalLag']);
-    expect(await both(5000, { criticalLag: 5000 })).toEqual([undefined, undefined]);
+    // The contract refuses the second level below the first one.
+    expect(await both(5000, {}, { crit_lag: 4999 })).toEqual(['crit_lag', 'crit_lag']);
+    expect(await both(5000, {}, { crit_lag: 5000 })).toEqual([undefined, undefined]);
   });
   it.each([
     ['brokers', { brokers: undefined }],
@@ -80,17 +90,22 @@ describe('config and options', () => {
     ['sasl', { sasl: 'oauthbearer' }],
     ['auth', { auth: undefined }],
     ['auth', { auth: 'password' }],
-    ['sasl', { sasl: undefined }],
+    // `sasl` and `auth` go together.
+    ['auth', { sasl: undefined }],
+    ['tls', { tls: undefined }],
+    ['tls', { tls: 'yes' }],
+    ['ca', { ca: { secret: 'kafka-ca' } }],
+    ['min_brokers', { min_brokers: undefined }],
+    ['min_brokers', { min_brokers: 0 }],
+    ['min_brokers', { min_brokers: 3 }],
+    ['crit_lag', { crit_lag: 4999 }],
+    ['crit_lag', { crit_lag: 1.5 }],
   ])('%s: refused when it is saved and when it runs, nothing is sent', async (field, change) => {
     const bad = { ...KAFKA_SAMPLE, ...change };
     expect(kafkaConfigProblem(bad, rules)).toMatchObject({ code: 'config_invalid', params: { field } });
-    const { result, sockets } = await clientSockets(() => runKafka(bad, options({ credentials: { username: 'u', password: 'p' } })));
+    const { result, sockets } = await clientSockets(() => runKafka(bad, options({ auth: LOGIN })));
     expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'config_invalid', params: { field } } });
     expect(sockets).toEqual([]);
-  });
-  it('auth without sasl is what the caller says', async () => {
-    const { result } = await run({}, withRules({ authWithoutSasl: 'ignore' }), { auth: { secret: 'a' } });
-    expect(result.outcome).toBe('ok');
   });
 
   it.each(Object.keys(rules))('rule %s has no default', async (field) => {
@@ -99,35 +114,49 @@ describe('config and options', () => {
   });
   it.each([
     ['rules', { rules: undefined }],
-    ['tls', { tls: undefined }],
-    ['ca', { tls: {} }],
-    ['ca', { tls: { ca: 'x' } }],
-    ['minBrokers', withRules({ minBrokers: -1 })],
-    ['minBrokers', withRules({ minBrokers: NaN })],
-    ['criticalLag', withRules({ criticalLag: 4999 })],
-    ['criticalLag', withRules({ criticalLag: NaN })],
     ['timeoutMs', { timeoutMs: NaN }],
   ])('%s out of bounds', async (field, change) => {
     const broken = { ...options(), ...change } as unknown as KafkaOptions;
-    expect((await runKafka({ brokers: ['k:1'], groups: 'g', max_lag: 5000 }, broken)).error).toMatchObject({ code: 'options_invalid', params: { field } });
+    expect((await runKafka(plainConfig(['k:1']), broken)).error).toMatchObject({ code: 'options_invalid', params: { field } });
+  });
+  it.each([
+    // The config names a secret, its value is missing.
+    ['secret_missing', 'ca', { tls: true, ca: { secret: 'c' } }, { ca: null }],
+    ['secret_missing', 'ca', { tls: true, ca: { secret: 'c' } }, { ca: '' }],
+    ['secret_missing', 'auth', { sasl: 'scram-sha-256', auth: { secret: 'a' } }, { auth: null }],
+    // A value the config does not ask for: the config decides, never an option on its own.
+    ['options_invalid', 'ca', { tls: true }, { ca: testCertificate({ dns: ['b1'] }).cert }],
+    ['options_invalid', 'ca', {}, { ca: testCertificate({ dns: ['b1'] }).cert }],
+    ['options_invalid', 'auth', {}, { auth: LOGIN }],
+    // A value that is not a certificate.
+    ['options_invalid', 'ca', { tls: true, ca: { secret: 'c' } }, { ca: 'x' }],
+  ])('%s: %s of the options and of the config disagree, nothing is sent', async (code, field, cfg, extra) => {
+    const { result, sockets } = await clientSockets(() => runKafka(plainConfig(['k:1'], cfg), options(extra)));
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code, params: { field } } });
+    expect(sockets).toEqual([]);
   });
 
   it.each([
     ['secret_missing', null],
     ['secret_missing', undefined],
-    ['options_invalid', { username: '', password: 'p' }],
-    ['options_invalid', { username: 'u', password: '' }],
-    ['options_invalid', { username: 'u\0', password: 'p' }],
-    ['options_invalid', { username: 'u', password: 'p\0x' }],
-    ['options_invalid', { username: 'u', password: '\ud800' }],
-    ['options_invalid', { username: 'u', password: 'p'.repeat(65_537) }],
-    ['options_invalid', { username: 'u', password: 1 }],
-  ])('%s: the same when credentials are saved and when they are used', async (code, credentials) => {
-    expect(kafkaCredentialsProblem(credentials)?.code).toBe(code);
-    const broken = options({ credentials: credentials as KafkaOptions['credentials'], ...withRules({ allowPlainWithoutTls: true }) });
+    ['secret_missing', ''],
+    ['options_invalid', 'no colon'],
+    ['options_invalid', ':p'],
+    ['options_invalid', 'u:'],
+    ['options_invalid', 'u\u0001:p'],
+    ['options_invalid', 'u:p\0x'],
+    ['options_invalid', 'u:\ud800'],
+    ['options_invalid', `u:${'p'.repeat(65_537)}`],
+    ['secret_missing', 1],
+  ])('%s: the same when the login secret is saved and when it is used', async (code, value) => {
+    expect(kafkaCredentialsProblem(value)?.code).toBe(code);
+    const broken = options({ auth: value as KafkaOptions['auth'], ...withRules({ allowPlainWithoutTls: true }) });
     const { result, sockets } = await clientSockets(() => runKafka(KAFKA_SAMPLE, broken));
     expect(result).toMatchObject({ outcome: 'no_data', error: { code } });
     expect(sockets).toEqual([]);
+  });
+  it('the user name of a login secret ends at the first colon', () => {
+    expect(kafkaCredentialsProblem('user:pass:word')).toBeNull();
   });
 });
 
@@ -142,7 +171,7 @@ describe('read only', () => {
   };
   it('only these requests leave the process', async () => {
     for (const sasl of ['scram-sha-256', 'scram-sha-512'] as const) {
-      const { broker, result } = await run(all, { credentials: { username: 'mon', password: 'pw' } }, { sasl, auth: { secret: 'a' } });
+      const { broker, result } = await run(all, { auth: 'mon:pw' }, { sasl, auth: { secret: 'a' } });
       expect(result.outcome).toBe('ok');
       expect([...new Set(broker.frames.map((f) => f.key))].sort((a, b) => a - b)).toEqual([2, 3, 9, 16, 17, 18, 36]);
       const versions = new Map<number, number>(Object.values(API).map((a) => [a.key, a.version]));
@@ -192,15 +221,16 @@ describe('brokers (K1)', () => {
     [3, 3, 'ok'],
     [3, 4, 'too_few'],
     [1, 2, 'too_few'],
-    [1, 0, 'ok'],
+    [1, 1, 'ok'],
   ])('%i listed, at least %i', async (nodes, minBrokers, reason) => {
-    const { result } = await run({ nodes }, withRules({ minBrokers }));
+    const broker = await cluster({ nodes });
+    const result = await runKafka(config(broker, atLeast(broker, minBrokers)), options());
     expect(find(result, 'brokers')).toMatchObject({ level: reason === 'ok' ? 'ok' : 'failed', params: { available: nodes, listed: nodes, min: minBrokers } });
   });
   it('a listed broker that cannot be reached is not available, and its groups are not known', async () => {
     const broker = await cluster({ nodes: 3 });
     await broker.servers[2]?.close();
-    const result = await runKafka(config(broker), options(withRules({ minBrokers: 3 })));
+    const result = await runKafka(config(broker, atLeast(broker, 3)), options());
     expect(result).toMatchObject({ outcome: 'fail', payload: { brokers: { listed: 3, available: 2 } } });
     expect(reasons(result)).toEqual({ brokers: 'too_few', leaders: 'ok', lag: 'connection_refused' });
   });
@@ -283,7 +313,7 @@ describe('brokers (K1)', () => {
       committed: () => Promise.resolve({ error: 0, topics: [] }),
       offsets: () => Promise.resolve([]),
     };
-    const result = await runKafka({ brokers: ['k:1'], groups: '*', max_lag: 1 }, options({ signal: controller.signal }), () => reader);
+    const result = await runKafka(plainConfig(['k:1'], { groups: '*', max_lag: 1 }), options({ signal: controller.signal }), () => reader);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(result.error?.code).toBe('aborted');
     expect(asked).toBeLessThanOrEqual(10 + LIMITS.parallel);
@@ -313,7 +343,7 @@ describe('brokers (K1)', () => {
     const approve: KafkaOptions['approve'] = (t) =>
       t.host === 'refused' ? Promise.resolve(null) : t.host === 'unresolved' ? Promise.reject(new Error('ENOTFOUND')) : Promise.resolve('127.0.0.1');
     const ask = (kinds: readonly Kind[], change: Partial<OutcomeRules>) =>
-      runKafka({ brokers: kinds.map((k) => brokerOf[k]), groups: '*', max_lag: 1 }, options({ approve, ...withOutcomes(change) }));
+      runKafka(plainConfig(kinds.map((k) => brokerOf[k]), { groups: '*', max_lag: 1 }), options({ approve, ...withOutcomes(change) }));
     const orders = <T>(items: readonly T[]): T[][] => (items.length < 2 ? [[...items]] : items.flatMap((item, i) => orders(items.filter((_v, k) => k !== i)).map((rest) => [item, ...rest])));
     const quiet = { denied: 'no_data', partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' } as const;
     for (const judging of ['dead', 'noise', 'unresolved', 'big'] as const) {
@@ -493,7 +523,7 @@ describe('partitions', () => {
 describe('lag', () => {
   const orders = (end: bigint, start = 0n): Pick<FakeCluster, 'topics'> => ({ topics: { orders: [{ end, start }] } });
   const at = (offset: bigint, extra: Partial<FakeGroup> = {}): Pick<FakeCluster, 'groups'> => ({ groups: { 'events-a': { offsets: [['orders', 0, offset]], ...extra } } });
-  const lag = async (value: Partial<FakeCluster>, change: Partial<KafkaRules> = {}, cfg: object = {}) => find((await run(value, withRules(change), cfg)).result, 'lag');
+  const lag = async (value: Partial<FakeCluster>, change: Partial<KafkaRules> = {}, cfg: Cfg = {}) => find((await run(value, withRules(change), cfg)).result, 'lag');
 
   it('exactly at the threshold: the document says it fails, K1 says it passes', async () => {
     expect(await lag({ ...orders(5000n), ...at(1n) })).toMatchObject({ level: 'ok' });
@@ -502,8 +532,8 @@ describe('lag', () => {
     expect(await lag({ ...orders(5001n), ...at(0n) }, { atThreshold: 'passes' })).toMatchObject({ level: 'failed' });
   });
   it('the second level of G2', async () => {
-    expect(await lag({ ...orders(49_999n), ...at(0n) }, { criticalLag: 50_000 })).toMatchObject({ level: 'warning' });
-    expect(await lag({ ...orders(50_000n), ...at(0n) }, { criticalLag: 50_000 })).toMatchObject({ level: 'critical' });
+    expect(await lag({ ...orders(49_999n), ...at(0n) }, {}, { crit_lag: 50_000 })).toMatchObject({ level: 'warning' });
+    expect(await lag({ ...orders(50_000n), ...at(0n) }, {}, { crit_lag: 50_000 })).toMatchObject({ level: 'critical' });
   });
   it('64-bit offsets are exact and travel as decimal text', async () => {
     const { result } = await run({ ...orders(2n ** 62n + 1n), ...at(2n ** 62n - 4999n + 1n) });
@@ -572,7 +602,7 @@ describe('lag', () => {
   });
   it('a coordinator that closes the connection is not available', async () => {
     const value = { nodes: 2, ...orders(5n), groups: { 'events-a': { coordinator: 2, offsets: [['orders', 0, 5n]] as const } } };
-    const { result } = await run(value, withRules({ minBrokers: 2 }), {}, (f, socket) => {
+    const { result } = await run(value, {}, (broker) => atLeast(broker, 2), (f, socket) => {
       if (f.key !== 9) return null;
       socket.destroy();
       return 'silent';
@@ -697,25 +727,25 @@ describe('lag', () => {
 
 describe('SASL', () => {
   const user = { name: 'mon,=user', password: 'пароль, with =' };
-  const credentials = { username: user.name, password: user.password };
+  const login = `${user.name}:${user.password}`;
   const sasl = (mechanism: string) => ({ sasl: mechanism, auth: { secret: 'kafka-auth' } });
 
   it.each(['scram-sha-256', 'scram-sha-512'])('%s', async (mechanism) => {
-    const { broker, result } = await run({ user }, { credentials }, sasl(mechanism));
+    const { broker, result } = await run({ user }, { auth: login }, sasl(mechanism));
     expect(result.outcome).toBe('ok');
     // The password itself never leaves.
     expect(broker.frames.some((f) => f.body.includes(Buffer.from(user.password)))).toBe(false);
   });
   it('plain without TLS only when the caller allows it', async () => {
     const broker = await cluster({ user });
-    const ask = (allowPlainWithoutTls: boolean) => runKafka(config(broker, sasl('plain')), options({ credentials, ...withRules({ allowPlainWithoutTls }) }));
+    const ask = (allowPlainWithoutTls: boolean) => runKafka(config(broker, sasl('plain')), options({ auth: login, ...withRules({ allowPlainWithoutTls }) }));
     expect(await ask(false)).toMatchObject({ outcome: 'no_data', error: { code: 'plaintext_refused' } });
     expect(broker.frames).toEqual([]);
     expect((await ask(true)).outcome).toBe('ok');
   });
   it.each(['scram-sha-256', 'scram-sha-512'])('%s without TLS only when the caller allows it', async (mechanism) => {
     const broker = await cluster({ user });
-    const ask = (allowScramWithoutTls: boolean) => runKafka(config(broker, sasl(mechanism)), options({ credentials, ...withRules({ allowScramWithoutTls, allowPlainWithoutTls: true }) }));
+    const ask = (allowScramWithoutTls: boolean) => runKafka(config(broker, sasl(mechanism)), options({ auth: login, ...withRules({ allowScramWithoutTls, allowPlainWithoutTls: true }) }));
     expect(await ask(false)).toMatchObject({ outcome: 'no_data', error: { code: 'plaintext_refused' } });
     expect(broker.frames).toEqual([]);
     expect((await ask(true)).outcome).toBe('ok');
@@ -732,7 +762,7 @@ describe('SASL', () => {
   });
   it.each(['plain', 'scram-sha-256', 'scram-sha-512'])('%s: wrong password', async (mechanism) => {
     for (const denied of ['fail', 'no_data'] as const) {
-      const extra = { credentials: { ...credentials, password: 'wrong-password' }, ...withRules({ allowPlainWithoutTls: true, outcomes: { ...rules.outcomes, denied } }) };
+      const extra = { auth: `${user.name}:wrong-password`, ...withRules({ allowPlainWithoutTls: true, outcomes: { ...rules.outcomes, denied } }) };
       const { result } = await run({ user }, extra, sasl(mechanism));
       expect(result).toMatchObject({ outcome: denied,error: { code: 'auth_failed', params: {} } });
       expect(JSON.stringify(result)).not.toMatch(/wrong|password|mon/);
@@ -740,7 +770,7 @@ describe('SASL', () => {
   });
   it('wrong credentials are not offered to the other brokers', async () => {
     const [a, b] = [await cluster({ user }), await cluster({ user })];
-    const result = await runKafka(config(a, { brokers: [...a.bootstrap, ...b.bootstrap], ...sasl('scram-sha-256') }), options({ credentials: { username: 'x', password: 'y' } }));
+    const result = await runKafka(config(a, { brokers: [...a.bootstrap, ...b.bootstrap], ...sasl('scram-sha-256') }), options({ auth: 'x:y' }));
     expect(result.error?.code).toBe('auth_failed');
     expect(b.frames).toEqual([]);
   });
@@ -753,31 +783,31 @@ describe('SASL', () => {
     [9_999_999_999, 'bad_response'],
   ])('%i iterations', async (iterations, code) => {
     // Above the limit the fake never hashes either: it waits for a proof that must not come.
-    const { broker, result } = await run({ user, scram: { iterations } }, { credentials }, sasl('scram-sha-256'));
+    const { broker, result } = await run({ user, scram: { iterations } }, { auth: login }, sasl('scram-sha-256'));
     expect(result.error?.code).toBe(code);
     if (code !== undefined) expect(broker.frames.filter((f) => f.key === API.saslAuthenticate.key)).toHaveLength(1);
   });
   it('a server that does not know the password is not believed', async () => {
     // 32 bytes: for SHA-256 only the content is wrong, for SHA-512 the length as well.
     for (const mechanism of ['scram-sha-256', 'scram-sha-512']) {
-      const { broker, result } = await run({ user, scram: { wrongSignature: true } }, { credentials }, sasl(mechanism));
+      const { broker, result } = await run({ user, scram: { wrongSignature: true } }, { auth: login }, sasl(mechanism));
       expect(result).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'sasl' } } });
       expect(broker.frames.some((f) => f.key === API.metadata.key)).toBe(false);
     }
   });
   it.each(['other', 'same'] as const)('a nonce that does not continue ours (%s) is refused before the proof', async (nonce) => {
-    const { broker, result } = await run({ user, scram: { nonce } }, { credentials }, sasl('scram-sha-256'));
+    const { broker, result } = await run({ user, scram: { nonce } }, { auth: login }, sasl('scram-sha-256'));
     expect(result.error?.code).toBe('bad_response');
     expect(broker.frames.filter((f) => f.key === API.saslAuthenticate.key)).toHaveLength(1);
   });
   it.each(['', 'r=,s=,i=', 'r=abc', 'e=other-error', 'x'.repeat(9000), 'm=ext,r=a,s=YWJj,i=4096'])('the first answer of the server %#', async (text) => {
     const answer: Override = (f) => (f.key === 36 ? bodies.saslAuthenticate(0, Buffer.from(text)) : null);
-    expect((await run({ user }, { credentials }, sasl('scram-sha-256'), answer)).result.error?.code).toBe('bad_response');
+    expect((await run({ user }, { auth: login }, sasl('scram-sha-256'), answer)).result.error?.code).toBe('bad_response');
   });
   it('a mechanism the broker does not have', async () => {
-    const { result } = await run({ user }, { credentials }, sasl('scram-sha-256'), (f) => (f.key === 17 ? bodies.saslHandshake(33) : null));
+    const { result } = await run({ user }, { auth: login }, sasl('scram-sha-256'), (f) => (f.key === 17 ? bodies.saslHandshake(33) : null));
     expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'unsupported', params: { what: 'sasl' } } });
-    const loud = await run({ user }, { credentials, ...withOutcomes({ unsupported: 'fail' }) }, sasl('scram-sha-256'), (f) => (f.key === 17 ? bodies.saslHandshake(33) : null));
+    const loud = await run({ user }, { auth: login, ...withOutcomes({ unsupported: 'fail' }) }, sasl('scram-sha-256'), (f) => (f.key === 17 ? bodies.saslHandshake(33) : null));
     expect(loud.result.outcome).toBe('fail');
   });
   it('a broker that wants a login, and the check has none', async () => {
@@ -785,7 +815,7 @@ describe('SASL', () => {
   });
   it('a group named like the password is not shown', async () => {
     const groups = { [`events-${user.password}`]: { offsets: [['orders', 0, 0n]] as const } };
-    const { result } = await run({ user, groups }, { credentials }, sasl('scram-sha-256'));
+    const { result } = await run({ user, groups }, { auth: login }, sasl('scram-sha-256'));
     expect(result.payload).toMatchObject({ groups: [{ group: null }] });
     expect(JSON.stringify(result)).not.toContain(user.password);
   });
@@ -793,19 +823,24 @@ describe('SASL', () => {
 
 describe('TLS', () => {
   const certificate = testCertificate({ dns: ['b1'] });
+  const plain = { tls: true, sasl: 'plain', auth: { secret: 'a' } };
   it.each([
-    ['the CA of the options', certificate.cert, undefined],
+    ['the CA the config names', certificate.cert, undefined],
     ['another CA', testCertificate({ dns: ['b1'] }).cert, 'tls_verify_failed'],
     ['the built-in roots', null, 'tls_verify_failed'],
   ])('%s', async (_name, ca, code) => {
     const broker = await cluster({ user: { name: 'u', password: 'p' } }, undefined, certificate);
-    const result = await runKafka(config(broker, { sasl: 'plain', auth: { secret: 'a' } }), options({ tls: { ca }, credentials: { username: 'u', password: 'p' } }));
+    const result = await runKafka(config(broker, { ...plain, ...(ca === null ? {} : { ca: { secret: 'kafka-ca' } }) }), options({ ca, auth: LOGIN }));
     expect(result.error?.code).toBe(code);
     if (code !== undefined) expect(broker.frames).toEqual([]);
   });
+  it('a broker that speaks TLS, and a config without it: not a broker that works', async () => {
+    const broker = await cluster({}, undefined, certificate);
+    expect((await runKafka(config(broker), options())).outcome).toBe('fail');
+  });
   it('a broker advertised under a name that is not in its certificate gets no password', async () => {
     const broker = await cluster({ user: { name: 'u', password: 'p' }, advertised: (_n, port) => ({ host: 'evil', port }) }, undefined, certificate);
-    const result = await runKafka(config(broker, { sasl: 'plain', auth: { secret: 'a' } }), options({ tls: { ca: certificate.cert }, credentials: { username: 'u', password: 'p' } }));
+    const result = await runKafka(config(broker, { ...plain, ca: { secret: 'kafka-ca' } }), options({ ca: certificate.cert, auth: LOGIN }));
     expect(reasons(result)).toMatchObject({ brokers: 'too_few', lag: 'tls_verify_failed' });
     expect(broker.frames.filter((f) => f.key === API.saslAuthenticate.key)).toHaveLength(1);
   });
@@ -871,7 +906,7 @@ describe('protocol', () => {
     expect((await run({}, {}, {}, (f) => (f.key === 18 ? body : null))).result.outcome).toBe('ok');
   });
   it('a mechanism the broker answers about with another error is a failure', async () => {
-    const extra = { credentials: { username: 'u', password: 'p' } };
+    const extra = { auth: LOGIN };
     const { result } = await run({}, extra, { sasl: 'scram-sha-256', auth: { secret: 'a' } }, (f) => (f.key === 17 ? bodies.saslHandshake(-1) : null));
     expect(result).toMatchObject({ outcome: 'fail', error: { code: 'bad_response' } });
   });
@@ -955,11 +990,10 @@ describe('protocol', () => {
 
 describe('one deadline and abort for everything', () => {
   const silentAt = (key: number): Override => (f) => (f.key === key ? 'silent' : null);
-  const credentials = { username: 'u', password: 'p' };
   const cases: readonly (readonly [string, Partial<KafkaOptions>, object, Override])[] = [
     ['an approval that ignores its signal', { approve: () => new Promise(() => undefined) }, {}, () => null],
     ['versions', {}, {}, silentAt(18)],
-    ['login', { credentials }, { sasl: 'scram-sha-256', auth: { secret: 'a' } }, silentAt(36)],
+    ['login', { auth: LOGIN },{ sasl: 'scram-sha-256', auth: { secret: 'a' } }, silentAt(36)],
     ['topics', {}, {}, silentAt(3)],
     ['a frame that never ends', {}, {}, (f) => (f.key === 3 ? { raw: new Writer().int32(1000).int32(f.correlationId).done() } : null)],
   ];

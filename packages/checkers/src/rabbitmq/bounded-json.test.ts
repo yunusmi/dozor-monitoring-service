@@ -88,7 +88,7 @@ describe('what JSON.parse gets', () => {
     try {
       const result = await runRabbit(
         { mgmt_url: `http://127.0.0.1:${server.port}`, auth: { secret: 'mq' }, vhost: '/' },
-        { auth: { username: 'monitor', password: 'bounded-json-value' } },
+        { auth: 'monitor:bounded-json-value' },
         { ...RABBIT_OPTIONS, clock: { now: () => 1_800_000_000_000 }, dial: () => Promise.resolve({ ok: true, address: '127.0.0.1' }), timeoutMs: 10_000 },
       );
       return { result, texts: spy.mock.calls.map(([text]) => String(text)) };
@@ -239,7 +239,8 @@ describe('parseBoundedJson', () => {
       }
     }
     expect(valid).toBeGreaterThan(300);
-  });
+    // 40,000 texts: the default of 5 s is too short on a loaded machine
+  }, 60_000);
 
   it('reads own members only and tells null from absent', () => {
     const result = parse('{"a":null,"__proto__":{"b":1},"s":"x"}');

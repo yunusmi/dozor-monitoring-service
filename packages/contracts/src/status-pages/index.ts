@@ -47,10 +47,10 @@ const IdParams = z.strictObject({ id: Uuid });
 export const statusPagesList = defineEndpoint({ ...NONE, id: 'statusPages.list', method: 'GET', path: '/api/v1/status-pages', auth: USER, query: z.strictObject(pageQueryShape), response: Page(StatusPage), summary: 'Status pages' });
 
 /** Create a status page */
-export const statusPagesCreate = defineEndpoint({ ...NONE, id: 'statusPages.create', minRole: 'engineer', method: 'POST', path: '/api/v1/status-pages', auth: USER, body: CreateStatusPageRequest, response: StatusPage, summary: 'Create a status page' });
+export const statusPagesCreate = defineEndpoint({ ...NONE, id: 'statusPages.create', minRole: 'engineer', fieldRoles: { custom_domain: 'admin' }, method: 'POST', path: '/api/v1/status-pages', auth: USER, body: CreateStatusPageRequest, response: StatusPage, summary: 'Create a status page' });
 
 /** Change a status page */
-export const statusPagesUpdate = defineEndpoint({ ...NONE, id: 'statusPages.update', minRole: 'engineer', method: 'PATCH', path: '/api/v1/status-pages/{id}', auth: USER, params: IdParams, body: UpdateStatusPageRequest, response: StatusPage, summary: 'Change a status page' });
+export const statusPagesUpdate = defineEndpoint({ ...NONE, id: 'statusPages.update', minRole: 'engineer', fieldRoles: { custom_domain: 'admin' }, method: 'PATCH', path: '/api/v1/status-pages/{id}', auth: USER, params: IdParams, body: UpdateStatusPageRequest, response: StatusPage, summary: 'Change a status page' });
 
 /** Check the DNS proof of the custom domain */
 export const statusPagesVerifyDomain = defineEndpoint({ ...NONE, id: 'statusPages.verifyDomain', minRole: 'admin', method: 'POST', path: '/api/v1/status-pages/{id}/verify-domain', auth: USER, params: IdParams, response: VerifyDomainResult, status: 200, summary: 'Check the DNS proof of the custom domain' });

@@ -33,7 +33,7 @@ export function Drawer({ open, onClose, title, children, side = 'right', closeLa
     >
       <div className="dz-drawer-head">
         <h2 id={`${id}-title`} className="dz-drawer-title">{title}</h2>
-        {closeLabel !== undefined && <IconButton variant="ghost" label={closeLabel} icon={<X size={18} aria-hidden="true" />} onClick={onClose} />}
+        {closeLabel !== undefined && <IconButton variant="secondary" className="dz-drawer-close" label={closeLabel} icon={<X size={18} aria-hidden="true" />} onClick={onClose} />}
       </div>
       {children}
     </ModalSurface>

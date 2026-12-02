@@ -76,7 +76,7 @@ const subjects: readonly Subject[] = [
     run: (port, extra = {}) =>
       runRabbit(
         { mgmt_url: `${extra.tls === true ? 'https' : 'http'}://${extra.host ?? 'mq.example'}:${port}`, auth: { secret: 'mq' }, vhost: '/' },
-        { auth: { username: 'monitor', password: PASSWORD } },
+        { auth: `monitor:${PASSWORD}` },
         { ...RABBIT_OPTIONS, ...common(extra) },
       ),
     good: (socket) => socket.once('data', () => socket.write('HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n')),

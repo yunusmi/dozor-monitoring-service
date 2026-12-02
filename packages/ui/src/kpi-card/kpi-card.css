@@ -1,6 +1,7 @@
-.dz-kpi { display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--space-6); border-radius: var(--radius-md); background: var(--color-surface); }
-.dz-kpi-label { font-size: 11px; color: color-mix(in srgb, var(--color-text) 70%, transparent); }
-.dz-kpi-value { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 26px; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.dz-kpi-sub { font-size: 11px; color: color-mix(in srgb, var(--color-text) 70%, transparent); }
+/* Handoff A1: a .card with gap 6, label 12px neutral-400, value 26px/500, sub 12px neutral-400; an open-incident value is accent-200. */
+.dz-kpi { display: flex; flex-direction: column; gap: 6px; padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-surface); }
+.dz-kpi-label { font-size: 12px; color: var(--color-neutral-400); }
+.dz-kpi-value { font-size: 26px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.dz-kpi-sub { font-size: 12px; color: var(--color-neutral-400); }
 .dz-kpi-problem .dz-kpi-value { color: var(--color-accent-200); }
-.dz-kpi-problem { box-shadow: 0 0 0 1px var(--color-accent); }
+@media (forced-colors: active) { .dz-kpi { border: 1px solid CanvasText; } }

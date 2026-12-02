@@ -1,0 +1,9 @@
+// Paths for a direct call of sequelize-cli. The db:* scripts replace this file and pass a generated config of their own; the config named
+// here holds no connection and throws when it is loaded.
+const path = require('node:path');
+
+module.exports = {
+  config: path.resolve(__dirname, 'config', 'config.cjs'),
+  'migrations-path': path.resolve(__dirname, 'migrations'),
+  'seeders-path': path.resolve(__dirname, 'seeders'),
+};

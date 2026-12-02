@@ -11,6 +11,8 @@ export interface FakeRedisOptions {
   readonly tlsMaxVersion?: 'TLSv1.2' | 'TLSv1.3';
   // When set, every command except AUTH needs a successful AUTH first.
   readonly password?: string;
+  // An ACL user: AUTH needs this name with the password.
+  readonly username?: string;
   // Commands (upper case) answered with -NOPERM, as an ACL user without the right would get.
   readonly denied?: readonly string[];
   // Raw INFO text (without the bulk string framing); defaults to a healthy instance.
@@ -106,10 +108,11 @@ export async function startFakeRedis(options: FakeRedisOptions = {}): Promise<Fa
         const name = first.toUpperCase();
         commands.push([name, ...rest]);
         if (name === 'AUTH') {
+          const user = rest.length === 2 ? rest[0] : 'default';
           const pass = rest.length === 2 ? rest[1] : rest[0];
           if (options.password === undefined) {
             socket.write('-ERR AUTH <password> called without any password configured for the default user.\r\n');
-          } else if (pass === options.password) {
+          } else if (pass === options.password && user === (options.username ?? 'default')) {
             authed = true;
             socket.write('+OK\r\n');
           } else {

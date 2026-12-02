@@ -288,6 +288,22 @@ describe('a scrape', () => {
 describe('TLS', () => {
   const good = testCertificate({ dns: ['node.test'], ips: ['127.0.0.9'] });
   const body = http(200, scrape());
+  /** The config names a CA exactly when the options have its value. */
+  const secure = (port: number, ca: string | null, url = `https://node.test:${port}/metrics`) => ({ ...NODE_SAMPLE, url, ...(ca === null ? {} : { ca: { secret: 'node-ca' } }) });
+  it.each([
+    ['secret_missing', { ca: { secret: 'node-ca' } }, null],
+    ['options_invalid', {}, good.cert],
+  ])('%s: the CA of the options and of the config disagree, nothing is sent', async (code, change, ca) => {
+    const hook = loopback();
+    const result = await runNode({ ...NODE_SAMPLE, url: 'https://node.test:1/', ...change }, options({ ca, approve: hook.approve }));
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code, params: { field: 'ca' } } });
+    expect(hook.asked).toEqual([]);
+  });
+  it('a CA is for an https url: refused when it is saved and when it runs', async () => {
+    const bad = { ...NODE_SAMPLE, ca: { secret: 'node-ca' } };
+    expect(nodeConfigProblem(bad)).toMatchObject({ code: 'config_invalid', params: { field: 'ca' } });
+    expect((await runNode(bad, options({ ca: good.cert }))).error).toMatchObject({ code: 'config_invalid', params: { field: 'ca' } });
+  });
 
   it.each([
     ['the configured CA', good, good.cert, undefined],
@@ -302,7 +318,8 @@ describe('TLS', () => {
       heads += 1;
       s.end(body);
     }, certificate);
-    const result = await runNode(config(port, '/metrics', 'https'), options({ ca: ca === 'own' ? certificate.cert : ca }));
+    const value = ca === 'own' ? certificate.cert : ca;
+    const result = await runNode(secure(port, value), options({ ca: value }));
     if (code === undefined) expect(result.error).toBeNull();
     else {
       expect(result).toMatchObject({ outcome: 'fail', error: { code } });
@@ -322,7 +339,7 @@ describe('TLS', () => {
 
   it('an address in the url is checked as an address of the certificate', async () => {
     const port = await serve((_head, s) => s.end(body), good);
-    const ask = (host: string) => runNode({ ...NODE_SAMPLE, url: `https://${host}:${port}/` }, options({ ca: good.cert }));
+    const ask = (host: string) => runNode(secure(port, good.cert, `https://${host}:${port}/`), options({ ca: good.cert }));
     expect((await ask('127.0.0.9')).error).toBeNull();
     // Dialled is 127.0.0.1 in both cases.
     expect((await ask('127.0.0.8')).error?.code).toBe('tls_verify_failed');
@@ -340,7 +357,7 @@ describe('TLS', () => {
     const bundle = Array.from({ length: 20 }, (_v, i) => testCertificate({ cn: `ca ${i}` }).cert).join('') + good.cert;
     expect(bundle.length).toBeGreaterThan(8192);
     const port = await serve((_head, s) => s.end(body), good);
-    expect((await runNode(config(port, '/metrics', 'https'), options({ ca: bundle }))).error).toBeNull();
+    expect((await runNode(secure(port, bundle), options({ ca: bundle }))).error).toBeNull();
   });
 });
 
@@ -432,7 +449,7 @@ describe('one deadline and abort for everything', () => {
     const certificate = testCertificate({ dns: ['node.test'] });
     const port = await serve((_head, s) => s.end(http(200, scrape())), certificate);
     const hook = loopback();
-    const result = await runNode({ ...NODE_SAMPLE, url: `https://node.test.:${port}/` }, options({ ca: certificate.cert, approve: hook.approve }));
+    const result = await runNode({ ...NODE_SAMPLE, url: `https://node.test.:${port}/`, ca: { secret: 'node-ca' } }, options({ ca: certificate.cert, approve: hook.approve }));
     expect(result.error).toBeNull();
     expect(hook.asked).toEqual([{ host: 'node.test', port }]);
   });

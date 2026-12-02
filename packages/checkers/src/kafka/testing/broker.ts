@@ -7,7 +7,17 @@ import type { TestServer } from '../../node/shared/testing/server.ts';
 import type { TestCertificate } from '../../node/shared/testing/x509.ts';
 import { API, Writer } from '../wire.ts';
 
-export const KAFKA_SAMPLE = { brokers: ['k1:9092', 'k2:9092'], sasl: 'plain', auth: { secret: 'kafka-auth' }, groups: 'events-*', max_lag: 5000 };
+export const KAFKA_SAMPLE = {
+  brokers: ['k1:9092', 'k2:9092'],
+  tls: false,
+  min_brokers: 1,
+  sasl: 'plain',
+  auth: { secret: 'kafka-auth' },
+  groups: 'events-*',
+  max_lag: 5000,
+};
+/** A config without SASL, for one cluster of the tests. */
+export const plainConfig = (brokers: readonly string[], extra: object = {}): object => ({ brokers, tls: false, min_brokers: 1, groups: 'events-*', max_lag: 5000, ...extra });
 
 export interface FakePartition {
   /** Its number when it is not its position. */

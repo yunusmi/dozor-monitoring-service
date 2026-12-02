@@ -102,7 +102,15 @@ const any =
     return found.includes('fail') ? 'fail' : found.includes('no_data') ? 'no_data' : 'ok';
   };
 
-type State = readonly [name: string, change: Partial<World>, meaning: Meaning, rules?: Partial<KafkaRules>];
+/** `minBrokers`: `min_brokers` of the config, 1 when it is not given. */
+type State = readonly [name: string, change: Partial<World>, meaning: Meaning, minBrokers?: number];
+const configOf = (w: World, minBrokers = 1): object => ({
+  brokers: Array.from({ length: minBrokers }, () => 'k:1'),
+  tls: false,
+  min_brokers: minBrokers,
+  groups: w.mask,
+  max_lag: 9,
+});
 const failure = (code: FailureCode): CheckFailure => new CheckFailure(code);
 /** The codes a broker can end in. */
 const DEAD = ['address_unavailable', 'bad_response', 'connection_closed', 'connection_refused', 'connect_failed', 'internal_error', 'timeout', 'tls_failed', 'tls_verify_failed', 'unreachable'] as const;
@@ -121,9 +129,9 @@ const STATES: readonly State[] = [
 
   // brokers
   ['no broker in the list', { brokers: 0, topics: [] }, fail],
-  ['fewer brokers than wanted', {}, fail, { minBrokers: 3 }],
-  ...DEAD.map((code): State => [`a broker that is needed is down: ${code}`, { fails: { groups: failure(code) } }, fail, { minBrokers: 2 }]),
-  ...DOUBT.map(([code, meaning]): State => [`a broker that is needed is in doubt: ${code}`, { fails: { groups: failure(code) } }, meaning, { minBrokers: 2 }]),
+  ['fewer brokers than wanted', {}, fail, 3],
+  ...DEAD.map((code): State => [`a broker that is needed is down: ${code}`, { fails: { groups: failure(code) } }, fail, 2]),
+  ...DOUBT.map(([code, meaning]): State => [`a broker that is needed is in doubt: ${code}`, { fails: { groups: failure(code) } }, meaning, 2]),
 
   // groups
   ...CODES.map(([code, meaning]): State => [`the list of groups of one broker: ${code}`, { groupsErrorOf: 2, fails: { groups: failure(code) } }, meaning]),
@@ -197,23 +205,22 @@ const STATES: readonly State[] = [
 ];
 
 describe('every state against every value of the rules', () => {
-  it.each(STATES.map(([name, ...state]) => [name, state] as const))('%s', async (_name, [change, meaning, extra]) => {
+  it.each(STATES.map(([name, ...state]) => [name, state] as const))('%s', async (_name, [change, meaning, minBrokers]) => {
     const w: World = { ...world, ...change };
-    for (const base of ALL_RULES) {
-      const rules: KafkaRules = { ...base, ...extra };
-      const options = { timeoutMs: 60_000, approve: () => Promise.resolve(null), tls: null, credentials: null, rules };
+    for (const rules of ALL_RULES) {
+      const options = { timeoutMs: 60_000, approve: () => Promise.resolve(null), auth: null, ca: null, rules };
       // A partition without an offset has 10 records.
-      const result = await runKafka({ brokers: ['k:1'], groups: w.mask, max_lag: 9 }, options, () => readerOf(w));
+      const result = await runKafka(configOf(w, minBrokers), options, () => readerOf(w));
       const expected = meaning(rules);
       expect([result.outcome, rules, result.conditions]).toEqual([expected === 'ignore' ? 'ok' : expected, rules, result.conditions]);
     }
   });
   it('with every rule on fail only a complete correct answer is ok, and only what never alerts is no data', async () => {
     const seen: Record<string, string[]> = { ok: [], no_data: [], fail: [] };
-    for (const [name, change, , extra] of STATES) {
-      const options = { timeoutMs: 60_000, approve: () => Promise.resolve(null), tls: null, credentials: null, rules: { ...strict, underReplicated: 'fail' as const, ...extra } };
+    for (const [name, change, , minBrokers] of STATES) {
+      const options = { timeoutMs: 60_000, approve: () => Promise.resolve(null), auth: null, ca: null, rules: { ...strict, underReplicated: 'fail' as const } };
       const w: World = { ...world, ...change };
-      seen[(await runKafka({ brokers: ['k:1'], groups: w.mask, max_lag: 9 }, options, () => readerOf(w))).outcome]?.push(name);
+      seen[(await runKafka(configOf(w, minBrokers), options, () => readerOf(w))).outcome]?.push(name);
     }
     expect(seen.ok).toEqual([
       'healthy',

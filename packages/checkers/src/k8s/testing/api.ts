@@ -4,7 +4,17 @@ import { http, listen, onRequest } from '../../node/shared/testing/server.ts';
 import type { TestServer } from '../../node/shared/testing/server.ts';
 import type { TestCertificate } from '../../node/shared/testing/x509.ts';
 
-export const K8S_SAMPLE = { namespace: 'prod', selector: 'app=api', max_restarts_10m: 3 };
+export const K8S_SAMPLE = {
+  api_url: 'https://k8s.test',
+  token: { secret: 'k8s-token' },
+  ca: { secret: 'k8s-ca' },
+  namespace: 'prod',
+  selector: 'app=api',
+  min_ready_pct: 100,
+  max_restarts_10m: 3,
+};
+/** The sample for the fake API server at `port`. */
+export const k8sConfig = (port: number, extra: object = {}): object => ({ ...K8S_SAMPLE, api_url: `https://k8s.test:${port}`, ...extra });
 export const TOKEN = 'token-of-the-check';
 /** Time of the fake API server. */
 export const SERVER_NOW = Date.UTC(2026, 11, 1, 12, 0, 0);

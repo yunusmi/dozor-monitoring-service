@@ -1,9 +1,8 @@
 // SASL PLAIN and SCRAM (RFC 5802, as Kafka uses it: names and passwords are plain UTF-8 bytes, no channel binding).
 import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { isCleanText } from '@dozor/contracts/common';
+import { isCleanText, parseLoginSecret } from '@dozor/contracts/common';
 import { CheckFailure } from '../node/shared/failure.ts';
-import { isRecord } from '../node/shared/result.ts';
 
 export type Mechanism = 'plain' | 'scram-sha-256' | 'scram-sha-512';
 
@@ -26,10 +25,15 @@ const derive = promisify(pbkdf2);
 const usable = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_LENGTH && isCleanText(value);
 
-/** Throws when they could never be sent; also asked when the secret is saved. */
+/**
+ * The value of a `login` secret, `username:password` as the contract reads it (the name ends at the first colon). Throws
+ * when they could never be sent; also asked when the secret is saved.
+ */
 export function readCredentials(value: unknown): Credentials {
-  if (!isRecord(value)) throw new CheckFailure('secret_missing', { field: 'credentials' });
-  const { username, password } = value;
+  if (typeof value !== 'string' || value === '') throw new CheckFailure('secret_missing', { field: 'auth' });
+  const login = parseLoginSecret(value);
+  if (login === null) throw new CheckFailure('options_invalid', { field: 'auth' });
+  const { username, password } = login;
   if (!usable(username)) throw new CheckFailure('options_invalid', { field: 'username' });
   if (!usable(password)) throw new CheckFailure('options_invalid', { field: 'password' });
   return { username, password };

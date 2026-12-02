@@ -290,7 +290,7 @@ interface Answer {
   readonly tlsVersion: string | null;
 }
 
-async function ask(password: string | null, socket: Socket, scope: SocketScope, deadline: Deadline): Promise<Answer> {
+async function ask(login: { readonly username: string | null; readonly password: string } | null, socket: Socket, scope: SocketScope, deadline: Deadline): Promise<Answer> {
   const guard = new RedisGuard();
   const stream = scope.add(new GuardedStream(socket, guard));
   // a server that refuses us (too many clients, protected mode) says so before any command and closes
@@ -324,7 +324,12 @@ async function ask(password: string | null, socket: Socket, scope: SocketScope, 
   };
   try {
     await deadline.race(client.connect());
-    if (password !== null && (await run('auth', 'status', () => client.auth(password))) !== 'OK') throw new RedisFailure('bad_response');
+    if (login !== null) {
+      // AUTH user password (Redis 6 ACL) or AUTH password (the default user)
+      const { username, password } = login;
+      const reply = await run('auth', 'status', () => (username === null ? client.auth(password) : client.auth(username, password)));
+      if (reply !== 'OK') throw new RedisFailure('bad_response');
+    }
     if ((await run('ping', 'status', () => client.ping())) !== 'PONG') throw new RedisFailure('bad_response');
     const info = await run('info', 'bulk', () => client.info());
     return { info, tlsVersion: socket instanceof TLSSocket ? socket.getProtocol() : null };
@@ -399,13 +404,12 @@ export async function runRedis(config: unknown, secrets: RedisSecrets, options: 
     const ca = cfg.ca === undefined ? null : secret('ca', secrets.ca);
 
     const address = await approveTarget({ host: bareHost(cfg.host), port: cfg.port }, options.dial, deadline);
-    // the contract has no key to switch the verification off for redis, so it is always on
-    const settings = { host: cfg.host, verify: true, minVersion: options.tlsMinVersion, ca };
+    const settings = { host: cfg.host, verify: cfg.reject_unauthorized, minVersion: options.tlsMinVersion, ca };
     const context = cfg.tls ? secureContext(settings) : null;
     if (cfg.tls && context === null) throw new RedisFailure('secret_invalid', { field: 'ca' });
     const tcp = await openTcp(scope, address, cfg.port, deadline);
     const socket = context === null ? tcp : await startTls(scope, tcp, context, settings, deadline);
-    const answer = await ask(password, socket, scope, deadline);
+    const answer = await ask(password === null ? null : { username: cfg.username ?? null, password }, socket, scope, deadline);
 
     const info = parseInfo(answer.info, leakForms([password ?? undefined]));
     const source = info.run_id === null ? null : sourceDigest(cfg, info.run_id);

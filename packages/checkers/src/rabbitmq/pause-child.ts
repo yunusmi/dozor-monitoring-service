@@ -52,7 +52,7 @@ await new Promise((resolve) => setTimeout(resolve, 50));
 pause = 0;
 const result = await runRabbit(
   { mgmt_url: `http://127.0.0.1:${address.port}`, auth: { secret: 'mq' }, vhost: '/' },
-  { auth: { username: 'monitor', password: 'pause-test-value' } },
+  { auth: 'monitor:pause-test-value' },
   {
     ...RABBIT_OPTIONS,
     // the largest limits the checker allows

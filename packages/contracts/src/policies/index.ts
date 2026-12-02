@@ -49,7 +49,9 @@ export const UpdatePolicyRequest = z.strictObject({
 /** `POST .../simulate`: when the incident would start (API.md gives no body). */
 export const SimulateRequest = z.strictObject({ start_at: Timestamp.optional() });
 export const SimulatedStep = z.object({ at: Timestamp, targets: list(Target, MAX_TARGETS) });
-export const SimulateResponse = list(SimulatedStep, 200);
+/** Every step of every cycle: the steps of a policy times its repeats plus the first run (20 x 21 = 420). */
+export const MAX_SIMULATED_STEPS = LIMITS.policySteps * (LIMITS.policyRepeats + 1);
+export const SimulateResponse = list(SimulatedStep, MAX_SIMULATED_STEPS);
 
 const IdParams = z.strictObject({ id: Uuid });
 

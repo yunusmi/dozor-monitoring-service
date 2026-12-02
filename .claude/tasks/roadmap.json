@@ -281,7 +281,7 @@
     },
     {
       "id": "Q-48",
-      "text": "Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email Also: mask shows the last 4 characters, Telegram webhook secret at least 32, IP addresses and names are not hidden in logs, limits of redaction",
+      "text": "Crypto decisions to confirm: ENCRYPTION_KEY format, token prefixes, webhook secret at least 16 bytes, email code purposes login and change-email Also: mask shows the last 4 characters, Telegram webhook secret at least 32, IP addresses and names are not hidden in logs, limits of redaction. From T-028 round 3: inside brackets the names of an object decide for all its values; params: hides only to the end of its line (a multi-line own parameter shows its later lines); record+errors, original+detail and a copied Sequelize...Error name count as two marks; {message, path, value} alone stays readable; path counts as a field name except URL paths; reserve 32 KiB of text and 2M steps",
       "status": "open"
     },
     {
@@ -1300,7 +1300,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -1313,7 +1313,8 @@
         "merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK",
         "55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction",
         "810b196 on the branch: B1 and follow-ups 1, 3, 4, 5, 8; 1100 tests, gate GREEN in the branch (agent's report); follow-ups 2, 6, 7, 9 open",
-        "owner, 2026-12-02: block lifted; fixes of the last review round"
+        "owner, 2026-12-02: block lifted; fixes of the last review round",
+        "5d546ca: X1, X2, stripped copies, reserve, follow-ups 2, 6, 7, differential test against 55a9d33 (12,960 texts); 1234 crypto tests (agent's report); gate red only on the database tooling timeout, fixed on main"
       ],
       "review": "extra round: B1 fixed, X1 and X2 block",
       "blockers": [

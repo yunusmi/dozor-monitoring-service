@@ -1,9 +1,11 @@
 // Redaction of structured values for logs. The result is a plain copy safe for JSON.stringify.
 // No code of the value runs: no getters, no toJSON, no iterators, no proxy traps.
 import { types } from 'node:util';
-import { isHarmlessCode, keyRule } from './keys.ts';
+import { databaseShape, fieldAction, redactSql } from './database.ts';
+import { isHarmlessCode, keyRule, nameRule, pairRole, passwordOptions, type KeyRule } from './keys.ts';
 import { REDACTED, Secret } from './secret.ts';
-import { MAX_TEXT_LENGTH, redactText, TRUNCATED } from './text.ts';
+import { MAX_TEXT_LENGTH, redactTextMetered, TRUNCATED } from './text.ts';
+import { lastPemEvent } from './values.ts';
 
 export interface RedactOptions {
   /** Exact names that are safe although they look sensitive, for example `secretId`. Their values are still scanned. */
@@ -30,17 +32,29 @@ interface Limits {
 interface State {
   readonly ancestors: Set<object>;
   nodes: number;
-  /** Characters scanned so far. */
+  /** Characters scanned and character visits made so far. */
   chars: number;
+  steps: number;
+  /** Above zero inside an error: the reserve may be used. */
+  errors: number;
 }
 
-/** Characters of all strings of one value: the time of a call is bounded by this. */
-const MAX_SCANNED_CHARS = 262_144;
+/** Bounds of one call over all its strings: the time of a call follows from them. */
+export const MAX_SCANNED_CHARS = 65_536;
+export const MAX_STEPS = 6_000_000;
+/** Kept back for errors: the reason of a log record must survive whatever else is in it. */
+export const RESERVE_CHARS = 32_768;
+export const RESERVE_STEPS = 2_000_000;
+/** One string of an error paid from the reserve may take at most this: ordinary text of 2 KiB needs far less, so about thirty strings fit. */
+const RESERVE_STRING_STEPS = 65_536;
+const RESERVE_NODES = 64;
+/** Message and stack fit into the reserve. */
+const MAX_ERROR_TEXT = 8_192;
+/** A text of an error paid from the reserve: one error may not take the reserve of the others. */
+const RESERVE_ERROR_TEXT = 2_048;
 const MAX_KEY_CHARS = 128;
 const UNSERIALIZABLE = '[unserializable]';
-/** Keys of `{name: 'Authorization', value: '...'}` and `{k: 'Authorization', v: '...'}` (headers of checks). */
-const NAME_KEYS = ['name', 'key', 'k', 'header'] as const;
-const VALUE_KEYS: ReadonlySet<string> = new Set(['value', 'values', 'v', 'val']);
+const MODEL = '[model]';
 
 function limit(name: string, value: number | undefined, fallback: number, max: number): number {
   if (value === undefined) return fallback;
@@ -76,11 +90,37 @@ function cut(text: string, max: number): string {
 }
 
 function scan(text: string, max: number, state: State): string {
-  state.chars += Math.min(text.length, MAX_TEXT_LENGTH);
-  return state.chars > MAX_SCANNED_CHARS ? TRUNCATED : cut(redactText(text), max);
+  const isInError = state.errors > 0;
+  const isFromReserve = state.chars + MAX_ERROR_TEXT > MAX_SCANNED_CHARS - RESERVE_CHARS;
+  const errorText = isFromReserve ? RESERVE_ERROR_TEXT : MAX_ERROR_TEXT;
+  const length = Math.min(text.length, isInError ? errorText : MAX_TEXT_LENGTH);
+  const maxChars = MAX_SCANNED_CHARS - (isInError ? 0 : RESERVE_CHARS);
+  const maxSteps = MAX_STEPS - (isInError ? 0 : RESERVE_STEPS);
+  if (state.chars + length > maxChars || state.steps >= maxSteps) return TRUNCATED;
+  state.chars += length;
+  // A string may not cost more than what is left of its part of the budget: the reserve stays for the errors.
+  const isStepsFromReserve = isInError && state.steps >= MAX_STEPS - RESERVE_STEPS;
+  const share = Math.min(maxSteps - state.steps, isStepsFromReserve ? RESERVE_STRING_STEPS : Number.POSITIVE_INFINITY);
+  const result = redactTextMetered(text, length, share);
+  state.steps += result.steps;
+  return cut(result.text, max);
+}
+
+/** Work outside the text redaction that is paid from the same budget: false when it cannot be paid. */
+function pay(state: State, steps: number): boolean {
+  const maxSteps = MAX_STEPS - (state.errors > 0 ? 0 : RESERVE_STEPS);
+  if (state.steps + steps > maxSteps) return false;
+  state.steps += steps;
+  return true;
+}
+
+/** A name that cannot hold a secret: short, or only letters. It costs nothing, so that a large record keeps its structure. */
+function isPlainKey(key: string): boolean {
+  return /^(?:[A-Za-z0-9_$-]{1,12}|[A-Za-z][A-Za-z_]{0,31})$/.test(key);
 }
 
 function shownKey(key: string, state: State): string {
+  if (isPlainKey(key)) return key;
   return key.length > MAX_KEY_CHARS ? TRUNCATED : scan(key, MAX_KEY_CHARS, state);
 }
 
@@ -89,10 +129,12 @@ function put(target: Record<string, unknown>, key: string, value: unknown): void
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
 }
 
+/** Strings and numbers that are not an error code; a list of codes goes as a whole, objects are scanned as usual. */
 function redactCode(value: unknown): boolean {
   if (typeof value === 'number' || typeof value === 'bigint') return !isHarmlessCode(String(value));
-  // Structures are scanned as usual, plain text is hidden unless it looks like an error code.
-  return typeof value === 'string' && !isHarmlessCode(value);
+  if (typeof value === 'string') return !isHarmlessCode(value);
+  if (types.isProxy(value)) return true;
+  return Array.isArray(value) || types.isMap(value) || types.isSet(value);
 }
 
 /** A value without content cannot leak anything and says whether a secret is set. */
@@ -100,57 +142,175 @@ function isContentless(value: unknown): boolean {
   return value === undefined || value === null || typeof value === 'boolean';
 }
 
-function redactEntry(key: string, value: unknown, depth: number, limits: Limits, state: State): unknown {
-  if (!limits.allowKeys.has(key) && !isContentless(value)) {
-    const rule = keyRule(key);
-    if (rule === 'secret' || (rule === 'code' && redactCode(value))) return REDACTED;
-    if (key.toLowerCase() === 'codes' && Array.isArray(value)) return REDACTED;
-  }
-  return walk(value, depth, limits, state);
+function hides(rule: KeyRule, value: unknown): boolean {
+  return !isContentless(value) && (rule === 'secret' || (rule === 'code' && redactCode(value)));
 }
 
-/** One word only: a sentence of a log call (`['password reset sent', {...}]`) is not a name. */
-function announcesSecret(value: unknown): boolean {
-  return typeof value === 'string' && /^\S{1,64}$/.test(value) && keyRule(value.replace(/^-{1,2}/, '')) === 'secret';
+function redactEntry(key: string, value: unknown, depth: number, limits: Limits, state: State): unknown {
+  if (!limits.allowKeys.has(key) && hides(keyRule(key), value)) return REDACTED;
+  return walk(value, depth, limits, state, key);
+}
+
+/** The rule of an element that names the next one. One word only: a sentence of a log call (`['password reset sent', {...}]`) is not a name. */
+function elementRule(value: unknown): KeyRule {
+  return typeof value === 'string' && /^\S{1,64}$/.test(value) ? nameRule(value) : 'plain';
 }
 
 /** `allowKeys` does not apply here: a header list has no keys of its own. */
-function namesSecret(target: object): boolean {
-  return NAME_KEYS.some((key) => {
-    const name = ownData(target, key);
-    return typeof name === 'string' && keyRule(name) === 'secret';
-  });
-}
-
-function redactObject(target: object, depth: number, limits: Limits, state: State, extra: readonly string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const hidesValue = namesSecret(target);
-  const keys = [...new Set([...extra, ...Object.keys(target)])];
-  for (const key of keys.slice(0, limits.maxEntries)) {
-    const value = ownData(target, key);
-    const hidden = hidesValue && VALUE_KEYS.has(key.toLowerCase()) && !isContentless(value);
-    put(out, shownKey(key, state), hidden ? REDACTED : redactEntry(key, value, depth, limits, state));
+function pairRule(target: object, keys: readonly string[]): KeyRule {
+  let rule: KeyRule = 'plain';
+  for (const key of keys) {
+    const value = pairRole(key) === 'name' ? ownData(target, key) : undefined;
+    // A path of a validation issue (`["user", "password"]`) names the field by its last part.
+    const name = Array.isArray(value) ? (value.at(-1) as unknown) : value;
+    // A path of a URL (`/api/v1/secrets`) is not the name of a field.
+    if (typeof name !== 'string' || name.startsWith('/')) continue;
+    const found = nameRule(name);
+    if (found === 'secret') return found;
+    if (found === 'code') rule = found;
   }
-  if (keys.length > limits.maxEntries) put(out, TRUNCATED, keys.length - limits.maxEntries);
-  return out;
+  return rule;
 }
 
-function redactError(error: object, depth: number, limits: Limits, state: State): Record<string, unknown> {
-  const own = ['message', 'stack', 'cause', 'errors'].filter((key) => Object.hasOwn(error, key));
+/**
+ * Private keys kept as lines: the strings between the BEGIN and the END line of one container. Without an END everything after
+ * BEGIN is hidden, without a BEGIN everything before END.
+ */
+function pemMask(values: readonly unknown[], state: State): readonly boolean[] {
+  const mask = values.map(() => false);
+  // Could be a line of a key: base64, an empty line, or a header line of an encrypted PEM (`Proc-Type: 4,ENCRYPTED`).
+  const isKeyLine = (value: unknown): boolean =>
+    typeof value === 'string' && value.length <= 4096 && (/^\s*[A-Za-z0-9+/]*={0,2}\s*$/.test(value) || /^(?:Proc-Type|DEK-Info|Comment): /.test(value));
+  // Is a line of a key without an END to prove it: long, or with a character that words do not have. `note` is not.
+  const isSureKeyLine = (value: string): boolean =>
+    /^(?:Proc-Type|DEK-Info|Comment): /.test(value) || ((value.trim().length >= 16 || /[0-9+/=]/.test(value)) && isKeyLine(value));
+  let open = false;
+  /** Lines after a BEGIN that are hidden only if an END follows. */
+  let pending: number[] = [];
+  for (const [index, value] of values.entries()) {
+    if (typeof value !== 'string') continue;
+    // Only lines of key material follow a BEGIN: a BEGIN in a field of its own cannot hide the fields after it.
+    open &&= isKeyLine(value) || value.includes('-----END');
+    if (!open) pending = [];
+    if (open && !value.includes('-----END') && !isSureKeyLine(value)) pending.push(index);
+    else mask[index] = open;
+    if (!value.includes('PRIVATE KEY')) continue;
+    const text = value.slice(0, MAX_TEXT_LENGTH);
+    if (!pay(state, text.length)) {
+      mask[index] = true;
+      continue;
+    }
+    const event = lastPemEvent(text);
+    if (event === 'begin') open = true;
+    if (event === 'end') {
+      for (const line of pending) mask[line] = true;
+      pending = [];
+      if (!open && !value.includes('-----BEGIN')) {
+        // The lines of key material right before an END without a BEGIN.
+        for (let i = index - 1; i >= 0 && isKeyLine(values[i]); i -= 1) mask[i] = true;
+      }
+      open = false;
+    }
+  }
+  return mask;
+}
+
+/** `{type: 'Buffer', data: [...]}`: a Buffer after JSON.parse. */
+function isSerializedBuffer(target: object): boolean {
+  return ownData(target, 'type') === 'Buffer' && Array.isArray(ownData(target, 'data'));
+}
+
+function redactObject(
+  target: object, depth: number, limits: Limits, state: State, parentKey: string, isError: boolean,
+): Record<string, unknown> | string {
+  const shape = databaseShape(target, parentKey, isError, ownData);
+  if (shape.isModel) return MODEL;
+  if (isSerializedBuffer(target)) return '[binary]';
   const out: Record<string, unknown> = {};
-  put(out, 'name', scan(inheritedString(error, 'name') ?? 'Error', MAX_KEY_CHARS, state));
-  for (const [key, value] of Object.entries(redactObject(error, depth, limits, state, own))) put(out, key, value);
+  const extra = isError ? ['message', 'stack', 'cause', 'errors'].filter((key) => Object.hasOwn(target, key)) : [];
+  const all = [...new Set([...extra, ...Object.keys(target)])];
+  const keys = all.slice(0, limits.maxEntries);
+  const values = keys.map((key) => ownData(target, key));
+  const rule = pairRule(target, keys);
+  const pem = pemMask(values, state);
+  for (const [index, key] of keys.entries()) {
+    const value = values[index];
+    const isObject = typeof value === 'object' && value !== null && !types.isProxy(value);
+    const action = fieldAction(key, shape, { isObject, isList: isObject && Array.isArray(value), text: value });
+    let shown: unknown;
+    if (pem[index] === true || (pairRole(key) === 'value' && hides(rule, value))) shown = REDACTED;
+    else if (action === 'hide' && !isContentless(value)) shown = REDACTED;
+    else if (action === 'sql' && typeof value === 'string') shown = sqlOf(value, limits, state);
+    else if (action === 'values-only' && isObject) shown = hiddenValues(value, limits, state);
+    else shown = redactEntry(key, value, depth, limits, state);
+    put(out, shownKey(key, state), shown);
+  }
+  if (all.length > limits.maxEntries) put(out, TRUNCATED, all.length - limits.maxEntries);
   return out;
 }
 
-/** An element after a name is its value: `['--password', 'x']`, rawHeaders `['Cookie', 'x', ...]`, `[['token', 'x']]`. */
-function redactArray(target: readonly unknown[], depth: number, limits: Limits, state: State): unknown[] {
+function sqlOf(value: string, limits: Limits, state: State): string {
+  const sql = value.slice(0, MAX_TEXT_LENGTH);
+  return pay(state, sql.length * 4) ? scan(redactSql(sql), limits.maxString, state) : TRUNCATED;
+}
+
+/** The names of the colliding fields without their values. */
+function hiddenValues(target: object, limits: Limits, state: State): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(target).slice(0, limits.maxEntries)) put(out, shownKey(key, state), REDACTED);
+  return out;
+}
+
+/** Message and name of a DOMException (AbortError) are getters of the prototype; null for any other object. */
+function domException(target: object): { readonly name: unknown; readonly message: unknown } | null {
+  let current: object | null = target;
+  for (let i = 0; current !== DOMException.prototype; i += 1) {
+    if (current === null || types.isProxy(current) || i >= 8) return null;
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  try {
+    return { name: Reflect.get(DOMException.prototype, 'name', target), message: Reflect.get(DOMException.prototype, 'message', target) };
+  } catch {
+    // The intrinsic getters refuse an object that only inherits from the prototype: it is shown as an ordinary object.
+    return null;
+  }
+}
+
+function redactError(error: object, depth: number, limits: Limits, state: State, parentKey: string): Record<string, unknown> | string {
+  state.errors += 1;
+  const out = errorFields(error, depth, limits, state, parentKey);
+  state.errors -= 1;
+  return out;
+}
+
+function errorFields(error: object, depth: number, limits: Limits, state: State, parentKey: string): Record<string, unknown> | string {
+  const fields = redactObject(error, depth, limits, state, parentKey, true);
+  if (typeof fields === 'string') return fields;
+  const dom = domException(error);
+  const out: Record<string, unknown> = {};
+  const name = dom === null ? (inheritedString(error, 'name') ?? 'Error') : dom.name;
+  put(out, 'name', typeof name === 'string' ? shownKey(name, state) : 'Error');
+  if (dom !== null && typeof dom.message === 'string') put(out, 'message', scan(dom.message, limits.maxString, state));
+  for (const [key, value] of Object.entries(fields)) put(out, key, value);
+  return out;
+}
+
+/** An element after a name is its value: `['--password', 'x']`, rawHeaders `['Cookie', 'x', ...]`, `[['token', 'x']]`, `['curl', '-u', 'a:b']`. */
+function redactArray(target: readonly unknown[], depth: number, limits: Limits, state: State, parentKey: string): unknown[] {
   const out: unknown[] = [];
-  let afterName = false;
-  for (let i = 0; i < Math.min(target.length, limits.maxEntries); i += 1) {
-    const value = ownData(target, String(i)) ?? null;
-    out.push(afterName && !isContentless(value) ? REDACTED : walk(value, depth, limits, state));
-    afterName = !afterName && announcesSecret(value);
+  const values = Array.from({ length: Math.min(target.length, limits.maxEntries) }, (_, i) => ownData(target, String(i)) ?? null);
+  const pem = pemMask(values, state);
+  const [first] = values;
+  const options = typeof first === 'string' && first.length < 256 ? passwordOptions(first) : [];
+  let rule: KeyRule = 'plain';
+  for (const [index, value] of values.entries()) {
+    const text = typeof value === 'string' ? value : '';
+    const isOptionValue = options.some((option) => values[index - 1] === option || (text.startsWith(option) && text.length > option.length));
+    // `-u name:value` of any command.
+    const isUser = text.includes(':') && ['-u', '-U', '--user', '--proxy-user'].some((option) => values[index - 1] === option);
+    const isHidden = hides(rule, value) || pem[index] === true || isUser || (isOptionValue && !isContentless(value));
+    out.push(isHidden ? REDACTED : walk(value, depth, limits, state, parentKey));
+    rule = rule === 'plain' ? elementRule(value) : 'plain';
   }
   if (target.length > limits.maxEntries) out.push(`${TRUNCATED} ${target.length - limits.maxEntries}`);
   return out;
@@ -165,19 +325,28 @@ function redactCollection(target: object, depth: number, limits: Limits, state: 
   if (types.isMap(target)) {
     let count = 0;
     Map.prototype.forEach.call(target, () => (count += 1));
-    for (const [key, value] of Map.prototype.entries.call(target) as IterableIterator<[unknown, unknown]>) {
-      if (out.length >= limits.maxEntries) break;
+    const entries: [unknown, unknown][] = [];
+    for (const entry of Map.prototype.entries.call(target) as IterableIterator<[unknown, unknown]>) {
+      if (entries.length >= limits.maxEntries) break;
+      entries.push(entry);
+    }
+    const pem = pemMask(entries.map(([, value]) => value), state);
+    for (const [index, [key, value]] of entries.entries()) {
       const shown = walk(key, depth, limits, state);
-      out.push([shown, typeof key === 'string' ? redactEntry(key, value, depth, limits, state) : walk(value, depth, limits, state)]);
+      if (pem[index] === true) out.push([shown, REDACTED]);
+      else out.push([shown, typeof key === 'string' ? redactEntry(key, value, depth, limits, state) : walk(value, depth, limits, state)]);
     }
     rest(count);
   } else {
     let count = 0;
     Set.prototype.forEach.call(target, () => (count += 1));
+    const values: unknown[] = [];
     for (const value of Set.prototype.values.call(target) as IterableIterator<unknown>) {
-      if (out.length >= limits.maxEntries) break;
-      out.push(walk(value, depth, limits, state));
+      if (values.length >= limits.maxEntries) break;
+      values.push(value);
     }
+    const pem = pemMask(values, state);
+    for (const [index, value] of values.entries()) out.push(pem[index] === true ? REDACTED : walk(value, depth, limits, state));
     rest(count);
   }
   return out;
@@ -204,19 +373,25 @@ function redactSpecial(target: object, limits: Limits, state: State): string | u
   return undefined;
 }
 
-function walk(value: unknown, depth: number, limits: Limits, state: State): unknown {
-  state.nodes += 1;
-  if (state.nodes > limits.maxNodes) return TRUNCATED;
+function walk(value: unknown, depth: number, limits: Limits, state: State, parentKey = ''): unknown {
+  // Numbers and flags are free: they hold no secrets and their number is bounded by the containers around them.
   switch (typeof value) {
-    case 'string':
-      return scan(value, limits.maxString, state);
-    case 'bigint':
-      return String(value);
     case 'number':
       return Number.isFinite(value) ? value : String(value);
     case 'boolean':
     case 'undefined':
       return value;
+    case 'bigint':
+      return value > -(2n ** 64n) && value < 2n ** 64n ? String(value) : '[bigint]';
+    default:
+  }
+  if (value === null) return null;
+  const isError = state.errors > 0 || types.isNativeError(value);
+  state.nodes += 1;
+  if (state.nodes > limits.maxNodes + (isError ? RESERVE_NODES : 0)) return TRUNCATED;
+  switch (typeof value) {
+    case 'string':
+      return scan(value, limits.maxString, state);
     case 'symbol':
       return '[symbol]';
     case 'function':
@@ -230,12 +405,12 @@ function walk(value: unknown, depth: number, limits: Limits, state: State): unkn
   if (depth >= limits.maxDepth) return TRUNCATED;
   state.ancestors.add(value);
   const result = Array.isArray(value)
-    ? redactArray(value, depth + 1, limits, state)
+    ? redactArray(value, depth + 1, limits, state, parentKey)
     : types.isMap(value) || types.isSet(value)
       ? redactCollection(value, depth + 1, limits, state)
-      : types.isNativeError(value)
-        ? redactError(value, depth + 1, limits, state)
-        : redactObject(value, depth + 1, limits, state, []);
+      : types.isNativeError(value) || domException(value) !== null
+        ? redactError(value, depth + 1, limits, state, parentKey)
+        : redactObject(value, depth + 1, limits, state, parentKey, false);
   state.ancestors.delete(value);
   return result;
 }
@@ -251,7 +426,7 @@ export function createRedactor(options: RedactOptions = {}): Redactor {
   };
   return (value) => {
     try {
-      return walk(value, 0, limits, { ancestors: new Set(), nodes: 0, chars: 0 });
+      return walk(value, 0, limits, { ancestors: new Set(), nodes: 0, chars: 0, steps: 0, errors: 0 });
     } catch {
       // Logging must not break the caller, and the error could quote the value. The marker is the report.
       return UNSERIALIZABLE;

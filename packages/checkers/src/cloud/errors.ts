@@ -84,8 +84,9 @@ export const PROBE_FAULT_CODES: ReadonlySet<string> = new Set([
   'EACCES', 'EPERM', 'ENETDOWN', 'EAFNOSUPPORT',
   // the local resolver library, not the DNS of the target
   'ENOTINITIALIZED', 'EDESTRUCTION', 'ECANCELLED', 'ELOADIPHLPAPI', 'EADDRGETNETWORKPARAMS', 'EBADFLAGS', 'EBADFAMILY', 'EBADHINTS', 'EBADQUERY', 'EBADSTR', 'EFILE',
-  // the checker noticed a fault of its own
-  'ERR_UNEXPECTED_PEER', 'ERR_SECOND_RESOLUTION', 'ERR_HANDLER',
+  // the checker noticed a fault of its own; ERR_HANDLER (something odd thrown inside a handler of the exchange) is not
+  // among them: no server can cause it today, and if one ever could, the outage must not be hidden
+  'ERR_UNEXPECTED_PEER', 'ERR_SECOND_RESOLUTION',
 ]);
 
 export const judgesTarget = (code: string | null): boolean => code === null || !PROBE_FAULT_CODES.has(code);

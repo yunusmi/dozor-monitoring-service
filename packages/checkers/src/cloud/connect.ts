@@ -4,8 +4,8 @@ import type { Socket } from 'node:net';
 import { type PeerCertificate, type SecureVersion, type TLSSocket, checkServerIdentity, connect as tlsConnect } from 'node:tls';
 import { type Deadline, raceSignal } from './clock.ts';
 import { guardSocket } from './dialer.ts';
-import { NetworkError, RefusedError, networkCode } from './errors.ts';
-import { type Host, hostText } from './host.ts';
+import { NetworkError, RefusedError, judgesTarget, networkCode } from './errors.ts';
+import { type Host, hostText, parseHost } from './host.ts';
 import { type IpAddress, parseIp } from './ip.ts';
 import { NetworkPolicy } from './policy.ts';
 import type { Phases, ProbeEnv } from './types.ts';
@@ -48,6 +48,20 @@ export function trustIssues(trust: ProbeEnv['trust']): readonly Issue[] {
     );
   });
   return readable ? [] : [{ key: 'checks.config.ca_invalid', params: {} }];
+}
+
+const FAMILY_UNAVAILABLE = 'checks.config.address_family_unavailable';
+
+function familyIssue(host: Host, families: readonly (4 | 6)[]): string | null {
+  return host.kind === 'ip' && !families.includes(host.ip.family) ? FAMILY_UNAVAILABLE : null;
+}
+
+// For the moment a check is saved, when the families of the probes that will run it are known: an IPv6 address on probes
+// with IPv4 only would never run. A name is not judged here, its addresses may change.
+export function addressFamilyIssues(host: string, families: readonly (4 | 6)[]): readonly Issue[] {
+  const parsed = parseHost(host);
+  const issue = parsed === null ? null : familyIssue(parsed, families);
+  return issue === null ? [] : [{ key: issue, params: {} }];
 }
 
 export const MAX_ADDRESSES = 64;
@@ -104,6 +118,9 @@ export async function resolveGuarded(
 ): Promise<readonly IpAddress[]> {
   if (host.kind === 'ip') {
     if (!NetworkPolicy.allowsAddress(env.policy, host.ip)) throw new RefusedError('address_forbidden');
+    // an address this probe cannot dial is a mistake of the configuration, not a fault of the probe or of the target
+    const issue = familyIssue(host, env.families);
+    if (issue !== null) throw new RefusedError('config_invalid', { issue });
     return [host.ip];
   }
   const startedAt = env.clock.monotonicMs();
@@ -129,8 +146,11 @@ export async function resolveGuarded(
 // Connects to one of the checked addresses; nothing is resolved again.
 async function dialAny(env: ProbeEnv, addresses: readonly IpAddress[], port: number, deadline: Deadline): Promise<Socket> {
   const candidates = env.families.flatMap((family) => addresses.filter((ip) => ip.family === family)).slice(0, MAX_DIAL_ATTEMPTS);
-  // the name has addresses, but none of the families this probe may use
-  let first: unknown = new NetworkError('EAFNOSUPPORT');
+  // Which error is reported: the first one that says something about the target (a refusal, a reset, a timeout), and a
+  // fault of the probe only when every attempt failed that way. A broken local IPv6 must not hide a target that is down
+  // on IPv4. The name has addresses, but none of the families this probe may use: a fault of the probe.
+  let reported: unknown = new NetworkError('EAFNOSUPPORT');
+  let reportedJudges = false;
   for (const [index, ip] of candidates.entries()) {
     const attempt = new AbortController();
     const left = candidates.length - index;
@@ -142,12 +162,18 @@ async function dialAny(env: ProbeEnv, addresses: readonly IpAddress[], port: num
       return guardSocket(await raceSignal(dialing, signal, (late) => guardSocket(late).destroy()));
     } catch (error) {
       deadline.assertRunning();
-      if (index === 0) first = attempt.signal.aborted ? new NetworkError('ETIMEDOUT') : error;
+      const failure = attempt.signal.aborted ? new NetworkError('ETIMEDOUT') : error;
+      const code = failure instanceof NetworkError ? failure.code : failure instanceof Error ? networkCode(failure) : null;
+      const judges = judgesTarget(code);
+      if (index === 0 || (judges && !reportedJudges)) {
+        reported = failure;
+        reportedJudges = judges;
+      }
     } finally {
       stopTimer();
     }
   }
-  throw first;
+  throw reported;
 }
 
 // Port policy, resolution, address policy, connection: the only way a checker gets a socket.

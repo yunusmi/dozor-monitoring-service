@@ -5,6 +5,8 @@ import { type Host, parseHost } from './host.ts';
 import type { RefusalReason } from './types.ts';
 
 const MAX_URL = 8192;
+// the key a form shows: the path is too long once it is encoded, although every character is allowed
+const TOO_LONG = { issue: 'checks.config.url_too_long', max: MAX_URL } as const;
 
 export interface Target {
   readonly url: URL;
@@ -17,7 +19,7 @@ export interface Target {
 export function targetOf(url: URL): Target {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new RefusedError('scheme_forbidden');
   if (url.username !== '' || url.password !== '') throw new RefusedError('credentials_in_url');
-  if (url.href.length > MAX_URL) throw new RefusedError('url_invalid');
+  if (url.href.length > MAX_URL) throw new RefusedError('url_invalid', TOO_LONG);
   const host = parseHost(url.hostname);
   if (host === null) throw new RefusedError('host_invalid');
   const secure = url.protocol === 'https:';
@@ -25,7 +27,8 @@ export function targetOf(url: URL): Target {
 }
 
 function parseUrl(text: string, base?: URL): URL {
-  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_URL) throw new RefusedError('url_invalid');
+  if (typeof text !== 'string' || text.length === 0) throw new RefusedError('url_invalid');
+  if (text.length > MAX_URL) throw new RefusedError('url_invalid', TOO_LONG);
   if (!URL.canParse(text, base?.href)) throw new RefusedError('url_invalid');
   return new URL(text, base);
 }
@@ -56,7 +59,8 @@ export function urlIssue(baseUrl: string, path: string, rules: UrlRules): string
   } catch (error) {
     if (!(error instanceof RefusedError)) throw error;
     const issue = error.params.issue;
-    return typeof issue === 'string' ? issue : `checks.net.${error.reason}`;
+    // a key of the form, not of a run (checks.net.*)
+    return typeof issue === 'string' ? issue : `checks.config.${error.reason}`;
   }
 }
 

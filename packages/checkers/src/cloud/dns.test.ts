@@ -204,7 +204,7 @@ describe('the resolver is under the same policy', () => {
   });
 
   it('only the families of the probe', async () => {
-    expect(await check({}, { resolver: '2606:4700:4700::1111' }, {}, { families: [4] })).toMatchObject({ kind: 'failed', code: 'EAFNOSUPPORT' });
+    expect(await check({}, { resolver: '2606:4700:4700::1111' }, {}, { families: [4] })).toMatchObject({ kind: 'refused', reason: 'config_invalid', error: { params: { issue: 'checks.config.address_family_unavailable' } } });
   });
 });
 

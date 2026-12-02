@@ -21,7 +21,7 @@ const CODES: Readonly<Record<string, boolean>> = {
   EMFILE: false, ENFILE: false, ENOBUFS: false, ENOMEM: false, EADDRINUSE: false, EADDRNOTAVAIL: false, EACCES: false, EPERM: false, ENETDOWN: false,
   EAFNOSUPPORT: false, ENOTINITIALIZED: false, EDESTRUCTION: false, ECANCELLED: false, ELOADIPHLPAPI: false, EADDRGETNETWORKPARAMS: false, EBADFLAGS: false,
   EBADFAMILY: false, EBADHINTS: false, EBADQUERY: false, EBADSTR: false, EFILE: false, ERR_UNEXPECTED_PEER: false, ERR_SECOND_RESOLUTION: false,
-  ERR_HANDLER: false,
+  ERR_HANDLER: true,
 };
 
 describe('which failures judge the target', () => {

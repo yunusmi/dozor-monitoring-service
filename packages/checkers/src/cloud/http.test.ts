@@ -4,11 +4,12 @@ import { createServer as createTlsServer } from 'node:https';
 import { type TLSSocket, createServer as createRawTls } from 'node:tls';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
+import { addressFamilyIssues } from './connect.ts';
 import { nodeDialer } from './dialer.ts';
 import { type HttpCheckConfig, type HttpCheckOptions, type HttpCheckResult, type HttpResponseResult, runHttpCheck } from './http.ts';
 import { NetworkPolicy, createNetworkPolicy } from './policy.ts';
 import { makePki } from './testing/certs.ts';
-import { FakeDns, HTTP_OPTIONS, LOCAL, ManualClock, MapDialer, OTHER, PUBLIC, WWW, listen, listenRaw, makeEnv, openConnections, stopServers, countedSignal, waitFor } from './testing/fakes.ts';
+import { CodeError, FakeDns, HTTP_OPTIONS, LOCAL, ManualClock, MapDialer, OTHER, PUBLIC, WWW, listen, listenRaw, makeEnv, openConnections, stopServers, countedSignal, waitFor } from './testing/fakes.ts';
 import type { ProbeEnv } from './types.ts';
 import { exchange } from './wire.ts';
 
@@ -366,6 +367,32 @@ describe('choosing an address', () => {
     expect(await runHttpCheck(bad.env, CONFIG, OPTIONS)).toMatchObject({ kind: 'failed', code: 'ECONNREFUSED' });
   });
 
+  // Every address fails with its own code ('silent': no answer, the attempt ends by its share of the time).
+  async function failing(codes: readonly string[]) {
+    const addresses = codes.map((_, i) => `8.8.8.${i + 1}`);
+    const { env } = publicEnv(1, { 'A www.example.com': addresses });
+    const dial = (target: { readonly address: string }): Promise<never> => {
+      const code = codes[addresses.indexOf(target.address)] ?? 'EINVAL';
+      return code === 'silent' ? new Promise<never>(() => undefined) : Promise.reject(new CodeError(code));
+    };
+    return runHttpCheck({ ...env, dialer: { dial } }, CONFIG, { ...OPTIONS, timeoutMs: 400 });
+  }
+
+  it.each<readonly [readonly string[], string, boolean]>([
+    // a fault of the probe on one address does not hide a target that is down on another, in either order
+    [['EADDRNOTAVAIL', 'ECONNREFUSED'], 'ECONNREFUSED', true],
+    [['ECONNREFUSED', 'EADDRNOTAVAIL'], 'ECONNREFUSED', true],
+    [['ENETDOWN', 'EACCES', 'ECONNRESET'], 'ECONNRESET', true],
+    [['EPERM', 'EHOSTUNREACH', 'ECONNREFUSED'], 'EHOSTUNREACH', true],
+    [['silent', 'EADDRNOTAVAIL'], 'ETIMEDOUT', true],
+    [['EADDRNOTAVAIL', 'E_SOMETHING_NEW'], 'E_SOMETHING_NEW', true],
+    // only when every attempt failed as a fault of the probe, the first of them
+    [['EADDRNOTAVAIL', 'ENETDOWN'], 'EADDRNOTAVAIL', false],
+    [['EACCES'], 'EACCES', false],
+  ])('attempts failing with %j: %s, judges the target %s', async (codes, code, target) => {
+    expect(await failing(codes)).toMatchObject({ kind: 'failed', cause: 'network_error', code, judgesTarget: target });
+  });
+
   it('a silent address leaves time for the next one', async () => {
     const port = await serve((_req, res) => void res.end());
     const { env, dialer } = publicEnv(port, { 'A www.example.com': [OTHER, WWW] });
@@ -390,8 +417,25 @@ describe('choosing an address', () => {
     expect(await dialledWith([6])).toEqual(['2606:4700:4700::1111:80']);
     expect((await dialledWith([6, 4]))[0]).toBe('2606:4700:4700::1111:80');
     expect((await dialledWith([4, 6]))[0]).toBe(`${WWW}:80`);
-    const none = publicEnv(1);
-    expect(await runHttpCheck({ ...none.env, families: [6] }, { ...CONFIG, baseUrl: `http://${WWW}` }, OPTIONS)).toMatchObject({ kind: 'failed', code: 'EAFNOSUPPORT', judgesTarget: false });
+  });
+
+  // An address of a family the probe cannot dial would give no_data forever: it is a mistake of the configuration.
+  it.each<readonly [string, readonly (4 | 6)[]]>([
+    [`http://${WWW}`, [6]],
+    ['http://[2606:4700:4700::1111]', [4]],
+  ])('%s on a probe with the families %j is refused, without a connection', async (baseUrl, families) => {
+    const { env, dialer } = publicEnv(1);
+    const result = await runHttpCheck({ ...env, families }, { ...CONFIG, baseUrl }, OPTIONS);
+    expect(result).toMatchObject({ kind: 'refused', reason: 'config_invalid', error: { params: { issue: 'checks.config.address_family_unavailable' } } });
+    expect(dialer.dialled).toEqual([]);
+    // the same answer when the check is saved, if the families of its probes are known then
+    expect(addressFamilyIssues(new URL(baseUrl).hostname, families)).toEqual([{ key: 'checks.config.address_family_unavailable', params: {} }]);
+  });
+
+  it('a forbidden address is refused as forbidden first, a name is not judged by its family when it is saved', () => {
+    expect(addressFamilyIssues('www.example.com', [6])).toEqual([]);
+    expect(addressFamilyIssues(WWW, [4, 6])).toEqual([]);
+    expect(addressFamilyIssues('[::1]', [6])).toEqual([]);
   });
 
   it.each([

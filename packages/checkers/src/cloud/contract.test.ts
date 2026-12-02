@@ -68,7 +68,7 @@ describe('http', () => {
   it.each([`/${'я'.repeat(2000)}`, `/${'я'.repeat(1400)}`, `/a?${'я'.repeat(2000)}`])('a path that is too long once encoded: refused at both moments (%#)', async (path) => {
     expect(HttpConfig('req').safeParse({ method: 'GET', path, expect: { status: 200 } }).success).toBe(true);
     const check = http({ path });
-    expect(validateHttpUrl(check.baseUrl, check.path, OPTIONS.url)).toEqual([{ key: 'checks.net.url_invalid', params: {} }]);
+    expect(validateHttpUrl(check.baseUrl, check.path, OPTIONS.url)).toEqual([{ key: 'checks.config.url_too_long', params: {} }]);
     expect(await runHttpCheck(env, check, OPTIONS)).toMatchObject({ kind: 'refused', reason: 'url_invalid' });
   });
 

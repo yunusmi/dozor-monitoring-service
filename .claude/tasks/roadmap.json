@@ -916,7 +916,8 @@
         "apps/admin/vitest.config.ts",
         "apps/status/vitest.config.ts",
         "apps/site/vitest.config.ts",
-        ".npmrc"
+        ".npmrc",
+        "packages/database/src/tooling/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

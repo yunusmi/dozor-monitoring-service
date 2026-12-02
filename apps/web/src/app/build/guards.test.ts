@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import configFactory from '../../../vite.config';
+import { cssOrderProblems, APP_MARKER } from './css-order';
+import { DEMO_MARKER, assertNoDemoSwitches, demoSwitchProblem, filesWithDemoMarker } from './demo-guard';
+
+afterEach(() => {
+  delete process.env['VITE_DOZOR_FAKE_SESSION'];
+  delete process.env['VITE_DOZOR_DEMO'];
+});
+
+function resolve(command: 'build' | 'serve', mode: string) {
+  if (typeof configFactory !== 'function') throw new Error('the config is a function of command and mode');
+  return configFactory({ command, mode, isSsrBuild: false, isPreview: false });
+}
+
+// m1: the demo mode and the fake session must never reach a production build, whatever NODE_ENV (and so import.meta.env.DEV) is
+describe('the demo guard of the build', () => {
+  it('refuses demo mode, the fake session and the demo switch for a BUILD, in every spelling', () => {
+    const env = {};
+    expect(demoSwitchProblem({ command: 'build', mode: 'demo', env })).toMatch(/demo/);
+    expect(demoSwitchProblem({ command: 'build', mode: 'production', env: { VITE_DOZOR_FAKE_SESSION: 'true' } })).toMatch(/FAKE_SESSION/);
+    expect(demoSwitchProblem({ command: 'build', mode: 'development', env: { VITE_DOZOR_DEMO: 'true' } })).toMatch(/VITE_DOZOR_DEMO/);
+    expect(demoSwitchProblem({ command: 'build', mode: 'production', env: {} })).toBeNull();
+    expect(demoSwitchProblem({ command: 'build', mode: 'production', env: { VITE_DOZOR_FAKE_SESSION: 'false' } })).toBeNull();
+    // the dev server is what the demo is FOR
+    expect(demoSwitchProblem({ command: 'serve', mode: 'demo', env: { VITE_DOZOR_FAKE_SESSION: 'true' } })).toBeNull();
+    expect(() => { assertNoDemoSwitches({ command: 'build', mode: 'demo', env }); }).toThrow(/refusing to build/);
+  });
+
+  it('the real config throws for build in demo mode, with a set fake-session variable, and not for the dev server', () => {
+    expect(() => resolve('build', 'demo')).toThrow(/refusing to build/);
+    process.env['VITE_DOZOR_FAKE_SESSION'] = 'true';
+    expect(() => resolve('build', 'production')).toThrow(/FAKE_SESSION/);
+    expect(() => resolve('serve', 'demo')).not.toThrow();
+    delete process.env['VITE_DOZOR_FAKE_SESSION'];
+    expect(() => resolve('build', 'production')).not.toThrow();
+  });
+
+  it('even with NODE_ENV=development (DEV true in the bundle) the demo build is refused', () => {
+    const before = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'development';
+    try {
+      expect(() => resolve('build', 'demo')).toThrow(/refusing to build/);
+    } finally {
+      if (before === undefined) delete process.env['NODE_ENV'];
+      else process.env['NODE_ENV'] = before;
+    }
+  });
+
+  it('the bundle check names the files that contain the demo marker and passes clean files', () => {
+    const files = [
+      { fileName: 'assets/index-a.js', code: 'console.log(1)' },
+      { fileName: 'assets/leak-b.js', code: `const x = "${DEMO_MARKER}";` },
+    ];
+    expect(filesWithDemoMarker(files)).toEqual(['assets/leak-b.js']);
+    expect(filesWithDemoMarker([files[0] ?? { fileName: '', code: '' }])).toEqual([]);
+    expect(filesWithDemoMarker([])).toEqual([]);
+  });
+
+  it('the build plugins are in the config', () => {
+    const names = (resolve('build', 'production').plugins ?? []).flat().map((p) => (p !== null && typeof p === 'object' && 'name' in p ? p.name : ''));
+    expect(names).toContain('dozor-demo-marker');
+    expect(names).toContain('dozor-css-order');
+  });
+});
+
+// m7: the cascade is checked in the emitted stylesheet, not in the source text
+describe('the CSS order check', () => {
+  it('passes when the kit comes before the rules of the app and fails when a kit rule comes after', () => {
+    const good = `.dz-btn{a:b}.dz-sidebar{a:b}.dz-menu{a:b}${APP_MARKER}{c:d}.app-main{c:d}`;
+    expect(cssOrderProblems(good)).toEqual([]);
+    const bad = `.dz-btn{a:b}${APP_MARKER}{c:d}.dz-menu{a:b}.dz-sidebar{a:b}`;
+    const problems = cssOrderProblems(bad);
+    expect(problems).toHaveLength(2);
+    expect(problems.join()).toContain('.dz-menu');
+    expect(cssOrderProblems('.dz-btn{a:b}')).toEqual([]);
+    expect(cssOrderProblems('')).toEqual([]);
+  });
+});

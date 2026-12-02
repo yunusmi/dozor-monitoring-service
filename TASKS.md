@@ -14,8 +14,12 @@
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 | T-097 | Data checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | merged together with T-024 and T-098 |  |
 | T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9 |  |
-| T-096 | Data checkers: follow-ups of the T-097 review | backend | T-097 | 🟡 IN_PROGRESS |  |  |
-| T-095 | Incident engine: follow-ups of the T-012 review round 5 | backend | T-012 | 🟡 IN_PROGRESS |  |  |
+| T-096 | Data checkers: follow-ups of the T-097 review | backend | T-097 | ⚙️ CONFIGURED | merged; checkers tests on main after the merge |  |
+| T-095 | Incident engine: follow-ups of the T-012 review round 5 | backend | T-012 | 🔍 IN_REVIEW | f3277fb: B-1, sends discriminant, one audience for step 0; 1077 core tests, tsc clean (agent's report); gate red only on a checkers port race (T-078) |  |
+| T-089 | Web foundation: follow-ups of the T-027 review round 3 | frontend | T-027 | ⚙️ CONFIGURED | merged; 355 web tests run by the reviewer |  |
+| T-088 | Web: follow-ups of the T-089 review | frontend | T-089 | ⬜ TODO |  |  |
+| T-079 | Tooling test: the config-folder check counts only its own folder (found by the gate of T-089) | backend | T-020 | 🟡 IN_PROGRESS |  |  |
+| T-078 | Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095) | backend | T-073 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -34,7 +38,7 @@
 | T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner |
 | T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner |
-| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | 🟡 IN_PROGRESS | owner, 2026-12-02: block lifted; round 2 findings B1-B4, R2-1 to R2-8 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
+| T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⚙️ CONFIGURED | merged 582b7c7; demo mode served at 127.0.0.1:5199 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⚙️ CONFIGURED | cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
 | T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | ⬜ TODO |  |  |
 | T-031 | API orgs: company, members, roles, invites, API tokens, audit, export | backend | T-025, T-029, T-016, T-017 | ⬜ TODO |  |  |
@@ -79,7 +83,7 @@
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-061, T-032, T-031, T-080 | ⬜ TODO |  |  |
 | T-065 | Web team: T1, T2, X2, X3 | frontend | T-027, T-031 | ⬜ TODO |  |  |
 | T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-030, T-061, T-053 | ⬜ TODO |  |  |
-| T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | ⬜ TODO |  |  |
+| T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 5 — Agent and checks
 

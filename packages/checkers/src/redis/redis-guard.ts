@@ -10,11 +10,41 @@ const MAX_ERROR_LINE = 8 * 1024;
 const PLUS = 0x2b;
 const MINUS = 0x2d;
 const DOLLAR = 0x24;
+const STAR = 0x2a;
 const CR = 0x0d;
 const LF = 0x0a;
 
-// AUTH (with or without a user name), PING and INFO are all this checker may say.
-const ALLOWED_COMMAND = /^(?:\*[23]\r\n\$4\r\nauth|\*1\r\n\$4\r\n(?:ping|info))\r\n/i;
+// AUTH (with or without a user name), PING and INFO are all this checker may say: the name and the number of arguments of each.
+const ALLOWED_COMMANDS: ReadonlyMap<string, readonly number[]> = new Map([
+  ['auth', [2, 3]],
+  ['ping', [1]],
+  ['info', [1]],
+]);
+
+// One complete command in RESP and nothing after it: "*n\r\n" and n times "$len\r\n<len bytes>\r\n". Returns the name and the
+// number of arguments, or null when the bytes are anything else.
+export function singleCommand(chunk: Buffer): { readonly name: string; readonly count: number } | null {
+  const line = (from: number, prefix: number): { readonly value: number; readonly next: number } | null => {
+    if (chunk[from] !== prefix) return null;
+    const end = chunk.indexOf('\r\n', from + 1);
+    if (end < 0 || end - from - 1 < 1 || end - from - 1 > 6) return null;
+    const digits = chunk.toString('latin1', from + 1, end);
+    return /^(?:0|[1-9]\d*)$/.test(digits) ? { value: Number(digits), next: end + 2 } : null;
+  };
+  const head = line(0, STAR);
+  if (head === null || head.value < 1 || head.value > 3) return null;
+  let at = head.next;
+  let name = '';
+  for (let i = 0; i < head.value; i += 1) {
+    const size = line(at, DOLLAR);
+    if (size === null || size.next + size.value + 2 > chunk.length) return null;
+    const stop = size.next + size.value;
+    if (chunk[stop] !== CR || chunk[stop + 1] !== LF) return null;
+    if (i === 0) name = chunk.toString('latin1', size.next, stop).toLowerCase();
+    at = stop + 2;
+  }
+  return at === chunk.length ? { name, count: head.value } : null;
+}
 
 export type ReplyKind = 'status' | 'bulk';
 
@@ -41,7 +71,9 @@ export class RedisGuard implements Guard {
   }
 
   outgoing(chunk: Buffer): Buffer {
-    if (this.#expected === null || this.#sent || !ALLOWED_COMMAND.test(chunk.toString('latin1', 0, 32))) refuse();
+    const command = singleCommand(chunk);
+    // whatever stands after the command (FLUSHALL, CONFIG SET, ...) would reach the server as a command of its own
+    if (this.#expected === null || this.#sent || command === null || !(ALLOWED_COMMANDS.get(command.name) ?? []).includes(command.count)) refuse();
     this.#sent = true;
     return chunk;
   }

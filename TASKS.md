@@ -12,6 +12,8 @@
 | T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | 2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait |  |
 | T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | ♻️ CHANGES_REQUESTED | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
+| T-097 | Data checkers follow the reworked config contract (found during T-024) | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -27,7 +29,7 @@
 | T-021 | Local stand and CI: dev.compose.yml (Timescale, Redis, Mailpit), GitHub Actions | implementer | T-020 | ⚙️ CONFIGURED | review: accepted at 4e3a822. By reading, not verified: CI on GitHub (has never run), an AMQP login as a slot user, a really failed init |  |
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | 🟡 IN_PROGRESS | incident 2026-12-01 21:40: test queries of the rework (generate_series in FROM, cancelled only on the client) filled the Docker disk to 101 GB and drive C to 0 bytes; the owner wiped Docker data and … |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | ⬜ TODO |  |  |
-| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🟡 IN_PROGRESS | owner, 2026-12-02: block lifted; fixes of the last review round | retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner |
+| T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | 🔍 IN_REVIEW | 8030b06: N1-N3, isKnown, region URLs, checker and database gaps; 234 tests, lint and typecheck clean (agent's report); breaks 530 checker tests on purpose (new required keys): merged together with T-… | retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner |
 | T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-023, T-019 | ⬜ TODO |  |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | 🟡 IN_PROGRESS | owner, 2026-12-02: block lifted; fixes of the last review round | a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⛔ BLOCKED | 482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |

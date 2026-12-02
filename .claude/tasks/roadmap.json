@@ -1112,7 +1112,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -1130,7 +1130,8 @@
         "round 1 fixes and Q-10, Q-32, Q-34, Q-39 merged (774ff78): 165 tests, gate GREEN in the branch, 41 of 43 mutants killed, check-diff 42 files OK",
         "second fix attempt, the last one within the budget; a third review round needs the owner",
         "050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running",
-        "owner, 2026-12-02: block lifted; fixes of the last review round"
+        "owner, 2026-12-02: block lifted; fixes of the last review round",
+        "8030b06: N1-N3, isKnown, region URLs, checker and database gaps; 234 tests, lint and typecheck clean (agent's report); breaks 530 checker tests on purpose (new required keys): merged together with T-097 and T-098"
       ],
       "review": "round 3: B1-B4, B6 closed, N1-N3 block",
       "blockers": [
@@ -3438,6 +3439,61 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-097",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Data checkers follow the reworked config contract (found during T-024)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/checkers/src/postgres/**",
+        "packages/checkers/src/redis/**",
+        "packages/checkers/src/rabbitmq/**",
+        "packages/checkers/src/data-shared/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "all tests of postgres, redis, rabbitmq and data-shared pass against the contract of T-024 (new keys: redis username and reject_unauthorized, rabbitmq ca and reject_unauthorized, login secret username:password)",
+        "every new key is used or refused deliberately",
+        "nothing else changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-097",
+      "claimedAt": "2026-12-02T08:45:35.333Z"
+    },
+    {
+      "id": "T-098",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Infrastructure checkers follow the reworked config contract (found during T-024)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/checkers/src/kafka/**",
+        "packages/checkers/src/k8s/**",
+        "packages/checkers/src/node/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "all tests of kafka, k8s and node pass against the contract of T-024 (kafka tls, ca, min_brokers, crit_lag, sasl with auth",
+        "k8s api_url, token, ca, min_ready_pct, namespace label",
+        "node ca)",
+        "options that the contract now carries come from the config, not from run options",
+        "nothing else changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-098",
+      "claimedAt": "2026-12-02T08:45:35.841Z"
     }
   ]
 }

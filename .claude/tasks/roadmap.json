@@ -668,7 +668,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -687,7 +687,8 @@
         "round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK",
         "owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered",
         "b579998 on the branch, not merged: 579 core tests, gate GREEN in the branch (agent's report), 38 surviving mutants judged equivalent by the executor; Q-55 asks about a deviation from Q-43",
-        "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round"
+        "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
+        "7042e83: F1-F8 fixed, reproduced on b579998 by a probe; 1061 core tests, tsc and eslint clean, gate GREEN in the branch (agent's report); Q-55 is the parameter whenSilent"
       ],
       "review": "changes requested: 9 of 12 round 2 findings fixed, N3 and N5 partly, N12 has new holes; report in the orchestrator's scratchpad",
       "blockers": [
@@ -1092,7 +1093,9 @@
         "schedule_overrides: kind, created_at, swap id that does not need to be a uuid; timestamps reach core/oncall as integer epoch milliseconds",
         "stores what Q-56 decides for the escalation: a policy snapshot per incident, or policyVersion and planBase",
         "due times of checks in a table of their own, claimed with FOR UPDATE SKIP LOCKED (T-022, I3); devices push tokens need a crypto purpose or an exemption; isolation tests for its own tables",
-        "views over the hypertable never join a FORCE RLS table as the owner (they would be empty) and are never owned by dozor_system or another BYPASSRLS role (one grant would show every company); constraints added to filled tables are checked under the frame that makes hidden rows an error; FOR UPDATE SKIP LOCKED by dozor_system: UPDATE on one harmless column only; Timescale chunk numbers differ after a rollback"
+        "views over the hypertable never join a FORCE RLS table as the owner (they would be empty) and are never owned by dozor_system or another BYPASSRLS role (one grant would show every company); constraints added to filled tables are checked under the frame that makes hidden rows an error; FOR UPDATE SKIP LOCKED by dozor_system: UPDATE on one harmless column only; Timescale chunk numbers differ after a rollback",
+        "rounds table with a verdict column written with the cursor; an index on incidents.escalate_at for the escalation sweep (T-012 round 4)",
+        "columns of core/incidents not in DATA_MODEL: incidents kind, agent_id, escalation_level, last_alert_at, maintenance, grouped_into, opened_round_at, closed_round_at; unique open index for agent incidents; incident_alerts.wake; cursor last_round_at; rounds at, deadline_at, expected; check_results round_at and a three-valued outcome"
       ],
       "evidence": [],
       "review": null,
@@ -3264,7 +3267,8 @@
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
         "CI installs the browser the ui tests need, or they are a separate job (T-026 N1)",
         "astro check with CI=1 and a closed stdin prints an ERROR and exits 0: the exit code alone is no proof, the gate looks for the success line of the checker",
-        "the gate and long runs stop when the free space of the disk falls below a limit"
+        "the gate and long runs stop when the free space of the disk falls below a limit",
+        ".prettierignore lists .claude, so prettier skips every file in the worktrees under .claude/worktrees (found by T-012)"
       ],
       "evidence": [],
       "review": null,

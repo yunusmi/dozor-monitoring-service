@@ -1,10 +1,10 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, loadEnv } from 'vite';
 import type * as ViteModule from 'vite';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 // the real loadEnv, observed: the test asks WHERE the guard reads env files from
 vi.mock('vite', async (original) => {
@@ -94,10 +94,15 @@ describe('the CSS order check', () => {
 
 // F1: the marker is carried by what the demo and fake code DO, so a real bundle with either contains it and the plugin fails it
 describe('the demo marker in a real bundle', () => {
+  const tempDirs: string[] = [];
+  afterAll(() => {
+    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  });
   const appDir = resolvePath(fileURLToPath(new URL('..', import.meta.url)));
 
   async function bundle(entrySource: string): Promise<unknown> {
     const dir = mkdtempSync(join(tmpdir(), 'dozor-t088-'));
+    tempDirs.push(dir);
     const entry = join(dir, 'entry.ts');
     writeFileSync(entry, entrySource);
     return build({
@@ -132,6 +137,15 @@ console.log(Object.keys(demoLoaders));`)).rejects.toThrow(/in the bundle/);
 });
 
 describe('where the guard reads env files', () => {
+  it('vite itself reads the env files of the app from the same folder (envDir)', () => {
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmpdir());
+    try {
+      expect(resolve('serve', 'development')).toMatchObject({ envDir: resolvePath(fileURLToPath(new URL('../../..', import.meta.url))) });
+    } finally {
+      cwd.mockRestore();
+    }
+  });
+
   it('the folder of the config, not the working directory', () => {
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmpdir());
     try {

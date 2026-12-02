@@ -91,8 +91,13 @@ html, body, #root { min-height: 100%; }
 .app-drawer .app-side-bottom { padding: 8px 12px 0; }
 
 /* search palette */
+.app-banners { display: flex; flex-direction: column; gap: 8px; }
+.app-banners:empty { display: none; }
 .app-palette { width: min(560px, 100%); }
 .app-palette-list { display: flex; flex-direction: column; gap: 1px; max-height: 50vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .app-palette-item { padding: 8px 10px; font-size: 14px; border-radius: var(--radius-sm); cursor: pointer; }
 .app-palette-item[aria-selected="true"] { background: var(--color-neutral-800); }
+.app-palette-group { padding: 8px 10px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.app-palette-item { display: flex; justify-content: space-between; gap: 12px; }
+.app-palette-hint { font-size: 12px; }
 .app-palette-status { margin: 0; font-size: 12px; }

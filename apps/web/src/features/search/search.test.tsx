@@ -4,7 +4,7 @@ import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/tes
 import { offeredActions } from './actions';
 import { createFakeSearchSource, SAMPLE_HITS } from './fake';
 import { SearchBox } from './SearchBox';
-import { createHttpSearchSource, hitPath, parseSearchResponse, type SearchHit } from './source';
+import { SEARCH_LIMIT, createHttpSearchSource, hitPath, parseSearchResponse, type SearchHit } from './source';
 import { probe, probeLoaders, renderProbe } from './probe.test-utils';
 
 afterEach(() => {
@@ -221,6 +221,13 @@ describe('the search API (assumed shape, Q-46)', () => {
     expect(() => parseSearchResponse(null)).toThrow();
   });
 
+  it('parseSearchResponse stops reading at SEARCH_LIMIT rows', () => {
+    const items: unknown[] = Array.from({ length: 1000 }, (_, i) => ({ type: 'service', id: `s${i}`, title: `S${i}` }));
+    // a row past the limit that must never be looked at
+    Object.defineProperty(items, SEARCH_LIMIT, { get: () => { throw new Error('read past the limit'); } });
+    expect(parseSearchResponse({ items })).toHaveLength(SEARCH_LIMIT);
+  });
+
   it('hitPath encodes the id', () => {
     expect(hitPath({ kind: 'incident', id: 'INC 1/2', title: 't', hint: null })).toBe('/incidents/INC%201%2F2');
   });
@@ -279,6 +286,20 @@ describe('order, staleness, ids, Escape and the hint (review round 1)', () => {
     expect(app.app.router.state.location.pathname).toBe('/probe');
     await waitFor(() => { expect(screen.getByRole('listbox').getAttribute('aria-busy')).toBeNull(); });
     fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/services/s-gw-prod'); });
+  });
+
+  it('a mouse click on a row of the previous query does nothing while a new one is loading, like Enter', async () => {
+    const source = createFakeSearchSource(SAMPLE_HITS, { delayMs: 40 });
+    const { app, input } = await mountBox(OWNER, source);
+    type(input, 'gateway');
+    await waitFor(() => { expect(live().textContent).toMatch(/Найдено/); });
+    type(input, 'gatewa');
+    await waitFor(() => { expect(screen.getByRole('listbox').getAttribute('aria-busy')).toBe('true'); });
+    fireEvent.click(screen.getAllByRole('option')[0] as HTMLElement);
+    expect(app.app.router.state.location.pathname).toBe('/probe');
+    await waitFor(() => { expect(screen.getByRole('listbox').getAttribute('aria-busy')).toBeNull(); });
+    fireEvent.click(screen.getAllByRole('option')[0] as HTMLElement);
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/services/s-gw-prod'); });
   });
 

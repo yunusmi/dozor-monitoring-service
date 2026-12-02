@@ -1,11 +1,36 @@
 import { Dialog } from '@dozor/ui/dialog';
 import { Input } from '@dozor/ui/input';
 import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
+import type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport } from '../features/contract';
 import { appMessages } from '../i18n/app-messages';
 import { useRefT } from '../i18n/useRefT';
 import { canAccess, canWithRole } from '../session/access';
 import { useRegistry, useSessionState } from '../services';
+
+type Loader = () => Promise<{ readonly default: ComponentType<PaletteSearchProps> }>;
+
+/** One selectable line of the list: a command of the app or an entity found by a feature (X6). */
+type Row =
+  | { readonly kind: 'command'; readonly key: string; readonly item: PaletteItem }
+  | { readonly kind: 'entity'; readonly key: string; readonly item: PaletteSearchItem; readonly settled: boolean };
+
+const providerComponents = new WeakMap<object, ComponentType<PaletteSearchProps>>();
+/** Lazy component of a feature's paletteSearch; one per loader, so a re-render does not remount (and re-fetch) it. */
+function providerOf(load: Loader): ComponentType<PaletteSearchProps> {
+  let c = providerComponents.get(load);
+  if (c === undefined) {
+    c = lazy(load);
+    providerComponents.set(load, c);
+  }
+  return c;
+}
+
+function SearchProvider({ featureId, load, query, onReport }: { featureId: string; load: Loader; query: string; onReport: (featureId: string, report: PaletteSearchReport) => void }) {
+  const Provider = providerOf(load);
+  const report = useMemo(() => (r: PaletteSearchReport): void => { onReport(featureId, r); }, [featureId, onReport]);
+  return <Provider query={query} onReport={report} />;
+}
 
 export interface PaletteItem {
   readonly id: string;
@@ -65,18 +90,41 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const results = useMemo(() => filterItems(items, query), [items, query]);
+  const registry = useRegistry();
+  const [reports, setReports] = useState<Readonly<Record<string, PaletteSearchReport>>>({});
+  const onReport = useMemo(() => (featureId: string, report: PaletteSearchReport): void => { setReports((all) => ({ ...all, [featureId]: report })); }, []);
+  const term = query.trim();
+  const commands = useMemo(() => filterItems(items, query), [items, query]);
+  // Commands first (what the person can DO), then what was found. Entities are shown only for a non-empty query.
+  const results = useMemo<Row[]>(() => {
+    const rows: Row[] = commands.map((item) => ({ kind: 'command', key: item.id, item }));
+    if (term === '') return rows;
+    for (const p of registry.paletteSearch) {
+      const report = reports[p.featureId];
+      if (report === undefined) continue;
+      // Rows of an older query, or of a request still running, are shown (the list does not flicker) but do nothing when chosen.
+      const settled = report.settled && report.answers === term;
+      for (const item of report.items) rows.push({ kind: 'entity', key: `${p.featureId}:${item.id}`, item, settled });
+    }
+    return rows;
+  }, [commands, term, registry.paletteSearch, reports]);
   const active = results[Math.min(index, Math.max(0, results.length - 1))];
+  const pending = term !== '' && registry.paletteSearch.some((p) => {
+    const r = reports[p.featureId];
+    return r === undefined || !r.settled || r.answers !== term;
+  });
+  const searchFailed = term !== '' && registry.paletteSearch.some((p) => reports[p.featureId]?.failed === true);
 
   // closed from outside (Ctrl+K again, a route change): the next opening starts empty
   useEffect(() => {
     if (!open) {
       setQuery('');
       setIndex(0);
+      setReports({});
     }
   }, [open]);
   // the active option stays visible in a long list
-  const activeId = active === undefined ? undefined : `${listId}-${active.id}`;
+  const activeId = active === undefined ? undefined : `${listId}-${active.key}`;
   useEffect(() => {
     if (activeId !== undefined) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId]);
@@ -84,11 +132,14 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const close = (): void => {
     setQuery('');
     setIndex(0);
+    setReports({});
     onClose();
   };
-  const choose = (item: PaletteItem): void => {
+  const choose = (row: Row): void => {
+    // Rows of an older query must not open anything, by the keyboard or by the mouse alike.
+    if (row.kind === 'entity' && !row.settled) return;
     close();
-    item.run();
+    row.item.run();
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
     if (e.key === 'ArrowDown') {
@@ -121,26 +172,44 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
         aria-activedescendant={activeId}
         autoComplete="off"
         value={query}
-        onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setIndex(0);
+          if (e.target.value.trim() === '') setReports({});
+        }}
         onKeyDown={onKeyDown}
       />
-      <ul id={listId} role="listbox" aria-label={t('paletteTitle')} className="app-palette-list">
-        {results.map((item) => (
-          <li
-            key={item.id}
-            id={`${listId}-${item.id}`}
-            role="option"
-            aria-selected={item === active}
-            className="app-palette-item"
-            onMouseEnter={() => { setIndex(results.indexOf(item)); }}
-            onClick={() => { choose(item); }}
-          >
-            {item.label}
-          </li>
-        ))}
+      {term !== '' && registry.paletteSearch.map((p) => (
+        <Suspense key={p.featureId} fallback={null}>
+          <SearchProvider featureId={p.featureId} load={p.load} query={query} onReport={onReport} />
+        </Suspense>
+      ))}
+      <ul id={listId} role="listbox" aria-label={t('paletteTitle')} aria-busy={pending ? true : undefined} className="app-palette-list">
+        {results.map((row, i) => {
+          const group = row.kind === 'entity' ? row.item.group : null;
+          const before = results[i - 1];
+          const heading = group !== null && (before === undefined || before.kind !== 'entity' || before.item.group !== group) ? group : null;
+          return (
+            <Fragment key={row.key}>
+              {heading !== null && <li role="presentation" className="app-palette-group dz-text-muted">{heading}</li>}
+              <li
+                id={`${listId}-${row.key}`}
+                role="option"
+                aria-selected={row === active}
+                aria-disabled={row.kind === 'entity' && !row.settled ? true : undefined}
+                className="app-palette-item"
+                onMouseEnter={() => { setIndex(i); }}
+                onClick={() => { choose(row); }}
+              >
+                <span>{row.item.label}</span>
+                {row.kind === 'entity' && row.item.hint !== null && <span className="app-palette-hint dz-text-muted">{row.item.hint}</span>}
+              </li>
+            </Fragment>
+          );
+        })}
       </ul>
       <p role="status" className="app-palette-status dz-text-muted">
-        {results.length === 0 ? t('paletteEmpty') : t('paletteResults', { count: results.length })}
+        {searchFailed ? t('paletteSearchFailed') : pending && results.length === 0 ? t('paletteSearching') : results.length === 0 ? t('paletteEmpty') : t('paletteResults', { count: results.length })}
       </p>
     </Dialog>
   );

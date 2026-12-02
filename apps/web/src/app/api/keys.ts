@@ -20,6 +20,11 @@ export function queryKey(scope: QueryScope, resource: string, ...rest: readonly 
   return [KEY_ROOT, scope.orgId, scope.envId ?? ALL_ENVS, resource, ...rest];
 }
 
+/** Was this key built by queryKey()? A key of any other shape cannot be tied to a company, so cache clearing treats it as belonging to every one. */
+export function isScopedKey(key: QueryKey): boolean {
+  return key[0] === KEY_ROOT && typeof key[1] === 'string' && key[1] !== '' && typeof key[2] === 'string' && typeof key[3] === 'string';
+}
+
 /** Does this key belong to the org, to the env (or to the whole company) and to one of the resources (all when undefined)? */
 export function matchesKey(key: QueryKey, orgId: string, envId: string | null, resources: ReadonlySet<string> | 'all'): boolean {
   if (key[0] !== KEY_ROOT || key[1] !== orgId) return false;

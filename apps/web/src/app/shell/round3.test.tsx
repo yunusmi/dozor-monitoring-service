@@ -75,6 +75,32 @@ describe('a change of rights in the same company', () => {
   });
 });
 
+// T-088 review: cache clearing fails closed, and a company that is gone takes its cache with it
+describe('what the cache clearing cannot attribute, and companies that disappear', () => {
+  it('a key that queryKey() did not build is dropped on a change of rights (it cannot be told from whose it is)', async () => {
+    const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
+    await screen.findByRole('heading', { level: 1 });
+    app.queryClient.setQueryData(['incidents', 'list'], { fetchedAs: 'owner' });
+    app.queryClient.setQueryData(['dozor', 'c-padel', 'all', 'incidents', 'list'], { other: 'company' });
+    fake.state.snapshot = snapshotWithRole('viewer');
+    await act(async () => { await app.services.session.load(); });
+    await waitFor(() => { expect(app.queryClient.getQueryData(['incidents', 'list'])).toBeUndefined(); });
+    // a properly built key of ANOTHER company stays
+    expect(app.queryClient.getQueryData(['dozor', 'c-padel', 'all', 'incidents', 'list'])).toEqual({ other: 'company' });
+  });
+
+  it('a company that left the snapshot loses its cache and its remembered rights', async () => {
+    const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
+    await screen.findByRole('heading', { level: 1 });
+    const GONE = ['dozor', 'c-padel', 'all', 'incidents', 'list'];
+    app.queryClient.setQueryData(GONE, { fetchedAs: 'member' });
+    fake.state.snapshot = { ...owner, companies: owner.companies.filter((c) => c.id !== 'c-padel') };
+    await act(async () => { await app.services.session.load(); });
+    await waitFor(() => { expect(app.queryClient.getQueryData(GONE)).toBeUndefined(); });
+    expect(app.queryClient.getQueryData(CACHE_KEY)).toBeUndefined();
+  });
+});
+
 // m2: a slow page is not a failed page
 describe('a switch whose navigation is slow or fails', () => {
   it('shows the loading state and, after a while, a "slow" notice with a retry: never an error while the navigation still runs; it opens when it arrives', async () => {
@@ -149,6 +175,25 @@ describe('the signed-out screen', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Войти' }));
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/login'); });
     expect(app.router.state.location.search).toMatchObject({ next: '/incidents?x=1' });
+  });
+
+  // the return address is read from the address bar, i.e. from an attacker's link: it must never become `next`
+  it.each([
+    ['protocol-relative', '//evil.test/x'],
+    ['slash, backslash', '/\evil.test'],
+    ['the sign-in page itself (a loop)', '/login'],
+  ])('carries no return address for %s', async (_name, path) => {
+    const { app } = await renderApp({ width: 1440, path, fake: { signedOut: true }, boot: { loginPath: null } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Войти' }));
+    await waitFor(() => { expect(app.router.state.location.pathname).toBe('/login'); });
+    const next = (app.router.state.location.search as { next?: unknown }).next;
+    // the router already reads such an address as a path of THIS origin; what may be carried is only that, never another host or the sign-in page
+    if (next !== undefined) {
+      expect(typeof next).toBe('string');
+      expect(next as string).toMatch(/^\/(?![/\\])/);
+      expect(next).not.toBe('/login');
+    }
+    expect(window.location.hostname).not.toBe('evil.test');
   });
 });
 

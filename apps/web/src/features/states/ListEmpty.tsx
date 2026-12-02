@@ -8,7 +8,8 @@ import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass'
 import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { useNavigate } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
-import { hasRole, useSession, type Role } from '../../app/public';
+import { useSession } from '../../app/services';
+import { hasRole, type Role } from '../../app/session/types';
 import { messages } from './messages';
 import './states.css';
 

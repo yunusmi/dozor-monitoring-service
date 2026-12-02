@@ -1,9 +1,9 @@
 // A production build must never contain the demo mode or the fake session (a fake owner session in a shipped bundle is a sign-in bypass in
 // the UI and a lie about the data). Two independent guards: the config REFUSES to build with the switches on, whatever NODE_ENV says,
-// and the bundle is searched for the marker that every demo or fake module carries (so a leak through any other route is caught too).
+// and the bundle is searched for the marker that the demo loaders and the fake session carry (a demo page reaches a bundle only through them, so a leak through any other route is caught too).
 import type { Plugin } from 'vite';
 
-/** Carried by every demo and fake module (`demo/marker.ts`); absent from a bundle that tree-shook them away. */
+/** Carried by the two entry points of the demo code, `demo/index.ts` (the demo loaders) and `session/fake.ts` (the fake session), through `demo/marker.ts`; absent from a bundle that tree-shook them away. */
 export const DEMO_MARKER = '__dozor_demo_marker_v1__';
 
 export interface BuildSwitches {

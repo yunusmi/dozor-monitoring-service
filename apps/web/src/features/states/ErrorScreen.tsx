@@ -11,7 +11,7 @@ import { useOnline } from './useOnline';
 import './states.css';
 
 /** X8: the pages of an error of Dozor itself. */
-export type ErrorKind = 'notFound' | 'forbidden' | 'offline' | 'server' | 'maintenance';
+export type ErrorKind = 'notFound' | 'forbidden' | 'noCompany' | 'offline' | 'server' | 'maintenance';
 
 export interface ErrorScreenProps {
   kind: ErrorKind;
@@ -50,6 +50,13 @@ export function ErrorScreen({ kind, entity = 'page', backTo, onRetry, headingLev
       title = t('forbiddenTitle');
       text = t('forbiddenText');
       action = <Button variant="secondary" onClick={home(backTo ?? '/')}>{t('errorHome')}</Button>;
+      break;
+    case 'noCompany':
+      // a signed-in account that belongs to no company yet is not "missing a role": it has to create or join one (no way out offered here)
+      icon = <Lock size={30} />;
+      title = t('noCompanyTitle');
+      text = t('noCompanyText');
+      action = undefined;
       break;
     case 'offline':
       icon = <WifiSlash size={30} />;

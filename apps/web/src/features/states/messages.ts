@@ -1,4 +1,6 @@
-import { defineMessages } from '../../app/public';
+// Imports the app foundation by its internal paths, not through app/public: public re-exports this feature's components, and a cycle
+// through it would make the order of module evaluation matter.
+import { defineMessages } from '../../app/i18n/messages';
 
 /** X7 (empty states) and X8 (errors and degradation of Dozor itself). Texts of the mockups, Russian first. */
 export const messages = defineMessages('states', {
@@ -36,6 +38,8 @@ export const messages = defineMessages('states', {
     notFoundIncidentCta: 'К инцидентам',
     forbiddenTitle: 'Нет доступа',
     forbiddenText: 'Для этой страницы нужна другая роль в компании. Обратитесь к владельцу или администратору.',
+    noCompanyTitle: 'У вас пока нет компании',
+    noCompanyText: 'Создайте компанию или примите приглашение, чтобы начать.',
     offlineTitle: 'Нет связи',
     offlineText: 'Браузер не видит сети. Изменения не сохранятся, пока связь не вернётся. Алерты при этом продолжают приходить в Telegram и на почту.',
     serverTitle: 'Dozor не отвечает',
@@ -111,6 +115,8 @@ export const messages = defineMessages('states', {
     notFoundIncidentCta: 'To incidents',
     forbiddenTitle: 'No access',
     forbiddenText: 'This page needs another role in the company. Ask the owner or an administrator.',
+    noCompanyTitle: 'You have no company yet',
+    noCompanyText: 'Create a company or accept an invitation to get started.',
     offlineTitle: 'No connection',
     offlineText: 'The browser sees no network. Changes will not be saved until the connection returns. Alerts keep arriving in Telegram and by email.',
     serverTitle: 'Dozor is not responding',

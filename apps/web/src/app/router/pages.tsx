@@ -1,10 +1,10 @@
 import { EmptyState } from '@dozor/ui/empty-state';
 import { Button } from '@dozor/ui/button';
 import { Lock } from '@phosphor-icons/react/dist/ssr/Lock';
-import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
+import { ErrorScreen } from '../../features/states/ErrorScreen';
 import { appMessages } from '../i18n/app-messages';
 import { reportError } from '../report';
 import { useServices, useSessionState } from '../services';
@@ -12,33 +12,15 @@ import { ForbiddenError, SessionLoadError, SignedOutError, safeNextPath } from '
 
 /** X8: the boundaries. They sit INSIDE the shell when a screen fails (the rest of the app keeps working). */
 
+// The wording and the look of both come from the one X8 screen (features/states/ErrorScreen); the app only picks which one.
 export function NotFoundPage() {
-  const t = appMessages.useT();
-  const router = useRouter();
-  return (
-    <EmptyState
-      icon={<MagnifyingGlass size={28} />}
-      titleLevel={2}
-      title={t('notFoundTitle')}
-      description={t('notFoundText')}
-      action={<Button variant="secondary" onClick={() => { void router.navigate({ to: '/' }); }}>{t('backHome')}</Button>}
-    />
-  );
+  return <ErrorScreen kind="notFound" />;
 }
 
 export function ForbiddenPage() {
-  const t = appMessages.useT();
   const state = useSessionState();
-  // A signed-in account that belongs to no company yet is not "missing a role": it has to create or join one.
   const noCompany = state.status === 'authenticated' && state.company === null;
-  return (
-    <EmptyState
-      icon={<Lock size={28} />}
-      titleLevel={2}
-      title={t(noCompany ? 'noCompanyTitle' : 'forbiddenTitle')}
-      description={t(noCompany ? 'noCompanyText' : 'forbiddenText')}
-    />
-  );
+  return <ErrorScreen kind={noCompany ? 'noCompany' : 'forbidden'} />;
 }
 
 export function SignedOutPage() {

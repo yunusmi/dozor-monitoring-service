@@ -129,6 +129,20 @@ describe('ApiClient requests', () => {
   });
 });
 
+describe('bounded bodies', () => {
+  it('refuses a body past the cap, by its declared length and by what actually streams in', async () => {
+    const declared = setup(() => new Response('{}', { status: 200, headers: { 'Content-Length': '999999' } }), { maxBodyBytes: 100 });
+    await expect(declared.client.request({ path: '/x', parse: identity })).rejects.toMatchObject({ code: 'invalid_response' });
+    const streamed = setup(() => new Response(JSON.stringify({ pad: 'x'.repeat(500) }), { status: 200 }), { maxBodyBytes: 100 });
+    await expect(streamed.client.request({ path: '/x', parse: identity })).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
+  it('reads a body under the cap', async () => {
+    const { client } = setup(() => json(200, { ok: true }), { maxBodyBytes: 100 });
+    await expect(client.request({ path: '/x', parse: identity })).resolves.toEqual({ ok: true });
+  });
+});
+
 describe('typed errors', () => {
   it('maps {error:{code,message,field}} to ApiError by code', async () => {
     const { client } = setup(() => json(422, { error: { code: 'validation_failed', message: 'bad', field: 'name' } }));

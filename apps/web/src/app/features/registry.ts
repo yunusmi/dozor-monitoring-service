@@ -30,11 +30,17 @@ export interface RegisteredCommand extends FeatureCommand {
   readonly featureId: string;
 }
 
+export interface RegisteredPaletteSearch {
+  readonly featureId: string;
+  readonly load: NonNullable<FeatureModule['paletteSearch']>;
+}
+
 export interface FeatureRegistry {
   readonly features: readonly FeatureModule[];
   readonly routes: readonly RegisteredRoute[];
   readonly navigation: readonly RegisteredNav[];
   readonly commands: readonly RegisteredCommand[];
+  readonly paletteSearch: readonly RegisteredPaletteSearch[];
   /** namespace -> messages, including the app's own. */
   readonly bundles: ReadonlyMap<string, MessageBundle>;
   /** Features that were left out (lenient mode only; strict mode throws). */
@@ -206,6 +212,8 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
     if (c['minRole'] !== undefined && !isRole(c['minRole'])) problems.push(`${where}: minRole must be one of ${ROLES.join(', ')}`);
   }
 
+  if (f['paletteSearch'] !== undefined && typeof f['paletteSearch'] !== 'function') problems.push('paletteSearch must be a lazy loader () => import(...)');
+
   return problems.length > 0 || !isFeature(f) ? { feature: null, problems } : { feature: f, problems };
 }
 
@@ -236,6 +244,7 @@ export function buildRegistry(candidates: readonly Candidate[], options: BuildOp
   const routes: RegisteredRoute[] = [];
   const navigation: RegisteredNav[] = [];
   const commands: RegisteredCommand[] = [];
+  const paletteSearch: RegisteredPaletteSearch[] = [];
   const bundles = new Map<string, MessageBundle>([[APP_NAMESPACE, options.appBundle]]);
   const appProblems = validateBundle(options.appBundle);
   if (appProblems.length > 0) failures.push({ featureId: APP_NAMESPACE, problems: appProblems.map((p) => `i18n app: ${p}`) });
@@ -290,6 +299,7 @@ export function buildRegistry(candidates: readonly Candidate[], options: BuildOp
       seen.nav.add(n.id);
       navigation.push({ ...n, featureId: feature.id });
     }
+    if (feature.paletteSearch !== undefined) paletteSearch.push({ featureId: feature.id, load: feature.paletteSearch });
     for (const cmd of feature.commands ?? []) {
       seen.cmd.add(cmd.id);
       commands.push({ ...cmd, featureId: feature.id });
@@ -310,7 +320,7 @@ export function buildRegistry(candidates: readonly Candidate[], options: BuildOp
   }
 
   navigation.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
-  return { features, routes, navigation, commands: goodCommands, bundles, failures, skipped };
+  return { features, routes, navigation, commands: goodCommands, paletteSearch, bundles, failures, skipped };
 }
 
 export type ModuleLoaders = Readonly<Record<string, () => Promise<unknown>>>;

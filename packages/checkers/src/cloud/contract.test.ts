@@ -3,7 +3,7 @@ import { DnsConfig, HttpConfig, MAX_PATH_LENGTH, SslConfig, TcpConfig } from '@d
 import { describe, expect, it } from 'vitest';
 import { toDnsConfig, toHttpConfig, toSslConfig, toTcpConfig } from './contract.ts';
 import { type DnsCheckOptions, runDnsCheck, validateDnsCheck } from './dns.ts';
-import { MAX_HEADER_CHARS } from './headers.ts';
+import { MAX_HEADER_CHARS, type SecretInHeader, secretHeaderIssues } from './headers.ts';
 import { HTTP_METHODS, type HttpCheckOptions, runHttpCheck, validateHttpCheck, validateHttpUrl } from './http.ts';
 import { type SslCheckOptions, runSslCheck, validateSslCheck } from './ssl.ts';
 import { runTcpCheck, validateTcpCheck } from './tcp.ts';
@@ -11,7 +11,8 @@ import { FakeDns, HTTP_OPTIONS, makeEnv } from './testing/fakes.ts';
 
 const OPTIONS: HttpCheckOptions = { ...HTTP_OPTIONS, timeoutMs: 600_000, maxHeaderChars: MAX_HEADER_CHARS, rules: { ...HTTP_OPTIONS.rules, statusForms: 'single_list_class', jsonPathWithoutEquals: 'exists' } };
 const secret = (name: string): string => `value of ${name}`;
-const http = (config: object) => toHttpConfig(HttpConfig('req').parse({ method: 'GET', path: '/', expect: { status: 200 }, ...config }), 'https://www.example.com', secret);
+const http = (config: object, value: (name: string) => string = secret, rule: SecretInHeader = 'exact') =>
+  toHttpConfig(HttpConfig('req').parse({ method: 'GET', path: '/', expect: { status: 200 }, ...config }), 'https://www.example.com', value, rule);
 // resolves nothing and dials nothing: a config that runs ends with ENOTFOUND, a config that does not with a refusal
 const env = makeEnv({ dialer: { dial: () => Promise.reject(new Error('no network in this test')) }, dns: new FakeDns({}) });
 
@@ -21,7 +22,9 @@ describe('http', () => {
     ...HTTP_METHODS.map((method) => [`method ${method}`, { method }] as const),
     ['status list', { expect: { status: [200, 204, 503] } }],
     ['status class', { expect: { status: '2xx' } }],
-    ['path of the longest length', { path: `/${'a'.repeat(MAX_PATH_LENGTH - 1)}`.slice(0, 1900) }],
+    ['path of the longest length', { path: `/${'a'.repeat(MAX_PATH_LENGTH - 1)}` }],
+    ['path of the longest length with a query', { path: `/a?${'b'.repeat(MAX_PATH_LENGTH - 3)}` }],
+    ['a long path of letters that are percent-encoded', { path: `/${'я'.repeat(800)}` }],
     ['query', { path: '/a?b=c&d=%20' }],
     ['50 headers of the longest size', { headers: Array.from({ length: 50 }, (_, i) => ({ k: `x-${i}`.padEnd(100, 'a'), v: 'v'.repeat(4096) })) }],
     ['duplicate headers', { headers: [{ k: 'X-A', v: '1' }, { k: 'x-a', v: '2' }] }],
@@ -58,6 +61,44 @@ describe('http', () => {
     const check = http({ path });
     expect(validateHttpUrl(check.baseUrl, check.path, OPTIONS.url)).toEqual([{ key: 'endpoint_path_invalid', params: {} }]);
     expect(await runHttpCheck(env, check, OPTIONS)).toMatchObject({ kind: 'refused', reason: 'url_invalid' });
+  });
+
+  // The URL check of the save is the one of the run: a path the contract accepts but that grows beyond the URL limit once
+  // it is percent-encoded is refused when it is saved, not on every run.
+  it.each([`/${'я'.repeat(2000)}`, `/${'я'.repeat(1400)}`, `/a?${'я'.repeat(2000)}`])('a path that is too long once encoded: refused at both moments (%#)', async (path) => {
+    expect(HttpConfig('req').safeParse({ method: 'GET', path, expect: { status: 200 } }).success).toBe(true);
+    const check = http({ path });
+    expect(validateHttpUrl(check.baseUrl, check.path, OPTIONS.url)).toEqual([{ key: 'checks.net.url_invalid', params: {} }]);
+    expect(await runHttpCheck(env, check, OPTIONS)).toMatchObject({ kind: 'refused', reason: 'url_invalid' });
+  });
+
+  describe('secrets in headers', () => {
+    const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
+    it.each<readonly [string, string, SecretInHeader, boolean]>([
+      ['a plain secret', 'abcdef', 'exact', true],
+      ['a trailing newline', 'abcdef\n', 'exact', false],
+      ['a trailing newline, trimmed', 'abcdef\r\n', 'trim_line_breaks', true],
+      ['a newline inside, even trimmed', 'abc\ndef', 'trim_line_breaks', false],
+      ['a PEM', PEM, 'trim_line_breaks', false],
+      ['outside latin-1', 'пароль', 'exact', false],
+      ['latin-1', 'caf\xe9', 'exact', true],
+      ['64 KiB', 'a'.repeat(65_536), 'exact', false],
+      ['4096 characters behind a prefix of 40', 'a'.repeat(4096), 'exact', true],
+    ])('%s: usable %s', async (_name, value, rule, usable) => {
+      const prefix = usable && value.length === 4096 ? 'p'.repeat(40) : 'Bearer ';
+      // the moment the secret is saved and the run answer the same
+      expect(secretHeaderIssues(value, prefix, rule)).toEqual(usable ? [] : [{ key: 'checks.config.secret_unusable_in_header', params: {} }]);
+      const check = http({ headers: [{ k: 'X-Key', secret: 'the-secret', prefix }] }, () => value, rule);
+      const result = await runHttpCheck(env, check, OPTIONS);
+      if (usable) expect(result).toMatchObject({ kind: 'failed', code: 'ENOTFOUND' });
+      else expect(result).toMatchObject({ kind: 'refused', reason: 'config_invalid', error: { params: { issue: 'checks.config.secret_unusable_in_header' } } });
+      // the value of the secret is never part of the answer
+      expect(JSON.stringify(result)).not.toContain(value.slice(0, 4));
+    });
+
+    it('an unknown rule is a mistake of the program', () => {
+      expect(() => http({ headers: [{ k: 'X-Key', secret: 'a' }] }, secret, 'anything' as SecretInHeader)).toThrow(RangeError);
+    });
   });
 
   it('puts the secret behind its prefix and marks both', () => {

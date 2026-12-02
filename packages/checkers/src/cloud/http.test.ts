@@ -92,6 +92,29 @@ describe('answers and conditions', () => {
     expect(result).toMatchObject({ ok: false, error: { key: 'checks.http.body_not_json' } });
   });
 
+  // The bounded pass of json.ts comes before JSON.parse: an answer built to make the parser slow is no JSON for the check.
+  it.each<readonly [string, string]>([
+    ['too many strings', `{"a":1,"l":[${'"1",'.repeat(100_000)}"1"]}`],
+    ['a string that would be hashed by its length', `{"a":1,"${'k'.repeat(16_384)}":1}`],
+    ['nested too deeply', `{"a":1,"l":${'['.repeat(600)}${']'.repeat(600)}}`],
+  ])('JSON that is %s is no JSON', async (_name, text) => {
+    const result = await checkLocal((_req, res) => void res.end(text), { expect: { status: 200, json_path: '$.a', equals: 1 } }, {
+      body: { maxBytes: 2_000_000, maxDecodedBytes: 2_000_000, onExceeded: 'fail' },
+    });
+    expect(result).toMatchObject({ kind: 'response', ok: false, error: { key: 'checks.http.body_not_json' } });
+  });
+
+  it('keys that look like numbers or like members of an object are read as written', async () => {
+    // as text: in an object literal __proto__ would set the prototype instead of a key
+    const result = await checkLocal((_req, res) => void res.end('{"123":{"constructor":{"__proto__":"deep"}}}'), { expect: { status: 200, json_path: "$['123'].constructor['__proto__']", equals: 'deep' } });
+    expect(response(result)).toMatchObject({ ok: true, conditions: [{ kind: 'status', ok: true }, { kind: 'json_path', ok: true, actual: '"deep"' }] });
+  });
+
+  it('the status is judged before the size: a proxy that answers 503 with a big page', async () => {
+    const result = await checkLocal((_req, res) => void res.writeHead(503).end('<html>'.repeat(100_000)), {}, { body: { maxBytes: 1000, maxDecodedBytes: 1000, onExceeded: 'fail' } });
+    expect(result).toMatchObject({ kind: 'response', ok: false, status: 503, error: { text: 'HTTP 503' }, body: { state: 'truncated' } });
+  });
+
   it('a byte order mark is not an error', async () => {
     const result = await checkLocal((_req, res) => void res.end(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"a":1}')])), {
       expect: { status: 200, json_path: '$.a', equals: 1 },
@@ -167,7 +190,7 @@ describe('configuration', () => {
     ['header limit NaN', {}, { maxHeaderChars: Number.NaN }, 'checks.config.headers_too_long'],
     ['header limit', {}, { maxHeaderChars: 1e9 }, 'checks.config.header_limit_invalid'],
     ['TLS version', {}, { minTlsVersion: 'TLSv1' }, 'checks.config.tls_version_invalid'],
-    ['URL rules', {}, { url: { via: 'anywhere', allowUnderscoreHosts: true } }, 'checks.config.url_rules_invalid'],
+    ['URL rules', {}, { url: { via: 'anywhere' } }, 'checks.config.url_rules_invalid'],
   ])('%s', async (_name, config, options, issue) => {
     expect(await refuse(config, options)).toMatchObject({ kind: 'refused', ok: false, reason: 'config_invalid', hop: 0, error: { params: { issue } } });
   });
@@ -368,7 +391,7 @@ describe('choosing an address', () => {
     expect((await dialledWith([6, 4]))[0]).toBe('2606:4700:4700::1111:80');
     expect((await dialledWith([4, 6]))[0]).toBe(`${WWW}:80`);
     const none = publicEnv(1);
-    expect(await runHttpCheck({ ...none.env, families: [6] }, { ...CONFIG, baseUrl: `http://${WWW}` }, OPTIONS)).toMatchObject({ kind: 'failed', code: 'EAFNOSUPPORT' });
+    expect(await runHttpCheck({ ...none.env, families: [6] }, { ...CONFIG, baseUrl: `http://${WWW}` }, OPTIONS)).toMatchObject({ kind: 'failed', code: 'EAFNOSUPPORT', judgesTarget: false });
   });
 
   it.each([
@@ -430,7 +453,7 @@ describe('choosing an address', () => {
     expect(aborted).toBe(true);
   });
 
-  it('a late answer of the other family is still checked when it comes within the delay', async () => {
+  it('an answer of the other family before the resolution delay has passed (the clock stands still) is checked too', async () => {
     const { env, dialer } = publicEnv(1);
     const dns = {
       query: (q: { readonly type: string }) =>
@@ -445,16 +468,21 @@ describe('choosing an address', () => {
     expect(await runHttpCheck(env, CONFIG, OPTIONS)).toMatchObject({ kind: 'failed', cause: 'timeout', code: null, error: { text: 'timeout 3000 ms' } });
   });
 
+  // The clock stands still, so equal phases here prove equal shape, not equal time. What the time could differ by is the
+  // work done: the questions asked and the connections tried, which are compared as well.
   it('with hideForbiddenNames a forbidden name, an unknown one and one without records look the same', async () => {
     const zone = { 'A www.example.com': [WWW], 'A inner.example.com': ['10.0.0.1'], 'A empty.example.com': 'ENODATA', 'AAAA empty.example.com': 'ENODATA' };
     const results = [];
+    const work = [];
     for (const name of ['inner', 'unknown', 'empty']) {
-      const { env } = publicEnv(1, zone);
+      const { env, dns, dialer } = publicEnv(1, zone);
       results.push(await runHttpCheck({ ...env, clock: new ManualClock(), hideForbiddenNames: true }, { ...CONFIG, baseUrl: `http://${name}.example.com` }, OPTIONS));
+      work.push({ questions: dns.queries.map((q) => q.type), dialled: dialer.dialled.length });
     }
-    expect(results[0]).toMatchObject({ kind: 'failed', code: 'ENOTFOUND' });
+    expect(results[0]).toMatchObject({ kind: 'failed', code: 'ENOTFOUND', judgesTarget: true });
     expect(results[1]).toEqual(results[0]);
     expect(results[2]).toEqual(results[0]);
+    expect(work).toEqual([0, 1, 2].map(() => ({ questions: ['A', 'AAAA'], dialled: 0 })));
     const shown = publicEnv(1, zone);
     expect(await runHttpCheck(shown.env, { ...CONFIG, baseUrl: 'http://inner.example.com' }, OPTIONS)).toMatchObject({ kind: 'refused' });
   });

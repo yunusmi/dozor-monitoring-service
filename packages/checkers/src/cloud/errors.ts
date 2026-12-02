@@ -73,6 +73,23 @@ export function refusal(error: RefusedError): Refusal {
 
 export type FailureProblem = Extract<Problem, { kind: 'timeout' | 'network_error' }>;
 
+// Failures that say something about the probe, not about the monitored target: the machine ran out of something, has no
+// route of that family, or the checker caught something wrong with itself. Every other code, an unknown one and a timeout
+// included, is a failure of the target: a doubt never hides an outage (a proxy that answers 5xx with a big page, another
+// service on the port, a name that does not resolve are all failures of the target).
+export const PROBE_FAULT_CODES: ReadonlySet<string> = new Set([
+  // resources of this machine
+  'EMFILE', 'ENFILE', 'ENOBUFS', 'ENOMEM', 'EADDRINUSE', 'EADDRNOTAVAIL',
+  // this machine may not or cannot send at all
+  'EACCES', 'EPERM', 'ENETDOWN', 'EAFNOSUPPORT',
+  // the local resolver library, not the DNS of the target
+  'ENOTINITIALIZED', 'EDESTRUCTION', 'ECANCELLED', 'ELOADIPHLPAPI', 'EADDRGETNETWORKPARAMS', 'EBADFLAGS', 'EBADFAMILY', 'EBADHINTS', 'EBADQUERY', 'EBADSTR', 'EFILE',
+  // the checker noticed a fault of its own
+  'ERR_UNEXPECTED_PEER', 'ERR_SECOND_RESOLUTION', 'ERR_HANDLER',
+]);
+
+export const judgesTarget = (code: string | null): boolean => code === null || !PROBE_FAULT_CODES.has(code);
+
 export function failure(problem: FailureProblem, timeoutMs: number, latencyMs: number, phases: Phases): Failure {
   const code = problem.kind === 'timeout' ? null : problem.code;
   return {
@@ -80,6 +97,7 @@ export function failure(problem: FailureProblem, timeoutMs: number, latencyMs: n
     ok: false,
     cause: problem.kind,
     code,
+    judgesTarget: judgesTarget(code),
     error:
       problem.kind === 'timeout'
         ? { key: 'checks.net.timeout', text: `timeout ${timeoutMs} ms`, params: { timeoutMs } }

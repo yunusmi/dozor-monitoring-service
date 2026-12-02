@@ -6,17 +6,24 @@ export const REDACTED = '[redacted]';
 const MIN_SECRET = 4;
 const MAX_PARTS = 200;
 // nodes of the search automaton; beyond it everything is hidden, so the cost has a bound
-const MAX_NEEDLE_CHARS = 65_536;
+const MAX_NEEDLE_CHARS = 131_072;
 // a secret may be escaped and the escape escaped again
 const DECODE_ROUNDS = 3;
 const MAX_VALUE = 4096;
 
-// "Bearer abc" is secret because of "abc"; Basic also carries the password.
+// Authorization schemes: the word in front is public, what follows is the secret. Any other first word is part of the secret.
+const SCHEMES: ReadonlySet<string> = new Set([
+  'basic', 'bearer', 'token', 'digest', 'negotiate', 'ntlm', 'apikey', 'api-key', 'key', 'jwt', 'dpop', 'mac', 'hoba', 'mutual',
+  'scram-sha-1', 'scram-sha-256', 'vapid', 'oauth', 'aws4-hmac-sha256', 'sharedkey', 'sso-key', 'splunk', 'gostoken',
+]);
+
+// The whole value is always a secret; behind a known scheme its rest is one too, and Basic also carries the password.
 function credentials(value: string): readonly string[] {
+  const whole = value.trim();
   const scheme = /^\s*([A-Za-z][A-Za-z0-9_-]*)\s+(\S.*?)\s*$/.exec(value);
-  if (scheme === null) return value.trim() === '' ? [] : [value.trim()];
+  if (scheme === null || !SCHEMES.has(scheme[1]?.toLowerCase() ?? '')) return whole === '' ? [] : [whole];
   const rest = scheme[2] ?? '';
-  const list = [rest];
+  const list = [whole, rest];
   if (scheme[1]?.toLowerCase() === 'basic') {
     const decoded = Buffer.from(rest, 'base64').toString('utf8');
     const colon = decoded.indexOf(':');
@@ -33,6 +40,16 @@ const pairValues = (value: string): readonly string[] =>
     return text.length >= MIN_SECRET ? [text] : [];
   });
 
+// Base64 of the secret where it starts at any byte inside a longer base64 text: only the characters that depend on the
+// secret alone, so the bytes around it do not matter.
+function base64Inside(bytes: Buffer): readonly string[] {
+  return [0, 1, 2].flatMap((offset) => {
+    const text = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64');
+    const inner = text.slice(Math.ceil((offset * 8) / 6), Math.floor(((offset + bytes.length) * 8) / 6));
+    return [inner, inner.replaceAll('+', '-').replaceAll('/', '_')];
+  });
+}
+
 // Spellings that are not an escape of single characters (those are decoded in the text instead).
 function variants(secret: string): readonly string[] {
   const utf8 = Buffer.from(secret, 'utf8');
@@ -41,10 +58,22 @@ function variants(secret: string): readonly string[] {
   return [
     secret,
     secret.replaceAll(' ', '+'),
-    ...[utf8, latin1].flatMap((bytes) => [bytes.toString('base64').replace(/=+$/, ''), bytes.toString('base64url'), bytes.toString('hex')]),
+    ...[utf8, latin1].flatMap((bytes) => [...base64Inside(bytes), bytes.toString('hex')]),
     latin1.toString('utf8'),
     utf8.toString('latin1'),
   ];
+}
+
+// A secret that itself contains something that looks like an escape ("abc%41def") is echoed with other escapes around it;
+// the decoded text then holds the secret decoded as well, so its decoded forms are searched too.
+function decodedForms(secret: string): readonly string[] {
+  const forms = [secret];
+  let view: Mapped | null = identity(secret);
+  for (let round = 0; round < DECODE_ROUNDS && view !== null; round += 1) {
+    view = decodeRound(view);
+    if (view !== null) forms.push(view.text);
+  }
+  return forms;
 }
 
 const foldCase = (text: string): string => text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
@@ -194,11 +223,29 @@ function decodeRound(source: Mapped): Mapped | null {
   return { text: out.join(''), starts, ends };
 }
 
-const identity = (text: string): Mapped => ({
-  text,
-  starts: Array.from({ length: text.length }, (_, i) => i),
-  ends: Array.from({ length: text.length }, (_, i) => i + 1),
-});
+function identity(text: string): Mapped {
+  return {
+    text,
+    starts: Array.from({ length: text.length }, (_, i) => i),
+    ends: Array.from({ length: text.length }, (_, i) => i + 1),
+  };
+}
+
+// The same text without line breaks, also escaped ones: base64 is wrapped at 64 or 76 characters (PEM, MIME).
+const LINE_BREAKS = /\r?\n|\r|\\r\\n|\\n|\\r/g;
+
+function withoutLineBreaks(source: Mapped): Mapped | null {
+  const breaks = [...source.text.matchAll(LINE_BREAKS)];
+  if (breaks.length === 0) return null;
+  const keep = new Array<boolean>(source.text.length).fill(true);
+  for (const match of breaks) for (let i = match.index; i < match.index + match[0].length; i += 1) keep[i] = false;
+  const kept = [...keep.keys()].filter((i) => keep[i] === true);
+  return {
+    text: kept.map((i) => source.text.charAt(i)).join(''),
+    starts: kept.map((i) => source.starts[i] ?? 0),
+    ends: kept.map((i) => source.ends[i] ?? 0),
+  };
+}
 
 // Every pattern is linear: bounded repetition, or an unbounded one that cannot fail at the end.
 const GENERIC: readonly (readonly [RegExp, string])[] = [
@@ -232,7 +279,8 @@ export class Redactor {
   constructor(secrets: readonly string[]) {
     const whole = secrets.flatMap(credentials);
     const parts = [...new Set([...whole, ...secrets.flatMap(pairValues)])];
-    const needles = [...new Set(parts.flatMap(variants).map((text) => foldCase(text.replace(INVISIBLE, ''))))].filter((text) => text.length > 0);
+    const forms = [...new Set(parts.flatMap(decodedForms))];
+    const needles = [...new Set(forms.flatMap(variants).map((text) => foldCase(text.replace(INVISIBLE, ''))))].filter((text) => text.length > 0);
     const chars = needles.reduce((sum, text) => sum + text.length, 0);
     this.#hideAll = parts.length > MAX_PARTS || chars > MAX_NEEDLE_CHARS || needles.some((text) => text.length < MIN_SECRET);
     this.#longest = needles.reduce((max, text) => Math.max(max, text.length), 0);
@@ -251,12 +299,17 @@ export class Redactor {
       if (escape !== -1) source = source.slice(0, tail + escape);
     }
     const ranges: Range[] = [];
-    let view: Mapped | null = identity(source);
-    for (let round = 0; view !== null && round <= DECODE_ROUNDS; round += 1) {
-      const current: Mapped = view;
+    const search = (current: Mapped): void => {
       for (const { from, to } of matcher.find(foldCase(current.text), !complete)) {
         ranges.push({ from: current.starts[from] ?? 0, to: current.ends[to - 1] ?? source.length });
       }
+    };
+    let view: Mapped | null = identity(source);
+    for (let round = 0; view !== null && round <= DECODE_ROUNDS; round += 1) {
+      const current: Mapped = view;
+      search(current);
+      const unwrapped = withoutLineBreaks(current);
+      if (unwrapped !== null) search(unwrapped);
       view = round < DECODE_ROUNDS ? decodeRound(current) : null;
     }
     let result = '';

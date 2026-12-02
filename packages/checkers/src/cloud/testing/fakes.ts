@@ -22,7 +22,7 @@ export const HTTP_OPTIONS: HttpCheckOptions = {
   maxHeaderChars: 8192,
   minTlsVersion: 'TLSv1.2',
   // the form of the address only: the tests use plain http and addresses
-  url: { via: 'agent', allowUnderscoreHosts: true },
+  url: { via: 'agent' },
 };
 
 // A public address the fake dialer leads to a local server.

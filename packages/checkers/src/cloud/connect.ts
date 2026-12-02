@@ -188,7 +188,7 @@ export function identityError(host: Host, certificate: PeerCertificate): Error |
 
 // The same event reads the certificate into an object before anybody can look at it; a certificate that cannot be read
 // has no names and matches nothing.
-function guardCertificateReader(tls: TLSSocket): void {
+export function guardCertificateReader(tls: Pick<TLSSocket, 'getPeerCertificate' | 'destroy'>): void {
   const read = tls.getPeerCertificate.bind(tls);
   const guarded = (detailed?: boolean): PeerCertificate => {
     try {

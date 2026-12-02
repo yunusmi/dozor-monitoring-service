@@ -4,7 +4,7 @@ import { hostText, parseHost } from './host.ts';
 import { type CheckHeader, secretValues, validateHeaders } from './headers.ts';
 import { type UrlRules, checkTarget as checkTargetWith, redirectTarget } from './url.ts';
 
-const RULES: UrlRules = { via: 'agent', allowUnderscoreHosts: true };
+const RULES: UrlRules = { via: 'agent' };
 const checkTarget = (baseUrl: string, path: string, rules: UrlRules = RULES) => checkTargetWith(baseUrl, path, rules);
 
 const reasonOf = (fn: () => unknown): string => {
@@ -92,7 +92,7 @@ describe('checkTarget', () => {
   });
 
   it('cloud checks take https names only, the agent also http and addresses', () => {
-    const cloud: UrlRules = { via: 'cloud', allowUnderscoreHosts: false };
+    const cloud: UrlRules = { via: 'cloud' };
     expect(reasonOf(() => checkTarget('http://example.com', '/', cloud))).toBe('scheme_forbidden');
     expect(reasonOf(() => checkTarget('https://1.2.3.4', '/', cloud))).toBe('host_invalid');
     expect(reasonOf(() => checkTarget('https://2130706433', '/', cloud))).toBe('host_invalid');

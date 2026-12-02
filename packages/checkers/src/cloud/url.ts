@@ -48,6 +48,18 @@ const REASONS: ReadonlyMap<string, RefusalReason> = new Map<string, RefusalReaso
   ['base_url_ip_literal', 'host_invalid'],
 ]);
 
+// The run itself decides what may be saved: there is one set of limits, not two that drift apart.
+export function urlIssue(baseUrl: string, path: string, rules: UrlRules): string | null {
+  try {
+    checkTarget(baseUrl, path, rules);
+    return null;
+  } catch (error) {
+    if (!(error instanceof RefusedError)) throw error;
+    const issue = error.params.issue;
+    return typeof issue === 'string' ? issue : `checks.net.${error.reason}`;
+  }
+}
+
 export function checkTarget(baseUrl: string, path: string, rules: UrlRules): Target {
   const joined = joinIssue(baseUrl, path, rules);
   if ('code' in joined) throw new RefusedError(REASONS.get(joined.code) ?? 'url_invalid', { issue: joined.code });

@@ -17,8 +17,22 @@ interface Line {
   readonly code?: string | null;
 }
 
+interface HostileLine {
+  readonly hostile: string;
+  readonly tls: boolean;
+  readonly end: 'fin' | 'rst';
+  readonly limit: number;
+  readonly kind: string;
+  readonly status?: number;
+  readonly state?: string;
+  readonly wire?: number;
+  readonly ok?: boolean;
+  readonly code?: string | null;
+}
+
 let exit: { readonly code: number | null; readonly stderr: string };
 let lines: readonly Line[] = [];
+let hostile: readonly HostileLine[] = [];
 let last = '';
 
 beforeAll(async () => {
@@ -34,8 +48,10 @@ beforeAll(async () => {
   exit = { code, stderr };
   const all = stdout.trim().split('\n');
   last = all.pop() ?? '';
-  lines = all.map((line) => JSON.parse(line) as Line);
-}, 240_000);
+  const parsed = all.map((line) => JSON.parse(line) as Line | HostileLine);
+  lines = parsed.filter((line): line is Line => !('hostile' in line));
+  hostile = parsed.filter((line): line is HostileLine => 'hostile' in line);
+}, 300_000);
 
 describe('a monitored server cannot end the process', () => {
   it('the process ends by itself, after the last case and without an error', () => {
@@ -43,6 +59,8 @@ describe('a monitored server cannot end the process', () => {
     expect(last).toBe('done');
     // 2 (TLS) x 3 limits x 3 encodings x 3 sizes x 2 framings x (FIN, RST), and 6 late resets
     expect(lines).toHaveLength(222);
+    // 2 (TLS) x (4 names x 4 places + 2 limits x 2 ends + 3 others)
+    expect(hostile).toHaveLength(46);
   });
 
   it('FIN behind the body: the answer is complete, or cut at the limit', () => {
@@ -74,5 +92,37 @@ describe('a monitored server cannot end the process', () => {
         [encoding, 'close', 'failed', 'ECONNRESET'],
       ]),
     );
+  });
+});
+
+describe('odd headers and framing are ordinary answers', () => {
+  const named = (prefix: string): readonly HostileLine[] => hostile.filter((line) => line.hostile.startsWith(prefix));
+
+  it('a header with a name of the object prototype: the JSON condition is judged as usual', () => {
+    expect(named('header ').filter((line) => !line.hostile.endsWith('in 103'))).toHaveLength(8);
+    for (const line of named('header ')) expect(line).toMatchObject({ kind: 'response', status: 200, state: 'complete' });
+    for (const line of named('header ').filter((l) => !l.hostile.endsWith('in 103'))) expect(line.ok).toBe(true);
+  });
+
+  it('the same names in trailers and in a redirect', () => {
+    for (const line of named('trailer ')) expect(line).toMatchObject({ kind: 'response', status: 200, state: 'complete', wire: 2 });
+    for (const line of named('redirect with ')) expect(line).toMatchObject({ kind: 'response', status: 302, ok: false });
+  });
+
+  it('one-byte chunks are cut at the limit, also when the connection is reset behind them', () => {
+    const chunks = named('one-byte chunks');
+    expect(chunks).toHaveLength(8);
+    for (const line of chunks) {
+      if (line.end === 'fin') expect(line).toMatchObject({ kind: 'response', state: 'truncated', wire: line.limit });
+      // a reset may come before the limit is read: a failure of the target, never a crash or a complete body
+      else if (line.kind === 'failed') expect(line.code).toBe('ECONNRESET');
+      else expect(line).toMatchObject({ kind: 'response', state: 'truncated', wire: line.limit });
+    }
+  });
+
+  it('chunk extensions, a flood of 103 answers, an upgrade', () => {
+    for (const line of named('chunk extensions')) expect(line).toMatchObject({ kind: 'response', state: 'complete', wire: 100 });
+    for (const line of named('103 flood')) expect(line).toMatchObject({ kind: 'response', status: 200, wire: 2 });
+    for (const line of named('upgrade')) expect(line).toMatchObject({ kind: 'failed', code: 'ERR_UNEXPECTED_UPGRADE' });
   });
 });

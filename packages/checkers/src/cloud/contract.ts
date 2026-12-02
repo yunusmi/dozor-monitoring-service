@@ -2,7 +2,7 @@
 // The validate* functions of the checkers are for the moment the check is saved: what they refuse would never run.
 import type { DnsConfig, HttpConfig, SslConfig, TcpConfig } from '@dozor/contracts/common';
 import type { DnsCheckConfig } from './dns.ts';
-import type { CheckHeader } from './headers.ts';
+import { type CheckHeader, type SecretInHeader, secretForHeader } from './headers.ts';
 import type { HttpCheckConfig } from './http.ts';
 import type { SslCheckConfig } from './ssl.ts';
 import type { TcpCheckConfig } from './tcp.ts';
@@ -18,20 +18,21 @@ export interface ContractConfig {
 
 type ContractHeader = NonNullable<ContractConfig['http']['headers']>[number];
 
-function toHeader(header: ContractHeader, secret: (name: string) => string): CheckHeader {
+function toHeader(header: ContractHeader, secret: (name: string) => string, rule: SecretInHeader): CheckHeader {
   if (!('secret' in header)) return { name: header.k, value: header.v, secret: false };
-  const secretValue = secret(header.secret);
+  const secretValue = secretForHeader(secret(header.secret), rule);
   return { name: header.k, value: `${header.prefix ?? ''}${secretValue}`, secret: true, secretValue };
 }
 
-// `secret` returns the value for the environment of the run and throws when there is none.
-export function toHttpConfig(config: ContractConfig['http'], baseUrl: string, secret: (name: string) => string): HttpCheckConfig {
+// `secret` returns the value for the environment of the run and throws when there is none. `rule`: how a secret becomes a
+// header value; the moment a secret is saved checks it with secretHeaderIssues and the same rule.
+export function toHttpConfig(config: ContractConfig['http'], baseUrl: string, secret: (name: string) => string, rule: SecretInHeader): HttpCheckConfig {
   const { json_path: jsonPath, equals, max_ms: maxMs, status } = config.expect;
   return {
     baseUrl,
     method: config.method,
     path: config.path,
-    headers: (config.headers ?? []).map((header) => toHeader(header, secret)),
+    headers: (config.headers ?? []).map((header) => toHeader(header, secret, rule)),
     expect: {
       status,
       ...(jsonPath === undefined ? {} : { json_path: jsonPath }),

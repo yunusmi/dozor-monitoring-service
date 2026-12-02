@@ -58,6 +58,8 @@ export interface Failure {
   readonly ok: false;
   readonly cause: 'timeout' | 'network_error';
   readonly code: string | null;
+  // false: the probe failed, not the target (PROBE_FAULT_CODES); the caller stores no_data rather than a failure
+  readonly judgesTarget: boolean;
   readonly error: CheckError;
   readonly latencyMs: number;
   readonly phases: Phases;

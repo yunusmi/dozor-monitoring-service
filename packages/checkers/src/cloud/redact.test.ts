@@ -213,8 +213,10 @@ describe('spellings of single characters', () => {
   ])('%s', (name, spelling) => {
     const own = name === 'UTF-16LE read as UTF-8' ? new Redactor([SECRET.replace('é', '')]) : redactor;
     const text = `(before) ${spelling} (after)`;
-    expect(own.preview(text, true, 4000)).toBe(`(before) ${REDACTED} (after)`);
-    expect(own.value(text)).toBe(`(before) ${REDACTED} (after)`);
+    // the last base64 character also encodes what follows the secret, so it is not searched: it carries at most 6 bits of it
+    const expected = name.startsWith('base64') ? `(before) ${REDACTED}${spelling.slice(-1)} (after)` : `(before) ${REDACTED} (after)`;
+    expect(own.preview(text, true, 4000)).toBe(expected);
+    expect(own.value(text)).toBe(expected);
   });
 
   it('an escape cut in the middle does not show the beginning of the secret', () => {
@@ -247,6 +249,60 @@ describe('spellings of single characters', () => {
   it('overlapping secrets are one redaction', () => {
     expect(new Redactor(['abcdef', 'cdefgh', 'cdef']).preview('x abcdefgh y', true, 100)).toBe(`x ${REDACTED} y`);
   });
+});
+
+describe('secrets that look like escapes themselves', () => {
+  it.each<readonly [string, string, string]>([
+    ['percent inside, JSON slash escape around', 'abc%41def/ghij', JSON.stringify('abc%41def/ghij').replaceAll('/', '\\/')],
+    ['entity inside, JSON quote escape around', 'abc&lt;def"ghij', JSON.stringify('abc&lt;def"ghij')],
+    ['backslash escape inside, HTML around', 'ab\\u0041cd<ef', 'ab\\u0041cd&lt;ef'],
+    ['percent inside, percent-encoded around', 'k%2Fv=1&x', encodeURIComponent('k%2Fv=1&x')],
+  ])('%s', (_name, secret, echoed) => {
+    const redactor = new Redactor([secret]);
+    const preview = redactor.preview(`(before) ${echoed} (after)`, true, 1000);
+    // the quotes of JSON around the secret are not part of it
+    expect(preview.replaceAll('"', '')).toBe(`(before) ${REDACTED} (after)`);
+  });
+});
+
+describe('what is the secret of a header value', () => {
+  it('a first word that is not a known scheme is part of the secret', () => {
+    const redactor = new Redactor(['firstpart second-part-9']);
+    expect(redactor.preview('x firstpart second-part-9 y', true, 100)).toBe(`x ${REDACTED} y`);
+    // the words are not secrets on their own: a text that happens to contain one is left alone
+    expect(redactor.preview('x firstpart y', true, 100)).toBe('x firstpart y');
+  });
+
+  it.each(['Bearer', 'bearer', 'Token', 'Digest', 'ApiKey', 'DPoP'])('behind the scheme %s the rest is a secret on its own', (scheme) => {
+    expect(new Redactor([`${scheme} abcdefgh`]).preview('x abcdefgh y', true, 100)).toBe(`x ${REDACTED} y`);
+  });
+
+  it('the whole value with a known scheme is found too', () => {
+    expect(new Redactor(['Bearer abcdefgh']).preview('x Bearer abcdefgh y', true, 100)).toBe(`x ${REDACTED} y`);
+  });
+});
+
+describe('base64 in longer texts', () => {
+  const SECRET = 'correct horse battery staple 42';
+  const redactor = new Redactor([SECRET]);
+
+  it.each(['', 'a', 'ab', 'abc', 'abcd'])('inside a longer base64 text, after %j', (before) => {
+    const text = Buffer.from(`${before}${SECRET}and more`).toString('base64');
+    expect(redactor.preview(text, true, 1000)).toContain(REDACTED);
+    expect(redactor.preview(text, true, 1000)).not.toMatch(/Y29ycmVjdC|NvcnJlY3|jb3JyZWN0/);
+  });
+
+  it.each([['MIME, 76 characters', 76, '\r\n'], ['PEM, 64 characters', 64, '\n'], ['inside JSON', 16, '\\n']] as const)(
+    'wrapped: %s',
+    (_name, width, lineBreak) => {
+      const base64 = Buffer.from(`${SECRET}${SECRET}${SECRET}`).toString('base64');
+      const wrapped = (base64.match(new RegExp(`.{1,${width}}`, 'g')) ?? []).join(lineBreak);
+      const preview = redactor.preview(`data: ${wrapped} end`, true, 1000);
+      expect(preview).toContain(REDACTED);
+      expect(preview).not.toMatch(/Y29ycmVjdC|hvcnNl|YmF0dGVyeS/);
+      expect(preview.endsWith(' end')).toBe(true);
+    },
+  );
 });
 
 describe('cleanText', () => {

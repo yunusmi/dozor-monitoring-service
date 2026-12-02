@@ -79,5 +79,62 @@ async function run(c: Case): Promise<void> {
   process.stdout.write(`${JSON.stringify({ ...c, sent: body.length, ...summary })}\n`);
 }
 
+// Servers that answer with something odd in the headers or the framing. Every answer is complete and well-formed HTTP/1.1.
+const ODD_NAMES = ['constructor', '__proto__', 'hasOwnProperty', 'toString'];
+const oneByteChunks = (size: number): string => `Transfer-Encoding: chunked\r\n\r\n${'1\r\nx\r\n'.repeat(size)}0\r\n\r\n`;
+
+interface Hostile {
+  readonly name: string;
+  readonly answer: string;
+  readonly limit: number;
+  readonly end: 'fin' | 'rst';
+  readonly tls: boolean;
+}
+
+const hostile: Hostile[] = [];
+for (const tls of [false, true]) {
+  for (const name of ODD_NAMES) {
+    hostile.push({ name: `header ${name}`, answer: `HTTP/1.1 200 OK\r\n${name}: x\r\nContent-Type: application/json\r\nContent-Length: 9\r\n\r\n{"a":"b"}`, limit: 1000, end: 'fin', tls });
+    hostile.push({ name: `header ${name} in 103`, answer: `HTTP/1.1 103 Early Hints\r\n${name}: x\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok`, limit: 1000, end: 'fin', tls });
+    hostile.push({ name: `trailer ${name}`, answer: `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n${name}: y\r\n\r\n`, limit: 1000, end: 'fin', tls });
+    hostile.push({ name: `redirect with ${name}`, answer: `HTTP/1.1 302 Found\r\n${name}: x\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n`, limit: 1000, end: 'fin', tls });
+  }
+  for (const limit of [8192, 65_536])
+    for (const end of ['fin', 'rst'] as const) hostile.push({ name: `one-byte chunks ${limit} ${end}`, answer: `HTTP/1.1 200 OK\r\n${oneByteChunks(limit * 3)}`, limit, end, tls });
+  hostile.push({ name: 'chunk extensions', answer: `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${`1;${'e'.repeat(1000)}\r\nx\r\n`.repeat(100)}0\r\n\r\n`, limit: 65_536, end: 'fin', tls });
+  hostile.push({ name: '103 flood', answer: `${'HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n'.repeat(2000)}HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok`, limit: 1000, end: 'fin', tls });
+  hostile.push({ name: 'upgrade', answer: 'HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\nrest', limit: 1000, end: 'fin', tls });
+}
+
+async function runHostile(h: Hostile): Promise<void> {
+  let outer: Socket | null = null;
+  const answer = (socket: Socket): void => {
+    socket.on('error', () => undefined);
+    socket.once('data', () => {
+      if (h.end === 'fin') socket.end(h.answer);
+      else socket.write(h.answer, () => (outer ?? socket).resetAndDestroy());
+    });
+  };
+  const server = h.tls ? createTlsServer({ cert: leaf.cert, key: leaf.key }, answer) : createServer(answer);
+  server.on('tlsClientError', () => undefined);
+  const inner = await listen(server);
+  const relay = createServer((socket) => {
+    outer = socket.on('error', () => undefined);
+    const back = connect(inner, '127.0.0.1').on('error', () => undefined);
+    socket.pipe(back).pipe(socket);
+  });
+  const port = h.tls ? await listen(relay) : inner;
+  const options: HttpCheckOptions = { ...HTTP_OPTIONS, timeoutMs: 10_000, body: { maxBytes: h.limit, maxDecodedBytes: h.limit, onExceeded: 'truncate' } };
+  const config = { baseUrl: `${h.tls ? 'https' : 'http'}://127.0.0.1:${port}`, method: 'GET', path: '/', headers: [], expect: { status: 200, json_path: '$.a', equals: 'b' } } as const;
+  const result = await runHttpCheck(env, config, options);
+  await stopServers();
+  const summary =
+    result.kind === 'response'
+      ? { kind: result.kind, status: result.status, state: result.body.state, wire: result.body.wireBytes, ok: result.ok }
+      : { kind: result.kind, code: result.kind === 'failed' ? result.code : null };
+  process.stdout.write(`${JSON.stringify({ hostile: h.name, tls: h.tls, end: h.end, limit: h.limit, ...summary })}\n`);
+}
+
 for (const c of cases) await run(c);
+for (const h of hostile) await runHostile(h);
 process.stdout.write('done\n');

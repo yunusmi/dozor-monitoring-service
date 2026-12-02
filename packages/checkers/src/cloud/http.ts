@@ -20,9 +20,10 @@ import { Deadline, isTimeout, raceSignal } from './clock.ts';
 import { type MutablePhases, assertEnv, connectGuarded, emptyPhases, handshake, roundPhases, trustIssues } from './connect.ts';
 import { NetworkError, configRefusal, failure, problemOf, refusal } from './errors.ts';
 import { type CheckHeader, MAX_HEADER_CHARS, secretValues, validUserAgent, validateHeaders } from './headers.ts';
+import { bodyForPath, parseMarkedJson } from './json.ts';
 import { Redactor } from './redact.ts';
 import type { Cancelled, Failure, Phases, ProbeEnv, Refusal } from './types.ts';
-import { type Target, type UrlRules, checkTarget, joinIssue, redirectTarget } from './url.ts';
+import { type Target, type UrlRules, checkTarget, redirectTarget, urlIssue } from './url.ts';
 import { type WireRequest, type WireResponse, exchange } from './wire.ts';
 
 export const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const;
@@ -105,8 +106,8 @@ const isIntBetween = (n: unknown, min: number, max: number): boolean => typeof n
 
 // The path of an endpoint before it is saved, when the base URL is not known yet or belongs to several environments.
 export function validateHttpUrl(baseUrl: string, path: string, rules: UrlRules): readonly Issue[] {
-  const joined = joinIssue(baseUrl, path, rules);
-  return 'code' in joined ? [{ key: joined.code, params: {} }] : [];
+  const issue = urlIssue(baseUrl, path, rules);
+  return issue === null ? [] : [{ key: issue, params: {} }];
 }
 
 export function validateHttpCheck(config: HttpCheckConfig, options: HttpCheckOptions): readonly Issue[] {
@@ -144,7 +145,7 @@ export function validateHttpCheck(config: HttpCheckConfig, options: HttpCheckOpt
   const versions: readonly SecureVersion[] = ['TLSv1.2', 'TLSv1.3'];
   if (!versions.includes(options.minTlsVersion)) invalid('tls_version');
   const { url } = options;
-  if ((url.via !== 'cloud' && url.via !== 'agent') || typeof url.allowUnderscoreHosts !== 'boolean') invalid('url_rules');
+  if (url.via !== 'cloud' && url.via !== 'agent') invalid('url_rules');
   return issues;
 }
 
@@ -230,17 +231,9 @@ function redirectMethod(method: HttpMethod, status: number): HttpMethod {
   return (status === 301 || status === 302) && method === 'POST' ? 'GET' : method;
 }
 
-function parseJson(body: Body): JsonBody {
-  if (body.state !== 'complete') return { valid: false };
-  const text = new TextDecoder('utf-8').decode(body.data); // drops a byte order mark
-  try {
-    const value: unknown = JSON.parse(text);
-    return { valid: true, value };
-  } catch (error) {
-    // RangeError: nested too deeply for the parser
-    if (error instanceof SyntaxError || error instanceof RangeError) return { valid: false };
-    throw error;
-  }
+// Only a complete body is read as JSON, through the bounded pass of json.ts, never straight into JSON.parse.
+function parseJson(body: Body, path: string): JsonBody {
+  return body.state === 'complete' ? bodyForPath(parseMarkedJson(body.data), path) : { valid: false };
 }
 
 // The values a condition compares are customer data and may be the echoed secret. Secrets are replaced in the full
@@ -319,7 +312,7 @@ export async function runHttpCheck(env: ProbeEnv, config: HttpCheckConfig, optio
       // an answer that arrived after the deadline does not count, even if the timer has not fired yet
       deadline.assertRunning();
 
-      const json: JsonBody = expect.json_path === undefined ? { valid: false } : parseJson(body);
+      const json: JsonBody = expect.json_path === undefined ? { valid: false } : parseJson(body, expect.json_path);
       const evaluation = evaluate({ kind: 'response', status, elapsedMs, body: json });
       const tooLarge = body.state === 'truncated' && options.body.onExceeded === 'fail';
       const tooLargeError: CheckError = { key: 'checks.http.body_too_large', text: null, params: { maxBytes: options.body.maxBytes, maxDecodedBytes: options.body.maxDecodedBytes } };

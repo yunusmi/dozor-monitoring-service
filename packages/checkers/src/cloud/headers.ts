@@ -28,6 +28,23 @@ const ALWAYS_SECRET = /^(?:authorization|cookie)$|token|secret|api-?key|passw|se
 const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const VALUE = /^[\t\x20-\x7e\xa0-\xff]*$/;
 
+const valueOk = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_VALUE && VALUE.test(value);
+
+// A secret may hold anything (the contract: up to 64 KiB of UTF-8), a header value only one line of latin-1.
+// exact: the secret is sent as stored, and one that cannot be a header value refuses every check that uses it;
+// trim_line_breaks: line breaks at its end (a pasted value) are dropped first. Asked of the caller (Q-53).
+export type SecretInHeader = 'exact' | 'trim_line_breaks';
+
+export function secretForHeader(value: string, rule: SecretInHeader): string {
+  if (rule !== 'exact' && rule !== 'trim_line_breaks') throw new RangeError('secret rule: exact or trim_line_breaks');
+  return rule === 'trim_line_breaks' ? value.replace(/[\r\n]+$/, '') : value;
+}
+
+// For the moment a secret is saved or changed while a header uses it: the same test the run applies.
+export function secretHeaderIssues(value: string, prefix: string, rule: SecretInHeader): readonly Issue[] {
+  return valueOk(`${prefix}${secretForHeader(value, rule)}`) ? [] : [{ key: 'checks.config.secret_unusable_in_header', params: {} }];
+}
+
 // `maxChars`: names and values together; how much the caller is ready to send (Q-53).
 export function validateHeaders(headers: readonly CheckHeader[], maxChars: number): readonly Issue[] {
   if (!Array.isArray(headers)) return [{ key: 'checks.config.headers_invalid', params: {} }];
@@ -44,8 +61,9 @@ export function validateHeaders(headers: readonly CheckHeader[], maxChars: numbe
     }
     const lower = name.toLowerCase();
     if (FORBIDDEN.has(lower)) issues.push({ key: 'checks.config.header_forbidden', params });
-    if (typeof value !== 'string' || value.length > MAX_VALUE || !VALUE.test(value)) {
-      issues.push({ key: 'checks.config.header_value_invalid', params });
+    if (!valueOk(value)) {
+      // a secret is not part of the check: the user must learn which one to change, not that the check is wrong
+      issues.push({ key: secret === true ? 'checks.config.secret_unusable_in_header' : 'checks.config.header_value_invalid', params });
     } else total += name.length + value.length;
     if (typeof secret !== 'boolean') issues.push({ key: 'checks.config.header_secret_flag_invalid', params });
   });

@@ -2,7 +2,7 @@ import type { SecureVersion, TLSSocket, TlsOptions } from 'node:tls';
 import { createServer } from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createNetworkPolicy } from './policy.ts';
-import { identityError } from './connect.ts';
+import { guardCertificateReader, identityError } from './connect.ts';
 import { parseHost } from './host.ts';
 import { type SslCheckConfig, type SslCheckOptions, type SslCheckResult, type SslReport, runSslCheck } from './ssl.ts';
 import { DAY_MS, type TestCertificate, makeCertificate, makePki } from './testing/certs.ts';
@@ -217,6 +217,51 @@ describe('names Node cannot parse', () => {
     if (host === null) throw new Error('host');
     const certificate = { subject: { CN: 'x' }, subjectaltname } as unknown as Parameters<typeof identityError>[1];
     expect(identityError(host, certificate)).toBeInstanceOf(Error);
+  });
+});
+
+describe('a certificate Node cannot read', () => {
+  // Node reads the certificate inside the event of the handshake; the guard turns an exception there into a closed connection.
+  const socketThatThrows = (thrown: unknown) => {
+    const destroyed: unknown[] = [];
+    const socket = {
+      getPeerCertificate: (): never => {
+        throw thrown;
+      },
+      destroy: (error?: Error) => {
+        destroyed.push(error);
+        return socket;
+      },
+    };
+    return { socket, destroyed };
+  };
+
+  it.each([[true], [false], [undefined]])('getPeerCertificate(%s) fails closed: no names, connection destroyed', (detailed) => {
+    const { socket, destroyed } = socketThatThrows(Object.assign(new SyntaxError('bad info access'), { code: 'ERR_X' }));
+    guardCertificateReader(socket as unknown as Parameters<typeof guardCertificateReader>[0]);
+    const read = socket.getPeerCertificate as (detailed?: boolean) => object;
+    const certificate = detailed === undefined ? read() : read(detailed);
+    expect(Object.keys(certificate)).toEqual([]);
+    expect(destroyed).toHaveLength(1);
+    expect(destroyed[0]).toBeInstanceOf(SyntaxError);
+    // no names: the host never matches
+    const host = parseHost('www.example.com');
+    if (host === null) throw new Error('host');
+    expect(identityError(host, certificate as Parameters<typeof identityError>[1])).toBeInstanceOf(Error);
+  });
+
+  it('something that is not an error is turned into one', () => {
+    const { socket, destroyed } = socketThatThrows('a string');
+    guardCertificateReader(socket as unknown as Parameters<typeof guardCertificateReader>[0]);
+    (socket.getPeerCertificate as () => object)();
+    expect(destroyed[0]).toMatchObject({ code: 'ERR_NO_CERTIFICATE' });
+  });
+
+  it('a readable certificate is passed through unchanged', () => {
+    const certificate = { subject: { CN: 'x' } };
+    const socket = { getPeerCertificate: () => certificate, destroy: () => socket };
+    guardCertificateReader(socket as unknown as Parameters<typeof guardCertificateReader>[0]);
+    expect(socket.getPeerCertificate()).toBe(certificate);
   });
 });
 

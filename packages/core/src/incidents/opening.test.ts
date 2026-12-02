@@ -375,8 +375,9 @@ test('F2/F3: an absorbed incident is released when its root stops carrying the a
   );
   assert.deepEqual(o.own, {
     incidentId: 'inc-own',
-    incident: { ...absorbed, groupedInto: null },
-    patch: { groupedInto: null },
+    incident: { ...absorbed, groupedInto: null, escalationWaits: null },
+    // T-095/1: the release clears the recorded wait.
+    patch: { groupedInto: null, escalationWaits: null },
     expect: { status: 'triggered', groupedInto: 'inc-db' },
     events: [{ type: 'note', at: NOW, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-db' } }],
     timers: [],
@@ -415,26 +416,27 @@ test('N12: absorbed once; another root moves the pointer; an absorbed candidate 
 test('F3: when the dependency incident is gone and the check still fails, the own incident is released - without a message', () => {
   // Its timer was kept while it was absorbed: the next step comes when that timer is due, not a fresh first gap; its
   // repeats count from its last notification. Nothing is sent by the release itself, so a flapping root sends nothing.
-  const absorbed = own({ groupedInto: 'inc-db', escalationLevel: 3, escalateAt: NOW - 5 });
+  const absorbed = own({ groupedInto: 'inc-db', escalationLevel: 3, escalateAt: NOW - 5, escalationWaits: 'grouped' });
   const o = as(decide({ openIncidents: [absorbed], dependency, alerts: [row('inc-own', 'done')] }), 'update');
   assert.deepEqual(o.change, {
     incidentId: 'inc-own',
-    incident: { ...absorbed, groupedInto: null, lastAlertAt: NOW },
-    patch: { lastAlertAt: NOW, groupedInto: null },
+    incident: { ...absorbed, groupedInto: null, escalationWaits: null, lastAlertAt: NOW },
+    // T-095/1: the release clears the recorded wait ("grouped" would make it look like a root that carries nothing).
+    patch: { lastAlertAt: NOW, groupedInto: null, escalationWaits: null },
     expect: {
       status: 'triggered',
       severity: 'critical',
       maintenance: false,
       groupedInto: 'inc-db',
       escalateAt: NOW - 5,
-      escalationWaits: null,
+      escalationWaits: 'grouped',
     },
     events: [{ type: 'note', at: NOW, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-db' } }],
     timers: [],
   });
   assert.equal(o.notify, false);
   const acked = as(decide({ openIncidents: [own({ ...absorbed, status: 'acknowledged', escalateAt: null })] }), 'update');
-  assert.deepEqual([acked.change.patch, acked.notify], [{ lastAlertAt: NOW, groupedInto: null }, false]);
+  assert.deepEqual([acked.change.patch, acked.notify], [{ lastAlertAt: NOW, groupedInto: null, escalationWaits: null }, false]);
   // In a window it stays absorbed, so the notification is not lost.
   const muted = as(decide({ openIncidents: [absorbed], maintenanceWindows: [window(0, NOW + 1, 'svc-api')] }), 'update');
   assert.deepEqual([muted.change.patch, muted.notify], [{ lastAlertAt: NOW }, false]);

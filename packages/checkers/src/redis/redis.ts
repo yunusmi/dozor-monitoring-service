@@ -5,6 +5,7 @@ import { AbstractConnector, Redis } from 'ioredis';
 import {
   approveTarget,
   bareHost,
+  caSecretState,
   CheckFailure,
   DeadlineError,
   elapsedMs,
@@ -101,6 +102,8 @@ export interface RedisPayload {
   readonly redis_version: string | null;
   readonly tls: boolean;
   readonly tls_version: string | null;
+  // Whether the certificate of the server was verified; false with reject_unauthorized: false, null without TLS.
+  readonly tls_verified: boolean | null;
   // Percent with two decimals.
   readonly hit_rate_pct: number | null;
   readonly hit_rate_state: HitRateState;
@@ -401,6 +404,8 @@ export async function runRedis(config: unknown, secrets: RedisSecrets, options: 
       return value;
     };
     const password = cfg.password === undefined ? null : secret('password', secrets.password);
+    const caState = cfg.ca === undefined ? 'ok' : caSecretState(secrets.ca);
+    if (caState !== 'ok') throw new RedisFailure(caState, { field: 'ca' });
     const ca = cfg.ca === undefined ? null : secret('ca', secrets.ca);
 
     const address = await approveTarget({ host: bareHost(cfg.host), port: cfg.port }, options.dial, deadline);
@@ -422,6 +427,7 @@ export async function runRedis(config: unknown, secrets: RedisSecrets, options: 
       redis_version: info.redis_version,
       tls: cfg.tls,
       tls_version: answer.tlsVersion,
+      tls_verified: cfg.tls ? cfg.reject_unauthorized : null,
       hit_rate_pct: evaluation.hit_rate_pct,
       hit_rate_state: evaluation.hit_rate_state,
       used_memory: info.used_memory,

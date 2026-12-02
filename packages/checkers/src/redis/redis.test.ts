@@ -5,10 +5,11 @@ import { contractSample } from '../data-shared/testing/contract-samples.ts';
 import { redisBulk } from '../data-shared/testing/hostile-cases.ts';
 import { rawServer, settled } from '../data-shared/testing/harness.ts';
 import { REDIS_OPTIONS } from '../data-shared/testing/options.ts';
+import { brokenCaSecrets } from '../data-shared/testing/broken-ca.ts';
 import { testPki } from '../data-shared/testing/pki.ts';
 import { infoText, startFakeRedis, type FakeRedis, type FakeRedisOptions } from './fake-redis.ts';
 import { classifyRedisError, evaluateRedis, parseInfo, REDIS_CODE_SUBJECTS, REDIS_NOT_A_VERDICT, runRedis, type RedisPolicy, type RedisResult, type RedisRunOptions } from './index.ts';
-import { MAX_INFO_BYTES, RedisGuard } from './redis-guard.ts';
+import { MAX_INFO_BYTES, RedisGuard, singleCommand } from './redis-guard.ts';
 
 const PASSWORD = 'r3dis-Sup3rSecret';
 const loopback: Dial = () => Promise.resolve({ ok: true, address: '127.0.0.1' });
@@ -59,6 +60,7 @@ describe('redis checker', () => {
         redis_version: '7.4.1',
         tls: false,
         tls_version: null,
+        tls_verified: null,
         hit_rate_pct: 90,
         hit_rate_state: 'measured',
         used_memory: 1000,
@@ -381,6 +383,26 @@ describe('redis checker', () => {
   describe('TLS', () => {
     const tlsCfg = (port: number, extra: Record<string, unknown> = {}): Record<string, unknown> => cfg(port, { host: 'localhost', tls: true, ca: { secret: 'ca' }, ...extra });
 
+    it('says whether the server was verified', async () => {
+      const s = await fake({ tls: true });
+      const verified = await runRedis(tlsCfg(s.port), { ca: testPki().ca }, opts());
+      expect(verified.payload).toMatchObject({ tls: true, tls_verified: true });
+      const unverified = await runRedis(cfg(s.port, { host: 'localhost', tls: true, reject_unauthorized: false }), {}, opts());
+      expect(unverified.payload).toMatchObject({ tls: true, tls_verified: false });
+      const id = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
+      for (const r of [verified, unverified]) expect(AgentToServer.safeParse({ type: 'result', check_id: id, env_id: id, ok: r.ok, latency_ms: r.latency_ms, error: null, payload: r.payload }).success).toBe(true);
+    });
+
+    it.each(brokenCaSecrets())('a CA secret that is no certificate is a fault of the configuration: %s', async (_name, ca) => {
+      const s = await fake({ tls: true });
+      for (const verify of [true, false]) {
+        const r = await runRedis(tlsCfg(s.port, { reject_unauthorized: verify }), { ca }, opts());
+        expect(r.error).toEqual({ code: 'secret_invalid', params: { field: 'ca' } });
+        expect(REDIS_CODE_SUBJECTS.secret_invalid).toBe('configuration');
+      }
+      expect(s.connections()).toBe(0);
+    });
+
     it('verifies unless reject_unauthorized is false, and that is the only way to skip it', async () => {
       const s = await fake({ tls: true });
       expect((await runRedis(cfg(s.port, { host: 'wrong.example', tls: true, reject_unauthorized: false }), {}, opts())).error).toBeNull();
@@ -473,6 +495,28 @@ describe('RedisGuard', () => {
     guard.outgoing(Buffer.from('*1\r\n$4\r\nPING\r\n'));
     return guard;
   };
+
+  it('lets one complete command out per write and nothing after it', () => {
+    const asking = (): RedisGuard => {
+      const guard = new RedisGuard();
+      guard.expect('status');
+      return guard;
+    };
+    const auth = '*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n';
+    for (const after of ['*1\r\n$8\r\nFLUSHALL\r\n', '*3\r\n$6\r\nCONFIG\r\n$3\r\nSET\r\n$3\r\ndir\r\n', 'FLUSHALL\r\n', '*1\r\n$4\r\nPING\r\n', '\r\n', 'x']) {
+      expect(() => asking().outgoing(Buffer.from(auth + after)), JSON.stringify(after)).toThrow('bad_response');
+    }
+    // a length that hides the next command inside the password, or that runs past the end of the write
+    for (const text of ['*2\r\n$4\r\nAUTH\r\n$30\r\nsecret\r\n*1\r\n$8\r\nFLUSHALL\r\n', '*2\r\n$4\r\nAUTH\r\n$99\r\nsecret\r\n', '*2\r\n$4\r\nAUTH\r\n$5\r\nsecret\r\n', '*2\r\n$4\r\nAUTH\r\n$-1\r\n', '*2\r\n$4\r\nAUTH\r\n$06\r\nsecret\r\n', '*2\r\n$4\r\nAUTH\r\n$6\r\nsecretXY', '*02\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n', '*2\n$4\r\nAUTH\r\n$6\r\nsecret\r\n']) {
+      expect(() => asking().outgoing(Buffer.from(text)), JSON.stringify(text)).toThrow('bad_response');
+    }
+    // a password that contains RESP is one argument and goes out
+    const inside = 'x\r\n*1\r\n$8\r\nFLUSHALL\r\n';
+    const wrapped = `*2\r\n$4\r\nAUTH\r\n$${inside.length}\r\n${inside}\r\n`;
+    expect(asking().outgoing(Buffer.from(wrapped)).toString()).toBe(wrapped);
+    expect(singleCommand(Buffer.from(auth))).toEqual({ name: 'auth', count: 2 });
+    expect(singleCommand(Buffer.from(auth + 'x'))).toBeNull();
+  });
 
   it('lets only AUTH, PING and INFO out, one at a time', () => {
     for (const command of ['*2\r\n$4\r\nAUTH\r\n$1\r\np\r\n', '*3\r\n$4\r\nauth\r\n$1\r\nu\r\n$1\r\np\r\n', '*1\r\n$4\r\nPING\r\n', '*1\r\n$4\r\ninfo\r\n']) {

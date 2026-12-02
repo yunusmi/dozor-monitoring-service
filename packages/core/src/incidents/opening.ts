@@ -324,7 +324,8 @@ function released(ctx: Ctx, own: Incident): { patch: IncidentPatch; events: Inci
   const events: IncidentEventDraft[] = [
     { type: 'note', at, actorId: null, data: { kind: 'released', rootIncidentId: own.groupedInto } },
   ];
-  if (!stepZeroOwed(own)) return { patch: { groupedInto: null }, events, timers: [] };
+  // A released incident does not wait for its root any more: whatever it recorded as its wait is cleared.
+  if (!stepZeroOwed(own)) return { patch: { groupedInto: null, escalationWaits: null }, events, timers: [] };
   const armed = armAfter(ctx.input.escalation, at);
   if (armed.problem !== null) ctx.warnings.push(armed.problem);
   const patch: IncidentPatch = {

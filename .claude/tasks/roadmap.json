@@ -1260,7 +1260,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1275,9 +1275,10 @@
         "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet",
         "482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back",
         "owner, 2026-12-02: block lifted; round 2 findings B1-B4, R2-1 to R2-8",
-        "21f899e: B1-B4, R2-1 to R2-8, minors, contracts and kit merged in, workaround removed; 335 web tests, lint, typecheck, build (agent's report); demo mode served at 127.0.0.1:5199 by the orchestrator"
+        "21f899e: B1-B4, R2-1 to R2-8, minors, contracts and kit merged in, workaround removed; 335 web tests, lint, typecheck, build (agent's report); demo mode served at 127.0.0.1:5199 by the orchestrator",
+        "merged 582b7c7; demo mode served at 127.0.0.1:5199"
       ],
-      "review": "round 2: B1-B4 critical (from the fixes of I4 and I5), R2-1 to R2-8 important; C1-C4 of round 1 fixed",
+      "review": "accepted in round 3 (335 web tests and typecheck run by the reviewer); follow-ups in T-089",
       "blockers": [
         "critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner"
       ],
@@ -3586,6 +3587,40 @@
       "retries": 0,
       "claimedBy": "agent-T-095",
       "claimedAt": "2026-12-02T09:37:09.743Z"
+    },
+    {
+      "id": "T-089",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web foundation: follow-ups of the T-027 review round 3",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/web/vite.config.ts",
+        "apps/web/src/main.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "R3-1 a role or scope change clears the cache of the company (a page that stays allowed is tested)",
+        "m1 a build refuses the demo mode or the fake session in any NODE_ENV (vite.config throws for build) and a bundle check finds no demo marker",
+        "m2 the switch timeout path tested, slow chunks do not show an error while navigation still runs, the error reported once",
+        "m3 a follower resyncs only after being away",
+        "m4 the refusal retry respects visibility",
+        "m5 the refusal counter resets after a stable open",
+        "m6 demo features do not collide with real ones",
+        "m7 the CSS cascade checked in a real build",
+        "minor 10 SignedOutPage offers sign-in"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

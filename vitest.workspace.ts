@@ -21,7 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Reporter, TestModule } from 'vitest/node';
 import { defineConfig } from 'vitest/config';
@@ -270,7 +270,10 @@ function runSequelize(root: string): never {
   if ('refusal' in checked) return refuse(checked.refusal);
   const own = createRequire(join(root, 'package.json'));
   const bin = join(own.resolve('sequelize-cli/package.json'), '..', 'lib', 'sequelize');
-  const dir = mkdtempSync(join(process.env.DOZOR_SEQ_TMPDIR ?? tmpdir(), 'dozor-sequelize-'));
+  // DOZOR_SEQ_TMPDIR is a test hook (where the generated config folder is created); it must be an absolute path.
+  const tempBase = process.env.DOZOR_SEQ_TMPDIR || tmpdir();
+  if (!isAbsolute(tempBase)) return refuse('DOZOR_SEQ_TMPDIR must be an absolute path');
+  const dir = mkdtempSync(join(tempBase, 'dozor-sequelize-'));
   const config = join(dir, 'config.cjs');
   // An empty options file replaces .sequelizerc (url, debug, storage, ... would otherwise become yargs defaults of the CLI).
   const options = join(dir, 'options.json');

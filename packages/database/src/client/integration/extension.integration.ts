@@ -6,7 +6,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkS
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cliOk, DATABASES, diskProblem, MAIN, PACKAGE } from './support.ts';
+import { dumpCatalog } from '../catalog.ts';
+import { cliOk, DATABASES, diskProblem, MAIN, PACKAGE, withClient } from './support.ts';
 
 const ROOT = path.resolve(PACKAGE, '..', '..');
 let copy = '';
@@ -225,6 +226,17 @@ describe('an area of another task', () => {
     const result = integration('catalog', 'rls', 'models', 'migrations');
     expect(result.status, result.output.slice(-4_000)).toBe(0);
     expect(result.output).toMatch(/Test Files {2}4 passed/);
+  });
+
+  it('a chunk more is data, not a change of the schema', async () => {
+    const before = await withClient('dozor_owner', dumpCatalog);
+    // A row far from all others makes Timescale create a chunk of its own.
+    await withClient('dozor_system', (system) =>
+      system.query(`INSERT INTO public.extra_results VALUES ('2001-01-01Z', gen_random_uuid(), gen_random_uuid(), true)`),
+    );
+    const chunks = await withClient('dozor_owner', async (owner) => (await owner.query<{ n: number }>(`SELECT count(*)::int AS n FROM show_chunks('public.extra_results')`)).rows);
+    expect(chunks[0]?.n).toBeGreaterThanOrEqual(2);
+    expect(await withClient('dozor_owner', dumpCatalog)).toEqual(before);
   });
 
   it.each([

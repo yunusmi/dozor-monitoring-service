@@ -55,7 +55,8 @@ without a change. `down` drops the data without a question.
 Every scope writes ALL settings with `set_config(name, $1, true)`, the unused ones as `''`; checks that the role is the expected one and does
 not bypass RLS; sends each statement with the extended protocol (the server accepts one statement per message) through a filter; checks the
 settings again before COMMIT; treats a COMMIT that Postgres answers with ROLLBACK as a failure. After a timeout, a cancellation or an un-awaited
-statement the connection is closed, not reused; otherwise `DISCARD ALL` empties the session (settings, advisory locks, prepared statements,
+statement the running statement is cancelled on the server with a cancel request of the protocol (closing the socket alone would let it run
+until statement_timeout), and the connection is closed, not reused; otherwise `DISCARD ALL` empties the session (settings, advisory locks, prepared statements,
 cursors, LISTEN, temporary tables, sequence cache) before it goes back to the pool, and a connection that cannot be emptied is closed. What the
 callback keeps (transaction, scope, handle) is revoked before that. CLS and AsyncLocalStorage are not used. Nested calls need a second connection.
 
@@ -63,7 +64,14 @@ callback keeps (transaction, scope, handle) is revoked before that. CLS and Asyn
 functions. Advisory locks, `pg_sleep`, sequences, `setseed`, `random`, the catalogs (`pg_*`, `information_schema`), the administration of
 Timescale and everything a later version adds are refused because they are not listed. A column list is possible only after `INTO`:
 `WITH x (a) AS` and `AS x (a)` are refused, name the columns inside. A function that is missing is added to the list after looking at what it keeps
-or changes; a catalog test shows that no listed function has an effect. A long statement still ties up its connection until the timeout.
+or changes; a catalog test shows that no listed function has an effect. Not listed either are functions that make rows or text of any size
+from a number alone (`generate_series`, `generate_subscripts`, `repeat`, `lpad`, `rpad`, `time_bucket_gapfill`): in FROM a set is written to
+temporary files, and the stand has no `temp_file_limit` (T-021). A query over table rows can still sort or join a lot and ties up its
+connection until the timeout of the scope.
+
+**The database tests** do not start with less than 20 GB free in the temporary directory, the package and the directories of
+`DOZOR_IT_DISKS` (separated by `;`, for example `D:\` for the data of Docker). They stop the whole run when that happens during the run or when
+the server has written more than 1 GB of temporary files for one slot. Every call of sequelize-cli and every child run has a time limit.
 
 ### Tables, owners and policies
 

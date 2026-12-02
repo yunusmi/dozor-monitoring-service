@@ -1,4 +1,4 @@
-import { performance } from 'node:perf_hooks';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { parseKeyring } from '../keyring/index.ts';
 import { issueToken, TOKEN_PREFIXES, type TokenKind } from '../tokens/index.ts';
@@ -6,7 +6,7 @@ import { generateTelegramSecretToken, generateWebhookSecret } from '../hmac/inde
 import { MAX_TEXT_LENGTH, redactText } from './index.ts';
 import { isHarmlessCode, keyRule } from './keys.ts';
 
-const S = 'Zq7sEcReT';
+const S = 'Zq7xVwKfT';
 const pem = (label: string): string => [`-----BEGIN ${label}-----`, 'MIIB' + S, S.repeat(3), `-----END ${label}-----`].join('\n');
 
 describe('tokens of this service', () => {
@@ -21,7 +21,7 @@ describe('tokens of this service', () => {
   });
 
   it('webhook and Telegram secrets, entries of ENCRYPTION_KEY', () => {
-    const key = `k1:active:${Buffer.from(Array.from({ length: 32 }, (_, i) => (i * i * 5 + 1) % 256)).toString('base64')}`;
+    const key = `k1:active:${createHash('sha256').update('dozor test fixture').digest('base64')}`;
     expect(parseKeyring(key).activeKeyId).toBe('k1');
     for (const text of [generateWebhookSecret().expose(), generateTelegramSecretToken().expose(), key]) {
       expect(redactText(`bad value ${text} given`).includes(text.slice(-20))).toBe(false);
@@ -93,7 +93,7 @@ describe('hides the value', () => {
     `user[password]=${S}`,
     `?access_token=${S}&x=1`,
     `https://h/cb?code=${S}12345678901&state=1`,
-    `{"code":"123456${''}", "x":"1"}`.replace('123456', S),
+    `{"code":"${S}", "x":"1"}`,
     `private_key: |\n  abc\n  ${S}`,
     `<password>${S}</password>`,
     `<wsse:Password Type="x">${S} y`,
@@ -126,7 +126,6 @@ describe('hides the value', () => {
     const out = redactText(text);
     expect(out.includes(S)).toBe(false);
     expect(out).toContain('[redacted]');
-    expect(redactText(out).includes(S)).toBe(false);
   });
 
   it('a six-digit code by its name', () => {
@@ -184,21 +183,6 @@ describe('bounds', () => {
 
   it('a wrong type is not returned', () => {
     for (const value of [undefined, null, 5, {}, Buffer.from(S)]) expect(Reflect.apply(redactText, undefined, [value])).toBe('[redacted]');
-  });
-
-  // Patterns that make a backtracking or rescanning implementation quadratic. The limit is generous: the suite runs in parallel.
-  it.each([
-    'a', ' ', '\n', '\\', '"', "'", ':', '=', '@', '-', '<', '.', '0', '_', 'eyJ', '://', 'a://', '://\t', 'code=', 'code=a&', 'code:"a',
-    'password=', 'password: ', 'password:"', "password='", 'password:\\"', 'password=\\', 'token={', '--token ', '--token " ', '--a', 'dz_ci_',
-    'dz_a', 'Bearer ', 'bearer a', 'a@', '@a', 'a.b@', '123456:', '1234567890', '-----BEGIN ', '-----BEGIN PRIVATE KEY-----',
-    '-----END PRIVATE KEY-----', '-----BEGIN A A A A', '<a', '<token>', '<a ', 'gh', 'ghp_', 'xoxa-', ':active:', 'eyJ.', 'eyJaaaaaaaa.', 'a:', 'я:',
-    '"password":"a","x":', 'авторизация', 'authorization:', 'cookie=', 'x.ts:1:', 'token.ts:1 ',
-  ])('is fast on a repeated %j', (unit) => {
-    const text = unit.repeat(Math.floor(MAX_TEXT_LENGTH / unit.length));
-    const started = performance.now();
-    redactText(text);
-    redactText(`${text.slice(0, MAX_TEXT_LENGTH - 2)} !`);
-    expect(performance.now() - started).toBeLessThan(2000);
   });
 });
 

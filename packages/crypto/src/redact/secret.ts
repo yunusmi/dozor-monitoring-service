@@ -1,4 +1,8 @@
 // A value that must not reach logs, errors or JSON by accident. Reading it takes an explicit expose().
+//
+// Two secrets look alike from outside: deep equality (node:assert deepStrictEqual, toEqual of Vitest, isEqual of lodash) sees no
+// properties and calls ANY two secrets equal. Never compare Secret objects; compare the exposed values, in constant time when
+// one of them comes from outside. JSON turns a Secret into the text [redacted]: never store it through JSON.
 import { inspect } from 'node:util';
 
 export const REDACTED = '[redacted]';

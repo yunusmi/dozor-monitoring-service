@@ -3,7 +3,8 @@ import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../redact/index.ts';
 import {
-  generateWebhookSecret, MAX_CANONICAL_BYTES, MAX_WEBHOOK_SECRETS, parseWebhookSignature, signWebhook, verifyWebhook, WebhookSignError,
+  generateWebhookSecret, MAX_CANONICAL_BYTES, MAX_WEBHOOK_SECRETS, parseWebhookSignature, MAX_WEBHOOK_SECRET_BYTES,
+  MIN_WEBHOOK_SECRET_BYTES, signWebhook, verifyWebhook, webhookSecretProblem, WebhookSignError,
 } from './index.ts';
 
 // The string of the test of webhookCanonicalString in @dozor/core/notify.
@@ -157,8 +158,9 @@ describe('verifyWebhook', () => {
     for (const [nowSec, expected] of [[NOW + 300, true], [NOW + 301, false], [NOW - 300, true], [NOW - 301, false], [NOW + 300.5, false]] as const) {
       expect(verify({ nowSec })).toBe(expected);
     }
-    expect(verify({ toleranceSec: 0 })).toBe(true);
-    expect(verify({ toleranceSec: 0, nowSec: NOW + 1 })).toBe(false);
+    // The same as checkReplayWindow of core: a window of zero is a configuration error.
+    expect(verify({ toleranceSec: 0 })).toBe(false);
+    expect(verify({ toleranceSec: 1 })).toBe(true);
   });
 
   it.each([Number.NaN, Infinity, -Infinity, undefined, null, '300', new Date()])('a wrong clock or tolerance fails closed: %s', (value) => {
@@ -213,6 +215,68 @@ describe('verifyWebhook', () => {
 
   it('skips other versions and names next to v1', () => {
     expect(verify({ header: `${good},v2=anything,x=1` })).toBe(true);
+  });
+});
+
+describe('sparse arrays and broken inputs', () => {
+  it('a hole is an unusable secret, not one to skip', () => {
+    const sparse: unknown[] = [];
+    sparse[1] = a;
+    expect(signCode(CANONICAL, sparse)).toBe('bad_secret');
+    expect(signCode(CANONICAL, new Array(2))).toBe('bad_secret');
+    expect(verify({ secrets: sparse })).toBe(false);
+    expect(verify({ secrets: new Array(2) })).toBe(false);
+    const tail: unknown[] = [a];
+    tail.length = 2;
+    expect(signCode(CANONICAL, tail)).toBe('bad_secret');
+    expect(verify({ secrets: tail })).toBe(false);
+  });
+
+  it.each([undefined, null, 'x', 5, {}, { length: 1, 0: a }])('secrets that are not a list are refused: %#', (secrets) => {
+    expect(signCode(CANONICAL, secrets)).toBe('no_secrets');
+    expect(verify({ secrets })).toBe(false);
+  });
+
+  it('verifyWebhook never throws', () => {
+    const boom = (): never => {
+      throw new Error('boom');
+    };
+    const revoked = Proxy.revocable([a], {});
+    revoked.revoke();
+    const inputs: unknown[] = [
+      undefined, null, 1, '', [], {}, new Proxy({}, { get: boom }),
+      { get header() { return boom(); } },
+      { header: signWebhook(CANONICAL, [a]), canonical: CANONICAL, secrets: revoked.proxy, nowSec: NOW, toleranceSec: 300 },
+      { header: signWebhook(CANONICAL, [a]), canonical: CANONICAL, secrets: new Proxy([a], { get: boom }), nowSec: NOW, toleranceSec: 300 },
+      { header: signWebhook(CANONICAL, [a]), canonical: CANONICAL, secrets: [a], get nowSec() { return boom(); }, toleranceSec: 300 },
+    ];
+    for (const input of inputs) expect(Reflect.apply(verifyWebhook, undefined, [input])).toBe(false);
+    for (const value of [Symbol('x'), 1n, () => 1, Object.create(null)]) {
+      expect(verify({ header: value })).toBe(false);
+      expect(verify({ canonical: value })).toBe(false);
+      expect(verify({ secrets: [value] })).toBe(false);
+      expect(verify({ nowSec: value })).toBe(false);
+      expect(verify({ toleranceSec: value })).toBe(false);
+    }
+  });
+});
+
+describe('webhookSecretProblem', () => {
+  it('agrees with signWebhook, exactly at the limits in bytes', () => {
+    const texts = [
+      'x'.repeat(MIN_WEBHOOK_SECRET_BYTES - 1), 'x'.repeat(MIN_WEBHOOK_SECRET_BYTES), 'я'.repeat(MIN_WEBHOOK_SECRET_BYTES / 2),
+      'x'.repeat(MAX_WEBHOOK_SECRET_BYTES), 'x'.repeat(MAX_WEBHOOK_SECRET_BYTES + 1), 'я'.repeat(MAX_WEBHOOK_SECRET_BYTES / 2),
+      `${'я'.repeat(MAX_WEBHOOK_SECRET_BYTES / 2)}x`, '', `${'x'.repeat(20)}\ud800`, generateWebhookSecret().expose(),
+    ];
+    const problems = texts.map((text) => webhookSecretProblem(text));
+    expect(problems).toEqual(['too_short', null, null, null, 'too_long', null, 'too_long', 'too_short', 'not_text', null]);
+    for (const [index, text] of texts.entries()) {
+      expect(signCode(CANONICAL, [new Secret(text)])).toBe(problems[index] === null ? 'signed' : 'bad_secret');
+    }
+  });
+
+  it('a wrong type, also a Secret, is a problem', () => {
+    for (const value of [undefined, null, 1, {}, [], a, Buffer.alloc(32)]) expect(webhookSecretProblem(value)).toBe('not_text');
   });
 });
 

@@ -145,7 +145,11 @@ describe('db:* output never shows the password (S2)', () => {
         {
           cwd: databaseDir,
           encoding: 'utf8',
-          env: { ...process.env, NODE_ENV: 'development', DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d' },
+          env: {
+            ...process.env,
+            NODE_ENV: 'development',
+            DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d',
+          },
           timeout: 60_000,
         },
       );
@@ -160,10 +164,12 @@ describe('db:* output never shows the password (S2)', () => {
   });
 
   test('the generated config folder is removed after every run (B2)', () => {
-    const count = (): number => readdirSync(tmpdir()).filter((name) => name.startsWith('dozor-sequelize-')).length;
-    const before = count();
+    // The run gets its own temp base, so folders of other runs on the machine cannot change the result.
+    const base = mkdtempSync(join(tmpdir(), 'dozor-b2-'));
+    temp.push(base);
+    const runs = [];
     for (const args of [['db:migrate:status'], ['db:migrate', '--']]) {
-      spawnSync(
+      const run = spawnSync(
         process.execPath,
         [
           '--disable-warning=ExperimentalWarning',
@@ -175,12 +181,51 @@ describe('db:* output never shows the password (S2)', () => {
         {
           cwd: join(repo, 'packages', 'database'),
           encoding: 'utf8',
-          env: { ...process.env, NODE_ENV: 'development', DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d' },
+          env: {
+            ...process.env,
+            NODE_ENV: 'development',
+            DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d',
+            DOZOR_SEQ_TMPDIR: base,
+          },
           timeout: 60_000,
         },
       );
+      runs.push(run);
     }
-    expect(count()).toBe(before);
+    // The first run provably passed mkdtemp and reached sequelize-cli (connection refused); the second is refused before.
+    expect(runs[0]?.status).not.toBe(0);
+    expect(`${runs[0]?.stdout}
+${runs[0]?.stderr}`).toMatch(/ECONNREFUSED|connect/i);
+    expect(runs[1]?.status).toBe(1);
+    expect(readdirSync(base)).toEqual([]);
+  });
+
+  test('a relative DOZOR_SEQ_TMPDIR is refused and nothing lands in the working tree', () => {
+    const databaseDir = join(repo, 'packages', 'database');
+    const run = spawnSync(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        '--experimental-strip-types',
+        join(repo, 'vitest.workspace.ts'),
+        'sequelize',
+        'db:migrate:status',
+      ],
+      {
+        cwd: databaseDir,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          NODE_ENV: 'development',
+          DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d',
+          DOZOR_SEQ_TMPDIR: 'relative-dir',
+        },
+        timeout: 60_000,
+      },
+    );
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('absolute path');
+    expect(existsSync(join(databaseDir, 'relative-dir'))).toBe(false);
   });
 
   test('a refusal prints no URL either', () => {

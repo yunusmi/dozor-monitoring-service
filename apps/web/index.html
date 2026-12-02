@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Dozor</title>
+    <!-- The one inline script: applies the stored theme before the first paint (no flash). The build adds its SHA-256 to the CSP,
+         so no blanket inline allowance is needed. Change it and the hash follows; see src/app/build/csp.ts. Rule is the same as ThemeProvider. -->
+    <script>
+      try {
+        if (localStorage.getItem('dozor.theme') === 'light') document.documentElement.setAttribute('data-theme', 'light');
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

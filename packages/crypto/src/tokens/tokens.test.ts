@@ -14,6 +14,31 @@ it('the list of kinds in the tests is complete', () => {
   expect([...KINDS].sort()).toEqual(Object.keys(TOKEN_PREFIXES).sort());
 });
 
+describe('the format is fixed', () => {
+  // Computed outside this package. Tokens live in the hands of users and their hashes in the database: do not update the answers.
+  const body = '56789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkl';
+  it.each<[TokenKind, string, string]>([
+    ['agent', '0r0Gn1', '4a98691568fe64280ce7bc4aeff63d5201a4d23d7d412db7de431d4a2cff1e09'],
+    ['ci', '42O7tC', 'c92cc9e90f99eadb87e0e2ed747f450f6fa7338e5b09d73ec968c3a88e176a01'],
+    ['terraform', '391IAu', '470f22b1c010ab43467581a80afee62545730a58f8eb745338029a42579ecd6e'],
+    ['read', '23Uo1B', '514b364df3e25ed505981aaf6264c13725c23b0d7ca63a13acabc32409cd4044'],
+    ['heartbeat', '2z2Z5m', '3ffe6793180aedf350171d9440aa456a74a6d9d6c63a0b5d7acf2d3f054eea2b'],
+    ['invite', '0EeQEY', '3f57a636bcd0150e660192df9917b5c0933b013ddeb1650ff92446df75182afb'],
+    ['passwordReset', '2BkQHW', 'c1ab1a2922a73e72b6ff65a68cf402ee874cbd861fc092be4b91c3b2a3ab173c'],
+    ['ack', '45uiR3', 'de9e4f40e88ba117fe6126a476acff50c15f754e10914851ef3640dcb3f0c01e'],
+    ['session', '3DZ3Kt', 'f1fb03f10ae3718077c5920ea748753235b086d0a36428d31d9f1ec6db31130b'],
+    ['access', '2j6csR', '8670ef164a6e9b9f8eb8190c03424af33b6910ed2ce0fe93f3a17f984b2a4459'],
+    ['refresh', '3gCq96', '71234f632fd5846acb62c258ed7c77b206d381cd377f674337f689b4e47495f2'],
+    ['pairing', '006x2W', 'c1e5e93d1eb4a44a010f8ab648b915d0b7bfb5fd559f205b90253635311550ef'],
+    ['subscription', '10klPy', '8afea662fd462f4e1f1f07fa90ca0e0ce946e891d2264371ca435837901b3814'],
+  ])('%s', (kind, sum, hash) => {
+    const parsed = parseToken(TOKEN_PREFIXES[kind] + body + sum, kind);
+    expect(parsed?.kind).toBe(kind);
+    expect(parsed?.hash.toString('hex')).toBe(hash);
+    expect(verifyToken(TOKEN_PREFIXES[kind] + body + sum, kind, Buffer.from(hash, 'hex'))).toBe(true);
+  });
+});
+
 describe('issueToken', () => {
   it('prefixes of the mockups', () => {
     expect(TOKEN_PREFIXES).toMatchObject({ agent: 'dz_agent_', ci: 'dz_ci_', terraform: 'dz_tf_', read: 'dz_rd_' });
@@ -124,9 +149,15 @@ describe('verifyToken', () => {
 
   it('malformed hashes are false, never an exception', () => {
     const { token, hash } = issueToken('heartbeat');
-    const broken = [
+    const broken: unknown[] = [
       undefined, null, '', hash.toString('hex'), [...hash], {}, Buffer.alloc(0), hash.subarray(1), Buffer.concat([hash, Buffer.of(0)]),
     ];
+    const boom = (): never => {
+      throw new Error('a trap was executed');
+    };
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    broken.push(new Proxy(hash, { get: boom, getPrototypeOf: boom }), revoked.proxy);
     expect(broken.map((value) => verifyToken(token.expose(), 'heartbeat', value))).toEqual(broken.map(() => false));
   });
 

@@ -1,4 +1,14 @@
 // Master keys from ENCRYPTION_KEY. Key bytes live only in KeyObjects inside private fields.
+//
+// Rotation with a rolling deploy. Instances of two releases run side by side, so a key must be READABLE everywhere before
+// anything is WRITTEN under it. Each step is a finished deploy of every process that has the keyring (api, worker):
+//   1. add the new key:   "k1:active:...,k2:decrypt:..."   nothing is written under k2 yet, every instance can read it;
+//   2. switch:            "k1:decrypt:...,k2:active:..."   old instances still write k1, all of them read both;
+//   3. when no instance of step 1 is left, run reencrypt over all rows (compare-and-set on the old bytes), until no row and no
+//      email or backup code still names k1; repeat the query after the run, a late writer may have added a row;
+//   4. remove k1 only when no backup that may be restored needs it.
+// Switching in one step ("k1" to "k1,k2 active") makes old instances fail with DecryptError on every new row. A rollback goes
+// the same way back; after step 4 there is no way back.
 import { createSecretKey, type KeyObject } from 'node:crypto';
 import { inspect } from 'node:util';
 import { AES_KEY_BYTES, hkdfSha256 } from '../internal/primitives.ts';
@@ -37,9 +47,10 @@ export class KeyringError extends Error {
 export const KEY_LABELS = [
   'dozor/v1/envelope/secret-value',
   'dozor/v1/envelope/totp-secret',
-  'dozor/v1/envelope/channel-config',
   'dozor/v1/envelope/heartbeat-token',
   'dozor/v1/mac/email-code',
+  // T-009: backup codes are low-entropy, like email codes, and are stored as an HMAC.
+  'dozor/v1/mac/backup-code',
 ] as const;
 export type KeyLabel = (typeof KEY_LABELS)[number];
 
@@ -89,6 +100,11 @@ export class Keyring {
     return this.toString();
   }
 
+  /** Brand check that a look-alike object cannot pass. */
+  static is(value: unknown): value is Keyring {
+    return typeof value === 'object' && value !== null && #masters in value;
+  }
+
   static {
     deriveSubkey = (keyring, keyId, label) => {
       const cacheKey = `${keyId}/${label}`;
@@ -117,14 +133,46 @@ export function activeSubkey(keyring: Keyring, label: KeyLabel): KeyObject {
   return subkey;
 }
 
-/** Patterns a random key has with a probability below 2^-40: they mean a placeholder or a typed password. */
+/** `a, a+s, a+2s, ...` modulo 256 (also `s` = 0) in every `lag`-th byte: counters, also several interleaved ones. */
+function isArithmetic(key: Uint8Array, lag: number): boolean {
+  return key.every((byte, i) => {
+    const first = key[i - lag];
+    const second = key[i - 2 * lag];
+    return first === undefined || second === undefined || ((byte - first) & 0xff) === ((first - second) & 0xff);
+  });
+}
+
+/** Typed text in UTF-8, line ends included. Random bytes look like this with a probability of about 2^-35. */
+function isText(key: Uint8Array): boolean {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(key);
+    return !/[^\P{Cc}\t\r\n]/u.test(text);
+  } catch {
+    // Not UTF-8, so not typed text: the normal case of a random key.
+    return false;
+  }
+}
+
+/** Patterns a random key has with a probability of at most about 2^-35: a placeholder, a padded or a typed password. */
 function isWeak(key: Uint8Array): boolean {
-  const distinct = new Set(key).size;
-  if (distinct < 16) return true;
-  const step = ((key[1] ?? 0) - (key[0] ?? 0)) & 0xff;
-  if (key.every((byte, i) => i === 0 || ((byte - (key[i - 1] ?? 0)) & 0xff) === step)) return true;
-  if (key.subarray(0, 16).every((byte, i) => byte === key[i + 16])) return true;
-  return key.every((byte) => byte >= 0x20 && byte <= 0x7e);
+  if (new Set(key).size < 16) return true;
+  // Counters of bytes, of 16, 32 and 64-bit words: every one of them is arithmetic in every eighth byte.
+  if (isArithmetic(key, 8)) return true;
+  // Quadratic: the differences are a counter.
+  const differences = key.map((byte, i) => byte - (key[i - 1] ?? 0)).subarray(1);
+  if (isArithmetic(differences, 1)) return true;
+  for (let period = 1; period <= 26; period += 1) if (key.every((byte, i) => byte === key[i % period])) return true;
+  const reversed = Uint8Array.from(key).reverse();
+  if (key.every((byte, i) => byte === reversed[i])) return true;
+  const ascending = key.every((byte, i) => byte >= (key[i - 1] ?? 0));
+  if (ascending || reversed.every((byte, i) => byte >= (reversed[i - 1] ?? 0))) return true;
+  // A short key filled up with one byte.
+  let run = 1;
+  for (let i = 1; i < key.length; i += 1) {
+    run = key[i] === key[i - 1] ? run + 1 : 1;
+    if (run >= 6) return true;
+  }
+  return isText(key);
 }
 
 function decodeKey(text: string, entry: number): Buffer {

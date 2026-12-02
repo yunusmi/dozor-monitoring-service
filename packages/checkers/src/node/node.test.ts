@@ -471,8 +471,8 @@ describe('one deadline and abort for everything', () => {
   });
 
   it('a closed port is refused', async () => {
-    const server = await listen(() => undefined);
-    await server.close();
-    expect((await run(server.port)).error?.code).toBe('connection_refused');
+    // Not a port that was just closed: another process of a busy machine can take it between close and dial.
+    // TCP port 1 (tcpmux) is reserved: nothing listens there and an unprivileged process cannot bind it on Unix.
+    expect((await run(1)).error?.code).toBe('connection_refused');
   });
 });

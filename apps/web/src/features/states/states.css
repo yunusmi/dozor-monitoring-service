@@ -1,0 +1,7 @@
+/* X7 / X8. The kit's EmptyState does the layout; here only what the mockups add to it. */
+.states-empty { max-width: 560px; }
+.states-note { display: block; margin-top: 4px; }
+.states-hint { margin: 0; font-size: 12px; min-height: 1.4em; }
+/* the big 404 of the mockup: quiet, neutral, not accent */
+.states-404 .dz-empty-icon { color: var(--color-neutral-600); }
+.states-code { font-size: 48px; font-weight: 500; line-height: 1; }

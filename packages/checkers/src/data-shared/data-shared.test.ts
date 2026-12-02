@@ -6,6 +6,7 @@ import { CONFIGS, MAX_SECRET_VALUE_BYTES } from '@dozor/contracts/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   approveTarget,
+  caSecretState,
   bareHost,
   ByteQueue,
   CheckFailure,
@@ -36,6 +37,7 @@ import {
 import { POSTGRES_CODE_SUBJECTS, POSTGRES_NOT_A_VERDICT } from '../postgres/index.ts';
 import { RABBIT_CODE_SUBJECTS, RABBIT_NOT_A_VERDICT } from '../rabbitmq/index.ts';
 import { REDIS_CODE_SUBJECTS, REDIS_NOT_A_VERDICT } from '../redis/index.ts';
+import { brokenCaSecrets } from './testing/broken-ca.ts';
 import { contractSample } from './testing/contract-samples.ts';
 import { rawServer } from './testing/harness.ts';
 import { createAuthority, testPki, type Subject } from './testing/pki.ts';
@@ -82,6 +84,14 @@ describe('contract', () => {
 });
 
 describe('secrets', () => {
+  it('a CA secret is one or more certificates and nothing else', () => {
+    const pki = testPki();
+    for (const good of [pki.ca, `${pki.ca}${pki.otherCa}`, `\n  ${pki.ca}\n\n${pki.otherCa}  \n`, pki.ca.replaceAll('\n', '\r\n')]) expect(caSecretState(good)).toBe('ok');
+    for (const [name, bad] of brokenCaSecrets()) expect(caSecretState(bad), name).toBe('secret_invalid');
+    for (const missing of [undefined, null, '']) expect(caSecretState(missing)).toBe('secret_missing');
+    for (const wrong of [5, {}, 'x'.repeat(65_537)]) expect(caSecretState(wrong)).toBe('secret_invalid');
+  });
+
   it('reads a login secret as the contract stores it: username:password, split at the first colon', () => {
     expect(loginSecret('monitor:p:a:ss')).toEqual({ state: 'ok', username: 'monitor', password: 'p:a:ss' });
     expect(loginSecret('монитор:€')).toEqual({ state: 'ok', username: 'монитор', password: '€' });

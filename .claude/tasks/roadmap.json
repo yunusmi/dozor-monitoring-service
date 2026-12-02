@@ -919,7 +919,7 @@
         ".npmrc",
         "packages/database/src/tooling/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -944,9 +944,10 @@
         "correction: CONFIGURED was set by the orchestrator before the verdict of the round 2 fixes; the verdict is changes requested",
         "correction: in the gate of 4548ddf the typecheck of @dozor/status and @dozor/site did nothing (2 of the 43 green tasks); these apps have no source yet, so nothing was hidden; nothing was installed (package.json files and lockfile unchanged everywhere)",
         "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
-        "owner, 2026-12-02: block lifted; S1, S2, M1-M3 first, the astro part waits for the dependency decision"
+        "owner, 2026-12-02: block lifted; S1, S2, M1-M3 first, the astro part waits for the dependency decision",
+        "0d3a4cb: S1, S2, M1, M2; gate GREEN in the branch (agent's report); merged"
       ],
-      "review": "round 3: no critical; S1, S2, M1-M3 important",
+      "review": "CONFIGURED by the owner's order (the next wave does not wait for the review); the check of 0d3a4cb runs; astro check still waits for the dependency decision",
       "blockers": [
         "retry budget 2 of 2 is used; S1 (the production refusal of db:* checks another URL than the one the CLI connects to), S2 (the CLI can print the password), M1-M3; on main since 4548ddf, gate green; T-022 is told how to protect itself; waits for the owner",
         "astro check does not run: the fix needs a dependency decision of the owner",

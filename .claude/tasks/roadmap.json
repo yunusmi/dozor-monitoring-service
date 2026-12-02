@@ -2268,7 +2268,7 @@
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
-      "status": "CONFIGURED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "K1 and G2 conditions",
         "kafkajs is hidden behind an own interface so that it can be replaced",
@@ -2282,7 +2282,8 @@
         "e5ef332 on the branch (b8c976e between has one failing test): C1, C2, I1-I9, minors; 1447 tests of the package, gate GREEN in the branch, long fuzz 9 of 9 (agent's report)",
         "second and last fix attempt",
         "5834522 on the branch: B1-B4, N1, N3, minors and the same kind; 1768 tests of the package, gate GREEN in the branch, long fuzz 6 of 6 (agent's report); reproduced after the fix, not before",
-        "diff check of 5834522 accepted on the code; the reviewer's test run was made with a full disk and does not count: one clean test run and gate are needed before the merge"
+        "diff check of 5834522 accepted on the code; the reviewer's test run was made with a full disk and does not count: one clean test run and gate are needed before the merge",
+        "correction: CONFIGURED was set by mistake in ba3bc97; not merged, a clean test run and gate are still needed"
       ],
       "review": "round 2: C1, C2, I1-I9 fixed; B1-B4 block (missed outages), N1-N4 important; afterwards the orchestrator can verify the listed cases",
       "blockers": [],

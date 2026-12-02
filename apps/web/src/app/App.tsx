@@ -95,6 +95,25 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
     if (before !== state.status) void router.invalidate();
   }, [state.status, userId, api, queryClient, router]);
 
+  // R3-1: the RIGHTS in a company changed (role or env scope) while its pages stay allowed: what the cache holds for it was fetched under
+  // the old rights (data a limited member may not see, or fields only an admin got). The rights are remembered PER company, for every
+  // company of the snapshot, not only the current one: a change that arrives while the user is in company B is still noticed, so on the
+  // way back to A its pages are not fed from the cache of the old rights. Cache keys carry the company: ['dozor', companyId, ...].
+  const snapshot = state.status === 'authenticated' ? state.snapshot : null;
+  const lastRights = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (snapshot === null) return;
+    const known = lastRights.current;
+    for (const c of snapshot.companies) {
+      const rights = `${c.role}|${c.unrestrictedScope}`;
+      const before = known.get(c.id);
+      known.set(c.id, rights);
+      if (before !== undefined && before !== rights) {
+        queryClient.removeQueries({ predicate: (query) => query.queryKey[1] === c.id });
+      }
+    }
+  }, [snapshot, queryClient]);
+
   // Other tabs: tell them when this tab's account changes, and re-probe when they tell us.
   useEffect(() => {
     if (createChannel === undefined) return undefined;
@@ -143,6 +162,7 @@ function RealtimeConnector({ queryClient, config }: { queryClient: QueryClient; 
   const { session } = useServices();
   // survives the restarts of the connection (the environment list changed): the slow retry after refusals keeps growing
   const refusals = useRef({ count: 0 });
+  const startedBefore = useRef(false);
   const state = useSessionState();
   const orgId = state.status === 'authenticated' ? (state.company?.id ?? null) : null;
   // EVERY environment of the company the user may see: the leader tab serves the other tabs, which may show another environment.
@@ -159,10 +179,13 @@ function RealtimeConnector({ queryClient, config }: { queryClient: QueryClient; 
       orgId,
       envIds,
       refusals: refusals.current,
+      // the second start of the connection in this tab is a RETURN to a company (or a changed environment list): nothing was received meanwhile
+      resyncWhenQueued: startedBefore.current,
       // The server refused the subscription (no access to the company or an environment any more): look at the session again.
       onRejected: () => { void session.load(); },
       onError: reportError,
     });
+    startedBefore.current = true;
     return () => { rt.stop(); };
   }, [config, queryClient, orgId, envKey, session]);
   return null;

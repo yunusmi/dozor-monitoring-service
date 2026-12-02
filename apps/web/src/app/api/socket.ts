@@ -54,6 +54,8 @@ export interface SocketClientOptions {
   /** The connection is open and subscribed: events between the last data load (or the last connection) and now are unknown, so refetch. EVERY open calls it. */
   onResync: () => void;
   onStatus?: (status: SocketStatus) => void;
+  /** The connection has been open for `stableMs`: it is healthy. */
+  onStable?: () => void;
   /** The server refused this client (close code 1008/4401/4403): the socket stays stopped; the caller re-probes the session. */
   onRejected?: () => void;
   /** An error the client survived (createSocket threw): reported, then the reconnect goes on. */
@@ -135,6 +137,7 @@ export class SocketClient {
       this.stableTimer = setTimeout(() => {
         this.stableTimer = undefined;
         this.attempt = 0;
+        this.opts.onStable?.();
       }, this.opts.stableMs ?? STABLE_OPEN_MS);
       // Anything that happened between the last data load (or the last connection) and this open is unknown: every open resyncs.
       this.opts.onResync();

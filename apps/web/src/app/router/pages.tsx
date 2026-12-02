@@ -8,7 +8,7 @@ import { useEffect } from 'react';
 import { appMessages } from '../i18n/app-messages';
 import { reportError } from '../report';
 import { useServices, useSessionState } from '../services';
-import { ForbiddenError, SessionLoadError, SignedOutError } from './guards';
+import { ForbiddenError, SessionLoadError, SignedOutError, safeNextPath } from './guards';
 
 /** X8: the boundaries. They sit INSIDE the shell when a screen fails (the rest of the app keeps working). */
 
@@ -43,7 +43,23 @@ export function ForbiddenPage() {
 
 export function SignedOutPage() {
   const t = appMessages.useT();
-  return <EmptyState icon={<Lock size={28} />} titleLevel={2} title={t('signedOutTitle')} description={t('signedOutText')} />;
+  const router = useRouter();
+  const { registry } = useServices();
+  // The guard redirects to a sign-in route by itself; this screen is for when it was told not to (or the route is not at the usual
+  // path). A public sign-in route that exists is offered, so the user is never left without a way forward.
+  const login = registry.routes.find((r) => r.access.kind === 'public' && r.path === '/login');
+  // The page the user was on comes back after sign-in, checked the way the router guard checks it (same origin, no loops).
+  const next = safeNextPath(router.state.location.href);
+  const target = login === undefined ? null : next === null || next === login.path ? login.path : `${login.path}?next=${encodeURIComponent(next)}`;
+  return (
+    <EmptyState
+      icon={<Lock size={28} />}
+      titleLevel={2}
+      title={t('signedOutTitle')}
+      description={t('signedOutText')}
+      {...(target === null ? {} : { action: <Button variant="primary" onClick={() => { void router.navigate({ href: target }); }}>{t('signIn')}</Button> })}
+    />
+  );
 }
 
 export function PendingPage() {

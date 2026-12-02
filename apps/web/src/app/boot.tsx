@@ -17,6 +17,8 @@ import type { SessionBootstrap } from './session/types';
 
 export interface BootOptions {
   loaders: ModuleLoaders;
+  /** Demo features: they give way to every real feature on a conflict instead of failing the registry (see Candidate.optional). */
+  optionalLoaders?: ModuleLoaders;
   /** dev and tests: a broken feature or a missing translation throws. production: the feature is left out and reported. */
   strict: boolean;
   /** `/api/v1` */
@@ -50,7 +52,7 @@ export interface BootResult {
 
 /** Wires the long-lived objects together and starts the session bootstrap. Everything is injected, so tests build the same app. */
 export async function createApp(options: BootOptions): Promise<BootResult> {
-  const registry = await loadFeatures(options.loaders, { strict: options.strict, appBundle: appMessages, ...(options.loadTimeoutMs === undefined ? {} : { loadTimeoutMs: options.loadTimeoutMs }) });
+  const registry = await loadFeatures(options.loaders, { strict: options.strict, appBundle: appMessages, ...(options.loadTimeoutMs === undefined ? {} : { loadTimeoutMs: options.loadTimeoutMs }), ...(options.optionalLoaders === undefined ? {} : { optionalLoaders: options.optionalLoaders }) });
   const queryClient = createQueryClient();
 
   let session: SessionStore | null = null;

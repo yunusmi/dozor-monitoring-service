@@ -123,6 +123,9 @@ importers:
       '@dozor/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@dozor/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       ws:
         specifier: 8.23.1
         version: 8.23.1

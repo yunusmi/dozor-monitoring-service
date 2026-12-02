@@ -18,7 +18,9 @@ const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 const fake = import.meta.env.DEV && (demo || import.meta.env.VITE_DOZOR_FAKE_SESSION === 'true');
 
 const app = await createApp({
-  loaders: demo ? { ...featureLoaders, ...(await import('./app/demo')).demoLoaders } : featureLoaders,
+  loaders: featureLoaders,
+  // demo pages give way to real features (a real `incidents` feature replaces the demo one, no clash)
+  ...(demo ? { optionalLoaders: (await import('./app/demo')).demoLoaders } : {}),
   strict,
   apiBase: API_ASSUMPTIONS.apiBase,
   csrf: API_ASSUMPTIONS.csrf,

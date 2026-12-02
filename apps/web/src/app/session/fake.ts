@@ -1,4 +1,5 @@
 import { ApiError } from '../api/errors';
+import { MARKER } from '../demo/marker';
 import type { OnCallNow, SessionBootstrap, SessionSnapshot } from './types';
 
 export const FAKE_SNAPSHOT: SessionSnapshot = {
@@ -42,6 +43,8 @@ export interface FakeBootstrapOptions {
 }
 
 export interface FakeBootstrap extends SessionBootstrap {
+  /** The build check's marker (build/demo-guard.ts): it is in every bundle that contains a fake session, because the object carries it. */
+  readonly marker: string;
   loads: number;
   /** What the next load answers; tests change it to play a sign-in, a sign-out or another account. */
   state: FakeBootstrapOptions;
@@ -58,6 +61,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 /** Stand-in for the API that does not exist yet: tests, previews and screenshots. */
 export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBootstrap {
   const fake: FakeBootstrap = {
+    marker: MARKER,
     loads: 0,
     state: { ...options },
     async load(signal) {

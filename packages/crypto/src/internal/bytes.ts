@@ -4,7 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** UTF-8 bytes, or null for a string with lone surrogates: those become U+FFFD and different strings would collide. */
+/** UTF-8 bytes (a fresh Buffer; wiping it with fill(0) is best-effort only, the source string stays in memory), or null for a string with lone surrogates: those become U+FFFD and different strings would collide. */
 export function utf8Bytes(text: string): Buffer | null {
   const bytes = Buffer.from(text, 'utf8');
   return bytes.toString('utf8') === text ? bytes : null;

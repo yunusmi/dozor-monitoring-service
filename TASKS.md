@@ -20,8 +20,9 @@
 | T-088 | Web: follow-ups of the T-089 review | frontend | T-089 | ⚙️ CONFIGURED | merged 6a5361d; on main 363 web tests green, tsc clean; main gate GREEN before the merge |  |
 | T-079 | Tooling test: the config-folder check counts only its own folder (found by the gate of T-089) | backend | T-020 | ⚙️ CONFIGURED | merged; on main 41 tooling tests green; lint and typecheck of packages/database clean (implementer) |  |
 | T-078 | Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095) | backend | T-073 | ⚙️ CONFIGURED | merged; on main src/node 448 tests green; implementer ran 3 times green, lint and typecheck clean |  |
-| T-105 | Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067) | frontend | T-067 | 🟡 IN_PROGRESS |  |  |
+| T-105 | Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067) | frontend | T-067 | ⚙️ CONFIGURED | merged; production build ok on the merged branch (index 83.96 kB gzip, Shell 83.88 kB, budget passed); on main web tests green, tsc clean |  |
 | T-106 | Crypto: T-009 review minors (zeroing wording, Cf in TOTP labels, TOTP input normalisation) | backend | T-009 | ⚙️ CONFIGURED | merged; on main 1430 crypto tests green, tsc clean |  |
+| T-107 | Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name) | frontend | T-105 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -3762,7 +3762,7 @@
         "apps/web/src/features/search/**",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "ErrorScreen replaces or reuses app NotFoundPage/ForbiddenPage (no duplicate pages)",
         "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
@@ -3774,8 +3774,10 @@
         "T-067 assumptions to confirm with the owner: empty-state step roles (add service: engineer; schedules: engineer with unrestricted scope (Q-51); agents: admin; channels and incident history: everyone); Q-60 whether to show a live-updates-off banner when only the WebSocket is down",
         "X6 deviations: no G E shortcut / switch environment action in search; offline banner says changes are not saved (the web app does not queue actions)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; production build ok on the merged branch (index 83.96 kB gzip, Shell 83.88 kB, budget passed); on main web tests green, tsc clean"
+      ],
+      "review": "accepted in round 2; minors in T-107; owner confirmations (empty-state roles, Q-60 banner, X6 deviations) stay in T-105 acceptance for the owner",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -3811,6 +3813,35 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-02T10:41:53.075Z"
+    },
+    {
+      "id": "T-107",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-105"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**",
+        "apps/web/src/app/shell/**",
+        "apps/web/src/features/search/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "css-order plugin throws when ctx.bundle is undefined, when a linked href is missing from the bundle, and when no linked stylesheet contains .app-skip",
+        "no stylesheet outside the page links holds a kit marker rule",
+        "palette group heading ids and option ids in separate id spaces",
+        "palette.test.tsx:30 name matches the new order"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -1361,7 +1361,10 @@
         "one-time backup codes",
         "enumeration-safe answers",
         "security review",
-        "the address is checked with the rule of the mailer before an account is created (Q-61)"
+        "the address is checked with the rule of the mailer before an account is created (Q-61)",
+        "backup-code regeneration is serialised per user (SELECT ... FOR UPDATE on user_credentials) so concurrent regenerations cannot leave more than 20 unused rows (T-009 review m3)",
+        "the password hasher gets a small maxQueued (a few times maxConcurrent) or a wait limit, so abandoned requests do not keep argon2 busy (T-009 review m2)",
+        "TOTP step stored by compare-and-set; backup code used_at by compare-and-set (contracts in packages/crypto headers)"
       ],
       "evidence": [],
       "review": null,
@@ -2261,7 +2264,13 @@
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
         "WSS maxPayload",
-        "messages of agents are bounded and parsed safely against string-table collisions, also accumulated over messages (T-018)"
+        "messages of agents are bounded and parsed safely against string-table collisions, also accumulated over messages (T-018)",
+        "agent results: an acknowledgement message with a result id (pong is not storage), or server de-duplication on (check_id, env_id, payload.at) (T-071 review A)",
+        "the server reads payload.outcome / payload.at / judges_target: agent and configuration problems (ok:false, no_data) never page on-call (T-071 review B)",
+        "decide secrets.deliver (today every agent check with a secret ends secret_missing) (T-071 review C)",
+        "outgoing HTTPS proxy for the agent: decide (T-071 review D)",
+        "contract invariant: agent protocol messages have only identifier keys (the agent bounded parser refuses others), pinned by a test in packages/contracts (T-071 review 9)",
+        "agent name resolution: getaddrinfo for data checks vs c-ares for http/ssl/tcp differ (hosts file, search domains) and getaddrinfo cannot be cancelled; document or unify (T-071 review 8)"
       ],
       "evidence": [],
       "review": null,
@@ -3349,15 +3358,17 @@
         "packages/crypto/src/totp/**",
         "packages/crypto/src/backup-codes/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "parameters of argon2id recorded and bounded concurrency",
         "TOTP with replay protection data and constant-time comparison",
         "backup codes one-time, count as a parameter (Q-08)",
         "uses activeSubkey/subkeyOf and the label dozor/v1/mac/backup-code of packages/crypto"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 415e419; branch gate GREEN (implementer); on main 1425 crypto tests green; parameters await Q-48"
+      ],
+      "review": "security review accepted; minors in T-030 and T-106",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-009",
@@ -3652,15 +3663,17 @@
         "apps/web/vite.config.ts",
         "apps/web/src/app/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "F1 the demo marker is load-bearing (used by createFakeBootstrap and demoLoaders) and a real build test proves the plugin fails a bundle with a fake import",
         "the guard reads env files from the config's own directory",
         "F2 rights remembered per company (T-089 review F2: App.tsx remembers only the last company, so a role drop in company A while the user is in B leaves A pages cached under the old rights; remember rights per company and clear that company cache when its rights change)",
         "F3 .app-slow styled, SignedOutPage keeps the return address"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 6a5361d; on main 363 web tests green, tsc clean; main gate GREEN before the merge"
+      ],
+      "review": "accepted; minors in T-105",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -3742,7 +3755,37 @@
         "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
         "X6: entity results inside the Ctrl+K palette as in the mockup, or the /search page confirmed by the owner",
         "optional: ApiClient reads bounded response bodies",
-        "search parser stops at SEARCH_LIMIT"
+        "search parser stops at SEARCH_LIMIT",
+        "T-088 review: rights-change cache clearing fails closed for keys not built by queryKey() (or a lint/test enforces queryKey); removed companies dropped from cache and map; envDir: configDir in vite.config; signed-out return-address tests cover //evil, /\\evil and /login; demo-guard comments match the marked modules; guards.test temp dirs removed"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-106",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Crypto: T-009 review minors (zeroing wording, Cf in TOTP labels, TOTP input normalisation)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-009"
+      ],
+      "owns": [
+        "packages/crypto/src/password/**",
+        "packages/crypto/src/totp/**",
+        "packages/crypto/src/internal/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "password zeroing documented as best-effort, not a control",
+        "TOTP issuer and account labels refuse \\p{Cf}",
+        "TOTP code input: NFKC and every white space stripped, like backup codes",
+        "tests"
       ],
       "evidence": [],
       "review": null,

@@ -5,8 +5,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Linter } from 'eslint';
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, describe, expect, test, vi } from 'vitest';
 import { badMigrationFiles, sequelizeChildEnv, sequelizeCommand, sequelizeConnection } from '../../../../vitest.workspace.ts';
+
+// Loading eslint.config.mjs and running the real CLI is slow on a busy machine (the gate timed out at the default 5 s).
+vi.setConfig({ testTimeout: 120_000 });
 
 const repo = resolve(import.meta.dirname, '..', '..', '..', '..');
 const okUrl = 'postgresql://dozor_owner:dev-only-owner@127.0.0.1:54329/dozor';

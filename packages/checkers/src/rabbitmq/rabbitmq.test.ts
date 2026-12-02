@@ -8,6 +8,7 @@ import { contractSample } from '../data-shared/testing/contract-samples.ts';
 import { httpResponse } from '../data-shared/testing/hostile-cases.ts';
 import { rawServer, runChild, settled, type RawServer } from '../data-shared/testing/harness.ts';
 import { RABBIT_OPTIONS } from '../data-shared/testing/options.ts';
+import { brokenCaSecrets } from '../data-shared/testing/broken-ca.ts';
 import { testPki } from '../data-shared/testing/pki.ts';
 import { startFakeRabbit, type FakeQueue, type FakeRabbit, type FakeRabbitOptions } from './fake-rabbit.ts';
 import { HttpGuard } from './http-guard.ts';
@@ -86,6 +87,7 @@ describe('rabbitmq checker', () => {
     expect(r.payload).toEqual({
       node_ok: true,
       vhost: '/',
+      tls_verified: null,
       queues_matched: 2,
       queues_without_stats: 0,
       messages_ready_total: 12,
@@ -843,6 +845,26 @@ describe('rabbitmq checker', () => {
       expect((await runRabbit(https(s.port, { ca: { secret: 'ca' }, mgmt_url: `https://wrong.example:${s.port}` }), { ...secrets, ca: testPki().ca }, opts())).error?.code).toBe('tls_verify_failed');
       // without a CA the roots of the process do not know the test authority
       expect((await runRabbit(https(s.port), secrets, opts())).error?.code).toBe('tls_verify_failed');
+    });
+
+    it('says whether the broker was verified', async () => {
+      const s = await fake({ tls: true, queues: [] });
+      const verified = await runRabbit(https(s.port, { ca: { secret: 'ca' } }), { ...secrets, ca: testPki().ca }, opts());
+      expect(verified.payload?.tls_verified).toBe(true);
+      const unverified = await runRabbit(https(s.port, { reject_unauthorized: false }), secrets, opts());
+      expect(unverified.payload?.tls_verified).toBe(false);
+      const id = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
+      for (const r of [verified, unverified]) expect(AgentToServer.safeParse({ type: 'result', check_id: id, env_id: id, ok: r.ok, latency_ms: r.latency_ms, error: null, payload: r.payload }).success).toBe(true);
+    });
+
+    it.each(brokenCaSecrets())('a CA secret that is no certificate is a fault of the configuration: %s', async (_name, ca) => {
+      const s = await fake({ tls: true, queues: [] });
+      for (const verify of [true, false]) {
+        const r = await runRabbit(https(s.port, { ca: { secret: 'ca' }, reject_unauthorized: verify }), { ...secrets, ca }, opts());
+        expect(r.error).toEqual({ code: 'secret_invalid', params: { field: 'ca' } });
+        expect(RABBIT_CODE_SUBJECTS.secret_invalid).toBe('configuration');
+      }
+      expect(s.requests).toHaveLength(0);
     });
 
     it('skips the verification only when reject_unauthorized is false', async () => {

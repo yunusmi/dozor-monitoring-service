@@ -5,6 +5,7 @@ import { contractSample } from '../data-shared/testing/contract-samples.ts';
 import { cstring, int16, int32, PG_STARTED, pgMessage } from '../data-shared/testing/hostile-cases.ts';
 import { rawServer, runChild, settled } from '../data-shared/testing/harness.ts';
 import { POSTGRES_OPTIONS } from '../data-shared/testing/options.ts';
+import { brokenCaSecrets } from '../data-shared/testing/broken-ca.ts';
 import { testPki } from '../data-shared/testing/pki.ts';
 import { startFakePg, type FakePg, type FakePgOptions } from './fake-pg.ts';
 import { classifySqlState, POSTGRES_CODE_SUBJECTS, POSTGRES_NOT_A_VERDICT, runPostgres, type PostgresResult, type PostgresSecrets } from './index.ts';
@@ -43,7 +44,7 @@ describe('postgres checker', () => {
   it('runs SELECT 1 in a read-only transaction, nothing else, and says goodbye', async () => {
     const s = await fake({ serverVersion: '16.4 (Debian 16.4-1.pgdg120+1)' });
     const r = await runPostgres(cfg(s.port), secrets, opts());
-    expect(r).toEqual({ ok: true, latency_ms: 7, error: null, payload: { server_version: '16.4', ssl: false, tls_version: null, read_only: true } });
+    expect(r).toEqual({ ok: true, latency_ms: 7, error: null, payload: { server_version: '16.4', ssl: false, tls_version: null, tls_verified: null, read_only: true } });
     expect(s.queries).toEqual(STATEMENTS);
     await settled(() => s.open() === 0);
     expect(s.open()).toBe(0);
@@ -55,7 +56,7 @@ describe('postgres checker', () => {
     const s = await fake({ tls: true, password: PASSWORD, identity: pki.authority.issue({ name: 'db', dns: ['db'] }) });
     const r = await runPostgres({ ...contractSample('postgres'), port: s.port }, { password: PASSWORD, ca: pki.ca }, opts());
     expect(r.error).toBeNull();
-    expect(r.payload).toEqual({ server_version: '16.4', ssl: true, tls_version: 'TLSv1.3', read_only: true });
+    expect(r.payload).toEqual({ server_version: '16.4', ssl: true, tls_version: 'TLSv1.3', tls_verified: true, read_only: true });
   });
 
   it('gives a result the contract accepts as it is stored', async () => {
@@ -312,6 +313,26 @@ describe('postgres checker', () => {
       expect((await runPostgres(noCa, secrets, opts())).error?.code).toBe('tls_verify_failed');
       expect((await runPostgres(tlsCfg(s.port, { host: 'wrong.example' }), { ...secrets, ca: testPki().ca }, opts())).error?.code).toBe('tls_verify_failed');
       expect(s.startup()).toEqual([]);
+    });
+
+    it('says whether the server was verified', async () => {
+      const s = await fake({ tls: true });
+      const verified = await runPostgres(tlsCfg(s.port), { ...secrets, ca: testPki().ca }, opts());
+      expect(verified.payload?.tls_verified).toBe(true);
+      const unverified = await runPostgres(cfg(s.port, { host: 'localhost', ssl: true, reject_unauthorized: false }), secrets, opts());
+      expect(unverified.payload?.tls_verified).toBe(false);
+      const id = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
+      for (const r of [verified, unverified]) expect(AgentToServer.safeParse({ type: 'result', check_id: id, env_id: id, ok: r.ok, latency_ms: r.latency_ms, error: null, payload: r.payload }).success).toBe(true);
+    });
+
+    it.each(brokenCaSecrets())('a CA secret that is no certificate is a fault of the configuration: %s', async (_name, ca) => {
+      const s = await fake({ tls: true });
+      for (const verify of [true, false]) {
+        const r = await runPostgres(tlsCfg(s.port, { reject_unauthorized: verify }), { ...secrets, ca }, opts());
+        expect(r.error).toEqual({ code: 'secret_invalid', params: { field: 'ca' } });
+        expect(POSTGRES_CODE_SUBJECTS.secret_invalid).toBe('configuration');
+      }
+      expect(s.connections()).toBe(0);
     });
 
     it('accepts an unverified certificate only when reject_unauthorized is false', async () => {

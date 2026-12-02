@@ -5,7 +5,7 @@ import { testCertificate } from '../../node/shared/testing/x509.ts';
 import { runK8s } from '../k8s.ts';
 import { collidingNumbers } from '../../node/shared/testing/rules.ts';
 import { RULES } from './rules.ts';
-import { K8S_SAMPLE, PODS, SERVER_NOW, TOKEN, api, deployment, list, pod } from './api.ts';
+import { PODS, k8sConfig, SERVER_NOW, TOKEN, api, deployment, list, pod } from './api.ts';
 
 const monitor = new Monitor();
 const seed = Number(process.env.SEED ?? '1');
@@ -19,10 +19,11 @@ const server = await api(certificate, ({ path }) => {
   return whole ?? http(200, body, { Date: new Date(SERVER_NOW).toUTCString() });
 });
 const check = (timeoutMs: number) =>
-  runK8s(K8S_SAMPLE, {
+  runK8s(k8sConfig(server.port), {
     timeoutMs,
     approve: loopback().approve,
-    access: { apiUrl: `https://k8s.test:${server.port}`, token: TOKEN, ca: certificate.cert },
+    token: TOKEN,
+    ca: certificate.cert,
     nowMs: SERVER_NOW,
     previous: null,
     rules: RULES,

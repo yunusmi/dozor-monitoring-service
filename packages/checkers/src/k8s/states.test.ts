@@ -39,7 +39,7 @@ const run = (pods: Reading<Pod>, deployments: Reading<Deployment>, rules: K8sRul
     rules,
     config: K8S_SAMPLE,
     nowMs: SERVER_NOW,
-    access: { apiUrl: 'https://k8s.test', token: TOKEN, ca: null },
+    access: { apiUrl: K8S_SAMPLE.api_url, token: TOKEN },
     previous: null,
     startedAt: performance.now(),
   });

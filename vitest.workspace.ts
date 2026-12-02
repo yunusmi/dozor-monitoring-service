@@ -320,6 +320,9 @@ function createConfig() {
       exclude,
       passWithNoTests: !hasSource(root),
       allowOnly: false,
+      // Tests must not depend on an idle machine (a dozen agents share it): generous timeouts instead of vitest's 5 s.
+      testTimeout: 60_000,
+      hookTimeout: 60_000,
       pool: 'threads',
       maxWorkers: 1,
       reporters: ['default', noSkippedTests],

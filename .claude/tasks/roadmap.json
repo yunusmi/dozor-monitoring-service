@@ -2441,7 +2441,7 @@
         "apps/agent/build/**",
         "infra/agent/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sha256 and signature verified",
         "runs as non-root",
@@ -2451,8 +2451,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-02T10:59:57.125Z"
     },
     {
       "id": "T-076",
@@ -3752,9 +3752,10 @@
       "owns": [
         "apps/web/src/app/**",
         "apps/web/src/features/states/**",
-        "apps/web/src/features/search/**"
+        "apps/web/src/features/search/**",
+        "apps/web/vite.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ErrorScreen replaces or reuses app NotFoundPage/ForbiddenPage (no duplicate pages)",
         "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
@@ -3770,8 +3771,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-02T10:59:56.056Z"
     },
     {
       "id": "T-106",

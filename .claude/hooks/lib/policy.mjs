@@ -809,75 +809,125 @@ function checkForeignWorktree(input, targetAbs, why) {
   if (list.length < 2) return null;
   const mine = ownerWorktree(list, cwd);
   const theirs = ownerWorktree(list, realish(norm(path.resolve(targetAbs))));
-  if (!mine || !theirs || samePath(mine, theirs)) return null;
   const isSub = Boolean(input.agent_id);
+  const claims = isSub && !isReviewerAgent(input) && samePath(list[0], CLAIM_CTX.project);
+  // A subagent that works inside a worktree holds it: nobody else may take it (registered on its first change there).
+  if (claims && mine && !samePath(mine, list[0])) {
+    const own = claimStatus(list[0], mine, String(input.agent_id));
+    if (own !== true) return ['deny', 'G-WORKTREE', `${why}: the worktree of this agent (${mine}) ${own}`];
+  }
+  if (!mine || !theirs || samePath(mine, theirs)) return null;
   // A subagent starts in the main checkout (list[0]) and goes to the worktree of its task. It may take ONE worktree, the first
   // one it enters; a worktree taken by another agent, a second worktree and the main checkout seen from a worktree stay foreign.
-  // The reviewer may only change into a worktree: everything it could change there is refused by G-REVIEWER anyway.
+  // The claim is only noted here; guard.mjs writes it when the call is really let through (commitClaims).
+  // The reviewer may only change into a worktree and takes none: everything it could change there is refused by G-REVIEWER.
   if (isSub && samePath(mine, list[0]) && !samePath(theirs, list[0])) {
     if (why === 'cd' && isReviewerAgent(input)) return null;
-    const claim = claimWorktree(list[0], theirs, String(input.agent_id));
-    if (claim === true) return null;
-    if (claim) return ['deny', 'G-WORKTREE', `${why} in a foreign worktree (${theirs}): ${claim}`];
+    if (claims) {
+      const claim = claimStatus(list[0], theirs, String(input.agent_id));
+      if (claim === true) return null;
+      return ['deny', 'G-WORKTREE', `${why} in a foreign worktree (${theirs}): ${claim}`];
+    }
   }
   return [isSub ? 'deny' : 'ask', 'G-WORKTREE', `${why} in a foreign worktree (${theirs}) — another agent's area`];
 }
 
-// Claims of worktrees by subagents: { "<worktree>": "<agent_id>" } in the main checkout. The orchestrator (main session) clears an
-// entry when a task changes hands. Returns true when the agent holds or now takes the worktree, otherwise the reason of the refusal.
-const CLAIMS_FILE = '.claude/state/worktree-claims.json';
-function claimWorktree(mainWt, worktree, agentId) {
+// Claims of worktrees by subagents: { "<worktree>": "<agent_id>" } in the main checkout of THIS project. evaluate() only reads them
+// and notes new claims (CLAIM_CTX.pending); the guard process writes them with commitClaims() once the call is let through.
+// The orchestrator releases a claim with `node scripts/harness/worktree-claims.mjs release <worktree>`.
+export const CLAIMS_FILE = '.claude/state/worktree-claims.json';
+const CLAIM_CTX = { project: '', pending: [] };
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+export function readClaims(mainWt) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(mainWt, CLAIMS_FILE), 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.values(parsed).every((v) => typeof v === 'string'))
+      return { ok: true, claims: parsed };
+    return { ok: false };
+  } catch (e) {
+    return e?.code === 'ENOENT' ? { ok: true, claims: {} } : { ok: false };
+  }
+}
+
+/** true when the agent holds the worktree or may take it now (then it is noted as pending), otherwise the reason of the refusal. */
+function claimStatus(mainWt, worktree, agentId) {
+  const read = readClaims(mainWt);
+  if (!read.ok) return 'is not free to use: the claims of worktrees are unreadable';
+  const all = [...Object.entries(read.claims), ...CLAIM_CTX.pending.filter((p) => samePath(p.main, mainWt)).map((p) => [p.worktree, p.agent])];
+  const owner = all.find(([wt]) => samePath(wt, worktree))?.[1];
+  if (owner === agentId) return true;
+  if (owner !== undefined) return `is taken by another agent (${owner})`;
+  const other = all.find(([, id]) => id === agentId);
+  if (other) return `is not free to use: this agent already works in ${other[0]}`;
+  CLAIM_CTX.pending.push({ main: mainWt, worktree: norm(worktree), agent: agentId });
+  return true;
+}
+
+/** Runs fn under the lock of the claims file of mainWt. A lock older than 10 s (a crashed guard) is taken over atomically. */
+export function withClaimsLock(mainWt, fn) {
   const file = path.join(mainWt, CLAIMS_FILE);
   const lock = `${file}.lock`;
-  let locked = false;
-  for (let i = 0; i < 50 && !locked; i += 1) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const stamp = `${process.pid} ${Date.now()} ${Math.random()}`;
+  for (let i = 0; i < 50; i += 1) {
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.mkdirSync(lock);
-      locked = true;
-    } catch (e) {
-      if (e?.code !== 'EEXIST') return 'the claims of worktrees cannot be written';
+      fs.writeFileSync(lock, stamp, { flag: 'wx' });
       try {
-        // a lock left by a crashed guard is removed after 10 s
-        if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmdirSync(lock);
+        return fn(file);
+      } finally {
+        try {
+          if (fs.readFileSync(lock, 'utf8') === stamp) fs.unlinkSync(lock);
+        } catch {
+          // released or taken over meanwhile
+        }
+      }
+    } catch (e) {
+      if (e?.code !== 'EEXIST' && e?.code !== 'EISDIR' && e?.code !== 'EPERM') throw e;
+      try {
+        const st = fs.statSync(lock);
+        if (Date.now() - st.mtimeMs > 10000) {
+          // take it away under a unique name first: of two guards only one can rename the same lock
+          const away = `${lock}.${process.pid}.${Date.now()}.stale`;
+          fs.renameSync(lock, away);
+          fs.rmSync(away, { recursive: true, force: true });
+          continue;
+        }
       } catch {
-        // another guard removed or took it meanwhile
+        // removed or replaced by another guard meanwhile
       }
-      const until = Date.now() + 20;
-      while (Date.now() < until) {
-        // a short wait without timers: the guard is synchronous
-      }
+      sleepMs(20);
     }
   }
-  if (!locked) return 'the claims of worktrees are locked';
+  throw new Error('the claims of worktrees are locked');
+}
+
+/** Writes the claims noted by evaluate(); stale entries (worktrees that no longer exist) are dropped. null or the reason of a failure. */
+export function commitClaims(pending) {
+  if (!Array.isArray(pending) || !pending.length) return null;
   try {
-    let claims = {};
-    try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) claims = parsed;
-      else return 'the claims of worktrees are unreadable';
-    } catch (e) {
-      if (e?.code !== 'ENOENT') return 'the claims of worktrees are unreadable';
+    for (const main of [...new Set(pending.map((p) => p.main))]) {
+      withClaimsLock(main, (file) => {
+        const read = readClaims(main);
+        if (!read.ok) throw new Error('the claims of worktrees are unreadable');
+        const live = gitOut(main, ['worktree', 'list', '--porcelain']);
+        const existing = !live ? null : live.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => realish(l.slice(9)));
+        const claims = Object.fromEntries(Object.entries(read.claims).filter(([wt]) => !existing || existing.some((x) => samePath(x, wt))));
+        for (const p of pending.filter((x) => x.main === main)) {
+          const owner = Object.entries(claims).find(([wt]) => samePath(wt, p.worktree))?.[1];
+          if (owner !== undefined && owner !== p.agent) throw new Error(`${p.worktree} was taken by another agent (${owner}) meanwhile`);
+          const other = Object.entries(claims).find(([wt, id]) => id === p.agent && !samePath(wt, p.worktree));
+          if (other) throw new Error(`this agent already works in ${other[0]}`);
+          claims[p.worktree] = p.agent;
+        }
+        const tmp = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, `${JSON.stringify(claims, null, 2)}\n`);
+        fs.renameSync(tmp, file);
+      });
     }
-    const key = norm(worktree);
-    const owner = Object.entries(claims).find(([wt]) => samePath(wt, key))?.[1];
-    if (owner === agentId) return true;
-    if (owner !== undefined) return `taken by another agent (${owner})`;
-    const other = Object.entries(claims).find(([, id]) => id === agentId);
-    if (other) return `this agent already works in ${other[0]}`;
-    claims[key] = agentId;
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(claims, null, 2)}\n`);
-    fs.renameSync(tmp, file);
-    return true;
-  } catch {
-    return 'the claims of worktrees cannot be written';
-  } finally {
-    try {
-      fs.rmdirSync(lock);
-    } catch {
-      // nothing to release
-    }
+    return null;
+  } catch (e) {
+    return e?.message || String(e);
   }
 }
 
@@ -917,7 +967,7 @@ function writeTargets(seg) {
   const files = rest.filter((a) => !a.startsWith('-'));
   if (b === 'tee') t.push(...files);
   if ((b === 'sed' || b === 'perl') && rest.some((a) => /^-[a-zA-Z]*i|^--in-place/.test(a))) t.push(...files);
-  if (['rm', 'chmod', 'chown', 'truncate', 'touch', 'ln', 'unlink', 'mv'].includes(b)) t.push(...files);
+  if (['rm', 'chmod', 'chown', 'truncate', 'touch', 'ln', 'unlink', 'mv', 'mkdir', 'rmdir'].includes(b)) t.push(...files);
   if ((b === 'cp' || b === 'install' || b === 'rsync') && files.length) t.push(files[files.length - 1]);
   if (['cp', 'mv', 'install', 'ln'].includes(b))
     rest.forEach((x, i) => {
@@ -1298,6 +1348,9 @@ function checkBash(command, input, opts) {
     if (b === 'git') {
       const { out, sub, effDir } = checkGit(a, dir, seg.viaXargs, [...seg.assigns, ...shellEnv.git]);
       results.push(...out);
+      // `git clean -x/-X` removes ignored files, among them the harness state (.claude/state: gate result, worktree claims)
+      if (sub === 'clean' && a.some((x) => /^-[a-zA-Z]*[xX]/.test(x)))
+        results.push(['ask', 'G-HARNESS', 'git clean -x/-X removes ignored files, among them the harness state (.claude/state) — only with confirmation']);
       if (GIT_MUTATING.has(sub) && sub !== 'push') {
         const r = checkForeignWorktree({ ...input, cwd: dir }, effDir, `git ${sub}`);
         if (r) results.push(r);
@@ -1337,6 +1390,8 @@ export function evaluate(input, opts = {}) {
   const ti = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};
   const cwd = norm(input.cwd || opts.projectDir || process.cwd());
   const results = [];
+  CLAIM_CTX.pending = [];
+  CLAIM_CTX.project = realish(norm(opts.projectDir || process.env.CLAUDE_PROJECT_DIR || cwd));
 
   // claude.ai connectors (Gmail, Calendar, Drive ...) are disabled in the project — the hook also sees MCP tools.
   if (tool.startsWith('mcp__claude_ai_'))
@@ -1365,5 +1420,7 @@ export function evaluate(input, opts = {}) {
       if (v && (isSecretPath(v) || isSecretGlob(v))) results.push(['deny', 'G-SECRET', 'searching secret files is forbidden']);
     }
   }
-  return pick(results);
+  const res = pick(results);
+  // claims are written by the guard process only when the call is let through (guard.mjs, commitClaims)
+  return { ...res, claims: res.decision === 'deny' ? [] : CLAIM_CTX.pending };
 }

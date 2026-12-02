@@ -1300,7 +1300,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -1316,11 +1316,11 @@
         "owner, 2026-12-02: block lifted; fixes of the last review round",
         "5d546ca: X1, X2, stripped copies, reserve, follow-ups 2, 6, 7, differential test against 55a9d33 (12,960 texts); 1234 crypto tests (agent's report); gate red only on the database tooling timeout, fixed on main"
       ],
-      "review": "extra round: B1 fixed, X1 and X2 block",
+      "review": "round 3: X1, X2, stripped copies, reserve, follow-ups fixed; B blocks (a bracketed params list ends at the first ] even inside a string, regression)",
       "blockers": [
         "retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner"
       ],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-028",
       "claimedAt": "2026-12-01T11:27:40.508Z",
       "history": [

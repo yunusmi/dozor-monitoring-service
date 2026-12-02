@@ -54,12 +54,26 @@ describe('bounded JSON parser', () => {
     }
   });
 
-  it('parses many integer-like strings quickly (no string table of V8)', () => {
-    const values = Array.from({ length: 100_000 }, (_v, i) => String(i * 65_536));
-    const started = performance.now();
-    const parsed = parseBoundedJson(JSON.stringify({ v: values }), { ...SERVER_JSON_BOUNDS, maxItemsPerArray: 100_000 });
-    expect(parsed.ok).toBe(true);
-    expect(performance.now() - started).toBeLessThan(2000);
+  it('parses integer-like strings in linear time (no string table of V8)', () => {
+    const bounds = { ...SERVER_JSON_BOUNDS, maxItemsPerArray: 200_000 };
+    const textOf = (n: number): string => JSON.stringify({ v: Array.from({ length: n }, (_v, i) => String(i * 65_536)) });
+    // the best of several runs: a slow or busy runner adds time, it never takes any away
+    const best = (text: string): number => {
+      let fastest = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 5; i += 1) {
+        const started = performance.now();
+        expect(parseBoundedJson(text, bounds).ok).toBe(true);
+        fastest = Math.min(fastest, performance.now() - started);
+      }
+      return fastest;
+    };
+    const small = textOf(25_000);
+    const large = textOf(100_000);
+    best(small);
+    const n = best(small);
+    const n4 = best(large);
+    // linear: about 4x; colliding hashes are quadratic: 16x and more. 10x with a floor of 20 ms for timer noise
+    expect(n4).toBeLessThan(10 * Math.max(n, 2));
   });
 });
 

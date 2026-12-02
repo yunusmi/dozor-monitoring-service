@@ -83,7 +83,6 @@ export class Agent {
   private readonly gate: AddressGate;
   private readonly discoveryAbort = new AbortController();
   private discoveryStarted = false;
-  private discoveryPending: readonly Discovered[] | null = null;
   private checks: readonly AgentCheck[] = [];
   private stopping: Promise<StopReport> | null = null;
 
@@ -150,7 +149,7 @@ export class Agent {
 
   private hello(): AgentToServer {
     const networks = (this.deps.networks ?? localNetworks)();
-    // after a reconnect: a discovery that could not be sent goes now
+    // discovery starts after the first connection (once per process)
     setImmediate(() => this.afterOpen());
     return { type: 'hello', version: AGENT_VERSION, hostname: this.settings.name, networks: [...networks].slice(0, 100) };
   }
@@ -239,10 +238,6 @@ export class Agent {
 
   private afterOpen(): void {
     if (this.stopping !== null || this.connection.state !== 'open') return;
-    if (this.discoveryPending !== null) {
-      if (this.connection.send({ type: 'discover.result', items: [...this.discoveryPending] })) this.discoveryPending = null;
-      return;
-    }
     const consent = this.settings.discovery;
     if (consent === null || this.discoveryStarted) return;
     this.discoveryStarted = true;
@@ -257,7 +252,14 @@ export class Agent {
       (items) => {
         if (this.discoveryAbort.signal.aborted) return;
         this.deps.log.info('discovery.done', { found: items.length });
-        if (!this.connection.send({ type: 'discover.result', items: [...items] })) this.discoveryPending = items;
+        // through the buffer like a result: it stays until a pong acknowledges it and goes again after a reconnect
+        const text = encodeAgentMessage({ type: 'discover.result', items: [...items] });
+        if (text === null) {
+          this.deps.log.error('protocol.message_refused', { type: 'discover.result' });
+          return;
+        }
+        this.buffer.push(text);
+        this.connection.flush();
       },
       () => this.deps.log.warn('discovery.failed', {}),
     );

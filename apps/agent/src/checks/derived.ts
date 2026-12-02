@@ -5,6 +5,10 @@
 // skipped while a run is still at work. With a fixed number the state would expire between every two runs of a check with a
 // longer interval, and no_consumers would never fire (T-072 N2). Three intervals plus the timeout keep it through two skipped
 // slots; a longer pause than that was not observed and does not count.
+//
+// The checkers accept at most a day. For an interval above 8 hours (3 intervals > 24 h) the cap wins: with one skipped slot,
+// or already with a normal gap above 24 h (interval_s above 86,400), the state is older than the cap and expires, so the
+// RabbitMQ timers start again (no_consumers cannot fire) and the CPU of a node is judged without the previous sample.
 
 export const STATE_GAP_INTERVALS = 3;
 /** The checkers accept at most a day. */

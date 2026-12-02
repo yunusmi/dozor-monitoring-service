@@ -1,6 +1,8 @@
 // Local settings of the agent, from the environment of its process (docker -e, Helm values, a systemd unit).
-// The token is read once and removed from the environment right away: from then on it exists only in memory, wrapped in a
-// Secret, and it is put only into the Authorization header of the connection.
+// The token is read once and removed from process.env right away; the agent keeps it wrapped in a Secret and puts it only into
+// the Authorization header of the connection. Removing it from process.env does not remove it from the environment block the
+// process was started with: /proc/<pid>/environ, `docker inspect` and the unit file still show DOZOR_TOKEN. That is why
+// DOZOR_TOKEN_FILE (a Docker or Kubernetes secret mounted as a file) is the recommended way in.
 import { readFileSync } from 'node:fs';
 import { hostname as osHostname } from 'node:os';
 import { regionEndpoints, REGION_HOSTS } from '@dozor/contracts/common';
@@ -20,7 +22,7 @@ export interface Settings {
   readonly token: Secret<string>;
   /** The name the agent introduces itself with (hello.hostname). */
   readonly name: string;
-  /** PEM of an extra authority for the server certificate (a stand of its own); null: the roots of Node. Verified either way. */
+  /** PEM of an extra authority for the server certificate (a stand of its own), trusted besides the roots of Node; null: the roots only. */
   readonly serverCa: string | null;
   /** The networks the customer allows the checks to reach (NetworkPolicy allow_list); no default. */
   readonly allowCidrs: readonly string[];
@@ -79,7 +81,7 @@ function serverUrl(env: Env): string {
 function readToken(env: Env, io: Io): Secret<string> {
   const inline = env.DOZOR_TOKEN;
   const file = env.DOZOR_TOKEN_FILE;
-  // removed before anything can fail: the value must not stay in the environment of the process in any case
+  // removed from process.env before anything can fail (child processes and dumps of process.env do not get it)
   delete env.DOZOR_TOKEN;
   const hasInline = inline !== undefined && inline !== '';
   const hasFile = file !== undefined && file !== '';
@@ -193,11 +195,14 @@ It opens no listening port.
 Environment:
   DOZOR_REGION          ru or eu: the region of your company (or DOZOR_URL)
   DOZOR_URL             https://<host>[:port] of your Dozor installation (instead of DOZOR_REGION)
-  DOZOR_TOKEN           the agent token dz_agent_... (or DOZOR_TOKEN_FILE); removed from the environment once read
-  DOZOR_TOKEN_FILE      a file holding the token (Docker or Kubernetes secret)
+  DOZOR_TOKEN_FILE      recommended: a file holding the agent token dz_agent_... (a Docker or Kubernetes secret)
+  DOZOR_TOKEN           the token itself, instead of DOZOR_TOKEN_FILE. The agent removes it from its own environment
+                        once read, but the environment it was started with still shows it (docker inspect,
+                        /proc/<pid>/environ, the unit file): prefer DOZOR_TOKEN_FILE
   DOZOR_ALLOW_CIDRS     required: networks the checks may reach, comma separated (10.0.0.0/8,192.168.1.0/24)
   DOZOR_DENY_CIDRS      networks never reached, comma separated
-  DOZOR_CA_FILE         an extra certificate authority for the Dozor server (PEM); the certificate is verified anyway
+  DOZOR_CA_FILE         an extra certificate authority for the Dozor server (PEM), trusted besides the usual
+                        public ones; the certificate is verified in any case
   AGENT_NAME            the name of this agent (default: the host name)
   DOZOR_DISCOVERY       "consent" allows discovery; anything else: discovery never runs
   DOZOR_DISCOVERY_CIDRS IPv4 networks discovery may look at, at most ${MAX_DISCOVERY_HOSTS} addresses together.

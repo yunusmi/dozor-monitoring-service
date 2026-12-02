@@ -94,7 +94,11 @@ export class Scheduler {
         continue;
       }
       changed += 1;
-      if (entry.fingerprint !== fingerprint) this.deps.states.dropCheck(check.id);
+      if (entry.fingerprint !== fingerprint) {
+        // a run of the old config measures another target: it is stopped, and neither its result nor its state counts
+        entry.controller?.abort();
+        this.deps.states.dropCheck(check.id);
+      }
       else for (const target of entry.check.targets) if (!check.targets.some((t) => t.env_id === target.env_id)) this.deps.states.dropEnv(check.id, target.env_id);
       const intervalChanged = entry.check.interval_s !== check.interval_s;
       entry.check = check;
@@ -211,7 +215,9 @@ export class Scheduler {
       throw error;
     }
     const startedAtMs = this.now();
-    const current = (): boolean => !signal.aborted && this.entries.get(check.id) === entry;
+    const fingerprint = fingerprintOf(check);
+    // the check is still there, with the config this run was started with
+    const current = (): boolean => !signal.aborted && this.entries.get(check.id) === entry && entry.fingerprint === fingerprint;
     try {
       const context: RunContext = {
         check,

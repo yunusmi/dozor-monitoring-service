@@ -6,6 +6,7 @@
 // Results leave the buffer only when the server has them: after a batch the agent sends a ping, and the pong of the server
 // (its WebSocket answers a ping after it has read every frame sent before it) acknowledges the batch. The contract has no
 // acknowledgement of its own (asked of T-070); a connection that ends first sends the batch again.
+import { rootCertificates } from 'node:tls';
 import WebSocket from 'ws';
 import type { AgentToServer } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../log/log.ts';
@@ -24,16 +25,17 @@ export interface ConnectionTimings {
 /** The contract: a heartbeat every 15 s (AGENT_HEARTBEAT_INTERVAL_S); silent for 60 s is "unavailable". */
 export const DEFAULT_TIMINGS: ConnectionTimings = Object.freeze({ heartbeatMs: 15_000, pongTimeoutMs: 30_000, handshakeTimeoutMs: 15_000 });
 
-/** Results in flight at most, together. */
-const WINDOW_COUNT = 500;
-const WINDOW_BYTES = 4 * 1024 * 1024;
+/** Results in flight at most, together: by count, and by bytes (no new batch starts at or above WINDOW_BYTES). */
+export const WINDOW_COUNT = 500;
+export const WINDOW_BYTES = 4 * 1024 * 1024;
+const BATCH_COUNT = 100;
 /** Bytes queued in the socket above which the agent waits before it sends more. */
 const SOCKET_HIGH_WATER = 1024 * 1024;
 
 export interface ConnectionOptions {
   readonly url: string;
   readonly token: Secret<string>;
-  /** PEM of an extra authority (DOZOR_CA_FILE); null: the roots of Node. */
+  /** PEM of an extra authority (DOZOR_CA_FILE), trusted besides the roots of Node; null: the roots of Node only. */
   readonly ca: string | null;
   readonly buffer: ResultBuffer;
   readonly hello: () => AgentToServer;
@@ -45,7 +47,12 @@ export interface ConnectionOptions {
   readonly decode?: DecodeOptions;
 }
 
-export type ConnectionState = 'idle' | 'connecting' | 'open' | 'waiting' | 'stopped';
+/** `ca` of Node replaces the built-in roots: an extra authority is added to them, never instead of them. */
+export function trustedAuthorities(extra: string): string[] {
+  return [...rootCertificates, extra];
+}
+
+export type ConnectionState ='idle' | 'connecting' | 'open' | 'waiting' | 'stopped';
 
 export class Connection {
   private socket: WebSocket | null = null;
@@ -59,6 +66,8 @@ export class Connection {
   /** Ping id -> results it acknowledges, with the time the ping went out; in the order of sending. */
   private readonly unacked = new Map<number, { readonly seqs: readonly number[]; readonly at: number }>();
   private flushing = false;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private batchesValue = 0;
   private readonly waiters = new Set<() => void>();
   private connectsValue = 0;
 
@@ -132,6 +141,8 @@ export class Connection {
     if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.stopHeartbeat();
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     const socket = this.socket;
     this.socket = null;
     if (socket !== null) {
@@ -154,7 +165,7 @@ export class Connection {
       // explicit: undefined would let NODE_TLS_REJECT_UNAUTHORIZED decide
       rejectUnauthorized: true,
       minVersion: 'TLSv1.2',
-      ...(this.options.ca !== null ? { ca: this.options.ca } : {}),
+      ...(this.options.ca !== null ? { ca: trustedAuthorities(this.options.ca) } : {}),
       followRedirects: false,
       perMessageDeflate: false,
       maxPayload: MAX_SERVER_MESSAGE_BYTES,
@@ -231,19 +242,40 @@ export class Connection {
     this.flush();
   }
 
+  /**
+   * Sends batches while the window has room (count and bytes in flight) and the socket is not backed up. A full window waits
+   * for a pong, which flushes again; only a backed-up socket needs a timer, and there is at most one such timer.
+   */
   private flushOnce(): void {
     const socket = this.socket;
     if (socket === null || this.stateValue !== 'open' || socket.readyState !== WebSocket.OPEN) return;
-    let inFlight = 0;
-    for (const value of this.unacked.values()) inFlight += value.seqs.length;
-    while (inFlight < WINDOW_COUNT && socket.bufferedAmount < SOCKET_HIGH_WATER) {
-      const batch = this.options.buffer.take(Math.min(100, WINDOW_COUNT - inFlight), WINDOW_BYTES / 4);
+    const { buffer } = this.options;
+    while (buffer.pending > 0 && buffer.inFlight < WINDOW_COUNT && buffer.inFlightBytes < WINDOW_BYTES) {
+      if (socket.bufferedAmount >= SOCKET_HIGH_WATER) {
+        this.retryLater();
+        return;
+      }
+      this.batchesValue += 1;
+      // at least one result: a single one may take the bytes in flight above the window by its own size
+      const batch = buffer.take(Math.min(BATCH_COUNT, WINDOW_COUNT - buffer.inFlight), WINDOW_BYTES - buffer.inFlightBytes);
       if (batch.length === 0) return;
       for (const item of batch) socket.send(item.text);
       this.ping(batch.map((item) => item.seq));
-      inFlight += batch.length;
     }
-    if (this.options.buffer.pending > 0) setTimeout(() => this.flush(), 50).unref();
+  }
+
+  private retryLater(): void {
+    if (this.retryTimer !== null) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.flush();
+    }, 50);
+    this.retryTimer.unref();
+  }
+
+  /** How many batches were taken from the buffer (for tests). */
+  get batches(): number {
+    return this.batchesValue;
   }
 
   private failed(error: Error): void {

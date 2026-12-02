@@ -247,11 +247,14 @@ const RUNS: { readonly [K in CheckKind]: Run<K> } = {
   },
   k8s: async (check, context, recorder) => {
     const { config } = check;
+    const token = context.secret(config.token.secret);
+    // the checker would call an empty token options_invalid: a secret the agent does not have is secret_missing
+    if (token === undefined || token === '') return { raw: { family: 'agent', kind: 'k8s', code: 'secret_missing', params: { field: 'token' } }, state: null };
     const result = await runK8s(config, {
       timeoutMs: check.timeout_ms,
       approve: recorder.approve,
       signal: context.signal,
-      token: context.secret(config.token.secret) ?? '',
+      token,
       ca: secretOrNull(context, config.ca),
       nowMs: context.nowMs,
       previous: context.previous,

@@ -2,6 +2,9 @@
 // When the buffer is full the oldest result goes, and the loss is counted (droppedTotal) and reported.
 // A result is sent, stays here "in flight", and is removed only by an acknowledgement; a connection that ends puts the
 // results in flight back in front of the rest.
+//
+// Results are taken oldest first and acknowledged in the order of sending, so the results in flight are always a prefix of
+// the queue: taking, acknowledging and the counters never walk more than that prefix (at most the window of the connection).
 
 export interface BufferLimits {
   readonly maxCount: number;
@@ -27,6 +30,9 @@ export class ResultBuffer {
   private bytes = 0;
   private nextSeq = 1;
   private dropped = 0;
+  /** Length and bytes of the prefix that is in flight. */
+  private flightCount = 0;
+  private flightBytes = 0;
 
   constructor(private readonly limits: BufferLimits) {
     if (!(limits.maxCount >= 1 && limits.maxBytes >= 1)) throw new RangeError('buffer limits');
@@ -44,6 +50,11 @@ export class ResultBuffer {
       const oldest = this.entries.shift();
       if (oldest === undefined) break;
       this.bytes -= oldest.bytes;
+      if (oldest.inFlight) {
+        // its acknowledgement is ignored when it comes
+        this.flightCount -= 1;
+        this.flightBytes -= oldest.bytes;
+      }
       dropped += 1;
     }
     this.dropped += dropped;
@@ -57,34 +68,48 @@ export class ResultBuffer {
   take(maxCount: number, maxBytes: number): readonly Buffered[] {
     const batch: Buffered[] = [];
     let size = 0;
-    for (const entry of this.entries) {
-      if (entry.inFlight) continue;
-      if (batch.length >= maxCount || (batch.length > 0 && size + entry.bytes > maxBytes)) break;
+    for (let i = this.flightCount; i < this.entries.length; i += 1) {
+      const entry = this.entries[i];
+      if (entry === undefined || batch.length >= maxCount || (batch.length > 0 && size + entry.bytes > maxBytes)) break;
       entry.inFlight = true;
       batch.push({ seq: entry.seq, text: entry.text, bytes: entry.bytes });
       size += entry.bytes;
     }
+    this.flightCount += batch.length;
+    this.flightBytes += size;
     return batch;
   }
 
-  /** The server has them: they go. Unknown numbers (dropped meanwhile) are ignored. */
+  /** The server has them: they go. Unknown numbers (dropped meanwhile) are ignored. Walks only the prefix in flight. */
   ack(seqs: Iterable<number>): number {
     const done = new Set(seqs);
+    if (done.size === 0) return 0;
+    const kept: Entry[] = [];
     let removed = 0;
-    for (let i = this.entries.length - 1; i >= 0; i -= 1) {
+    for (let i = 0; i < this.flightCount; i += 1) {
       const entry = this.entries[i];
-      if (entry !== undefined && entry.inFlight && done.has(entry.seq)) {
-        this.entries.splice(i, 1);
+      if (entry === undefined) break;
+      if (done.has(entry.seq)) {
         this.bytes -= entry.bytes;
+        this.flightBytes -= entry.bytes;
         removed += 1;
-      }
+      } else kept.push(entry);
+    }
+    if (removed > 0) {
+      this.entries.splice(0, this.flightCount, ...kept);
+      this.flightCount = kept.length;
     }
     return removed;
   }
 
   /** The connection ended before an acknowledgement: everything in flight is sent again, in its order. */
   requeue(): void {
-    for (const entry of this.entries) entry.inFlight = false;
+    for (let i = 0; i < this.flightCount; i += 1) {
+      const entry = this.entries[i];
+      if (entry !== undefined) entry.inFlight = false;
+    }
+    this.flightCount = 0;
+    this.flightBytes = 0;
   }
 
   get size(): number {
@@ -95,8 +120,17 @@ export class ResultBuffer {
     return this.bytes;
   }
 
+  /** Results not yet sent. */
   get pending(): number {
-    return this.entries.filter((entry) => !entry.inFlight).length;
+    return this.entries.length - this.flightCount;
+  }
+
+  get inFlight(): number {
+    return this.flightCount;
+  }
+
+  get inFlightBytes(): number {
+    return this.flightBytes;
   }
 
   /** Results lost since the start of the agent because the buffer was full. */

@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { rootCertificates } from 'node:tls';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CheckResult } from '@dozor/contracts/agent-protocol';
 import { Agent } from './agent.ts';
 import type { RunContext, RunOutput } from './checks/runners.ts';
-import { Connection } from './connection/connection.ts';
+import { Connection, trustedAuthorities, WINDOW_BYTES, WINDOW_COUNT } from './connection/connection.ts';
 import { createLogger } from './log/log.ts';
 import { Secret } from './log/redaction.ts';
 import { ResultBuffer } from './results/buffer.ts';
@@ -139,6 +140,66 @@ describe('connection', () => {
     expect(gateway.last().messages.filter((m) => (m as { type: string }).type === 'heartbeat').length).toBeGreaterThanOrEqual(1);
   });
 
+  it('a flood of results while pongs are withheld: the window bounds batches, scans and timers', async () => {
+    gateway = await startGateway();
+    gateway.autoPong = false;
+    const buffer = new ResultBuffer({ maxCount: 20_000, maxBytes: 32 * 1024 * 1024 });
+    const c = connection(gateway, buffer);
+    c.start();
+    await gateway.waitFor(() => (gateway?.connections[0]?.messages.length ?? 0) >= 1);
+    const takes = vi.spyOn(buffer, 'take');
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const flood = (count: number): void => {
+      for (let i = 0; i < count; i += 1) {
+        buffer.push('{"type":"heartbeat"}');
+        c.flush();
+      }
+    };
+    // results that come one by one go one by one, until the window is full
+    flood(WINDOW_COUNT);
+    expect(buffer.inFlight).toBe(WINDOW_COUNT);
+    expect(takes.mock.calls.length).toBeLessThanOrEqual(WINDOW_COUNT);
+    takes.mockClear();
+    flood(4500);
+    const timersSet = timers.mock.calls.length;
+    timers.mockRestore();
+    expect(buffer.inFlight).toBe(WINDOW_COUNT);
+    expect(buffer.pending).toBe(4500);
+    // a full window takes nothing more and sets no timer: the next pong flushes
+    expect(takes.mock.calls.length).toBe(0);
+    expect(timersSet).toBeLessThanOrEqual(1);
+    gateway.autoPong = true;
+    await gateway.waitFor(() => buffer.size === 0, 15_000);
+  });
+
+  it('bounds the bytes in flight, not only one batch', async () => {
+    gateway = await startGateway();
+    gateway.autoPong = false;
+    const buffer = new ResultBuffer({ maxCount: 100, maxBytes: 32 * 1024 * 1024 });
+    const big = JSON.stringify({ type: 'heartbeat', pad: 'x'.repeat(1024 * 1024) });
+    for (let i = 0; i < 10; i += 1) buffer.push(big);
+    const c = connection(gateway, buffer);
+    c.start();
+    const results = () => (gateway?.connections[0]?.messages ?? []).filter((m) => 'pad' in (m as object)).length;
+    await gateway.waitFor(() => results() >= 4, 10_000);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(buffer.inFlightBytes).toBeLessThanOrEqual(WINDOW_BYTES + Buffer.byteLength(big));
+    expect(buffer.inFlight).toBeLessThan(10);
+    // at most the window plus one result went out
+    expect(results()).toBe(buffer.inFlight);
+    expect(results()).toBeLessThanOrEqual(Math.floor(WINDOW_BYTES / Buffer.byteLength(big)) + 1);
+  });
+
+  it('an extra authority is trusted besides the public roots, not instead of them', async () => {
+    expect(trustedAuthorities('EXTRA')).toEqual([...rootCertificates, 'EXTRA']);
+    expect(rootCertificates.length).toBeGreaterThan(50);
+    // and the extra one alone is enough for a server of a custom authority (no public server on loopback in tests)
+    gateway = await startGateway();
+    const c = connection(gateway, new ResultBuffer({ maxCount: 10, maxBytes: 10_000 }));
+    c.start();
+    await gateway.waitFor(() => c.connects === 1);
+  });
+
   it('refuses a frame of the server above the bound', async () => {
     gateway = await startGateway();
     const { log, events } = logs();
@@ -237,5 +298,30 @@ describe('agent', () => {
     // 192.168.0.0/30 is not in DOZOR_ALLOW_CIDRS: never touched
     expect(probed.some((p) => p.startsWith('192.168.'))).toBe(false);
     expect(probed.filter((p) => p.startsWith('10.0.4.'))).toHaveLength(20);
+  });
+
+  it('discover.result stays until a pong acknowledges it and goes again after a reconnect', async () => {
+    gateway = await startGateway();
+    gateway.autoPong = false;
+    const l = logs();
+    const agent = new Agent(settings(gateway, { discovery: { cidrs: ['10.0.4.0/30'] } }), {
+      log: l.log,
+      run: okRun,
+      backoff: fast,
+      timings,
+      random: () => 1,
+      networks: () => [],
+      discoveryProbe: (address, port) => Promise.resolve(address === '10.0.4.1' && port === 6379),
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    const g = gateway;
+    const discovered = (i: number) => (g.connections[i]?.messages ?? []).some((m) => (m as { type: string }).type === 'discover.result');
+    await g.waitFor(() => discovered(0));
+    expect(agent.buffer.size).toBe(1);
+    g.last().socket.terminate();
+    g.autoPong = true;
+    await g.waitFor(() => discovered(1));
+    await g.waitFor(() => agent.buffer.size === 0);
   });
 });

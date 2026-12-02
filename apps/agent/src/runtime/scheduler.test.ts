@@ -159,6 +159,29 @@ describe('scheduler', () => {
     expect(results).toHaveLength(0);
   });
 
+  it('a run of the old config neither saves its state nor sends its result after the config changed', async () => {
+    let finish: (output: RunOutput) => void = () => undefined;
+    let aborted = false;
+    const { scheduler, results, states } = setup(
+      (context) =>
+        new Promise((resolve) => {
+          context.signal.addEventListener('abort', () => (aborted = true));
+          // a checker that ignores the abort and ends later with a state of the old target
+          finish = resolve;
+        }),
+    );
+    scheduler.apply([check(1)]);
+    scheduler.runNow(id(1));
+    await new Promise((r) => setTimeout(r, 5));
+    scheduler.apply([check(1, { config: { host: 'other.internal', port: 5432 } })]);
+    expect(aborted).toBe(true);
+    finish(ok({ old: true }));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(states.get(id(1), ENV)).toBeNull();
+    expect(results).toHaveLength(0);
+    await stopped(scheduler);
+  });
+
   it('reports a run that outlives its deadline and keeps its slot until it ends', async () => {
     vi.useFakeTimers({ now: 0 });
     let finish: () => void = () => undefined;

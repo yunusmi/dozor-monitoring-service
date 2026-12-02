@@ -92,6 +92,18 @@ describe('runners', () => {
     if (withSecret.raw.family === 'data') expect(withSecret.raw.result.error?.code).toBe('dial_failed');
   });
 
+  it('k8s without the token secret is secret_missing (configuration), not options_invalid', async () => {
+    const check = {
+      ...base,
+      kind: 'k8s',
+      config: { api_url: 'https://10.0.0.1:6443', token: { secret: 'kube' }, namespace: 'default', selector: 'app=web', min_ready_pct: 100, max_restarts_10m: 3 },
+    } as AgentCheck;
+    let asked = false;
+    const output = await runCheck(context(check, () => ((asked = true), Promise.resolve(['10.0.0.1']))));
+    expect(output.raw).toEqual({ family: 'agent', kind: 'k8s', code: 'secret_missing', params: { field: 'token' } });
+    expect(asked).toBe(false);
+  });
+
   it('kafka: a broker outside the allowed networks is refused by the agent policy (address_refused)', async () => {
     const check = { ...base, kind: 'kafka', config: { brokers: ['8.8.8.8:9092'], tls: false, min_brokers: 1, groups: '*', max_lag: 5000 } } as AgentCheck;
     const output = await runCheck(context(check, () => Promise.resolve([])));

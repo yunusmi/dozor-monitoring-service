@@ -50,6 +50,7 @@ test('timer: the whole decision - flag, index, notified time, next timer, precon
       { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: DUE + 600_000, index: 2 },
     ],
     notify: true,
+    warnings: [],
   });
 });
 
@@ -85,7 +86,7 @@ test('N10: the index is global and 0-based - a second cycle is not mistaken for 
 
 test('timer redelivery: the step is already taken', () => {
   const i = armed({ escalationLevel: 1, escalateAt: DUE + 600_000 });
-  assert.deepEqual(escalate(i, escalateInput()), { kind: 'no_change', incident: i, reason: 'already_applied' });
+  assert.deepEqual(escalate(i, escalateInput()), { kind: 'no_change', incident: i, reason: 'already_applied', warnings: [] });
 });
 
 test('a skipped index is a typed error', () => {
@@ -109,6 +110,7 @@ test('N3: a timer that is 1 ms early is re-armed at its instant, exactly due it 
       { kind: 'cancel', incidentId: 'inc-1', name: 'escalate' },
       { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: DUE, index: 1 },
     ],
+    warnings: [],
   });
   assert.equal(what(run({}, { at: DUE })), 'changed');
   assert.equal(what(run({}, { at: DUE + 3_600_000 })), 'changed');
@@ -166,6 +168,7 @@ test('N3: a labelled incident waits for the window, then for the lift, or stops 
     expect: { ...fullExpect, maintenance: true },
     events: [],
     timers: [{ kind: 'cancel', incidentId: 'inc-1', name: 'escalate' }],
+    warnings: [],
   });
   assert.equal(what(run(label, { mute, ...with_({ onWindowEnd: 'keep_muted' }) })), 'rearm:label');
 });
@@ -259,15 +262,15 @@ test('B1: a timer armed for "now" (policy unknown at the opening) waits the real
   const step2 = { index: 2, afterMs: 600_000, gapMs: null };
   assert.deepEqual(pair(escalate(after, escalateInput({ at: 2_000_001, step: step2 }))), ['not_due', 2_600_000]);
   assert.equal(what(escalate(after, escalateInput({ at: 2_600_000, step: step2 }))), 'changed');
-  // A last step further ahead than any wait is broken and not trusted: the timer instant rules.
-  const future = armed({ lastStepAt: DUE + 86_400_001 });
+  // A last step further ahead than clocks disagree is broken and not trusted: the timer instant rules.
+  const future = armed({ lastStepAt: DUE + 10 * 60_000 + 1 });
   assert.equal(what(escalate(future, escalateInput())), 'changed');
 });
 
-test('B1 (minor): a worker whose clock is behind does not fire a legitimate one-day wait early', () => {
-  // The step was sent at 5_000_000 (another worker's clock), its timer is a day later; this worker's clock is an hour behind.
+test('B1 (minor): a worker whose clock is behind within the skew does not fire a legitimate one-day wait early', () => {
+  // The step was sent at 5_000_000 (another worker's clock), its timer is a day later; this worker is 10 min behind.
   const day = armed({ lastStepAt: 5_000_000, escalateAt: 5_000_000 + 86_400_000 });
-  assert.deepEqual(pair(escalate(day, escalateInput({ at: 5_000_000 - 3_600_000 }))), ['not_due', 5_000_000 + 86_400_000]);
+  assert.deepEqual(pair(escalate(day, escalateInput({ at: 5_000_000 - 600_000 }))), ['not_due', 5_000_000 + 86_400_000]);
   // Far beyond any wait after the last step: broken, replaced by the real due time of the step.
   const broken = armed({ lastStepAt: 5_000_000, escalateAt: 5_000_000 + 86_400_000 + 10 * 60_000 + 1 });
   assert.deepEqual(pair(escalate(broken, escalateInput({ at: 5_000_000 }))), ['not_due', 5_300_000]);
@@ -321,10 +324,49 @@ test('I4: an incident lifted while absorbed sends its step 0 when it is released
   assert.deepEqual(plain.kind === 'changed' && plain.events.map((e) => e.data), [{ reason: 'first_notice' }]);
 });
 
-test('B1: a last step exactly one wait ahead is still trusted; one more ms is broken', () => {
+test('T-095/2: a last step ahead of the clock is trusted within the skew like every other instant; one ms more is broken', () => {
   const ahead = (lastStepAt: number) => escalate(armed({ lastStepAt, escalateAt: DUE }), escalateInput());
-  assert.deepEqual(pair(ahead(DUE + 86_400_000)), ['not_due', DUE + 86_400_000 + 300_000]);
-  assert.equal(what(ahead(DUE + 86_400_001)), 'changed');
+  assert.deepEqual(pair(ahead(DUE + 600_000)), ['not_due', DUE + 600_000 + 300_000]);
+  assert.equal(what(ahead(DUE + 600_001)), 'changed');
+  // A day ahead (main trusted it, holding the step back for a day) is broken.
+  assert.equal(what(ahead(DUE + 86_400_000)), 'changed');
+});
+
+test('T-095/3: a one-step plan (no step 1) still sends step 0 of an incident lifted while absorbed, then stops', () => {
+  const never = { groupedInto: 'inc-9', lastNotifiedAt: null, lastStepAt: null };
+  const r = run(never, { root: null, step: null });
+  assert.deepEqual(r.kind === 'changed' && [r.patch, r.events.map((e) => e.data), r.timers], [
+    { escalateAt: null, escalationWaits: null, lastNotifiedAt: DUE, lastStepAt: DUE, groupedInto: null },
+    [{ kind: 'released', rootIncidentId: 'inc-9' }, { reason: 'first_notice' }],
+    [{ kind: 'cancel', incidentId: 'inc-1', name: 'escalate' }],
+  ]);
+  // Armed for now by an unknown policy at the lift: not held back by a wait it does not have.
+  assert.equal(what(run({ ...never, escalateAt: DUE - 1 }, { root: null, step: null })), 'changed');
+  // Still absorbed, it waits; once told, an ended plan stops as before.
+  assert.equal(what(run(never, { root: root9(), step: null })), 'rearm:grouped');
+  assert.equal(what(run({}, { step: null })), 'stop:exhausted');
+});
+
+test("T-095/4: a root row that cannot be read carries nobody's alarm and is reported, instead of blocking the timer", () => {
+  for (const broken of [
+    { escalationWaits: 'newer_reason' as 'window' },
+    { escalationLevel: NaN },
+    { status: undefined as unknown as 'triggered' },
+  ]) {
+    const r = run({ groupedInto: 'inc-9' }, { root: root9(broken) });
+    assert.equal(what(r), 'changed', JSON.stringify(broken));
+    assert.equal(r.kind === 'changed' && r.patch.groupedInto, null);
+    assert.equal(r.kind !== 'error' && r.warnings.length, 1);
+    assert.match(r.kind !== 'error' ? (r.warnings[0] ?? '') : '', /^root incident\./);
+  }
+  // A sound root is no warning.
+  const ok = run({ groupedInto: 'inc-9' }, { root: root9() });
+  assert.deepEqual(ok.kind !== 'error' && ok.warnings, []);
+});
+
+test('T-095/1: every release by the timer clears what the incident recorded as its wait', () => {
+  const r = run({ groupedInto: 'inc-9', escalationWaits: 'grouped' }, { root: null });
+  assert.equal(r.kind === 'changed' && r.patch.escalationWaits, null);
 });
 
 test('N2: the timer never runs on an acknowledged incident, whatever the parameters and the instant', () => {
@@ -426,7 +468,6 @@ test('N11: every number and enum is validated, a missing one is a typed error th
     [p({ recheckMs: 0 }), 'params.recheckMs'],
     [p({ recheckMs: NaN }), 'params.recheckMs'],
     [p({ recheckMs: 86_400_001 }), 'params.recheckMs'],
-    [{ root: incident({ id: 'inc-9', escalationLevel: NaN }) }, 'root'],
     [p({ manualWhenAcknowledged: none }), 'params.manualWhenAcknowledged'],
     [p({ manualWhileMuted: none }), 'params.manualWhileMuted'],
   ];

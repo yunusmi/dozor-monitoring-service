@@ -41,14 +41,21 @@
 // 10. An absorbed incident (Q-31 group_first_absorb_own) keeps its timer; while the dependency incident carries the alarm
 //    the timer only waits (rearm "grouped", at most recheckMs). When it does not carry it any more the step is taken and the
 //    incident is released in the same update. A root whose own timer only waits (escalation_waits set: a window, the label,
-//    a deleted check or missing data muted by a parameter) carries nobody's alarm. An incident lifted while it was absorbed
-//    has never been notified: on release its step 0 goes out first ("first_notice"), then the plan goes on from step 1.
-// 12. A round that finds the own incident row broken (a column it reads) is "invalid": nothing of that incident moves (no
-//    update, repeat or escalation from the round) until the row is repaired, closing and a manual resolve still work. The
-//    caller (T-050) must page a person on "invalid", not only log it.
+//    a deleted check or missing data muted by a parameter) carries nobody's alarm. A root records that it waits only when its
+//    own timer next comes due, so a fresh mute of the root shows after at most recheckMs (or its next step, at most one day)
+//    - until then its absorbed incidents stay silent. A root row that cannot be read (a broken or unknown column, e.g. a wait
+//    reason written by a newer worker) carries nobody's alarm either and is reported as a warning. Every release - by a
+//    round, a repeat or the timer - clears escalation_waits of the released incident. An incident lifted while it was
+//    absorbed has never been notified: on release its step 0 goes out first ("first_notice", also when the plan has no
+//    step 1), then the plan goes on from step 1. Whichever releases it first sends it - the timer, a failing round, or a
+//    repeat (which needs no round, e.g. for a deleted check whose repeats are kept); the next step then waits its gap from
+//    that send (last_step_at).
 // 11. A repeat (notify.ts) and a step can fall on the same instant. The step sets last_notified_at first, so a repeat decided
 //    after it waits a cooldown; a repeat decided first does not stop the step. Then both go out, the repeat along the routes
 //    of the incident and the step to its level - by design, they reach different people.
+// 12. A round that finds the own incident row broken (a column it reads) is "invalid": nothing of that incident moves (no
+//    update, repeat or escalation from the round) until the row is repaired, closing and a manual resolve still work. The
+//    caller (T-050) must page a person on "invalid", not only log it.
 import { applied, transitionError } from './fsm.ts';
 import type { Changed, TransitionFailed } from './fsm.ts';
 import { carriesFor } from './grouping.ts';
@@ -133,12 +140,14 @@ export type EscalateNoChange =
   | 'muted' // a refused manual escalation; a running timer is untouched
   | 'exhausted';
 
-export type EscalateResult =
+type Decided =
   | Changed
   | (IncidentChange & { readonly kind: 'rearm'; readonly reason: RearmReason; readonly rearmAt: number })
   | (IncidentChange & { readonly kind: 'stop'; readonly reason: 'exhausted' | 'label_kept' })
-  | { readonly kind: 'no_change'; readonly incident: Incident; readonly reason: EscalateNoChange }
-  | TransitionFailed;
+  | { readonly kind: 'no_change'; readonly incident: Incident; readonly reason: EscalateNoChange };
+
+// `warnings`: input that was broken and worked around (a root row that cannot be read); to be reported.
+export type EscalateResult = (Decided & { readonly warnings: readonly string[] }) | TransitionFailed;
 
 function invalidField(incident: Incident, input: EscalateInput): string | null {
   const { params: p, step, trigger } = input;
@@ -152,7 +161,6 @@ function invalidField(incident: Incident, input: EscalateInput): string | null {
       ['step.gapMs', step === null || isNullOr(step?.gapMs, isGapMs)],
       ['step.afterMs', step === null || isGapMs(step?.afterMs)],
       ['mute.suppressWhen', isSuppressWhen(input.mute.suppressWhen)],
-      ['root', input.root === null || brokenColumn(input.root, ...SPEAKING) === null],
       ['checkDeleted', isBool(input.checkDeleted)],
       ['checkNoData', isBool(input.checkNoData)],
       ['params.muteExistingDuringWindow', isBool(p.muteExistingDuringWindow)],
@@ -230,28 +238,33 @@ function take(incident: Incident, input: EscalateInput, step: EscalationStep, re
   return applied(incident, patch, expectation(incident), events, timersFor(incident.id, step.index, escalateAt), true);
 }
 
-export function escalate(incident: Incident, input: EscalateInput): EscalateResult {
-  const field = invalidField(incident, input);
+export function escalate(incident: Incident, given: EscalateInput): EscalateResult {
+  const field = invalidField(incident, given);
   if (field !== null) return transitionError('invalid_input', 'escalate', incident.status, field);
+  // A root row that cannot be read (a broken column, or a value written by a newer worker) carries nobody's alarm; it must
+  // not block the timer of the incident absorbed into it.
+  const rootBroken = given.root === null ? null : brokenColumn(given.root, ...SPEAKING);
+  const input = rootBroken === null ? given : { ...given, root: null };
+  const warnings = rootBroken === null ? [] : [`root ${rootBroken}`];
   const { step, trigger } = input;
   if (incident.status === 'resolved') {
     if (trigger.kind === 'manual') return transitionError('illegal_transition', 'escalate', incident.status);
-    return unchanged(incident, 'resolved');
+    return { ...unchanged(incident, 'resolved'), warnings };
   }
-  if (step !== null && step.index <= incident.escalationLevel) return unchanged(incident, 'already_applied');
+  if (step !== null && step.index <= incident.escalationLevel) return { ...unchanged(incident, 'already_applied'), warnings };
   if (step !== null && step.index > incident.escalationLevel + 1) {
     return transitionError('index_mismatch', 'escalate', incident.status, 'step.index');
   }
-  return trigger.kind === 'manual' ? byPerson(incident, input) : byTimer(incident, input);
+  return { ...(trigger.kind === 'manual' ? byPerson(incident, input) : byTimer(incident, input)), warnings };
 }
 
-const unchanged = (incident: Incident, reason: EscalateNoChange): EscalateResult => ({ kind: 'no_change', incident, reason });
+const unchanged = (incident: Incident, reason: EscalateNoChange): Decided => ({ kind: 'no_change', incident, reason });
 
 // The incident it is absorbed into still pages somebody and will page further (grouping.ts).
 const absorbed = (incident: Incident, input: EscalateInput): boolean =>
   incident.groupedInto !== null && input.root?.id === incident.groupedInto && carriesFor(input.root, incident, false);
 
-function byPerson(incident: Incident, input: EscalateInput): EscalateResult {
+function byPerson(incident: Incident, input: EscalateInput): Decided {
   const { params, step } = input;
   if (incident.status === 'acknowledged' && params.manualWhenAcknowledged === 'refuse')
     return unchanged(incident, 'acknowledged');
@@ -260,28 +273,30 @@ function byPerson(incident: Incident, input: EscalateInput): EscalateResult {
   return step === null ? unchanged(incident, 'exhausted') : take(incident, input, step, false);
 }
 
-function byTimer(incident: Incident, input: EscalateInput): EscalateResult {
+function byTimer(incident: Incident, input: EscalateInput): Decided {
   const { at, params, step } = input;
   if (incident.status === 'acknowledged') return unchanged(incident, 'acknowledged');
   if (incident.escalateAt === null) return unchanged(incident, 'not_scheduled');
-  const rearm = (reason: RearmReason, rearmAt: number): EscalateResult => ({
+  const rearm = (reason: RearmReason, rearmAt: number): Decided => ({
     kind: 'rearm',
     reason,
     rearmAt,
     ...moveTimer(incident, rearmAt, reason === 'not_due' ? undefined : reason),
   });
-  // The last step may lie ahead of this worker's clock (another worker wrote it); further ahead than any wait it is broken
-  // and is not trusted.
-  const lastStepAt =
-    incident.lastStepAt !== null && incident.lastStepAt <= at + MAX_ESCALATION_WAIT_MS ? incident.lastStepAt : null;
+  // The last step may lie ahead of this worker's clock by as much as clocks disagree, like every other instant; further
+  // ahead it is broken and is not trusted.
+  const lastStepAt = incident.lastStepAt !== null && incident.lastStepAt <= at + MAX_CLOCK_SKEW_MS ? incident.lastStepAt : null;
   // Nothing in this domain arms a timer further away than the longest wait after the later of now and the last step; such a
-  // value is broken and is due now. (Counted from the last step too, so a worker whose clock is behind does not fire early.)
+  // value is broken and is due now.
   const broken = incident.escalateAt > Math.max(at, lastStepAt ?? at) + MAX_ESCALATION_WAIT_MS + MAX_CLOCK_SKEW_MS;
   if (at < incident.escalateAt && !broken) return rearm('not_due', incident.escalateAt);
-  if (step === null) return { kind: 'stop', reason: 'exhausted', ...moveTimer(incident, null, null) };
+  // Nobody was ever told about this incident (lifted while it was absorbed): its step 0 is owed, also by a plan without a
+  // step 1.
+  const stepZeroOwed = incident.lastStepAt === null && incident.lastNotifiedAt === null;
+  if (step === null && !stepZeroOwed) return { kind: 'stop', reason: 'exhausted', ...moveTimer(incident, null, null) };
   // The real due time of the step: its wait after the step really sent before it. A timer armed for "now" because the policy
   // was unknown waits here for the rest of that wait instead of paging the next level at once.
-  const due = lastStepAt === null ? at : lastStepAt + step.afterMs;
+  const due = lastStepAt === null || step === null ? at : lastStepAt + step.afterMs;
   if (at < due) return rearm('not_due', due);
   // A window may be shortened or deleted: never sleep past the next look.
   const recheck = at + params.recheckMs;
@@ -299,15 +314,15 @@ function byTimer(incident: Incident, input: EscalateInput): EscalateResult {
   if (input.checkDeleted && params.whileDeletedCheck === 'mute') return rearm('deleted_check', recheck);
   if (input.checkNoData && params.whileNoData === 'mute') return rearm('no_data', recheck);
   const release = incident.groupedInto !== null;
-  // Nobody was ever told about this incident (lifted while it was absorbed): its step 0 goes out first.
-  if (incident.lastStepAt === null && incident.lastNotifiedAt === null) return firstNotice(incident, input, step, release);
+  if (stepZeroOwed || step === null) return firstNotice(incident, input, step, release);
   return take(incident, input, step, release);
 }
 
-// Step 0 of an incident whose lift happened while it was absorbed. The level stays 0, the timer waits the wait after step 0.
-function firstNotice(incident: Incident, input: EscalateInput, step: EscalationStep, release: boolean): Changed {
+// Step 0 of an incident whose lift happened while it was absorbed. The level stays 0, the timer waits the wait after step 0
+// (step 1's afterMs); without a step 1 nothing is armed.
+function firstNotice(incident: Incident, input: EscalateInput, step: EscalationStep | null, release: boolean): Changed {
   const { at } = input;
-  const escalateAt = at + step.afterMs;
+  const escalateAt = step === null ? null : at + step.afterMs;
   const patch: IncidentPatch = { escalateAt, escalationWaits: null, lastNotifiedAt: at, lastStepAt: at };
   const events: IncidentEventDraft[] = [];
   if (release) {

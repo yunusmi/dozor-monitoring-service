@@ -39,21 +39,19 @@ export interface RepeatInput {
 }
 
 export type RepeatSkip =
-  | 'resolved'
-  | 'maintenance'
-  | 'grouped'
-  | 'first_step_pending'
-  | 'window'
-  | 'acknowledged'
-  | 'deleted_check'
-  | 'no_data'
-  | 'cooldown';
+  'resolved' | 'maintenance' | 'grouped' | 'window' | 'acknowledged' | 'deleted_check' | 'no_data' | 'cooldown';
 
+// `warnings`: input that was broken and worked around (a root row that cannot be read); to be reported.
 export type RepeatDecision =
-  | { readonly status: 'notify'; readonly change: IncidentChange }
+  | { readonly status: 'notify'; readonly change: IncidentChange; readonly warnings: readonly string[] }
   // nextAt: when a refusal ends by itself (cooldown, window), otherwise null. A repeat has no timer of its own: ask again on
   // the next failing round or tick, a refusal consumes nothing.
-  | { readonly status: 'skip'; readonly reason: RepeatSkip; readonly nextAt: number | null }
+  | {
+      readonly status: 'skip';
+      readonly reason: RepeatSkip;
+      readonly nextAt: number | null;
+      readonly warnings: readonly string[];
+    }
   | { readonly status: 'invalid'; readonly field: string };
 
 // Repeat notification by cooldown, counted from last_notified_at. started_at is never touched. Invalid input sends nothing.
@@ -65,7 +63,6 @@ export function decideRepeatNotification(incident: Incident, input: RepeatInput)
     firstInvalid([
       ['at', isFiniteNumber(at)],
       ['mute.suppressWhen', isSuppressWhen(input.mute.suppressWhen)],
-      ['root', input.root === null || brokenColumn(input.root, ...SPEAKING) === null],
       ['checkDeleted', isBool(input.checkDeleted)],
       ['checkNoData', isBool(input.checkNoData)],
       ['params.cooldownMs.warning', isPositive(p.cooldownMs.warning)],
@@ -76,15 +73,21 @@ export function decideRepeatNotification(incident: Incident, input: RepeatInput)
       ['params.repeatsWhileNoData', oneOf(p.repeatsWhileNoData, 'keep', 'mute')],
     ]);
   if (field !== null) return { status: 'invalid', field };
-  const skip = (reason: RepeatSkip, nextAt: number | null = null): RepeatDecision => ({ status: 'skip', reason, nextAt });
+  // A root row that cannot be read carries nobody's alarm (escalation.ts, item 10).
+  const rootBroken = input.root === null ? null : brokenColumn(input.root, ...SPEAKING);
+  const root = rootBroken === null ? input.root : null;
+  const warnings = rootBroken === null ? [] : [`root ${rootBroken}`];
+  const skip = (reason: RepeatSkip, nextAt: number | null = null): RepeatDecision => ({
+    status: 'skip',
+    reason,
+    nextAt,
+    warnings,
+  });
   if (incident.status === 'resolved') return skip('resolved');
   if (incident.maintenance) return skip('maintenance');
   // Silent only while the incident it is absorbed into carries the alarm (grouping.ts); otherwise it speaks again.
   const release = incident.groupedInto !== null;
-  if (release && input.root?.id === incident.groupedInto && carriesFor(input.root, incident, false)) return skip('grouped');
-  // Lifted while absorbed, never told: its timer sends step 0 first (escalation.ts, item 10); a repeat would skip it.
-  const stepZeroOwed = incident.lastStepAt === null && incident.lastNotifiedAt === null && incident.escalateAt !== null;
-  if (release && stepZeroOwed) return skip('first_step_pending', incident.escalateAt);
+  if (release && root?.id === incident.groupedInto && carriesFor(root, incident, false)) return skip('grouped');
   const windowEnd = p.muteExistingDuringWindow ? mutedUntil(input.mute, at) : null;
   if (windowEnd !== null) return skip('window', windowEnd);
   if (incident.status === 'acknowledged' && !p.repeatWhenAcknowledged) return skip('acknowledged');
@@ -100,11 +103,17 @@ export function decideRepeatNotification(incident: Incident, input: RepeatInput)
   const events: IncidentEventDraft[] = [];
   if (release) {
     patch.groupedInto = null;
+    patch.escalationWaits = null;
     events.push({ type: 'note', at, actorId: null, data: { kind: 'released', rootIncidentId: incident.groupedInto } });
   }
-  events.push({ type: 'notified', at, actorId: null, data: { reason: 'repeat' } });
+  // Lifted while absorbed and never told: this message is its step 0 (escalation.ts, item 10). The timer then waits the gap
+  // after step 0 from now, so no round needs to come and nobody waits a whole first gap for it.
+  const stepZero = incident.lastStepAt === null && incident.lastNotifiedAt === null;
+  if (stepZero) patch.lastStepAt = at;
+  events.push({ type: 'notified', at, actorId: null, data: { reason: stepZero ? 'first_notice' : 'repeat' } });
   return {
     status: 'notify',
+    warnings,
     change: {
       incidentId: incident.id,
       incident: { ...incident, ...patch },

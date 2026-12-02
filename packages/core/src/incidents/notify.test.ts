@@ -12,7 +12,7 @@ const dec = (over: Parameters<typeof incident>[0] = {}, at = LATER, extra: Parti
   decideRepeatNotification(incident(over), repeatInput({ at, ...extra }));
 const P = (over: Partial<RepeatParams>) => ({ params: repeatParams(over) });
 const what = (d: ReturnType<typeof dec>) => (d.status === 'skip' ? d.reason : d.status);
-const skip = (reason: string, nextAt: number | null = null) => ({ status: 'skip', reason, nextAt });
+const skip = (reason: string, nextAt: number | null = null) => ({ status: 'skip', reason, nextAt, warnings: [] });
 
 test('repeat: critical 5 min, warning 15 min from last_notified_at, with the next time', () => {
   assert.deepEqual(dec({}, last + 5 * MINUTE_MS - 1), skip('cooldown', last + 5 * MINUTE_MS));
@@ -42,6 +42,7 @@ test('repeat: the whole decision moves last_notified_at and never started_at; it
       events: [{ type: 'notified', at, actorId: null, data: { reason: 'repeat' } }],
       timers: [],
     },
+    warnings: [],
   });
 });
 
@@ -65,7 +66,8 @@ test('F3: an absorbed incident repeats again, with its own cooldown, as soon as 
   ]) {
     const d = dec({ groupedInto: 'inc-9' }, LATER, { root: r });
     assert.deepEqual(d.status === 'notify' && [d.change.patch, d.change.events, d.change.expect.groupedInto], [
-      { lastNotifiedAt: LATER, groupedInto: null },
+      // T-095/1: the release clears the recorded wait.
+      { lastNotifiedAt: LATER, groupedInto: null, escalationWaits: null },
       [
         { type: 'note', at: LATER, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-9' } },
         { type: 'notified', at: LATER, actorId: null, data: { reason: 'repeat' } },
@@ -84,16 +86,40 @@ test('B3: an absorbed incident repeats again as soon as its root only waits - fo
   }
 });
 
-test('I4: an incident lifted while absorbed leaves its step 0 to the timer; a repeat does not skip it', () => {
-  const never = { groupedInto: 'inc-9', lastNotifiedAt: null, lastStepAt: null };
-  assert.deepEqual(dec({ ...never, escalateAt: LATER + 5 }, LATER, { root: null }), skip('first_step_pending', LATER + 5));
-  // Without a timer (no policy) the repeat is its only voice.
+test('T-095/5: released by a repeat, an incident lifted while absorbed sends its step 0 now - no round, no first gap needed', () => {
+  // A deleted check whose repeats are kept: no round ever releases it, its timer is a whole first gap away.
+  const never = { groupedInto: 'inc-9', lastNotifiedAt: null, lastStepAt: null, escalateAt: LATER + 30 * MINUTE_MS };
+  const d = dec(never, LATER, { root: null, checkDeleted: true });
+  assert.deepEqual(d.status === 'notify' && [d.change.patch, d.change.events.map((e) => e.data)], [
+    { lastNotifiedAt: LATER, groupedInto: null, escalationWaits: null, lastStepAt: LATER },
+    [{ kind: 'released', rootIncidentId: 'inc-9' }, { reason: 'first_notice' }],
+  ]);
+  // The timer is left as it is; step 1 then waits its gap from this send (escalation.ts, item 4).
+  assert.equal(d.status === 'notify' && 'escalateAt' in d.change.patch, false);
+  // Without a timer (no policy) the same; a row with a notification or a sent step owes no step 0.
   assert.equal(what(dec({ ...never, escalateAt: null }, LATER, { root: null })), 'notify');
-  // Only an absorbed incident that was never told waits for its timer.
-  assert.equal(what(dec({ ...never, groupedInto: null, escalateAt: LATER + 5 })), 'notify');
   for (const over of [{ lastNotifiedAt: 5 }, { lastStepAt: 5 }]) {
-    assert.equal(what(dec({ ...never, ...over, escalateAt: LATER + 5 }, LATER, { root: null })), 'notify', JSON.stringify(over));
+    const r = dec({ ...never, ...over }, LATER, { root: null });
+    assert.deepEqual(r.status === 'notify' && [r.change.patch.lastStepAt, r.change.events.at(-1)?.data], [
+      undefined,
+      { reason: 'repeat' },
+    ]);
   }
+});
+
+test("T-095/4: a root row that cannot be read carries nobody's alarm and is reported, instead of making the repeat invalid", () => {
+  const root = incident({
+    id: 'inc-9',
+    rootCheckId: 'chk-9',
+    escalateAt: LATER + 1,
+    escalationWaits: 'newer_reason' as 'window',
+  });
+  const d = dec({ groupedInto: 'inc-9' }, LATER, { root });
+  assert.deepEqual([d.status, d.status !== 'invalid' && d.warnings], ['notify', ['root incident.escalationWaits']]);
+  const s = dec({ groupedInto: 'inc-9', lastNotifiedAt: LATER - 1 }, LATER, {
+    root: incident({ id: 'inc-9', severity: none as 'critical' }),
+  });
+  assert.deepEqual(s, { ...skip('cooldown', LATER - 1 + 5 * MINUTE_MS), warnings: ['root incident.severity'] });
 });
 
 test('F5: a last notification from the future does not mute the repeats for good', () => {
@@ -127,7 +153,6 @@ test('N11: invalid input sends nothing and names the field', () => {
     [{ at: NaN }, 'at'],
     [{ mute: { ...scope(), suppressWhen: none as 'any_service' } }, 'mute.suppressWhen'],
     [{ checkDeleted: none as boolean }, 'checkDeleted'],
-    [{ root: incident({ id: 'inc-9', severity: none as 'critical' }) }, 'root'],
     [{ checkNoData: none as boolean }, 'checkNoData'],
     [p({ cooldownMs: { warning: 0, critical: 1 } }), 'params.cooldownMs.warning'],
     [p({ cooldownMs: { warning: 1, critical: NaN } }), 'params.cooldownMs.critical'],

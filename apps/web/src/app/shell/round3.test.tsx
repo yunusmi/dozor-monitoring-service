@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setErrorSink } from '../report';
@@ -50,6 +52,26 @@ describe('a change of rights in the same company', () => {
     act(() => { app.services.session.select('c-padel', null); });
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
     expect(app.queryClient.getQueryData(CACHE_KEY)).toEqual({ fetchedAs: 'owner' });
+  });
+
+  // F2: the rights are remembered per company, so a change that arrives while the user is in ANOTHER company is not lost
+  it('clears the cache of company A when its rights dropped while the user was in company B, and keeps the cache of B', async () => {
+    const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: snapshotWithRole('admin') } });
+    await screen.findByRole('heading', { level: 1 });
+    const B_KEY = ['dozor', 'c-padel', 'all', 'incidents', 'list'];
+    app.queryClient.setQueryData(CACHE_KEY, { fetchedAs: 'admin' });
+    act(() => { app.services.session.select('c-padel', null); });
+    await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
+    app.queryClient.setQueryData(B_KEY, { fetchedAs: 'viewer' });
+    expect(app.queryClient.getQueryData(CACHE_KEY)).toEqual({ fetchedAs: 'admin' });
+    // while in B the role in A drops to viewer
+    fake.state.snapshot = snapshotWithRole('viewer');
+    await act(async () => { await app.services.session.load(); });
+    await waitFor(() => { expect(app.queryClient.getQueryData(CACHE_KEY)).toBeUndefined(); });
+    expect(app.queryClient.getQueryData(B_KEY)).toEqual({ fetchedAs: 'viewer' });
+    // back in A nothing of the admin rights is served
+    act(() => { app.services.session.select('c-acme', null); });
+    expect(app.queryClient.getQueryData(CACHE_KEY)).toBeUndefined();
   });
 });
 
@@ -118,5 +140,20 @@ describe('the signed-out screen', () => {
     expect(await screen.findByText('Нужно войти')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/login'); });
+    // F3: the page the user was on comes back after sign-in
+    expect(app.router.state.location.search).toMatchObject({ next: '/incidents' });
+  });
+
+  it('does not carry an unsafe or looping return address to the sign-in route', async () => {
+    const { app } = await renderApp({ width: 1440, path: '/incidents?x=1', fake: { signedOut: true }, boot: { loginPath: null } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Войти' }));
+    await waitFor(() => { expect(app.router.state.location.pathname).toBe('/login'); });
+    expect(app.router.state.location.search).toMatchObject({ next: '/incidents?x=1' });
+  });
+});
+
+describe('the stylesheet', () => {
+  it('styles .app-slow (the notice of a slow switch)', () => {
+    expect(readFileSync(join(process.cwd(), 'src/app/app.css'), 'utf8')).toMatch(/\.app-slow\s*\{[^}]*display:\s*flex/);
   });
 });

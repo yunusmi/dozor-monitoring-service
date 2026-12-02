@@ -17,6 +17,7 @@ import {
   GuardError,
   leakForms,
   leaks,
+  loginSecret,
   openTcp,
   parsePostgres,
   parseRabbitmq,
@@ -53,8 +54,8 @@ describe('contract', () => {
   // The keys each checker reads. A key added to or removed from the contract must be looked at in the checker.
   it('knows exactly the keys of the contract', () => {
     expect(Object.keys(CONFIGS.postgres('req').shape).sort()).toEqual(['ca', 'db', 'host', 'password', 'port', 'reject_unauthorized', 'ssl', 'user']);
-    expect(Object.keys(CONFIGS.redis('req').shape).sort()).toEqual(['ca', 'host', 'max_mem_pct', 'min_hit_rate', 'password', 'port', 'tls']);
-    expect(Object.keys(CONFIGS.rabbitmq('req').shape).sort()).toEqual(['auth', 'max_ready', 'mgmt_url', 'no_consumers_s', 'queues', 'vhost']);
+    expect(Object.keys(CONFIGS.redis('req').shape).sort()).toEqual(['ca', 'host', 'max_mem_pct', 'min_hit_rate', 'password', 'port', 'reject_unauthorized', 'tls', 'username']);
+    expect(Object.keys(CONFIGS.rabbitmq('req').shape).sort()).toEqual(['auth', 'ca', 'max_ready', 'mgmt_url', 'no_consumers_s', 'queues', 'reject_unauthorized', 'vhost']);
   });
 
   it.each(kinds)('refuses an unknown key without repeating it: %s', (kind) => {
@@ -74,13 +75,20 @@ describe('contract', () => {
   it('applies the documented defaults of rabbitmq and no others', () => {
     expect(parseRabbitmq({ mgmt_url: 'http://mq:15672', auth: { secret: 'a' }, vhost: '/' })).toEqual({
       ok: true,
-      value: { mgmt_url: 'http://mq:15672', auth: { secret: 'a' }, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120 },
+      value: { mgmt_url: 'http://mq:15672', auth: { secret: 'a' }, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120, reject_unauthorized: true },
     });
-    expect(parseRedis({ host: 'r', port: 1, tls: false })).toEqual({ ok: true, value: { host: 'r', port: 1, tls: false } });
+    expect(parseRedis({ host: 'r', port: 1, tls: false })).toEqual({ ok: true, value: { host: 'r', port: 1, tls: false, reject_unauthorized: true } });
   });
 });
 
 describe('secrets', () => {
+  it('reads a login secret as the contract stores it: username:password, split at the first colon', () => {
+    expect(loginSecret('monitor:p:a:ss')).toEqual({ state: 'ok', username: 'monitor', password: 'p:a:ss' });
+    expect(loginSecret('монитор:€')).toEqual({ state: 'ok', username: 'монитор', password: '€' });
+    for (const missing of [undefined, null, '']) expect(loginSecret(missing)).toEqual({ state: 'secret_missing' });
+    for (const bad of ['monitor', ':x', 'monitor:', 'a\u0001b:x', 'a\u0000:b', 5, {}, `a:${'x'.repeat(65_536)}`]) expect(loginSecret(bad), JSON.stringify(bad).slice(0, 20)).toEqual({ state: 'secret_invalid' });
+  });
+
   it('follows the bounds of the contract: 1..65536 bytes', () => {
     expect(secretState('x')).toBe('ok');
     expect(secretState('x'.repeat(MAX_SECRET_VALUE_BYTES))).toBe('ok');

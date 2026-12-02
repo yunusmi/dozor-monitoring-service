@@ -101,7 +101,7 @@ async function runOne(item: HostileCase): Promise<{ ok: boolean; code: string }>
   }
   const r = await runRabbit(
     { mgmt_url: `http://127.0.0.1:${port}`, auth: { secret: 'mq' }, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120 },
-    { auth: { username: 'monitor', password: HOSTILE_PASSWORD } },
+    { auth: `monitor:${HOSTILE_PASSWORD}` },
     { ...RABBIT_OPTIONS, ...base },
   );
   return { ok: r.ok, code: r.error?.code ?? 'ok' };

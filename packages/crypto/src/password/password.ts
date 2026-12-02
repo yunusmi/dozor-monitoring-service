@@ -10,6 +10,8 @@
 //    letters) gives the same bytes. Nothing is trimmed, the letter case stays.
 //  - At most 256 bytes of UTF-8 after normalisation (at least 64 characters of any script, 128 of Cyrillic); at most 1024 UTF-16 units
 //    before, so that the normalisation itself has bounded work. A lone surrogate is refused: two passwords would share the bytes.
+//  - Wiping the Buffer handed to argon2 is best-effort hygiene, not a security control: the password stays in immutable JS strings
+//    (the Secret, the normalised text) and the native binding may copy it. Do not rely on it.
 //  - The minimum length (12 characters, BUSINESS_LOGIC 1), "not the email" and the breach check belong to the validation of the
 //    request; this file only refuses the empty password, so that an old or imported hash keeps working.
 import { type Algorithm, hash as argonHash, parseOptions, verify as argonVerify, type Version } from '@node-rs/argon2';
@@ -210,6 +212,7 @@ export function createPasswordHasher(options: PasswordHasherOptions): PasswordHa
         if (error instanceof PasswordError) throw error;
         throw new PasswordError('hash_failed');
       } finally {
+        // Best-effort only, not a security control (the password also lives in JS strings; the binding may copy it).
         bytes.fill(0);
       }
     },
@@ -228,6 +231,7 @@ export function createPasswordHasher(options: PasswordHasherOptions): PasswordHa
         if (error instanceof PasswordError) throw error;
         throw new PasswordError('hash_failed');
       } finally {
+        // Best-effort only, not a security control (the password also lives in JS strings; the binding may copy it).
         bytes.fill(0);
       }
     },

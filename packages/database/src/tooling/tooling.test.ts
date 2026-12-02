@@ -145,7 +145,11 @@ describe('db:* output never shows the password (S2)', () => {
         {
           cwd: databaseDir,
           encoding: 'utf8',
-          env: { ...process.env, NODE_ENV: 'development', DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d' },
+          env: {
+            ...process.env,
+            NODE_ENV: 'development',
+            DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d',
+          },
           timeout: 60_000,
         },
       );
@@ -160,8 +164,9 @@ describe('db:* output never shows the password (S2)', () => {
   });
 
   test('the generated config folder is removed after every run (B2)', () => {
-    const count = (): number => readdirSync(tmpdir()).filter((name) => name.startsWith('dozor-sequelize-')).length;
-    const before = count();
+    // The run gets its own temp base, so folders of other runs on the machine cannot change the result.
+    const base = mkdtempSync(join(tmpdir(), 'dozor-b2-'));
+    temp.push(base);
     for (const args of [['db:migrate:status'], ['db:migrate', '--']]) {
       spawnSync(
         process.execPath,
@@ -175,12 +180,17 @@ describe('db:* output never shows the password (S2)', () => {
         {
           cwd: join(repo, 'packages', 'database'),
           encoding: 'utf8',
-          env: { ...process.env, NODE_ENV: 'development', DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d' },
+          env: {
+            ...process.env,
+            NODE_ENV: 'development',
+            DATABASE_MIGRATION_URL: 'postgres://u:pw@127.0.0.1:1/d',
+            DOZOR_SEQ_TMPDIR: base,
+          },
           timeout: 60_000,
         },
       );
     }
-    expect(count()).toBe(before);
+    expect(readdirSync(base)).toEqual([]);
   });
 
   test('a refusal prints no URL either', () => {

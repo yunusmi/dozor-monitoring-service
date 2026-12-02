@@ -270,7 +270,7 @@ function runSequelize(root: string): never {
   if ('refusal' in checked) return refuse(checked.refusal);
   const own = createRequire(join(root, 'package.json'));
   const bin = join(own.resolve('sequelize-cli/package.json'), '..', 'lib', 'sequelize');
-  const dir = mkdtempSync(join(tmpdir(), 'dozor-sequelize-'));
+  const dir = mkdtempSync(join(process.env.DOZOR_SEQ_TMPDIR ?? tmpdir(), 'dozor-sequelize-'));
   const config = join(dir, 'config.cjs');
   // An empty options file replaces .sequelizerc (url, debug, storage, ... would otherwise become yargs defaults of the CLI).
   const options = join(dir, 'options.json');

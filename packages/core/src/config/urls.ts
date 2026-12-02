@@ -43,15 +43,13 @@ export type CheckVia = 'cloud' | 'agent';
 
 export interface BaseUrlOptions {
   /**
-   * http:// and IP literals are accepted only for checks that run through an agent (Q-39). Anything but 'agent' is
-   * treated as the cloud. An address used by both kinds of checks is validated as 'cloud'.
+   * http://, IP literals (Q-39) and `_` in host names (Q-51) are accepted only for checks that run through an agent.
+   * Anything but 'agent' is treated as the cloud. An address used by both kinds of checks is validated as 'cloud'.
    * This is about the form of the address only; private ranges and SSRF are the checker's decision.
    */
   readonly via: CheckVia;
   /** Onboarding ("Первые сервисы") is https only, also through an agent. Anything but `false` counts as onboarding. */
   readonly onboarding: boolean;
-  /** May host labels contain `_` (internal names such as `my_service`)? Asked of the caller, no default. */
-  readonly allowUnderscoreHosts: boolean;
 }
 
 const HTTPS_REQUIRED_TEXT = 'нужен https';
@@ -116,7 +114,7 @@ function hasUnsafeSegments(path: string): boolean {
 }
 
 /**
- * An https base URL (http and IP literals only through an agent, `_` in the host only when allowed) without credentials,
+ * An https base URL (http, IP literals and `_` in the host only through an agent) without credentials,
  * query or fragment. `http://` -> "нужен https" (O3).
  */
 export function parseBaseUrl(input: string, options: BaseUrlOptions): BaseUrlResult {
@@ -132,7 +130,7 @@ export function parseBaseUrl(input: string, options: BaseUrlOptions): BaseUrlRes
   if (u.username !== '' || u.password !== '') return fail('base_url_has_credentials');
   if (isIpLiteral(u.hostname)) {
     if (!agent) return fail('base_url_ip_literal');
-  } else if (!isHostName(u.hostname, options.allowUnderscoreHosts)) {
+  } else if (!isHostName(u.hostname, agent)) {
     // Also empty hosts, a trailing dot, `*` and labels that start or end with a hyphen.
     return fail('base_url_invalid');
   }

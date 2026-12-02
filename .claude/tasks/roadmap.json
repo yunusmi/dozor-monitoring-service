@@ -668,7 +668,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -688,14 +688,15 @@
         "owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered",
         "b579998 on the branch, not merged: 579 core tests, gate GREEN in the branch (agent's report), 38 surviving mutants judged equivalent by the executor; Q-55 asks about a deviation from Q-43",
         "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
-        "7042e83: F1-F8 fixed, reproduced on b579998 by a probe; 1061 core tests, tsc and eslint clean, gate GREEN in the branch (agent's report); Q-55 is the parameter whenSilent"
+        "7042e83: F1-F8 fixed, reproduced on b579998 by a probe; 1061 core tests, tsc and eslint clean, gate GREEN in the branch (agent's report); Q-55 is the parameter whenSilent",
+        "fix attempt after round 4"
       ],
-      "review": "changes requested: 9 of 12 round 2 findings fixed, N3 and N5 partly, N12 has new holes; report in the orchestrator's scratchpad",
+      "review": "round 4: F1-F8 fixed or mostly; B1 (unknown gap pages level 2 at once), B2 (round span 1 h against heartbeat grace up to 24 h), B3 (root muted by deleted check or no data still carries) block",
       "blockers": [
         "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
         "review round 3 (the extra one): 2 critical (F1 a legal gap of 0 stops all alerting of a check, F2 absorb silences an unacknowledged critical outage) and F3-F8; only the owner lifts the block; Q-55 is wider than stated"
       ],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-012",
       "claimedAt": "2026-12-01T10:56:55.661Z",
       "history": [

@@ -1111,7 +1111,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -1128,15 +1128,22 @@
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
         "round 1 fixes and Q-10, Q-32, Q-34, Q-39 merged (774ff78): 165 tests, gate GREEN in the branch, 41 of 43 mutants killed, check-diff 42 files OK",
         "second fix attempt, the last one within the budget; a third review round needs the owner",
-        "050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running"
+        "050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running",
+        "owner, 2026-12-02: block lifted; fixes of the last review round"
       ],
       "review": "round 3: B1-B4, B6 closed, N1-N3 block",
       "blockers": [
         "retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner"
       ],
-      "retries": 2,
+      "retries": 0,
       "claimedBy": "agent-T-024",
-      "claimedAt": "2026-12-01T11:27:40.322Z"
+      "claimedAt": "2026-12-01T11:27:40.322Z",
+      "history": [
+        {
+          "at": "2026-12-02T08:23:10.649Z",
+          "note": "retries reset (was 2) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-025",
@@ -1192,7 +1199,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
@@ -1205,15 +1212,22 @@
       "evidence": [
         "merged 8effa15: 219 tests, lint and typecheck green in the branch, check-diff OK; not seen in a browser",
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
-        "d0b833d on the branch: B0, I1-I13 and minors; 455 tests, Chromium tests, gate GREEN in the branch, check-diff 91 files OK (agent's report); tests not run against the old code"
+        "d0b833d on the branch: B0, I1-I13 and minors; 455 tests, Chromium tests, gate GREEN in the branch, check-diff 91 files OK (agent's report); tests not run against the old code",
+        "owner, 2026-12-02: block lifted; fixes of the last review round"
       ],
       "review": "round 2: N1 critical (CI), N2-N13 important",
       "blockers": [
         "a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner"
       ],
-      "retries": 1,
+      "retries": 0,
       "claimedBy": "agent-T-026",
-      "claimedAt": "2026-12-01T11:27:40.408Z"
+      "claimedAt": "2026-12-01T11:27:40.408Z",
+      "history": [
+        {
+          "at": "2026-12-02T08:23:10.763Z",
+          "note": "retries reset (was 1) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-027",
@@ -1268,7 +1282,7 @@
       "owns": [
         "packages/crypto/src/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "random nonce, AAD bound to org and secret id",
         "rotation with key id",
@@ -1280,15 +1294,22 @@
       "evidence": [
         "merged 5f99c4a: 608 tests, lint and typecheck green in the branch, check-diff OK",
         "55a9d33 on the branch (merge waits for the running gate): 975 tests, lint, typecheck, gate GREEN in the branch; NO mutation evidence for the rewritten redaction",
-        "810b196 on the branch: B1 and follow-ups 1, 3, 4, 5, 8; 1100 tests, gate GREEN in the branch (agent's report); follow-ups 2, 6, 7, 9 open"
+        "810b196 on the branch: B1 and follow-ups 1, 3, 4, 5, 8; 1100 tests, gate GREEN in the branch (agent's report); follow-ups 2, 6, 7, 9 open",
+        "owner, 2026-12-02: block lifted; fixes of the last review round"
       ],
       "review": "extra round: B1 fixed, X1 and X2 block",
       "blockers": [
         "retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner"
       ],
-      "retries": 2,
+      "retries": 0,
       "claimedBy": "agent-T-028",
-      "claimedAt": "2026-12-01T11:27:40.508Z"
+      "claimedAt": "2026-12-01T11:27:40.508Z",
+      "history": [
+        {
+          "at": "2026-12-02T08:23:10.877Z",
+          "note": "retries reset (was 2) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-030",
@@ -1437,7 +1458,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1447,15 +1468,22 @@
       ],
       "evidence": [
         "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times",
-        "6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report)"
+        "6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report)",
+        "owner, 2026-12-02: block lifted; fixes of the last review round"
       ],
       "review": "round 2: C1 fixed; C2 and C3 critical in wire.ts, I5-I8 important",
       "blockers": [
         "critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner"
       ],
-      "retries": 1,
+      "retries": 0,
       "claimedBy": "agent-T-034",
-      "claimedAt": "2026-12-01T11:37:10.663Z"
+      "claimedAt": "2026-12-01T11:37:10.663Z",
+      "history": [
+        {
+          "at": "2026-12-02T08:23:11.136Z",
+          "note": "retries reset (was 1) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-035",
@@ -3175,7 +3203,7 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
@@ -3188,15 +3216,22 @@
         "rework by opus",
         "310ea8e on the branch: own SMTP dialogue on node:net and node:tls (nodemailer only composes), C1, I1-I4, M1-M9; 730 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report); went on after one shell parse error",
         "second and last fix attempt",
-        "79ba718 on the branch: R1, N1 (narrower than ordered: any 2xx at QUIT would bring I1 back), N2, N4, N5; 786 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report)"
+        "79ba718 on the branch: R1, N1 (narrower than ordered: any 2xx at QUIT would bring I1 back), N2, N4, N5; 786 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report)",
+        "owner, 2026-12-02: block lifted; fixes of the last review round"
       ],
       "review": "diff check: product code accepted; B1 tests only (three fake servers read the end of the body per chunk, one run was red 785 of 786); no further review needed, only a green run",
       "blockers": [
         "retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner"
       ],
-      "retries": 2,
+      "retries": 0,
       "claimedBy": "agent-T-029",
-      "claimedAt": "2026-12-01T13:48:32.778Z"
+      "claimedAt": "2026-12-01T13:48:32.778Z",
+      "history": [
+        {
+          "at": "2026-12-02T08:23:11.005Z",
+          "note": "retries reset (was 2) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-007",

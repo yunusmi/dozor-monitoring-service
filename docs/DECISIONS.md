@@ -27,5 +27,6 @@
 | 2026-12-01 | Limited access: what may be seen and changed (Q-51), notification fallbacks and limits (Q-52), see roadmap.json | asked in chat, "as you advise" | owner |
 | 2026-12-01 | Tasks accepted by the review but without a complete gate proof (the YAML check is skipped on this machine) are CONFIGURED, not VERIFIED | the gate proof must not be waived silently | orchestrator, technical |
 | 2026-12-01 | Work goes on until the owner is back (next day): agents, local merges, statuses, extra review rounds. Not covered, waits for the owner: push, deploy, deleting data or files, new dependencies, open product questions, lifting BLOCKED | owner in chat: "работай ок? ... статусы тоже меняй, если что разрешаю все что надо, а так, если вопросы будут то только завтра уже отвечу"; the limits are the orchestrator's careful reading | owner, scope read by the orchestrator |
+| 2026-12-02 | Docker data moved to drive D: (D:\Прочее\DockerData) after drive C filled up; all Docker data was wiped by the owner, including the volumes of moment-notes; the dev stand is created again | owner in chat, variant B | owner |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-62).

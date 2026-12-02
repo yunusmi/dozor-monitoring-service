@@ -959,7 +959,8 @@
         "CI runs lint, typecheck, test",
         "no secrets",
         "review round 1 (I1-I6) fixed",
-        "RabbitMQ rabbitmq:4-management: pinned, 127.0.0.1 only, user and vhost per slot, health check, memory limit, CI service; .env.example with the key format of packages/crypto but no usable key"
+        "RabbitMQ rabbitmq:4-management: pinned, 127.0.0.1 only, user and vhost per slot, health check, memory limit, CI service; .env.example with the key format of packages/crypto but no usable key",
+        "temp_file_limit (and statement_timeout as a default) for dozor_app and dozor_system on the stand and in production; the health check proves them (incident 2026-12-01: one test query filled drive C)"
       ],
       "evidence": [
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
@@ -1012,10 +1013,12 @@
         "FORCE RLS also filters dozor_owner: backfills in migrations are written for that and tested",
         "env_scope of members, invites and tokens: no limit is explicit, NULL never means everything by accident; deleting an environment never writes NULL",
         "review round 1 (schema): I1 no silent foreign key or backfill under FORCE RLS, I2 the tests and the matrix can be extended by T-023 without changing T-022 files, I3 a table for Idempotency-Key, I4 timestamptz(3) everywhere, I5 address check, I6 dangling ids do not block edits, I8 a half-applied migration cannot run twice, I9 recorded hashes of migration steps, I10 toJSON without secret columns; the minors",
-        "review round 1 (isolation): advisory locks and other session state cannot be taken through the statement guard and never stay on a pooled connection; the catalog test catches a policy that is wider than its setting and a changed trigger body (recorded, not recomputed)"
+        "review round 1 (isolation): advisory locks and other session state cannot be taken through the statement guard and never stay on a pooled connection; the catalog test catches a policy that is wider than its setting and a changed trigger body (recorded, not recomputed)",
+        "tests never generate large sets on the server (generate_series of 2 billion rows filled 100 GB of temp files); a cancelled or timed-out scope sends a cancel request to the server; generate_series out of the allow list or bounded; every step of every script has a time limit, free space is checked before and during long runs"
       ],
       "evidence": [
-        "ec5f5e1 on the branch: 25 tables with FORCE RLS, 312 tests without and 950 with a database, up-down-up, gate GREEN in the branch (agent's report); continued after three shell parse errors without asking; two independent reviews with different scopes"
+        "ec5f5e1 on the branch: 25 tables with FORCE RLS, 312 tests without and 950 with a database, up-down-up, gate GREEN in the branch (agent's report); continued after three shell parse errors without asking; two independent reviews with different scopes",
+        "incident 2026-12-01 21:40: test queries of the rework (generate_series in FROM, cancelled only on the client) filled the Docker disk to 101 GB and drive C to 0 bytes; the owner wiped Docker data and moved its disk to D: on 2026-12-02; slots t022, t022b, t022r, t072 are gone with it; branch f03f599 must not run its scopes and errors tests before the fix"
       ],
       "review": "round 1: isolation held up under live attack (no foreign row read or written); schema review I1-I10, isolation review: advisory locks through the guard",
       "blockers": [],
@@ -2265,7 +2268,7 @@
         "packages/checkers/src/k8s/**",
         "packages/checkers/src/node/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "K1 and G2 conditions",
         "kafkajs is hidden behind an own interface so that it can be replaced",
@@ -2278,7 +2281,8 @@
         "7bed3be on the branch: own Kafka decoder, kafkajs only as a test oracle; 755 tests, gate GREEN in the branch (agent's report); never run against a real target",
         "e5ef332 on the branch (b8c976e between has one failing test): C1, C2, I1-I9, minors; 1447 tests of the package, gate GREEN in the branch, long fuzz 9 of 9 (agent's report)",
         "second and last fix attempt",
-        "5834522 on the branch: B1-B4, N1, N3, minors and the same kind; 1768 tests of the package, gate GREEN in the branch, long fuzz 6 of 6 (agent's report); reproduced after the fix, not before"
+        "5834522 on the branch: B1-B4, N1, N3, minors and the same kind; 1768 tests of the package, gate GREEN in the branch, long fuzz 6 of 6 (agent's report); reproduced after the fix, not before",
+        "diff check of 5834522 accepted on the code; the reviewer's test run was made with a full disk and does not count: one clean test run and gate are needed before the merge"
       ],
       "review": "round 2: C1, C2, I1-I9 fixed; B1-B4 block (missed outages), N1-N4 important; afterwards the orchestrator can verify the listed cases",
       "blockers": [],
@@ -3184,7 +3188,8 @@
         "follow-ups of T-021: health checks the function entry and role memberships; db.sh does not delete a vhost it did not create; README warns that down -v hits every slot; docker.sharedContainerPrefixes protects dozor-dev; does a changed inline config recreate a running container",
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
         "CI installs the browser the ui tests need, or they are a separate job (T-026 N1)",
-        "astro check with CI=1 and a closed stdin prints an ERROR and exits 0: the exit code alone is no proof, the gate looks for the success line of the checker"
+        "astro check with CI=1 and a closed stdin prints an ERROR and exits 0: the exit code alone is no proof, the gate looks for the success line of the checker",
+        "the gate and long runs stop when the free space of the disk falls below a limit"
       ],
       "evidence": [],
       "review": null,

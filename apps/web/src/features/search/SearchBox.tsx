@@ -2,26 +2,14 @@ import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Input } from '@dozor/ui/input';
 import { Tag } from '@dozor/ui/tag';
-import { CalendarDots } from '@phosphor-icons/react/dist/ssr/CalendarDots';
-import { Cube } from '@phosphor-icons/react/dist/ssr/Cube';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
-import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
-import { Pulse } from '@phosphor-icons/react/dist/ssr/Pulse';
-import { Siren } from '@phosphor-icons/react/dist/ssr/Siren';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { messages } from './messages';
 import type { SearchSource } from './source';
-import { GROUP_ORDER, GROUP_TITLE, useSearchRows, type GroupId, type Row } from './useSearchRows';
+import { ICONS } from './icons';
+import { GROUP_ORDER, GROUP_TITLE, useSearchRows, type Row } from './useSearchRows';
 import './search.css';
-
-const ICONS: Record<GroupId, ReactNode> = {
-  service: <Cube size={17} />,
-  incident: <Siren size={17} />,
-  check: <Pulse size={17} />,
-  schedule: <CalendarDots size={17} />,
-  action: <Plus size={17} />,
-};
 
 export interface SearchBoxProps {
   source: SearchSource;

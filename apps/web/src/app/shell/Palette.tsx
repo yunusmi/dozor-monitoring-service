@@ -1,9 +1,10 @@
 import { Dialog } from '@dozor/ui/dialog';
 import { Input } from '@dozor/ui/input';
 import { useNavigate } from '@tanstack/react-router';
-import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
 import type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport } from '../features/contract';
 import { appMessages } from '../i18n/app-messages';
+import { Boundary } from '../Boundary';
 import { useRefT } from '../i18n/useRefT';
 import { canAccess, canWithRole } from '../session/access';
 import { useRegistry, useSessionState } from '../services';
@@ -15,21 +16,28 @@ type Row =
   | { readonly kind: 'command'; readonly key: string; readonly item: PaletteItem }
   | { readonly kind: 'entity'; readonly key: string; readonly item: PaletteSearchItem; readonly settled: boolean };
 
-const providerComponents = new WeakMap<object, ComponentType<PaletteSearchProps>>();
-/** Lazy component of a feature's paletteSearch; one per loader, so a re-render does not remount (and re-fetch) it. */
-function providerOf(load: Loader): ComponentType<PaletteSearchProps> {
-  let c = providerComponents.get(load);
-  if (c === undefined) {
-    c = lazy(load);
-    providerComponents.set(load, c);
-  }
-  return c;
+/** What a feature's palette search that failed (its chunk did not load, or it threw) turns into: a failed, settled report. */
+function ProviderFailed({ featureId, term, onReport }: { featureId: string; term: string; onReport: (featureId: string, report: PaletteSearchReport) => void }) {
+  useEffect(() => {
+    onReport(featureId, { items: [], settled: true, answers: term, failed: true });
+  }, [featureId, term, onReport]);
+  return null;
 }
 
-function SearchProvider({ featureId, load, query, onReport }: { featureId: string; load: Loader; query: string; onReport: (featureId: string, report: PaletteSearchReport) => void }) {
-  const Provider = providerOf(load);
+/**
+ * The lazy component is made per opening of the palette (`session`), so a chunk that failed to load (offline, a 404 after a deploy) is
+ * asked for again the next time, not cached as failed until a reload. A failure stays inside this boundary and never reaches the shell.
+ */
+function SearchProvider({ featureId, load, query, session, onReport }: { featureId: string; load: Loader; query: string; session: number; onReport: (featureId: string, report: PaletteSearchReport) => void }) {
+  const Provider = useMemo(() => lazy(load), [load, session]); // eslint-disable-line react-hooks/exhaustive-deps
   const report = useMemo(() => (r: PaletteSearchReport): void => { onReport(featureId, r); }, [featureId, onReport]);
-  return <Provider query={query} onReport={report} />;
+  return (
+    <Boundary resetKey={session} fallback={<ProviderFailed featureId={featureId} term={query.trim()} onReport={onReport} />}>
+      <Suspense fallback={null}>
+        <Provider query={query} onReport={report} />
+      </Suspense>
+    </Boundary>
+  );
 }
 
 export interface PaletteItem {
@@ -91,23 +99,37 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const registry = useRegistry();
+  const [session, setSession] = useState(0);
   const [reports, setReports] = useState<Readonly<Record<string, PaletteSearchReport>>>({});
   const onReport = useMemo(() => (featureId: string, report: PaletteSearchReport): void => { setReports((all) => ({ ...all, [featureId]: report })); }, []);
   const term = query.trim();
   const commands = useMemo(() => filterItems(items, query), [items, query]);
-  // Commands first (what the person can DO), then what was found. Entities are shown only for a non-empty query.
+  // Typed text: what was FOUND comes first (the first entity is the active row), the commands after it. Without text: commands only.
   const results = useMemo<Row[]>(() => {
-    const rows: Row[] = commands.map((item) => ({ kind: 'command', key: item.id, item }));
-    if (term === '') return rows;
-    for (const p of registry.paletteSearch) {
-      const report = reports[p.featureId];
-      if (report === undefined) continue;
-      // Rows of an older query, or of a request still running, are shown (the list does not flicker) but do nothing when chosen.
-      const settled = report.settled && report.answers === term;
-      for (const item of report.items) rows.push({ kind: 'entity', key: `${p.featureId}:${item.id}`, item, settled });
+    const rows: Row[] = [];
+    if (term !== '') {
+      for (const p of registry.paletteSearch) {
+        const report = reports[p.featureId];
+        if (report === undefined) continue;
+        // Rows of an older query, or of a request still running, are shown (the list does not flicker) but do nothing when chosen.
+        const settled = report.settled && report.answers === term;
+        for (const item of report.items) rows.push({ kind: 'entity', key: `${p.featureId}:${item.id}`, item, settled });
+      }
     }
+    for (const item of commands) rows.push({ kind: 'command', key: item.id, item });
     return rows;
   }, [commands, term, registry.paletteSearch, reports]);
+  // consecutive rows of one group share a heading; commands get theirs only when entities are shown above them
+  const groups = useMemo(() => {
+    const out: { readonly id: string; readonly label: string | null; readonly rows: { readonly row: Row; readonly index: number }[] }[] = [];
+    results.forEach((row, index) => {
+      const label = row.kind === 'entity' ? row.item.group : results.some((r) => r.kind === 'entity') ? t('paletteCommands') : null;
+      const last = out[out.length - 1];
+      if (last !== undefined && last.label === label) last.rows.push({ row, index });
+      else out.push({ id: `g${out.length}`, label, rows: [{ row, index }] });
+    });
+    return out;
+  }, [results, t]);
   const active = results[Math.min(index, Math.max(0, results.length - 1))];
   const pending = term !== '' && registry.paletteSearch.some((p) => {
     const r = reports[p.featureId];
@@ -121,6 +143,8 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
       setQuery('');
       setIndex(0);
       setReports({});
+      // the next opening asks for a feature's search chunk again, even if it failed this time
+      setSession((n) => n + 1);
     }
   }, [open]);
   // the active option stays visible in a long list
@@ -180,34 +204,37 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
         onKeyDown={onKeyDown}
       />
       {term !== '' && registry.paletteSearch.map((p) => (
-        <Suspense key={p.featureId} fallback={null}>
-          <SearchProvider featureId={p.featureId} load={p.load} query={query} onReport={onReport} />
-        </Suspense>
+        <Fragment key={p.featureId}>
+          <SearchProvider featureId={p.featureId} load={p.load} query={query} session={session} onReport={onReport} />
+        </Fragment>
       ))}
-      <ul id={listId} role="listbox" aria-label={t('paletteTitle')} aria-busy={pending ? true : undefined} className="app-palette-list">
-        {results.map((row, i) => {
-          const group = row.kind === 'entity' ? row.item.group : null;
-          const before = results[i - 1];
-          const heading = group !== null && (before === undefined || before.kind !== 'entity' || before.item.group !== group) ? group : null;
+      <div id={listId} role="listbox" aria-label={t('paletteTitle')} aria-busy={pending ? true : undefined} className="app-palette-list">
+        {groups.map((g) => {
+          const options: ReactNode = g.rows.map(({ row, index: i }) => (
+            <div
+              key={row.key}
+              id={`${listId}-${row.key}`}
+              role="option"
+              aria-selected={row === active}
+              aria-disabled={row.kind === 'entity' && !row.settled ? true : undefined}
+              className="app-palette-item"
+              onMouseEnter={() => { setIndex(i); }}
+              onClick={() => { choose(row); }}
+            >
+              {row.kind === 'entity' && row.item.icon !== undefined && <span className="app-palette-icon" aria-hidden="true">{row.item.icon}</span>}
+              <span className="app-palette-label">{row.item.label}</span>
+              {row.kind === 'entity' && row.item.hint !== null && <span className="app-palette-hint dz-text-muted">{row.item.hint}</span>}
+            </div>
+          ));
+          if (g.label === null) return <Fragment key={g.id}>{options}</Fragment>;
           return (
-            <Fragment key={row.key}>
-              {heading !== null && <li role="presentation" className="app-palette-group dz-text-muted">{heading}</li>}
-              <li
-                id={`${listId}-${row.key}`}
-                role="option"
-                aria-selected={row === active}
-                aria-disabled={row.kind === 'entity' && !row.settled ? true : undefined}
-                className="app-palette-item"
-                onMouseEnter={() => { setIndex(i); }}
-                onClick={() => { choose(row); }}
-              >
-                <span>{row.item.label}</span>
-                {row.kind === 'entity' && row.item.hint !== null && <span className="app-palette-hint dz-text-muted">{row.item.hint}</span>}
-              </li>
-            </Fragment>
+            <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="app-palette-groupbox">
+              <span id={`${listId}-${g.id}`} className="app-palette-group dz-text-muted">{g.label}</span>
+              {options}
+            </div>
           );
         })}
-      </ul>
+      </div>
       <p role="status" className="app-palette-status dz-text-muted">
         {searchFailed ? t('paletteSearchFailed') : pending && results.length === 0 ? t('paletteSearching') : results.length === 0 ? t('paletteEmpty') : t('paletteResults', { count: results.length })}
       </p>

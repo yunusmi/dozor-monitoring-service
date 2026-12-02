@@ -28,9 +28,15 @@ async function openPalette(boot: Parameters<typeof renderProbe>[2]) {
 describe('X6: entity results inside the Ctrl+K palette', () => {
   it('shows the found entities under a group heading after the commands, and opens one', async () => {
     const { app, input } = await openPalette({ boot: { fetch: () => Promise.resolve(answer([GATE])) } });
-    fireEvent.change(input, { target: { value: 'gate' } });
+    fireEvent.change(input, { target: { value: 'поиск' } });
     const row = await screen.findByRole('option', { name: /^gate-x/ }, { timeout: 3000 });
-    expect(screen.getByText('Сервисы')).toBeTruthy();
+    // X6: the found entities come first, in named groups, the first one is active; the commands follow under their own heading
+    expect(screen.getByRole('group', { name: 'Сервисы' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Команды' })).toBeTruthy();
+    const options = screen.getAllByRole('option');
+    expect(options[0]).toBe(row);
+    expect(row.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('combobox', { name: 'Что вы ищете' }).getAttribute('aria-activedescendant')).toBe(row.id);
     expect(row.textContent).toContain('production');
     fireEvent.click(row);
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/services/x1'); });
@@ -69,5 +75,62 @@ describe('X6: entity results inside the Ctrl+K palette', () => {
     const { input } = await openPalette({ boot: { fetch: () => Promise.resolve(new Response('{}', { status: 400 })) } });
     fireEvent.change(input, { target: { value: 'zzz' } });
     expect(await screen.findByText('Поиск по данным недоступен', {}, { timeout: 4000 })).toBeTruthy();
+  });
+});
+
+describe('a failing palette search never takes the shell down', () => {
+  async function withLoader(load: () => Promise<unknown>) {
+    const { probeLoaders } = await import('./probe.test-utils');
+    const real = probeLoaders['/src/features/search/feature.ts'];
+    if (real === undefined) throw new Error('fixture');
+    const loaders = {
+      ...probeLoaders,
+      '/src/features/search/feature.ts': async () => {
+        const mod = (await real()) as { default: Record<string, unknown> };
+        return { default: { ...mod.default, paletteSearch: load } };
+      },
+    };
+    return renderProbe(null, OWNER, { boot: { loaders, fetch: () => Promise.resolve(answer([])) } });
+  }
+  async function open() {
+    await screen.findByRole('heading', { name: 'Проба' });
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    return screen.findByRole<HTMLInputElement>('combobox', { name: 'Что вы ищете' });
+  }
+
+  it('a chunk that fails to load is a failed search in the status line; the page and the commands stay; the next opening asks again', async () => {
+    let calls = 0;
+    await withLoader(() => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new Error('chunk 404')) : import('./PaletteSearch');
+    });
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'gate' } });
+    expect(await screen.findByText('Поиск по данным недоступен')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Проба' })).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => { expect(screen.queryByRole('combobox', { name: 'Что вы ищете' })).toBeNull(); });
+    const again = await open();
+    fireEvent.change(again, { target: { value: 'gate' } });
+    await waitFor(() => { expect(calls).toBe(2); });
+    await waitFor(() => { expect(screen.queryByText('Поиск по данным недоступен')).toBeNull(); }, { timeout: 4000 });
+    // the failure was reported to the error monitoring, once it was caught
+    expect(takeUnexpectedErrors().some((e) => e instanceof Error && e.message === 'chunk 404')).toBe(true);
+  });
+
+  it('a provider that throws while rendering, or has no default export, is the same failed search', async () => {
+    const Boom = (): never => { throw new Error('provider exploded'); };
+    await withLoader(() => Promise.resolve({ default: Boom }));
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'gate' } });
+    expect(await screen.findByText('Поиск по данным недоступен')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Проба' })).toBeTruthy();
+    expect(takeUnexpectedErrors().some((e) => e instanceof Error && e.message === 'provider exploded')).toBe(true);
+    cleanup();
+    await withLoader(() => Promise.resolve({}));
+    const input2 = await open();
+    fireEvent.change(input2, { target: { value: 'gate' } });
+    expect(await screen.findByText('Поиск по данным недоступен')).toBeTruthy();
+    expect(takeUnexpectedErrors().length).toBeGreaterThan(0);
   });
 });

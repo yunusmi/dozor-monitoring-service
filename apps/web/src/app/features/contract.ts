@@ -4,7 +4,7 @@
 //
 // feature.ts must stay LIGHT: it is loaded at start. Screens are lazy (`component: () => import('./IncidentsPage')`), so their
 // code is split into chunks that are fetched on first visit.
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import type { Role } from '../session/types';
 import type { MessageBundle, MessageRef } from '../i18n/messages';
 
@@ -87,6 +87,8 @@ export interface PaletteSearchItem {
   readonly label: string;
   /** Second, quiet column. */
   readonly hint: string | null;
+  /** A decorative icon (the row is named by its label). */
+  readonly icon?: ReactNode;
   readonly run: () => void;
 }
 

@@ -450,7 +450,7 @@ describe('X8 boundaries', () => {
     expect(await screen.findByText('Такой страницы нет')).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Основное меню' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'На главную' })).toBeTruthy();
-    await waitFor(() => { expect(document.title).toBe('Страница не найдена · Dozor'); });
+    await waitFor(() => { expect(document.title).toBe('Такой страницы нет · Dozor'); });
   });
 
   it('a screen that throws shows the error boundary inside the shell, is reported, and does not take the app down', async () => {

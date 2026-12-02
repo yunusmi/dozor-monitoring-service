@@ -156,7 +156,14 @@ export class ApiClient {
       } catch (error) {
         throw this.classify(error, options.signal, timeout.signal, timeoutMs, unsafe);
       }
-      const parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs, unsafe);
+      let parsed: unknown;
+      try {
+        parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs, unsafe);
+      } catch (error) {
+        // An answer (even an oversized or unreadable one) that belongs to a session that is over is dropped, not reported as a failure.
+        if (epoch !== this.epoch) throw new AbortedError();
+        throw error;
+      }
       // The answer belongs to a session that is over (signed out, or another account since): deliver nothing, not even a 200 whose
       // handler would write the old account's data into the new account's cache.
       if (epoch !== this.epoch) throw new AbortedError();

@@ -12,7 +12,7 @@ vi.mock('vite', async (original) => {
   return { ...real, loadEnv: vi.fn(real.loadEnv) };
 });
 import configFactory from '../../../vite.config';
-import { cssOrderProblems, APP_MARKER } from './css-order';
+import { cssOrderProblems, cssOrderProblemsOfPage, linkedStylesheets, APP_MARKER } from './css-order';
 import { demoLoaders } from '../demo';
 import { createFakeBootstrap } from '../session/fake';
 import { DEMO_MARKER, demoMarkerPlugin, assertNoDemoSwitches, demoSwitchProblem, filesWithDemoMarker } from './demo-guard';
@@ -89,6 +89,18 @@ describe('the CSS order check', () => {
     expect(problems.join()).toContain('.dz-menu');
     expect(cssOrderProblems('.dz-btn{a:b}')).toEqual([]);
     expect(cssOrderProblems('')).toEqual([]);
+  });
+
+  it('checks what the linked files make together, in link order: the kit in an earlier file is fine, a kit file linked after the app is not', () => {
+    const files: Record<string, string> = {
+      '/a/kit.css': '.dz-menu{a:b}.dz-btn{a:b}',
+      // the app's own file names a kit class as an override: not a kit rule coming late
+      '/a/app.css': `${APP_MARKER}{c:d}.app-x .dz-menu{c:d}`,
+    };
+    const page = (order: string[]): string => order.map((h) => `<link rel="stylesheet" crossorigin href="${h}">`).join('');
+    expect(linkedStylesheets(page(['/a/kit.css', '/a/app.css']))).toEqual(['/a/kit.css', '/a/app.css']);
+    expect(cssOrderProblemsOfPage(page(['/a/kit.css', '/a/app.css']), (h) => files[h])).toEqual([]);
+    expect(cssOrderProblemsOfPage(page(['/a/app.css', '/a/kit.css']), (h) => files[h]).join()).toContain('.dz-menu');
   });
 });
 

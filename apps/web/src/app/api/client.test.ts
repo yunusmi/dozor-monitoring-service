@@ -137,6 +137,31 @@ describe('bounded bodies', () => {
     await expect(streamed.client.request({ path: '/x', parse: identity })).rejects.toMatchObject({ code: 'invalid_response' });
   });
 
+  it('an oversized answer that arrives after the session ended is an abort, not an invalid answer', async () => {
+    const { client } = setup(() => new Response(JSON.stringify({ pad: 'x'.repeat(500) }), { status: 200 }), { maxBodyBytes: 100 });
+    const pending = client.request({ path: '/x', parse: identity }).catch((e: unknown) => e);
+    client.endSession();
+    expect(await pending).toMatchObject({ name: 'AbortedError' });
+  });
+
+  it('multi-byte text split across chunks is decoded whole and counted in bytes', async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ text: 'Ж'.repeat(10) }));
+    // cut in the middle of a two-byte character
+    const cut = bytes.indexOf(0xd0) + 1;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, cut));
+        controller.enqueue(bytes.slice(cut));
+        controller.close();
+      },
+    });
+    const ok = setup(() => new Response(body, { status: 200 }), { maxBodyBytes: bytes.length });
+    await expect(ok.client.request({ path: '/x', parse: identity })).resolves.toEqual({ text: 'Ж'.repeat(10) });
+    // one byte under the size of the body refuses it: the cap counts bytes (the text is shorter than that in characters)
+    const small = setup(() => new Response(JSON.stringify({ text: 'Ж'.repeat(10) }), { status: 200 }), { maxBodyBytes: bytes.length - 1 });
+    await expect(small.client.request({ path: '/x', parse: identity })).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
   it('reads a body under the cap', async () => {
     const { client } = setup(() => json(200, { ok: true }), { maxBodyBytes: 100 });
     await expect(client.request({ path: '/x', parse: identity })).resolves.toEqual({ ok: true });

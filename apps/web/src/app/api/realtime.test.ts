@@ -617,24 +617,26 @@ describe('names of the lock and the channel (R2-3, minor 8)', () => {
     expect(realtimeName('o1', ['b', 'a'])).toBe('dozor-ws-v1:o1:a,b');
   });
 
-  // R2-4: a tab that comes back to a company while another tab leads got its events from that tab only: nobody told THIS tab
-  it('a tab that queues behind another leader refetches everything once (what it missed while away)', async () => {
-    const sockets: FakeSocket[] = [];
-    const locks = new FakeLocks();
-    const hub = new FakeChannelHub();
-    const leader = startRealtime(base(seededClient(), sockets, { locks, createChannel: hub.create }));
-    await vi.advanceTimersByTimeAsync(0);
-    sockets[0]?.open();
-    // the leader's own resync is over before the other tab appears: what follows is only what THIS tab asks for itself
-    await vi.advanceTimersByTimeAsync(5000);
-    const qc = seededClient();
-    const follower = startRealtime(base(qc, sockets, { locks, createChannel: hub.create }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(follower.isLeader()).toBe(false);
-    await vi.advanceTimersByTimeAsync(300);
-    expect(stale(qc).length).toBeGreaterThan(3);
-    leader.stop();
-    follower.stop();
+  // R2-4 / m3: only a tab that is COMING BACK to the company missed anything while it queues behind another leader
+  it('a tab that comes back to the company (resyncWhenQueued) and queues behind another leader refetches once; a cold-start follower does not', async () => {
+    for (const comingBack of [true, false]) {
+      const sockets: FakeSocket[] = [];
+      const locks = new FakeLocks();
+      const hub = new FakeChannelHub();
+      const leader = startRealtime(base(seededClient(), sockets, { locks, createChannel: hub.create }));
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0]?.open();
+      // the leader's own resync is over before the other tab appears: what follows is only what THIS tab asks for itself
+      await vi.advanceTimersByTimeAsync(5000);
+      const qc = seededClient();
+      const follower = startRealtime(base(qc, sockets, { locks, createChannel: hub.create, resyncWhenQueued: comingBack }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(follower.isLeader()).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(stale(qc).length > 3, `comingBack=${String(comingBack)}`).toBe(comingBack);
+      leader.stop();
+      follower.stop();
+    }
   });
 
   it('a channel message without the optional "slow" is an ordinary message; a message with a wrong "slow" is ignored', async () => {
@@ -650,6 +652,63 @@ describe('names of the lock and the channel (R2-3, minor 8)', () => {
     other.postMessage({ kind: 'invalidate', resources: ['services'], envId: ENV, slow: 'yes' });
     await vi.advanceTimersByTimeAsync(5000);
     expect(stale(qc)).toEqual([]);
+    rt.stop();
+  });
+});
+
+// m4 and m5
+describe('the retry after a refusal', () => {
+  it('respects visibility: a hidden tab does not connect when the retry comes due, it waits until it is shown', async () => {
+    const sockets: FakeSocket[] = [];
+    const visibility = new FakeVisibility();
+    const rt = startRealtime({ ...base(seededClient(), sockets, { visibility, refusalRetryMs: 10_000, hiddenGraceMs: 600_000 }) });
+    sockets[0]?.open();
+    sockets[0]?.drop(4403);
+    visibility.set(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(1);
+    expect(rt.isLeader()).toBe(false);
+    visibility.set(false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sockets).toHaveLength(2);
+    rt.stop();
+  });
+
+  it('a tab shown again BEFORE the retry is due does not connect early (the slow retry is not bypassed)', async () => {
+    const sockets: FakeSocket[] = [];
+    const visibility = new FakeVisibility();
+    const rt = startRealtime({ ...base(seededClient(), sockets, { visibility, refusalRetryMs: 60_000, hiddenGraceMs: 600_000 }) });
+    sockets[0]?.open();
+    sockets[0]?.drop(4403);
+    visibility.set(true);
+    visibility.set(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(sockets).toHaveLength(2);
+    rt.stop();
+  });
+
+  it('the refusal counter starts over once a connection has stayed open (m5), and not before', async () => {
+    const sockets: FakeSocket[] = [];
+    const refusals = { count: 3 };
+    const rt = startRealtime(base(seededClient(), sockets, { refusals, stableMs: 20_000 }));
+    sockets[0]?.open();
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(refusals.count).toBe(3);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(refusals.count).toBe(0);
+    rt.stop();
+  });
+
+  it('a connection that is refused again before it was stable keeps the count growing', async () => {
+    const sockets: FakeSocket[] = [];
+    const refusals = { count: 2 };
+    const rt = startRealtime(base(seededClient(), sockets, { refusals, stableMs: 20_000, refusalRetryMs: 1000 }));
+    sockets[0]?.open();
+    await vi.advanceTimersByTimeAsync(5000);
+    sockets[0]?.drop(4403);
+    expect(refusals.count).toBe(3);
     rt.stop();
   });
 });

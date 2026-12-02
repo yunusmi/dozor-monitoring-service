@@ -43,7 +43,20 @@ export function ForbiddenPage() {
 
 export function SignedOutPage() {
   const t = appMessages.useT();
-  return <EmptyState icon={<Lock size={28} />} titleLevel={2} title={t('signedOutTitle')} description={t('signedOutText')} />;
+  const router = useRouter();
+  const { registry } = useServices();
+  // The guard redirects to a sign-in route by itself; this screen is for when it was told not to (or the route is not at the usual
+  // path). A public sign-in route that exists is offered, so the user is never left without a way forward.
+  const login = registry.routes.find((r) => r.access.kind === 'public' && r.path === '/login');
+  return (
+    <EmptyState
+      icon={<Lock size={28} />}
+      titleLevel={2}
+      title={t('signedOutTitle')}
+      description={t('signedOutText')}
+      {...(login === undefined ? {} : { action: <Button variant="primary" onClick={() => { void router.navigate({ to: login.path }); }}>{t('signIn')}</Button> })}
+    />
+  );
 }
 
 export function PendingPage() {

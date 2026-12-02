@@ -95,6 +95,19 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
     if (before !== state.status) void router.invalidate();
   }, [state.status, userId, api, queryClient, router]);
 
+  // R3-1: the RIGHTS in the company changed (role or env scope) while the page stays allowed: what the cache holds was fetched under the
+  // old rights (data a limited member may not see, or fields only an admin got). The gate remounts the page; the cache must not feed it.
+  const company = state.status === 'authenticated' ? state.company : null;
+  const rightsCompany = company?.id ?? null;
+  const rightsOf = company === null ? null : `${company.role}|${company.unrestrictedScope}`;
+  const lastRights = useRef<{ company: string; rights: string } | null>(null);
+  useEffect(() => {
+    if (rightsCompany === null || rightsOf === null) return;
+    const before = lastRights.current;
+    lastRights.current = { company: rightsCompany, rights: rightsOf };
+    if (before !== null && before.company === rightsCompany && before.rights !== rightsOf) dropAccountData(queryClient);
+  }, [rightsCompany, rightsOf, queryClient]);
+
   // Other tabs: tell them when this tab's account changes, and re-probe when they tell us.
   useEffect(() => {
     if (createChannel === undefined) return undefined;
@@ -143,6 +156,7 @@ function RealtimeConnector({ queryClient, config }: { queryClient: QueryClient; 
   const { session } = useServices();
   // survives the restarts of the connection (the environment list changed): the slow retry after refusals keeps growing
   const refusals = useRef({ count: 0 });
+  const startedBefore = useRef(false);
   const state = useSessionState();
   const orgId = state.status === 'authenticated' ? (state.company?.id ?? null) : null;
   // EVERY environment of the company the user may see: the leader tab serves the other tabs, which may show another environment.
@@ -159,10 +173,13 @@ function RealtimeConnector({ queryClient, config }: { queryClient: QueryClient; 
       orgId,
       envIds,
       refusals: refusals.current,
+      // the second start of the connection in this tab is a RETURN to a company (or a changed environment list): nothing was received meanwhile
+      resyncWhenQueued: startedBefore.current,
       // The server refused the subscription (no access to the company or an environment any more): look at the session again.
       onRejected: () => { void session.load(); },
       onError: reportError,
     });
+    startedBefore.current = true;
     return () => { rt.stop(); };
   }, [config, queryClient, orgId, envKey, session]);
   return null;

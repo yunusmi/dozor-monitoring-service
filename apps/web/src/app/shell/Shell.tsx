@@ -9,7 +9,6 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Outlet, useRouter } from '@tanstack/react-router';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { appMessages } from '../i18n/app-messages';
-import { reportError } from '../report';
 import { ErrorPage, PendingPage } from '../router/pages';
 import { usePageTitle } from '../router/title';
 import { useServices, useSessionState } from '../services';
@@ -28,8 +27,8 @@ interface ScopeParts {
   readonly env: string;
 }
 
-/** How long a switch may take before it counts as failed (a page chunk that never arrives). */
-const GATE_TIMEOUT_MS = 10_000;
+/** After this long a switch that is still running is announced as slow (with a retry); it is NOT failed, the navigation goes on. */
+const GATE_SLOW_MS = 10_000;
 
 const PaletteContext = createContext<{ readonly open: () => void }>({ open: () => undefined });
 
@@ -124,6 +123,7 @@ export function Shell() {
   const [ready, setReady] = useState<{ key: string; parts: ScopeParts }>({ key: scopeKey, parts });
   const [gateError, setGateError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+  const [slow, setSlow] = useState(false);
   const partsRef = useRef(parts);
   partsRef.current = parts;
   const authenticated = auth !== null;
@@ -135,27 +135,31 @@ export function Shell() {
     // Another person or company: back to the start (nothing of the old one is meaningful). Another environment: out of an entity page
     // (an id belongs to one environment) to the section it is in. Only a role or scope change: stay, the guards decide.
     const target = ready.parts.user !== now.user || ready.parts.company !== now.company ? '/' : ready.parts.env !== now.env ? (modelRef.current.active?.to ?? '/') : null;
-    const work = (async () => {
-      if (target !== null) await router.navigate({ to: target });
-      await router.invalidate();
-    })();
-    const timeout = new Promise<never>((_resolve, reject) => {
-      const timer = setTimeout(() => { reject(new Error('the page did not settle after the switch')); }, GATE_TIMEOUT_MS);
-      void work.finally(() => { clearTimeout(timer); }).catch(() => undefined);
-    });
-    Promise.race([work, timeout]).then(
-      () => {
+    setSlow(false);
+    // A page chunk that is merely SLOW is not a failure: while the navigation runs there is no error screen. After a while the user
+    // is told it takes long and may retry; the navigation that was running is not abandoned (its result is used if it arrives).
+    const slowTimer = setTimeout(() => { if (!cancelled) setSlow(true); }, GATE_SLOW_MS);
+    void (async () => {
+      try {
+        if (target !== null) await router.navigate({ to: target });
+        await router.invalidate();
         if (cancelled) return;
         setGateError(null);
         setReady({ key: scopeKey, parts: now });
-      },
-      (error: unknown) => {
+      } catch (error) {
         // NOT opened on the old page: the user sees a failure with a retry, never the old company's page under the new header.
-        reportError(error);
-        if (!cancelled) setGateError(error);
-      },
-    );
-    return () => { cancelled = true; };
+        // Reported ONCE: by the error screen that shows it (ErrorPage reports what it displays). A superseded attempt that fails later
+        // is dropped here, so nobody is told about it twice or at all.
+        if (cancelled) return;
+        setGateError(error);
+      } finally {
+        clearTimeout(slowTimer);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      clearTimeout(slowTimer);
+    };
   }, [router, ready, scopeKey, authenticated, attempt]);
   // A choice made inside the drawer ends with the drawer closed (the page behind it is being replaced).
   useEffect(() => {
@@ -200,7 +204,15 @@ export function Shell() {
           <Outlet />
         </Fragment>
       ) : (
-        <PendingPage />
+        <>
+          <PendingPage />
+          {slow && (
+            <div className="app-slow">
+              <p className="dz-text-muted">{t('slowSwitch')}</p>
+              <Button variant="secondary" onClick={() => { setAttempt((n) => n + 1); }}>{t('retry')}</Button>
+            </div>
+          )}
+        </>
       )}
     </main>
   );

@@ -314,3 +314,43 @@ describe('shape checks', () => {
     expect(pathShape('/a/$x/b/$y')).toBe('/a/$/b/$');
   });
 });
+
+// m6: the demo pages give way to real features
+describe('optional (demo) features', () => {
+  const optional = (dir: string, f: FeatureModule): Candidate => ({ dir, optional: true, result: { ok: true, module: { default: f } } });
+
+  it('a real feature wins over an optional one with the same id, namespace or path; the optional one is skipped quietly, in strict mode too', () => {
+    const real = feature('incidents');
+    const demoSameId = feature('incidents');
+    const demoSamePath = feature('demo-incidents', { routes: [{ id: 'demo-incidents.list', path: '/incidents', access: { kind: 'public' }, title: messagesOf('demo-incidents').ref('title'), component: page }], navigation: [], commands: [] });
+    const demoOnly = feature('demo-only');
+    for (const order of [[ok('incidents', real), optional('incidents', demoSameId), optional('demo-incidents', demoSamePath), optional('demo-only', demoOnly)], [optional('demo-only', demoOnly), optional('demo-incidents', demoSamePath), optional('incidents', demoSameId), ok('incidents', real)]]) {
+      const registry = build(order, true);
+      expect(registry.features.map((f) => f.id).sort()).toEqual(['demo-only', 'incidents']);
+      expect(registry.failures).toEqual([]);
+      expect(registry.skipped.map((f) => f.featureId).sort()).toEqual(['demo-incidents', 'incidents']);
+      // the real one is the one that stayed
+      expect(registry.features.find((f) => f.id === 'incidents')).toBe(real);
+    }
+  });
+
+  it('a REAL feature that clashes with another real one is still a failure (only optional ones give way)', () => {
+    expect(() => build([ok('alpha', feature('alpha', {}, 'shared')), ok('bravo', feature('bravo', {}, 'shared'))])).toThrow(/namespace "shared" is taken/);
+  });
+
+  it('an optional feature with a real defect of its own is still reported', () => {
+    const broken = feature('broken-demo', { routes: [{ id: 'other.home', path: '/x', access: { kind: 'public' }, title: messagesOf('broken-demo').ref('title'), component: page }], navigation: [], commands: [] });
+    expect(() => build([optional('broken-demo', broken)])).toThrow(/must start with/);
+  });
+
+  it('loadFeatures takes optional loaders after the real ones', async () => {
+    const real = { '../features/incidents/feature.ts': () => Promise.resolve({ default: feature('incidents') }) };
+    const demo = {
+      './features/incidents/feature.ts': () => Promise.resolve({ default: feature('incidents') }),
+      './features/extras/feature.ts': () => Promise.resolve({ default: feature('extras') }),
+    };
+    const registry = await loadFeatures(real, { strict: true, appBundle: appMessages, optionalLoaders: demo });
+    expect(registry.features.map((f) => f.id).sort()).toEqual(['extras', 'incidents']);
+    expect(registry.skipped.map((f) => f.featureId)).toEqual(['incidents']);
+  });
+});

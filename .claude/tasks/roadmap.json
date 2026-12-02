@@ -996,7 +996,8 @@
         "no secrets",
         "review round 1 (I1-I6) fixed",
         "RabbitMQ rabbitmq:4-management: pinned, 127.0.0.1 only, user and vhost per slot, health check, memory limit, CI service; .env.example with the key format of packages/crypto but no usable key",
-        "temp_file_limit (and statement_timeout as a default) for dozor_app and dozor_system on the stand and in production; the health check proves them (incident 2026-12-01: one test query filled drive C)"
+        "temp_file_limit (and statement_timeout as a default) for dozor_app and dozor_system on the stand and in production; the health check proves them (incident 2026-12-01: one test query filled drive C)",
+        "temp_file_limit (and log_temp_files) for dozor_app on the dev stand server: the SQL allow list cannot bound generators (WITH RECURSIVE, regexp_matches, unnest of split text); statement_timeout is the only bound today (T-022 review round 2)"
       ],
       "evidence": [
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
@@ -1031,7 +1032,7 @@
         "packages/database/config/**",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
@@ -1055,9 +1056,10 @@
       ],
       "evidence": [
         "ec5f5e1 on the branch: 25 tables with FORCE RLS, 312 tests without and 950 with a database, up-down-up, gate GREEN in the branch (agent's report); continued after three shell parse errors without asking; two independent reviews with different scopes",
-        "incident 2026-12-01 21:40: test queries of the rework (generate_series in FROM, cancelled only on the client) filled the Docker disk to 101 GB and drive C to 0 bytes; the owner wiped Docker data and moved its disk to D: on 2026-12-02; slots t022, t022b, t022r, t072 are gone with it; branch f03f599 must not run its scopes and errors tests before the fix"
+        "incident 2026-12-01 21:40: test queries of the rework (generate_series in FROM, cancelled only on the client) filled the Docker disk to 101 GB and drive C to 0 bytes; the owner wiped Docker data and moved its disk to D: on 2026-12-02; slots t022, t022b, t022r, t072 are gone with it; branch f03f599 must not run its scopes and errors tests before the fix",
+        "merged b877b83; orchestrator full integration on 7fa5d1c 1152/1152; implementer 808/808 on the touched files at 96467da; on main 434 unit tests green, tsc clean"
       ],
-      "review": "round 1: isolation held up under live attack (no foreign row read or written); schema review I1-I10, isolation review: advisory locks through the guard",
+      "review": "accepted in round 3 (two reviews in round 1, one in rounds 2 and 3)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "agent-T-022",
@@ -1099,7 +1101,8 @@
         "views over the hypertable never join a FORCE RLS table as the owner (they would be empty) and are never owned by dozor_system or another BYPASSRLS role (one grant would show every company); constraints added to filled tables are checked under the frame that makes hidden rows an error; FOR UPDATE SKIP LOCKED by dozor_system: UPDATE on one harmless column only; Timescale chunk numbers differ after a rollback",
         "rounds table with a verdict column written with the cursor; an index on incidents.escalate_at for the escalation sweep (T-012 round 4)",
         "columns of core/incidents not in DATA_MODEL: incidents kind, agent_id, escalation_level, last_alert_at, maintenance, grouped_into, opened_round_at, closed_round_at; unique open index for agent incidents; incident_alerts.wake; cursor last_round_at; rounds at, deadline_at, expected; check_results round_at and a three-valued outcome",
-        "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)"
+        "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)",
+        "databases migrated before 96467da keep the old 0001-03 address CHECK: reset the slots and the long-lived dev databases before T-023 migrations (T-022 review round 3)"
       ],
       "evidence": [],
       "review": null,

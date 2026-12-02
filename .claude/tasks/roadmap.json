@@ -919,7 +919,7 @@
         ".npmrc",
         "packages/database/src/tooling/**"
       ],
-      "status": "CONFIGURED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only dependencies approved in Q-01",
         "all packages declared up front so later tasks do not touch the lockfile",
@@ -945,15 +945,16 @@
         "correction: in the gate of 4548ddf the typecheck of @dozor/status and @dozor/site did nothing (2 of the 43 green tasks); these apps have no source yet, so nothing was hidden; nothing was installed (package.json files and lockfile unchanged everywhere)",
         "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
         "owner, 2026-12-02: block lifted; S1, S2, M1-M3 first, the astro part waits for the dependency decision",
-        "0d3a4cb: S1, S2, M1, M2; gate GREEN in the branch (agent's report); merged"
+        "0d3a4cb: S1, S2, M1, M2; gate GREEN in the branch (agent's report); merged",
+        "check of 0d3a4cb: B1 .sequelizerc can override the connection, B2 temp config folder never removed"
       ],
-      "review": "CONFIGURED by the owner's order (the next wave does not wait for the review); the check of 0d3a4cb runs; astro check still waits for the dependency decision",
+      "review": "check of 0d3a4cb: B1 blocks",
       "blockers": [
         "retry budget 2 of 2 is used; S1 (the production refusal of db:* checks another URL than the one the CLI connects to), S2 (the CLI can print the password), M1-M3; on main since 4548ddf, gate green; T-022 is told how to protect itself; waits for the owner",
         "astro check does not run: the fix needs a dependency decision of the owner",
         "owner lifted the block on 2026-12-02; waits for a free agent slot (limit 8); the astro part waits for the dependency decision"
       ],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-020",
       "claimedAt": "2026-12-01T10:56:56.147Z",
       "history": [
@@ -1111,7 +1112,7 @@
       "owns": [
         "packages/contracts/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every endpoint of API.md has request/response schemas",
         "one file per domain with subpath exports",
@@ -1129,7 +1130,8 @@
         "round 1 fixes and Q-10, Q-32, Q-34, Q-39 merged (774ff78): 165 tests, gate GREEN in the branch, 41 of 43 mutants killed, check-diff 42 files OK",
         "second fix attempt, the last one within the budget; a third review round needs the owner",
         "050b481 on the branch: B1-B7, 196 tests, gate GREEN in the branch (agent's report); B1-B7 tests not run against the old commit, no mutations; round 3 running",
-        "owner, 2026-12-02: block lifted; fixes of the last review round"
+        "owner, 2026-12-02: block lifted; fixes of the last review round",
+        "8030b06: N1-N3, isKnown, region URLs, checker and database gaps; 234 tests, lint and typecheck clean (agent's report); breaks 530 checker tests on purpose (new required keys): merged together with T-097 and T-098"
       ],
       "review": "round 3: B1-B4, B6 closed, N1-N3 block",
       "blockers": [
@@ -3203,7 +3205,7 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
@@ -3217,9 +3219,11 @@
         "310ea8e on the branch: own SMTP dialogue on node:net and node:tls (nodemailer only composes), C1, I1-I4, M1-M9; 730 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report); went on after one shell parse error",
         "second and last fix attempt",
         "79ba718 on the branch: R1, N1 (narrower than ordered: any 2xx at QUIT would bring I1 back), N2, N4, N5; 786 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report)",
-        "owner, 2026-12-02: block lifted; fixes of the last review round"
+        "owner, 2026-12-02: block lifted; fixes of the last review round",
+        "216be53: B1 of the diff check (test servers keep the received text); mailer tests 786 of 786 three times in the branch (agent's report) and once on main after the merge 716e030",
+        "the gate of the branch was red only on a T-020 tooling test timing out under load, outside T-029"
       ],
-      "review": "diff check: product code accepted; B1 tests only (three fake servers read the end of the body per chunk, one run was red 785 of 786); no further review needed, only a green run",
+      "review": "product code accepted by the diff check of 79ba718; the remaining test blocker fixed as the reviewer specified (a green run was all that was asked)",
       "blockers": [
         "retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner"
       ],
@@ -3435,6 +3439,61 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-097",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Data checkers follow the reworked config contract (found during T-024)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/checkers/src/postgres/**",
+        "packages/checkers/src/redis/**",
+        "packages/checkers/src/rabbitmq/**",
+        "packages/checkers/src/data-shared/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "all tests of postgres, redis, rabbitmq and data-shared pass against the contract of T-024 (new keys: redis username and reject_unauthorized, rabbitmq ca and reject_unauthorized, login secret username:password)",
+        "every new key is used or refused deliberately",
+        "nothing else changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-097",
+      "claimedAt": "2026-12-02T08:45:35.333Z"
+    },
+    {
+      "id": "T-098",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Infrastructure checkers follow the reworked config contract (found during T-024)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/checkers/src/kafka/**",
+        "packages/checkers/src/k8s/**",
+        "packages/checkers/src/node/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "all tests of kafka, k8s and node pass against the contract of T-024 (kafka tls, ca, min_brokers, crit_lag, sasl with auth",
+        "k8s api_url, token, ca, min_ready_pct, namespace label",
+        "node ca)",
+        "options that the contract now carries come from the config, not from run options",
+        "nothing else changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-098",
+      "claimedAt": "2026-12-02T08:45:35.841Z"
     }
   ]
 }

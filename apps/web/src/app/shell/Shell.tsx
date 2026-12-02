@@ -1,5 +1,5 @@
 import { Banner } from '@dozor/ui/banner';
-import { IconButton } from '@dozor/ui/button';
+import { Button, IconButton } from '@dozor/ui/button';
 import { Drawer } from '@dozor/ui/drawer';
 import { IconRail, Sidebar, TopBar } from '@dozor/ui/shell';
 import { Tag } from '@dozor/ui/tag';
@@ -9,7 +9,8 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Outlet, useRouter } from '@tanstack/react-router';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { appMessages } from '../i18n/app-messages';
-import { PendingPage } from '../router/pages';
+import { reportError } from '../report';
+import { ErrorPage, PendingPage } from '../router/pages';
 import { usePageTitle } from '../router/title';
 import { useServices, useSessionState } from '../services';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
@@ -18,6 +19,17 @@ import { OnCall, PreferenceButtons } from './OnCall';
 import { Palette } from './Palette';
 import { ProfileMenu, Switcher } from './ScopeMenu';
 import { MAIN_ID } from '../router/RouteEffects';
+
+interface ScopeParts {
+  readonly user: string;
+  readonly company: string;
+  readonly role: string;
+  readonly unrestricted: boolean;
+  readonly env: string;
+}
+
+/** How long a switch may take before it counts as failed (a page chunk that never arrives). */
+const GATE_TIMEOUT_MS = 10_000;
 
 const PaletteContext = createContext<{ readonly open: () => void }>({ open: () => undefined });
 
@@ -97,31 +109,58 @@ export function Shell() {
   const drawerOpen = useRef(false);
   drawerOpen.current = drawer;
 
-  const companyId = state.status === 'authenticated' ? (state.company?.id ?? '') : '';
-  const envId = state.status === 'authenticated' ? (state.environment?.id ?? '') : '';
-  const scopeKey = `${companyId}:${envId}`;
-  // What is on screen belongs to `readyKey`. After a switch of company or environment the old page (its entity id, its form, its
-  // role) must not be shown under the new header: nothing is rendered until the guards have run again for the new scope.
-  const [readyKey, setReadyKey] = useState(scopeKey);
-  const authenticated = state.status === 'authenticated';
+  // WHO is looking, at WHICH company and environment, with WHICH rights. What is on screen belongs to `ready`: when any of these changes
+  // (a company or an environment is chosen, or a background probe finds another account or a changed role or scope) the old page, its
+  // entity id, its form and its data must not stay under the new header, and the guards must run again. Nothing is rendered until they have.
+  const auth = state.status === 'authenticated' ? state : null;
+  const parts: ScopeParts = {
+    user: auth?.snapshot.user.id ?? '',
+    company: auth?.company?.id ?? '',
+    role: auth?.company?.role ?? '',
+    unrestricted: auth?.company?.unrestrictedScope === true,
+    env: auth?.environment?.id ?? '',
+  };
+  const scopeKey = JSON.stringify(parts);
+  const [ready, setReady] = useState<{ key: string; parts: ScopeParts }>({ key: scopeKey, parts });
+  const [gateError, setGateError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  const authenticated = auth !== null;
   useEffect(() => {
     // Signed out or reloading: this is not a switch of scope, and the router is busy sending the user to sign-in with a return address.
-    if (!authenticated || readyKey === scopeKey) return undefined;
+    if (!authenticated || ready.key === scopeKey) return undefined;
     let cancelled = false;
-    const companyChanged = readyKey.split(':')[0] !== companyId;
-    // Another company: back to the start (nothing of the old one is meaningful). Another environment: out of an entity page
-    // (an id belongs to one environment) to the section it is in.
-    const target = companyChanged ? '/' : (modelRef.current.active?.to ?? '/');
-    void (async () => {
-      try {
-        await router.navigate({ to: target });
-        await router.invalidate();
-      } finally {
-        if (!cancelled) setReadyKey(scopeKey);
-      }
+    const now = partsRef.current;
+    // Another person or company: back to the start (nothing of the old one is meaningful). Another environment: out of an entity page
+    // (an id belongs to one environment) to the section it is in. Only a role or scope change: stay, the guards decide.
+    const target = ready.parts.user !== now.user || ready.parts.company !== now.company ? '/' : ready.parts.env !== now.env ? (modelRef.current.active?.to ?? '/') : null;
+    const work = (async () => {
+      if (target !== null) await router.navigate({ to: target });
+      await router.invalidate();
     })();
+    const timeout = new Promise<never>((_resolve, reject) => {
+      const timer = setTimeout(() => { reject(new Error('the page did not settle after the switch')); }, GATE_TIMEOUT_MS);
+      void work.finally(() => { clearTimeout(timer); }).catch(() => undefined);
+    });
+    Promise.race([work, timeout]).then(
+      () => {
+        if (cancelled) return;
+        setGateError(null);
+        setReady({ key: scopeKey, parts: now });
+      },
+      (error: unknown) => {
+        // NOT opened on the old page: the user sees a failure with a retry, never the old company's page under the new header.
+        reportError(error);
+        if (!cancelled) setGateError(error);
+      },
+    );
     return () => { cancelled = true; };
-  }, [router, readyKey, scopeKey, companyId, authenticated]);
+  }, [router, ready, scopeKey, authenticated, attempt]);
+  // A choice made inside the drawer ends with the drawer closed (the page behind it is being replaced).
+  useEffect(() => {
+    setDrawer(false);
+  }, [scopeKey]);
   useEffect(() => {
     if (layout !== 'narrow') setDrawer(false);
   }, [layout]);
@@ -147,10 +186,17 @@ export function Shell() {
   const main = (
     <main id={MAIN_ID} tabIndex={-1} className="app-main">
       {failed > 0 && (
-        <Banner tone="notice" icon={<Warning size={18} />} title={t('brokenFeatures', { count: failed })} />
+        <Banner
+          tone="notice"
+          icon={<Warning size={18} />}
+          title={t('brokenFeatures', { count: failed })}
+          action={<Button variant="secondary" onClick={() => { window.location.reload(); }}>{t('reload')}</Button>}
+        />
       )}
-      {readyKey === scopeKey ? (
-        <Fragment key={readyKey}>
+      {gateError !== null ? (
+        <ErrorPage error={gateError} reset={() => { setGateError(null); setAttempt((n) => n + 1); }} />
+      ) : ready.key === scopeKey ? (
+        <Fragment key={ready.key}>
           <Outlet />
         </Fragment>
       ) : (
@@ -183,8 +229,7 @@ export function Shell() {
               />
             )}
             {main}
-            {/* in every layout, so that the actions are not remounted (and lose their state) when the window crosses 768px */}
-            <div ref={setSlot} className="app-bottom-slot" />
+            {layout === 'narrow' && <div ref={setSlot} className="app-bottom-slot" />}
           </div>
           {layout === 'narrow' && (
             <Drawer

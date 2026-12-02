@@ -1,23 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerEvent } from './contracts';
 import { ENV, FakeSocket, ORG, OTHER_ENV, SERVICE, serviceState } from './fakes';
-import { DEFAULT_BACKOFF, STABLE_OPEN_MS, SocketClient, backoffDelay } from './socket';
+import { DEFAULT_BACKOFF, MIN_RECONNECT_MS, STABLE_OPEN_MS, SocketClient, backoffDelay } from './socket';
 
 describe('backoffDelay', () => {
   it('grows exponentially, is capped, and stays within [half, full] of the step (jitter)', () => {
     const lo = (n: number) => backoffDelay(n, DEFAULT_BACKOFF, () => 0);
     const hi = (n: number) => backoffDelay(n, DEFAULT_BACKOFF, () => 1);
-    expect([lo(0), hi(0)]).toEqual([500, 1000]);
-    expect([lo(1), hi(1)]).toEqual([1000, 2000]);
-    expect([lo(3), hi(3)]).toEqual([4000, 8000]);
-    expect([lo(10), hi(10)]).toEqual([15_000, 30_000]);
-    expect(hi(1000)).toBe(30_000);
+    // R2-8: the first delay is anywhere in 0-10 s (full jitter, at least MIN_RECONNECT_MS), not 0.5-1 s: after a deploy every client
+    // is disconnected at the same moment
+    expect([lo(0), hi(0)]).toEqual([MIN_RECONNECT_MS, 10_000]);
+    expect([lo(1), hi(1)]).toEqual([MIN_RECONNECT_MS, 20_000]);
+    expect([lo(3), hi(3)]).toEqual([MIN_RECONNECT_MS, 60_000]);
+    expect([lo(10), hi(10)]).toEqual([MIN_RECONNECT_MS, 60_000]);
+    expect(hi(1000)).toBe(60_000);
+    expect(backoffDelay(0, DEFAULT_BACKOFF, () => 0.5)).toBe(5000);
   });
 
   it('a random() outside [0,1] or a negative attempt cannot give a nonsense delay', () => {
-    expect(backoffDelay(0, DEFAULT_BACKOFF, () => 7)).toBe(1000);
-    expect(backoffDelay(0, DEFAULT_BACKOFF, () => -3)).toBe(500);
-    expect(backoffDelay(-5, DEFAULT_BACKOFF, () => Number.NaN)).toBeGreaterThanOrEqual(500);
+    expect(backoffDelay(0, DEFAULT_BACKOFF, () => 7)).toBe(10_000);
+    expect(backoffDelay(0, DEFAULT_BACKOFF, () => -3)).toBe(MIN_RECONNECT_MS);
+    expect(backoffDelay(-5, DEFAULT_BACKOFF, () => Number.NaN)).toBe(10_000);
   });
 });
 
@@ -94,12 +97,12 @@ describe('SocketClient', () => {
     c.start();
     sockets[0]?.drop();
     expect(c.getStatus()).toBe('waiting');
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(9999);
     expect(sockets).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(2);
     sockets[1]?.drop();
-    vi.advanceTimersByTime(1999);
+    vi.advanceTimersByTime(19_999);
     expect(sockets).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(3);
@@ -113,24 +116,24 @@ describe('SocketClient', () => {
     c.start();
     sockets[0]?.open();
     sockets[0]?.drop();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(10_000);
     expect(sockets).toHaveLength(2);
     sockets[1]?.open();
     sockets[1]?.drop();
-    vi.advanceTimersByTime(1999);
+    vi.advanceTimersByTime(19_999);
     expect(sockets).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(3);
     sockets[2]?.open();
     sockets[2]?.drop();
-    vi.advanceTimersByTime(3999);
+    vi.advanceTimersByTime(39_999);
     expect(sockets).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(4);
     sockets[3]?.open();
     vi.advanceTimersByTime(STABLE_OPEN_MS);
     sockets[3]?.drop();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(10_000);
     expect(sockets).toHaveLength(5);
   });
 
@@ -142,7 +145,7 @@ describe('SocketClient', () => {
     sockets[0]?.open();
     expect(resyncs).toBe(1);
     sockets[0]?.drop();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(10_000);
     sockets[1]?.open();
     expect(resyncs).toBe(2);
     expect(JSON.parse(sockets[1]?.sent[0] ?? 'null')).toMatchObject({ type: 'subscribe' });
@@ -152,7 +155,7 @@ describe('SocketClient', () => {
     const c = client();
     c.start();
     sockets[0]?.drop();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(10_000);
     sockets[1]?.open();
     expect(resyncs).toBe(1);
   });
@@ -204,7 +207,7 @@ describe('SocketClient', () => {
       const c = client();
       c.start();
       sockets[0]?.drop(code);
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(10_000);
       expect(sockets, String(code)).toHaveLength(2);
       c.stop();
     }
@@ -225,9 +228,9 @@ describe('SocketClient', () => {
     });
     c.start();
     expect(errors).toHaveLength(1);
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(10_000);
     expect(errors).toHaveLength(2);
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(20_000);
     expect(sockets).toHaveLength(1);
     expect(c.getStatus()).toBe('connecting');
   });
@@ -244,7 +247,7 @@ describe('SocketClient', () => {
     c.start();
     sockets[0]?.onerror?.();
     sockets[0]?.drop();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(10_000);
     expect(sockets).toHaveLength(2);
   });
 });

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setErrorSink } from '../report';
 import type { ApiClient } from '../api/client';
 import { ApiError, NetworkError } from '../api/errors';
 import { canAccess, canWithRole } from './access';
@@ -77,6 +78,80 @@ describe('SessionStore', () => {
     const failing = new SessionStore(createFakeBootstrap({ error: new NetworkError(new Error('x')) }), localStorage);
     await failing.load();
     expect(failing.getState().status).toBe('error');
+  });
+
+  // B1: a probe that FAILED (not a 401) must not replace the panel with an error screen
+  it('a failed background probe keeps the session, the page and the choice, and is reported; the first load still shows the error', async () => {
+    const reported: unknown[] = [];
+    const previous = setErrorSink((e) => reported.push(e));
+    try {
+      const fake = createFakeBootstrap();
+      const store = new SessionStore(fake, localStorage);
+      await store.load();
+      const before = store.getState();
+      fake.state.error = new NetworkError(new Error('offline'));
+      await store.load();
+      expect(store.getState()).toBe(before);
+      expect(reported).toHaveLength(1);
+      // the next probe that works carries on
+      delete fake.state.error;
+      await store.load();
+      expect(store.getState().status).toBe('authenticated');
+      // while the first load has nothing to keep: an error
+      const first = new SessionStore(createFakeBootstrap({ error: new NetworkError(new Error('x')) }), localStorage);
+      await first.load();
+      expect(first.getState().status).toBe('error');
+      // a real 401 during a probe still signs out
+      fake.state.signedOut = true;
+      await store.load();
+      expect(store.getState().status).toBe('signed-out');
+    } finally {
+      setErrorSink(previous);
+    }
+  });
+
+  // B2: the stored scope is shared by every tab of the browser; a probe must never move THIS tab to the choice of another one
+  it('a probe keeps the company and environment of THIS tab; storage is read only by the first load', async () => {
+    const tabA = new SessionStore(createFakeBootstrap(), localStorage);
+    const tabB = new SessionStore(createFakeBootstrap(), localStorage);
+    await tabA.load();
+    await tabB.load();
+    tabA.select('c-acme', 'e-stage');
+    tabB.select('c-acme', 'e-prod');
+    expect(JSON.parse(localStorage.getItem(SCOPE_STORAGE_KEY) ?? 'null')).toEqual({ companyId: 'c-acme', envId: 'e-prod' });
+    await tabA.load();
+    const a = tabA.getState();
+    expect(a.status === 'authenticated' && a.environment?.key).toBe('staging');
+    tabB.select('c-padel', null);
+    await tabA.load();
+    const a2 = tabA.getState();
+    expect(a2.status === 'authenticated' && a2.company?.id).toBe('c-acme');
+    expect(a2.status === 'authenticated' && a2.environment?.key).toBe('staging');
+    // a tab that opens now starts from the stored choice
+    const tabC = new SessionStore(createFakeBootstrap(), localStorage);
+    await tabC.load();
+    const c = tabC.getState();
+    expect(c.status === 'authenticated' && c.company?.id).toBe('c-padel');
+  });
+
+  it('with storage blocked (null) a probe keeps the choice instead of resetting it to the first company', async () => {
+    const store = new SessionStore(createFakeBootstrap(), null);
+    await store.load();
+    store.select('c-padel', null);
+    await store.load();
+    const state = store.getState();
+    expect(state.status === 'authenticated' && state.company?.id).toBe('c-padel');
+  });
+
+  it('a company that disappeared from the snapshot falls back to a valid one even though the tab was on it', async () => {
+    const fake = createFakeBootstrap();
+    const store = new SessionStore(fake, null);
+    await store.load();
+    store.select('c-padel', null);
+    fake.state.snapshot = { ...FAKE_SNAPSHOT, companies: FAKE_SNAPSHOT.companies.filter((c) => c.id !== 'c-padel') };
+    await store.load();
+    const state = store.getState();
+    expect(state.status === 'authenticated' && state.company?.id).toBe('c-acme');
   });
 
   it('markSignedOut drops the session at once, is idempotent, and notifies once', async () => {

@@ -26,14 +26,9 @@ function str(v: unknown): string | null {
 }
 
 export function parseUser(raw: unknown): SessionUser {
-  if (!isRecord(raw)) throw invalid('/me');
-  const id = str(raw['id']);
-  const email = str(raw['email']);
-  const locale = str(raw['locale']);
-  const timezone = str(raw['timezone']);
-  const name = raw['name'] === null ? null : str(raw['name']);
-  if (id === null || email === null || locale === null || timezone === null || (name === null && raw['name'] !== null)) throw invalid('/me');
-  return { id, email, name, locale, timezone };
+  const me = parseMeResponse(raw);
+  if (me === null) throw invalid('/me');
+  return { id: me.id, email: me.email, name: me.name, locale: me.locale, timezone: me.timezone };
 }
 
 function parseEnvironment(raw: unknown): SessionEnvironment {
@@ -66,7 +61,7 @@ export function createHttpBootstrap(options: HttpBootstrapOptions): SessionBoots
   return {
     async load(signal) {
       // The session probe: its 401 is the answer "not signed in", not a lost session, so it does not fire the global handler.
-      const user = await client.request({ path: '/me', signal, parse: (raw) => parseUser(parseMeResponse(raw)), skipUnauthenticatedHandler: true });
+      const user = await client.request({ path: '/me', signal, parse: parseUser, skipUnauthenticatedHandler: true });
       const companies = await client.request({ path: companiesPath, signal, parse: parseCompanies });
       return { user, companies };
     },

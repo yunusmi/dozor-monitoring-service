@@ -295,6 +295,24 @@ describe('outcome of an unsafe request that is not known', () => {
     expect(error instanceof Error ? error.cause : null).toBeInstanceOf(TypeError);
   });
 
+  // R2-1: the foundation's own bootstrap parser throws ApiError(invalid_response); features copy that style. A POST whose 2xx answer
+  // fails to parse that way has still been applied, so the key must not be renewed.
+  it('a parser that throws an ApiError of its own on a 2xx answer of a POST still marks it "may have been applied"', async () => {
+    const { client } = setup(() => json(201, { odd: true }));
+    const parser = () => { throw new ApiError({ code: 'invalid_response', status: 200, message: 'unexpected shape' }); };
+    const post = await client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, parse: parser }).catch((e: unknown) => e);
+    expect(post).toMatchObject({ name: 'ApiError', code: 'invalid_response', mayHaveBeenApplied: true });
+    expect(keyIsSettled(post)).toBe(false);
+    const get = await client.request({ path: '/x', parse: parser }).catch((e: unknown) => e);
+    expect(get).toMatchObject({ mayHaveBeenApplied: false });
+  });
+
+  it('408 and 5xx are not settled (a gateway gave up waiting: the request may have been processed)', () => {
+    expect(keyIsSettled(new ApiError({ code: 'unavailable', status: 408, message: 'm' }))).toBe(false);
+    expect(keyIsSettled(new ApiError({ code: 'unavailable', status: 503, message: 'm' }))).toBe(false);
+    expect(keyIsSettled(new ApiError({ code: 'validation_failed', status: 400, message: 'm' }))).toBe(true);
+  });
+
   it('keyIsSettled: renew the key only when the action is known to be over', () => {
     expect(keyIsSettled()).toBe(true);
     expect(keyIsSettled(new ApiError({ code: 'validation_failed', status: 422, message: 'm' }))).toBe(true);
@@ -323,6 +341,39 @@ describe('browsers without AbortSignal.any', () => {
     } finally {
       if (original) Object.defineProperty(AbortSignal, 'any', original);
     }
+  });
+});
+
+// R2-2: nothing that was asked under a session that is over may be delivered, not even a 200
+describe('answers of a session that is over', () => {
+  it('a 200 that arrives after sign-out (endSession) or after another sign-in (resetSession) is dropped, not handed to the caller', async () => {
+    const releases: Array<() => void> = [];
+    const { client } = setup(() => new Promise<Response>((resolve) => { releases.push(() => { resolve(json(200, { owner: 'alice' })); }); }));
+    const onSuccess = vi.fn();
+    const beforeSignOut = client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, parse: identity }).then(onSuccess, (e: unknown) => e);
+    client.endSession();
+    releases[0]?.();
+    expect(await beforeSignOut).toBeInstanceOf(AbortedError);
+    expect(onSuccess).not.toHaveBeenCalled();
+
+    const beforeSignIn = client.request({ path: '/y', parse: identity }).then(onSuccess, (e: unknown) => e);
+    client.resetSession();
+    releases[1]?.();
+    expect(await beforeSignIn).toBeInstanceOf(AbortedError);
+    expect(onSuccess).not.toHaveBeenCalled();
+
+    const fresh = client.request({ path: '/z', parse: identity });
+    releases[2]?.();
+    await expect(fresh).resolves.toEqual({ owner: 'alice' });
+  });
+
+  it('an error answer of the old session (a 500, a 403) is dropped the same way', async () => {
+    const releases: Array<() => void> = [];
+    const { client } = setup(() => new Promise<Response>((resolve) => { releases.push(() => { resolve(json(500, { error: { code: 'internal', message: 'm' } })); }); }));
+    const pending = client.request({ path: '/x', parse: identity }).catch((e: unknown) => e);
+    client.endSession();
+    releases[0]?.();
+    expect(await pending).toBeInstanceOf(AbortedError);
   });
 });
 

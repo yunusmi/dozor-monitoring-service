@@ -2,7 +2,7 @@
 // When the package changes, only this file changes. Everything else in the app imports from here.
 import { ERROR_CODES, IdempotencyKey, toClient } from '@dozor/contracts/common';
 import { Me } from '@dozor/contracts/me';
-import { WS_EVENT_TYPES, parseServerEvent } from '@dozor/contracts/ws';
+import { MAX_WS_ENVS, WS_EVENT_TYPES, parseServerEvent, type ServerEvent } from '@dozor/contracts/ws';
 
 /** Closed list of machine-readable error codes of the server. */
 export const KNOWN_ERROR_CODES: readonly string[] = ERROR_CODES;
@@ -10,28 +10,17 @@ export type KnownErrorCode = (typeof ERROR_CODES)[number];
 
 export const KNOWN_WS_EVENT_TYPES: readonly string[] = WS_EVENT_TYPES;
 
-/** What the client needs from any server event: the contract hands over the tolerant (open) form as `unknown`, so it is narrowed here. */
-export interface ServerEvent {
-  readonly type: string;
-  readonly org_id: string;
-  readonly env_id: string | null;
-}
+/** How many environments one subscription may name (the WebSocket contract). */
+export const MAX_SUBSCRIBED_ENVS: number = MAX_WS_ENVS;
 
-export function toServerEvent(event: unknown): ServerEvent | null {
-  if (typeof event !== 'object' || event === null) return null;
-  if (!('type' in event) || !('org_id' in event) || !('env_id' in event)) return null;
-  const { type, org_id, env_id } = event;
-  if (typeof type !== 'string' || typeof org_id !== 'string') return null;
-  if (env_id !== null && typeof env_id !== 'string') return null;
-  return { type, org_id, env_id };
-}
-
+/** A parsed server event in the open form of the contract (an enum value added later stays a string). */
+export type { ServerEvent };
 export { parseServerEvent };
 
 const CLIENT_ME = toClient(Me);
 
-/** Validates a `GET /me` answer with the tolerant client schema (an enum value added later does not fail it); null when malformed. */
-export function parseMeResponse(raw: unknown): unknown {
+/** `GET /me` as the tolerant client schema reads it (typed by the contract); null when the answer does not match. */
+export function parseMeResponse(raw: unknown) {
   const parsed = CLIENT_ME.safeParse(raw);
   return parsed.success ? parsed.data : null;
 }

@@ -1,4 +1,5 @@
 import { isAbort, isApiError } from '../api/errors';
+import { reportError } from '../report';
 import type { SessionBootstrap, SessionCompany, SessionEnvironment, SessionSnapshot } from './types';
 
 export type SessionState =
@@ -92,11 +93,22 @@ export class SessionStore {
       if (generation !== this.generation) return;
       this.snapshot = snapshot;
       this.lastLoadedAt = Date.now();
-      this.applySnapshot(readScope(this.storage));
+      // The choice of THIS tab stays: the stored scope is shared by every tab of the browser, so it is read only when there is no
+      // choice yet (the first load); a later probe must never move this tab to the company or environment another tab picked.
+      this.applySnapshot(this.currentScope() ?? readScope(this.storage));
     } catch (error) {
       if (generation !== this.generation || isAbort(error) || controller.signal.aborted) return;
-      this.snapshot = null;
-      this.set(isApiError(error, 'unauthenticated') ? { status: 'signed-out' } : { status: 'error', error });
+      if (isApiError(error, 'unauthenticated')) {
+        this.snapshot = null;
+        this.set({ status: 'signed-out' });
+      } else if (this.state.status === 'authenticated') {
+        // A background probe that FAILED (network, 5xx, a laptop waking up) says nothing about the session: the panel, its page and
+        // its unsaved input stay; the failure is reported and the next probe tries again.
+        reportError(error);
+      } else {
+        this.snapshot = null;
+        this.set({ status: 'error', error });
+      }
     }
   }
 
@@ -116,6 +128,13 @@ export class SessionStore {
     } catch {
       // storage is blocked: the choice lasts until reload
     }
+  }
+
+  /** The company and environment this tab is on, while it is signed in. */
+  private currentScope(): StoredScope | null {
+    const state = this.state;
+    if (state.status !== 'authenticated' || state.company === null) return null;
+    return { companyId: state.company.id, envId: state.environment?.id ?? null };
   }
 
   private applySnapshot(stored: StoredScope | null): void {

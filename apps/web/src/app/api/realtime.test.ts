@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENV, FakeChannelHub, FakeLocks, FakeSocket, FakeVisibility, ORG, OTHER_ENV, SERVICE, serviceState } from './fakes';
 import { InvalidationBatcher } from './invalidation';
 import { queryKey } from './keys';
-import { startRealtime, type Realtime, type RealtimeOptions } from './realtime';
+import { realtimeName, startRealtime, type Realtime, type RealtimeOptions } from './realtime';
 
 const scope = { orgId: ORG, envId: ENV } as const;
 const keys = {
@@ -265,16 +265,90 @@ describe('startRealtime: events invalidate the right queries', () => {
     rt.stop();
   });
 
-  it('a refusal of the subscription is handed to the owner (to re-probe the session), the socket stays stopped', async () => {
+  // CHANGED (was: "the socket stays stopped"): a socket that stayed stopped while the tab kept the lock left EVERY tab of the browser
+  // without live updates until a reload, with nothing on screen saying so.
+  it('a refusal is handed to the owner, the tab lets go of the lock, and retries slowly with jitter (not at once, not never)', async () => {
     const qc = seededClient();
     const sockets: FakeSocket[] = [];
     const onRejected = vi.fn();
-    const rt = startRealtime(base(qc, sockets, { onRejected }));
+    const locks = new FakeLocks();
+    const hub = new FakeChannelHub();
+    const rt = startRealtime(base(qc, sockets, { onRejected, locks, createChannel: hub.create, refusalRetryMs: 60_000 }));
+    await vi.advanceTimersByTimeAsync(0);
     sockets[0]?.open();
     sockets[0]?.drop(4403);
-    await vi.advanceTimersByTimeAsync(120_000);
     expect(onRejected).toHaveBeenCalledTimes(1);
+    expect(rt.isLeader()).toBe(false);
+    await vi.advanceTimersByTimeAsync(29_000);
     expect(sockets).toHaveLength(1);
+    // random() = 0 gives the shortest retry: half of 60 s
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sockets).toHaveLength(2);
+    expect(rt.isLeader()).toBe(true);
+    rt.stop();
+  });
+
+  it('while one tab is refused another tab can take the lock and keep the browser live', async () => {
+    const sockets: FakeSocket[] = [];
+    const locks = new FakeLocks();
+    const hub = new FakeChannelHub();
+    const a = startRealtime(base(seededClient(), sockets, { locks, createChannel: hub.create, refusalRetryMs: 600_000 }));
+    const b = startRealtime(base(seededClient(), sockets, { locks, createChannel: hub.create }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.isLeader()).toBe(true);
+    sockets[0]?.open();
+    sockets[0]?.drop(1008);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(a.isLeader()).toBe(false);
+    expect(b.isLeader()).toBe(true);
+    expect(sockets).toHaveLength(2);
+    a.stop();
+    b.stop();
+  });
+
+  it('the retry count survives a restart of the connection (the environment list changed): the delay keeps growing', async () => {
+    const sockets: FakeSocket[] = [];
+    const refusals = { count: 0 };
+    const first = startRealtime(base(seededClient(), sockets, { refusals, refusalRetryMs: 10_000 }));
+    sockets[0]?.open();
+    sockets[0]?.drop(4403);
+    expect(refusals.count).toBe(1);
+    first.stop();
+    const second = startRealtime(base(seededClient(), sockets, { refusals, refusalRetryMs: 10_000 }));
+    sockets[1]?.open();
+    sockets[1]?.drop(4403);
+    expect(refusals.count).toBe(2);
+    // the second refusal waits 20 s (x0.5 with random 0 = 10 s), not 10 s (5 s): the counter was not reset
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(sockets).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sockets).toHaveLength(3);
+    second.stop();
+  });
+
+  it('the retry delay is capped (5 minutes) however many refusals there were', async () => {
+    const sockets: FakeSocket[] = [];
+    const refusals = { count: 40 };
+    const rt = startRealtime(base(seededClient(), sockets, { refusals, refusalRetryMs: 60_000, random: () => 1 }));
+    sockets[0]?.open();
+    sockets[0]?.drop(4403);
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sockets).toHaveLength(2);
+    rt.stop();
+  });
+
+  // R2-8: after a deploy every client reconnects at once and every tab asks for the full refetch
+  it('the full refetch after an open waits a random time (0-3 s), it is not immediate', async () => {
+    const qc = seededClient();
+    const sockets: FakeSocket[] = [];
+    const rt = startRealtime(base(qc, sockets, { random: () => 0.9 }));
+    sockets[0]?.open();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(stale(qc)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stale(qc).length).toBeGreaterThan(3);
     rt.stop();
   });
 });
@@ -442,12 +516,13 @@ describe('startRealtime: several tabs, one socket', () => {
 
   it('ignores a garbage message on the channel', async () => {
     const hub = new FakeChannelHub();
-    const spy = hub.create('dozor-ws:' + ORG);
+    const spy = hub.create(realtimeName(ORG, [ENV]));
     const sockets: FakeSocket[] = [];
     const [a] = tabs(1, { locks: new FakeLocks(), hub, sockets });
     await vi.advanceTimersByTimeAsync(0);
     spy.postMessage({ kind: 'invalidate', resources: 5, envId: 1, slow: false });
-    spy.postMessage({ kind: 'invalidate', resources: 'all', envId: null });
+    spy.postMessage({ kind: 'invalidate', resources: 'all' });
+    spy.postMessage({ kind: 'other', resources: 'all', envId: null });
     spy.postMessage('x');
     spy.postMessage(null);
     await vi.advanceTimersByTimeAsync(300);
@@ -502,5 +577,79 @@ describe('startRealtime survives failures', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets).toHaveLength(1);
     expect(second.isLeader()).toBe(false);
+  });
+});
+
+describe('names of the lock and the channel (R2-3, minor 8)', () => {
+  it('tabs that know different environment lists do not share a leader, so one cannot starve the other', async () => {
+    const sockets: FakeSocket[] = [];
+    const locks = new FakeLocks();
+    const hub = new FakeChannelHub();
+    const a = startRealtime({ ...base(seededClient(), sockets), envIds: [ENV, OTHER_ENV], locks, createChannel: hub.create });
+    const b = startRealtime({ ...base(seededClient(), sockets), envIds: [ENV], locks, createChannel: hub.create });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.isLeader()).toBe(true);
+    expect(b.isLeader()).toBe(true);
+    expect(sockets).toHaveLength(2);
+    expect(JSON.parse(sockets[0]?.sent[0] ?? 'null')).toBeNull();
+    sockets[0]?.open();
+    sockets[1]?.open();
+    expect(JSON.parse(sockets[0]?.sent[0] ?? '{}')).toMatchObject({ env_ids: [ENV, OTHER_ENV] });
+    expect(JSON.parse(sockets[1]?.sent[0] ?? '{}')).toMatchObject({ env_ids: [ENV] });
+    a.stop();
+    b.stop();
+  });
+
+  it('the same list in another order is the same name (one leader)', async () => {
+    const sockets: FakeSocket[] = [];
+    const locks = new FakeLocks();
+    const hub = new FakeChannelHub();
+    const a = startRealtime({ ...base(seededClient(), sockets), envIds: [ENV, OTHER_ENV], locks, createChannel: hub.create });
+    const b = startRealtime({ ...base(seededClient(), sockets), envIds: [OTHER_ENV, ENV], locks, createChannel: hub.create });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    expect(a.isLeader() !== b.isLeader()).toBe(true);
+    a.stop();
+    b.stop();
+  });
+
+  it('the names carry a version, the org and the sorted list', () => {
+    expect(realtimeName('o1', ['b', 'a'])).toBe('dozor-ws-v1:o1:a,b');
+  });
+
+  // R2-4: a tab that comes back to a company while another tab leads got its events from that tab only: nobody told THIS tab
+  it('a tab that queues behind another leader refetches everything once (what it missed while away)', async () => {
+    const sockets: FakeSocket[] = [];
+    const locks = new FakeLocks();
+    const hub = new FakeChannelHub();
+    const leader = startRealtime(base(seededClient(), sockets, { locks, createChannel: hub.create }));
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0]?.open();
+    // the leader's own resync is over before the other tab appears: what follows is only what THIS tab asks for itself
+    await vi.advanceTimersByTimeAsync(5000);
+    const qc = seededClient();
+    const follower = startRealtime(base(qc, sockets, { locks, createChannel: hub.create }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(follower.isLeader()).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(stale(qc).length).toBeGreaterThan(3);
+    leader.stop();
+    follower.stop();
+  });
+
+  it('a channel message without the optional "slow" is an ordinary message; a message with a wrong "slow" is ignored', async () => {
+    const hub = new FakeChannelHub();
+    const qc = seededClient();
+    const sockets: FakeSocket[] = [];
+    const rt = startRealtime({ ...base(qc, sockets), createChannel: hub.create });
+    const other = hub.create(realtimeName(ORG, [ENV]));
+    other.postMessage({ kind: 'invalidate', resources: ['services'], envId: ENV });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(stale(qc).sort()).toEqual(['companyWide', 'services']);
+    seed(qc);
+    other.postMessage({ kind: 'invalidate', resources: ['services'], envId: ENV, slow: 'yes' });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(stale(qc)).toEqual([]);
+    rt.stop();
   });
 });

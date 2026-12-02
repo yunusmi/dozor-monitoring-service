@@ -14,6 +14,10 @@ describe('routes versus the minRole of the API they call', () => {
     expect(routeCoversEndpoint({ kind: 'signed-in' }, 'viewer')).toBe(false);
     expect(routeCoversEndpoint({ kind: 'public' }, 'viewer')).toBe(false);
     expect(routeCoversEndpoint({ kind: 'public' }, null)).toBe(true);
+    // the level "signed in, no company" (orgs.create, me.*) is separate from viewer
+    expect(routeCoversEndpoint({ kind: 'signed-in' }, 'user')).toBe(true);
+    expect(routeCoversEndpoint({ kind: 'role', minRole: 'viewer' }, 'user')).toBe(true);
+    expect(routeCoversEndpoint({ kind: 'public' }, 'user')).toBe(false);
   });
 
   it('the contracts carry a minRole per endpoint', () => {

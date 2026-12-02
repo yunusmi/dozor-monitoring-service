@@ -47,6 +47,15 @@ export interface RealtimeOptions {
   slowWindowMs?: number;
   resyncMinMs?: number;
   stableMs?: number;
+  /** Up to this long a (re)connection waits before it asks for the full refetch (0-3 s): after a deploy every tab would otherwise refetch at once. */
+  resyncJitterMs?: number;
+  /**
+   * Counts the refusals of the server (close 1008/4401/4403) and survives a restart of this connection (the owner restarts it when
+   * the environment list changes), so that the slow retry keeps growing instead of starting over.
+   */
+  refusals?: { count: number };
+  /** Delay of the first retry after a refusal (default 60 s, doubling, capped at 5 minutes, jittered). */
+  refusalRetryMs?: number;
   onStatus?: (status: SocketStatus) => void;
   /** The server refused the subscription: the owner re-probes the session. */
   onRejected?: () => void;
@@ -57,6 +66,18 @@ export interface RealtimeOptions {
 
 export const DEFAULT_HIDDEN_GRACE_MS = 60_000;
 export const DEFAULT_RESYNC_MIN_MS = 10_000;
+export const DEFAULT_RESYNC_JITTER_MS = 3000;
+export const DEFAULT_REFUSAL_RETRY_MS = 60_000;
+export const MAX_REFUSAL_RETRY_MS = 300_000;
+
+/**
+ * Names of the lock and the channel. They carry the sorted list of environments: two tabs that know different lists (one has just
+ * learnt of a new environment) must not share a leader whose subscription covers only one of the lists. `v1` is the message
+ * version: tabs of an older build ignore each other instead of misreading messages.
+ */
+export function realtimeName(orgId: string, envIds: readonly string[]): string {
+  return `dozor-ws-v1:${orgId}:${[...envIds].sort().join(',')}`;
+}
 
 interface Message {
   kind: 'invalidate';
@@ -66,13 +87,15 @@ interface Message {
 }
 
 function isMessage(value: unknown): value is Message {
-  if (typeof value !== 'object' || value === null || !('kind' in value) || !('resources' in value) || !('envId' in value) || !('slow' in value)) return false;
-  const { kind, resources, envId, slow } = value;
+  if (typeof value !== 'object' || value === null || !('kind' in value) || !('resources' in value) || !('envId' in value)) return false;
+  const { kind, resources, envId } = value;
+  // `slow` is optional on the wire: a message without it is an ordinary one
+  const slowOk = !('slow' in value) || typeof value.slow === 'boolean';
   return (
     kind === 'invalidate' &&
     (resources === 'all' || (Array.isArray(resources) && resources.every((r) => typeof r === 'string'))) &&
     (envId === null || typeof envId === 'string') &&
-    typeof slow === 'boolean'
+    slowOk
   );
 }
 
@@ -83,7 +106,10 @@ export interface Realtime {
 
 export function startRealtime(opts: RealtimeOptions): Realtime {
   const batcher = new InvalidationBatcher(opts.queryClient, opts.orgId, opts.batchWindowMs, opts.slowWindowMs);
-  const channel = opts.createChannel?.(`dozor-ws:${opts.orgId}`) ?? null;
+  const name = realtimeName(opts.orgId, opts.envIds);
+  const channel = opts.createChannel?.(name) ?? null;
+  const random = opts.random ?? Math.random;
+  const refusals = opts.refusals ?? { count: 0 };
   const grace = opts.hiddenGraceMs ?? DEFAULT_HIDDEN_GRACE_MS;
   const resyncMin = opts.resyncMinMs ?? DEFAULT_RESYNC_MIN_MS;
   let leader = false;
@@ -93,6 +119,7 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
   let waiting: AbortController | null = null;
   let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
   let resyncTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastResync = Number.NEGATIVE_INFINITY;
   let hiddenSince: number | null = opts.visibility.isHidden() ? Date.now() : null;
 
@@ -103,25 +130,24 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
     channel?.postMessage(message);
   };
 
-  /** Refetch everything, at most once per `resyncMin`; a request inside the interval is delayed to its end (not dropped). */
+  /**
+   * Refetch everything: at most once per `resyncMin`, and never at the very moment of the (re)connection: a random wait spreads the
+   * tabs of all clients out after a deploy. A request while one is pending joins it (nothing is dropped, nothing is doubled).
+   */
   const requestResync = (): void => {
-    const wait = lastResync + resyncMin - Date.now();
-    if (wait <= 0) {
+    if (resyncTimer !== undefined) return;
+    const wait = Math.max(0, lastResync + resyncMin - Date.now()) + random() * (opts.resyncJitterMs ?? DEFAULT_RESYNC_JITTER_MS);
+    resyncTimer = setTimeout(() => {
+      resyncTimer = undefined;
       lastResync = Date.now();
-      shared({ resources: 'all', envId: null });
-    } else if (resyncTimer === undefined) {
-      resyncTimer = setTimeout(() => {
-        resyncTimer = undefined;
-        lastResync = Date.now();
-        if (!stopped) shared({ resources: 'all', envId: null });
-      }, wait);
-    }
+      if (!stopped) shared({ resources: 'all', envId: null });
+    }, wait);
   };
 
   if (channel) {
     channel.onmessage = (event) => {
       if (isMessage(event.data)) {
-        local({ resources: event.data.resources === 'all' ? 'all' : new Set(event.data.resources), envId: event.data.envId, slow: event.data.slow });
+        local({ resources: event.data.resources === 'all' ? 'all' : new Set(event.data.resources), envId: event.data.envId, slow: event.data.slow === true });
       }
     };
   }
@@ -137,7 +163,7 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
       random: opts.random ?? Math.random,
       ...(opts.stableMs === undefined ? {} : { stableMs: opts.stableMs }),
       onStatus: (s) => opts.onStatus?.(s),
-      onRejected: () => { opts.onRejected?.(); },
+      onRejected: () => { refused(); },
       onError: report,
       onEvent: (event: ServerEvent) => {
         const resources = resourcesForEvent(event.type);
@@ -164,6 +190,24 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
     });
   };
 
+  /**
+   * The server refused the subscription. The owner looks at the session again, and THIS tab lets go of the lock (another tab, or this
+   * one later, may try), then retries slowly with jitter and a growing delay. Staying leader without a socket would leave every tab of
+   * the browser without live updates until a reload.
+   */
+  const refused = (): void => {
+    opts.onRejected?.();
+    stepDown();
+    refusals.count += 1;
+    const base = opts.refusalRetryMs ?? DEFAULT_REFUSAL_RETRY_MS;
+    const step = Math.min(MAX_REFUSAL_RETRY_MS, base * 2 ** (refusals.count - 1));
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      if (!stopped) acquire();
+    }, step * (0.5 + random() / 2));
+  };
+
   const stepDown = (): void => {
     socket?.stop();
     socket = null;
@@ -181,7 +225,6 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
   const queued = (): void => {
     const controller = new AbortController();
     waiting = controller;
-    const name = `dozor-ws:${opts.orgId}`;
     opts.locks
       ?.request(name, { signal: controller.signal }, async () => {
         waiting = null;
@@ -205,10 +248,12 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
     // Free lock: lead at once. Taken: wait in line for it. (The socket's own open resyncs, so no refetch is needed here.)
     waiting = new AbortController();
     opts.locks
-      .request(`dozor-ws:${opts.orgId}`, { ifAvailable: true }, async (lock) => {
+      .request(name, { ifAvailable: true }, async (lock) => {
         waiting = null;
         if (stopped) return;
         if (lock === null) {
+          // Behind another tab's connection: whatever happened while this tab was away was delivered to that tab only.
+          local({ resources: 'all', envId: null });
           queued();
           return;
         }
@@ -251,6 +296,7 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
       unsubscribe();
       if (hiddenTimer !== undefined) clearTimeout(hiddenTimer);
       if (resyncTimer !== undefined) clearTimeout(resyncTimer);
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
       waiting?.abort();
       stepDown();
       batcher.dispose();

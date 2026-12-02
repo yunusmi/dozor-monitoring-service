@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeChannelHub, FakeLocks, FakeSocket, FakeVisibility } from '../api/fakes';
-import { createQueryClient } from '../App';
+import { SESSION_CHANNEL, createQueryClient } from '../App';
 import { setErrorSink } from '../report';
-import { renderApp, snapshotWithRole, type TestApp } from '../test/helpers';
+import { renderApp, snapshotWithRole, takeUnexpectedErrors, type TestApp } from '../test/helpers';
 import { activeEntry } from './nav';
 import type { RegisteredNav } from '../features/registry';
 import { onlineManager, MutationObserver } from '@tanstack/react-query';
@@ -13,6 +13,8 @@ import { onlineManager, MutationObserver } from '@tanstack/react-query';
 afterEach(() => {
   cleanup();
   onlineManager.setOnline(true);
+  // a survived error is still an error: only what the flaky fixture throws on purpose may have been reported
+  expect(takeUnexpectedErrors()).toEqual([]);
 });
 beforeEach(() => {
   localStorage.clear();
@@ -316,7 +318,7 @@ describe('account changes', () => {
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner }, boot: { createChannel: hub.create } });
     await screen.findByRole('heading', { level: 1 });
     const heard: unknown[] = [];
-    const other = hub.create('dozor-session');
+    const other = hub.create(SESSION_CHANNEL);
     other.onmessage = (e) => heard.push(e.data);
     const before = fake.loads;
     other.postMessage({ kind: 'session', userId: 'u-2' });
@@ -431,18 +433,25 @@ describe('navigation details', () => {
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
   });
 
-  it('the incident actions keep their state when the window crosses 768px in both directions (one slot in every layout)', async () => {
-    const { viewport } = await renderApp({ width: 390, path: '/incidents', fake: { snapshot: owner } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Счётчик 0' }));
-    expect(screen.getByRole('button', { name: 'Счётчик 1' })).toBeTruthy();
-    act(() => { viewport.set(1440); });
-    expect(screen.getByRole('button', { name: 'Счётчик 1' })).toBeTruthy();
+  // R2-6: above 768px the incident actions are where the page renders them; under 768px they are the sticky bar
+  it('the incident actions are inline above 768px and in the sticky bar under it, and follow a resize', async () => {
+    const { viewport } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
+    const wide = await screen.findByRole('group', { name: 'Действия с инцидентом' });
+    expect(wide.closest('main')).not.toBeNull();
     act(() => { viewport.set(390); });
-    expect(screen.getByRole('button', { name: 'Счётчик 1' })).toBeTruthy();
+    const narrow = screen.getByRole('group', { name: 'Действия с инцидентом' });
+    expect(narrow.closest('.app-bottom-slot')).not.toBeNull();
+    expect(narrow.closest('main')).toBeNull();
+    act(() => { viewport.set(1440); });
+    expect(screen.getByRole('group', { name: 'Действия с инцидентом' }).closest('main')).not.toBeNull();
   });
 
   it('the production build cannot contain the fake session: main.tsx gates it on DEV', () => {
     const main = readFileSync(join(process.cwd(), 'src/main.tsx'), 'utf8');
-    expect(main).toMatch(/const fake = import\.meta\.env\.DEV && import\.meta\.env\.VITE_DOZOR_FAKE_SESSION === 'true'/);
+    expect(main).toMatch(/const demo = import\.meta\.env\.DEV && import\.meta\.env\.MODE === 'demo'/);
+    expect(main).toMatch(/const fake = import\.meta\.env\.DEV && \(demo \|\| import\.meta\.env\.VITE_DOZOR_FAKE_SESSION === 'true'\)/);
+    // the stylesheet of the app comes after everything that pulls in the kit's CSS (R2-7)
+    expect(main.indexOf("import './app/app.css'")).toBeGreaterThan(main.indexOf("from './app/boot'"));
+    expect(main.indexOf("import './app/app.css'")).toBeGreaterThan(main.indexOf("from './app/discover'"));
   });
 });

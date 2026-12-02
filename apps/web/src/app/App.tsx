@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { MAX_SUBSCRIBED_ENVS } from './api/contracts';
 import { isRetryable } from './api/errors';
 import { startRealtime, type ChannelLike, type RealtimeOptions } from './api/realtime';
 import { Boundary } from './Boundary';
@@ -26,9 +27,6 @@ export function createQueryClient(): QueryClient {
   });
 }
 
-/** The WebSocket contract allows at most this many environments in one subscription. */
-const MAX_SUBSCRIBED_ENVS = 100;
-
 export type RealtimeConfig = Omit<RealtimeOptions, 'queryClient' | 'orgId' | 'envIds' | 'onRejected' | 'onError'>;
 
 export interface AppProps {
@@ -44,6 +42,8 @@ export interface AppProps {
 
 /** How long the session may go without a check before a return to the tab re-probes it (another tab may have changed the account). */
 export const REPROBE_AFTER_MS = 30_000;
+/** The `v1` is the message version (tabs of an older build ignore each other instead of misreading messages). */
+export const SESSION_CHANNEL = 'dozor-session-v1';
 
 interface SessionMessage {
   kind: 'session';
@@ -66,6 +66,8 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
   const state = useSessionState();
   const previous = useRef(state.status);
   const lastUser = useRef<string | null>(null);
+  // between a sign-out and the next sign-in the state passes through `loading`, so `before` alone cannot tell
+  const signedOut = useRef(false);
   const announced = useRef<string | null | undefined>(undefined);
   const channel = useRef<ChannelLike | null>(null);
   const userId = state.status === 'authenticated' ? state.snapshot.user.id : null;
@@ -74,14 +76,21 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
     const before = previous.current;
     previous.current = state.status;
     if (state.status === 'authenticated') {
-      api.resetSession();
-      // Another person on the same browser (the account changed under us without a sign-out in between): nothing of the old one stays.
-      if (lastUser.current !== null && lastUser.current !== userId) dropAccountData(queryClient);
+      // A session STARTS (sign-in) or the account changed: whatever was asked under the old one is not delivered any more, and nothing
+      // of the old one stays in the cache (a late answer that was already dropped cannot write into it either).
+      if (before !== 'authenticated' || lastUser.current !== userId) {
+        api.resetSession();
+        if (signedOut.current || (lastUser.current !== null && lastUser.current !== userId)) dropAccountData(queryClient);
+        signedOut.current = false;
+      }
       lastUser.current = userId;
     }
     if (state.status === 'signed-out' && before !== 'signed-out') {
+      // The session ENDS: answers still on their way (a mutation of the old account) are dropped instead of written into the cache.
+      api.endSession();
       dropAccountData(queryClient);
       lastUser.current = null;
+      signedOut.current = true;
     }
     if (before !== state.status) void router.invalidate();
   }, [state.status, userId, api, queryClient, router]);
@@ -89,7 +98,14 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
   // Other tabs: tell them when this tab's account changes, and re-probe when they tell us.
   useEffect(() => {
     if (createChannel === undefined) return undefined;
-    const c = createChannel('dozor-session');
+    let c: ChannelLike;
+    try {
+      c = createChannel(SESSION_CHANNEL);
+    } catch (error) {
+      // No channel (blocked, unsupported) must not cost this tab its cache clearing on sign-out: the effect above keeps working.
+      reportError(error);
+      return undefined;
+    }
     channel.current = c;
     c.onmessage = (event) => {
       if (isSessionMessage(event.data) && event.data.userId !== announced.current) void session.load();
@@ -125,18 +141,24 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
 
 function RealtimeConnector({ queryClient, config }: { queryClient: QueryClient; config: RealtimeConfig | null }) {
   const { session } = useServices();
+  // survives the restarts of the connection (the environment list changed): the slow retry after refusals keeps growing
+  const refusals = useRef({ count: 0 });
   const state = useSessionState();
   const orgId = state.status === 'authenticated' ? (state.company?.id ?? null) : null;
   // EVERY environment of the company the user may see: the leader tab serves the other tabs, which may show another environment.
   const envKey = state.status === 'authenticated' ? (state.company?.environments.map((e) => e.id).join(',') ?? '') : '';
   useEffect(() => {
     if (config === null || orgId === null) return undefined;
-    const envIds = envKey === '' ? [] : envKey.split(',').slice(0, MAX_SUBSCRIBED_ENVS);
+    const all = envKey === '' ? [] : envKey.split(',');
+    // Never cut silently: a company with more environments than one subscription may name is a fact somebody must hear about.
+    if (all.length > MAX_SUBSCRIBED_ENVS) reportError(new RangeError(`${all.length} environments, a subscription may name ${MAX_SUBSCRIBED_ENVS}`));
+    const envIds = all.slice(0, MAX_SUBSCRIBED_ENVS);
     const rt = startRealtime({
       ...config,
       queryClient,
       orgId,
       envIds,
+      refusals: refusals.current,
       // The server refused the subscription (no access to the company or an environment any more): look at the session again.
       onRejected: () => { void session.load(); },
       onError: reportError,

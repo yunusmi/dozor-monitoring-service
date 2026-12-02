@@ -37,8 +37,8 @@ describe('discovery', () => {
   it('loads every feature.ts matched by a glob, with routes, navigation and messages merged, and sorted navigation', async () => {
     const registry = await loadFeatures(fixtureLoaders, { strict: true, appBundle: appMessages });
     expect(registry.features.map((f) => f.id).sort()).toEqual(['flaky', 'incidents', 'login', 'reports', 'team']);
-    expect(registry.routes.map((r) => r.path).sort()).toEqual(['/flaky', '/incidents', '/incidents/$incidentId', '/incidents/boom', '/login', '/reports', '/settings/environments', '/settings/members', '/welcome']);
-    expect(registry.navigation.map((n) => n.id)).toEqual(['incidents.nav', 'reports.nav', 'flaky.nav', 'team.nav', 'team.nav-envs']);
+    expect(registry.routes.map((r) => r.path).sort()).toEqual(['/flaky', '/flaky/icon', '/incidents', '/incidents/$incidentId', '/incidents/boom', '/login', '/reports', '/settings/environments', '/settings/members', '/welcome']);
+    expect(registry.navigation.map((n) => n.id)).toEqual(['incidents.nav', 'reports.nav', 'flaky.nav', 'flaky.nav-icon', 'team.nav', 'team.nav-envs']);
     expect(registry.bundles.has('incidents')).toBe(true);
     expect(registry.bundles.has('app')).toBe(true);
     expect(registry.routes.find((r) => r.id === 'login.page')?.layout).toBe('bare');

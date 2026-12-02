@@ -76,11 +76,8 @@ html, body, #root { min-height: 100%; }
 .app-shell-narrow .dz-topbar-title { font-size: 16px; }
 .app-shell-narrow .dz-topbar-actions { gap: var(--space-3); }
 .app-burger { color: var(--color-text); }
-.app-bottom-slot { z-index: 10; }
-.app-shell-narrow .app-bottom-slot { position: sticky; bottom: 0; }
-/* wider than 768px the same element is not a sticky bar but a row at the end of the page */
-.app-incident-actions.dz-bottom-actions { position: static; display: flex; justify-content: flex-start; padding: 0 32px 24px; background: transparent; box-shadow: none; }
-.app-incident-actions.dz-bottom-actions .dz-btn { width: auto; min-height: 0; }
+.app-bottom-slot { position: sticky; bottom: 0; z-index: 10; }
+.app-incident-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 /* the profile menu of the icon rail: its button sits at the left edge, so the menu opens to the right of the rail, from the bottom */
 /* three classes: the kit's `.dz-menu[data-align="end"]` (right: 0) would otherwise win and throw the menu to the right edge of the window */
 .app-rail .dz-menu-wrap .dz-menu { position: fixed; left: 72px; right: auto; top: auto; bottom: 12px; }

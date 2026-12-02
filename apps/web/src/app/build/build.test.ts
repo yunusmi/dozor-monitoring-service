@@ -64,16 +64,14 @@ describe('csp.txt and the kit workaround', () => {
     expect(header).toContain(sha256Source(inlineScripts(html)[0] ?? ''));
   });
 
-  it('the kit tokens.css comment no longer ends early after the workaround (every token rule survives)', () => {
-    const plugins = (config.plugins ?? []).flat();
-    const fix = plugins.find((p) => p !== null && typeof p === 'object' && 'name' in p && p.name === 'dozor-fix-kit-tokens-comment');
-    const path = join(process.cwd(), '../../packages/ui/src/tokens/tokens.css');
-    const css = readFileSync(path, 'utf8');
-    const transform = fix !== undefined && fix !== null && typeof fix === 'object' && 'transform' in fix ? fix.transform : undefined;
-    if (typeof transform !== 'function') throw new Error('workaround plugin missing');
-    const fixed = transform.call({} as never, css, path.split('\\').join('/')) as string;
-    const firstEnd = fixed.indexOf('*/');
-    expect(fixed.slice(firstEnd + 2).trimStart().startsWith(':root')).toBe(true);
+  // T-026 fixed the comment of the kit's tokens.css; the workaround plugin of this config is gone. If the comment breaks again the
+  // whole `:root` rule is lost and the page renders unstyled, so the real file is checked here.
+  it('the kit tokens.css has no comment that ends early (every token rule survives) and the config has no workaround plugin', () => {
+    const css = readFileSync(join(process.cwd(), '../../packages/ui/src/tokens/tokens.css'), 'utf8');
+    const firstEnd = css.indexOf('*/');
+    expect(css.slice(firstEnd + 2).trimStart().startsWith(':root')).toBe(true);
+    const names = (config.plugins ?? []).flat().map((p) => (p !== null && typeof p === 'object' && 'name' in p ? p.name : ''));
+    expect(names.some((n) => n.includes('fix-kit'))).toBe(false);
   });
 });
 

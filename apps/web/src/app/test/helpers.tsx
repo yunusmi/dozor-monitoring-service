@@ -11,6 +11,14 @@ import type { SessionCompany, SessionSnapshot } from '../session/types';
 export const reportedErrors: unknown[] = [];
 setErrorSink((e) => { reportedErrors.push(e); });
 
+/** What the `flaky` fixture feature throws on purpose; everything else that was reported is a finding. */
+const EXPECTED_ERRORS = ['badge exploded', 'icon exploded'];
+
+/** Reported errors that nobody expected, and forget all of them. Call it in `afterEach` and expect `[]`: a survived error is still an error. */
+export function takeUnexpectedErrors(): unknown[] {
+  return reportedErrors.splice(0).filter((e) => !(e instanceof Error && EXPECTED_ERRORS.includes(e.message)));
+}
+
 export const fixtureLoaders: ModuleLoaders = import.meta.glob('./fixtures/features/*/feature.ts');
 
 export interface Viewport {

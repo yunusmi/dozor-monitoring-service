@@ -1,4 +1,4 @@
-import { parseServerEvent, toServerEvent, type ServerEvent } from './contracts';
+import { parseServerEvent, type ServerEvent } from './contracts';
 
 /** What the client needs from a WebSocket; the browser's WebSocket fits. */
 export interface SocketLike {
@@ -18,15 +18,21 @@ export interface BackoffOptions {
   factor: number;
 }
 
-export const DEFAULT_BACKOFF: BackoffOptions = { baseMs: 1000, maxMs: 30_000, factor: 2 };
+/**
+ * The first delay is wide (0-10 s), not 0.5-1 s: after a deploy or a gateway restart every client of the company is disconnected at
+ * the same moment, and a narrow first window sends all of them back at once (and each tab then refetches everything).
+ */
+export const DEFAULT_BACKOFF: BackoffOptions = { baseMs: 10_000, maxMs: 60_000, factor: 2 };
+/** Never reconnect in the same instant: a random value of 0 must not mean "at once". */
+export const MIN_RECONNECT_MS = 250;
 
-/** "Equal jitter": half of the exponential delay is fixed, half is random, so that many tabs do not reconnect in the same instant. */
+/** "Full jitter": anywhere between the minimum and the exponential step, so that many clients spread out instead of arriving together. */
 export function backoffDelay(attempt: number, backoff: BackoffOptions, random: () => number): number {
   const exp = Math.min(backoff.maxMs, backoff.baseMs * backoff.factor ** Math.max(0, attempt));
   const raw = random();
   // NaN would make the timer fire at once: an unusable random value gives the longest (safest) delay of the step
   const r = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 1;
-  return Math.round(exp / 2 + (exp / 2) * r);
+  return Math.max(MIN_RECONNECT_MS, Math.round(exp * r));
 }
 
 /**
@@ -181,11 +187,7 @@ export class SocketClient {
       this.ignored += 1;
       return;
     }
-    const event = toServerEvent(parsed.event);
-    if (event === null) {
-      this.ignored += 1;
-      return;
-    }
+    const event = parsed.event;
     if (event.org_id !== this.opts.orgId) return;
     if (event.env_id !== null && !this.envIds.has(event.env_id)) return;
     this.opts.onEvent(event);

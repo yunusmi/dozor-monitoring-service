@@ -22,9 +22,10 @@ export function useSessionActions(): SessionActions {
   }, [api, session]);
   const signedOut = useCallback(() => {
     // Nothing of this account may stay behind: cache, pending mutations, and (through the state) the socket.
+    api.endSession();
     queryClient.clear();
     queryClient.getMutationCache().clear();
     session.markSignedOut();
-  }, [queryClient, session]);
+  }, [api, queryClient, session]);
   return useMemo(() => ({ signedIn, signedOut }), [signedIn, signedOut]);
 }

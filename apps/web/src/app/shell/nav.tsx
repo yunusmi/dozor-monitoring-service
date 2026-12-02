@@ -68,20 +68,40 @@ export interface NavItemProps {
   onNavigate?: () => void;
 }
 
-/** A feature's badge hook or label throwing costs that one entry its badge, never the whole shell. */
+/**
+ * A feature's badge hook, icon or label throwing costs that one entry its icon and badge, never the whole shell. The fallback is
+ * TEXT ONLY (the same icon would throw again), and a new page gives the entry another chance (a badge that failed once is not
+ * off for the life of the sidebar).
+ */
 export function NavItem(props: NavItemProps) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   return (
-    <Boundary fallback={<NavItemView {...props} badge={false} />}>
-      <NavItemView {...props} badge />
+    <Boundary resetKey={pathname} fallback={<NavItemText {...props} />}>
+      <NavItemView {...props} />
     </Boundary>
   );
 }
 
-function NavItemView({ entry, active, variant, onNavigate, badge }: NavItemProps & { badge: boolean }) {
+function NavItemText({ entry, active, variant, onNavigate }: NavItemProps) {
+  const refT = useRefT();
+  const click = useLinkClick(onNavigate);
+  let label: string;
+  try {
+    label = refT(entry.label);
+  } catch {
+    label = entry.label.key;
+  }
+  if (variant === 'rail') {
+    return <IconRailItem icon={<span aria-hidden="true">{Array.from(label)[0] ?? '?'}</span>} label={label} href={entry.to} active={active} onClick={click(entry.to)} />;
+  }
+  return <SidebarItem label={label} href={entry.to} active={active} touch={variant === 'drawer'} onClick={click(entry.to)} />;
+}
+
+function NavItemView({ entry, active, variant, onNavigate }: NavItemProps) {
   const refT = useRefT();
   const t = appMessages.useT();
   const click = useLinkClick(onNavigate);
-  const count = badge ? entry.useBadge?.() : undefined;
+  const count = entry.useBadge?.();
   const hasBadge = count !== undefined && Number.isFinite(count) && count > 0;
   const label = refT(entry.label);
   if (variant === 'rail') {

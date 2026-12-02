@@ -3,9 +3,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setErrorSink } from '../report';
-import { fixtureLoaders, renderApp, snapshotWithRole, type TestApp } from '../test/helpers';
+import { fixtureLoaders, renderApp, snapshotWithRole, takeUnexpectedErrors, type TestApp } from '../test/helpers';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // a survived error is still an error: only what the flaky fixture throws on purpose may have been reported
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
 beforeEach(() => {
   localStorage.clear();
   document.documentElement.removeAttribute('data-theme');
@@ -256,9 +260,11 @@ describe('sticky bottom slot for incident actions (W4)', () => {
   it('on wider screens they stay in the page', async () => {
     await app(1440);
     const group = screen.getByRole('group', { name: 'Действия с инцидентом' });
-    // CHANGED (was: inside main): one slot in every layout, so that the actions are not remounted when the window is resized
-    expect(group.closest('.app-bottom-slot')).not.toBeNull();
-    expect(group.className).toContain('app-incident-actions');
+    // R2-6 (CHANGED back): above 768px they are in the page where the page renders them (the mockups put them in the header),
+    // not in a slot at the end of the page column
+    expect(group.closest('main')).not.toBeNull();
+    expect(group.closest('.app-bottom-slot')).toBeNull();
+    expect(group.className).not.toContain('dz-bottom-actions');
   });
 });
 

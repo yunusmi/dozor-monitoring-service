@@ -67,9 +67,14 @@ export class ApiClient {
     this.opts = options;
   }
 
-  /** The session is established again (sign-in): the next 401 of THIS session may fire the handler; late 401s of the old one may not. */
+  /** A session starts (sign-in, another account): answers of requests of the OLD session are dropped, the next 401 may fire the handler. */
   resetSession(): void {
     this.unauthenticatedFired = false;
+    this.epoch += 1;
+  }
+
+  /** The session ends (sign-out, 401): nothing that was asked under it may be delivered any more, not even a 200. */
+  endSession(): void {
     this.epoch += 1;
   }
 
@@ -118,6 +123,9 @@ export class ApiClient {
         throw this.classify(error, options.signal, timeout.signal, timeoutMs, unsafe);
       }
       const parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs, unsafe);
+      // The answer belongs to a session that is over (signed out, or another account since): deliver nothing, not even a 200 whose
+      // handler would write the old account's data into the new account's cache.
+      if (epoch !== this.epoch) throw new AbortedError();
       if (!response.ok) {
         const err = apiErrorFrom(response.status, parsed);
         if (response.status === 401 && err.code === 'unauthenticated' && options.skipUnauthenticatedHandler !== true) {
@@ -128,8 +136,12 @@ export class ApiClient {
       try {
         return options.parse(parsed);
       } catch (error) {
-        // A 2xx the client cannot read: for an unsafe request the action may well have happened.
-        if (error instanceof ApiError) throw error;
+        // A 2xx the client cannot read: for an unsafe request the action may well have happened, WHATEVER the parser threw
+        // (a parser may itself throw an ApiError, as the session bootstrap does).
+        if (error instanceof ApiError) {
+          if (!unsafe || error.mayHaveBeenApplied) throw error;
+          throw new ApiError({ code: error.code, status: error.status, message: error.message, field: error.field, rawCode: error.rawCode, mayHaveBeenApplied: true, cause: error });
+        }
         throw new ApiError({ code: 'invalid_response', status: response.status, message: 'the answer did not match the contract', mayHaveBeenApplied: unsafe, cause: error });
       }
     } finally {

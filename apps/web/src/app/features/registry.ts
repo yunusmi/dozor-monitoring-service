@@ -153,6 +153,8 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
     // a public page inside the shell would need a session to show, and the sign-in page itself would redirect to itself
     if (isRecord(access) && access['kind'] === 'public' && r['layout'] === 'shell') problems.push(`${where}: a public route cannot use the shell layout`);
     if (isRecord(access) && access['kind'] === 'role' && access['unrestrictedScope'] !== undefined && typeof access['unrestrictedScope'] !== 'boolean') problems.push(`${where}: access.unrestrictedScope must be true or false`);
+    // it would be accepted and silently ignored: a limited member would get the page
+    if (isRecord(access) && access['kind'] !== 'role' && access['unrestrictedScope'] !== undefined) problems.push(`${where}: unrestrictedScope only means something on a "role" access`);
     const t = refProblem(`${where} title`, r['title'], bundles);
     if (t !== null) problems.push(t);
   }

@@ -1,6 +1,7 @@
 // Scanning helpers of the text redaction. Every loop pays into the meter, so the cost of a call is bounded by construction.
 import { keyRule, type KeyRule } from './keys.ts';
 import { REDACTED } from './secret.ts';
+import { findStructure, type Structure } from './structure.ts';
 
 /** Half-open range of a text. */
 export type Span = readonly [start: number, end: number];
@@ -19,8 +20,9 @@ export class Meter {
   }
 
   tick(steps: number): void {
+    // Checked before the work is done: what is refused is not counted as spent.
+    if (this.steps + steps > this.#budget) throw new BudgetError('redaction budget exceeded');
     this.steps += steps;
-    if (this.steps > this.#budget) throw new BudgetError('redaction budget exceeded');
   }
 }
 
@@ -28,6 +30,7 @@ export class Meter {
 export class Scan {
   readonly spans: Span[] = [];
   readonly #rules = new Map<string, KeyRule>();
+  #structure: Structure | null = null;
 
   constructor(
     readonly text: string,
@@ -47,6 +50,12 @@ export class Scan {
     const rule = keyRule(key);
     if (this.#rules.size < 256) this.#rules.set(key, rule);
     return rule;
+  }
+
+  /** Brackets of the text, found once. */
+  structure(): Structure {
+    this.#structure ??= findStructure(this.text, this.meter);
+    return this.#structure;
   }
 
   match(pattern: RegExp): Iterable<RegExpExecArray> {
@@ -147,7 +156,10 @@ export interface Value {
 /** Where the value after a separator starts and, if it has a border of its own, ends. */
 export function findValue(scan: Scan, from: number, acrossLines: boolean): Value {
   const { text } = scan;
-  const start = skipSpaces(scan, from, acrossLines);
+  let start = skipSpaces(scan, from, acrossLines);
+  // The type in front of a value of a PHP dump: `string(5) "value"`.
+  const typed = /^(?:string|int|float|bool)\([0-9]{1,10}\)[ \t]{0,4}/.exec(text.slice(start, start + 24));
+  if (typed !== null) start += typed[0].length;
   const quote = seek(scan, start, (char) => char !== '\\');
   const char = text.charAt(quote);
   if (isQuote(char)) return { start: quote + 1, end: endOfQuoted(scan, quote, quote - start), quoted: true };
@@ -161,7 +173,7 @@ export function findValue(scan: Scan, from: number, acrossLines: boolean): Value
 export function sampleOf(scan: Scan, value: Value, max: number): string {
   const sample = scan.text.slice(value.start, Math.min(value.start + max, value.end ?? scan.text.length));
   scan.meter.tick(sample.length);
-  return value.end === null ? (sample.split(/[\s&,;)}\]]/, 1)[0] ?? '') : sample;
+  return value.end === null ? (sample.split(/[\s&,;)}\]<]/, 1)[0] ?? '') : sample;
 }
 
 export interface Separator {

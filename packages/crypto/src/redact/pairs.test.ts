@@ -14,6 +14,15 @@ const pairs = [
   { name: 'Accept', value: PLAIN },
   { name: 'X-Api-Key', value: S },
 ];
+/** Value first: the order a serializer of another language may print. */
+const reversed = [
+  { value: PLAIN, name: 'Accept' },
+  { value: S, name: 'X-Api-Key' },
+];
+const ORDERS = [
+  ['name first', pairs],
+  ['value first', reversed],
+] as const;
 
 type Wrap = (name: string, inner: unknown) => unknown;
 const SHAPES: readonly (readonly [string, Wrap])[] = [
@@ -29,26 +38,39 @@ const SHAPES: readonly (readonly [string, Wrap])[] = [
 const NOTATIONS: readonly (readonly [string, (value: unknown) => string])[] = [
   ['JSON', (value) => JSON.stringify(value)],
   ['indented JSON', (value) => JSON.stringify(value, null, 2)],
-  ['JSON after text', (value) => `response data: ${JSON.stringify(value)}`],
-  ['JSON after an assignment', (value) => `data=${JSON.stringify(value)}`],
+  ['JSON after text', (value) => `response payload: ${JSON.stringify(value)}`],
+  ['JSON after an assignment', (value) => `payload=${JSON.stringify(value)}`],
   ['inspect', (value) => inspect(value, { depth: 20, breakLength: Infinity })],
   ['inspect in lines', (value) => inspect(value, { depth: 20, breakLength: 20 })],
-  ['JSON in JSON', (value) => JSON.stringify({ data: JSON.stringify(value) })],
-  ['JSON in JSON in JSON', (value) => JSON.stringify({ text: JSON.stringify({ value: JSON.stringify(value) }) })],
-  ['JSON in a quoted value', (value) => `body data='${JSON.stringify(value)}' done`],
+  ['JSON in JSON', (value) => JSON.stringify({ payload: JSON.stringify(value) })],
+  ['JSON in JSON in JSON', (value) => JSON.stringify({ body: JSON.stringify({ json: JSON.stringify(value) }) })],
+  ['JSON in a quoted value', (value) => `body payload='${JSON.stringify(value)}' done`],
 ];
 
 describe('wrappers', () => {
   for (const [notation, print] of NOTATIONS) {
     for (const [shape, wrap] of SHAPES) {
-      it(`${notation}, ${shape}: every wrapper name`, () => {
-        const leaking = WRAPPERS.filter((name) => redactText(print(wrap(name, pairs))).includes(S));
-        expect(leaking).toEqual([]);
-        // Control: the text did contain the secret.
-        expect(WRAPPERS.every((name) => print(wrap(name, pairs)).includes(S))).toBe(true);
-      });
+      for (const [order, list] of ORDERS) {
+        it(`${notation}, ${shape}, ${order}: every wrapper name`, () => {
+          const leaking = WRAPPERS.filter((name) => redactText(print(wrap(name, list))).includes(S));
+          expect(leaking).toEqual([]);
+          // Control: the text did contain the secret.
+          expect(WRAPPERS.every((name) => print(wrap(name, list)).includes(S))).toBe(true);
+        });
+      }
     }
   }
+
+  // The secret is not hidden by a blanket over the whole container: the plain pair of the same list stays.
+  it('in JSON and inspect the plain pair stays readable', () => {
+    const visible = NOTATIONS.slice(0, 2).concat(NOTATIONS.slice(4, 6));
+    for (const [, print] of visible) {
+      for (const [, list] of ORDERS) {
+        const hidden = WRAPPERS.filter((name) => !redactText(print({ [name]: list })).includes(PLAIN));
+        expect(hidden).toEqual([]);
+      }
+    }
+  });
 
   it('the pairs of the review', () => {
     for (const text of [
@@ -110,8 +132,8 @@ describe('wrappers', () => {
     }
   });
 
-  it('what stands before a container stays', () => {
-    expect(redactText(`id 7 data: [{"name":"token","value":"${S}"}]`)).toBe('id 7 data: [redacted]');
+  it('what stands around the value stays', () => {
+    expect(redactText(`id 7 data: [{"name":"token","value":"${S}"}]`)).toBe('id 7 data: [{"name":"token","value":"[redacted]"}]');
   });
 });
 

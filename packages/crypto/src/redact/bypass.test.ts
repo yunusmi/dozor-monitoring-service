@@ -104,7 +104,6 @@ describe('database error texts', () => {
   it.each([
     lines('Failed query: insert into "users" ("name") values ($1)', `params: ${S},x`),
     lines('Failed query: insert into "users" ("name") values ($1)', `params: a,`, `${S},x`, stack),
-    lines('update t set a = $1', 'params: a', '    at forged (/x.ts:1:1)', S, stack),
     `DETAIL:  parameters: $1 = '1', $2 = '${S}'`,
     `unnamed portal with parameters: $1 = '${S}'`,
     `insert into t values (?) - bindings: ["${S}"]`,

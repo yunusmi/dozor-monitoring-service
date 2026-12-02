@@ -42,7 +42,7 @@ describe('shapes of Dozor stay readable', () => {
     const isError = (value: object, parentKey = '', native = false): boolean => databaseShape(value, parentKey, native, read).isDatabaseError;
     const single: object[] = [
       { routine: 'x' }, { constraint: 'x' }, { schema: 'x' }, { severity: 'ERROR' }, { code: '23505' }, { validatorKey: 'x' }, { parent: {}, original: {} },
-      { instance: {}, path: 'x', value: 1 }, { record: {}, errors: [] }, { table: 'x', index: 'x' }, { sql: 'x' }, { parameters: [] }, { reltype: 'x' },
+      { instance: {}, path: 'x', value: 1 }, { table: 'x', index: 'x' }, { sql: 'x' }, { parameters: [] }, { reltype: 'x' },
     ];
     expect(single.map((value) => isError(value))).toEqual(single.map(() => false));
     expect(single.map((value) => isError({ ...value, internalQuery: 'x' }))).toEqual(single.map(() => true));

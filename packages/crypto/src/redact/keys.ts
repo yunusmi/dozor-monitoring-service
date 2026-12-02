@@ -21,10 +21,10 @@ const CODE_KEYS: ReadonlySet<string> = new Set(['code', 'codes', 'код', 'ко
 
 /** `{name: 'Authorization', value: '...'}`, `{k: 'Authorization', v: '...'}` (headers of checks) and similar pairs. */
 const PAIR_NAMES: ReadonlySet<string> = new Set([
-  'name', 'key', 'k', 'header', 'headername', 'field', 'fieldname', 'param', 'paramname', 'parameter', 'variable', 'attribute', 'property',
+  'name', 'key', 'k', 'header', 'headername', 'path', 'field', 'fieldname', 'param', 'paramname', 'parameter', 'variable', 'attribute', 'property',
 ]);
 const PAIR_VALUES: ReadonlySet<string> = new Set([
-  'value', 'values', 'v', 'val', 'headervalue', 'fieldvalue', 'paramvalue', 'stringvalue', 'content', 'data', 'text',
+  'value', 'values', 'v', 'val', 'input', 'received', 'headervalue', 'fieldvalue', 'paramvalue', 'stringvalue', 'content', 'data', 'text',
 ]);
 
 const MAX_KEY_LENGTH = 256;

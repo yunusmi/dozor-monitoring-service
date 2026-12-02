@@ -42,13 +42,27 @@ function namedValueSpans(scan: Scan, separators: readonly Separator[]): void {
 interface PairName {
   readonly index: number;
   readonly rule: 'secret' | 'code' | 'plain';
+  readonly owner: number;
 }
 
 interface PairValue {
   readonly value: Value;
-  readonly colon: boolean;
+  /** The end of the value: its closing quote or bracket; null for a bare word or line, found only when it is hidden. */
+  readonly end: number | null;
+  readonly lineValue: boolean;
+  readonly isStructure: boolean;
+  readonly owner: number;
   /** How many names stand before the value. */
   readonly names: number;
+}
+
+/** A name or value of a pair: after a separator (`name: x`, `"name":"x"`, `["name"]=> string(1) "x"`) or as an XML element. */
+interface PairEvent {
+  readonly index: number;
+  readonly role: 'name' | 'value';
+  readonly value: Value;
+  readonly separator: Separator | null;
+  readonly lineValue: boolean;
 }
 
 function namedPart(scan: Scan, separator: Separator): void {
@@ -82,66 +96,149 @@ function counter(names: readonly PairName[], rule: PairName['rule']): (from: num
   return (from, to) => (sums[to] ?? 0) - (sums[Math.min(from, to)] ?? 0);
 }
 
-/**
- * `{"k":"X-Api-Key","v":"..."}` in any order and notation. A value is hidden when one of the names next to it is sensitive: those
- * between it and the neighbouring values, and the last one before it. A container (a structure, or a quoted text such as JSON in
- * JSON) is also judged by all names inside, and the values inside are judged by themselves: a wrapper called `data` or `values`
- * must not stand between a name and its value. Nothing is skipped because it lies inside another value.
- */
-function pairSpans(scan: Scan, separators: readonly Separator[]): void {
-  const { text } = scan;
-  const names: PairName[] = [];
-  const values: PairValue[] = [];
+/** `<name>email</name>`: the text up to the next tag. */
+function elementEvents(scan: Scan): PairEvent[] {
+  const events: PairEvent[] = [];
+  for (const match of scan.match(/<([A-Za-z][A-Za-z0-9_.:-]{0,63})(?:\s[^<>]{0,200})?>/g)) {
+    const tag = match[1] ?? '';
+    const role = pairRole(tag.slice(tag.lastIndexOf(':') + 1));
+    if (role === 'none') continue;
+    const start = match.index + match[0].length;
+    const next = scan.text.indexOf('<', start);
+    const value: Value = { start, end: next === -1 ? scan.text.length : next, quoted: true };
+    events.push({ index: match.index, role, value, separator: null, lineValue: false });
+  }
+  return events;
+}
+
+function pairEvents(scan: Scan, separators: readonly Separator[]): PairEvent[] {
+  const events = elementEvents(scan);
   for (const separator of separators) {
     const role = pairRole(separator.key);
     if (role === 'none') continue;
-    const value = findValue(scan, separator.from, separator.colon);
-    if (role === 'value') {
-      values.push({ value, colon: separator.colon, names: names.length });
+    // After `=>` the value of a dump may be on the next line.
+    const isArrow = scan.text.charAt(separator.index + 1) === '>';
+    const value = findValue(scan, separator.from, separator.colon || isArrow);
+    events.push({ index: separator.index, role, value, separator, lineValue: separator.colon });
+  }
+  return events.sort((a, b) => a.index - b.index);
+}
+
+/** The name in a value: the last string of a path list (`["user", "password"]`), otherwise the beginning of the value. */
+function nameIn(scan: Scan, value: Value, end: number): string {
+  if (scan.text.charAt(value.start) === '[') {
+    const list = scan.text.slice(value.start, Math.min(end, value.start + 1000));
+    scan.meter.tick(list.length);
+    const last = /["']([^"'\n]{1,64})["']\s{0,8}\]$/.exec(list);
+    if (last !== null) return last[1] ?? '';
+  }
+  const sample = sampleOf(scan, value, 250).replace(/^-{1,2}/, '');
+  // A path of a URL (`/api/v1/secrets`) is not the name of a field.
+  return sample.startsWith('/') ? '' : sample;
+}
+
+interface Rules {
+  readonly secret: boolean;
+  readonly code: boolean;
+}
+
+/**
+ * `{"k":"X-Api-Key","v":"..."}` in any order and notation.
+ * - Inside brackets (JSON, inspect, PHP dumps) a value is judged by ALL names of its own object, wherever they stand.
+ * - Outside of brackets (logfmt, YAML, XML) by the names between it and the neighbouring values, at least the last one before
+ *   and the first one after it, the latter not too far away.
+ * - A container (a structure or a quoted text such as JSON in JSON) is hidden also when a sensitive name inside it has no value of
+ *   its own; the values inside are judged by themselves: nothing is skipped because it lies inside another value.
+ */
+function pairSpans(scan: Scan, separators: readonly Separator[]): void {
+  const { text } = scan;
+  const structure = scan.structure();
+  const names: PairName[] = [];
+  const values: PairValue[] = [];
+  for (const event of pairEvents(scan, separators)) {
+    const owner = structure.owner(event.index);
+    const { value } = event;
+    const isStructure = !value.quoted && value.end !== null;
+    // A structure ends at its closing bracket; without one, at the end of the text.
+    const end = isStructure ? (structure.end(value.start) ?? text.length) : value.end;
+    if (event.role === 'value') {
+      values.push({ value, end, isStructure, owner, names: names.length, lineValue: event.lineValue });
       continue;
     }
-    const rule = scan.rule(sampleOf(scan, value, 250).replace(/^-{1,2}/, ''));
-    names.push({ index: separator.index, rule });
-    if (rule === 'secret') namedPart(scan, separator);
+    const rule = scan.rule(nameIn(scan, value, end ?? value.start));
+    names.push({ index: event.index, rule, owner });
+    if (rule === 'secret' && event.separator !== null) namedPart(scan, event.separator);
   }
-  const secrets = counter(names, 'secret');
-  const codes = counter(names, 'code');
-  const isContainer = ({ value }: PairValue): boolean => value.end !== null && nameFrom(names, value.end) > nameFrom(names, value.start);
-  // For every value: the number of names before the next value that is not a container.
-  const following: number[] = [];
-  let limit = names.length;
-  for (let i = values.length - 1; i >= 0; i -= 1) {
-    following[i] = limit;
-    const item = values[i];
-    if (item !== undefined && !isContainer(item)) limit = item.names;
+  if (!names.some((name) => name.rule !== 'plain') && !scan.isCut) return;
+  const byOwner = new Map<number, Rules>();
+  for (const name of names) {
+    const known = byOwner.get(name.owner);
+    byOwner.set(name.owner, { secret: (known?.secret ?? false) || name.rule === 'secret', code: (known?.code ?? false) || name.rule === 'code' });
+  }
+  // A sensitive name in an object without any value of a pair (`{"x":"...","name":"password"}`): its container goes as a whole.
+  const ownersWithValues = new Set(values.map((item) => item.owner));
+  const orphans = counter(names.map((name) => (ownersWithValues.has(name.owner) ? { ...name, rule: 'plain' as const } : name)), 'secret');
+  // Outside of brackets only names outside of brackets count: a name inside a structure belongs to that structure.
+  const flat = names.filter((name) => name.owner === -1);
+  const secrets = counter(flat, 'secret');
+  const codes = counter(flat, 'code');
+  const flatValues = values.filter((item) => item.owner === -1);
+  const isFlatContainer = (item: PairValue): boolean => item.end !== null && nameFrom(flat, item.end) > nameFrom(flat, item.value.start);
+  // For every value outside of brackets: the number of such names before the next such value that is not a container.
+  const following = new Map<PairValue, number>();
+  let limit = flat.length;
+  for (let i = flatValues.length - 1; i >= 0; i -= 1) {
+    const item = flatValues[i];
+    if (item === undefined) continue;
+    following.set(item, limit);
+    if (!isFlatContainer(item)) limit = nameFrom(flat, item.value.start);
   }
   let previous = 0;
   let hiddenTo = 0;
-  for (const [index, item] of values.entries()) {
+  for (const item of values) {
     const { value } = item;
-    const isInside = isContainer(item);
-    // Names since the previous value, at least the last one; then names up to the next value, not too far away.
-    const first = Math.max(0, Math.min(previous, item.names - 1));
-    const window = nameFrom(names, (isInside ? value.start : (value.end ?? value.start)) + PAIR_WINDOW);
-    const last = Math.max(item.names, Math.min(following[index] ?? names.length, window));
-    // A code that already has its value does not reach into the next structure.
-    const firstCode = !value.quoted && value.end !== null ? Math.min(previous, item.names) : first;
-    if (!isInside) previous = item.names;
-    const inside = isInside ? secrets(nameFrom(names, value.start), nameFrom(names, value.end ?? text.length)) : 0;
+    const itemEnd = item.end ?? value.start;
+    const inside = item.end !== null && orphans(nameFrom(names, value.start), nameFrom(names, item.end)) > 0;
+    let around: Rules = { secret: false, code: false };
+    let isOwn = true;
+    const ownRules = byOwner.get(item.owner);
+    if (item.owner !== -1 && ownRules !== undefined) {
+      // Inside brackets: all names of the same object.
+      around = ownRules;
+    } else if (item.owner !== -1) {
+      // An object without names (`[{"name":"password"},{"value":"..."}]`, or brackets that do not match): a single value is judged
+      // by the nearest name on either side; a structure only by what is inside it.
+      if (item.end === null || !item.isStructure) {
+        const before = nameFrom(names, value.start);
+        const after = nameFrom(names, itemEnd);
+        const near = [names[before - 1], names[after]].filter((name) => name !== undefined && (name === names[before - 1] || name.index - itemEnd < PAIR_WINDOW));
+        around = { secret: near.some((name) => name?.rule === 'secret'), code: near.some((name) => name?.rule === 'code') };
+      }
+    } else {
+      // Outside of brackets: the names since the previous value, at least the last one; the names up to the next value, at
+      // least the first one after this value, not farther than the window from its end.
+      const before = nameFrom(flat, value.start);
+      const first = Math.max(0, Math.min(previous, before - 1));
+      const next = nameFrom(flat, itemEnd);
+      const window = nameFrom(flat, itemEnd + PAIR_WINDOW);
+      const last = Math.min(window, Math.max(next + 1, following.get(item) ?? flat.length));
+      if (!isFlatContainer(item)) previous = before;
+      around = { secret: secrets(first, before) + secrets(next, last) > 0, code: codes(first, before) + codes(next, last) > 0 };
+      // With a name of its own in front, a code behind belongs to the next value, unless the value itself looks like a code.
+      isOwn = codes(first, before) > 0 || before === first;
+    }
     // The text was cut: the name of the last value may be missing.
-    const isStructure = !value.quoted && value.end !== null;
-    const isCutOff = scan.isCut && !isStructure && (value.end ?? value.start) > text.length - PAIR_WINDOW;
-    const isSecret = inside > 0 || isCutOff || secrets(first, last) > 0;
-    if (value.start < hiddenTo) continue;
-    if (!isSecret) {
-      if (codes(firstCode, last) === 0) continue;
+    const isCutOff = scan.isCut && !item.isStructure && itemEnd > text.length - PAIR_WINDOW;
+    if (!(around.secret || inside || isCutOff)) {
+      if (!around.code) continue;
       const code = sampleOf(scan, value, CODE_WINDOW);
-      // With a name of its own in front, the code behind belongs to the next value, unless the value itself looks like a code.
-      const isOwn = codes(firstCode, item.names) > 0 || item.names === firstCode;
       if (isOwn ? isHarmlessCode(code) : !isOneTimeCode(code)) continue;
     }
-    hiddenTo = value.end ?? (item.colon ? endOfLine(scan, value.start) : endOfWord(scan, value.start));
-    scan.add(value.start, hiddenTo);
+    // A bare value inside a hidden one is hidden already, and finding its end again would cost a scan per value.
+    if (value.start < hiddenTo && item.end === null) continue;
+    const end = item.end ?? (item.lineValue ? endOfLine(scan, value.start) : endOfWord(scan, value.start));
+    hiddenTo = Math.max(hiddenTo, end);
+    scan.add(value.start, end);
   }
 }
 

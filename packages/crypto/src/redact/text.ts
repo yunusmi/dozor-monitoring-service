@@ -44,8 +44,11 @@ export interface TextResult {
   readonly steps: number;
 }
 
-/** Never throws. `maxLength`: longer text is cut before the scan. */
-export function redactTextMetered(text: string, maxLength = MAX_TEXT_LENGTH): TextResult {
+/**
+ * Never throws. `maxLength`: longer text is cut before the scan. `maxSteps`: what the caller can still pay; a text that needs
+ * more is dropped, so one text cannot take the budget of the texts after it.
+ */
+export function redactTextMetered(text: string, maxLength = MAX_TEXT_LENGTH, maxSteps = Number.POSITIVE_INFINITY): TextResult {
   let input = text;
   let suffix = '';
   const isCut = text.length > maxLength;
@@ -56,7 +59,7 @@ export function redactTextMetered(text: string, maxLength = MAX_TEXT_LENGTH): Te
     input = text.slice(0, end);
     suffix = TRUNCATED;
   }
-  const meter = new Meter(BASE_STEPS + input.length * STEPS_PER_CHAR);
+  const meter = new Meter(Math.min(BASE_STEPS + input.length * STEPS_PER_CHAR, maxSteps));
   try {
     const spans = detect(input, meter, isCut);
     let view: View | null = null;

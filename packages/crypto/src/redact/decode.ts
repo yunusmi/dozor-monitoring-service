@@ -9,6 +9,8 @@ export interface View {
 
 const ENCODED = new RegExp(
   [
+    // A run of UTF-8 bytes above 0x7f: Cyrillic names (`%D0%BF%D0%B0...`).
+    '(?:%[89A-Fa-f][0-9A-Fa-f])+',
     '%[0-7][0-9A-Fa-f]',
     '\\\\u[0-9A-Fa-f]{4}',
     '\\\\x[0-7][0-9A-Fa-f]',
@@ -38,13 +40,15 @@ const ESCAPES: ReadonlyMap<string, string> = new Map([
   ['\\t', '\t'],
 ]);
 
-/** The single character of an encoded sequence, or an empty string for what is not visible. */
+/** The characters of an encoded sequence (one, or several for a run of UTF-8 bytes), or an empty string for what is not visible. */
 function decodeOne(sequence: string): string {
   const code = sequence.charCodeAt(0);
   if (code >= 0xff01 && code <= 0xff5e) return String.fromCharCode(code - 0xfee0);
   switch (sequence.charAt(0)) {
     case '%':
-      return String.fromCharCode(Number.parseInt(sequence.slice(1), 16));
+      return sequence.length === 3
+        ? String.fromCharCode(Number.parseInt(sequence.slice(1), 16))
+        : Buffer.from(sequence.replaceAll('%', ''), 'hex').toString('utf8');
     case '\\':
       return ESCAPES.get(sequence) ?? String.fromCharCode(Number.parseInt(sequence.slice(2), 16));
     case '&': {
@@ -72,9 +76,10 @@ export function decodeView(text: string, view: View | null, meter: Meter): View 
   };
   for (const match of source.matchAll(ENCODED)) {
     copy(match.index);
-    const char = decodeOne(match[0]);
-    if (char !== '') starts.push(origin(match.index));
-    out += char;
+    const decoded = decodeOne(match[0]);
+    // Every character of a run points at the start of the run: a hidden part covers the whole run.
+    for (let i = 0; i < decoded.length; i += 1) starts.push(origin(match.index));
+    out += decoded;
     position = match.index + match[0].length;
   }
   if (position === 0) return null;

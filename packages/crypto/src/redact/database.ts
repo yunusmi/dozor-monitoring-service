@@ -21,10 +21,14 @@ function startOfStack(scan: Scan, from: number): number {
 const PARAMETERS = /\b(params|parameters|bindings|bind variables|bind|replacements)\\{0,8}["']?\s{0,4}[:=]/gi;
 /** `invalid parameters: name is required`: an explanation, not a list of values. */
 const EXPLAINED = /\b(?:invalid|missing|unknown|bad|wrong|illegal|required|unexpected|unsupported|too many|too few|of the|the)\s{1,4}$/i;
-const FAILING_ROW = /\bfailing row contains\s{0,4}\(/i;
-const KEY_DETAIL = /\bKey \([^\n]{0,200}?\)\s{0,4}=\s{0,4}\(/;
-const KEY_DETAIL_END = /\) (?:already exists|is not present|is still referenced|conflicts with|is duplicated)/g;
-const BAD_INPUT = /\b(?:invalid input (?:syntax|value)|value out of range|date\/time field value|duplicate entry|incorrect [a-z ]{1,40}value)/gi;
+// English and Russian (lc_messages = ru) texts of the server.
+const FAILING_ROW = /(?:\bfailing row contains|ошибочная строка содержит)\s{0,4}\(/i;
+const KEY_DETAIL = /(?:\bKey|Ключ) \\{0,4}"?\([^\n]{0,200}?\)\s{0,4}=\s{0,4}\(/;
+const KEY_DETAIL_END = /\)\\{0,4}"? (?:already exists|is not present|is still referenced|conflicts with|is duplicated|уже существует|отсутствует в таблице|всё ещё есть ссылки|все еще есть ссылки|конфликтует)/g;
+const BAD_INPUT =
+  /(?:\binvalid input (?:syntax|value)|\bvalue out of range|\bdate\/time field value|\bduplicate entry|\bincorrect [a-z ]{1,40}value|неверн[а-я]{1,4} (?:синтаксис|значение)|значение вне диапазона|значение поля типа дата\/время)/gi;
+/** A numbered placeholder: whatever stands next to it under `params` is a bound value. */
+const PLACEHOLDER = /\$[1-9][0-9]{0,2}\b/;
 const QUERY =
   /\b(?:insert\s{1,4}into|update\s{1,4}\S{1,128}\s{1,4}set|alter\s{1,4}(?:user|role)|create\s{1,4}(?:user|role))\b|\bExecut(?:ing|ed) \(|\b(?:SELECT|DELETE)\s/i;
 /** The log line of Sequelize: the bound values follow the query after a semicolon. */
@@ -94,7 +98,12 @@ function parameterSpans(scan: Scan, hasQuery: boolean): void {
     const isData = opening.test(next) && !EXPLAINED.test(text.slice(Math.max(0, match.index - 24), match.index));
     const isList = (match[1] ?? '').toLowerCase() !== 'bind' || /^[[{]/.test(next);
     if (!isNumbered && !(isList && (hasQuery || isData))) continue;
-    scan.add(start, startOfStack(scan, start));
+    // Up to the end of the line, so that a value cannot hide the lines after it; a line that ends with a comma goes on in the next
+    // one, and a list that is cut by a line end goes on to the next closing bracket.
+    let lineEnd = endOfLine(scan, start);
+    while (lineEnd < text.length && text.slice(start, lineEnd).trimEnd().endsWith(',')) lineEnd = endOfLine(scan, lineEnd + 1);
+    const opened = /^\\{0,4}[[{]/.test(next) ? text.indexOf(next.charAt(next.search(/[[{]/)) === '[' ? ']' : '}', start) : -1;
+    scan.add(start, Math.max(lineEnd, opened === -1 ? lineEnd : opened));
     return;
   }
 }
@@ -104,8 +113,8 @@ export function databaseSpans(scan: Scan): void {
   scan.meter.tick(text.length * 8);
 
   const query = QUERY.exec(text);
-  const hasQuery = query !== null && isQueryText(text, query.index);
-  parameterSpans(scan, hasQuery);
+  const isQuery = query !== null && isQueryText(text, query.index);
+  parameterSpans(scan, isQuery || PLACEHOLDER.test(text));
 
   const row = FAILING_ROW.exec(text);
   if (row !== null) {
@@ -135,7 +144,7 @@ export function databaseSpans(scan: Scan): void {
     scan.add(from + first.index + 1, last > first.index ? from + last : from + line.length);
   }
 
-  if (hasQuery) literalSpans(scan, query.index);
+  if (isQuery) literalSpans(scan, query.index);
 
   const executing = EXECUTING.exec(text);
   if (executing !== null) {
@@ -180,6 +189,11 @@ const MARK_NAMES = [
   'sql', 'routine', 'constraint', 'schema', 'internalQuery', 'internalPosition', 'reltype', 'validatorKey', 'validatorName', 'validatorArgs', 'parameters',
 ] as const;
 const SEVERITIES = new Set(['ERROR', 'FATAL', 'PANIC', 'WARNING', 'NOTICE', 'DEBUG', 'INFO', 'LOG']);
+/** SQLSTATE: five characters with a digit (`23505`, `42P01`); `EPIPE` or `EPERM` of the system are not. */
+const SQLSTATE = /^(?=[A-Z]{0,4}[0-9])[0-9A-Z]{5}$/;
+/** ValidationErrorItem of Sequelize. */
+const ITEM_ORIGINS = new Set(['CORE', 'DB', 'FUNCTION']);
+const ITEM_TYPES = new Set(['notnull violation', 'string violation', 'unique violation', 'validation error']);
 
 /** What an object is for this module. */
 export interface DatabaseShape {
@@ -189,7 +203,10 @@ export interface DatabaseShape {
 }
 
 export function isSqlText(value: unknown): boolean {
-  return typeof value === 'string' && /^\s{0,64}(?:select|insert|update|delete|with|merge|alter|create|drop|call|copy|begin|explain)\s/i.test(value);
+  if (typeof value !== 'string') return false;
+  // Comments in front of the statement (`/* c */ insert ...`, `-- c\n select ...`).
+  const statement = value.slice(0, 4096).replace(/^(?:\s|\/\*[^]*?\*\/|--[^\n]*(?:\n|$))*/, '');
+  return PLACEHOLDER.test(value) || /^(?:select|insert|update|delete|with|merge|alter|create|drop|call|copy|begin|explain)\s/i.test(statement);
 }
 
 /** `read` gives own data properties and must not run code of the object. */
@@ -212,10 +229,20 @@ export function databaseShape(target: object, parentKey: string, isError: boolea
     isNested && has('detail') && has('where'),
     has('table') && has('index'),
     SEVERITIES.has(text('severity')),
-    /^[0-9A-Z]{5}$/.test(text('code')),
+    SQLSTATE.test(text('code')),
+    // A SQLSTATE together with the texts of the server: a stripped copy of a pg error.
+    SQLSTATE.test(text('code')) && (text('detail') !== '' || text('where') !== ''),
+    ITEM_ORIGINS.has(text('origin')),
+    ITEM_TYPES.has(text('type').toLowerCase()),
+    // `original` is a name of Sequelize: its text of the server is enough.
+    parentKey === 'original' && (has('detail') || has('where')),
     isError && text('name').startsWith('Sequelize'),
+    // A copy of a Sequelize error keeps its name: that alone is enough.
+    /^Sequelize[A-Z][A-Za-z]{0,64}Error$/.test(text('name')),
+    /^Sequelize[A-Z][A-Za-z]{0,64}Error$/.test(text('name')),
     isObject('parent') && isObject('original'),
     has('instance') && has('path') && has('value'),
+    isObject('record') && has('errors'),
     isObject('record') && has('errors'),
     isError && isObject('record'),
   ].filter(Boolean).length;
@@ -237,5 +264,7 @@ export function fieldAction(key: string, shape: DatabaseShape, value: { isObject
   if (!shape.isDatabaseError) return 'keep';
   if (DETAIL.has(key)) return 'hide';
   if (key === 'instance' && value.isObject) return 'hide';
+  // OptimisticLockError: the values of the row.
+  if (key === 'values' && value.isObject) return value.isList ? 'hide' : 'values-only';
   return key === 'fields' && value.isObject && !value.isList ? 'values-only' : 'keep';
 }

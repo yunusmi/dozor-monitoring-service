@@ -6,7 +6,7 @@ import { runRabbit } from './index.ts';
 const [, , port = '', host = ''] = process.argv;
 const result = await runRabbit(
   { mgmt_url: `https://${host}:${port}`, auth: { secret: 'mq' }, vhost: '/' },
-  { auth: { username: 'monitor', password: 'https-test-value' } },
+  { auth: 'monitor:https-test-value' },
   { ...RABBIT_OPTIONS, clock: { now: () => Date.now() }, dial: () => Promise.resolve({ ok: true, address: '127.0.0.1' }), timeoutMs: 10_000 },
 );
 process.stdout.write(`${result.error?.code ?? 'ok'} ${result.payload?.queues_matched ?? '-'}\n`);

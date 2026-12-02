@@ -310,7 +310,7 @@
     },
     {
       "id": "Q-53",
-      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: parameters without defaults: header size, TLS minimum for HTTPS, http and IP base URLs, the default DNS resolver, hiding of forbidden names; changed: timeout up to 600 s, banner 512 characters; still fixed, to confirm: body 10 MiB, 10 redirects, 64 addresses, 4 dial attempts, 16 KiB response headers, 50 ms resolution delay (a forbidden answer of the second family after 50 ms no longer refuses the name, it is never dialled), json_path values always masked. From T-034 round 3: does a pasted secret keep or lose its trailing line breaks in a header (SecretInHeader, no default); JSON bounds 100,000 strings, 16,000 bytes per string, depth 512; TLS without close_notify accepted as complete; which codes do not judge the target; the base64 tail of at most 6 bits",
+      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: parameters without defaults: header size, TLS minimum for HTTPS, http and IP base URLs, the default DNS resolver, hiding of forbidden names; changed: timeout up to 600 s, banner 512 characters; still fixed, to confirm: body 10 MiB, 10 redirects, 64 addresses, 4 dial attempts, 16 KiB response headers, 50 ms resolution delay (a forbidden answer of the second family after 50 ms no longer refuses the name, it is never dialled), json_path values always masked. From T-034 round 3: does a pasted secret keep or lose its trailing line breaks in a header (SecretInHeader, no default); JSON bounds 100,000 strings, 16,000 bytes per string, depth 512; TLS without close_notify accepted as complete; which codes do not judge the target; the base64 tail of at most 6 bits. T-034 round 3: one string over 16,000 bytes or a number over 400 characters anywhere in a JSON answer fails every json_path condition (body_not_json); one hostile check can hold about one core for its whole timeout (up to 600 s)",
       "status": "open"
     },
     {
@@ -1446,7 +1446,8 @@
         "write-only values, per-environment values, used_by",
         "CA expiry",
         "plaintextProblem before writing a secret; webhookSecretProblem when a reference is saved and when the value is replaced",
-        "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)"
+        "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)",
+        "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)"
       ],
       "evidence": [],
       "review": null,
@@ -1469,7 +1470,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1483,11 +1484,11 @@
         "owner, 2026-12-02: block lifted; fixes of the last review round",
         "fc7150a: C2, C3, I5-I8, minors, bounded JSON, judgesTarget; 3112 checker tests, each fix proven red on 6ccb56b (agent's report); gate red only on the database tooling timeout, fixed on main by T-020"
       ],
-      "review": "round 2: C1 fixed; C2 and C3 critical in wire.ts, I5-I8 important",
+      "review": "round 3: all round 2 findings fixed and reproduced; N1 blocks (dialAny reports the first address error, an outage can end as a probe fault)",
       "blockers": [
         "critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner"
       ],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-034",
       "claimedAt": "2026-12-01T11:37:10.663Z",
       "history": [

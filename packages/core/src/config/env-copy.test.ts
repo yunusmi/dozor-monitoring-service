@@ -1,13 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planEnvironmentCopy, resolveCopyFlags, rewriteBaseUrl, validateRewriteRule as validateRule } from './index.ts';
+import { planEnvironmentCopy, resolveCopyFlags, rewriteBaseUrl, validateRewriteRule } from './index.ts';
 import type { CopySourceService, RewriteOptions, RewriteRule } from './index.ts';
 
 const RULE = { from: '{service}.padelapp.club', to: 'stage.{service}.padelapp.club' };
-const HTTPS_ONLY: RewriteOptions = { via: 'cloud', allowUnderscoreHosts: false };
+const HTTPS_ONLY: RewriteOptions = { via: 'cloud' };
 const cp = (n: number): string => String.fromCodePoint(n);
-
-const validateRewriteRule = (rule: RewriteRule, options = HTTPS_ONLY) => validateRule(rule, options);
 
 function rewrite(url: string, rule: RewriteRule = RULE, options = HTTPS_ONLY) {
   const r = rewriteBaseUrl(url, rule, options);
@@ -87,7 +85,7 @@ test('I5: userinfo that looks like a host cannot redirect the rewrite', () => {
 test('I6: the result is validated like a base URL', () => {
   const rule = { from: '{service}.padelapp.club', to: '{service}.stage.padelapp.club' };
   assert.deepEqual(rewrite('http://a.padelapp.club/x', rule).problems, ['base_url_https_required']);
-  assert.deepEqual(rewrite('http://a.padelapp.club/x', rule, { via: 'agent', allowUnderscoreHosts: false }).problems, []);
+  assert.deepEqual(rewrite('http://a.padelapp.club/x', rule, { via: 'agent' }).problems, []);
   assert.deepEqual(rewrite('https://a.padelapp.club:0/x', rule).problems, ['base_url_invalid_port']);
   assert.deepEqual(rewrite('https://10.0.0.1/x', rule).problems, ['base_url_ip_literal']);
   assert.deepEqual(rewrite('https://[::1]/x', rule).matched, false);
@@ -203,7 +201,6 @@ test('plan and dry_run preview with matched flags and summary', () => {
     existingEnvironments: [{ name: 'production', key: 'prod' }],
     rewrite: RULE,
     services,
-    allowUnderscoreHosts: false,
   });
   assert.equal(plan.valid, true);
   assert.deepEqual(plan.flags, { checks: true, rules: true, secrets: false, oncall: false });
@@ -222,7 +219,6 @@ test('plan flags a rewritten address that would not pass as a base URL', () => {
     existingEnvironments: [],
     rewrite: RULE,
     services: [{ serviceId: '1', serviceName: 'old', baseUrl: 'http://old.padelapp.club', via: 'cloud' }],
-    allowUnderscoreHosts: false,
   });
   assert.equal(plan.items[0]?.matched, true);
   assert.deepEqual(plan.items[0]?.problems, ['base_url_https_required']);
@@ -237,7 +233,6 @@ test('plan is invalid for a taken name or key, a broken rule and a bad flag', ()
     rewrite: { from: '', to: 'a.b' },
     flags: { secrets: 'yes' },
     services,
-    allowUnderscoreHosts: false,
   });
   assert.equal(plan.valid, false);
   assert.deepEqual(plan.errors, [
@@ -271,7 +266,7 @@ test('Q-39: an IP literal is flagged in the preview, also when the checks run th
   assert.equal(rewrite('https://a.0x7.example/x', toIp).status, 'unmatched');
   const plan = planEnvironmentCopy({
     name: 'staging', key: 'stage', existingEnvironments: [], rewrite: toIp,
-    services: [{ serviceId: '1', serviceName: 'a', baseUrl: 'https://a.7.example', via: 'agent' }], allowUnderscoreHosts: false,
+    services: [{ serviceId: '1', serviceName: 'a', baseUrl: 'https://a.7.example', via: 'agent' }],
   });
   assert.equal(plan.items[0]?.needsManualEdit, true);
   assert.deepEqual(plan.items[0]?.problems, ['base_url_ip_literal']);
@@ -322,31 +317,37 @@ test('the captured text is never a piece of punycode', () => {
   assert.equal(rewrite('https://xn--e1afmkfd.a.b/', literal).url, 'https://new.a.b/');
 });
 
-test('N7: underscores in hosts are an explicit option of rules and addresses', () => {
-  const yes: RewriteOptions = { via: 'cloud', allowUnderscoreHosts: true };
+test('Q-51: underscores in hosts only for services checked through an agent', () => {
+  const agent: RewriteOptions = { via: 'agent' };
   const rule = { from: '{service}.my_zone.local', to: '{service}.stage_zone.local' };
-  assert.equal(validateRewriteRule(rule), 'rewrite_from_invalid');
-  assert.equal(validateRewriteRule({ from: '{service}.a.b', to: '{service}.a_b' }), 'rewrite_to_invalid');
-  assert.equal(validateRewriteRule(rule, yes), null);
-  assert.equal(rewrite('https://api.my_zone.local/x', rule, yes).url, 'https://api.stage_zone.local/x');
-  assert.deepEqual(rewrite('https://api.my_zone.local/x', rule, yes).problems, []);
-  assert.deepEqual(rewriteBaseUrl('https://api.my_zone.local/x', rule, HTTPS_ONLY), { ok: false, error: 'rewrite_from_invalid' });
-  // {service} stays [a-z0-9-]+ whatever the option says.
-  assert.equal(rewrite('https://my_api.my_zone.local/x', rule, yes).status, 'unmatched');
-  // An address that is only copied is flagged or not by the same option.
-  assert.deepEqual(rewrite('https://a_b.example/x').problems, ['base_url_invalid']);
-  assert.deepEqual(rewrite('https://a_b.example/x', RULE, yes).problems, []);
-  const input = { name: 's', key: 'stage', existingEnvironments: [], rewrite: rule, services: [] };
-  assert.equal(planEnvironmentCopy({ ...input, allowUnderscoreHosts: true }).valid, true);
-  assert.equal(planEnvironmentCopy({ ...input, allowUnderscoreHosts: false }).valid, false);
-  const copied: CopySourceService[] = [{ serviceId: '1', serviceName: 'a', baseUrl: 'https://a_b.example/x', via: 'cloud' }];
-  for (const allowUnderscoreHosts of [true, false]) {
-    const plan = planEnvironmentCopy({ ...input, rewrite: RULE, services: copied, allowUnderscoreHosts });
-    assert.deepEqual(plan.items[0]?.problems, allowUnderscoreHosts ? [] : ['base_url_invalid']);
+  // The rule serves services of both kinds, so the template itself may have it.
+  assert.equal(validateRewriteRule(rule), null);
+  for (const bad of ['-a_b.c', 'a_b-.c', 'a_b..c', '*_a.b']) assert.equal(validateRewriteRule({ from: bad, to: 'a.b' }), 'rewrite_from_invalid', bad);
+  assert.equal(rewrite('https://api.my_zone.local/x', rule, agent).url, 'https://api.stage_zone.local/x');
+  assert.deepEqual(rewrite('https://api.my_zone.local/x', rule, agent).problems, []);
+  // For the cloud neither the source nor the result may have it: copied as is and flagged where it is not valid.
+  const cloud = rewrite('https://api.my_zone.local/x', rule);
+  assert.deepEqual([cloud.status, cloud.url, cloud.problems], ['unmatched', 'https://api.my_zone.local/x', ['base_url_invalid']]);
+  const into = { from: '{service}.a.b', to: '{service}.a_b.c' };
+  assert.equal(rewrite('https://api.a.b/x', into).status, 'unmatched');
+  assert.equal(rewrite('https://api.a.b/x', into, agent).url, 'https://api.a_b.c/x');
+  const outOf = { from: '{service}.a_b.c', to: '{service}.a.b' };
+  assert.equal(rewrite('https://api.a_b.c/x', outOf).status, 'unmatched');
+  assert.equal(rewrite('https://api.a_b.c/x', outOf, agent).url, 'https://api.a.b/x');
+  for (const via of [undefined, null, 'Agent', true] as unknown as RewriteOptions['via'][]) {
+    assert.equal(rewrite('https://api.my_zone.local/x', rule, { via }).status, 'unmatched', String(via));
   }
-  for (const flag of [undefined, null, 1, 'true'] as unknown as boolean[]) {
-    assert.equal(validateRewriteRule(rule, { ...HTTPS_ONLY, allowUnderscoreHosts: flag }), 'rewrite_from_invalid', String(flag));
-  }
+  // {service} stays [a-z0-9-]+ also through an agent.
+  assert.equal(rewrite('https://my_api.my_zone.local/x', rule, agent).status, 'unmatched');
+  const plan = planEnvironmentCopy({
+    name: 's', key: 'stage', existingEnvironments: [], rewrite: rule,
+    services: [
+      { serviceId: '1', serviceName: 'a', baseUrl: 'https://a.my_zone.local', via: 'agent' },
+      { serviceId: '2', serviceName: 'b', baseUrl: 'https://b.my_zone.local', via: 'cloud' },
+    ],
+  });
+  assert.equal(plan.valid, true);
+  assert.deepEqual(plan.items.map((i) => [i.to, i.needsManualEdit]), [['https://a.stage_zone.local', false], ['https://b.my_zone.local', true]]);
 });
 
 test('N6: invisible characters and separators are refused in rules and addresses, also at the edges', () => {
@@ -376,7 +377,6 @@ test('N6: invisible characters and separators are refused in rules and addresses
 test('a copy cannot add the second production key', () => {
   const plan = planEnvironmentCopy({
     name: 'live', key: 'production', existingEnvironments: [{ name: 'main', key: 'prod' }], rewrite: RULE, services: [],
-    allowUnderscoreHosts: false,
   });
   assert.deepEqual(plan.errors, [{ field: 'key', code: 'env_key_production_exists' }]);
   assert.equal(plan.valid, false);
@@ -404,7 +404,7 @@ test('templates: the length limit is inclusive, only spaces is empty, the stand-
 
 test('Q-39: http is flagged for a service checked from the cloud, not for one checked through an agent', () => {
   const plan = planEnvironmentCopy({
-    name: 's', key: 'stage', existingEnvironments: [], rewrite: RULE, allowUnderscoreHosts: false,
+    name: 's', key: 'stage', existingEnvironments: [], rewrite: RULE,
     services: [
       { serviceId: '1', serviceName: 'a', baseUrl: 'http://a.padelapp.club', via: 'cloud' },
       { serviceId: '2', serviceName: 'b', baseUrl: 'http://b.padelapp.club', via: 'agent' },

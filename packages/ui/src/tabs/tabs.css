@@ -13,3 +13,4 @@
 .dz-tab:disabled { opacity: 0.45; cursor: not-allowed; }
 .dz-tabs-touch .dz-tab { min-height: 44px; }
 .dz-tabpanel { padding-top: var(--space-6); }
+@media (forced-colors: active) { .dz-tab[aria-selected="true"] { border-bottom-color: Highlight; } }

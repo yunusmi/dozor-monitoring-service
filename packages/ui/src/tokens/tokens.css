@@ -1,5 +1,5 @@
 /* Nocturne tokens. Dark is the default (:root), light is <html data-theme="light">.
-   Values are copied from the handoff (designs/_ds/*/styles.css and designs/dozor-theme.css); tokens.test.ts pins them. */
+   Values are copied from the handoff (the Nocturne styles.css in designs/_ds and designs/dozor-theme.css); tokens.test.ts pins them. */
 :root {
   --color-bg: #161826;
   --color-surface: #232532;

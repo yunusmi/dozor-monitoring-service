@@ -1,37 +1,54 @@
-import type { HTMLAttributes, MouseEventHandler, ReactNode } from 'react';
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, HTMLAttributes, ReactNode, Ref } from 'react';
 import { cx } from '../internal/cx';
 import './shell.css';
 
-export interface SidebarItemProps {
+interface SidebarItemCommon {
   icon?: ReactNode;
   label: ReactNode;
   /** Current page: aria-current="page" and the neutral-800 fill. */
   active?: boolean;
   /** Counter or text at the right ("1"). */
   badge?: ReactNode;
-  /** With an href the item is a link (navigation); without, a button. */
-  href?: string;
-  onClick?: MouseEventHandler<HTMLElement>;
+  /** What the badge means for a screen reader ("1 открытый"); without it a bare "1" is read after the name. */
+  badgeLabel?: string;
   /** 44px high (tablet and touch). */
   touch?: boolean;
-  className?: string;
 }
 
-/** Menu entry: an <a> when it has an href, a <button> otherwise. */
-export function SidebarItem({ icon, label, active = false, badge, href, onClick, touch = false, className }: SidebarItemProps) {
-  const cls = cx('dz-side-item', touch && 'dz-side-touch', className);
-  const current = active ? 'page' : undefined;
-  const content = (
+type LinkItem = SidebarItemCommon &
+  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'children' | 'href'> & { href: string; ref?: Ref<HTMLAnchorElement> };
+type ButtonItem = SidebarItemCommon &
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & { href?: undefined; ref?: Ref<HTMLButtonElement> };
+
+/** With an href the item is a link (navigation); without, a button. Every other attribute and the ref reach the element. */
+export type SidebarItemProps = LinkItem | ButtonItem;
+
+export function SidebarItem(props: SidebarItemProps) {
+  if (props.href !== undefined) {
+    const { icon, label, active = false, badge, badgeLabel, touch = false, className, ...a } = props;
+    return (
+      <a {...a} aria-current={active ? 'page' : a['aria-current']} className={cx('dz-side-item', touch && 'dz-side-touch', className)}>
+        <ItemContent icon={icon} label={label} badge={badge} badgeLabel={badgeLabel} />
+      </a>
+    );
+  }
+  const { icon, label, active = false, badge, badgeLabel, touch = false, className, type = 'button', ...b } = props;
+  return (
+    <button {...b} type={type} aria-current={active ? 'page' : b['aria-current']} className={cx('dz-side-item', touch && 'dz-side-touch', className)}>
+      <ItemContent icon={icon} label={label} badge={badge} badgeLabel={badgeLabel} />
+    </button>
+  );
+}
+
+function ItemContent({ icon, label, badge, badgeLabel }: { icon: ReactNode; label: ReactNode; badge: ReactNode; badgeLabel: string | undefined }) {
+  return (
     <>
       {icon}
       <span>{label}</span>
-      {badge !== undefined && <span className="dz-side-badge">{badge}</span>}
+      {badge !== undefined && <span className="dz-side-badge" aria-hidden={badgeLabel === undefined ? undefined : true}>{badge}</span>}
+      {badgeLabel !== undefined && <span className="dz-sr-only">{badgeLabel}</span>}
     </>
   );
-  if (href !== undefined) {
-    return <a href={href} aria-current={current} onClick={onClick} className={cls}>{content}</a>;
-  }
-  return <button type="button" aria-current={current} onClick={onClick} className={cls}>{content}</button>;
 }
 
 export interface SidebarProps extends HTMLAttributes<HTMLElement> {

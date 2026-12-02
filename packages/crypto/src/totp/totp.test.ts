@@ -107,14 +107,14 @@ describe('verifyTotp', () => {
     const fullWidth = [...code].map((digit) => String.fromCharCode(0xff10 + Number(digit))).join('');
     const accepted = [
       fullWidth,
-      `${code.slice(0, 3)} ${code.slice(3)}`,
+      `${code.slice(0, 3)}\u00a0${code.slice(3)}`,
       `\t${code}\n`,
-      `${code.slice(0, 3)}　${code.slice(3)}`,
+      `${code.slice(0, 3)}\u3000${code.slice(3)}`,
       `${fullWidth.slice(0, 3)} ${fullWidth.slice(3)}`,
     ];
     for (const value of accepted) expect(verifyTotp(keyring, at({}), rfcEnvelope, value)).toEqual({ ok: true, step: current });
     // the bound is checked before the normalisation: 33 UTF-16 units are refused although they would shrink to 6 digits
-    expect(verifyTotp(keyring, at({}), rfcEnvelope, `${code}${' '.repeat(27)}`)).toEqual({ ok: false, reason: 'invalid' });
+    expect(verifyTotp(keyring, at({}), rfcEnvelope, `${code}${'\u00a0'.repeat(27)}`)).toEqual({ ok: false, reason: 'invalid' });
   });
 
   it('the envelope belongs to one user and one purpose', () => {
@@ -209,10 +209,10 @@ describe('enrolTotp', () => {
     ['an account with a colon', { accountName: 'a:b@example.com' }, 'invalid_account'],
     ['an account with a lone surrogate', { accountName: 'a\ud800@example.com' }, 'invalid_account'],
     ['an account of 321 characters', { accountName: 'a'.repeat(321) }, 'invalid_account'],
-    ['an issuer with a right-to-left override', { issuer: 'Do‮zor' }, 'invalid_issuer'],
-    ['an issuer with a zero-width space', { issuer: 'Do​zor' }, 'invalid_issuer'],
-    ['an account with a right-to-left override', { accountName: 'a‮b@example.com' }, 'invalid_account'],
-    ['an account with a zero-width joiner', { accountName: 'a‍b@example.com' }, 'invalid_account'],
+    ['an issuer with a right-to-left override', { issuer: 'Do\u202ezor' }, 'invalid_issuer'],
+    ['an issuer with a zero-width space', { issuer: 'Do\u200bzor' }, 'invalid_issuer'],
+    ['an account with a right-to-left override', { accountName: 'a\u202eb@example.com' }, 'invalid_account'],
+    ['an account with a zero-width joiner', { accountName: 'a\u200db@example.com' }, 'invalid_account'],
     ['an account with a tab', { accountName: 'a\tb' }, 'invalid_account'],
     ['4 digits', { digits: 4 }, 'invalid_params'],
     ['a period of 10 s', { periodSeconds: 10 }, 'invalid_params'],

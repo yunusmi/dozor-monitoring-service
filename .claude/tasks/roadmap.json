@@ -660,7 +660,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -678,7 +678,8 @@
         "core tests 56, gate GREEN in worktree, check-diff OK; merged 27af88f; 197 core tests green on main after the merge",
         "round 1 fixes merged (d2aa52b): 338 core tests in the branch, check-diff OK",
         "owner, 2026-12-01: block lifted, one more round by a stronger model; Q-28 and Q-43 answered",
-        "b579998 on the branch, not merged: 579 core tests, gate GREEN in the branch (agent's report), 38 surviving mutants judged equivalent by the executor; Q-55 asks about a deviation from Q-43"
+        "b579998 on the branch, not merged: 579 core tests, gate GREEN in the branch (agent's report), 38 surviving mutants judged equivalent by the executor; Q-55 asks about a deviation from Q-43",
+        "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round"
       ],
       "review": "changes requested: 9 of 12 round 2 findings fixed, N3 and N5 partly, N12 has new holes; report in the orchestrator's scratchpad",
       "blockers": [
@@ -692,6 +693,10 @@
         {
           "at": "2026-12-01T12:05:54.998Z",
           "note": "retries reset (was 1) on leaving BLOCKED"
+        },
+        {
+          "at": "2026-12-02T08:08:57.718Z",
+          "note": "retries reset (was 0) on leaving BLOCKED"
         }
       ]
     },
@@ -928,16 +933,24 @@
         "e4ae8f7 on the branch: round 2 fixes; 14 of 15 test tasks in a loaded run (core graph timing test, passes alone, agent's report); the deliberate red Menu.tsx:48 is fixed on main separately",
         "merged 4548ddf; full gate on main GREEN at 4548ddf (43 tasks, 0 cached, read by the orchestrator; YAML of .github skipped)",
         "correction: CONFIGURED was set by the orchestrator before the verdict of the round 2 fixes; the verdict is changes requested",
-        "correction: in the gate of 4548ddf the typecheck of @dozor/status and @dozor/site did nothing (2 of the 43 green tasks); these apps have no source yet, so nothing was hidden; nothing was installed (package.json files and lockfile unchanged everywhere)"
+        "correction: in the gate of 4548ddf the typecheck of @dozor/status and @dozor/site did nothing (2 of the 43 green tasks); these apps have no source yet, so nothing was hidden; nothing was installed (package.json files and lockfile unchanged everywhere)",
+        "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round"
       ],
       "review": "round 3: no critical; S1, S2, M1-M3 important",
       "blockers": [
         "retry budget 2 of 2 is used; S1 (the production refusal of db:* checks another URL than the one the CLI connects to), S2 (the CLI can print the password), M1-M3; on main since 4548ddf, gate green; T-022 is told how to protect itself; waits for the owner",
-        "astro check does not run: the fix needs a dependency decision of the owner"
+        "astro check does not run: the fix needs a dependency decision of the owner",
+        "owner lifted the block on 2026-12-02; waits for a free agent slot (limit 8); the astro part waits for the dependency decision"
       ],
-      "retries": 2,
+      "retries": 0,
       "claimedBy": "agent-T-020",
-      "claimedAt": "2026-12-01T10:56:56.147Z"
+      "claimedAt": "2026-12-01T10:56:56.147Z",
+      "history": [
+        {
+          "at": "2026-12-02T08:08:58.796Z",
+          "note": "retries reset (was 2) on leaving BLOCKED"
+        }
+      ]
     },
     {
       "id": "T-021",

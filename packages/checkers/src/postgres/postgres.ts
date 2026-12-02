@@ -1,6 +1,6 @@
 import type { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
-import pg from 'pg';
+import type { ClientConfig } from 'pg';
 import {
   approveTarget,
   bareHost,
@@ -11,35 +11,56 @@ import {
   isTlsMinVersion,
   isValidTimeout,
   leakForms,
+  notAVerdict,
   openTcp,
   parsePostgres,
   readChunk,
   secretState,
   secureContext,
+  SHARED_CODE_SUBJECTS,
   SocketScope,
   startDeadline,
   startTls,
   versionNumber,
   type CheckResult,
+  type CodeSubjects,
   type Deadline,
   type Params,
   type PostgresCheckConfig,
   type RunOptions,
   type SharedErrorCode,
 } from '../data-shared/index.ts';
-import { MAX_SCRAM_ITERATIONS, PgGuard, SSL_REQUEST, startupMessage } from './pg-guard.ts';
+import { Client } from './pg-client.ts';
+import { MAX_SCRAM_ITERATIONS, PgGuard, SSL_REQUEST, startupMessage, type Returns } from './pg-guard.ts';
 
 export type PostgresErrorCode =
   | SharedErrorCode
   | 'tls_unsupported'
   | 'auth_failed'
   | 'auth_unsupported'
+  | 'auth_too_costly'
   | 'database_not_found'
   | 'too_many_connections'
   | 'unavailable'
   | 'statement_timeout'
   | 'query_failed'
   | 'response_too_large';
+
+export const POSTGRES_CODE_SUBJECTS: CodeSubjects<PostgresErrorCode> = {
+  ...SHARED_CODE_SUBJECTS,
+  tls_unsupported: 'target',
+  auth_failed: 'target',
+  auth_unsupported: 'own_limit',
+  auth_too_costly: 'own_limit',
+  database_not_found: 'target',
+  too_many_connections: 'target',
+  unavailable: 'target',
+  statement_timeout: 'target',
+  query_failed: 'target',
+  // another service on the port: its text is read as a length
+  response_too_large: 'target',
+};
+export const POSTGRES_NOT_A_VERDICT: ReadonlySet<PostgresErrorCode> = notAVerdict(POSTGRES_CODE_SUBJECTS);
 
 // Resolved values of the secrets the config refers to.
 export interface PostgresSecrets {
@@ -138,11 +159,13 @@ const RAW_TYPES = { getTypeParser: () => (value: unknown): unknown => value };
 
 async function probe(cfg: PostgresCheckConfig, password: string, forms: readonly string[], socket: Socket, scope: SocketScope, timeoutMs: number, deadline: Deadline): Promise<PostgresPayload> {
   const begin = [SQL_BEGIN, sqlTimeout(timeoutMs)];
-  const guard = new PgGuard(startupMessage(cfg.user, cfg.db), [...begin, SQL_PROBE, SQL_VERSION, SQL_ROLLBACK]);
+  const statements = new Map<string, Returns>([...begin, SQL_ROLLBACK].map((text) => [text, 'nothing']));
+  statements.set(SQL_PROBE, 'row').set(SQL_VERSION, 'row');
+  const guard = new PgGuard(startupMessage(cfg.user, cfg.db), statements);
   const stream = scope.add(new GuardedStream(socket, guard));
   try {
     // Every value pg would otherwise take from PG* variables, .pgpass or its defaults is given; the startup message is ours anyway.
-    const settings: pg.ClientConfig & { readonly scramMaxIterations: number } = {
+    const settings: ClientConfig & { readonly scramMaxIterations: number } = {
       host: '127.0.0.1',
       port: cfg.port,
       database: cfg.db,
@@ -159,7 +182,7 @@ async function probe(cfg: PostgresCheckConfig, password: string, forms: readonly
       stream: () => stream,
       types: RAW_TYPES,
     };
-    const client = new pg.Client(settings);
+    const client = new Client(settings);
     // the outcome is reported by the rejected connect() or query() of this run
     client.on('error', () => undefined);
     await deadline.race(client.connect());
@@ -178,7 +201,7 @@ async function probe(cfg: PostgresCheckConfig, password: string, forms: readonly
     };
   } catch (error) {
     if (error instanceof DeadlineError || error instanceof PostgresFailure) throw error;
-    if (stream.violation !== null) throw invalid(stream.violation);
+    if (stream.violation !== null) throw invalid(stream.violation === 'too_costly' ? 'auth_too_costly' : stream.violation);
     if (guard.sqlState !== null) throw invalid(classifySqlState(guard.sqlState));
     // pg refused the server during SCRAM (wrong signature, wrong nonce): the server did not prove that it knows the password.
     // The text only chooses the code; it can quote the server and goes no further.

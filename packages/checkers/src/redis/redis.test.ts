@@ -7,7 +7,7 @@ import { rawServer, settled } from '../data-shared/testing/harness.ts';
 import { REDIS_OPTIONS } from '../data-shared/testing/options.ts';
 import { testPki } from '../data-shared/testing/pki.ts';
 import { infoText, startFakeRedis, type FakeRedis, type FakeRedisOptions } from './fake-redis.ts';
-import { classifyRedisError, evaluateRedis, parseInfo, runRedis, type RedisPolicy, type RedisResult, type RedisRunOptions } from './index.ts';
+import { classifyRedisError, evaluateRedis, parseInfo, REDIS_CODE_SUBJECTS, REDIS_NOT_A_VERDICT, runRedis, type RedisPolicy, type RedisResult, type RedisRunOptions } from './index.ts';
 import { MAX_INFO_BYTES, RedisGuard } from './redis-guard.ts';
 
 const PASSWORD = 'r3dis-Sup3rSecret';
@@ -193,6 +193,19 @@ describe('redis checker', () => {
       expect((await runRedis(cfg(server.port), {}, opts())).error?.code, info).toBe('bad_response');
     }
   });
+
+  it.each(['SSH-2.0-OpenSSH_9.6\r\n', '220 mail.example ESMTP\r\n', 'HTTP/1.1 400 Bad Request\r\n\r\n', '$999999999\r\n', `+${'x'.repeat(2000)}`, `-${'x'.repeat(20_000)}`, 'E', 'AMQP\u0000\u0000\u0009\u0001'])(
+    'another service on the port judges the target: %j',
+    async (greeting) => {
+      for (const when of ['greeting', 'first'] as const) {
+        const r = await runRedis(cfg(await raw(greeting, when)), {}, opts());
+        const code = r.error?.code ?? 'bad_response';
+        expect(r.ok).toBe(false);
+        expect(REDIS_CODE_SUBJECTS[code], code).toBe('target');
+        expect(REDIS_NOT_A_VERDICT.has(code), code).toBe(false);
+      }
+    },
+  );
 
   it('does not retry or reconnect', async () => {
     const s = await fake({ mode: 'drop' });

@@ -86,6 +86,9 @@ export interface TlsSettings {
 }
 
 // Null when the CA text cannot be used at all.
+// OPEN QUESTION for the owner: the ciphers are Node's defaults. With TLS 1.2 they include four DHE-RSA suites, where the server
+// chooses the group and the client computes with it on the main thread before the certificate is judged (about 0.3 s per
+// exponentiation at 8192 bits). Excluding them ("!DHE") would go here; servers that offer nothing else could not be checked then.
 export function secureContext(settings: TlsSettings): SecureContext | null {
   try {
     return createSecureContext({ minVersion: settings.minVersion, ...(settings.ca !== null ? { ca: settings.ca } : {}) });

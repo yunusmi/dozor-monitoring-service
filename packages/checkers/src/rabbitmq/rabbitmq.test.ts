@@ -15,6 +15,8 @@ import {
   brokerFilter,
   globMatch,
   parseRabbitConfig,
+  RABBIT_CODE_SUBJECTS,
+  RABBIT_NOT_A_VERDICT,
   REDACTED_NAME,
   runRabbit,
   usableState,
@@ -71,6 +73,9 @@ afterEach(async () => {
   await Promise.all(closers.splice(0).map((close) => close()));
 });
 
+// A complete page without queues, as the real broker sends it (RabbitMQ 4.1).
+const EMPTY_PAGE = '{"filtered_count":0,"item_count":0,"items":[],"page":1,"page_count":0,"page_size":101,"total_count":0}';
+
 const q = (name: string, ready: number, consumers: number): FakeQueue => ({ name, messages_ready: ready, consumers });
 
 describe('rabbitmq checker', () => {
@@ -89,6 +94,7 @@ describe('rabbitmq checker', () => {
       queues_over_ready: 0,
       without_consumers: [],
       queues_without_consumers_too_long: 0,
+      timers_discarded: 0,
       violations: [],
     });
     expect(s.requests.map((x) => `${x.method} ${x.url}`)).toEqual([
@@ -358,7 +364,60 @@ describe('rabbitmq checker', () => {
         expect(r.state?.queues).toEqual([{ ...good, since_ms: now, seen_ms: now }]);
       }
       const many = { target: 't', queues: Array.from({ length: 2000 }, (_, i) => ({ queue: i.toString(16).padStart(32, '0'), since_ms: 1, seen_ms: 2 })) };
-      expect(usableState(many, 't', 10, LIMITS).size).toBe(499);
+      const bounded = usableState(many, 't', 10, LIMITS);
+      expect(bounded.timers.size).toBe(499);
+      expect(bounded.discarded).toBe(1501);
+    });
+
+    describe('timers that were not carried on are counted', () => {
+      const run = async (s: FakeRabbit, state: RabbitState | null, extra: Record<string, unknown> = {}): Promise<number | undefined> =>
+        (await runRabbit({ ...at(s.port), ...extra }, secrets, opts({ state }))).payload?.timers_discarded;
+
+      it('a gap longer than the limit: every timer is counted, at the limit none', async () => {
+        const s = await fake({ queues: [q('a', 1, 0), q('b', 1, 0), q('busy', 1, 1)] });
+        const { state } = await step(s, null);
+        expect(state?.queues).toHaveLength(2);
+        now += LIMITS.maxStateGapMs;
+        expect(await run(s, state)).toBe(0);
+        now += 1;
+        expect(await run(s, state)).toBe(2);
+      });
+
+      it('an interval that is not shorter than the limit shows it in every run, and no_consumers never fails', async () => {
+        const s = await fake({ queues: [q('idle', 1, 0)] });
+        const limits = { ...LIMITS, maxStateGapMs: 30_000 };
+        let state: RabbitState | null = null;
+        const counts: (number | undefined)[] = [];
+        for (let i = 0; i < 10; i += 1) {
+          const result: RabbitResult = await step(s, state, { limits });
+          expect(result.ok).toBe(true);
+          counts.push(result.payload?.timers_discarded);
+          state = result.state;
+          now += 30_001;
+        }
+        expect(counts).toEqual([0, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+      });
+
+      it('another target, a clock that went back and broken entries', async () => {
+        const s = await fake({ queues: [q('idle', 1, 0)] });
+        const { state } = await step(s, null);
+        const good = state?.queues[0];
+        if (state === null || good === undefined) throw new Error('no state');
+        expect(await run(s, state, { queues: 'idle' })).toBe(1);
+        expect(await run(s, { ...state, queues: [good, { ...good, queue: 'x' }, { ...good, since_ms: Number.NaN }] })).toBe(2);
+        expect(await run(s, { ...state, queues: [good, good] })).toBe(1);
+        now -= 1;
+        expect(await run(s, state)).toBe(1);
+      });
+
+      it('a timer that ended or a queue that disappeared is not discarded, no state is zero', async () => {
+        const s = await fake({ queues: [q('idle', 1, 0), q('gone', 1, 0)] });
+        const { state } = await step(s, null);
+        s.setQueues([q('idle', 1, 5)]);
+        now += 1000;
+        expect(await run(s, state)).toBe(0);
+        for (const nothing of [null, undefined, 'x', 5, {}, { target: 'x' }, { queues: 'x' }]) expect(await run(s, nothing as never)).toBe(0);
+      });
     });
 
     it('holds digests, no names', async () => {
@@ -464,6 +523,110 @@ describe('rabbitmq checker', () => {
       expect(target.requests).toHaveLength(0);
     });
 
+    it.each([
+      ['hides every queue', { items: [], filtered_count: 50, total_count: 50, item_count: 0 }],
+      ['hides one queue', { items: [{ name: 'a', messages_ready: 1, consumers: 1 }], filtered_count: 2, total_count: 2, item_count: 1 }],
+      ['holds more than it says', { items: [{ name: 'a' }, { name: 'b' }], filtered_count: 1, total_count: 1 }],
+      ['says nothing about its size', { items: [] }],
+      ['says nothing about its size but the size of the page', { items: [], item_count: 0 }],
+      ['counts the items of the page wrongly', { items: [], filtered_count: 0, total_count: 0, item_count: 1 }],
+      ['has a total that contradicts the count although no filter was sent', { items: [], filtered_count: 0, total_count: 3 }],
+      ['has only a total, and a wrong one', { items: [], total_count: 1 }],
+      ['has a count of another type', { items: [], filtered_count: null }],
+      ['has a total of another type', { items: [], filtered_count: 0, total_count: '0' }],
+    ])('a page that %s is not a healthy broker', async (_name, page) => {
+      const s = await fake({ queuesBody: JSON.stringify(page) });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error).toEqual({ code: 'bad_response', params: {} });
+    });
+
+    it('with a filter the total counts other queues too: only the filtered count says whether the page is complete', async () => {
+      const body = (page: object): Promise<FakeRabbit> => fake({ queuesBody: JSON.stringify(page) });
+      const filtered = cfg(1, { queues: 'a*' });
+      const run = async (page: object): Promise<string> => {
+        const s = await body(page);
+        return (await runRabbit({ ...filtered, mgmt_url: `http://127.0.0.1:${s.port}` }, secrets, opts())).error?.code ?? 'ok';
+      };
+      const items = [{ name: 'a1', messages_ready: 1, consumers: 1 }];
+      expect(await run({ items, filtered_count: 1, total_count: 90, item_count: 1 })).toBe('ok');
+      expect(await run({ items, filtered_count: 2, total_count: 90 })).toBe('bad_response');
+      // a server that does not filter says so by its total only: nobody can tell whether the page is complete
+      expect(await run({ items, total_count: 1 })).toBe('bad_response');
+      // without a filter the total is enough
+      const s = await body({ items, total_count: 1 });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).ok).toBe(true);
+    });
+
+    it('a queue that is listed twice is refused, also when the mask would not show it', async () => {
+      const s = await fake({ queues: [q('a', 1, 1), q('b', 1, 1), q('a', 1, 1)] });
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('bad_response');
+      expect((await runRabbit(cfg(s.port, { queues: 'b' }), secrets, opts())).error?.code).toBe('bad_response');
+    });
+
+    it('a bare list without counts is refused, empty or not: nobody can tell whether it is complete', async () => {
+      for (const queues of [[], [q('a', 1, 1)]]) {
+        const s = await fake({ queues, paginated: false });
+        for (const mask of ['*', 'a*']) expect((await runRabbit(cfg(s.port, { queues: mask }), secrets, opts())).error).toEqual({ code: 'bad_response', params: {} });
+      }
+    });
+
+    describe('the health answer', () => {
+      const health = async (answer: Buffer, policy: RabbitPolicy = POLICY): Promise<RabbitResult> => {
+        let connection = 0;
+        const s = await rawServer((socket) => {
+          connection += 1;
+          const first = connection === 1;
+          socket.once('data', () => socket.end(first ? answer : httpResponse(EMPTY_PAGE)));
+        });
+        closers.push(() => s.close());
+        return runRabbit(cfg(s.port), secrets, opts({ policy }));
+      };
+      const ignoring: RabbitPolicy = { ...POLICY, brokerAlarm: 'ignore' };
+
+      it('is the documented one', async () => {
+        expect((await health(httpResponse('{"status":"ok"}'))).ok).toBe(true);
+        expect((await health(httpResponse('{"status":"ok","more":1}'))).ok).toBe(true);
+        const alarm = httpResponse('{"status":"failed","reason":"There are alarms in effect in the cluster","alarms":[]}', '503 Service Unavailable');
+        expect((await health(alarm)).error?.code).toBe('node_unhealthy');
+        const ignored = await health(alarm, ignoring);
+        expect(ignored.ok).toBe(true);
+        expect(ignored.payload?.node_ok).toBe(false);
+      });
+
+      it.each([
+        ['204', Buffer.from('HTTP/1.1 204 No Content\r\n\r\n')],
+        ['another success', httpResponse('{"status":"ok"}', '201 Created')],
+        ['partial content', httpResponse('{"status":"ok"}', '206 Partial Content')],
+        ['a page of html', httpResponse('<html>Welcome to the proxy</html>')],
+        ['an empty body', httpResponse('')],
+        ['null', httpResponse('null')],
+        ['a list', httpResponse('["ok"]')],
+        ['a text', httpResponse('"ok"')],
+        ['no status', httpResponse('{}')],
+        ['another status', httpResponse('{"status":"failed"}')],
+        ['a status of another type', httpResponse('{"status":true}')],
+        ['OK in capitals', httpResponse('{"status":"OK"}')],
+        ['a status in __proto__', httpResponse('{"__proto__":{"status":"ok"}}')],
+      ])('%s is not a healthy node', async (_name, answer) => {
+        for (const policy of [POLICY, ignoring]) expect((await health(answer, policy)).error).toEqual({ code: 'bad_response', params: {} });
+      });
+
+      it.each([
+        ['a page of html', 'Service Unavailable'],
+        ['an empty body', ''],
+        ['a status that says ok', '{"status":"ok"}'],
+        ['no status', '{}'],
+      ])('503 of something else (%s) is no alarm of the broker, whatever the policy is', async (_name, body) => {
+        for (const policy of [POLICY, ignoring]) expect((await health(httpResponse(body, '503 Service Unavailable'), policy)).error).toEqual({ code: 'http_error', params: { status: 503 } });
+      });
+    });
+
+    it('the list of queues comes with 200 only', async () => {
+      for (const status of ['201 Created', '203 Non-Authoritative Information', '206 Partial Content']) {
+        const s = await raw(httpResponse(EMPTY_PAGE, status));
+        expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code, status).toBe('bad_response');
+      }
+    });
+
     it('fails closed on a malformed queue list', async () => {
       const bodies: (string | FakeQueue[])[] = [
         'not json',
@@ -496,15 +659,15 @@ describe('rabbitmq checker', () => {
     });
 
     it.each([true, false])('bounds the body, with Content-Length: %s', async (declareLength) => {
-      const exact = await fake({ queuesBody: `[]${' '.repeat(LIMITS.maxResponseBytes - 2)}`, declareLength });
+      const exact = await fake({ queuesBody: EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes), declareLength });
       expect((await runRabbit(cfg(exact.port), secrets, opts())).error).toBeNull();
-      const over = await fake({ queuesBody: `[]${' '.repeat(LIMITS.maxResponseBytes - 1)}`, declareLength });
-      expect((await runRabbit(cfg(over.port), secrets, opts())).error).toEqual({ code: 'response_too_large', params: { limit_bytes: LIMITS.maxResponseBytes } });
+      const over = await fake({ queuesBody: EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes + 1), declareLength });
+      expect((await runRabbit(cfg(over.port), secrets, opts())).error).toEqual({ code: 'queue_list_too_large', params: { limit_bytes: LIMITS.maxResponseBytes } });
     });
 
     it('a declared length over the limit is refused before the body', async () => {
       const s = await raw(Buffer.from('HTTP/1.1 200 OK\r\ncontent-length: 65537\r\n\r\n'), 'end');
-      expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('response_too_large');
+      expect((await runRabbit(cfg(s.port), secrets, opts())).error?.code).toBe('queue_list_too_large');
     });
 
     it.each([
@@ -527,11 +690,9 @@ describe('rabbitmq checker', () => {
     it('bounds the number of queues and never truncates silently', async () => {
       const queues = Array.from({ length: 11 }, (_, i) => q(`q${i}`, 1, 1));
       const with10 = opts({ limits: { ...LIMITS, maxQueues: 10 } });
-      for (const paginated of [true, false]) {
-        const s = await fake({ queues, paginated });
-        expect((await runRabbit(cfg(s.port), secrets, with10)).error).toEqual({ code: 'too_many_queues', params: { limit: 10 } });
-        expect((await runRabbit(cfg(s.port), secrets, opts({ limits: { ...LIMITS, maxQueues: 11 } }))).ok).toBe(true);
-      }
+      const s = await fake({ queues });
+      expect((await runRabbit(cfg(s.port), secrets, with10)).error).toEqual({ code: 'too_many_queues', params: { limit: 10 } });
+      expect((await runRabbit(cfg(s.port), secrets, opts({ limits: { ...LIMITS, maxQueues: 11 } }))).ok).toBe(true);
       const filtered = await fake({ queues: [q('a', 1, 1)], filteredCount: 5000 });
       expect((await runRabbit(cfg(filtered.port), secrets, with10)).error?.code).toBe('too_many_queues');
     });
@@ -556,6 +717,97 @@ describe('rabbitmq checker', () => {
       for (const name of ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'ALL_PROXY']) vi.stubEnv(name, 'http://192.0.2.1:3128');
       const s = await fake({ queues: [] });
       expect((await runRabbit(cfg(s.port), secrets, opts())).error).toBeNull();
+    });
+  });
+
+  describe('a proxy or another service in front of the broker judges the target, whatever the size of its page is', () => {
+    const html = (bytes: number): string => `<html>${'<p class="x">text</p>'.repeat(Math.ceil(bytes / 21))}</html>`;
+    const plainPage = (bytes: number): string => `<html>${'a'.repeat(bytes)}</html>`;
+    const chunkedAnswer = (status: string, body: string): Buffer => Buffer.from(`HTTP/1.1 ${status}\r\ntransfer-encoding: chunked\r\n\r\n${body.length.toString(16)}\r\n${body}\r\n0\r\n\r\n`);
+    // the answer stands for the health request, or for the queue list after a healthy node
+    const ask = async (request: 'health' | 'queues', answer: Buffer): Promise<{ error: RabbitResult['error']; subject: string | null; silent: boolean }> => {
+      let connection = 0;
+      const s = await rawServer((socket) => {
+        connection += 1;
+        const first = connection === 1;
+        socket.once('data', () => socket.end(request === 'health' || !first ? answer : httpResponse('{"status":"ok"}')));
+      });
+      closers.push(() => s.close());
+      const { error } = await runRabbit(cfg(s.port), secrets, opts());
+      return { error, subject: error === null ? null : RABBIT_CODE_SUBJECTS[error.code], silent: error !== null && RABBIT_NOT_A_VERDICT.has(error.code) };
+    };
+
+    const statuses: readonly (readonly [string, string, string])[] = [
+      ['500 Internal Server Error', 'http_error', 'http_error'],
+      ['502 Bad Gateway', 'http_error', 'http_error'],
+      ['503 Service Unavailable', 'http_error', 'http_error'],
+      ['401 Unauthorized', 'auth_failed', 'auth_failed'],
+      ['403 Forbidden', 'forbidden', 'forbidden'],
+      ['404 Not Found', 'http_error', 'vhost_not_found'],
+      ['302 Found', 'http_error', 'http_error'],
+      ['204 No Content', 'bad_response', 'bad_response'],
+    ];
+    const sizes: readonly (readonly [string, (status: string) => Buffer])[] = [
+      ['2 KB', (status) => httpResponse(html(2000), status)],
+      ['10 KB with many quotes', (status) => httpResponse(html(10_000), status)],
+      ['20 KB', (status) => httpResponse(html(20_000), status)],
+      ['20 KB in chunks', (status) => chunkedAnswer(status, html(20_000))],
+      ['200 KB', (status) => httpResponse(plainPage(200_000), status)],
+      ['200 KB in chunks', (status) => chunkedAnswer(status, plainPage(200_000))],
+      ['3 MB in chunks', (status) => chunkedAnswer(status, plainPage(3_000_000))],
+      ['70 header lines', (status) => httpResponse('x', status, 'x-a: b\r\n'.repeat(70))],
+      ['a header of 20 KB', (status) => httpResponse('x', status, `x-a: ${'b'.repeat(20_000)}\r\n`)],
+    ];
+    for (const [status, health, queues] of statuses) {
+      it.each(sizes)(`${status}, %s`, async (_size, build) => {
+        for (const [request, code] of [['health', health], ['queues', queues]] as const) {
+          const result = await ask(request, build(status));
+          expect(result.error?.code, request).toBe(code);
+          if (code === 'http_error') expect(result.error?.params).toEqual({ status: Number(status.slice(0, 3)) });
+          expect(result).toMatchObject({ subject: 'target', silent: false });
+        }
+      });
+    }
+
+    it.each([
+      ['a landing page of 2 KB', httpResponse(html(2000)), 'bad_response', 'bad_response'],
+      ['a landing page of 10 KB with many quotes', httpResponse(html(10_000)), 'bad_response', 'bad_response'],
+      ['a landing page of 20 KB', httpResponse(html(20_000)), 'response_too_large', 'bad_response'],
+      ['a landing page of 20 KB in chunks', chunkedAnswer('200 OK', html(20_000)), 'response_too_large', 'bad_response'],
+      ['a page of 15 KB made of quotes', httpResponse('"a"'.repeat(5000)), 'response_too_large', 'bad_response'],
+      ['a page of 40 KB made of quotes', httpResponse('"a"'.repeat(13_000)), 'response_too_large', 'bad_response'],
+      ['70 header lines', httpResponse('{}', '200 OK', 'x-a: b\r\n'.repeat(70)), 'response_too_large', 'response_too_large'],
+      ['a header of 20 KB', httpResponse('{}', '200 OK', `x-a: ${'b'.repeat(20_000)}\r\n`), 'response_too_large', 'response_too_large'],
+      ['20 KB without a head', Buffer.from('x'.repeat(20_000)), 'bad_response', 'bad_response'],
+      ['deep nesting', httpResponse('{"items":'.repeat(20)), 'bad_response', 'bad_response'],
+      ['a list of lists', httpResponse(`{"items":[${'[],'.repeat(20)}[]]}`), 'bad_response', 'bad_response'],
+      ['a string no queue name can be', httpResponse(`{"items":["${'x'.repeat(5000)}"]}`), 'bad_response', 'bad_response'],
+    ])('200, %s', async (_name, answer, health, queues) => {
+      for (const [request, code] of [['health', health], ['queues', queues]] as const) {
+        const result = await ask(request, answer);
+        expect(result.error?.code, request).toBe(code);
+        expect(result).toMatchObject({ subject: 'target', silent: false });
+      }
+    });
+
+    it.each([
+      ['declared', httpResponse(EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes + 1))],
+      ['in chunks', chunkedAnswer('200 OK', EMPTY_PAGE.padEnd(LIMITS.maxResponseBytes + 1))],
+      ['far above everything', chunkedAnswer('200 OK', EMPTY_PAGE.padEnd(3_000_000))],
+      ['more members than queues can have', httpResponse(`{"items":[${Array.from({ length: 900 }, (_, i) => `"${i}"`).join(',')}]}`)],
+      ['more items than a page', httpResponse(`{"items":[${Array.from({ length: 110 }, () => '{}').join(',')}]}`)],
+    ])('only a list of the broker that is too large is a limit of the checker: %s', async (_name, answer) => {
+      const list = await ask('queues', answer);
+      expect(list.error?.code).toBe('queue_list_too_large');
+      expect(list).toMatchObject({ subject: 'own_limit', silent: true });
+      // the same bytes as the answer to the health request are never the broker's
+      expect(await ask('health', answer)).toMatchObject({ subject: 'target', silent: false });
+    });
+
+    it('too many queues stay a limit of the checker', async () => {
+      const result = await ask('queues', httpResponse('{"items":[],"filtered_count":5000}'));
+      expect(result.error?.code).toBe('too_many_queues');
+      expect(result).toMatchObject({ subject: 'own_limit', silent: true });
     });
   });
 
@@ -667,6 +919,13 @@ describe('HttpGuard', () => {
     ['HTTP/1.1 200 OK', 'transfer-encoding: gzip, chunked\r\n'],
     ['HTTP/1.1 200 OK', 'content-encoding: gzip\r\ncontent-length: 0\r\n'],
     ['HTTP/1.1 200 OK', 'upgrade: h2c\r\ncontent-length: 0\r\n'],
+    ['HTTP/1.1 200 OK', 'transfer-encoding: \xa0chunked\r\n'],
+    ['HTTP/1.1 200 OK', 'transfer-encoding: chunked\xa0\r\n'],
+    ['HTTP/1.1 200 OK', 'transfer-encoding: chunked\t\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: \xa02\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: 2\xa0\r\n'],
+    ['HTTP/1.1 200 OK', 'content-length: 2\t\r\n'],
+    ['HTTP/1.1 200 OK', 'content-encoding: identity\xa0\r\ncontent-length: 2\r\n'],
     ['HTTP/1.1 200 OK', 'a b: c\r\ncontent-length: 0\r\n'],
     ['HTTP/1.1 200 OK', 'a\r\ncontent-length: 0\r\n'],
     ['HTTP/1.1 200 OK', 'a: b\r\n c\r\ncontent-length: 0\r\n'],
@@ -688,9 +947,39 @@ describe('HttpGuard', () => {
     }).toThrow('response_too_large');
   });
 
+  it.each(['chunked', ' chunked', '\tchunked', ' \t chunked', 'chunked ', '\t chunked   ', 'CHUNKED'])('reads the transfer encoding %j as the parser does', async (value) => {
+    expect(guard().incoming(head(`transfer-encoding:${value}\r\n`))).toHaveLength(1);
+    const s = await raw(Buffer.from(`HTTP/1.1 200 OK\r\ntransfer-encoding:${value}\r\n\r\n${EMPTY_PAGE.length.toString(16)}\r\n${EMPTY_PAGE}\r\n0\r\n\r\n`));
+    expect((await runRabbit(cfg(s.port), secrets, opts())).error).toBeNull();
+  });
+
+  it('knows the status as soon as its line is there, and what was too large', () => {
+    const one = guard();
+    one.incoming(Buffer.from('HTTP/1.1 502 Bad Gate'));
+    expect(one.status).toBeNull();
+    one.incoming(Buffer.from('way\r\nx-a: '));
+    expect(one.status).toBe(502);
+    expect(one.oversized).toBeNull();
+    expect(() => one.incoming(Buffer.alloc(17_000, 'b'))).toThrow('response_too_large');
+    expect(one).toMatchObject({ status: 502, oversized: 'head' });
+    const declared = guard();
+    expect(() => declared.incoming(head('content-length: 1025\r\n'))).toThrow('response_too_large');
+    expect(declared).toMatchObject({ status: 200, oversized: 'body' });
+    // one chunk with the head and more than everything allowed
+    const all = guard();
+    expect(() => all.incoming(Buffer.concat([head('transfer-encoding: chunked\r\n'), Buffer.alloc(90_000)]))).toThrow('response_too_large');
+    expect(all).toMatchObject({ status: 200, oversized: 'body' });
+    for (const line of ['HTTP/1.1 101 X', 'HTTP/2 502 X', 'x', `HTTP/1.1 502 ${'x'.repeat(300)}`]) {
+      const bad = guard();
+      expect(() => bad.incoming(Buffer.from(`${line}\r\n\r\n`))).toThrow('bad_response');
+      expect(bad.status, line).toBeNull();
+    }
+  });
+
   it('checks a long header line in linear time', () => {
     const started = performance.now();
     expect(() => guard().incoming(head(`a:${' '.repeat(16_000)}\0\r\ncontent-length: 0\r\n`))).toThrow('bad_response');
+    expect(() => guard().incoming(head(`transfer-encoding: x${' '.repeat(16_000)}x\r\n`))).toThrow('bad_response');
     expect(performance.now() - started).toBeLessThan(200);
   });
 });

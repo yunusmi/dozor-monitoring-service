@@ -1,4 +1,4 @@
-export { runRabbit, parseRabbitConfig, globMatch, brokerFilter, usableState, REDACTED_NAME } from './rabbitmq.ts';
+export { runRabbit, parseRabbitConfig, globMatch, brokerFilter, usableState, REDACTED_NAME, RABBIT_CODE_SUBJECTS, RABBIT_NOT_A_VERDICT } from './rabbitmq.ts';
 export type {
   RabbitConfig,
   RabbitSecrets,
@@ -6,6 +6,7 @@ export type {
   RabbitLimits,
   RabbitState,
   RabbitQueueState,
+  UsableTimers,
   RabbitRunOptions,
   RabbitPayload,
   RabbitResult,

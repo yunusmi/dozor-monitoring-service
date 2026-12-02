@@ -4,6 +4,7 @@ import type { Socket } from 'node:net';
 import type { SecureContext } from 'node:tls';
 import {
   approveTarget,
+  bareHost,
   ByteQueue,
   CheckFailure,
   DeadlineError,
@@ -13,14 +14,17 @@ import {
   isValidTimeout,
   leakForms,
   leaks,
+  notAVerdict,
   openTcp,
   parseRabbitmq,
   secretState,
   secureContext,
+  SHARED_CODE_SUBJECTS,
   SocketScope,
   startDeadline,
   startTls,
   type CheckResult,
+  type CodeSubjects,
   type Deadline,
   type Params,
   type Parsed,
@@ -28,6 +32,7 @@ import {
   type SharedErrorCode,
   type TlsSettings,
 } from '../data-shared/index.ts';
+import { member, parseBoundedJson, textOf, type JsonBounds } from './bounded-json.ts';
 import { HttpGuard, MAX_HEAD_BYTES } from './http-guard.ts';
 
 export type RabbitErrorCode =
@@ -39,11 +44,32 @@ export type RabbitErrorCode =
   | 'http_error'
   | 'vhost_not_found'
   | 'response_too_large'
+  | 'queue_list_too_large'
   | 'too_many_queues'
   | 'stats_missing'
   | RabbitViolation;
 
 export type RabbitViolation = 'node_unhealthy' | 'ready_exceeded' | 'no_consumers';
+
+export const RABBIT_CODE_SUBJECTS: CodeSubjects<RabbitErrorCode> = {
+  ...SHARED_CODE_SUBJECTS,
+  limits_invalid: 'agent',
+  clock_invalid: 'agent',
+  auth_failed: 'target',
+  forbidden: 'target',
+  http_error: 'target',
+  vhost_not_found: 'target',
+  // an answer too large for what was asked for: a page of something else
+  response_too_large: 'target',
+  // a list of the broker (status 200) that is larger than the limits of the checker
+  queue_list_too_large: 'own_limit',
+  too_many_queues: 'own_limit',
+  stats_missing: 'policy',
+  node_unhealthy: 'target',
+  ready_exceeded: 'target',
+  no_consumers: 'target',
+};
+export const RABBIT_NOT_A_VERDICT: ReadonlySet<RabbitErrorCode> = notAVerdict(RABBIT_CODE_SUBJECTS);
 
 export interface RabbitConfig {
   // Scheme, host and port of mgmt_url.
@@ -82,7 +108,7 @@ export interface RabbitPolicy {
 export interface RabbitLimits {
   // Upper bound of the matched queues; more is an error, never a silent truncation. 1..499.
   readonly maxQueues: number;
-  // Upper bound of one response body in bytes.
+  // Upper bound of the body of the queue list in bytes (the answer to the health request has a smaller one of its own).
   readonly maxResponseBytes: number;
   // Longest pause between two observations of a queue that still counts as "observed all the time".
   readonly maxStateGapMs: number;
@@ -133,6 +159,9 @@ export interface RabbitPayload {
   readonly queues_over_ready: number;
   readonly without_consumers: readonly NoConsumersFinding[];
   readonly queues_without_consumers_too_long: number;
+  // Timers of the previous state that were not carried on: another target, a gap longer than maxStateGapMs, a clock that went
+  // back, or broken entries. A value above zero in every run means that no_consumers can never fail.
+  readonly timers_discarded: number;
   // Everything that is wrong; `error` carries the first one.
   readonly violations: readonly RabbitViolation[];
 }
@@ -253,20 +282,27 @@ function isEpochMs(value: unknown): value is number {
 }
 
 // Timers of the previous run that still mean something: same target, sane numbers, seen not too long ago and not in the future.
-export function usableState(state: unknown, target: string, now: number, limits: RabbitLimits): ReadonlyMap<string, RabbitQueueState> {
-  const out = new Map<string, RabbitQueueState>();
-  if (typeof state !== 'object' || state === null || !('target' in state) || state.target !== target) return out;
-  if (!('queues' in state) || !Array.isArray(state.queues)) return out;
+export interface UsableTimers {
+  readonly timers: ReadonlyMap<string, RabbitQueueState>;
+  // How many entries of the state were not taken.
+  readonly discarded: number;
+}
+
+export function usableState(state: unknown, target: string, now: number, limits: RabbitLimits): UsableTimers {
+  const timers = new Map<string, RabbitQueueState>();
+  const none: UsableTimers = { timers, discarded: 0 };
+  if (typeof state !== 'object' || state === null || !('queues' in state) || !Array.isArray(state.queues)) return none;
   const entries: readonly unknown[] = state.queues;
+  if (!('target' in state) || state.target !== target) return { timers, discarded: entries.length };
   for (const entry of entries.slice(0, MAX_MAX_QUEUES)) {
     if (typeof entry !== 'object' || entry === null || !('queue' in entry) || !('since_ms' in entry) || !('seen_ms' in entry)) continue;
     const { queue, since_ms, seen_ms } = entry;
     if (typeof queue !== 'string' || !/^[0-9a-f]{32}$/.test(queue) || !isEpochMs(since_ms) || !isEpochMs(seen_ms)) continue;
     // the clock went back, or nobody looked for too long: the time in between was not observed
     if (since_ms > seen_ms || seen_ms > now || now - seen_ms > limits.maxStateGapMs) continue;
-    out.set(queue, { queue, since_ms, seen_ms });
+    timers.set(queue, { queue, since_ms, seen_ms });
   }
-  return out;
+  return { timers, discarded: entries.length - timers.size };
 }
 
 class RabbitFailure extends Error {
@@ -291,7 +327,6 @@ interface Target {
   readonly authorization: string;
   readonly context: SecureContext | null;
   readonly tls: TlsSettings;
-  readonly maxBytes: number;
 }
 
 // Reads the answer completely or not at all: a body that ended early is never taken for a short one. Nothing of the head but the
@@ -334,13 +369,14 @@ interface Settle {
 
 // One request on one connection of its own: node:http over a socket this checker opened, without an agent. Redirects are never
 // followed (node:http does not know how): a 3xx is a failure, not a hop to an unchecked host.
-async function get(target: Target, path: string, scope: SocketScope, deadline: Deadline): Promise<HttpAnswer> {
-  const { cfg, maxBytes } = target;
+async function get(target: Target, what: 'health' | 'queues', path: string, maxBytes: number, scope: SocketScope, deadline: Deadline): Promise<HttpAnswer> {
+  const { cfg } = target;
   const tcp = await openTcp(scope, target.address, cfg.port, deadline);
   const socket: Socket = target.context === null ? tcp : await startTls(scope, tcp, target.context, target.tls, deadline);
   // a socket that is already closed gives no event: nobody would ever be told
   if (socket.destroyed) throw new RabbitFailure('connect_failed');
-  const stream = scope.add(new GuardedStream(socket, new HttpGuard(maxBytes)));
+  const guard = new HttpGuard(maxBytes);
+  const stream = scope.add(new GuardedStream(socket, guard));
   const exchange = new Promise<HttpAnswer>((resolve, reject) => {
     // the first outcome ends the conversation: whatever still arrives is not looked at
     const settle: Settle = {
@@ -374,11 +410,16 @@ async function get(target: Target, path: string, scope: SocketScope, deadline: D
   try {
     return await deadline.race(exchange);
   } catch (error) {
-    if (error instanceof DeadlineError || error instanceof RabbitFailure) {
-      // the guard knows why the stream ended, the failure only that it did
-      if (error instanceof DeadlineError || stream.violation === null) throw error;
+    if (error instanceof DeadlineError) throw error;
+    const bodyTooLarge = error instanceof RabbitFailure && error.code === 'response_too_large';
+    if (bodyTooLarge || stream.violation === 'response_too_large') {
+      // The status is judged before the size: what a proxy writes around its 502 does not matter, however long it is.
+      if (guard.status !== null && guard.status !== 200) return { status: guard.status, body: Buffer.alloc(0) };
+      const list = what === 'queues' && guard.status === 200 && (bodyTooLarge || guard.oversized === 'body');
+      throw new RabbitFailure(list ? 'queue_list_too_large' : 'response_too_large', { limit_bytes: maxBytes });
     }
-    if (stream.violation === 'response_too_large') throw new RabbitFailure('response_too_large', { limit_bytes: maxBytes });
+    // the guard knows why the stream ended, the failure only that it did
+    if (error instanceof RabbitFailure && stream.violation === null) throw error;
     if (stream.violation !== null) throw new RabbitFailure('bad_response');
     const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
     // the HTTP parser refused what the guard let through (chunk sizes, trailers)
@@ -395,6 +436,37 @@ function checkStatus(status: number, what: 'health' | 'queues'): void {
   if (status === 403) throw new RabbitFailure('forbidden');
   if (what === 'queues' && status === 404) throw new RabbitFailure('vhost_not_found');
   if (status < 200 || status >= 300) throw new RabbitFailure('http_error', { status });
+  // the management API answers these requests with 200 and a body, never with another success
+  if (status !== 200) throw new RabbitFailure('bad_response');
+}
+
+// The answer to the health request is one short object, with the list of the alarms when there are some.
+const MAX_HEALTH_BYTES = 16 * 1024;
+const HEALTH_BOUNDS: JsonBounds = { strings: 2048, values: 2048, objects: 512, arrays: 8, depth: 8 };
+
+// The columns asked for give four strings and three members per queue; twice that leaves room for a broker that adds some.
+function queueBounds(maxQueues: number): JsonBounds {
+  const items = maxQueues + 1;
+  return { strings: 8 * items + 64, values: 8 * items + 64, objects: items + 8, arrays: 8, depth: 8 };
+}
+
+function parseJson(body: Buffer, bounds: JsonBounds, tooLarge: 'response_too_large' | 'queue_list_too_large'): unknown {
+  const parsed = parseBoundedJson(body, bounds);
+  if (parsed.ok) return parsed.value;
+  throw new RabbitFailure(parsed.why === 'too_large' ? tooLarge : 'bad_response');
+}
+
+// GET /api/health/checks/alarms: 200 {"status":"ok"} without alarms, 503 {"status":"failed", ...} with alarms. Anything else is
+// not an answer of the broker: a proxy that says 200 or 503 by itself knows nothing about the node.
+function nodeHealthy(answer: HttpAnswer): boolean {
+  if (answer.status === 503) {
+    const parsed = parseBoundedJson(answer.body, HEALTH_BOUNDS);
+    if (!parsed.ok || textOf(member(parsed.value, 'status').value) !== 'failed') throw new RabbitFailure('http_error', { status: 503 });
+    return false;
+  }
+  checkStatus(answer.status, 'health');
+  if (textOf(member(parseJson(answer.body, HEALTH_BOUNDS, 'response_too_large'), 'status').value) !== 'ok') throw new RabbitFailure('bad_response');
+  return true;
 }
 
 interface QueueRow {
@@ -408,40 +480,43 @@ function counter(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-// Absent is "no statistics"; present but not a counter is a broken answer.
-function statistic(row: object, key: 'messages_ready' | 'consumers'): number | null {
-  if (!Object.hasOwn(row, key)) return null;
-  const value: unknown = Reflect.get(row, key);
-  const parsed = counter(value);
-  if (parsed === null) throw new RabbitFailure('bad_response');
-  return parsed;
+// Absent is undefined; present but not a counter is a broken answer.
+function optionalCounter(json: unknown, key: 'messages_ready' | 'consumers' | 'filtered_count' | 'total_count' | 'item_count'): number | undefined {
+  const found = member(json, key);
+  if (!found.present) return undefined;
+  const value = counter(found.value);
+  if (value === null) throw new RabbitFailure('bad_response');
+  return value;
 }
 
-function parseQueues(body: Buffer, maxQueues: number): QueueRow[] {
-  let json: unknown;
-  try {
-    json = JSON.parse(body.toString('utf8'));
-  } catch {
-    throw new RabbitFailure('bad_response');
-  }
-  let items: unknown = json;
-  if (typeof json === 'object' && json !== null && !Array.isArray(json)) {
-    items = 'items' in json ? json.items : undefined;
-    const total = 'filtered_count' in json ? json.filtered_count : 'total_count' in json ? json.total_count : undefined;
-    if (total !== undefined) {
-      const count = counter(total);
-      if (count === null) throw new RabbitFailure('bad_response');
-      if (count > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
-    }
-  }
+// The page asked for is larger than maxQueues, so a complete answer holds exactly as many items as it says there are. A page that
+// says something else (or nothing, as a bare list does) hides queues, and hidden queues would look like a healthy broker.
+function parseQueues(body: Buffer, maxQueues: number, filterSent: boolean): QueueRow[] {
+  // a page is an object; anything else (a page of HTML) is no list, whatever its size is
+  if (!/^[ \t\r\n]*\{/.test(body.toString('latin1', 0, 64))) throw new RabbitFailure('bad_response');
+  const json = parseJson(body, queueBounds(maxQueues), 'queue_list_too_large');
+  const items = member(json, 'items').value;
   if (!Array.isArray(items)) throw new RabbitFailure('bad_response');
   const list: readonly unknown[] = items;
-  if (list.length > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
+  const filtered = optionalCounter(json, 'filtered_count');
+  const total = optionalCounter(json, 'total_count');
+  // total_count is the number of all queues of the vhost: with a filter it says nothing about this page
+  const count = filtered ?? (filterSent ? undefined : total);
+  if (count === undefined) throw new RabbitFailure('bad_response');
+  if (count > maxQueues || list.length > maxQueues) throw new RabbitFailure('too_many_queues', { limit: maxQueues });
+  const shown = optionalCounter(json, 'item_count');
+  if (shown !== undefined && shown !== list.length) throw new RabbitFailure('bad_response');
+  if (!filterSent && total !== undefined && total !== count) throw new RabbitFailure('bad_response');
+  if (count !== list.length) throw new RabbitFailure('bad_response');
+  const names = new Set<string>();
   return list.map((item) => {
-    if (typeof item !== 'object' || item === null || !('name' in item)) throw new RabbitFailure('bad_response');
-    const { name } = item;
-    if (typeof name !== 'string' || name.length === 0 || name.length > MAX_NAME) throw new RabbitFailure('bad_response');
-    return { name, messages_ready: statistic(item, 'messages_ready'), consumers: statistic(item, 'consumers') };
+    const name = textOf(member(item, 'name').value);
+    if (name === undefined || name.length === 0 || name.length > MAX_NAME) throw new RabbitFailure('bad_response');
+    // a queue is listed once per vhost: a second row would be counted twice and share its timer
+    if (names.has(name)) throw new RabbitFailure('bad_response');
+    names.add(name);
+    // an absent counter is "no statistics"
+    return { name, messages_ready: optionalCounter(item, 'messages_ready') ?? null, consumers: optionalCounter(item, 'consumers') ?? null };
   });
 }
 
@@ -490,7 +565,7 @@ export function assessQueues(
   forms: readonly string[],
 ): Assessment {
   const target = targetDigest(cfg);
-  const before = usableState(options.state, target, now, options.limits);
+  const { timers: before, discarded } = usableState(options.state, target, now, options.limits);
   const queues: RabbitQueueState[] = [];
   const overReady: QueueFinding[] = [];
   const tooLong: NoConsumersFinding[] = [];
@@ -536,6 +611,7 @@ export function assessQueues(
       queues_over_ready: overReady.length,
       without_consumers: tooLong.slice(0, MAX_FINDINGS),
       queues_without_consumers_too_long: tooLong.length,
+      timers_discarded: discarded,
       violations,
     },
     state: { target, queues },
@@ -578,7 +654,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
   try {
     const auth = credentials(secrets);
     const basic = Buffer.from(`${auth.username}:${auth.password}`, 'utf8').toString('base64');
-    const address = await approveTarget({ host: cfg.host, port: cfg.port }, options.dial, deadline);
+    const address = await approveTarget({ host: bareHost(cfg.host), port: cfg.port }, options.dial, deadline);
     // The contract has neither a CA nor a switch for the verification: https is verified against the roots of the process.
     const tls: TlsSettings = { host: cfg.host, verify: true, minVersion: options.tlsMinVersion, ca: null, alpn: ['http/1.1'] };
     const target: Target = {
@@ -587,14 +663,12 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
       authorization: `Basic ${basic}`,
       context: cfg.https ? secureContext(tls) : null,
       tls,
-      maxBytes: options.limits.maxResponseBytes,
     };
     if (cfg.https && target.context === null) throw new RabbitFailure('tls_failed');
 
-    // 1. node health: 503 means that the broker answered and has an alarm
-    const health = await get(target, '/api/health/checks/alarms', scope, deadline);
-    const nodeOk = health.status !== 503;
-    if (nodeOk) checkStatus(health.status, 'health');
+    // 1. node health
+    const health = await get(target, 'health', '/api/health/checks/alarms', Math.min(MAX_HEALTH_BYTES, options.limits.maxResponseBytes), scope, deadline);
+    const nodeOk = nodeHealthy(health);
 
     // 2. queues of the vhost (the vhost is percent-encoded: "/" becomes "%2F")
     const query = new URLSearchParams({
@@ -607,10 +681,10 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
       query.set('use_regex', 'true');
       query.set('name', filter);
     }
-    const listed = await get(target, `/api/queues/${encodeURIComponent(cfg.vhost)}?${query.toString()}`, scope, deadline);
+    const listed = await get(target, 'queues', `/api/queues/${encodeURIComponent(cfg.vhost)}?${query.toString()}`, options.limits.maxResponseBytes, scope, deadline);
     checkStatus(listed.status, 'queues');
     // the filter of the broker is a hint; the mask is applied here
-    const rows = parseQueues(listed.body, options.limits.maxQueues).filter((row) => globMatch(cfg.queues, row.name));
+    const rows = parseQueues(listed.body, options.limits.maxQueues, filter !== null).filter((row) => globMatch(cfg.queues, row.name));
 
     const now = options.clock.now();
     // without a usable clock nothing can be said about durations: the timers stay as they were

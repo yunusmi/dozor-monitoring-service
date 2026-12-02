@@ -43,7 +43,14 @@ export type RepeatSkip =
 
 // `warnings`: input that was broken and worked around (a root row that cannot be read); to be reported.
 export type RepeatDecision =
-  | { readonly status: 'notify'; readonly change: IncidentChange; readonly warnings: readonly string[] }
+  // sends "repeat": along the repeat routes of the incident; "first_notice": step 0 of an incident never told, to the audience
+  // of an opening notification (escalation.ts, item 3), not along the repeat routes.
+  | {
+      readonly status: 'notify';
+      readonly sends: 'repeat' | 'first_notice';
+      readonly change: IncidentChange;
+      readonly warnings: readonly string[];
+    }
   // nextAt: when a refusal ends by itself (cooldown, window), otherwise null. A repeat has no timer of its own: ask again on
   // the next failing round or tick, a refusal consumes nothing.
   | {
@@ -113,6 +120,7 @@ export function decideRepeatNotification(incident: Incident, input: RepeatInput)
   events.push({ type: 'notified', at, actorId: null, data: { reason: stepZero ? 'first_notice' : 'repeat' } });
   return {
     status: 'notify',
+    sends: stepZero ? 'first_notice' : 'repeat',
     warnings,
     change: {
       incidentId: incident.id,

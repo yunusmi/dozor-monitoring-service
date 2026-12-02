@@ -26,6 +26,7 @@ test('repeat: the whole decision moves last_notified_at and never started_at; it
   const i = incident();
   assert.deepEqual(dec({}, at), {
     status: 'notify',
+    sends: 'repeat',
     change: {
       incidentId: 'inc-1',
       incident: { ...i, lastNotifiedAt: at },
@@ -94,13 +95,17 @@ test('T-095/5: released by a repeat, an incident lifted while absorbed sends its
     { lastNotifiedAt: LATER, groupedInto: null, escalationWaits: null, lastStepAt: LATER },
     [{ kind: 'released', rootIncidentId: 'inc-9' }, { reason: 'first_notice' }],
   ]);
+  // B-1: it is step 0, sent to the audience of an opening notification - not along the repeat routes.
+  assert.equal(d.status === 'notify' && d.sends, 'first_notice');
   // The timer is left as it is; step 1 then waits its gap from this send (escalation.ts, item 4).
   assert.equal(d.status === 'notify' && 'escalateAt' in d.change.patch, false);
   // Without a timer (no policy) the same; a row with a notification or a sent step owes no step 0.
-  assert.equal(what(dec({ ...never, escalateAt: null }, LATER, { root: null })), 'notify');
+  const noPolicy = dec({ ...never, escalateAt: null }, LATER, { root: null });
+  assert.equal(noPolicy.status === 'notify' && noPolicy.sends, 'first_notice');
   for (const over of [{ lastNotifiedAt: 5 }, { lastStepAt: 5 }]) {
     const r = dec({ ...never, ...over }, LATER, { root: null });
-    assert.deepEqual(r.status === 'notify' && [r.change.patch.lastStepAt, r.change.events.at(-1)?.data], [
+    assert.deepEqual(r.status === 'notify' && [r.sends, r.change.patch.lastStepAt, r.change.events.at(-1)?.data], [
+      'repeat',
       undefined,
       { reason: 'repeat' },
     ]);

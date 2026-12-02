@@ -50,6 +50,7 @@ test('timer: the whole decision - flag, index, notified time, next timer, precon
       { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: DUE + 600_000, index: 2 },
     ],
     notify: true,
+    sends: 'step',
     warnings: [],
   });
 });
@@ -330,6 +331,19 @@ test('T-095/2: a last step ahead of the clock is trusted within the skew like ev
   assert.equal(what(ahead(DUE + 600_001)), 'changed');
   // A day ahead (main trusted it, holding the step back for a day) is broken.
   assert.equal(what(ahead(DUE + 86_400_000)), 'changed');
+});
+
+test('T-095 B-1: a "changed" result says what it sends - step 0 is never the targets of the step passed in', () => {
+  const never = { groupedInto: 'inc-9', lastNotifiedAt: null, lastStepAt: null };
+  const sends = (r: EscalateResult) => (r.kind === 'changed' ? [r.sends, r.incident.escalationLevel] : what(r));
+  // Index 1 is passed (for its wait), step 0 is sent; the level stays 0.
+  assert.deepEqual(sends(run(never, { root: null })), ['first_notice', 0]);
+  // A one-step plan: no step at all is passed, step 0 is sent.
+  assert.deepEqual(sends(run(never, { root: null, step: null })), ['first_notice', 0]);
+  // A told incident: the step passed in is sent.
+  assert.deepEqual(sends(run({}, {})), ['step', 1]);
+  assert.deepEqual(sends(run({}, { trigger: manual })), ['step', 1]);
+  assert.deepEqual(sends(run({ groupedInto: 'inc-9' }, { root: null })), ['step', 1]);
 });
 
 test('T-095/3: a one-step plan (no step 1) still sends step 0 of an incident lifted while absorbed, then stops', () => {

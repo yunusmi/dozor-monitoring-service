@@ -9,6 +9,11 @@
 // 3. Index 0 is the notification of the opening or of the maintenance lift. Those decisions send it and arm escalate_at with
 //    the wait after step 0 (EscalationGap). Incident.escalationLevel is the index of the last step sent, hence
 //        sentCount = escalationLevel + 1 = the index to ask oncall for.
+//    Step 0 has ONE audience wherever it is sent: the opening, the lift, and a "first_notice" (an incident lifted while it
+//    was absorbed, told when it is released - by the timer, a repeat or a round). It goes to exactly the people and
+//    channels an opening notification of this incident goes to (oncall step index 0 through the routing), never to the
+//    targets of the step passed to `escalate` and never along the repeat routes. A decision marks it by the reason of its
+//    "notified" event: "opened", "maintenance_ended" or "first_notice"; the timer result also by `sends` (item 8).
 // 4. The timer wakes at incidents.escalate_at; the step is due at last_step_at + the wait before it (EscalationStep.afterMs).
 //    oncall's due times are not consulted.
 // 5. A wait may be 0 (no pause between cycles): escalate_at is then "now" and the next step is due at once. gapMs null means
@@ -28,8 +33,10 @@
 //    stays due" holds.
 // 8. The order is: load the incident (and the incident it is absorbed into, if any); ask oncall for the step at
 //    escalationLevel + 1; call `escalate`; apply the result as one conditional UPDATE (see Expect) together with its events
-//    and timers and, ONLY for the kind "changed", the outbox rows of step.targets. No other kind sends anything:
-//      changed    the step is taken: send it;
+//    and timers and, ONLY for the kind "changed", the outbox rows that `sends` names. No other kind sends anything:
+//      changed    sends "step": the step is taken, send step.targets;
+//                 sends "first_notice": step 0 of an incident never told, send it exactly as an opening notification
+//                 (item 3) - NOT step.targets; `step` is then the next step or null, and is not sent now;
 //      rearm      a temporary refusal: patch and timers move the timer to rearmAt. Apply them;
 //      stop       there is nothing left for the timer: patch and timers clear it. Apply them;
 //      no_change  nothing to write;
@@ -49,10 +56,12 @@
 //    absorbed has never been notified: on release its step 0 goes out first ("first_notice", also when the plan has no
 //    step 1), then the plan goes on from step 1. Whichever releases it first sends it - the timer, a failing round, or a
 //    repeat (which needs no round, e.g. for a deleted check whose repeats are kept); the next step then waits its gap from
-//    that send (last_step_at).
+//    that send (last_step_at). Whichever path sends it, it goes to the audience of step 0 (item 3).
 // 11. A repeat (notify.ts) and a step can fall on the same instant. The step sets last_notified_at first, so a repeat decided
 //    after it waits a cooldown; a repeat decided first does not stop the step. Then both go out, the repeat along the routes
-//    of the incident and the step to its level - by design, they reach different people.
+//    of the incident and the step to its level - by design, they reach different people. A repeat that sends
+//    "first_notice" (RepeatDecision.sends) is no repeat: it is step 0 and goes to the audience of item 3, not along the
+//    repeat routes.
 // 12. A round that finds the own incident row broken (a column it reads) is "invalid": nothing of that incident moves (no
 //    update, repeat or escalation from the round) until the row is repaired, closing and a manual resolve still work. The
 //    caller (T-050) must page a person on "invalid", not only log it.
@@ -140,8 +149,11 @@ export type EscalateNoChange =
   | 'muted' // a refused manual escalation; a running timer is untouched
   | 'exhausted';
 
+// What a "changed" result sends (item 8): the step passed in, or step 0 of an incident never told (item 3).
+export type EscalationSends = 'step' | 'first_notice';
+
 type Decided =
-  | Changed
+  | (Changed & { readonly sends: EscalationSends })
   | (IncidentChange & { readonly kind: 'rearm'; readonly reason: RearmReason; readonly rearmAt: number })
   | (IncidentChange & { readonly kind: 'stop'; readonly reason: 'exhausted' | 'label_kept' })
   | { readonly kind: 'no_change'; readonly incident: Incident; readonly reason: EscalateNoChange };
@@ -208,7 +220,7 @@ function moveTimer(incident: Incident, escalateAt: number | null, waits?: Escala
 }
 
 // The flag, the index and the notification time are set in this decision, i.e. before anything is sent (BUSINESS_LOGIC 4).
-function take(incident: Incident, input: EscalateInput, step: EscalationStep, release: boolean): Changed {
+function take(incident: Incident, input: EscalateInput, step: EscalationStep, release: boolean): Decided {
   const { at, trigger } = input;
   // An acknowledged or labelled incident has no running timer: its ack or its lift is in charge.
   const arms = incident.status === 'triggered' && !incident.maintenance;
@@ -235,7 +247,8 @@ function take(incident: Incident, input: EscalateInput, step: EscalationStep, re
     },
     { type: 'notified', at, actorId: null, data: { reason: 'escalation', index: step.index } },
   );
-  return applied(incident, patch, expectation(incident), events, timersFor(incident.id, step.index, escalateAt), true);
+  const timers = timersFor(incident.id, step.index, escalateAt);
+  return { ...applied(incident, patch, expectation(incident), events, timers, true), sends: 'step' };
 }
 
 export function escalate(incident: Incident, given: EscalateInput): EscalateResult {
@@ -320,7 +333,8 @@ function byTimer(incident: Incident, input: EscalateInput): Decided {
 
 // Step 0 of an incident whose lift happened while it was absorbed. The level stays 0, the timer waits the wait after step 0
 // (step 1's afterMs); without a step 1 nothing is armed.
-function firstNotice(incident: Incident, input: EscalateInput, step: EscalationStep | null, release: boolean): Changed {
+// It sends step 0 to the audience of item 3, never `step.targets`: `step` only gives the wait before step 1.
+function firstNotice(incident: Incident, input: EscalateInput, step: EscalationStep | null, release: boolean): Decided {
   const { at } = input;
   const escalateAt = step === null ? null : at + step.afterMs;
   const patch: IncidentPatch = { escalateAt, escalationWaits: null, lastNotifiedAt: at, lastStepAt: at };
@@ -331,5 +345,5 @@ function firstNotice(incident: Incident, input: EscalateInput, step: EscalationS
   }
   events.push({ type: 'notified', at, actorId: null, data: { reason: 'first_notice' } });
   const timers = timersFor(incident.id, incident.escalationLevel, escalateAt);
-  return applied(incident, patch, expectation(incident), events, timers, true);
+  return { ...applied(incident, patch, expectation(incident), events, timers, true), sends: 'first_notice' };
 }

@@ -3575,7 +3575,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every release writes escalationWaits null",
         "lastStepAt in the future trusted only within the clock skew",
@@ -3584,7 +3584,8 @@
         "a repeat deferred by first_step_pending is not held back for a whole first gap"
       ],
       "evidence": [
-        "af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report)"
+        "af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report)",
+        "f3277fb: B-1, sends discriminant, one audience for step 0; 1077 core tests, tsc clean (agent's report); gate red only on a checkers port race (T-078)"
       ],
       "review": "items 1-5 fixed; B-1 blocks: a timer first_notice tells the caller to page step.targets (index 1, or null since T-095/3) instead of step 0",
       "blockers": [],
@@ -3684,6 +3685,31 @@
       "retries": 0,
       "claimedBy": "agent-T-079",
       "claimedAt": "2026-12-02T10:12:58.081Z"
+    },
+    {
+      "id": "T-078",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-073"
+      ],
+      "owns": [
+        "packages/checkers/src/node/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "node.test.ts 'a closed port is refused' (and any other test that dials a just-closed port) uses a port that cannot be reused meanwhile, for example a listening socket that refuses (a server that destroys every connection) or a reserved address",
+        "the tests stay green when other agents run tests in parallel"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

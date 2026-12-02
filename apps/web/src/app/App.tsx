@@ -95,18 +95,24 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
     if (before !== state.status) void router.invalidate();
   }, [state.status, userId, api, queryClient, router]);
 
-  // R3-1: the RIGHTS in the company changed (role or env scope) while the page stays allowed: what the cache holds was fetched under the
-  // old rights (data a limited member may not see, or fields only an admin got). The gate remounts the page; the cache must not feed it.
-  const company = state.status === 'authenticated' ? state.company : null;
-  const rightsCompany = company?.id ?? null;
-  const rightsOf = company === null ? null : `${company.role}|${company.unrestrictedScope}`;
-  const lastRights = useRef<{ company: string; rights: string } | null>(null);
+  // R3-1: the RIGHTS in a company changed (role or env scope) while its pages stay allowed: what the cache holds for it was fetched under
+  // the old rights (data a limited member may not see, or fields only an admin got). The rights are remembered PER company, for every
+  // company of the snapshot, not only the current one: a change that arrives while the user is in company B is still noticed, so on the
+  // way back to A its pages are not fed from the cache of the old rights. Cache keys carry the company: ['dozor', companyId, ...].
+  const snapshot = state.status === 'authenticated' ? state.snapshot : null;
+  const lastRights = useRef<Map<string, string>>(new Map());
   useEffect(() => {
-    if (rightsCompany === null || rightsOf === null) return;
-    const before = lastRights.current;
-    lastRights.current = { company: rightsCompany, rights: rightsOf };
-    if (before !== null && before.company === rightsCompany && before.rights !== rightsOf) dropAccountData(queryClient);
-  }, [rightsCompany, rightsOf, queryClient]);
+    if (snapshot === null) return;
+    const known = lastRights.current;
+    for (const c of snapshot.companies) {
+      const rights = `${c.role}|${c.unrestrictedScope}`;
+      const before = known.get(c.id);
+      known.set(c.id, rights);
+      if (before !== undefined && before !== rights) {
+        queryClient.removeQueries({ predicate: (query) => query.queryKey[1] === c.id });
+      }
+    }
+  }, [snapshot, queryClient]);
 
   // Other tabs: tell them when this tab's account changes, and re-probe when they tell us.
   useEffect(() => {

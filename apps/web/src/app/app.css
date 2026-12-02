@@ -19,6 +19,8 @@ html, body, #root { min-height: 100%; }
 .app-main > .dz-banner { margin-bottom: var(--space-6); }
 .app-bare { min-height: 100vh; padding: 24px; background: var(--color-bg); }
 .app-pending { padding: var(--space-6) 0; }
+.app-slow { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) 0; }
+.app-slow > p { margin: 0; }
 
 
 /* sidebar */

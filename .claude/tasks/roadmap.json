@@ -3649,7 +3649,7 @@
         "apps/web/src/app/session/fake.ts",
         "apps/web/vite.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "F1 the demo marker is load-bearing (used by createFakeBootstrap and demoLoaders) and a real build test proves the plugin fails a bundle with a fake import",
         "the guard reads env files from the config's own directory",
@@ -3660,8 +3660,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-02T10:18:58.109Z"
     },
     {
       "id": "T-079",

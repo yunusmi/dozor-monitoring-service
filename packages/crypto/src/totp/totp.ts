@@ -25,15 +25,15 @@ export const MAX_TOTP_PERIOD_SECONDS = 120;
 export const MAX_TOTP_WINDOW = 10;
 export const MAX_TOTP_ISSUER_LENGTH = 64;
 export const MAX_TOTP_ACCOUNT_LENGTH = 320;
-/** Of the untrusted code, before the spaces are removed. */
+/** Of the untrusted code, checked before the normalisation and the removal of white space. */
 export const MAX_TOTP_INPUT_LENGTH = 32;
 
 const ALGORITHM = 'SHA1';
 const BASE32_SECRET = /^[A-Z2-7]{32}$/;
 /** Latest time of a JavaScript Date. */
 const MAX_TIME_MS = 8.64e15;
-/** No colon (it separates issuer and account in the label), no control characters, no lone surrogates. */
-const LABEL = /^[^:\p{Cc}\p{Cs}]+$/u;
+/** No colon (it separates issuer and account in the label), no control, format (U+202E, zero-width) characters or lone surrogates. */
+const LABEL = /^[^:\p{Cc}\p{Cf}\p{Cs}]+$/u;
 
 export type TotpErrorCode = 'invalid_params' | 'invalid_issuer' | 'invalid_account' | 'invalid_time' | 'invalid_last_step' | 'invalid_secret';
 
@@ -124,10 +124,10 @@ export function enrolTotp(keyring: Keyring, input: TotpEnrolmentInput): TotpEnro
   return { secret: new Secret(base32), uri: new Secret(totp.toString()), envelope };
 }
 
-/** Digits only, the spaces of "123 456" removed. Null for anything else. */
+/** Digits only: NFKC (full-width digits), every white space (NBSP too) removed, as for backup codes. Null for anything else. */
 function readCode(code: unknown, digits: TotpDigits): string | null {
   if (typeof code !== 'string' || code.length > MAX_TOTP_INPUT_LENGTH) return null;
-  const compact = code.replaceAll(' ', '');
+  const compact = code.normalize('NFKC').replace(/\s/gu, '');
   return compact.length === digits && /^[0-9]+$/.test(compact) ? compact : null;
 }
 

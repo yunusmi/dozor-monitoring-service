@@ -1771,7 +1771,9 @@
         "grouping by dependency",
         "parallel result race tests",
         "an incident is created only for a service whose environments the member may change (T-017, T1)",
-        "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)"
+        "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)",
+        "send per change by the reason of its notified event (contract item 3): the group outcome notify flag covers the root change and the own change; a first_notice goes to the opening audience, never step.targets nor repeat routes (T-095 review)",
+        "a manual escalation of a never-told incident: send step 0 first or record the choice (T-095 review, minor 2)"
       ],
       "evidence": [],
       "review": null,
@@ -3575,7 +3577,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "every release writes escalationWaits null",
         "lastStepAt in the future trusted only within the clock skew",
@@ -3584,9 +3586,11 @@
         "a repeat deferred by first_step_pending is not held back for a whole first gap"
       ],
       "evidence": [
-        "af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report)"
+        "af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report)",
+        "f3277fb: B-1, sends discriminant, one audience for step 0; 1077 core tests, tsc clean (agent's report); gate red only on a checkers port race (T-078)",
+        "merged; 1077 core tests run by the reviewer, tsc clean (orchestrator)"
       ],
-      "review": "items 1-5 fixed; B-1 blocks: a timer first_notice tells the caller to page step.targets (index 1, or null since T-095/3) instead of step 0",
+      "review": "accepted; minors in T-050",
       "blockers": [],
       "retries": 1,
       "claimedBy": "agent-T-095",
@@ -3645,7 +3649,7 @@
         "apps/web/src/app/session/fake.ts",
         "apps/web/vite.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "F1 the demo marker is load-bearing (used by createFakeBootstrap and demoLoaders) and a real build test proves the plugin fails a bundle with a fake import",
         "the guard reads env files from the config's own directory",
@@ -3656,8 +3660,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-02T10:18:58.109Z"
     },
     {
       "id": "T-079",
@@ -3684,6 +3688,31 @@
       "retries": 0,
       "claimedBy": "agent-T-079",
       "claimedAt": "2026-12-02T10:12:58.081Z"
+    },
+    {
+      "id": "T-078",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-073"
+      ],
+      "owns": [
+        "packages/checkers/src/node/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "node.test.ts 'a closed port is refused' (and any other test that dials a just-closed port) uses a port that cannot be reused meanwhile, for example a listening socket that refuses (a server that destroys every connection) or a reserved address",
+        "the tests stay green when other agents run tests in parallel"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T10:19:24.005Z"
     }
   ]
 }

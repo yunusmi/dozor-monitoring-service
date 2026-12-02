@@ -15,10 +15,11 @@
 | T-097 | Data checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | merged together with T-024 and T-098 |  |
 | T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9 |  |
 | T-096 | Data checkers: follow-ups of the T-097 review | backend | T-097 | ⚙️ CONFIGURED | merged; checkers tests on main after the merge |  |
-| T-095 | Incident engine: follow-ups of the T-012 review round 5 | backend | T-012 | 🟡 IN_PROGRESS | af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report) |  |
+| T-095 | Incident engine: follow-ups of the T-012 review round 5 | backend | T-012 | ⚙️ CONFIGURED | merged; 1077 core tests run by the reviewer, tsc clean (orchestrator) |  |
 | T-089 | Web foundation: follow-ups of the T-027 review round 3 | frontend | T-027 | ⚙️ CONFIGURED | merged; 355 web tests run by the reviewer |  |
-| T-088 | Web: follow-ups of the T-089 review | frontend | T-089 | ⬜ TODO |  |  |
+| T-088 | Web: follow-ups of the T-089 review | frontend | T-089 | 🟡 IN_PROGRESS |  |  |
 | T-079 | Tooling test: the config-folder check counts only its own folder (found by the gate of T-089) | backend | T-020 | 🟡 IN_PROGRESS |  |  |
+| T-078 | Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095) | backend | T-073 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

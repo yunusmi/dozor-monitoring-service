@@ -1405,7 +1405,8 @@
         "audit filters and CSV",
         "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
         "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
-        "an invite is checked against the current rights of the inviter at acceptance (Q-51)"
+        "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
+        "the web screens of T-065 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1476,7 +1477,8 @@
         "plaintextProblem before writing a secret; webhookSecretProblem when a reference is saved and when the value is replaced",
         "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)",
         "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
-        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)"
+        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
+        "the web screens of T-042 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1569,7 +1571,7 @@
       "phase": 2,
       "priority": "P0",
       "title": "Web auth: O1, A1-A6",
-      "agent": "frontend",
+      "agent": "gemini",
       "model": "sonnet",
       "deps": [
         "T-027",
@@ -1593,7 +1595,7 @@
       "retries": 0,
       "claimedBy": "codex",
       "claimedAt": "2026-12-02T13:47:40.694Z",
-      "notes": "2026-12-02: built UI-first by Codex against packages/contracts with a fake source (like T-067), without waiting for T-030, T-031; the API task checks the HTTP source against the real endpoints"
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-030, T-031; the API task checks the HTTP source against the real endpoints"
     },
     {
       "id": "T-037",
@@ -1717,7 +1719,7 @@
       "phase": 2,
       "priority": "P1",
       "title": "Web environments S1 and copy dialog",
-      "agent": "frontend",
+      "agent": "gemini",
       "model": "sonnet",
       "deps": [
         "T-027",
@@ -1739,7 +1741,7 @@
       "retries": 0,
       "claimedBy": "codex",
       "claimedAt": "2026-12-02T13:47:40.813Z",
-      "notes": "2026-12-02: built UI-first by Codex against packages/contracts with a fake source (like T-067), without waiting for T-032; the API task checks the HTTP source against the real endpoints"
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-032; the API task checks the HTTP source against the real endpoints"
     },
     {
       "id": "T-042",
@@ -1750,21 +1752,24 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-033"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "values never shown after saving"
+        "values never shown after saving",
+        "data goes through a source interface: HTTP source typed by packages/contracts secrets schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:28.405Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-033"
     },
     {
       "id": "T-050",
@@ -2185,23 +2190,26 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-031"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "role-aware UI",
         "token shown once",
-        "warning before demoting or removing a member who created tokens that are in use"
+        "warning before demoting or removing a member who created tokens that are in use",
+        "data goes through a source interface: HTTP source typed by packages/contracts orgs schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:29.443Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-031"
     },
     {
       "id": "T-066",
@@ -3836,7 +3844,7 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/search/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "css-order plugin throws when ctx.bundle is undefined, when a linked href is missing from the bundle, and when no linked stylesheet contains .app-skip",
         "no stylesheet outside the page links holds a kit marker rule",
@@ -3847,8 +3855,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:30.640Z"
     }
   ]
 }

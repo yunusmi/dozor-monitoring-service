@@ -1,9 +1,9 @@
-# Codex brief: T-041 Web environments (S1) and the copy dialog
+# Gemini brief: T-041 Web environments (S1) and the copy dialog
 
 Read `AGENTS.md` first. Its rules are binding.
 
 ## Where
-- Worktree: `C:\Projects\dozor-monitoring-service\.claude\worktrees\T-041`, branch `feat/T-041-web-environments`. Run Codex in this folder.
+- Worktree: `C:\Projects\dozor-monitoring-service\.claude\worktrees\T-041`, branch `feat/T-041-web-environments`. Run Gemini in this folder.
 - Before you start, install dependencies: `pnpm install --frozen-lockfile --offline`. If that fails offline, use `pnpm install --frozen-lockfile`.
 - **Owns (the only paths you may edit):** `apps/web/src/features/environments/**`
 

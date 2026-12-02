@@ -1,9 +1,9 @@
-# Codex brief: T-036 Web auth (O1, A1-A6)
+# Gemini brief: T-036 Web auth (O1, A1-A6)
 
 Read `AGENTS.md` first. Its rules are binding.
 
 ## Where
-- Worktree: `C:\Projects\dozor-monitoring-service\.claude\worktrees\T-036`. Branch: `feat/T-036-web-auth`. Run Codex in this folder.
+- Worktree: `C:\Projects\dozor-monitoring-service\.claude\worktrees\T-036`. Branch: `feat/T-036-web-auth`. Run Gemini in this folder.
 - Before you start, install dependencies with `pnpm install --frozen-lockfile --offline`. If this fails offline, use `pnpm install --frozen-lockfile`.
 - **Owns (the only paths you may edit):** `apps/web/src/features/auth/**`
 

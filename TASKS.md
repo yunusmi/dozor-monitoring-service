@@ -14,7 +14,7 @@
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⬜ TODO |  |  |
 | T-097 | Data checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | merged together with T-024 and T-098 |  |
 | T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9 |  |
-| T-096 | Data checkers: follow-ups of the T-097 review | backend | T-097 | 🟡 IN_PROGRESS |  |  |
+| T-096 | Data checkers: follow-ups of the T-097 review | backend | T-097 | 🔍 IN_REVIEW | 8965ff6: F1 tls_verified, F2 CA secrets parsed as certificates, F3 one command per write; 805 tests, gate GREEN in the branch (agent's report) |  |
 | T-095 | Incident engine: follow-ups of the T-012 review round 5 | backend | T-012 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation

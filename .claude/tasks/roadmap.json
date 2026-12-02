@@ -3544,13 +3544,15 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "F1 the result says whether the TLS peer was verified",
         "F2 a CA secret that is not a valid certificate (each PEM block parsed with X509Certificate) is secret_invalid, not a target failure, for postgres, redis and rabbitmq",
         "F3 the Redis guard parses exactly one complete command per write"
       ],
-      "evidence": [],
+      "evidence": [
+        "8965ff6: F1 tls_verified, F2 CA secrets parsed as certificates, F3 one command per write; 805 tests, gate GREEN in the branch (agent's report)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

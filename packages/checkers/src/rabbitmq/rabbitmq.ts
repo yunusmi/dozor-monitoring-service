@@ -5,6 +5,7 @@ import type { SecureContext } from 'node:tls';
 import {
   approveTarget,
   bareHost,
+  caSecretState,
   ByteQueue,
   CheckFailure,
   DeadlineError,
@@ -18,7 +19,6 @@ import {
   notAVerdict,
   openTcp,
   parseRabbitmq,
-  secretState,
   secureContext,
   SHARED_CODE_SUBJECTS,
   SocketScope,
@@ -154,6 +154,8 @@ export interface NoConsumersFinding {
 export interface RabbitPayload {
   readonly node_ok: boolean;
   readonly vhost: string;
+  // Whether the certificate of the broker was verified; false with reject_unauthorized: false, null for http.
+  readonly tls_verified: boolean | null;
   readonly queues_matched: number;
   readonly queues_without_stats: number;
   readonly messages_ready_total: number;
@@ -611,6 +613,7 @@ export function assessQueues(
     payload: {
       node_ok: nodeOk,
       vhost: cfg.vhost,
+      tls_verified: cfg.https ? cfg.reject_unauthorized : null,
       queues_matched: rows.length,
       queues_without_stats: withoutStats,
       messages_ready_total: total,
@@ -657,7 +660,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
     const auth = credentials(secrets);
     let ca: string | null = null;
     if (cfg.ca) {
-      const state = secretState(secrets.ca);
+      const state = caSecretState(secrets.ca);
       if (state !== 'ok' || secrets.ca === undefined) throw new RabbitFailure(state === 'ok' ? 'secret_missing' : state, { field: 'ca' });
       ca = secrets.ca;
     }

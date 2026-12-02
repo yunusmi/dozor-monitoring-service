@@ -1,4 +1,5 @@
 // Check configs and secret values exactly as packages/contracts defines them: the checkers have no schema of their own.
+import { X509Certificate } from 'node:crypto';
 import { CONFIGS, parseLoginSecret, SecretValue } from '@dozor/contracts/common';
 
 export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly field: string; readonly reason: string };
@@ -45,6 +46,35 @@ export type SecretState = 'ok' | 'secret_missing' | 'secret_invalid';
 export function secretState(value: unknown): SecretState {
   if (value === undefined || value === null || value === '') return 'secret_missing';
   return SecretValue.safeParse(value).success ? 'ok' : 'secret_invalid';
+}
+
+// The armour of a certificate, put together so that no source line looks like one.
+const DASHES = '-'.repeat(5);
+const CERT_BEGIN = `${DASHES}BEGIN CERTIFICATE${DASHES}`;
+const CERT_END = `${DASHES}END CERTIFICATE${DASHES}`;
+
+// A CA secret: one or more PEM certificates and nothing else between or around them but white space. OpenSSL would skip what it
+// cannot read and verify against what is left (or against nothing), so the target would be blamed for a broken secret.
+export function caSecretState(value: unknown): SecretState {
+  const state = secretState(value);
+  if (state !== 'ok' || typeof value !== 'string') return state === 'ok' ? 'secret_invalid' : state;
+  let at = 0;
+  let found = 0;
+  for (;;) {
+    const begin = value.indexOf(CERT_BEGIN, at);
+    if (value.slice(at, begin < 0 ? value.length : begin).trim() !== '') return 'secret_invalid';
+    if (begin < 0) break;
+    const end = value.indexOf(CERT_END, begin);
+    if (end < 0) return 'secret_invalid';
+    at = end + CERT_END.length;
+    try {
+      new X509Certificate(value.slice(begin, at));
+    } catch {
+      return 'secret_invalid';
+    }
+    found += 1;
+  }
+  return found > 0 ? 'ok' : 'secret_invalid';
 }
 
 // A `login` secret as the contract stores it: `username:password`, split at the first colon.

@@ -28,6 +28,8 @@ const Flap = z.int().min(1).max(20);
 const MinLocations = z.int().min(1).max(10);
 export const MAX_RUN_FROM = LIMITS.checkRunFrom;
 export const MAX_CHECK_ENVS = LIMITS.environments;
+/** The environments of a check: `null` = all of the service, otherwise a NON-EMPTY list (the database refuses an empty one). */
+const CheckEnvIds = z.array(Uuid).min(1).max(MAX_CHECK_ENVS);
 
 const RunFromList = z
   .array(RunFrom)
@@ -41,7 +43,7 @@ const createFields = {
   timeout_ms: TimeoutMs.default(5000),
   severity: Severity.default('critical'),
   run_from: RunFromList,
-  env_ids: z.array(Uuid).max(MAX_CHECK_ENVS).nullable().default(null),
+  env_ids: CheckEnvIds.nullable().default(null),
   flap_n: Flap.default(2),
   flap_m: Flap.default(3),
   min_locations: MinLocations.default(2),
@@ -49,7 +51,7 @@ const createFields = {
 /** A heartbeat runs by cron: no locations, interval or flapping window. */
 const createHeartbeatFields = {
   severity: Severity.default('critical'),
-  env_ids: z.array(Uuid).max(MAX_CHECK_ENVS).nullable().default(null),
+  env_ids: CheckEnvIds.nullable().default(null),
 } as const;
 /** The same fields for a change: nothing is defaulted, so an omitted field stays as it is. */
 const patchFields = {
@@ -57,14 +59,14 @@ const patchFields = {
   timeout_ms: TimeoutMs.optional(),
   severity: Severity.optional(),
   run_from: RunFromList.optional(),
-  env_ids: z.array(Uuid).max(MAX_CHECK_ENVS).nullable().optional(),
+  env_ids: CheckEnvIds.nullable().optional(),
   flap_n: Flap.optional(),
   flap_m: Flap.optional(),
   min_locations: MinLocations.optional(),
 } as const;
 const patchHeartbeatFields = {
   severity: Severity.optional(),
-  env_ids: z.array(Uuid).max(MAX_CHECK_ENVS).nullable().optional(),
+  env_ids: CheckEnvIds.nullable().optional(),
 } as const;
 
 const flapOrder = (c: object): boolean => {
@@ -87,7 +89,7 @@ const storedFields = {
   timeout_ms: z.int().min(1),
   severity: Severity,
   run_from: z.array(RunFrom).max(MAX_RUN_FROM),
-  env_ids: z.array(Uuid).max(MAX_CHECK_ENVS).nullable(),
+  env_ids: CheckEnvIds.nullable(),
   flap_n: z.int().min(1),
   flap_m: z.int().min(1),
   min_locations: z.int().min(1),
@@ -98,7 +100,7 @@ const storedHeartbeatFields = {
   id: Uuid,
   service_id: Uuid,
   severity: Severity,
-  env_ids: z.array(Uuid).max(MAX_CHECK_ENVS).nullable(),
+  env_ids: CheckEnvIds.nullable(),
   created_at: Timestamp,
   updated_at: Timestamp,
 } as const;

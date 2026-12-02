@@ -6,3 +6,4 @@ export * from './session.ts';
 export * from './check-config.ts';
 export * from './client.ts';
 export * from './regions.ts';
+export * from './check-rules.ts';

@@ -17,7 +17,7 @@ export const AgentTarget = z.object({
 const agentShape = {
   id: Uuid,
   /** Environments the check runs in: one `targets` entry for each. */
-  env_ids: z.array(Uuid).max(LIMITS.environments),
+  env_ids: z.array(Uuid).min(1).max(LIMITS.environments),
   targets: list(AgentTarget, LIMITS.environments),
   interval_s: z.int().min(1),
   timeout_ms: z.int().min(1),

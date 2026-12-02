@@ -5,6 +5,7 @@
 //    discriminated union keeps an unknown variant, no upper bound or refinement applies, extra keys are ignored.
 //    A released mobile app uses it, so a newer server never fails a whole page because of one new value.
 import { z } from 'zod';
+import { isPlainObject } from './primitives.ts';
 import { nodeOf, rec } from './schema-walk.ts';
 
 function isZod(value: unknown): value is z.ZodType {
@@ -105,7 +106,12 @@ export function toClient(schema: z.ZodType, options: ClientOptions = {}): z.ZodT
       return z.null();
     case 'undefined':
       return z.undefined();
-    case 'unknown':
+    case 'unknown': {
+      // The only checked `unknown` of this package is JsonPayload (a bounded JSON object). The client does not repeat the
+      // bounds, but it does not claim an object for a value that is not one: a plain object is required.
+      const checked = Array.isArray(d['checks']) && d['checks'].length > 0;
+      return checked ? z.unknown().refine(isPlainObject, { message: 'expected an object' }) : z.unknown();
+    }
     case 'any':
     case 'lazy':
       return z.unknown();
@@ -141,4 +147,14 @@ export function toClient(schema: z.ZodType, options: ClientOptions = {}): z.ZodT
     default:
       throw new TypeError(`toClient: unsupported schema kind ${node.type}`);
   }
+}
+
+/**
+ * A type guard for the KNOWN variants of a schema: `isKnown(Check)(item)` narrows an item read in the default (open)
+ * mode, where an unknown variant is kept as an `UnknownVariant`, to the variants this client was built with; after it a
+ * discriminated union can be narrowed by its `kind` without a cast. Additive: nothing else changes.
+ */
+export function isKnown<S extends z.ZodType>(schema: S): (value: unknown) => value is Open<z.output<S>> {
+  const closed = toClient(schema, { unknownVariants: false });
+  return (value: unknown): value is Open<z.output<S>> => closed.safeParse(value).success;
 }

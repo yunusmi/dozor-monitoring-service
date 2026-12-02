@@ -81,14 +81,25 @@ export const Locale = z.enum(['ru', 'en']);
 
 const LABEL = '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?';
 const DNS_NAME = new RegExp('^' + LABEL + '(?:\\.' + LABEL + ')*\\.?$');
-const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+// No leading zero in an octet: "010.1.1.1" is octal for some resolvers and decimal for others.
+const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+const IPV4 = new RegExp('^' + OCTET + '(?:\\.' + OCTET + '){3}$');
 const IPV6 = /^(?=(?:[^:]*:){2,7}[^:]*$)[0-9A-Fa-f:]+(?:\.\d{1,3}){0,3}$/;
+export const isIpv4 = (h: string): boolean => IPV4.test(h);
+export const isIpv6 = (h: string): boolean => h.length <= 45 && IPV6.test(h);
+/**
+ * A DNS name: labels of letters, digits, `_` and `-`. A name whose last label is a number or `0x...` is not a name: the
+ * resolver reads it as an IPv4 address in a short, octal or hex form (`127.1`, `0x7f000001`), so it is refused.
+ */
+export const isDnsName = (h: string): boolean => h.length <= 253 && DNS_NAME.test(h) && !/(^|\.)(?:\d+|0x[0-9a-f]*)\.?$/i.test(h);
 /** A DNS name, an IPv4 or an IPv6 address; no scheme, port, path, whitespace or userinfo. */
 export const Hostname = z
   .string()
   .min(1)
   .max(253)
-  .check(z.refine((h) => IPV4.test(h) || (h.length <= 45 && IPV6.test(h)) || (DNS_NAME.test(h) && !/(^|\.)\d+\.?$/.test(h)), { message: 'invalid host name' }));
+  .check(z.refine((h) => isIpv4(h) || isIpv6(h) || isDnsName(h), { message: 'invalid host name' }));
+/** A DNS name only: an IP address is not a name (for a DNS check the name is what is asked for). */
+export const DnsName = z.string().min(1).max(253).check(z.refine(isDnsName, { message: 'must be a DNS name, not an IP address' }));
 export const Port = z.int().min(1).max(65535);
 
 /** True when a URL string carries user[:password]@ before the host. */
@@ -307,7 +318,8 @@ export const JSON_LIMITS = { depth: 8, nodes: 5000, keysPerObject: 200, itemsPer
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
+/** A plain data object: its prototype is Object.prototype or null (not a class instance, Date, Map ...). */
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const proto: unknown = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
@@ -344,6 +356,8 @@ export function isBoundedJsonObject(value: unknown): value is JsonObject {
       for (const k in v) {
         if (!Object.hasOwn(v, k)) continue;
         keys += 1;
+        // An own "__proto__" key (JSON.parse creates one) would reach Object.prototype in a naive deep merge.
+        if (k === '__proto__') return false;
         if (keys > JSON_LIMITS.keysPerObject || k.length === 0 || k.length > JSON_LIMITS.keyLength || !isCleanText(k)) return false;
         if (!push(v[k], depth + 1)) return false;
       }
@@ -392,12 +406,15 @@ export const MAX_SECRET_VALUE_BYTES = 65_536;
 function isWellFormedText(s: string): boolean {
   return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 }
-/** A secret value: 1..65,536 BYTES of UTF-8 (as @dozor/crypto), no lone surrogate. The length in characters is not the limit. */
+/**
+ * A secret value: 1..65,536 BYTES of UTF-8 (as @dozor/crypto), no lone surrogate and no NUL (a Postgres, Redis or
+ * RabbitMQ password cannot hold one: it would be saved and never runnable). The length in characters is not the limit.
+ */
 export const SecretValue = z
   .string()
   .min(1)
   .max(MAX_SECRET_VALUE_BYTES)
   .check(
-    z.refine(isWellFormedText, { message: 'invalid characters' }),
+    z.refine((s) => isWellFormedText(s) && !s.includes('\u0000'), { message: 'invalid characters' }),
     z.refine((s) => new TextEncoder().encode(s).length <= MAX_SECRET_VALUE_BYTES, { message: 'at most 65536 bytes' }),
   );

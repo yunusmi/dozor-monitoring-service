@@ -106,10 +106,13 @@ export const meDevicesRegister = defineEndpoint({ ...NONE, id: 'me.devices.regis
 /** QR payload to sign in to the mobile app */
 export const mePairingCode = defineEndpoint({ ...NONE, id: 'me.pairingCode', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/pairing-code', auth: USER, response: PairingCode, status: 200, summary: 'QR payload to sign in to the mobile app' });
 
-/** Personal notification rules */
-export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', minRole: 'user', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
+/**
+ * Personal notification rules. They are rules of a MEMBER (`user_rules` has `org_id`, BUSINESS_LOGIC 6), so the
+ * level is `viewer` (a membership is checked), not `user`.
+ */
+export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notificationRules.get', minRole: 'viewer', method: 'GET', path: '/api/v1/me/notification-rules', auth: USER, response: UserRulesResponse, summary: 'Personal notification rules' });
 
 /** Replace personal notification rules */
-export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', minRole: 'user', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
+export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
 
 export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut] as const;

@@ -96,9 +96,10 @@ export const ApiToken = z.object({
   env_scope: EnvScope,
   expires_at: Timestamp.nullable(),
   last_used_at: Timestamp.nullable(),
-  created_by: Uuid,
+  /** Null when the person who created the token has left the company. */
+  created_by: Uuid.nullable(),
   /** First characters of the token so that it can be recognised in the list. The token itself is never shown again. */
-  prefix: text(16),
+  prefix: text(32),
 });
 export const CreateApiTokenRequest = z.strictObject({
   name: Name,

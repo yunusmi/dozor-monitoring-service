@@ -1,4 +1,10 @@
-// Review round 2 (B1-B7 and the small points). Every test here failed on the code of the first rework.
+// Review round 2 (B1-B7 and the small points). Two kinds of test live here:
+//  - regression tests that fail on the first rework (774ff78): the 10,000-level and key-count work counters, the URLs that the
+//    old Url rewrote or accepted (newline, tab, space, %31, port 0), B4, the role levels, the regions, the types, the secret
+//    walker cases and the schema fingerprints;
+//  - guards that already held there and must keep holding: a real document is accepted, a valid URL is returned byte for byte,
+//    the plain host:port addresses, the tolerant event parse, the questions left for the owner (Q-54).
+// The whole file does not fail on the old code only because some exports are missing; read the cases, not the file.
 import { parseBaseUrl } from '@dozor/core/config';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
@@ -137,7 +143,7 @@ describe('B2: a URL is returned exactly as sent or refused', () => {
   it('agrees with parseBaseUrl of core on what is structurally invalid', () => {
     const inputs = ['http://a\nb.com/', 'http://%31.example/', 'http://a.com:0/', 'http://a.com\\x', 'https://u:p@a.com/', 'https://a b.com/', 'https://a.com/\u0000', 'https://a.com/%2e%2e/x', 'ftp://a.com'];
     for (const input of inputs) {
-      const core = parseBaseUrl(input, { via: 'agent', onboarding: false, allowUnderscoreHosts: false });
+      const core = parseBaseUrl(input, { via: 'agent', onboarding: false });
       if (!core.ok) {
         // core refuses the address; the contract must not accept it either (the path-dot rule is the server's)
         if (!input.includes('%2e')) expect(Url.safeParse(input).success, input).toBe(false);
@@ -178,7 +184,7 @@ describe('B5: rights', () => {
   });
   it('"signed in, no company yet" is its own level for creating a company and for the account', () => {
     const level: MinRole = 'user';
-    for (const id of ['orgs.create', 'me.get', 'me.update', 'me.sessions.list', 'me.sessions.revoke', 'me.mfa.setup', 'me.mfa.enable', 'me.devices.register', 'me.pairingCode', 'me.notificationRules.get', 'me.notificationRules.put']) {
+    for (const id of ['orgs.create', 'me.get', 'me.update', 'me.sessions.list', 'me.sessions.revoke', 'me.mfa.setup', 'me.mfa.enable', 'me.devices.register', 'me.pairingCode']) {
       expect(find(id)?.minRole, id).toBe(level);
     }
     expect(find('orgs.get')?.minRole).toBe('viewer');
@@ -202,7 +208,7 @@ describe('B5: rights', () => {
 describe('B6: two regional contours', () => {
   it('a region maps to its own host for REST, public API, WebSocket and the agent', () => {
     expect(REGION_HOSTS).toEqual({ ru: 'ru.dozor.dev', eu: 'eu.dozor.dev' });
-    expect(regionEndpoints('ru')).toEqual({ api: 'https://ru.dozor.dev/api/v1', publicApi: 'https://ru.dozor.dev/public/v1', ws: 'wss://ru.dozor.dev/ws', agent: 'wss://ru.dozor.dev/agent' });
+    expect(regionEndpoints('ru')).toEqual({ origin: 'https://ru.dozor.dev', api: 'https://ru.dozor.dev/api/v1', publicApi: 'https://ru.dozor.dev/public/v1', ws: 'wss://ru.dozor.dev/ws', agent: 'wss://ru.dozor.dev/agent' });
     expect(regionEndpoints('eu').ws).toBe('wss://eu.dozor.dev/ws');
     expect(regionEndpoints('eu').agent).toBe('wss://eu.dozor.dev/agent');
   });

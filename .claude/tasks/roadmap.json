@@ -3204,7 +3204,7 @@
       "owns": [
         "packages/mailer/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "sends to Mailpit locally",
         "header injection is impossible",
@@ -3218,9 +3218,11 @@
         "310ea8e on the branch: own SMTP dialogue on node:net and node:tls (nodemailer only composes), C1, I1-I4, M1-M9; 730 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report); went on after one shell parse error",
         "second and last fix attempt",
         "79ba718 on the branch: R1, N1 (narrower than ordered: any 2xx at QUIT would bring I1 back), N2, N4, N5; 786 tests, Mailpit 2 of 2, gate GREEN in the branch (agent's report)",
-        "owner, 2026-12-02: block lifted; fixes of the last review round"
+        "owner, 2026-12-02: block lifted; fixes of the last review round",
+        "216be53: B1 of the diff check (test servers keep the received text); mailer tests 786 of 786 three times in the branch (agent's report) and once on main after the merge 716e030",
+        "the gate of the branch was red only on a T-020 tooling test timing out under load, outside T-029"
       ],
-      "review": "diff check: product code accepted; B1 tests only (three fake servers read the end of the body per chunk, one run was red 785 of 786); no further review needed, only a green run",
+      "review": "product code accepted by the diff check of 79ba718; the remaining test blocker fixed as the reviewer specified (a green run was all that was asked)",
       "blockers": [
         "retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner"
       ],

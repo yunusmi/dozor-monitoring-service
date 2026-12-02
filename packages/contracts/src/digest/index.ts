@@ -16,6 +16,7 @@ export const DigestResponse = Digest('res');
 export const digestGet = defineEndpoint({ ...NONE, id: 'digest.get', method: 'GET', path: '/api/v1/digest', auth: USER, response: DigestResponse, summary: 'Daily digest settings' });
 
 /** Replace the digest settings */
+// minRole 'admin' of this endpoint is provisional: a product question for the owner (Q-54), not decided here.
 export const digestPut = defineEndpoint({ ...NONE, id: 'digest.put', minRole: 'admin', method: 'PUT', path: '/api/v1/digest', auth: USER, body: DigestRequest, response: DigestResponse, summary: 'Replace the digest settings' });
 
 export const endpoints = [digestGet, digestPut] as const;

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LIMITS, NONE, SecretValue, NoContent, SecretName, Timestamp, USER, Uuid, defineEndpoint, list } from '../common/index.ts';
+import { LIMITS, NONE, SecretValue, parseLoginSecret, NoContent, SecretName, Timestamp, USER, Uuid, defineEndpoint, list } from '../common/index.ts';
 
 export const SECRET_TYPES = ['password', 'login', 'token', 'ca_cert'] as const;
 export const SecretType = z.enum(SECRET_TYPES);
@@ -21,20 +21,29 @@ export const Secret = z.object({
 
 /** Write-only: the value of a secret for an environment (`null` = default). */
 export const SecretValueInput = z.strictObject({ env_id: Uuid.nullable(), value: SecretValue });
-export const CreateSecretRequest = z.strictObject({
-  name: SecretName,
-  type: SecretType,
-  values: z.array(SecretValueInput).min(1).max(MAX_SECRET_ENVS),
-});
-export const UpdateSecretRequest = z.strictObject({
-  name: SecretName.optional(),
-  type: SecretType.optional(),
-  values: z.array(SecretValueInput).min(1).max(MAX_SECRET_ENVS).optional(),
-});
+/** A value of a `login` secret is `username:password` (no colon in the user name); other types take any value. */
+const loginValuesFit = (c: { type?: string | undefined; values?: readonly { value: string }[] | undefined }): boolean =>
+  c.type !== 'login' || (c.values ?? []).every((v) => parseLoginSecret(v.value) !== null);
+const loginIssue = { message: 'a login secret is username:password (no colon in the user name, both parts not empty)', path: ['values'] };
+export const CreateSecretRequest = z
+  .strictObject({
+    name: SecretName,
+    type: SecretType,
+    values: z.array(SecretValueInput).min(1).max(MAX_SECRET_ENVS),
+  })
+  .check(z.refine(loginValuesFit, loginIssue));
+export const UpdateSecretRequest = z
+  .strictObject({
+    name: SecretName.optional(),
+    type: SecretType.optional(),
+    values: z.array(SecretValueInput).min(1).max(MAX_SECRET_ENVS).optional(),
+  })
+  .check(z.refine(loginValuesFit, loginIssue));
 
 const IdParams = z.strictObject({ id: Uuid });
 
 /** Secrets (names and types, never values) */
+// minRole 'admin' of this endpoint is provisional: a product question for the owner (Q-54), not decided here.
 export const secretsList = defineEndpoint({ ...NONE, id: 'secrets.list', minRole: 'admin', method: 'GET', path: '/api/v1/secrets', auth: USER, response: list(Secret, 1000), summary: 'Secrets (names and types, never values)' });
 
 /** Create a secret; the value is write-only */

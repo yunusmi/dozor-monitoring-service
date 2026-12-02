@@ -29,8 +29,13 @@ export function Sparkline({ values, label, variant = 'line', tone = 'neutral', h
   const h = size(height, 32);
   const n = values.length;
   const valid = values.filter((v) => Number.isFinite(v));
-  const min = valid.length > 0 ? Math.min(...valid) : 0;
-  const max = valid.length > 0 ? Math.max(...valid) : 0;
+  // loops, not Math.min(...valid): a spread of a very long array overflows the call stack
+  let min = valid.length > 0 ? Infinity : 0;
+  let max = valid.length > 0 ? -Infinity : 0;
+  for (const v of valid) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
   const hotCount = Number.isInteger(hot) && hot > 0 ? hot : 0;
 
   let shape: ReactNode = null;

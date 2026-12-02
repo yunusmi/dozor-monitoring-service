@@ -14,7 +14,8 @@
   margin: 0; font-family: var(--font-heading); font-weight: var(--font-heading-weight);
   font-size: 20px; letter-spacing: normal;
 }
-.dz-dialog-body { font-size: 14px; }
+/* the mockup dialogs space their parts 14px apart (the handoff .dialog says space-3 for title and actions) */
+.dz-dialog-body { display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
 .dz-dialog-text { margin: 0; font-size: 14px; opacity: 0.85; }
 .dz-dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 @media (forced-colors: active) { .dz-dialog { border: 1px solid CanvasText; } }

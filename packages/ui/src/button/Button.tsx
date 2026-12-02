@@ -63,10 +63,12 @@ export interface ButtonLinkProps extends ButtonLook, Omit<AnchorHTMLAttributes<H
 }
 
 /** A link (real navigation, middle click, "open in a new tab") that looks like a Button. */
-export function ButtonLink({ variant, size, block, icon, className, children, disabled = false, onClick, ...rest }: ButtonLinkProps) {
+export function ButtonLink({ variant, size, block, icon, className, children, disabled = false, onClick, href, ...rest }: ButtonLinkProps) {
   return (
     <a
       {...rest}
+      // no href while disabled: a middle click or "open in a new tab" must not navigate either (role keeps it a link for screen readers)
+      {...(disabled ? { role: 'link' } : { href })}
       aria-disabled={disabled ? true : undefined}
       tabIndex={disabled ? -1 : rest.tabIndex}
       onClick={(e) => {

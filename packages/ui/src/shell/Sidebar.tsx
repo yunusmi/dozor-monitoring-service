@@ -9,6 +9,8 @@ interface SidebarItemCommon {
   active?: boolean;
   /** Counter or text at the right ("1"). */
   badge?: ReactNode;
+  /** What the badge means for a screen reader ("1 открытый"); without it a bare "1" is read after the name. */
+  badgeLabel?: string;
   /** 44px high (tablet and touch). */
   touch?: boolean;
 }
@@ -23,27 +25,28 @@ export type SidebarItemProps = LinkItem | ButtonItem;
 
 export function SidebarItem(props: SidebarItemProps) {
   if (props.href !== undefined) {
-    const { icon, label, active = false, badge, touch = false, className, ...a } = props;
+    const { icon, label, active = false, badge, badgeLabel, touch = false, className, ...a } = props;
     return (
       <a {...a} aria-current={active ? 'page' : a['aria-current']} className={cx('dz-side-item', touch && 'dz-side-touch', className)}>
-        <ItemContent icon={icon} label={label} badge={badge} />
+        <ItemContent icon={icon} label={label} badge={badge} badgeLabel={badgeLabel} />
       </a>
     );
   }
-  const { icon, label, active = false, badge, touch = false, className, type = 'button', ...b } = props;
+  const { icon, label, active = false, badge, badgeLabel, touch = false, className, type = 'button', ...b } = props;
   return (
     <button {...b} type={type} aria-current={active ? 'page' : b['aria-current']} className={cx('dz-side-item', touch && 'dz-side-touch', className)}>
-      <ItemContent icon={icon} label={label} badge={badge} />
+      <ItemContent icon={icon} label={label} badge={badge} badgeLabel={badgeLabel} />
     </button>
   );
 }
 
-function ItemContent({ icon, label, badge }: Pick<SidebarItemCommon, 'icon' | 'label' | 'badge'>) {
+function ItemContent({ icon, label, badge, badgeLabel }: { icon: ReactNode; label: ReactNode; badge: ReactNode; badgeLabel: string | undefined }) {
   return (
     <>
       {icon}
       <span>{label}</span>
-      {badge !== undefined && <span className="dz-side-badge">{badge}</span>}
+      {badge !== undefined && <span className="dz-side-badge" aria-hidden={badgeLabel === undefined ? undefined : true}>{badge}</span>}
+      {badgeLabel !== undefined && <span className="dz-sr-only">{badgeLabel}</span>}
     </>
   );
 }

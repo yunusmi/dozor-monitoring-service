@@ -12,11 +12,13 @@ export interface RadioProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
 
 /** Native radio; give the radios of one group the same `name` (arrow keys then work for free), or use RadioGroup. */
 export function Radio({ label, touch = false, className, ...rest }: RadioProps) {
+  const labelId = useId();
+  const given = rest['aria-labelledby'];
   return (
     <label className={cx('dz-radio', touch && 'dz-radio-touch', className)}>
-      <input {...rest} type="radio" />
+      <input {...rest} type="radio" aria-labelledby={given === undefined ? undefined : `${given} ${labelId}`} />
       <span className="dz-radio-dot" aria-hidden="true" />
-      {label}
+      <span id={labelId}>{label}</span>
     </label>
   );
 }

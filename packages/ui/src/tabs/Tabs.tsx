@@ -26,7 +26,9 @@ export function Tabs({ items, value, onChange, label, touch = false, className }
   const base = useId();
   const refs = useRef(new Map<string, HTMLButtonElement>());
   const enabled = items.filter((i) => i.disabled !== true);
-  const selected = items.find((i) => i.id === value);
+  // DOM ids are built from the position, never from the app's tab id (a space or a quote in it would break idref lists)
+  const selectedIndex = items.findIndex((i) => i.id === value);
+  const selected = items[selectedIndex];
   // If `value` matches nothing, the first enabled tab takes the tab stop so the list stays reachable.
   const tabStop = selected && selected.disabled !== true ? selected.id : enabled[0]?.id;
 
@@ -53,7 +55,7 @@ export function Tabs({ items, value, onChange, label, touch = false, className }
   return (
     <div className={className}>
       <div role="tablist" aria-label={label} className={cx('dz-tabs', touch && 'dz-tabs-touch')} onKeyDown={onKeyDown}>
-        {items.map((item) => (
+        {items.map((item, index) => (
           <button
             key={item.id}
             ref={(el) => {
@@ -62,10 +64,10 @@ export function Tabs({ items, value, onChange, label, touch = false, className }
             }}
             type="button"
             role="tab"
-            id={`${base}-tab-${item.id}`}
+            id={`${base}-tab-${index}`}
             data-tab-id={item.id}
             aria-selected={item.id === value}
-            aria-controls={item.id === value && selected ? `${base}-panel-${item.id}` : undefined}
+            aria-controls={item.id === value && selected ? `${base}-panel-${index}` : undefined}
             tabIndex={item.id === tabStop ? 0 : -1}
             disabled={item.disabled === true}
             className="dz-tab"
@@ -76,7 +78,7 @@ export function Tabs({ items, value, onChange, label, touch = false, className }
         ))}
       </div>
       {selected && (
-        <div role="tabpanel" id={`${base}-panel-${selected.id}`} aria-labelledby={`${base}-tab-${selected.id}`} tabIndex={0} className="dz-tabpanel">
+        <div role="tabpanel" id={`${base}-panel-${selectedIndex}`} aria-labelledby={`${base}-tab-${selectedIndex}`} tabIndex={0} className="dz-tabpanel">
           {selected.panel}
         </div>
       )}

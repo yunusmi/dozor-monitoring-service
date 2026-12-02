@@ -8,8 +8,9 @@
   font-size: 17px; line-height: 1.2; letter-spacing: normal;
 }
 /* the content never gets an opacity (it would dim controls and make a stacking context); only a CardText paragraph is softened */
-.dz-card-content { flex: 1; }
-.dz-card-text { margin: 0; font-size: 13px; opacity: 0.8; }
+/* display: contents: the children are flex items of the card itself, so they get the card gap (space-2) like in the mockups */
+.dz-card-content { display: contents; }
+.dz-card-text { margin: 0; font-size: 13px; opacity: 0.8; flex: 1; }
 .dz-card-meta {
   display: flex; align-items: center; gap: 6px; font-size: 11px;
   color: color-mix(in srgb, var(--color-text) 50%, transparent);

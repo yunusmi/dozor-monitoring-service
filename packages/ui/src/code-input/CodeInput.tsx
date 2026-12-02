@@ -30,8 +30,23 @@ export function applyDigits(value: string, index: number, raw: string, length: n
   if (digits === '') return { value: base, focus: cell };
   if (digits.length >= len) return { value: digits.slice(0, len), focus: len - 1 };
   const at = Math.min(cell, base.length);
-  const tail = digits.length === 1 ? base.slice(at + 1) : '';
-  return { value: (base.slice(0, at) + digits + tail).slice(0, len), focus: Math.min(at + digits.length, len - 1) };
+  // overwrite from the cell on: the digits that were after the pasted ones stay ("1234" + "99" at cell 2 -> "1299")
+  return { value: (base.slice(0, at) + digits + base.slice(at + digits.length)).slice(0, len), focus: Math.min(at + digits.length, len - 1) };
+}
+
+/**
+ * The digits of a pasted text, or null when it is not a code. A code is digits with spaces or hyphens ("482 913", "482-913"), or a
+ * longer text that holds exactly one separate run of `length` digits ("Dozor 2026: код 482913" -> "482913"; the year is not a code).
+ * Anything else is refused, so a pasted message can never turn into a wrong code.
+ */
+export function parsePaste(text: string, length: number): string | null {
+  const len = safeLength(length);
+  if (/^[\s\d-]*$/.test(text)) {
+    const digits = text.replace(/\D/g, '');
+    return digits === '' ? null : digits;
+  }
+  const runs = Array.from(text.matchAll(/(?<!\d)\d+(?!\d)/g), (m) => m[0]).filter((r) => r.length === len);
+  return runs.length === 1 ? (runs[0] ?? null) : null;
 }
 
 export interface CodeInputProps {
@@ -48,6 +63,11 @@ export interface CodeInputProps {
   label?: string;
   /** Accessible name of one cell ("Цифра 3 из 6"); the app owns the wording and the language. */
   getDigitLabel: (index: number, total: number) => string;
+  /**
+   * Spoken, through a polite live region, whenever the value changes ("Введено 482913", "Введено 4 из 6"): after a paste or an
+   * autofill the screen reader would otherwise only hear the one focused cell. Omit it and nothing is announced.
+   */
+  getValueLabel?: (value: string, total: number) => string;
   invalid?: boolean;
   disabled?: boolean;
   className?: string;
@@ -61,7 +81,7 @@ export interface CodeInputProps {
 }
 
 export function CodeInput({
-  value, onChange, onComplete, length = DEFAULT_LENGTH, size = 'lg', label, getDigitLabel, invalid = false, disabled = false, className, id, ...aria
+  value, onChange, onComplete, length = DEFAULT_LENGTH, size = 'lg', label, getDigitLabel, getValueLabel, invalid = false, disabled = false, className, id, ...aria
 }: CodeInputProps) {
   const len = safeLength(length);
   const base = value.replace(/\D/g, '').slice(0, len);
@@ -69,10 +89,14 @@ export function CodeInput({
   const isInvalid = invalid || aria['aria-invalid'] === true;
   const nextCell = Math.min(base.length, len - 1);
 
-  const commit = (result: { value: string; focus: number }): void => {
-    const changed = result.value !== base;
-    if (changed) onChange(result.value);
-    if (changed && result.value.length === len) onComplete?.(result.value);
+  /**
+   * onComplete fires on the TRANSITION to complete, or when a whole code is put in at once (paste, autofill; also the same code
+   * again). Editing a digit of a code that is already complete (typing over a rejected code, a held key) never fires it: that would
+   * submit a wrong code for every keystroke.
+   */
+  const commit = (result: { value: string; focus: number }, replacedAll = false): void => {
+    if (result.value !== base) onChange(result.value);
+    if (result.value.length === len && (base.length < len || replacedAll)) onComplete?.(result.value);
     refs.current[result.focus]?.focus();
   };
 
@@ -81,7 +105,8 @@ export function CodeInput({
     const old = base[index];
     // typing into a filled cell can leave the old and the new digit in the box: keep the new one
     if (old !== undefined && raw.length === 2) typed = raw.replace(old, '') || raw.slice(-1);
-    commit(applyDigits(base, index, typed, len));
+    // several digits at once (autofill of the whole code into a cell) is a whole-code replace
+    commit(applyDigits(base, index, typed, len), typed.replace(/\D/g, '').length >= len);
   };
 
   const onKeyDown = (index: number, e: KeyboardEvent<HTMLInputElement>): void => {
@@ -91,7 +116,8 @@ export function CodeInput({
       // a digit is handled here (typing the digit that is already in the cell raises no change event, but must still advance);
       // anything else printable is refused, so a letter can never replace or delete a digit
       e.preventDefault();
-      if (/^\d$/.test(e.key)) commit(applyDigits(base, index, e.key, len));
+      // a held key repeats: the first press counts, the repeats do not
+      if (/^\d$/.test(e.key) && !e.repeat) commit(applyDigits(base, index, e.key, len));
     } else if (e.key === 'Backspace' && e.currentTarget.value === '' && index > 0) {
       e.preventDefault();
       commit(applyDigits(base, index - 1, '', len));
@@ -106,7 +132,9 @@ export function CodeInput({
 
   const onPaste = (index: number, e: ClipboardEvent<HTMLInputElement>): void => {
     e.preventDefault();
-    commit(applyDigits(base, index, e.clipboardData.getData('text'), len));
+    const digits = parsePaste(e.clipboardData.getData('text'), len);
+    if (digits === null) return; // not a code (a message, letters): nothing changes
+    commit(applyDigits(base, index, digits, len), digits.length >= len);
   };
 
   return (
@@ -138,6 +166,7 @@ export function CodeInput({
           onFocus={(e) => { e.target.select(); }}
         />
       ))}
+      {getValueLabel && <span className="dz-sr-only" role="status" aria-live="polite">{base === '' ? '' : getValueLabel(base, len)}</span>}
     </div>
   );
 }

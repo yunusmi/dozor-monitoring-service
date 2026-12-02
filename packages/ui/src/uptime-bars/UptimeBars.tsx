@@ -14,7 +14,8 @@ export interface UptimeBarsProps {
   days: readonly UptimeDay[];
   /** Summary for assistive technology ("90 дней: 2 со сбоем, 1 с деградацией"); the bars themselves are decorative. */
   label: string;
-  size?: 'md' | 'lg';
+  /** md: 20px, lg: 22px (the overview table), xl: 28px (the service page, C1). */
+  size?: 'md' | 'lg' | 'xl';
   /**
    * shape (default): a day that was down is 3px taller, so up/down differ in shape and not only in colour.
    * none: exactly the mockup. Open question for the owner (Q-45): the default may be flipped here, in one place.
@@ -34,7 +35,7 @@ function sameDays(a: readonly UptimeDay[], b: readonly UptimeDay[]): boolean {
 
 function UptimeBarsView({ days, label, size = 'md', cue = 'shape', className }: UptimeBarsProps) {
   return (
-    <div role="img" aria-label={label} className={cx('dz-bars', size === 'lg' && 'dz-bars-lg', cue === 'shape' && 'dz-bars-cue', className)}>
+    <div role="img" aria-label={label} className={cx('dz-bars', size !== 'md' && `dz-bars-${size}`, cue === 'shape' && 'dz-bars-cue', className)}>
       {days.map((d, i) => (
         <span key={i} title={d.title} className={d.state === 'up' ? 'dz-bar' : `dz-bar dz-bar-${d.state}`} />
       ))}

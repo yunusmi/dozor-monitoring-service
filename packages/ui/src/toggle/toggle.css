@@ -1,5 +1,6 @@
 /* Handoff (settings): 34x20, radius 10, knob 16px at 2px; on = track accent-700 + knob accent-100, off = track neutral-700 + knob neutral-400. */
-.dz-toggle { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; }
+/* min-height 24px: the WCAG 2.2 minimum target size, also without `touch` (the track alone is 20px) */
+.dz-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 24px; font-size: 13px; cursor: pointer; }
 .dz-toggle-touch { min-height: 44px; }
 .dz-toggle-disabled { cursor: not-allowed; }
 .dz-toggle-track {

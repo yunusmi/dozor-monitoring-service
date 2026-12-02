@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Field } from '../field';
-import { CodeInput, applyDigits } from './index';
+import { CodeInput, applyDigits, parsePaste } from './index';
 
 afterEach(cleanup);
 
@@ -44,7 +44,8 @@ describe('applyDigits', () => {
 
   it('a shorter paste overwrites from the cell on and drops non-digits', () => {
     expect(applyDigits('12', 2, '3-4', 6).value).toBe('1234');
-    expect(applyDigits('1234', 1, '99', 6).value).toBe('199');
+    expect(applyDigits('1234', 1, '99', 6).value).toBe('1994'); // overwrite from the cell on: the digit after the pasted ones stays
+    expect(applyDigits('123456', 2, '99', 6).value).toBe('129956');
   });
 
   it('a letter or a symbol deletes nothing and adds nothing (also over a filled cell)', () => {
@@ -65,6 +66,37 @@ describe('applyDigits', () => {
     expect(applyDigits('', -3, '5', 6).value).toBe('5');
     expect(applyDigits('', 0, '123456789', 0).value).toBe('123456');
     expect(applyDigits('123456789012345', 0, '', 6).value.length).toBeLessThanOrEqual(6);
+  });
+});
+
+describe('parsePaste', () => {
+  it.each([
+    ['482913', '482913'],
+    ['482 913', '482913'],
+    ['482-913', '482913'],
+    ['  482913\n', '482913'],
+    ['1234', '1234'],
+    ['Dozor 2026: код 482913', '482913'], // the year is not a code
+    ['Your code is 482913. It expires in 10 minutes', '482913'],
+  ])('%j -> %j', (text, expected) => {
+    expect(parsePaste(text, 6)).toBe(expected);
+  });
+
+  it.each([
+    [''],
+    ['   '],
+    ['abc'],
+    ['код: два три'],
+    ['Dozor 2026: код 48291'], // no separate run of six digits
+    ['codes 482913 and 123456'], // two candidates: refused rather than guessed
+    ['Order 12345678'],
+  ])('%j is not a code', (text) => {
+    expect(parsePaste(text, 6)).toBeNull();
+  });
+
+  it('follows the length of the field', () => {
+    expect(parsePaste('PIN 4821 ok', 4)).toBe('4821');
+    expect(parsePaste('PIN 4821 ok', 6)).toBeNull();
   });
 });
 

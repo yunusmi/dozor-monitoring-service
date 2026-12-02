@@ -4,13 +4,18 @@
 import { cleanup, render } from '@testing-library/react';
 import { statSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Button } from './button';
 import { Dialog, DialogText } from './dialog';
 import { Drawer } from './drawer';
 import { Input } from './input';
+import { StatusDot } from './status-dot';
 import { Gallery } from './testing/Gallery';
-import { runPage, screenshot } from './testing/chromium';
+import { cleanupRun, pngSize, runPage, screenshot } from './testing/chromium';
+
+// BROWSER TEST: needs the Chromium that Playwright installed (see the README of the package); without it these tests are red.
+// A cold browser start on a loaded machine is slow: no assertion in this file is about speed, only the time limits are generous.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const HEX: Record<'dark' | 'light', Record<string, string>> = {
   dark: {
@@ -53,6 +58,10 @@ const PROBE_SCRIPT = `${PAGE_HELPERS}
   o.kpiProblemValue = css(probe('kpi-problem').children[1], ['color']);
   var card = probe('card');
   o.card = css(card, ['background-color', 'padding-left', 'border-top-left-radius', 'opacity', 'transform', 'z-index', 'isolation']);
+  var cardText = card.querySelector('.dz-card-text').getBoundingClientRect();
+  var cardButton = card.querySelector('button').getBoundingClientRect();
+  var cardTitle = card.querySelector('.dz-card-title').getBoundingClientRect();
+  o.cardGaps = { textToButton: Math.round((cardButton.top - cardText.bottom) * 10) / 10, titleToText: Math.round((cardText.top - cardTitle.bottom) * 10) / 10, content: css(card.querySelector('.dz-card-content'), ['display']) };
   o.cardChain = { content: opacityChain(card.querySelector('.dz-card-content')), button: opacityChain(card.querySelector('button')), text: opacityChain(card.querySelector('.dz-card-text')) };
   o.bannerProblem = css(probe('banner-problem'), ['box-shadow', 'padding-top', 'padding-left', 'background-color', 'column-gap']);
   var bars = probe('bars').querySelectorAll('.dz-bar');
@@ -103,7 +112,10 @@ const PROBE_SCRIPT = `${PAGE_HELPERS}
   var dz = document.querySelector('[role="dialog"]');
   o.dialog = css(dz, ['opacity', 'transform', 'filter', 'will-change', 'isolation', 'z-index', 'border-top-left-radius', 'background-color', 'padding-left']);
   o.dialogChain = { button: opacityChain(dz.querySelector('button')), input: opacityChain(dz.querySelector('input')), text: opacityChain(dz.querySelector('.dz-dialog-text')) };
-  o.dialogBackdrop = css(dz.parentElement, ['position', 'background-color']);
+  var dText = dz.querySelector('.dz-dialog-text').getBoundingClientRect();
+  var dInput = dz.querySelector('input').getBoundingClientRect();
+  o.dialogGaps = { textToInput: Math.round((dInput.top - dText.bottom) * 10) / 10 };
+  o.dialogBackdrop =css(dz.parentElement, ['position', 'background-color']);
   // :focus-visible depends on whether the headless window counts as focused, so the rule itself is read from the parsed stylesheet
   var ring = null;
   Array.prototype.forEach.call(document.styleSheets, function (sh) { Array.prototype.forEach.call(sh.cssRules, function (r) { if (r.selectorText === ':focus-visible') { ring = { outline: r.style.getPropertyValue('outline'), offset: r.style.getPropertyValue('outline-offset') }; } }); });
@@ -133,7 +145,10 @@ beforeAll(() => {
   galleryHtml = renderToStaticMarkup(<Gallery />);
 });
 
-afterAll(() => { cleanup(); });
+afterAll(() => {
+  cleanup();
+  cleanupRun();
+});
 
 function get(o: unknown, ...path: string[]): unknown {
   let cur: unknown = o;
@@ -210,6 +225,16 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
     expect(r('cardChain', 'content')).toBe(1);
     expect(r('cardChain', 'button')).toBe(1);
     expect(r('cardChain', 'text')).toBeCloseTo(0.8, 5);
+  });
+
+  it('N7: the children of a card are laid out as items of the card (gap 5.6 between text and button), as in the mockups', () => {
+    expect(r('cardGaps', 'content', 'display')).toBe('contents');
+    expect(r('cardGaps', 'textToButton')).toBeCloseTo(5.6, 0);
+    expect(r('cardGaps', 'titleToText')).toBeCloseTo(5.6, 0);
+  });
+
+  it('N7: the parts of a dialog are 14px apart (the paragraph and the input do not touch)', () => {
+    expect(r('dialogGaps', 'textToInput')).toBeCloseTo(14, 0);
   });
 
   it('I1: a dialog does not dim its content and the panel makes no stacking context of its own', () => {
@@ -439,12 +464,13 @@ describe('motion and the status dot in Chromium', () => {
   });
 
   it('the main pair differs by shape: a problem dot has a ring, a healthy dot has none (cue), and cue="none" is the plain mockup', () => {
+    // the real component, with its default cue, so dropping the cue from StatusDot turns this red
     const html = renderToStaticMarkup(
       <div>
-        <span data-probe="healthy" style={{ display: 'contents' }}><span className="dz-dot dz-dot-healthy dz-dot-cue" /></span>
-        <span data-probe="problem" style={{ display: 'contents' }}><span className="dz-dot dz-dot-problem dz-dot-cue" /></span>
-        <span data-probe="plain" style={{ display: 'contents' }}><span className="dz-dot dz-dot-problem" /></span>
-        <span data-probe="degraded" style={{ display: 'contents' }}><span className="dz-dot dz-dot-degraded dz-dot-cue" /></span>
+        <span data-probe="healthy" style={{ display: 'contents' }}><StatusDot status="healthy" label="h" /></span>
+        <span data-probe="problem" style={{ display: 'contents' }}><StatusDot status="problem" label="p" /></span>
+        <span data-probe="plain" style={{ display: 'contents' }}><StatusDot status="problem" cue="none" label="n" /></span>
+        <span data-probe="degraded" style={{ display: 'contents' }}><StatusDot status="degraded" label="d" /></span>
       </div>,
     );
     const out = runPage('dots', {
@@ -470,6 +496,11 @@ describe('gallery screenshots (looked at by a person; here only proof that they 
       screenshot(`dialog-${theme}`, { theme, body: galleryHtml + dialogHtml, fonts: true }, { width: 1160, height: 640 }),
       screenshot(`drawer-${theme}`, { theme, body: galleryHtml + drawerHtml, fonts: true }, { width: 1160, height: 640 }),
     ];
+    expect(shots.map((f) => pngSize(f))).toEqual([
+      { width: 1160, height: 2300 },
+      { width: 1160, height: 640 },
+      { width: 1160, height: 640 },
+    ]);
     for (const file of shots) expect(statSync(file).size, file).toBeGreaterThan(20_000);
     const sizes = new Set(shots.map((f) => statSync(f).size));
     expect(sizes.size).toBe(shots.length); // three different pictures, not one blank page three times

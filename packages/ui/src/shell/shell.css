@@ -36,7 +36,7 @@
 .dz-rail-icon { display: flex; }
 .dz-side-item { flex: none; }
 .dz-rail-item { flex: none; }
-@media (forced-colors: active) {
+.dz-sidebar, .dz-rail { flex: none; }@media (forced-colors: active) {
   .dz-side-item[aria-current="page"], .dz-rail-item[aria-current="page"] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .dz-rail-dot { forced-color-adjust: none; background: Highlight; }
 }

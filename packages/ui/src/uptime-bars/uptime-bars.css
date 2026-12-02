@@ -1,6 +1,7 @@
 /* Handoff: bars 2px apart, 20-22px high, radius 1px; up = neutral-600, degraded = accent-700, down = accent. */
 .dz-bars { display: flex; align-items: flex-end; gap: 2px; height: 20px; }
 .dz-bars-lg { height: 22px; }
+.dz-bars-xl { height: 28px; }
 .dz-bar { flex: 1 1 0; min-width: 1px; height: 100%; border-radius: 1px; background: var(--color-neutral-600); }
 .dz-bar-degraded { background: var(--color-accent-700); }
 .dz-bar-down { background: var(--color-accent); }

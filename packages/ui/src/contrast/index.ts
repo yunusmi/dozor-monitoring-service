@@ -46,6 +46,8 @@ export interface TokenPair {
   bg: string;
   /** Extra opacity of the foreground (text at 55%, a paragraph with opacity .8). */
   alpha?: number;
+  /** The background is `bg` with this token mixed over it at `alpha` (a button hover: accent at 12% over the surface). */
+  bgTint?: { token: string; alpha: number };
   /** Required ratio: 4.5 text, 3 for non-text (outlines, marks). */
   min: number;
 }
@@ -58,7 +60,8 @@ function token(tokens: Readonly<Record<string, string>>, name: string): string {
 
 /** Contrast of a pair under one theme's token values. An unknown (misspelled) token throws instead of being read as black. */
 export function tokenRatio(tokens: Readonly<Record<string, string>>, pair: TokenPair): number {
-  const bg = parseHex(token(tokens, pair.bg));
+  const base = parseHex(token(tokens, pair.bg));
+  const bg = pair.bgTint === undefined ? base : blend(resolveColor(token(tokens, pair.bgTint.token), base), base, pair.bgTint.alpha);
   const fg = resolveColor(token(tokens, pair.fg), bg);
   return contrastRatio(pair.alpha === undefined ? fg : blend(fg, bg, pair.alpha), bg);
 }

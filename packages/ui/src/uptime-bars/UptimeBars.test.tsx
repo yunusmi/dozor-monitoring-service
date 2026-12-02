@@ -73,12 +73,16 @@ describe('UptimeBars is memoised by content (a page holds 45 x 90 bars)', () => 
     expect(container.querySelectorAll('.dz-bar')[3]?.className).toContain('dz-bar-down');
   });
 
-  it('45 strips of 90 days render within a generous budget (a regression guard, not a benchmark)', () => {
+  it('45 strips of 90 days are 4050 bare spans: one class attribute each, no title, no style, no data attributes (no wall-clock assertion)', () => {
     const strip = Array.from({ length: 90 }, (_, i): UptimeDay => ({ state: i % 31 === 0 ? 'down' : 'up' }));
-    const started = performance.now();
     render(<div>{Array.from({ length: 45 }, (_, i) => <UptimeBars key={i} days={strip} label={`s${i}`} />)}</div>);
-    const elapsed = performance.now() - started;
-    expect(document.querySelectorAll('.dz-bar')).toHaveLength(45 * 90);
-    expect(elapsed).toBeLessThan(5000);
+    const bars = Array.from(document.querySelectorAll('.dz-bar'));
+    expect(bars).toHaveLength(45 * 90);
+    expect(bars.every((b) => b.tagName === 'SPAN' && b.attributes.length === 1 && b.childElementCount === 0)).toBe(true);
+  });
+
+  it('xl is the 28px size of the service page', () => {
+    const { container } = render(<UptimeBars days={days} label="x" size="xl" />);
+    expect(container.firstElementChild?.className).toContain('dz-bars-xl');
   });
 });

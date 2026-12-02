@@ -5,6 +5,7 @@
   color: var(--color-accent-100); background: var(--color-accent-800);
 }
 .dz-avatar-neutral { color: var(--color-neutral-100); background: var(--color-neutral-800); }
+.dz-avatar-active { box-shadow: 0 0 0 1px var(--color-accent); }
 .dz-avatar-sm { width: 22px; height: 22px; font-size: 9px; }
 .dz-avatar-lg { width: 40px; height: 40px; font-size: 14px; }
 @media (forced-colors: active) { .dz-avatar { border: 1px solid CanvasText; } }

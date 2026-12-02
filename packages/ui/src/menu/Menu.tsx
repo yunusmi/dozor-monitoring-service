@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { Check } from '@phosphor-icons/react/dist/ssr/Check';
 import { cx } from '../internal/cx';
 import '../button/button.css';
@@ -7,8 +7,11 @@ import './menu.css';
 export interface MenuItem {
   id: string;
   label: ReactNode;
-  /** Runs when the item is chosen (also for links, before the navigation). */
-  onSelect?: () => void;
+  /**
+   * Runs when the item is chosen, with the click event (so a link item in a single-page app can `preventDefault()` and route itself).
+   * For a link, a modified click (Ctrl/Cmd/Shift/Alt or a middle button: "open in a new tab") does not run it: the browser handles it.
+   */
+  onSelect?: (event: ReactMouseEvent<HTMLElement>) => void;
   /** With an href the item is a link (role="menuitem" on an <a>): real navigation. */
   href?: string;
   icon?: ReactNode;
@@ -55,11 +58,20 @@ export function Menu({ items, trigger, label, align = 'start', touch = false, tr
   const enabledIndexes = items.flatMap((it, i) => (isSeparator(it) || it.disabled === true ? [] : [i]));
   const enabledRef = useRef(enabledIndexes); // the effect below reads the latest list without depending on it
   enabledRef.current = enabledIndexes;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  // a column for the check mark exists only when some item can be checked (otherwise every item would be indented for nothing)
+  const hasCheckable = items.some((it) => !isSeparator(it) && it.type !== undefined && it.type !== 'item');
 
   useEffect(() => {
     if (!open) return undefined;
     const enabled = enabledRef.current;
-    const idx = pendingFocus.current === 'last' ? enabled[enabled.length - 1] : enabled[0];
+    // opening on the last item (ArrowUp), else on the checked item of a radio group, else on the first
+    const checked = enabled.find((i) => {
+      const it = itemsRef.current[i];
+      return it !== undefined && !isSeparator(it) && it.checked === true;
+    });
+    const idx = pendingFocus.current === 'last' ? enabled[enabled.length - 1] : (checked ?? enabled[0]);
     if (idx !== undefined) itemRefs.current[idx]?.focus();
     // capture phase: a modal that stops event propagation (Dialog) must not hide the outside click from us
     const onPointerDown = (e: MouseEvent): void => {
@@ -104,8 +116,7 @@ export function Menu({ items, trigger, label, align = 'start', touch = false, tr
       e.preventDefault();
       focusAt(n - 1);
     } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
+      e.preventDefault(); // consumed: a dialog around the menu sees defaultPrevented and stays open
       close(true);
     } else if (e.key === 'Tab') {
       close(false);
@@ -148,18 +159,20 @@ export function Menu({ items, trigger, label, align = 'start', touch = false, tr
               'aria-checked': kind === 'item' ? undefined : item.checked === true,
               'data-danger': item.danger === true ? true : undefined,
               className: cx('dz-menu-item', touch && 'dz-menu-item-touch'),
-              onClick: (e: { preventDefault: () => void }) => {
+              onClick: (e: ReactMouseEvent<HTMLElement>) => {
                 if (disabled) {
                   e.preventDefault();
                   return;
                 }
-                close(true);
-                item.onSelect?.();
+                const modified = e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0;
+                close(item.href === undefined || !modified);
+                if (item.href !== undefined && modified) return; // "open in a new tab": the browser's business
+                item.onSelect?.(e);
               },
             } as const;
             const content = (
               <>
-                <span className="dz-menu-check" aria-hidden="true">{item.checked === true && <Check size={14} />}</span>
+                {hasCheckable && <span className="dz-menu-check" aria-hidden="true">{item.checked === true && <Check size={14} />}</span>}
                 {item.icon}
                 {item.label}
               </>

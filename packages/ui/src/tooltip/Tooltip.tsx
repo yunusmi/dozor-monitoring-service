@@ -10,7 +10,9 @@ export interface TooltipProps {
 /**
  * WCAG 1.4.13: shown on hover and on keyboard focus; hoverable (the pointer can move onto the tooltip, which is a descendant of the
  * wrapper and touches the trigger without a gap); dismissible (Escape, from anywhere while it is shown, without moving focus);
- * persistent (stays until hover or focus leaves). A description, never the only name of a control.
+ * persistent (stays until hover or focus leaves). Escape is CONSUMED (preventDefault): a dialog around the tooltip stays open, and
+ * the tooltip stays dismissed until both hover and focus have left (moving the mouse away while the focus is still on the trigger
+ * does not bring it back). A description, never the only name of a control.
  */
 export function Tooltip({ content, children }: TooltipProps) {
   const id = useId();
@@ -21,9 +23,15 @@ export function Tooltip({ content, children }: TooltipProps) {
   const existing = children.props['aria-describedby'];
 
   useEffect(() => {
+    if (!hover && !focus) setDismissed(false);
+  }, [hover, focus]);
+
+  useEffect(() => {
     if (!visible) return undefined;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setDismissed(true);
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault(); // consumed: the dialog around us sees defaultPrevented
+      setDismissed(true);
     };
     document.addEventListener('keydown', onKey, true);
     return () => { document.removeEventListener('keydown', onKey, true); };
@@ -32,10 +40,10 @@ export function Tooltip({ content, children }: TooltipProps) {
   return (
     <span
       className="dz-tooltip-wrap"
-      onMouseEnter={() => { setHover(true); setDismissed(false); }}
-      onMouseLeave={() => { setHover(false); setDismissed(false); }}
-      onFocus={() => { setFocus(true); setDismissed(false); }}
-      onBlur={() => { setFocus(false); setDismissed(false); }}
+      onMouseEnter={() => { setHover(true); }}
+      onMouseLeave={() => { setHover(false); }}
+      onFocus={() => { setFocus(true); }}
+      onBlur={() => { setFocus(false); }}
     >
       {cloneElement(children, { 'aria-describedby': existing ? `${existing} ${id}` : id })}
       <span role="tooltip" id={id} className="dz-tooltip" hidden={!visible}>

@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './dialog';
 import { Menu } from './menu';
@@ -15,7 +16,7 @@ const COMPONENT_DIRS = [
   'kpi-card', 'menu', 'password-meter', 'progress', 'radio', 'segmented', 'select', 'shell', 'sparkline', 'status-dot', 'table', 'tabs',
   'tag', 'textarea', 'timeline-row', 'toast', 'toggle', 'tooltip', 'uptime-bars',
 ];
-const NOT_COMPONENTS = ['internal', 'tokens', 'testing', 'contrast'];
+const NOT_COMPONENTS = ['internal', 'tokens', 'testing', 'contrast', 'theme'];
 
 function productFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -40,9 +41,9 @@ describe('structure', () => {
     expect(dirs.sort()).toEqual([...COMPONENT_DIRS].sort());
   });
 
-  it('the public entries of the package are the component directories plus tokens and contrast', () => {
+  it('the public entries of the package are the component directories plus tokens, theme and contrast', () => {
     const entries = readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isDirectory() && readdirSync(join(SRC, e.name)).includes('index.ts')).map((e) => e.name);
-    expect(entries.sort()).toEqual([...COMPONENT_DIRS, 'tokens', 'contrast'].sort());
+    expect(entries.sort()).toEqual([...COMPONENT_DIRS, 'tokens', 'theme', 'contrast'].sort());
   });
 });
 
@@ -87,11 +88,39 @@ describe('no text and no leftovers in product code', () => {
     }
   });
 
-  it('the product never reads window or document at module level or during render (the server has neither)', () => {
+  it('no module reads window, document or navigator while it is imported (the server has none of them): checked on the syntax tree', () => {
+    const offenders: string[] = [];
     for (const f of productFiles(SRC)) {
-      const lines = readFileSync(f, 'utf8').split('\n').filter((l) => /^(const|let|var|export const|export let)\b/.test(l));
-      for (const l of lines) expect(l, f).not.toMatch(/\b(window|document|navigator)\./);
+      const source = ts.createSourceFile(f, readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true, f.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      // everything that runs at import time: top-level statements, except the BODIES of functions and classes' methods
+      const visit = (node: ts.Node): void => {
+        if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+        if (ts.isIdentifier(node) && ['window', 'document', 'navigator', 'localStorage'].includes(node.text)) {
+          const parent = node.parent;
+          const isProperty = ts.isPropertyAccessExpression(parent) && parent.name === node;
+          const isTypeof = ts.isTypeOfExpression(parent);
+          if (!isProperty && !isTypeof) offenders.push(`${f}: ${node.text} at import time`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      for (const statement of source.statements) {
+        if (ts.isImportDeclaration(statement) || ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) continue;
+        visit(statement);
+      }
     }
+    expect(offenders).toEqual([]);
+  });
+
+  it('the syntax-tree check sees a violation (it is not vacuous)', () => {
+    const source = ts.createSourceFile('x.ts', 'export const w = window.innerWidth;', ts.ScriptTarget.Latest, true);
+    const found: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isFunctionLike(node)) return;
+      if (ts.isIdentifier(node) && node.text === 'window') found.push('window');
+      ts.forEachChild(node, visit);
+    };
+    for (const s of source.statements) visit(s);
+    expect(found).toEqual(['window']);
   });
 });
 

@@ -2298,7 +2298,7 @@
         "apps/agent/package.json",
         "pnpm-lock.yaml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "outgoing connections only",
         "reconnect with backoff",
@@ -2309,8 +2309,10 @@
         "JSON of agents and targets is parsed with the bounded parser: short integer-like strings and very long keys collide in V8 and add up over messages of all tenants (T-018); DialDecision carries a reason (not found, resolver broken, denied)",
         "parallel checks limited by memory (one Kafka run may use 32 MiB of answers and more on the heap, N2 of T-073); skip_cpu and a lost state (T-073); one frozen set of rules per owner decision instead of free combinations"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; on main 86 agent tests green, tsc clean, build and --help ok (orchestrator); main gate GREEN before the merge"
+      ],
+      "review": "accepted in round 2; owner/T-070 items A-E in T-070; minors: ResultBuffer counter unit test",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-071",
@@ -2440,7 +2442,8 @@
       "status": "TODO",
       "acceptance": [
         "sha256 and signature verified",
-        "runs as non-root"
+        "runs as non-root",
+        "recommend DOZOR_TOKEN_FILE (env token stays visible in /proc/<pid>/environ and docker inspect) and document DOZOR_ALLOW_CIDRS (required, no default) in the docker command of the mockup (T-071 review)"
       ],
       "evidence": [],
       "review": null,
@@ -3780,7 +3783,7 @@
         "packages/crypto/src/totp/**",
         "packages/crypto/src/internal/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "password zeroing documented as best-effort, not a control",
         "TOTP issuer and account labels refuse \\p{Cf}",
@@ -3791,8 +3794,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T10:41:53.075Z"
     }
   ]
 }

@@ -1,0 +1,228 @@
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
+import { renderProbe, probeLoaders, type RoleOptions } from '../search/probe.test-utils';
+import { NoticeBanner, OfflineBanner } from './Banners';
+import { ErrorScreen } from './ErrorScreen';
+import { EMPTY_KINDS, ListEmpty, type EmptyKind } from './ListEmpty';
+import { messages } from './messages';
+
+let online = true;
+function setOnline(value: boolean): void {
+  online = value;
+  act(() => { window.dispatchEvent(new Event(value ? 'online' : 'offline')); });
+}
+
+beforeEach(() => {
+  online = true;
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+  localStorage.clear();
+  document.documentElement.removeAttribute('data-theme');
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
+
+const role = (r: string, unrestrictedScope = true): RoleOptions => ({ role: r, unrestrictedScope });
+const path = (app: Awaited<ReturnType<typeof renderProbe>>): string => app.app.router.state.location.pathname;
+
+describe('X7 empty states: the right next step per role', () => {
+  const TITLES: Record<EmptyKind, string> = {
+    services: 'Сервисов пока нет',
+    incidents: 'Открытых инцидентов нет',
+    schedules: 'Дежурства не настроены',
+    agents: 'Агентов нет',
+    channels: 'Некуда отправлять алерты',
+    search: 'Ничего не нашлось',
+  };
+
+  it('every list has its heading and text from the mockup', async () => {
+    await renderProbe(<>{(Object.keys(TITLES) as EmptyKind[]).map((k) => <ListEmpty key={k} kind={k} headingLevel={3} />)}</>, role('owner'));
+    for (const title of Object.values(TITLES)) expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+    expect(screen.getByText(/Добавьте первый сервис и его healthcheck-эндпоинт/)).toBeTruthy();
+    expect(screen.getByText(/Всё работает\./)).toBeTruthy();
+  });
+
+  it('services: an engineer gets "Добавить сервис" that opens the form; a viewer gets no button and is told whom to ask', async () => {
+    const eng = await renderProbe(<ListEmpty kind="services" />, role('engineer'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить сервис' }));
+    await waitFor(() => { expect(path(eng)).toBe('/services/new'); });
+    cleanup();
+
+    await renderProbe(<ListEmpty kind="services" />, role('viewer'));
+    await screen.findByRole('heading', { name: 'Сервисов пока нет' });
+    expect(screen.queryByRole('button', { name: 'Добавить сервис' })).toBeNull();
+    expect(screen.getByText(/добавляет инженер или администратор/)).toBeTruthy();
+  });
+
+  it('schedules: an engineer or above with an unrestricted scope (BUSINESS_LOGIC 1, Q-51); agents: an administrator', async () => {
+    const node = <><ListEmpty kind="schedules" headingLevel={3} /><ListEmpty kind="agents" headingLevel={3} /></>;
+    await renderProbe(node, role('viewer'));
+    await screen.findByRole('heading', { name: 'Агентов нет' });
+    expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Подключить агента' })).toBeNull();
+    cleanup();
+
+    await renderProbe(node, role('engineer', false));
+    await screen.findByRole('heading', { name: 'Агентов нет' });
+    expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
+    expect(screen.getByText(/Расписание создаёт инженер или администратор с доступом ко всем окружениям/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Подключить агента' })).toBeNull();
+    cleanup();
+
+    await renderProbe(node, role('admin', false));
+    await screen.findByRole('heading', { name: 'Агентов нет' });
+    expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Подключить агента' })).toBeTruthy();
+    cleanup();
+
+    const app = await renderProbe(node, role('engineer', true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать расписание' }));
+    await waitFor(() => { expect(path(app)).toBe('/schedules/new'); });
+  });
+
+  it('incidents and notification channels: every role gets the step', async () => {
+    const app = await renderProbe(<><ListEmpty kind="incidents" headingLevel={3} /><ListEmpty kind="channels" headingLevel={3} /></>, role('viewer', false));
+    expect(await screen.findByRole('button', { name: 'История инцидентов' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Настроить уведомления' }));
+    await waitFor(() => { expect(path(app)).toBe('/profile'); });
+  });
+
+  it('search: the button resets the filters through the caller; without a caller there is no button; a note is shown', async () => {
+    const reset = vi.fn();
+    await renderProbe(<ListEmpty kind="search" onAction={reset} note="Последний закрыт 2 дня назад" />, role('viewer'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Сбросить фильтры' }));
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Последний закрыт 2 дня назад')).toBeTruthy();
+    cleanup();
+    await renderProbe(<ListEmpty kind="search" />, role('viewer'));
+    await screen.findByRole('heading', { name: 'Ничего не нашлось' });
+    expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
+  });
+
+  it('English texts exist for every kind and the same step is offered', async () => {
+    await renderProbe(<><ListEmpty kind="services" headingLevel={3} /><ListEmpty kind="agents" headingLevel={3} /></>, { role: 'owner', locale: 'en' });
+    expect(await screen.findByRole('heading', { name: 'No services yet' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add a service' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connect an agent' })).toBeTruthy();
+    expect(Object.keys(EMPTY_KINDS)).toHaveLength(6);
+    expect(Object.keys(messages.ru)).toEqual(Object.keys(messages.en));
+  });
+});
+
+describe('X8 error pages', () => {
+  it('not found: the big 404, and the way out leads to the overview; the incident wording leads to the list', async () => {
+    const app = await renderProbe(<ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Такого инцидента нет или у вас нет доступа' })).toBeTruthy();
+    expect(screen.getByText('404')).toBeTruthy();
+    expect(screen.getByText('Возможно, он в другом окружении или компании.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'К инцидентам' }));
+    await waitFor(() => { expect(path(app)).toBe('/incidents'); });
+    cleanup();
+    await renderProbe(<ErrorScreen kind="notFound" />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'На главную' })).toBeTruthy();
+  });
+
+  it('forbidden: says why and offers no retry (repeating does not help)', async () => {
+    await renderProbe(<ErrorScreen kind="forbidden" />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+  });
+
+  it('server error: the retry runs the caller\'s retry', async () => {
+    const retry = vi.fn();
+    await renderProbe(<ErrorScreen kind="server" onRetry={retry} />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Dozor не отвечает' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('offline: retry without a network only says so; when the link returns it is announced and the retry works', async () => {
+    const retry = vi.fn();
+    online = false;
+    await renderProbe(<ErrorScreen kind="offline" onRetry={retry} />, role('viewer'));
+    await screen.findByRole('heading', { name: 'Нет связи' });
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(retry).not.toHaveBeenCalled();
+    expect(screen.getByText('Связи всё ещё нет')).toBeTruthy();
+    setOnline(true);
+    expect(screen.getByText('Связь восстановлена')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('maintenance: no retry button unless the caller can retry', async () => {
+    const retry = vi.fn();
+    await renderProbe(<ErrorScreen kind="maintenance" />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Плановые работы' })).toBeTruthy();
+    expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
+    cleanup();
+    await renderProbe(<ErrorScreen kind="maintenance" onRetry={retry} />, role('viewer'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('English wording', async () => {
+    await renderProbe(<ErrorScreen kind="server" onRetry={() => undefined} />, { role: 'viewer', locale: 'en' });
+    expect(await screen.findByRole('heading', { name: 'Dozor is not responding' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it('the three pages are reachable by address, with a title, even for a signed-in member', async () => {
+    for (const [p, heading, title] of [['/offline', 'Нет связи', 'Нет связи'], ['/maintenance', 'Плановые работы', 'Плановые работы'], ['/server-error', 'Dozor не отвечает', 'Ошибка сервера']] as const) {
+      const { unmount } = await renderApp({ path: p, fake: { snapshot: snapshotWithRole('viewer') }, boot: { loaders: probeLoaders } });
+      expect(await screen.findByRole('heading', { level: 2, name: heading })).toBeTruthy();
+      // the bare layout has no h1 of its own: the page brings one
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+      await waitFor(() => { expect(document.title).toContain(title); });
+      unmount();
+    }
+  });
+});
+
+describe('X8 banners', () => {
+  it('offline banner: only without a network, with the time of the data, announced politely, with a retry', async () => {
+    const retry = vi.fn();
+    await renderProbe(<OfflineBanner dataAt="2026-12-02T09:32:00Z" onRetry={retry} />, role('viewer'));
+    await screen.findByRole('heading', { name: 'Проба' });
+    expect(screen.queryByText(/Нет связи/)).toBeNull();
+    setOnline(false);
+    const banner = await screen.findByText(/Нет связи · данные на/);
+    expect(banner.closest('[role="status"]')).not.toBeNull();
+    expect(screen.getByText(/Изменения не сохранятся/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    setOnline(true);
+    expect(screen.queryByText(/Нет связи/)).toBeNull();
+  });
+
+  it('agent and channel banners are problems (accent) and follow the plural; an administrator gets the button, an engineer does not', async () => {
+    const node = (
+      <>
+        <NoticeBanner kind="agent" name="dev-box" minutes={14} checks={6} />
+        <NoticeBanner kind="channel" queued={3} minutes={60} />
+        <NoticeBanner kind="secret" name="yc-root-ca" days={20} dependents="postgresql и redis" />
+        <NoticeBanner kind="updated" version="1.3" text="Исправление ретраев webhook и новые проверки Kafka." />
+      </>
+    );
+    const app = await renderProbe(node, role('admin'));
+    const agent = (await screen.findByText('Агент dev-box не на связи 14 мин')).closest('.dz-banner');
+    expect(agent?.className).toContain('dz-banner-problem');
+    expect(screen.getByText(/6 проверок за ним помечены «нет данных»/)).toBeTruthy();
+    expect(screen.getByText(/3 алерта ждут в очереди/)).toBeTruthy();
+    const secret = screen.getByText('Секрет yc-root-ca истекает через 20 дней').closest('.dz-banner');
+    expect(secret?.className).not.toContain('dz-banner-problem');
+    expect(within(screen.getByRole('main')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Инструкция', 'Проверить канал', 'Обновить', 'Что нового']);
+    fireEvent.click(screen.getByRole('button', { name: 'Инструкция' }));
+    await waitFor(() => { expect(path(app)).toBe('/agents'); });
+    cleanup();
+
+    await renderProbe(node, role('engineer'));
+    await screen.findByText('Агент dev-box не на связи 14 мин');
+    expect(within(screen.getByRole('main')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Что нового']);
+    expect(within(screen.getByText(/Секрет yc-root-ca/).closest('.dz-banner') as HTMLElement).queryByRole('button')).toBeNull();
+  });
+});

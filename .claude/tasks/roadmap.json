@@ -3465,13 +3465,15 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "all tests of postgres, redis, rabbitmq and data-shared pass against the contract of T-024 (new keys: redis username and reject_unauthorized, rabbitmq ca and reject_unauthorized, login secret username:password)",
         "every new key is used or refused deliberately",
         "nothing else changes"
       ],
-      "evidence": [],
+      "evidence": [
+        "acb91fe: redis ACL user and reject_unauthorized, rabbitmq ca, reject_unauthorized and the login secret parsed by the contract; 773 tests of the four folders, integration 13 of 13 on slot t097 (agent's report)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

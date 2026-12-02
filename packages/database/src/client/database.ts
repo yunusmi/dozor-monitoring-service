@@ -142,7 +142,8 @@ function createSequelize(options: DatabaseOptions): Sequelize {
   return new Sequelize(settings);
 }
 
-const SECRET_FIELD = /(?:_hash|_enc|_mac|Hash|Enc|Mac)$/;
+/** Hashes, MACs, envelopes, and stored answers of an Idempotency-Key, which may hold anything the API answered. */
+const SECRET_FIELD = /(?:_hash|_enc|_mac|Hash|Enc|Mac)$|^response_?[bB]ody$/;
 
 /**
  * toJSON, JSON.stringify and printing an instance leave out hashes, MACs and envelopes: an answer, an audit diff or a log made from a
@@ -250,13 +251,14 @@ class Engine<M> {
    * A cancel request of the protocol, on a connection of its own, for the statement that runs on `client`. Closing the socket alone does not
    * stop the server: it notices only when it next writes, and a statement may run until statement_timeout. The request names the backend
    * and its secret key, so it can never reach another session; the connection is closed afterwards anyway. Waits at most 2 s, never throws.
+   * The request goes out unencrypted also when the scopes use TLS (pg sends it on 'connect', before any TLS handshake, as libpq before
+   * Postgres 17 does): it carries the process id and the cancel key of that one backend, no data and no password.
    */
   async #cancel(client: pg.Client): Promise<void> {
     const processId: unknown = Reflect.get(client, 'processID');
     const secretKey: unknown = Reflect.get(client, 'secretKey');
     if (typeof processId !== 'number' || typeof secretKey !== 'number') return;
-    const tls = this.#options.tls === false ? false : { rejectUnauthorized: true, ...(this.#options.tls.ca === undefined ? {} : { ca: this.#options.tls.ca }) };
-    const connection = new pg.Connection({ ssl: tls });
+    const connection = new pg.Connection();
     await new Promise<void>((resolve) => {
       const done = (): void => {
         clearTimeout(timer);
@@ -341,7 +343,9 @@ class Engine<M> {
       await lease.internal('BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE');
       await this.#enter(lease, context, timeoutMs);
       const result = await fn(this.#scope(lease, transaction));
-      // A statement that was started and not awaited would run after the decision to commit.
+      // Closed at once: a statement the callback starts from now on (a timer, a promise it did not await) is refused, it can never run
+      // between the check of the context and COMMIT. One that was started and not awaited before is a mistake as well.
+      lease.close();
       if (lease.pending > 0) throw new DbError('scope_closed');
       await this.#verify(lease, context);
       return result;

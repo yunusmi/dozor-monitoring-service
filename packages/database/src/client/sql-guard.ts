@@ -6,9 +6,11 @@
 // set_config, setseed, nextval, query_to_xml, lo_*, dblink, the administration functions of Timescale and whatever a later version of Postgres or of
 // an extension adds) is refused because it is not here. NAMES of system objects (pg_*, information_schema, _timescaledb*) are refused
 // everywhere: pg_stat_activity shows the statements of other companies, and no product query needs a catalog.
-// Functions that make rows or text of any size from a number alone (generate_series, generate_subscripts, repeat, lpad, rpad,
-// time_bucket_gapfill) are not listed either: in FROM a set is written to temporary files, and there is no temp_file_limit (T-021). A query
-// over the rows of tables can still sort or join a lot; statement_timeout of the scope is the only bound there.
+// The plainest generators of rows and text (generate_series, generate_subscripts, repeat, lpad, rpad, format, time_bucket_gapfill) are
+// not listed. That does NOT bound the size of a result: nested replace or regexp_replace, regexp_matches with 'g', unnest of string_to_array,
+// jsonb_array_elements, a recursive WITH or a join of tables can still make many rows or long text, and rows in FROM and sorts spill to
+// temporary files. The only bound is the statement_timeout of the scope; a limit of temporary files belongs to the server (temp_file_limit
+// of the role, T-021, it needs the superuser).
 // Literals and comments are skipped by a small lexer, so a value such as 'set_config' in a search is not an obstacle.
 
 const FUNCTIONS: ReadonlySet<string> = new Set(
@@ -21,7 +23,7 @@ const FUNCTIONS: ReadonlySet<string> = new Set(
     'coalesce nullif greatest least num_nonnulls num_nulls cast',
     // text
     'lower upper length char_length octet_length substr substring left right position strpos split_part btrim ltrim rtrim trim replace',
-    'translate concat concat_ws format initcap reverse starts_with ascii chr md5 normalize overlay regexp_replace regexp_match',
+    'translate concat concat_ws initcap reverse starts_with ascii chr md5 normalize overlay regexp_replace regexp_match',
     'regexp_matches regexp_like regexp_count regexp_split_to_array string_to_array array_to_string to_char to_number encode decode sha256 quote_literal',
     // numbers
     'abs ceil ceiling floor round trunc mod power sqrt exp ln log sign width_bucket',

@@ -89,7 +89,7 @@ describe('models', () => {
 
   it.each(models)('%s prints no hash, MAC or envelope', (_name, model) => {
     const attributes = Object.entries(model.getAttributes());
-    const secret = attributes.filter(([, a]) => /_(?:hash|enc|mac)$/.test(a.field ?? '')).map(([name]) => name);
+    const secret = attributes.filter(([, a]) => /_(?:hash|enc|mac)$|^response_body$/.test(a.field ?? '')).map(([name]) => name);
     const instance = model.build(Object.fromEntries(attributes.map(([name]) => [name, `value-of-${name}`])), { raw: true });
     const plain: unknown = instance.toJSON();
     expect(Object.keys(plain as object).sort()).toEqual(attributes.map(([name]) => name).filter((name) => !secret.includes(name)).sort());

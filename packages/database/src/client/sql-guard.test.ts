@@ -127,6 +127,7 @@ describe('statements that may not', () => {
     ['SELECT generate_subscripts($1, 1)', 'function'],
     [`SELECT repeat('x', 1000000000)`, 'function'],
     [`SELECT lpad('x', 1000000000)`, 'function'],
+    [`SELECT format('%900000000s', '')`, 'function'],
     ['SELECT time_bucket_gapfill($1, time) FROM t', 'function'],
     ['SELECT _timescaledb_functions.x()', 'name'],
     ['SELECT pg_terminate_backend(1)', 'name'],

@@ -65,10 +65,12 @@ callback keeps (transaction, scope, handle) is revoked before that. CLS and Asyn
 functions. Advisory locks, `pg_sleep`, sequences, `setseed`, `random`, the catalogs (`pg_*`, `information_schema`), the administration of
 Timescale and everything a later version adds are refused because they are not listed. A column list is possible only after `INTO`:
 `WITH x (a) AS` and `AS x (a)` are refused, name the columns inside. A function that is missing is added to the list after looking at what it keeps
-or changes; a catalog test shows that no listed function has an effect. Not listed either are functions that make rows or text of any size
-from a number alone (`generate_series`, `generate_subscripts`, `repeat`, `lpad`, `rpad`, `time_bucket_gapfill`): in FROM a set is written to
-temporary files, and the stand has no `temp_file_limit` (T-021). A query over table rows can still sort or join a lot and ties up its
-connection until the timeout of the scope.
+or changes; a catalog test shows that no listed function has an effect. The plainest generators of rows and text (`generate_series`,
+`generate_subscripts`, `repeat`, `lpad`, `rpad`, `format`, `time_bucket_gapfill`) are not listed, but that does **not** bound what a statement
+makes: nested `replace` or `regexp_replace`, `regexp_matches(..., 'g')`, `unnest(string_to_array(...))`, `jsonb_array_elements`, a recursive
+`WITH` or a join of tables can still make many rows or long text, and rows in FROM and sorts spill to temporary files. The only bound is the
+statement_timeout of the scope. A limit of temporary files is a setting of the server for the role (`temp_file_limit`, it needs the superuser:
+T-021).
 
 **The database tests** do not start with less than 20 GB free in the temporary directory, the package and the directories of
 `DOZOR_IT_DISKS` (separated by `;`, for example `D:\` for the data of Docker). They stop the whole run when that happens during the run or when
@@ -156,8 +158,11 @@ location by the database; what the API does then, and with an invite that lost a
 
 `idempotency_keys` (company and actor) and `account_idempotency_keys` (account), keyed by the SHA-256 of the key; `request_hash` tells a replay
 from another request under the same key. Insert the row first: a second request waits for the first transaction and then finds it. `completed_at`
-NULL means "running". An answer is nullable: which answers are stored and what a replay without one returns stays open (Q-54). Calls
-without an account (sign-up, login) have no table, there is nobody a key could belong to. Expired rows are ignored and deleted by the caller.
+NULL means "running". An answer is nullable: which answers are stored and what a replay without one returns stays open (Q-54). An answer that
+carries a one-time secret (a new API token, an agent token, the URL of a heartbeat) is never stored in clear: not at all, or as an envelope of
+`@dozor/crypto` (Q-54). `response_body` is left out of `toJSON` and of printing, like a hash. The policy separates companies only; that the key
+of one person or token is not found by another is the lookup of the API by `actor_type` and `actor_id` (Q-54). Calls without an account (sign-up,
+login) have no table, there is nobody a key could belong to. Expired rows are ignored and deleted by the caller.
 
 ### Times
 
@@ -171,7 +176,7 @@ Defaults and triggers truncate, so a time is never in the future. A value the AP
   need a policy with an exception, and one mistake in it shows the rows of everybody. The same for idempotency keys.
 - Secrets only as envelopes of `@dozor/crypto` (a CHECK verifies the frame of format v1), tokens only as 32-byte hashes, passwords as argon2id,
   short codes as argon2id or a keyed MAC. The heartbeat token is a hash plus an envelope; `config` cannot have a key `token`.
-- `toJSON`, `JSON.stringify` and printing an instance leave out every column named `*_hash`, `*_enc`, `*_mac`. Reading one by name, `get()` of one
+- `toJSON`, `JSON.stringify` and printing an instance leave out every column named `*_hash`, `*_enc`, `*_mac` and `response_body`. Reading one by name, `get()` of one
   attribute and `raw: true` give it. T-025 builds audit diffs from `toJSON` only.
 - `service_envs.base_url` is `http(s)://host[:port][/...]` or `host[:port]`, also several with commas; nothing else is stored. `address_via`: http://,
   IP addresses and host names with `_` are stored only as 'agent', and an http check from the cloud cannot use such a row (two triggers, both lock
@@ -219,8 +224,10 @@ away with the last `down`.
 run is refused with "is already applied". Check that the schema is complete, then `INSERT INTO "SequelizeMeta" VALUES ('<file>.cjs')` as
 `dozor_owner`. The other way round (listed, but taken back) delete the row.
 
-**Never changed.** The SHA-256 of what each file runs, after the helpers have produced it, is recorded in the area and compared by a unit test: an
-edit of an applied migration or of a shared helper is red.
+**Never changed.** The SHA-256 of each file's steps is recorded in the area and compared by a unit test. A step written as SQL text is hashed as
+the helpers produced it, so an edit of the file or of a helper that makes text (`label`, `envelope`, `rls`, ...) is red. A step written as a
+function is hashed by its own source only: a helper it calls (`withoutForce`) is not covered, so keep such steps short and their SQL inside
+the file.
 
 ### Backfills and constraints
 

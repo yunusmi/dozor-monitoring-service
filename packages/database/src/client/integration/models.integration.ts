@@ -163,7 +163,7 @@ describe.each(models)('%s', (_name, model) => {
       if (udt(definition.type).startsWith('_') && definition.allowNull === false) expect(Array.isArray(rows[0]?.get(name))).toBe(true);
       if (udt(definition.type) === 'timestamptz' && rows[0]?.get(name) !== null) expect(rows[0]?.get(name)).toBeInstanceOf(Date);
       // The plain form of a row has no hash, MAC or envelope.
-      if (/_(?:hash|enc|mac)$/.test(definition.field ?? '')) expect(rows[0]?.toJSON()).not.toHaveProperty(name);
+      if (/_(?:hash|enc|mac)$|^response_body$/.test(definition.field ?? '')) expect(rows[0]?.toJSON()).not.toHaveProperty(name);
       else expect(rows[0]?.toJSON()).toHaveProperty(name);
     }
   });

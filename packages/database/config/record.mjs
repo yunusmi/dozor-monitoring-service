@@ -31,7 +31,7 @@ await client.end();
 const load = createRequire(import.meta.url);
 const dir = path.resolve(import.meta.dirname, '..', 'migrations');
 const text = (steps) => steps.map((step) => (typeof step === 'string' ? step : String(step)));
-// The same as migrationHash of src/client/integration/areas.ts.
+// The same as migrationHash of src/client/integration/areas.ts: function steps by their own source only, a helper they call is not covered.
 const migrations = readdirSync(dir).map((file) => {
   const { up, down } = load(path.join(dir, file)).steps;
   return [file, createHash('sha256').update(JSON.stringify([text(up), text(down)]).replaceAll('\\r\\n', '\\n')).digest('hex')];

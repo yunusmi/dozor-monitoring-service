@@ -15,7 +15,8 @@ const PORT = '(:[0-9]{1,5})?';
 // Visible ASCII without the backslash.
 const anyUrl = `base_url ~* '^https?://(${HOST}|${URL_IP6})${PORT}([/?#][]!-[^-~]*)?$'`;
 const hostItem = `((${HOST}|${URL_IP6})${PORT}|${PLAIN_IP6})`;
-const anyHosts = `base_url ~* '^${hostItem}(,${hostItem})*$'`;
+// `http:0` or `https:443` would be the host "http" with a port: a scheme written without slashes is refused in this form.
+const anyHosts = `base_url ~* '^${hostItem}(,${hostItem})*$' AND base_url !~* '(^|,)https?:'`;
 // Only checks through an agent may use http://, IP addresses (Q-39) and host names with "_" (Q-51). A host whose last label is a number
 // (also hexadecimal) is an IP address for every URL parser.
 const NUMERIC = '([a-z0-9.-]*[.])?([0-9]+|0x[0-9a-f]*)[.]?';

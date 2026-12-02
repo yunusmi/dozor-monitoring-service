@@ -145,15 +145,15 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
     expect(checkCatalog(catalog, ACCESS, RECORDED).join('\n')).toMatch(problem);
   });
 
-  it('the filter lets through only listed functions, and of those that keep or change anything none', async () => {
+  it('the filter lets through only listed functions, none of them keeps or changes anything, and the plainest generators are not listed', async () => {
     const { rows } = await owner.query<{ name: string; volatility: string }>(
       `SELECT DISTINCT p.proname::text AS name, p.provolatile::text AS volatility FROM pg_proc p WHERE has_function_privilege('dozor_app', p.oid, 'EXECUTE')`,
     );
     expect(rows.length).toBeGreaterThan(2_500);
     const passes = rows.filter(({ name }) => statementProblem(`SELECT ${name}(1)`) === null || statementProblem(`SELECT "${name}"(1)`) === null);
     expect(passes.length).toBeLessThan(260);
-    // Nothing that makes rows or text of any size from a number alone.
-    for (const name of ['generate_series', 'generate_subscripts', 'repeat', 'lpad', 'rpad', 'time_bucket_gapfill']) {
+    // The plainest generators. This bounds nothing (see sql-guard.ts): statement_timeout does.
+    for (const name of ['generate_series', 'generate_subscripts', 'repeat', 'lpad', 'rpad', 'format', 'time_bucket_gapfill']) {
       expect(passes.map((row) => row.name), name).not.toContain(name);
     }
     const names = [...new Set(passes.filter((row) => row.volatility === 'v').map((row) => row.name))];

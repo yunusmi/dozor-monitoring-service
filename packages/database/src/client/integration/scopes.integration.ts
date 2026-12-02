@@ -170,6 +170,23 @@ describe('the next user of the same connection', () => {
     await nextUserSeesNothingOfA();
   });
 
+  it('a statement started after the callback returned is refused and never committed', async () => {
+    const name = `late-${Date.now()}`;
+    let late: Promise<unknown> = Promise.resolve();
+    await one.tenant(a.orgId, (scope) => {
+      // A timer of the callback, after it returned: it would run between the check of the context and COMMIT.
+      setImmediate(() => {
+        late = scope.query(`INSERT INTO services (org_id, id, name, type) VALUES ($1, gen_random_uuid(), $2, 'http')`, [a.orgId, name]);
+        // Handled at once, looked at below.
+        late.catch(() => undefined);
+      });
+      return Promise.resolve('done');
+    });
+    expect(await failure(() => late)).toMatchObject({ code: 'scope_closed' });
+    await one.tenant(a.orgId, async (scope) => expect(await scope.query('SELECT 1 FROM services WHERE name = $1', [name])).toEqual([]));
+    await nextUserSeesNothingOfA();
+  });
+
   it('sees nothing when the scope before it left an un-awaited statement', async () => {
     const result = code(() =>
       one.tenant(a.orgId, (scope) => {

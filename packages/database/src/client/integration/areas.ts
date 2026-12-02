@@ -37,7 +37,10 @@ export const migrationFiles = (): string[] => readdirSync(path.join(PACKAGE, 'mi
 export const loadMigration = (file: string): MigrationFile => load(path.join(PACKAGE, 'migrations', file)) as MigrationFile;
 
 const text = (steps: unknown[]): string[] => steps.map((step) => (typeof step === 'string' ? step : String(step)));
-/** SHA-256 of everything a migration runs, after the helpers have produced it. */
+/**
+ * SHA-256 of the steps of a migration: text steps as the helpers produced them, function steps by their own source only (a helper they call
+ * is not covered).
+ */
 export function migrationHash(file: string): string {
   const { up, down } = loadMigration(file).steps;
   return createHash('sha256').update(JSON.stringify([text(up), text(down)]).replaceAll('\\r\\n', '\\n')).digest('hex');

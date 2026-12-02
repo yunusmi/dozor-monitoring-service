@@ -16,10 +16,11 @@
 // CLI (run by package scripts through `node --experimental-strip-types`):
 //   guard      exit 1 when the package contains unsupported source (typecheck)
 //   has-source exit 1 when the package holds source, 0 when it does not (`build` skips an empty package with `|| ...`)
-//   sequelize <cmd> [args]  sequelize-cli for packages/database (db:* scripts); refuses production, see productionReason()
+//   sequelize <cmd> [args]  sequelize-cli for packages/database (db:* scripts); refuses production, see sequelizeConnection()
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Reporter, TestModule } from 'vitest/node';
@@ -95,6 +96,25 @@ export function unsupportedSource(root: string = packageRoot()): string[] {
     else if (segments[0]?.toLowerCase() === 'src' && PLAIN_JS.test(entry.rel)) bad.push(entry.rel);
     else if (segments.slice(0, -1).some((s) => s.toLowerCase() === 'e2e') && !(web && segments[0] === 'e2e')) bad.push(entry.rel);
   }
+  return [...bad, ...badMigrationFiles(root)];
+}
+
+/**
+ * sequelize-cli loads migrations/ and seeders/ with plain require() and its umzug pattern only matches .cjs/.js/.cts/.ts;
+ * .mjs is skipped silently and an ES-module .js fails. Everything there must be a .cjs file, otherwise it is red.
+ */
+export function badMigrationFiles(root: string = packageRoot()): string[] {
+  const bad: string[] = [];
+  const visit = (dir: string, rel: string): void => {
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith('.')) continue;
+      const file = join(dir, name);
+      if (statSync(file).isDirectory()) visit(file, `${rel}/${name}`);
+      else if (!name.endsWith('.cjs')) bad.push(`${rel}/${name}`);
+    }
+  };
+  for (const dir of ROOT_NOT_SOURCE) visit(join(root, dir), dir);
   return bad;
 }
 
@@ -102,6 +122,7 @@ export function unsupportedMessage(files: string[]): string {
   return (
     `Unsupported source, not covered by typecheck, lint or tests: ${files.join(', ')}. ` +
     '.jsx and .mdx are not allowed (use .tsx), JavaScript under src/ is not allowed (use .ts), ' +
+    'files in migrations/ and seeders/ must be .cjs (sequelize-cli skips .mjs silently), ' +
     'an e2e/ folder is only allowed in apps/web.'
   );
 }
@@ -139,22 +160,138 @@ function hasJsdom(root: string): boolean {
   }
 }
 
+// ---- db:* scripts (sequelize-cli) --------------------------------------------------------------------------------------------
 // The owner runs production migrations by hand: the db:* scripts only work against a local development database.
-export function productionReason(env: Record<string, string | undefined>): string | null {
+// The URL is parsed ONCE here (WHATWG); the connection that is judged is the connection that is used: the CLI gets discrete
+// parameters through a generated config module and the environment of the child (never argv), so it cannot parse the URL a
+// second way, cannot fall back to config/config.* or PG* variables, and never prints the password ("Parsed url" is not logged).
+export const LOCAL_DB_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]', 'postgres'];
+export const SEQUELIZE_COMMANDS: readonly string[] = ['db:migrate', 'db:migrate:undo', 'db:seed:all', 'db:migrate:status'];
+
+export interface DbConnection {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+}
+
+export function sequelizeConnection(env: Record<string, string | undefined>): { connection: DbConnection } | { refusal: string } {
   const nodeEnv = (env.NODE_ENV ?? '').toLowerCase();
-  if (nodeEnv !== '' && nodeEnv !== 'development' && nodeEnv !== 'test') return `NODE_ENV=${nodeEnv}`;
-  const url = env.DATABASE_MIGRATION_URL ?? '';
-  if (url === '') return 'DATABASE_MIGRATION_URL is not set';
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  } catch {
-    return 'DATABASE_MIGRATION_URL is not a valid URL';
+  if (nodeEnv !== '' && nodeEnv !== 'development' && nodeEnv !== 'test') return { refusal: `NODE_ENV=${nodeEnv}` };
+  const raw = env.DATABASE_MIGRATION_URL ?? '';
+  if (raw === '') return { refusal: 'DATABASE_MIGRATION_URL is not set' };
+  if ([...raw].some((char) => char === '\\' || char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)) {
+    return { refusal: 'the database URL contains a backslash, whitespace or a control character' };
   }
-  if (/prod|live/.test(url.toLowerCase())) return 'the database URL looks like production';
-  const local = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === 'host.docker.internal';
-  if (!local && host.includes('.')) return `the database host "${host}" is not local`;
-  return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return { refusal: 'DATABASE_MIGRATION_URL is not a valid URL' };
+  }
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return { refusal: 'the database URL is not postgres://' };
+  if (!LOCAL_DB_HOSTS.includes(url.hostname))
+    return { refusal: `the database host "${url.hostname}" is not in the local list (${LOCAL_DB_HOSTS.join(', ')})` };
+  if (url.search !== '' || url.hash !== '') return { refusal: 'the database URL must not carry a query or a fragment' };
+  if (!/^\/[^/]+$/.test(url.pathname)) return { refusal: 'the database URL has no database name' };
+  let user: string;
+  let password: string;
+  let database: string;
+  try {
+    user = decodeURIComponent(url.username);
+    password = decodeURIComponent(url.password);
+    database = decodeURIComponent(url.pathname.slice(1));
+  } catch {
+    return { refusal: 'the database URL has a broken percent-encoding' };
+  }
+  if (user === '') return { refusal: 'the database URL has no user' };
+  if (database === '') return { refusal: 'the database URL has no database name' };
+  const port = url.port === '' ? 5432 : Number(url.port);
+  return { connection: { host: url.hostname.replace(/^\[|\]$/g, ''), port, user, password, database } };
+}
+
+/** Only the fixed commands, no further arguments (not even a bare `--`). */
+export function sequelizeCommand(args: readonly string[]): { command: string } | { refusal: string } {
+  const [command, ...extra] = args;
+  if (command === undefined || !SEQUELIZE_COMMANDS.includes(command))
+    return { refusal: `only ${SEQUELIZE_COMMANDS.join(', ')} are allowed` };
+  if (extra.length > 0) return { refusal: 'extra arguments are not allowed' };
+  return { command };
+}
+
+/** Environment of the child: no PG*, no DATABASE_*, the judged connection as DOZOR_SEQ_*. */
+export function sequelizeChildEnv(
+  env: Record<string, string | undefined>,
+  connection: DbConnection,
+  pgPath: string,
+): NodeJS.ProcessEnv {
+  const child: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined && !/^(PG|DATABASE_)/i.test(key)) child[key] = value;
+  }
+  return {
+    ...child,
+    DOZOR_SEQ_HOST: connection.host,
+    DOZOR_SEQ_PORT: String(connection.port),
+    DOZOR_SEQ_USER: connection.user,
+    DOZOR_SEQ_PASSWORD: connection.password,
+    DOZOR_SEQ_DATABASE: connection.database,
+    DOZOR_SEQ_PG: pgPath,
+  };
+}
+
+const SEQUELIZE_CONFIG = `const e = process.env;
+module.exports = {
+  development: {
+    dialect: 'postgres',
+    host: e.DOZOR_SEQ_HOST,
+    port: Number(e.DOZOR_SEQ_PORT),
+    username: e.DOZOR_SEQ_USER,
+    password: e.DOZOR_SEQ_PASSWORD,
+    database: e.DOZOR_SEQ_DATABASE,
+    dialectModulePath: e.DOZOR_SEQ_PG,
+    logging: false,
+  },
+};
+`;
+
+function runSequelize(root: string): never {
+  const command = sequelizeCommand(process.argv.slice(3));
+  if ('refusal' in command) return refuse(command.refusal);
+  const checked = sequelizeConnection(process.env);
+  if ('refusal' in checked) return refuse(checked.refusal);
+  const own = createRequire(join(root, 'package.json'));
+  const bin = join(own.resolve('sequelize-cli/package.json'), '..', 'lib', 'sequelize');
+  const dir = mkdtempSync(join(tmpdir(), 'dozor-sequelize-'));
+  const config = join(dir, 'config.cjs');
+  try {
+    writeFileSync(config, SEQUELIZE_CONFIG, { mode: 0o600 });
+    const result = spawnSync(
+      process.execPath,
+      [
+        bin,
+        command.command,
+        '--config',
+        config,
+        '--env',
+        'development',
+        '--migrations-path',
+        'migrations',
+        '--seeders-path',
+        'seeders',
+      ],
+      { stdio: 'inherit', cwd: root, env: sequelizeChildEnv(process.env, checked.connection, own.resolve('pg')) },
+    );
+    return process.exit(result.status ?? 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function refuse(reason: string): never {
+  console.error(`Refusing to run sequelize-cli: ${reason}. Production migrations are run by the owner, not by this script.`);
+  return process.exit(1);
 }
 
 function createConfig() {
@@ -190,28 +327,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     if (unsupported.length > 0) console.error(unsupportedMessage(unsupported));
     process.exit(unsupported.length > 0 ? 1 : 0);
   } else if (command === 'sequelize') {
-    const reason = productionReason(process.env);
-    if (reason !== null) {
-      console.error(`Refusing to run sequelize-cli: ${reason}. Production migrations are run by the owner, not by this script.`);
-      process.exit(1);
-    }
-    const manifest = createRequire(join(root, 'package.json')).resolve('sequelize-cli/package.json');
-    const bin = join(manifest, '..', 'lib', 'sequelize');
-    const result = spawnSync(
-      process.execPath,
-      [
-        bin,
-        ...process.argv.slice(3),
-        '--url',
-        process.env.DATABASE_MIGRATION_URL ?? '',
-        '--migrations-path',
-        'migrations',
-        '--seeders-path',
-        'seeders',
-      ],
-      { stdio: 'inherit', cwd: root },
-    );
-    process.exit(result.status ?? 1);
+    runSequelize(root);
   } else if (command === 'has-source') {
     process.exit(hasSource(root) ? 1 : 0);
   } else {

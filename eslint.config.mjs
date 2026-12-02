@@ -220,4 +220,71 @@ const reactConfig = {
   },
 };
 
-export default [...baseConfigs, coreConfig, nestConfig, reactConfig];
+// ---- Sequelize models (packages/database/src/models/**) -----------------------------------------------------------------------
+// useDefineForClassFields (ES2023) makes a class field shadow the model attribute (reads return undefined), so a model must be
+// `class X extends Model<...>` (Model imported from 'sequelize' without alias) with `declare` fields only. Aliases, `s.Model`,
+// intermediate bases, mixins, class expressions, constructors (parameter properties) and any other class are refused here.
+export const modelFields = {
+  meta: { type: 'problem', schema: [], messages: { bad: '{{message}}' } },
+  create(context) {
+    let modelName = null;
+    const report = (node, message) => context.report({ node, messageId: 'bad', data: { message } });
+    function checkClass(node) {
+      if (node.type === 'ClassExpression')
+        return report(node, 'Model classes must be class declarations (no class expressions).');
+      const base = node.superClass;
+      if (!base || base.type !== 'Identifier' || modelName === null || base.name !== modelName) {
+        return report(
+          node,
+          "Every class in models/ must be `class X extends Model` with Model imported from 'sequelize' (no alias, base class or mixin).",
+        );
+      }
+      for (const member of node.body.body) {
+        if (member.type === 'MethodDefinition' && member.kind === 'constructor')
+          report(member, 'A model has no constructor (parameter properties would shadow attributes).');
+        else if (
+          (member.type === 'PropertyDefinition' || member.type === 'AccessorProperty') &&
+          !member.static &&
+          member.declare !== true
+        ) {
+          report(member, 'Model attributes must be declared with `declare` (useDefineForClassFields would shadow them).');
+        }
+      }
+      return undefined;
+    }
+    return {
+      ImportDeclaration(node) {
+        if (node.source.value !== 'sequelize') return;
+        for (const specifier of node.specifiers) {
+          if (specifier.type === 'ImportSpecifier' && specifier.imported.name === 'Model' && specifier.local.name === 'Model')
+            modelName = 'Model';
+        }
+      },
+      ClassDeclaration: checkClass,
+      ClassExpression: checkClass,
+    };
+  },
+};
+
+export const modelsConfig = {
+  files: ['packages/database/src/models/**/*.{ts,tsx,mts,cts,js,mjs,cjs}'],
+  linterOptions: { noInlineConfig: true },
+  plugins: { dozor: { rules: { 'model-fields': modelFields } } },
+  rules: { 'dozor/model-fields': 'error' },
+};
+
+// ---- sequelize-cli files (CommonJS, no type information) -------------------------------------------------------------------------
+// migrations/ and seeders/ are .cjs (the guard in vitest.workspace.ts refuses anything else): at least undefined variables fail.
+const nodeCjsGlobals = Object.fromEntries(
+  ['require', 'module', 'exports', '__dirname', '__filename', 'console', 'process', 'Buffer', 'setTimeout', 'clearTimeout'].map(
+    (name) => [name, 'readonly'],
+  ),
+);
+export const migrationsConfig = {
+  files: ['packages/*/migrations/**/*.cjs', 'packages/*/seeders/**/*.cjs'],
+  linterOptions: { noInlineConfig: true },
+  languageOptions: { sourceType: 'commonjs', globals: nodeCjsGlobals },
+  rules: { 'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none' }] },
+};
+
+export default [...baseConfigs, coreConfig, nestConfig, reactConfig, modelsConfig, migrationsConfig];

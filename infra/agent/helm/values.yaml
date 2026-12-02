@@ -1,0 +1,62 @@
+image:
+  # the registry name is not decided yet (open question for the owner); set it explicitly
+  repository: dozor/agent
+  # tag is ignored when digest is set; pin by digest in production
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Exactly one of region (ru, eu) and url (https://host[:port] of your Dozor installation).
+region: ""
+url: ""
+
+# Name of the agent in Dozor (default: the pod name).
+agentName: ""
+
+# REQUIRED. Networks the checks may reach, for example ["10.0.0.0/8", "192.168.1.0/24"]. No default: the render fails when empty.
+allowCidrs: []
+denyCidrs: []
+
+# Discovery runs only with an explicit consent and the networks to look at.
+discovery:
+  consent: false
+  cidrs: []
+
+logLevel: info
+memoryMb: ""
+
+# The agent token is mounted as a file and read through DOZOR_TOKEN_FILE; it is never an env value.
+token:
+  # name of an existing Secret (preferred: create it out of band, not through Helm values)
+  existingSecret: ""
+  # key of the token in the Secret
+  key: token
+  # or let the chart create the Secret from this value (it then stays in the Helm release; prefer existingSecret)
+  value: ""
+
+# Extra certificate authority for the Dozor server (PEM), for an installation of your own. Set at most one of the two.
+ca:
+  existingConfigMap: ""
+  existingSecret: ""
+  key: ca.crt
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+# Egress-only NetworkPolicy: no ingress at all; egress to DNS and to the listed networks (allowCidrs are added automatically).
+networkPolicy:
+  enabled: false
+  # CIDRs of the Dozor server and of anything else the agent connects to
+  egressCidrs: []
+  dnsPort: 53
+
+nameOverride: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+imagePullSecrets: []

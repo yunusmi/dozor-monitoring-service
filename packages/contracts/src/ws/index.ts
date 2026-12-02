@@ -1,7 +1,7 @@
-// WebSocket `wss://dozor.dev/ws`: a client subscribes to a company and its environments; the server pushes events and
+// WebSocket `wss://<region host>/ws` (regionEndpoints(region).ws): a client subscribes to a company and its environments; the server pushes events and
 // the client invalidates the matching query (API.md). Events carry ids and the new state, not whole documents.
 import { z } from 'zod';
-import { toClient, LIMITS, AgentStatusValue, CheckKind, IncidentStatus, ServiceState, Severity, Timestamp, Uuid, text } from '../common/index.ts';
+import { type Open, toClient, LIMITS, AgentStatusValue, CheckKind, IncidentStatus, ServiceState, Severity, Timestamp, Uuid, text } from '../common/index.ts';
 
 export const MAX_WS_ENVS = LIMITS.environments;
 export const SubscribeMessage = z.strictObject({ type: z.literal('subscribe'), org_id: Uuid, env_ids: z.array(Uuid).max(MAX_WS_ENVS) });
@@ -51,8 +51,11 @@ export type WsServerEvent = z.infer<typeof WsServerEvent>;
 // Known types only (checked before): an unknown variant must not make a broken known event look valid.
 const CLIENT_EVENT = toClient(WsServerEvent, { unknownVariants: false });
 
+/** A server event as a client reads it: enums are open strings, the `type` and the `data` shape stay narrowable. */
+export type ServerEvent = Open<z.output<typeof WsServerEvent>>;
+
 export type ParsedServerEvent =
-  | { readonly ok: true; readonly event: unknown }
+  | { readonly ok: true; readonly event: ServerEvent }
   /** A newer server may send an event type this client does not know: skip it, do not drop the connection. */
   | { readonly ok: false; readonly reason: 'unknown_type' | 'invalid' };
 

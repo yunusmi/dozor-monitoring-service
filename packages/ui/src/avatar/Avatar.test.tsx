@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Avatar, initialsOf } from './index';
 
 afterEach(cleanup);
@@ -15,6 +15,8 @@ describe('initialsOf', () => {
     ['', '?'],
     ['   ', '?'],
     ['😀 Smile', '😀S'],
+    ['ışık İzmir', 'Iİ'],
+    ['ßeta', 'S'],
   ])('%j -> %j', (name, expected) => {
     expect(initialsOf(name)).toBe(expected);
   });
@@ -32,10 +34,20 @@ describe('Avatar', () => {
     expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('size and active map to classes', () => {
-    render(<Avatar name="A B" size="lg" active />);
-    const cls = screen.getByRole('img').className;
-    expect(cls).toContain('dz-avatar-lg');
-    expect(cls).toContain('dz-avatar-active');
+  it('size and tone map to classes; accent is the default (the handoff sidebar avatar)', () => {
+    const { rerender } = render(<Avatar name="A B" size="lg" />);
+    expect(screen.getByRole('img').className).toContain('dz-avatar-lg');
+    expect(screen.getByRole('img').className).not.toContain('dz-avatar-neutral');
+    rerender(<Avatar name="A B" tone="neutral" />);
+    expect(screen.getByRole('img').className).toContain('dz-avatar-neutral');
+  });
+
+  it('initials do not depend on the runtime locale (a Turkish locale must not turn i into a dotted capital)', () => {
+    const spy = vi.spyOn(String.prototype, 'toLocaleUpperCase').mockImplementation(function (this: string) { return this.replaceAll('i', 'İ'); });
+    try {
+      expect(initialsOf('iris ida')).toBe('II');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -3,3 +3,4 @@
 .dz-progress-indeterminate .dz-progress-fill { width: 35%; animation: dz-slide 1.4s ease-in-out infinite; }
 @keyframes dz-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 @media (prefers-reduced-motion: reduce) { .dz-progress-fill { transition: none; } .dz-progress-indeterminate .dz-progress-fill { animation: none; width: 100%; opacity: 0.5; } }
+@media (forced-colors: active) { .dz-progress { border: 1px solid CanvasText; } .dz-progress-fill { forced-color-adjust: none; background: Highlight; } }

@@ -1,10 +1,14 @@
-.dz-code-input { display: inline-flex; gap: var(--space-3); }
+/* Handoff A1: cells 52x60, radius md, 24px, gap 10, surface ground, accent border on the cell being filled; A4 (size md): 40x50, 20px, gap 8. */
+.dz-code-input { display: inline-flex; gap: 10px; }
 .dz-code-cell {
-  width: 40px; height: 48px; padding: 0; text-align: center; font: inherit; font-size: 20px;
+  flex: none; width: 52px; height: 60px; padding: 0; text-align: center; font: inherit; font-size: 24px;
   font-variant-numeric: tabular-nums; color: var(--color-text); caret-color: var(--color-accent);
   background: var(--color-surface); border: 1px solid var(--color-divider); border-radius: var(--radius-md);
 }
-.dz-code-cell:hover { border-color: color-mix(in srgb, var(--color-text) 45%, transparent); }
+.dz-code-input-md { gap: 8px; }
+.dz-code-input-md .dz-code-cell { width: 40px; height: 50px; font-size: 20px; }
+.dz-code-cell:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-text) 45%, transparent); }
+.dz-code-cell-next { border-color: var(--color-accent); }
 .dz-code-cell:focus-visible { border-color: var(--color-accent); outline-offset: 0; }
 .dz-code-cell[aria-invalid="true"] { border-color: var(--color-accent); }
 .dz-code-cell:disabled { opacity: 0.45; }

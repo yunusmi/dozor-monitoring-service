@@ -11,7 +11,7 @@ export interface CodeBlockProps {
   label: string;
   /** Accessible name of the copy button. */
   copyLabel: string;
-  /** Announced (and used as the button name) for a moment after a successful copy. */
+  /** Announced once, through a live region, after a successful copy. The button keeps its name, so it is not read twice. */
   copiedLabel: string;
   /** Called when the clipboard is unavailable or refuses; the caller decides how to tell the user (e.g. a toast). */
   onCopyError?: (error: unknown) => void;
@@ -46,7 +46,7 @@ export function CodeBlock({ code, label, copyLabel, copiedLabel, onCopyError, co
       <IconButton
         className="dz-code-copy"
         variant="ghost"
-        label={copied ? copiedLabel : copyLabel}
+        label={copyLabel}
         icon={copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
         onClick={() => { void copy(); }}
       />

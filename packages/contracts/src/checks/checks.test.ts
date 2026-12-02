@@ -12,10 +12,10 @@ const samples: Record<string, object> = {
   dns: { name: 'padelapp.club', type: 'A', max_ms: 200 },
   tcp: { host: '10.0.0.5', port: 5432 },
   postgres: { host: 'db', port: 5432, db: 'app', user: 'dozor', password: { secret: 'pg-password' }, ssl: true, reject_unauthorized: true, ca: { secret: 'pg-ca' } },
-  redis: { host: 'redis', port: 6379, password: { secret: 'redis-password' }, tls: false, min_hit_rate: 80, max_mem_pct: 90 },
-  rabbitmq: { mgmt_url: 'https://mq.example.com:15672', auth: { secret: 'mq-auth' }, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120 },
-  kafka: { brokers: ['k1:9092', 'k2:9092'], sasl: 'plain', auth: { secret: 'kafka-auth' }, groups: 'events-*', max_lag: 5000 },
-  k8s: { namespace: 'prod', selector: 'app=api', max_restarts_10m: 3 },
+  redis: { host: 'redis', port: 6379, username: 'dozor', password: { secret: 'redis-password' }, tls: false, reject_unauthorized: true, min_hit_rate: 80, max_mem_pct: 90 },
+  rabbitmq: { mgmt_url: 'https://mq.example.com:15672', auth: { secret: 'mq-auth' }, reject_unauthorized: true, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120 },
+  kafka: { brokers: ['k1:9092', 'k2:9092'], tls: true, min_brokers: 2, sasl: 'plain', auth: { secret: 'kafka-auth' }, groups: 'events-*', max_lag: 5000, crit_lag: 50000 },
+  k8s: { api_url: 'https://kubernetes.example.com:6443', token: { secret: 'k8s-token' }, ca: { secret: 'k8s-ca' }, namespace: 'prod', selector: 'app=api', min_ready_pct: 80, max_restarts_10m: 3 },
   node: { url: 'http://10.0.0.7:9100/metrics', disk: [80, 95], mem: [85, 95], cpu: [90, 98] },
   heartbeat: { cron: '0 2 * * *', tz: 'Europe/Moscow', grace_min: 15 },
 };
@@ -68,8 +68,10 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
     };
     expect(cfg('ssl', { host: 'a.example' })).toEqual({ host: 'a.example', port: 443, warn_days: 14, crit_days: 3 });
     expect(cfg('rabbitmq', { mgmt_url: 'https://mq.example.com', auth: { secret: 'a' }, vhost: '/' })).toMatchObject({ queues: '*', max_ready: 1000, no_consumers_s: 120 });
-    expect(cfg('kafka', { brokers: ['k:9092'], groups: 'g' })).toMatchObject({ max_lag: 5000 });
-    expect(cfg('k8s', { namespace: 'n', selector: 's' })).toMatchObject({ max_restarts_10m: 3 });
+    expect(cfg('kafka', { brokers: ['k:9092'], tls: false, min_brokers: 1, groups: 'g' })).toMatchObject({ max_lag: 5000 });
+    expect(cfg('k8s', { api_url: 'https://k.example.com', token: { secret: 't' }, namespace: 'n', selector: 's', min_ready_pct: 50 })).toMatchObject({ max_restarts_10m: 3 });
+    expect(cfg('redis', { host: 'r', port: 6379, tls: false })).toMatchObject({ reject_unauthorized: true });
+    expect(cfg('rabbitmq', { mgmt_url: 'https://mq.example.com', auth: { secret: 'a' }, vhost: '/' })).toMatchObject({ reject_unauthorized: true });
     expect(cfg('node', { url: 'http://h:9100/metrics' })).toMatchObject({ disk: [80, 95], mem: [85, 95], cpu: [90, 98] });
     expect(cfg('heartbeat', { cron: '0 2 * * *', tz: 'UTC' })).toMatchObject({ grace_min: 15 });
     expect(cfg('dns', { name: 'a.example' })).toMatchObject({ type: 'A' });
@@ -115,7 +117,13 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
   describe('http path follows validateHttpPath of @dozor/core/checks (cases copied from its tests)', () => {
     const mk = (path: string): boolean => HttpPath.safeParse(path).success;
     it('accepts the valid paths of core', () => {
-      for (const p of ['/health', '/', '/a/b?x=1&y=2', '/%5Cevil.test', `/${'a'.repeat(2047)}`]) expect(mk(p), p).toBe(true);
+      for (const p of ['/health', '/', '/a/b?x=1&y=2', '/a%2Fb', `/${'a'.repeat(2047)}`]) expect(mk(p), p).toBe(true);
+    });
+    it('also the `..` rule of joinEndpointUrl: a path that decodes to a dot segment or a backslash could never be joined', () => {
+      // validateHttpPath accepts "/%5Cevil.test"; joinEndpointUrl refuses it (decoded: a backslash), so it is refused here
+      for (const p of ['/..', '/a/..', '/a/../b', '/./a', '/%2e%2e/x', '/%2E/x', '/a/%252e%252e/b', '/%255C', '/%5Cevil.test', '/a%00b']) expect(mk(p), p).toBe(false);
+      expect(mk('/a/b..c')).toBe(true);
+      expect(mk('/a?x=../..')).toBe(true); // a query is not a path segment
     });
     it('refuses what core refuses', () => {
       const bad = ['health', '', 'https://evil.test/', '//evil.test', '/\\evil.com', '/a\\b', '/a\tb', '/a b', '/a\r\nHost: x', '/a\u0000b', '/a\u007fb', '/a\u0085b', '/a\u009fb', '/a b', '/a#frag', '//\\x', `/${'a'.repeat(2048)}`];
@@ -174,8 +182,8 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
     });
     it('a url is validated and returned as sent, not rewritten', () => {
       const url = 'https://MQ.example.com:15672/a/../b?x=1#f';
-      const parsed = CreateCheckRequest.parse(request('rabbitmq', { ...sample('rabbitmq'), mgmt_url: url }));
-      expect(parsed.kind === 'rabbitmq' ? parsed.config.mgmt_url : null).toBe(url);
+      const parsed = CreateCheckRequest.parse(request('node', { ...sample('node'), url }));
+      expect(parsed.kind === 'node' ? parsed.config.url : null).toBe(url);
     });
     it('kafka brokers are host:port, no scheme and no credentials', () => {
       const mk = (brokers: string[]): boolean => CreateCheckRequest.safeParse(request('kafka', { ...sample('kafka'), brokers })).success;

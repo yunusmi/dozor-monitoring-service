@@ -5,6 +5,7 @@
 //    discriminated union keeps an unknown variant, no upper bound or refinement applies, extra keys are ignored.
 //    A released mobile app uses it, so a newer server never fails a whole page because of one new value.
 import { z } from 'zod';
+import { isPlainObject } from './primitives.ts';
 import { nodeOf, rec } from './schema-walk.ts';
 
 function isZod(value: unknown): value is z.ZodType {
@@ -17,6 +18,39 @@ function unionOf(options: readonly z.ZodType[]): z.ZodType {
   if (b === undefined) return a;
   return z.union([a, b, ...rest]);
 }
+
+type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
+type OpenString<T extends string> = [IsUnion<T>] extends [true] ? string : T;
+/** What a client reads where a newer server may send an object variant it does not know. */
+export type UnknownVariant = { readonly [key: string]: unknown };
+type OpenMap<T, L extends boolean> = { [K in keyof T]: Open<T[K], L> };
+type OpenMixed<T, L extends boolean> = T extends string
+  ? string
+  : T extends number | boolean | null | undefined
+    ? T
+    : T extends readonly (infer U)[]
+      ? Open<U, L>[]
+      : T extends object
+        ? OpenMap<T, L>
+        : T;
+/**
+ * The type of a value parsed by the open (client) schema: an enum (a union of two or more string literals) is a
+ * string; a single literal stays (it is a discriminator); numbers, booleans and null are unchanged; objects and
+ * arrays are opened recursively. With `L = true` a union of objects also admits an UnknownVariant.
+ */
+export type Open<T, L extends boolean = false> = [T] extends [string]
+  ? OpenString<T>
+  : [T] extends [number | boolean | null | undefined]
+    ? T
+    : [T] extends [readonly (infer U)[]]
+      ? Open<U, L>[]
+      : [T] extends [object]
+        ? L extends true
+          ? [IsUnion<T>] extends [true]
+            ? OpenMap<T, L> | UnknownVariant
+            : OpenMap<T, L>
+          : OpenMap<T, L>
+        : OpenMixed<T, L>;
 
 export interface ClientOptions {
   /** Keep an unknown variant of a discriminated union as a loose object (default true). */
@@ -38,6 +72,8 @@ function knownValues(optionList: unknown, discriminator: string): Set<string> {
 }
 
 /** Derives the client-parse schema. An unknown schema kind throws: silence here would hide a gap. */
+export function toClient<S extends z.ZodType>(schema: S, options: { readonly unknownVariants: false }): z.ZodType<Open<z.output<S>>>;
+export function toClient<S extends z.ZodType>(schema: S, options?: ClientOptions): z.ZodType<Open<z.output<S>, true>>;
 export function toClient(schema: z.ZodType, options: ClientOptions = {}): z.ZodType {
   const node = nodeOf(schema);
   if (node === null) throw new TypeError('toClient: not a zod schema');
@@ -70,7 +106,12 @@ export function toClient(schema: z.ZodType, options: ClientOptions = {}): z.ZodT
       return z.null();
     case 'undefined':
       return z.undefined();
-    case 'unknown':
+    case 'unknown': {
+      // The only checked `unknown` of this package is JsonPayload (a bounded JSON object). The client does not repeat the
+      // bounds, but it does not claim an object for a value that is not one: a plain object is required.
+      const checked = Array.isArray(d['checks']) && d['checks'].length > 0;
+      return checked ? z.unknown().refine(isPlainObject, { message: 'expected an object' }) : z.unknown();
+    }
     case 'any':
     case 'lazy':
       return z.unknown();
@@ -106,4 +147,14 @@ export function toClient(schema: z.ZodType, options: ClientOptions = {}): z.ZodT
     default:
       throw new TypeError(`toClient: unsupported schema kind ${node.type}`);
   }
+}
+
+/**
+ * A type guard for the KNOWN variants of a schema: `isKnown(Check)(item)` narrows an item read in the default (open)
+ * mode, where an unknown variant is kept as an `UnknownVariant`, to the variants this client was built with; after it a
+ * discriminated union can be narrowed by its `kind` without a cast. Additive: nothing else changes.
+ */
+export function isKnown<S extends z.ZodType>(schema: S): (value: unknown) => value is Open<z.output<S>> {
+  const closed = toClient(schema, { unknownVariants: false });
+  return (value: unknown): value is Open<z.output<S>> => closed.safeParse(value).success;
 }

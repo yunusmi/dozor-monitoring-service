@@ -105,16 +105,13 @@ export function unsupportedSource(root: string = packageRoot()): string[] {
  */
 export function badMigrationFiles(root: string = packageRoot()): string[] {
   const bad: string[] = [];
-  const visit = (dir: string, rel: string): void => {
-    if (!existsSync(dir)) return;
-    for (const name of readdirSync(dir)) {
-      if (name.startsWith('.')) continue;
-      const file = join(dir, name);
-      if (statSync(file).isDirectory()) visit(file, `${rel}/${name}`);
-      else if (!name.endsWith('.cjs')) bad.push(`${rel}/${name}`);
+  // umzug does not walk sub-folders, so a folder is refused too; dot-files are refused like every other non-.cjs file.
+  for (const dir of ROOT_NOT_SOURCE) {
+    if (!existsSync(join(root, dir))) continue;
+    for (const name of readdirSync(join(root, dir))) {
+      if (statSync(join(root, dir, name)).isDirectory() || !name.endsWith('.cjs')) bad.push(`${dir}/${name}`);
     }
-  };
-  for (const dir of ROOT_NOT_SOURCE) visit(join(root, dir), dir);
+  }
   return bad;
 }
 
@@ -122,7 +119,7 @@ export function unsupportedMessage(files: string[]): string {
   return (
     `Unsupported source, not covered by typecheck, lint or tests: ${files.join(', ')}. ` +
     '.jsx and .mdx are not allowed (use .tsx), JavaScript under src/ is not allowed (use .ts), ' +
-    'files in migrations/ and seeders/ must be .cjs (sequelize-cli skips .mjs silently), ' +
+    'files directly in migrations/ and seeders/ must be .cjs, no sub-folders, no dot-files (sequelize-cli skips the rest silently), ' +
     'an e2e/ folder is only allowed in apps/web.'
   );
 }
@@ -165,7 +162,13 @@ function hasJsdom(root: string): boolean {
 // The URL is parsed ONCE here (WHATWG); the connection that is judged is the connection that is used: the CLI gets discrete
 // parameters through a generated config module and the environment of the child (never argv), so it cannot parse the URL a
 // second way, cannot fall back to config/config.* or PG* variables, and never prints the password ("Parsed url" is not logged).
-export const LOCAL_DB_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]', 'postgres'];
+export const LOCAL_DB_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]'];
+// `postgres` is the compose service name of the dev stand. On a host machine it is just a DNS name that could resolve anywhere,
+// so it is allowed only when the script itself runs inside a container (/.dockerenv or the container variable).
+export const COMPOSE_DB_HOSTS: readonly string[] = ['postgres'];
+export function insideContainer(env: Record<string, string | undefined> = process.env): boolean {
+  return existsSync('/.dockerenv') || (env.container ?? '') !== '';
+}
 export const SEQUELIZE_COMMANDS: readonly string[] = ['db:migrate', 'db:migrate:undo', 'db:seed:all', 'db:migrate:status'];
 
 export interface DbConnection {
@@ -176,7 +179,10 @@ export interface DbConnection {
   database: string;
 }
 
-export function sequelizeConnection(env: Record<string, string | undefined>): { connection: DbConnection } | { refusal: string } {
+export function sequelizeConnection(
+  env: Record<string, string | undefined>,
+  inContainer: boolean = insideContainer(env),
+): { connection: DbConnection } | { refusal: string } {
   const nodeEnv = (env.NODE_ENV ?? '').toLowerCase();
   if (nodeEnv !== '' && nodeEnv !== 'development' && nodeEnv !== 'test') return { refusal: `NODE_ENV=${nodeEnv}` };
   const raw = env.DATABASE_MIGRATION_URL ?? '';
@@ -191,8 +197,9 @@ export function sequelizeConnection(env: Record<string, string | undefined>): { 
     return { refusal: 'DATABASE_MIGRATION_URL is not a valid URL' };
   }
   if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return { refusal: 'the database URL is not postgres://' };
-  if (!LOCAL_DB_HOSTS.includes(url.hostname))
-    return { refusal: `the database host "${url.hostname}" is not in the local list (${LOCAL_DB_HOSTS.join(', ')})` };
+  const allowed = inContainer ? [...LOCAL_DB_HOSTS, ...COMPOSE_DB_HOSTS] : LOCAL_DB_HOSTS;
+  if (!allowed.includes(url.hostname))
+    return { refusal: `the database host "${url.hostname}" is not in the local list (${allowed.join(', ')})` };
   if (url.search !== '' || url.hash !== '') return { refusal: 'the database URL must not carry a query or a fragment' };
   if (!/^\/[^/]+$/.test(url.pathname)) return { refusal: 'the database URL has no database name' };
   let user: string;
@@ -265,13 +272,19 @@ function runSequelize(root: string): never {
   const bin = join(own.resolve('sequelize-cli/package.json'), '..', 'lib', 'sequelize');
   const dir = mkdtempSync(join(tmpdir(), 'dozor-sequelize-'));
   const config = join(dir, 'config.cjs');
+  // An empty options file replaces .sequelizerc (url, debug, storage, ... would otherwise become yargs defaults of the CLI).
+  const options = join(dir, 'options.json');
+  let status = 1;
   try {
     writeFileSync(config, SEQUELIZE_CONFIG, { mode: 0o600 });
+    writeFileSync(options, '{}', { mode: 0o600 });
     const result = spawnSync(
       process.execPath,
       [
         bin,
         command.command,
+        '--options-path',
+        options,
         '--config',
         config,
         '--env',
@@ -283,10 +296,11 @@ function runSequelize(root: string): never {
       ],
       { stdio: 'inherit', cwd: root, env: sequelizeChildEnv(process.env, checked.connection, own.resolve('pg')) },
     );
-    return process.exit(result.status ?? 1);
+    status = result.status ?? 1;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  return process.exit(status);
 }
 
 function refuse(reason: string): never {
@@ -306,6 +320,9 @@ function createConfig() {
       exclude,
       passWithNoTests: !hasSource(root),
       allowOnly: false,
+      // Tests must not depend on an idle machine (a dozen agents share it): generous timeouts instead of vitest's 5 s.
+      testTimeout: 60_000,
+      hookTimeout: 60_000,
       pool: 'threads',
       maxWorkers: 1,
       reporters: ['default', noSkippedTests],

@@ -341,7 +341,8 @@ describe('minimal role per endpoint', () => {
     expect(find('orgs.export')?.minRole).toBe('owner');
     for (const id of ['orgs.audit', 'orgs.update', 'environments.create', 'agents.create', 'imports.apply', 'secrets.list', 'orgs.members.update', 'statusPages.verifyDomain']) expect(find(id)?.minRole, id).toBe('admin');
     for (const id of ['incidents.ack', 'checks.create', 'checks.test', 'deploys.create', 'maintenance.create', 'incidents.postmortem.put', 'slos.create']) expect(find(id)?.minRole, id).toBe('engineer');
-    for (const id of ['me.get', 'incidents.list', 'services.list', 'agents.list', 'orgs.get']) expect(find(id)?.minRole, id).toBe('viewer');
+    for (const id of ['incidents.list', 'services.list', 'agents.list', 'orgs.get']) expect(find(id)?.minRole, id).toBe('viewer');
+    expect(find('me.get')?.minRole).toBe('user');
   });
   it('public, agent-gateway and path-token endpoints have no user role', () => {
     for (const id of ['auth.login', 'heartbeat.ping', 'public.status', 'invites.accept']) expect(find(id)?.minRole, id).toBeNull();

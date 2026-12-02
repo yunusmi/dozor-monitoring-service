@@ -1,11 +1,44 @@
 import { Dialog } from '@dozor/ui/dialog';
 import { Input } from '@dozor/ui/input';
 import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
+import type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport } from '../features/contract';
 import { appMessages } from '../i18n/app-messages';
+import { Boundary } from '../Boundary';
 import { useRefT } from '../i18n/useRefT';
 import { canAccess, canWithRole } from '../session/access';
 import { useRegistry, useSessionState } from '../services';
+
+type Loader = () => Promise<{ readonly default: ComponentType<PaletteSearchProps> }>;
+
+/** One selectable line of the list: a command of the app or an entity found by a feature (X6). */
+type Row =
+  | { readonly kind: 'command'; readonly key: string; readonly item: PaletteItem }
+  | { readonly kind: 'entity'; readonly key: string; readonly item: PaletteSearchItem; readonly settled: boolean };
+
+/** What a feature's palette search that failed (its chunk did not load, or it threw) turns into: a failed, settled report. */
+function ProviderFailed({ featureId, term, onReport }: { featureId: string; term: string; onReport: (featureId: string, report: PaletteSearchReport) => void }) {
+  useEffect(() => {
+    onReport(featureId, { items: [], settled: true, answers: term, failed: true });
+  }, [featureId, term, onReport]);
+  return null;
+}
+
+/**
+ * The lazy component is made per opening of the palette (`session`), so a chunk that failed to load (offline, a 404 after a deploy) is
+ * asked for again the next time, not cached as failed until a reload. A failure stays inside this boundary and never reaches the shell.
+ */
+function SearchProvider({ featureId, load, query, session, onReport }: { featureId: string; load: Loader; query: string; session: number; onReport: (featureId: string, report: PaletteSearchReport) => void }) {
+  const Provider = useMemo(() => lazy(load), [load, session]); // eslint-disable-line react-hooks/exhaustive-deps
+  const report = useMemo(() => (r: PaletteSearchReport): void => { onReport(featureId, r); }, [featureId, onReport]);
+  return (
+    <Boundary resetKey={session} fallback={<ProviderFailed featureId={featureId} term={query.trim()} onReport={onReport} />}>
+      <Suspense fallback={null}>
+        <Provider query={query} onReport={report} />
+      </Suspense>
+    </Boundary>
+  );
+}
 
 export interface PaletteItem {
   readonly id: string;
@@ -65,18 +98,57 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const results = useMemo(() => filterItems(items, query), [items, query]);
+  const registry = useRegistry();
+  const [session, setSession] = useState(0);
+  const [reports, setReports] = useState<Readonly<Record<string, PaletteSearchReport>>>({});
+  const onReport = useMemo(() => (featureId: string, report: PaletteSearchReport): void => { setReports((all) => ({ ...all, [featureId]: report })); }, []);
+  const term = query.trim();
+  const commands = useMemo(() => filterItems(items, query), [items, query]);
+  // Typed text: what was FOUND comes first (the first entity is the active row), the commands after it. Without text: commands only.
+  const results = useMemo<Row[]>(() => {
+    const rows: Row[] = [];
+    if (term !== '') {
+      for (const p of registry.paletteSearch) {
+        const report = reports[p.featureId];
+        if (report === undefined) continue;
+        // Rows of an older query, or of a request still running, are shown (the list does not flicker) but do nothing when chosen.
+        const settled = report.settled && report.answers === term;
+        for (const item of report.items) rows.push({ kind: 'entity', key: `${p.featureId}:${item.id}`, item, settled });
+      }
+    }
+    for (const item of commands) rows.push({ kind: 'command', key: item.id, item });
+    return rows;
+  }, [commands, term, registry.paletteSearch, reports]);
+  // consecutive rows of one group share a heading; commands get theirs only when entities are shown above them
+  const groups = useMemo(() => {
+    const out: { readonly id: string; readonly label: string | null; readonly rows: { readonly row: Row; readonly index: number }[] }[] = [];
+    results.forEach((row, index) => {
+      const label = row.kind === 'entity' ? row.item.group : results.some((r) => r.kind === 'entity') ? t('paletteCommands') : null;
+      const last = out[out.length - 1];
+      if (last !== undefined && last.label === label) last.rows.push({ row, index });
+      else out.push({ id: `g${out.length}`, label, rows: [{ row, index }] });
+    });
+    return out;
+  }, [results, t]);
   const active = results[Math.min(index, Math.max(0, results.length - 1))];
+  const pending = term !== '' && registry.paletteSearch.some((p) => {
+    const r = reports[p.featureId];
+    return r === undefined || !r.settled || r.answers !== term;
+  });
+  const searchFailed = term !== '' && registry.paletteSearch.some((p) => reports[p.featureId]?.failed === true);
 
   // closed from outside (Ctrl+K again, a route change): the next opening starts empty
   useEffect(() => {
     if (!open) {
       setQuery('');
       setIndex(0);
+      setReports({});
+      // the next opening asks for a feature's search chunk again, even if it failed this time
+      setSession((n) => n + 1);
     }
   }, [open]);
   // the active option stays visible in a long list
-  const activeId = active === undefined ? undefined : `${listId}-${active.id}`;
+  const activeId = active === undefined ? undefined : `${listId}-${active.key}`;
   useEffect(() => {
     if (activeId !== undefined) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId]);
@@ -84,11 +156,14 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const close = (): void => {
     setQuery('');
     setIndex(0);
+    setReports({});
     onClose();
   };
-  const choose = (item: PaletteItem): void => {
+  const choose = (row: Row): void => {
+    // Rows of an older query must not open anything, by the keyboard or by the mouse alike.
+    if (row.kind === 'entity' && !row.settled) return;
     close();
-    item.run();
+    row.item.run();
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
     if (e.key === 'ArrowDown') {
@@ -121,26 +196,47 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
         aria-activedescendant={activeId}
         autoComplete="off"
         value={query}
-        onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setIndex(0);
+          if (e.target.value.trim() === '') setReports({});
+        }}
         onKeyDown={onKeyDown}
       />
-      <ul id={listId} role="listbox" aria-label={t('paletteTitle')} className="app-palette-list">
-        {results.map((item) => (
-          <li
-            key={item.id}
-            id={`${listId}-${item.id}`}
-            role="option"
-            aria-selected={item === active}
-            className="app-palette-item"
-            onMouseEnter={() => { setIndex(results.indexOf(item)); }}
-            onClick={() => { choose(item); }}
-          >
-            {item.label}
-          </li>
-        ))}
-      </ul>
+      {term !== '' && registry.paletteSearch.map((p) => (
+        <Fragment key={p.featureId}>
+          <SearchProvider featureId={p.featureId} load={p.load} query={query} session={session} onReport={onReport} />
+        </Fragment>
+      ))}
+      <div id={listId} role="listbox" aria-label={t('paletteTitle')} aria-busy={pending ? true : undefined} className="app-palette-list">
+        {groups.map((g) => {
+          const options: ReactNode = g.rows.map(({ row, index: i }) => (
+            <div
+              key={row.key}
+              id={`${listId}-${row.key}`}
+              role="option"
+              aria-selected={row === active}
+              aria-disabled={row.kind === 'entity' && !row.settled ? true : undefined}
+              className="app-palette-item"
+              onMouseEnter={() => { setIndex(i); }}
+              onClick={() => { choose(row); }}
+            >
+              {row.kind === 'entity' && row.item.icon !== undefined && <span className="app-palette-icon" aria-hidden="true">{row.item.icon}</span>}
+              <span className="app-palette-label">{row.item.label}</span>
+              {row.kind === 'entity' && row.item.hint !== null && <span className="app-palette-hint dz-text-muted">{row.item.hint}</span>}
+            </div>
+          ));
+          if (g.label === null) return <Fragment key={g.id}>{options}</Fragment>;
+          return (
+            <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="app-palette-groupbox">
+              <span id={`${listId}-${g.id}`} className="app-palette-group dz-text-muted">{g.label}</span>
+              {options}
+            </div>
+          );
+        })}
+      </div>
       <p role="status" className="app-palette-status dz-text-muted">
-        {results.length === 0 ? t('paletteEmpty') : t('paletteResults', { count: results.length })}
+        {searchFailed ? t('paletteSearchFailed') : pending && results.length === 0 ? t('paletteSearching') : results.length === 0 ? t('paletteEmpty') : t('paletteResults', { count: results.length })}
       </p>
     </Dialog>
   );

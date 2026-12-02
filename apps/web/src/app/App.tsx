@@ -3,6 +3,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { MAX_SUBSCRIBED_ENVS } from './api/contracts';
 import { isRetryable } from './api/errors';
+import { isScopedKey } from './api/keys';
 import { startRealtime, type ChannelLike, type RealtimeOptions } from './api/realtime';
 import { Boundary } from './Boundary';
 import { appMessages } from './i18n/app-messages';
@@ -104,12 +105,21 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
   useEffect(() => {
     if (snapshot === null) return;
     const known = lastRights.current;
+    // A company that is gone from the snapshot (removed, or the user was removed from it): its cache and its remembered rights go too,
+    // so a later membership under the same id starts clean and the map does not grow.
+    const present = new Set(snapshot.companies.map((c) => c.id));
+    for (const id of [...known.keys()]) {
+      if (present.has(id)) continue;
+      known.delete(id);
+      queryClient.removeQueries({ predicate: (query) => !isScopedKey(query.queryKey) || query.queryKey[1] === id });
+    }
     for (const c of snapshot.companies) {
       const rights = `${c.role}|${c.unrestrictedScope}`;
       const before = known.get(c.id);
       known.set(c.id, rights);
+      // Fails closed: a key that queryKey() did not build cannot be attributed to a company, so it is dropped with every change.
       if (before !== undefined && before !== rights) {
-        queryClient.removeQueries({ predicate: (query) => query.queryKey[1] === c.id });
+        queryClient.removeQueries({ predicate: (query) => !isScopedKey(query.queryKey) || query.queryKey[1] === c.id });
       }
     }
   }, [snapshot, queryClient]);

@@ -53,7 +53,7 @@ describe('switching the company', () => {
     const rec = recordDom();
     choose();
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
-    expect(await screen.findByRole('heading', { name: 'Страница не найдена' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
     rec.stop();
     expect(screen.queryByTestId('entity')).toBeNull();
     expect(screen.queryByDisplayValue('draft written for company A')).toBeNull();

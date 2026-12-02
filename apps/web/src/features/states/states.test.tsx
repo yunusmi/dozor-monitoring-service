@@ -145,12 +145,14 @@ describe('X8 error pages', () => {
     online = false;
     await renderProbe(<ErrorScreen kind="offline" onRetry={retry} />, role('viewer'));
     await screen.findByRole('heading', { name: 'Нет связи' });
-    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    // the shell shows its own offline banner with its own retry: the one of the screen is meant here
+    const screenBox = (): HTMLElement => document.querySelector<HTMLElement>('.states-empty') ?? document.body;
+    fireEvent.click(within(screenBox()).getByRole('button', { name: 'Повторить' }));
     expect(retry).not.toHaveBeenCalled();
     expect(screen.getByText('Связи всё ещё нет')).toBeTruthy();
     setOnline(true);
     expect(screen.getByText('Связь восстановлена')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    fireEvent.click(within(screenBox()).getByRole('button', { name: 'Повторить' }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
@@ -186,17 +188,18 @@ describe('X8 error pages', () => {
 describe('X8 banners', () => {
   it('offline banner: only without a network, with the time of the data, announced politely, with a retry', async () => {
     const retry = vi.fn();
-    await renderProbe(<OfflineBanner dataAt="2026-12-02T09:32:00Z" onRetry={retry} />, role('viewer'));
+    await renderProbe(<div data-testid="own"><OfflineBanner dataAt="2026-12-02T09:32:00Z" onRetry={retry} /></div>, role('viewer'));
     await screen.findByRole('heading', { name: 'Проба' });
-    expect(screen.queryByText(/Нет связи/)).toBeNull();
+    const own = within(screen.getByTestId('own'));
+    expect(own.queryByText(/Нет связи/)).toBeNull();
     setOnline(false);
-    const banner = await screen.findByText(/Нет связи · данные на/);
+    const banner = await own.findByText(/Нет связи · данные на/);
     expect(banner.closest('[role="status"]')).not.toBeNull();
-    expect(screen.getByText(/Изменения не сохранятся/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(own.getByText(/Изменения не сохранятся/)).toBeTruthy();
+    fireEvent.click(own.getByRole('button', { name: 'Повторить' }));
     expect(retry).toHaveBeenCalledTimes(1);
     setOnline(true);
-    expect(screen.queryByText(/Нет связи/)).toBeNull();
+    expect(own.queryByText(/Нет связи/)).toBeNull();
   });
 
   it('agent and channel banners are problems (accent) and follow the plural; an administrator gets the button, an engineer does not', async () => {
@@ -224,5 +227,33 @@ describe('X8 banners', () => {
     await screen.findByText('Агент dev-box не на связи 14 мин');
     expect(within(screen.getByRole('main')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Что нового']);
     expect(within(screen.getByText(/Секрет yc-root-ca/).closest('.dz-banner') as HTMLElement).queryByRole('button')).toBeNull();
+  });
+});
+
+describe('mounted in the app', () => {
+  it('the shell has a banner slot: the offline banner shows while the browser has no network and goes when it returns', async () => {
+    await renderProbe(null, role('owner'));
+    await screen.findByRole('heading', { name: 'Проба' });
+    expect(screen.queryByText('Нет связи')).toBeNull();
+    setOnline(false);
+    expect(await screen.findByText('Нет связи')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
+    setOnline(true);
+    await waitFor(() => { expect(screen.queryByText('Нет связи')).toBeNull(); });
+  });
+
+  it('the not-found and forbidden pages of the router are the ErrorScreen of X8 (one wording, no second copy)', async () => {
+    await renderApp({ width: 1440, path: '/nowhere', fake: { snapshot: snapshotWithRole('owner') } });
+    expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
+    expect(screen.getByText('Адрес неверный или страница переехала.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'На главную' })).toBeTruthy();
+  });
+
+  it('the components are reachable by other features through app/public', async () => {
+    const pub = await import('../../app/public');
+    expect(typeof pub.ListEmpty).toBe('function');
+    expect(typeof pub.OfflineBanner).toBe('function');
+    expect(typeof pub.NoticeBanner).toBe('function');
+    expect(typeof pub.ErrorScreen).toBe('function');
   });
 });

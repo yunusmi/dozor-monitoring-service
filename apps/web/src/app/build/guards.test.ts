@@ -1,10 +1,10 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, loadEnv } from 'vite';
 import type * as ViteModule from 'vite';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 // the real loadEnv, observed: the test asks WHERE the guard reads env files from
 vi.mock('vite', async (original) => {
@@ -12,7 +12,7 @@ vi.mock('vite', async (original) => {
   return { ...real, loadEnv: vi.fn(real.loadEnv) };
 });
 import configFactory from '../../../vite.config';
-import { cssOrderProblems, APP_MARKER } from './css-order';
+import { cssOrderProblems, cssOrderProblemsOfPage, linkedStylesheets, APP_MARKER } from './css-order';
 import { demoLoaders } from '../demo';
 import { createFakeBootstrap } from '../session/fake';
 import { DEMO_MARKER, demoMarkerPlugin, assertNoDemoSwitches, demoSwitchProblem, filesWithDemoMarker } from './demo-guard';
@@ -90,14 +90,31 @@ describe('the CSS order check', () => {
     expect(cssOrderProblems('.dz-btn{a:b}')).toEqual([]);
     expect(cssOrderProblems('')).toEqual([]);
   });
+
+  it('checks what the linked files make together, in link order: the kit in an earlier file is fine, a kit file linked after the app is not', () => {
+    const files: Record<string, string> = {
+      '/a/kit.css': '.dz-menu{a:b}.dz-btn{a:b}',
+      // the app's own file names a kit class as an override: not a kit rule coming late
+      '/a/app.css': `${APP_MARKER}{c:d}.app-x .dz-menu{c:d}`,
+    };
+    const page = (order: string[]): string => order.map((h) => `<link rel="stylesheet" crossorigin href="${h}">`).join('');
+    expect(linkedStylesheets(page(['/a/kit.css', '/a/app.css']))).toEqual(['/a/kit.css', '/a/app.css']);
+    expect(cssOrderProblemsOfPage(page(['/a/kit.css', '/a/app.css']), (h) => files[h])).toEqual([]);
+    expect(cssOrderProblemsOfPage(page(['/a/app.css', '/a/kit.css']), (h) => files[h]).join()).toContain('.dz-menu');
+  });
 });
 
 // F1: the marker is carried by what the demo and fake code DO, so a real bundle with either contains it and the plugin fails it
 describe('the demo marker in a real bundle', () => {
+  const tempDirs: string[] = [];
+  afterAll(() => {
+    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  });
   const appDir = resolvePath(fileURLToPath(new URL('..', import.meta.url)));
 
   async function bundle(entrySource: string): Promise<unknown> {
     const dir = mkdtempSync(join(tmpdir(), 'dozor-t088-'));
+    tempDirs.push(dir);
     const entry = join(dir, 'entry.ts');
     writeFileSync(entry, entrySource);
     return build({
@@ -132,6 +149,15 @@ console.log(Object.keys(demoLoaders));`)).rejects.toThrow(/in the bundle/);
 });
 
 describe('where the guard reads env files', () => {
+  it('vite itself reads the env files of the app from the same folder (envDir)', () => {
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmpdir());
+    try {
+      expect(resolve('serve', 'development')).toMatchObject({ envDir: resolvePath(fileURLToPath(new URL('../../..', import.meta.url))) });
+    } finally {
+      cwd.mockRestore();
+    }
+  });
+
   it('the folder of the config, not the working directory', () => {
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmpdir());
     try {

@@ -22,6 +22,8 @@ export default defineConfig(({ command, mode }) => {
   // `NODE_ENV=development vite build --mode demo` would otherwise ship them). The environment is read the way vite reads it.
   assertNoDemoSwitches({ command, mode, env: { ...loadEnv(mode, configDir, 'VITE_'), ...process.env } });
   return {
+    // the same folder for the env files of the app itself as for the guard above
+    envDir: configDir,
     plugins: [react(), cspPlugin(), cssOrderPlugin(), demoMarkerPlugin(), budgetPlugin(BUDGET)],
     server: {
       host: '127.0.0.1',

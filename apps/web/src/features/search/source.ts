@@ -47,7 +47,10 @@ function isKind(v: unknown): v is SearchKind {
 export function parseSearchResponse(raw: unknown): SearchHit[] {
   if (!isRecord(raw) || !Array.isArray(raw['items'])) throw new TypeError('search: the answer has no items');
   const hits: SearchHit[] = [];
-  for (const row of raw['items'] as unknown[]) {
+  const items = raw['items'] as unknown[];
+  // the limit is the server's promise, not a thing to trust: stop reading instead of walking an arbitrarily long list
+  for (let i = 0; i < items.length && hits.length < SEARCH_LIMIT; i += 1) {
+    const row = items[i];
     if (!isRecord(row)) continue;
     const { type, id, title, hint } = row;
     if (!isKind(type) || typeof id !== 'string' || id === '' || typeof title !== 'string' || title === '') continue;

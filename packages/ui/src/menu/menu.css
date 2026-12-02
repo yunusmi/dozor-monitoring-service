@@ -15,3 +15,7 @@
 .dz-menu-item[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .dz-menu-item[data-danger="true"] { color: var(--color-accent-200); }
 .dz-menu-sep { height: 1px; margin: var(--space-2) 0; background: var(--color-divider); border: 0; }
+.dz-menu-item { text-decoration: none; }
+.dz-menu-item-touch { min-height: 44px; }
+.dz-menu-check { display: inline-flex; flex: none; width: 14px; height: 14px; }
+@media (forced-colors: active) { .dz-menu { border: 1px solid CanvasText; } .dz-menu-item:focus-visible { background: Highlight; color: HighlightText; } }

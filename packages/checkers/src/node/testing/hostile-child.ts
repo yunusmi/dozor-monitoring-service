@@ -14,7 +14,7 @@ const pick = random(seed);
 
 function check(port: number, timeoutMs: number, secure = false, ca: string | null = null): Promise<CheckRun<unknown>> {
   const url = `${secure ? 'https' : 'http'}://node.test:${port}/metrics`;
-  return runNode({ ...NODE_SAMPLE, url }, {
+  return runNode({ ...NODE_SAMPLE, url, ...(ca === null ? {} : { ca: { secret: 'node-ca' } }) }, {
     timeoutMs,
     approve: loopback().approve,
     ca,

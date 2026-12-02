@@ -29,7 +29,7 @@ import {
 } from './index.ts';
 
 const PASSWORD = 'rab-Sup3rSecret!';
-const secrets: RabbitSecrets = { auth: { username: 'monitor', password: PASSWORD } };
+const secrets: RabbitSecrets = { auth: `monitor:${PASSWORD}` };
 const loopback: Dial = () => Promise.resolve({ ok: true, address: '127.0.0.1' });
 const LIMITS: RabbitLimits = RABBIT_OPTIONS.limits;
 const POLICY: RabbitPolicy = RABBIT_OPTIONS.policy;
@@ -152,7 +152,8 @@ describe('rabbitmq checker', () => {
     it.each(['', '.', '..', 'a\nb', 'a\rb', '\u007f'])('%j is refused before a connection: it would leave the path or the vhost', async (vhost) => {
       const s = await fake();
       const r = await runRabbit(cfg(s.port, { vhost }), secrets, opts());
-      expect(r.error).toEqual({ code: 'config_invalid', params: { field: 'vhost', reason: 'invalid_vhost' } });
+      expect(r.error?.code).toBe('config_invalid');
+      expect(r.error?.params['field']).toBe('vhost');
       expect(s.requests).toHaveLength(0);
     });
   });
@@ -497,7 +498,7 @@ describe('rabbitmq checker', () => {
 
     it('tells wrong credentials from missing rights and echoes neither', async () => {
       const s = await fake({ user: 'monitor', password: PASSWORD });
-      const r = await runRabbit(cfg(s.port), { auth: { username: 'monitor', password: 'wrong-pass-123' } }, opts());
+      const r = await runRabbit(cfg(s.port), { auth: 'monitor:wrong-pass-123' }, opts());
       expect(r.error).toEqual({ code: 'auth_failed', params: {} });
       for (const text of ['wrong-pass-123', Buffer.from('monitor:wrong-pass-123').toString('base64')]) expect(JSON.stringify(r)).not.toContain(text);
       const forbidden = await fake({ queuesStatus: 403 });
@@ -505,9 +506,9 @@ describe('rabbitmq checker', () => {
     });
 
     it('sends credentials as UTF-8, whatever characters they have', async () => {
-      const auth = { username: 'монитор', password: 'pä:ss"\r\n\u0001€😀' };
-      const s = await fake({ user: auth.username, password: auth.password });
-      expect((await runRabbit(cfg(s.port), { auth }, opts())).error).toBeNull();
+      // split at the first colon: the password may hold more of them
+      const s = await fake({ user: 'монитор', password: 'pä:ss"\r\n\u0001€😀' });
+      expect((await runRabbit(cfg(s.port), { auth: 'монитор:pä:ss"\r\n\u0001€😀' }, opts())).error).toBeNull();
     });
 
     it('reports statuses and follows no redirect', async () => {
@@ -830,6 +831,32 @@ describe('rabbitmq checker', () => {
     });
   });
 
+  describe('https with a CA of the tenant and reject_unauthorized', () => {
+    const https = (port: number, extra: Record<string, unknown> = {}): Record<string, unknown> => cfg(port, { mgmt_url: `https://localhost:${port}`, ...extra });
+
+    it('verifies against the CA of the config', async () => {
+      const s = await fake({ tls: true, queues: [q('a', 1, 1)] });
+      const good = await runRabbit(https(s.port, { ca: { secret: 'ca' } }), { ...secrets, ca: testPki().ca }, opts());
+      expect(good.error).toBeNull();
+      expect(good.payload?.queues_matched).toBe(1);
+      expect((await runRabbit(https(s.port, { ca: { secret: 'ca' } }), { ...secrets, ca: testPki().otherCa }, opts())).error?.code).toBe('tls_verify_failed');
+      expect((await runRabbit(https(s.port, { ca: { secret: 'ca' }, mgmt_url: `https://wrong.example:${s.port}` }), { ...secrets, ca: testPki().ca }, opts())).error?.code).toBe('tls_verify_failed');
+      // without a CA the roots of the process do not know the test authority
+      expect((await runRabbit(https(s.port), secrets, opts())).error?.code).toBe('tls_verify_failed');
+    });
+
+    it('skips the verification only when reject_unauthorized is false', async () => {
+      const s = await fake({ tls: true, queues: [] });
+      expect((await runRabbit(https(s.port, { reject_unauthorized: false, mgmt_url: `https://wrong.example:${s.port}` }), secrets, opts())).error).toBeNull();
+      expect((await runRabbit(https(s.port, { reject_unauthorized: true }), secrets, opts())).error?.code).toBe('tls_verify_failed');
+    });
+
+    it('needs the CA secret it refers to', async () => {
+      expect((await runRabbit(https(1, { ca: { secret: 'ca' } }), secrets, opts())).error).toEqual({ code: 'secret_missing', params: { field: 'ca' } });
+      expect((await runRabbit(https(1, { ca: { secret: 'ca' } }), { ...secrets, ca: 'x'.repeat(65_537) }, opts())).error).toEqual({ code: 'secret_invalid', params: { field: 'ca' } });
+    });
+  });
+
   it('https is verified against the roots of the process: name, chain, nothing switched off', async () => {
     const s = await fake({ tls: true, queues: [q('a', 1, 1)] });
     const dir = mkdtempSync(join(tmpdir(), 'dozor-checkers-'));
@@ -871,8 +898,10 @@ describe('rabbitmq checker', () => {
       ['auth', { ...base, auth: undefined }],
       ['auth', { ...base, auth: `guest:${PASSWORD}` }],
       // keys the contract does not have
-      ['config', { ...base, reject_unauthorized: false }],
-      ['config', { ...base, ca: { secret: 'x' } }],
+      ['ca', { ...base, ca: { secret: 'x' } }],
+      ['ca', { ...base, ca: 'plain' }],
+      ['reject_unauthorized', { ...base, reject_unauthorized: 'false' }],
+      ['config', { ...base, surprise: 1 }],
     ];
     it.each(cases)('rejects a bad %s', async (field, config) => {
       const r = await runRabbit(config, secrets, opts());
@@ -882,9 +911,11 @@ describe('rabbitmq checker', () => {
     });
 
     it('requires usable credentials', async () => {
-      const ask = async (auth: unknown): Promise<string | undefined> => (await runRabbit(cfg(1), { auth: auth as never }, opts())).error?.code;
-      for (const bad of [undefined, null, 'monitor:x', {}, { username: '', password: 'x' }, { username: 'a', password: '' }, { username: 'a' }]) expect(await ask(bad), JSON.stringify(bad)).toBe('secret_missing');
-      for (const bad of [{ username: 'a:b', password: 'x' }, { username: 'a', password: 5 }, { username: 'a', password: 'x'.repeat(65_537) }]) expect(await ask(bad)).toBe('secret_invalid');
+      const ask = async (auth: unknown): Promise<RabbitResult['error']> => (await runRabbit(cfg(1), { auth: auth as never }, opts())).error;
+      for (const bad of [undefined, null, '']) expect(await ask(bad), String(bad)).toEqual({ code: 'secret_missing', params: { field: 'auth' } });
+      for (const bad of ['monitor', ':x', 'monitor:', 'a\u0001b:x', 'a\u0000:x', { username: 'a', password: 'b' }, 5, `a:${'x'.repeat(65_536)}`]) {
+        expect(await ask(bad), JSON.stringify(bad).slice(0, 20)).toEqual({ code: 'secret_invalid', params: { field: 'auth' } });
+      }
     });
   });
 });

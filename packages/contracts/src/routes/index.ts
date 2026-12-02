@@ -12,6 +12,7 @@ export const RoutesResponse = Routes('res');
 export const routesGet = defineEndpoint({ ...NONE, id: 'routes.get', method: 'GET', path: '/api/v1/routes', auth: USER, response: RoutesResponse, summary: 'Routing matrix' });
 
 /** Replace the routing matrix */
+// minRole 'admin' of this endpoint is provisional: a product question for the owner (Q-54), not decided here.
 export const routesPut = defineEndpoint({ ...NONE, id: 'routes.put', minRole: 'admin', method: 'PUT', path: '/api/v1/routes', auth: USER, body: RoutesRequest, response: RoutesResponse, summary: 'Replace the routing matrix' });
 
 export const endpoints = [routesGet, routesPut] as const;

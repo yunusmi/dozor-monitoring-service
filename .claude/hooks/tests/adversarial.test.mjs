@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bashPath } from './_paths.mjs';
 import { execFileSync } from 'node:child_process';
-import { evaluate } from '../lib/policy.mjs';
+import { commitClaims, evaluate } from '../lib/policy.mjs';
 
 // ---------------------------------------------------------------------------
 // Environment: temporary git repositories and worktrees
@@ -135,6 +135,8 @@ function run(input, projectDir) {
   }, 'evaluate() must not throw');
   assert.ok(res && typeof res === 'object', 'evaluate() returned a non-object');
   assert.ok(['allow', 'ask', 'deny'].includes(res.decision), `unknown decision: ${res && res.decision}`);
+  // like guard.mjs: worktree claims are written only for a call that is let through
+  if (res.decision !== 'deny') assert.equal(commitClaims(res.claims), null);
   return res;
 }
 

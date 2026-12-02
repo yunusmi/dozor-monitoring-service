@@ -4,9 +4,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { type Endpoint, pathParamNames } from './common/index.ts';
-import { boundsOf, isStrictObject, nodeOf, rec, unwrap, walk } from './common/schema-walk.ts';
+import { type Endpoint, SECRET_NAME_PATTERN, SecretRef, pathParamNames } from './common/index.ts';
+import { boundsOf, isStrictObject, nodeOf, rec, walk } from './common/schema-walk.ts';
 import { ENDPOINT_TABLE } from './endpoint-table.ts';
+import { leakedNames } from './leaks.ts';
 import { tableRow } from './table-row.ts';
 
 const SRC = dirname(fileURLToPath(import.meta.url));
@@ -221,13 +222,6 @@ describe('responses tolerate additions (mobile clients in the field are older th
 });
 
 // ---- secrets never appear in a response, a WebSocket event, an agent message, a push or a public page ----
-const FORBIDDEN_NAMES = new Set([
-  'value', 'values', 'password', 'password_hash', 'totp_secret', 'totp_secret_enc', 'value_enc', 'token_hash', 'hmac_secret',
-  'secret', 'push_token', 'private_key', 'api_key', 'client_secret', 'bot_token', 'ca', 'auth', 'token', 'access_token',
-  'refresh_token', 'backup_codes', 'otpauth_url', 'action_token', 'mfa_ticket', 'ticket', 'passphrase', 'credentials',
-  'authorization', 'cookie', 'session_token', 'ca_cert', 'connection_string', 'dsn', 'hmac', 'signing_key', 'encryption_key',
-  'sha256_secret', 'webhook_secret',
-]);
 /** One-time issue of a credential the caller must receive: endpoint id -> property names that may carry it. */
 const ONE_TIME: Readonly<Record<string, readonly string[]>> = {
   'auth.verifyEmail': ['access_token', 'refresh_token'],
@@ -246,28 +240,6 @@ const ONE_TIME: Readonly<Record<string, readonly string[]>> = {
   'checks.update': ['token'],
 };
 
-const REFERENCE_SHAPES = [['secret'], ['k', 'secret', 'prefix']].map((k) => k.slice().sort().join(','));
-
-/** Forbidden property names found in a schema, ignoring `{secret: name}` references. */
-function leakedNames(schema: unknown, allowed: readonly string[]): string[] {
-  const found: string[] = [];
-  walk(schema, (n, path) => {
-    if (n.type !== 'object') return;
-    const own = Object.keys(rec(n.def['shape']) ?? {});
-    // `{secret: name}` and `{k, secret, prefix?}` name a secret; they do not carry its value.
-    const subset = own.slice().sort().join(',');
-    if (REFERENCE_SHAPES.includes(subset) || subset === 'k,secret') return;
-    for (const [name, child] of Object.entries(rec(n.def['shape']) ?? {})) {
-      if (!FORBIDDEN_NAMES.has(name) || allowed.includes(name)) continue;
-      const inner = unwrap(child);
-      const keys = Object.keys(rec(inner?.def['shape']) ?? {});
-      const isReference = inner?.type === 'object' && keys.length === 1 && keys[0] === 'secret';
-      if (!isReference) found.push(`${path}.${name}`);
-    }
-  });
-  return found;
-}
-
 describe('secret values never appear in a response', () => {
   it('no response schema has a property that can carry a secret value', () => {
     const leaks: string[] = [];
@@ -282,7 +254,12 @@ describe('secret values never appear in a response', () => {
   it('the detector fires on a schema that leaks (so a clean result means something)', () => {
     const leaking = z.object({ id: z.string().max(5), config: z.object({ password: z.string().max(5) }) });
     expect(leakedNames(leaking, [])).toEqual(['$.config.password']);
-    expect(leakedNames(z.object({ db: z.object({ password: z.object({ secret: z.string().max(5) }) }) }), [])).toEqual([]);
+    expect(leakedNames(z.object({ db: z.object({ password: SecretRef }) }), [])).toEqual([]);
+    // a plain `secret: string` is not a reference: it could hold the value itself
+    expect(leakedNames(z.object({ db: z.object({ password: z.object({ secret: z.string().max(5) }) }) }), [])).toEqual(['$.db.password', '$.db.password.secret']);
+    expect(leakedNames(z.object({ a: z.object({ secret: z.string().max(500).regex(SECRET_NAME_PATTERN) }) }), [])).toEqual(['$.a.secret']);
+    expect(leakedNames(z.object({ blob: z.unknown() }), [])).toEqual(['$.blob (unbounded unknown)']);
+    expect(leakedNames(z.object({ blob: z.unknown().refine(() => true) }), [])).toEqual([]);
     expect(leakedNames(z.object({ token: z.string().max(5) }), [])).toEqual(['$.token']);
     expect(leakedNames(z.object({ refresh_token: z.string().max(5) }), [])).toEqual(['$.refresh_token']);
     expect(leakedNames(z.object({ backup_codes: z.array(z.string().max(5)).max(3) }), [])).toEqual(['$.backup_codes']);

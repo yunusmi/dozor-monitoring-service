@@ -26,10 +26,13 @@ describe('CodeBlock', () => {
     render(<CodeBlock {...props} copiedMs={1000} />);
     await act(() => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })); return Promise.resolve(); });
     expect(writeText).toHaveBeenCalledWith('curl -fsS https://x');
-    expect(screen.getByRole('button', { name: 'Copied' })).not.toBeNull();
-    expect(screen.getByRole('status').textContent).toBe('Copied');
-    act(() => { vi.advanceTimersByTime(1000); });
+    // announced once: the live region says it, the button keeps its name
     expect(screen.getByRole('button', { name: 'Copy' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Copied');
+    act(() => { vi.advanceTimersByTime(999); });
+    expect(screen.getByRole('status').textContent).toBe('Copied');
+    act(() => { vi.advanceTimersByTime(1); });
     expect(screen.getByRole('status').textContent).toBe('');
   });
 

@@ -21,11 +21,25 @@ describe('Checkbox', () => {
     expect(container.querySelector('.dz-check-on')).not.toBeNull();
   });
 
-  it('indeterminate is exposed both as the DOM property and as aria-checked=mixed', () => {
+  it('indeterminate is the DOM property (the native mixed state), without a conflicting aria-checked', () => {
     render(<Checkbox label="all" indeterminate />);
     const box = screen.getByRole<HTMLInputElement>('checkbox');
     expect(box.indeterminate).toBe(true);
-    expect(box.getAttribute('aria-checked')).toBe('mixed');
+    expect(box.hasAttribute('aria-checked')).toBe(false);
+  });
+
+  it('indeterminate is controlled: a click does not clear it, the parent does', () => {
+    const { rerender } = render(<Checkbox label="all" indeterminate onChange={() => undefined} />);
+    const box = screen.getByRole<HTMLInputElement>('checkbox');
+    fireEvent.click(box); // the browser clears the property on click
+    expect(box.indeterminate).toBe(true);
+    rerender(<Checkbox label="all" indeterminate={false} onChange={() => undefined} />);
+    expect(box.indeterminate).toBe(false);
+  });
+
+  it('touch makes the row 44px high', () => {
+    const { container } = render(<Checkbox label="x" touch />);
+    expect(container.firstElementChild?.className).toContain('dz-check-touch');
   });
 
   it('disabled is really disabled', () => {

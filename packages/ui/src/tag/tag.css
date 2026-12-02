@@ -1,5 +1,5 @@
 .dz-tag {
-  display: inline-flex; align-items: center; gap: 4px; font-size: 11px;
+  display: inline-flex; flex: none; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap;
   letter-spacing: 0.02em; padding: 3px 10px;
   border-radius: calc(var(--radius-md) * 0.75);
 }
@@ -7,3 +7,4 @@
 .dz-tag-accent-2 { background: var(--color-accent-2-800); color: var(--color-accent-2-100); }
 .dz-tag-neutral { background: var(--color-neutral-800); color: var(--color-neutral-100); }
 .dz-tag-outline { border: 1px solid var(--color-accent); color: var(--color-accent); }
+@media (forced-colors: active) { .dz-tag { border: 1px solid ButtonText; } }

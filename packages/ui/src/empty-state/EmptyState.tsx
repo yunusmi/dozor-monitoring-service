@@ -20,7 +20,7 @@ export function EmptyState({ icon, title, titleLevel = 3, description, action, c
     <section className={cx('dz-empty', className)}>
       <span className="dz-empty-icon" aria-hidden="true">{icon}</span>
       <Heading className="dz-empty-title">{title}</Heading>
-      {description !== undefined && <p className="dz-empty-desc">{description}</p>}
+      {description !== undefined && <div className="dz-empty-desc">{description}</div>}
       {action}
     </section>
   );

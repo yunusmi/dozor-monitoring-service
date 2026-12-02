@@ -7,35 +7,82 @@ i18n lives in the apps), Phosphor icons by deep import (`@phosphor-icons/react/d
 ## Use
 
 ```ts
-import '@dozor/ui/tokens';                       // once per app: Inter (@fontsource), tokens (dark + light), base
-import { Button } from '@dozor/ui/button';        // one entry per component; it imports its own .css
-import { applyTheme } from '@dozor/ui/tokens';    // applyTheme('light') sets <html data-theme="light">
+import '@dozor/ui/tokens';                        // once per app: Inter (@fontsource), tokens (dark + light), base
+import { Button } from '@dozor/ui/button';         // one entry per component; it imports its own .css
+import { applyTheme, themeAttributes } from '@dozor/ui/theme';    // theme helpers, no CSS injected (tokens re-exports them)
+import { tokenRatio, contrastRatio } from '@dozor/ui/contrast';   // WCAG helpers for the apps' own pairs
 ```
 
-The `exports` map of the package is `./*` -> `./src/*/index.ts`, so the entry is the directory name. A bundler that handles CSS side-effect
-imports (Vite, Astro) is required. Components with a portal (Dialog, Drawer) render nothing on the server and mount after hydration.
+`applyTheme('light')` sets `<html data-theme="light">` in the browser and does nothing on the server; `themeAttributes('light')` is
+the pure version for rendering `<html>` yourself.
+
+The `exports` map of the package is `./*` -> `./src/*/index.ts`, so the entry is the directory name. A bundler that handles CSS
+side-effect imports (Vite, Astro) is required. Dialog, Drawer and the toast region are portals: they render nothing on the server and
+mount after hydration (the server HTML never contains them, so hydration has nothing to mismatch).
 
 ## Components
 
-button (Button, IconButton), tag, card, input, textarea, select, field, segmented, checkbox, radio, toggle, dialog, drawer, tabs, table
-(Table, Th, Td), toast (ToastProvider, useToast), tooltip, menu, avatar, status-dot, uptime-bars, sparkline, progress, code-block,
-empty-state, banner, kpi-card, timeline-row, code-input, password-meter, shell (Sidebar, SidebarItem, IconRail, IconRailItem, TopBar,
-BottomActions). `internal/` is not public.
+button (Button, ButtonLink, IconButton), tag, card (Card, CardText), input, textarea, select, field, segmented, checkbox, radio (Radio,
+RadioGroup), toggle, dialog (Dialog, DialogText), drawer, tabs, table (Table, Th, Td), toast (ToastProvider, useToast), tooltip, menu,
+avatar, status-dot, uptime-bars, sparkline, progress, code-block, empty-state, banner, kpi-card, timeline-row, code-input,
+password-meter, shell (Sidebar, SidebarItem, IconRail, IconRailItem, TopBar, BottomActions). `internal/` and `testing/` are not public.
+
+Group controls (Segmented, RadioGroup, CodeInput, Toggle) take the props that `Field` hands to its child (`id`, `aria-describedby`,
+`aria-invalid`, `aria-required`, `aria-labelledby`), so hint and error are read everywhere.
 
 ## Rules the kit keeps
 
 - Healthy is neutral and quiet; a problem uses the accent as a line, a dot, an outline or a glow, never a large fill.
-- Focus ring: 2px accent, offset 2px (`tokens/base.css`). Disabled: opacity .45.
-- State is never colour alone: status dots and uptime bars differ by shape, errors carry an icon, toggles have a knob position, the
-  password meter and the status dot carry a text value for assistive technology.
+- Focus ring: 2px accent, offset 2px (`tokens/base.css`). Disabled: opacity .45. Content is never dimmed with `opacity` on a container
+  (Card and Dialog bodies are plain; use `CardText` / `DialogText` for the softened paragraph). The children of a Card are items of
+  the card itself (gap 5.6px as in the mockups); the parts of a Dialog body are 14px apart. There is no dialog entrance animation
+  (the mockup's 0.2s fade would make a stacking context while it runs).
+- State is not colour alone for the main pairs: a problem status dot has a ring and a down uptime bar is 3px taller (`cue="shape"`,
+  the default; `cue="none"` is exactly the mockup). Degraded is as in the mockups (accent-600 dot, accent-700 bar).
+- Forced colours (Windows high contrast): dots, bars, toggles, segmented, checkbox/radio, progress, meter and the focus ring have
+  `@media (forced-colors: active)` rules (they are checked as rules in the parsed stylesheet, not rendered in a forced-colours view).
 - Motion (pulse, toast, progress, spinner) stops under `prefers-reduced-motion` (global rule in `tokens/base.css` plus local ones).
-- Touch targets: `size="touch"` is 44px, `size="lg"` is 48px (sticky mobile actions), the icon rail item is 44x44.
-- `tokens/tokens.css` copies the handoff values; `tokens/tokens.test.ts` pins them and checks WCAG AA contrast of the prescribed pairs
-  (the pairs that fail in the handoff are listed there as `KNOWN_FAILURES`, not "fixed").
+- Touch targets: `size="touch"` is 44px, `size="lg"` is 48px (sticky mobile actions), `touch` on checkbox, radio, toggle, menu, tabs,
+  segmented and sidebar items; the icon rail item is 44x44; a toggle row is at least 24px.
+- Modals (Dialog, Drawer): the rest of the page is `inert` (also what is added to `<body>` later), the modal opened last is the active
+  one (also across React roots) and paints last, Tab is trapped and focus is pulled back to the last focused field if it ever lands
+  outside, Escape closes from anywhere (a menu or a tooltip that consumes it with `preventDefault` first keeps it), a drag from the
+  panel to the backdrop does not close, one shared scroll-lock counter, focus returns to the opener. The events of the dialog do not
+  reach the React components that render it, but they DO reach `document` listeners (only React's own propagation is stopped), so a
+  page shortcut such as Ctrl+K keeps working. The toast region stays active.
+- A `Banner` is not announced by default (`announce="polite" | "assertive"` opts in).
+- `Button loading` stays focusable (`aria-disabled`, not `disabled`) so focus is not thrown to `<body>`.
+- `CodeInput`: `onComplete` fires when the code BECOMES complete or a whole code is put in at once, never per keystroke over a
+  complete code; a pasted message yields a code only when it holds exactly one separate run of the right length; `getValueLabel`
+  announces the whole value.
 - Extra tokens not in the handoff: `--glow-problem` and `--glow-dot` (README "Тени"), `--font-mono`.
+
+## Open product points (Q-45, for the owner; the kit has NOT silently decided them)
+
+The defaults below are what the code does today; each is a prop or a one-line change.
+
+- `cue="shape"` is the default of StatusDot and UptimeBars (a ring on a problem dot, a 3px taller down bar). `cue="none"` is the mockup.
+- Toasts stack (up to 3, each for 2.4 s); the prototype replaces the current toast.
+- The last timeline row has no connecting line; in the A2 mockup every row has one.
+- Small differences from the mockups: Banner gap 16.8px (mockup 16), Banner dot 8px (mockup 10), Sidebar gap 5.6px (mockup 4 and 2).
+- In the light theme the handoff's accent-800 (tag and avatar ground) is almost the page ground; accent tags and avatars nearly
+  disappear. Tokens are the handoff's and are not changed.
+- Contrast: the pairs of the handoff that fail WCAG AA are listed in `contrast/contrast.test.ts` (`KNOWN_FAILURES`), as a report.
 
 ## Tests
 
-Vitest + Testing Library + jsdom. They check semantics, keyboard, ARIA, state logic, SSR and CSS rules as text. They do NOT verify
-how anything looks in a real browser (layout, colours, focus ring rendering, animations): that needs a browser check against the
-screenshots.
+Vitest + Testing Library + jsdom for semantics, keyboard, ARIA and state logic; `ssr.test.ts` runs in the node environment (no DOM)
+and `hydrate.test.tsx` hydrates the server HTML. The contrast report needs no browser.
+
+**Browser tests (`*.browser.test.*`: `kit.browser.test.tsx`, `tokens/tokens.browser.test.ts`) need the Chromium that Playwright
+installed** (for example `playwright install chromium`, or an existing `ms-playwright` folder). Without it they are RED, not skipped
+(skipped tests are red in this repository): a machine or a CI job without the browser fails them. They start the browser binary
+directly, headless, and compare the computed custom properties and computed styles of the components with the handoff in both
+themes. How the harness (`testing/chromium.ts`) treats the machine: a folder of its own per run from `mkdtemp`, removed afterwards; a
+profile folder per launch, removed; the binary only from an absolute, validated path (`PLAYWRIGHT_BROWSERS_PATH` must be absolute and
+not `0`; builds are compared as numbers); no network (background networking and component updates off, every host name unresolvable);
+the sandbox stays on and is switched off only where it cannot start (root on Linux, or the browser says it has no usable sandbox, or
+`DZ_CHROMIUM_NO_SANDBOX=1`). Set `DZ_SHOTS_DIR` to an absolute folder to keep the gallery screenshots; otherwise they go with the run.
+
+No test covers hover, touch, the browser's own form controls, a forced-colours view, a screen reader, or any browser but Chromium; the
+modal behaviour (inert, focus, Escape) is exercised in jsdom, not in a browser. The screenshots still need a person next to the mockups.

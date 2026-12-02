@@ -1,5 +1,5 @@
 // Check configs and secret values exactly as packages/contracts defines them: the checkers have no schema of their own.
-import { CONFIGS, SecretValue } from '@dozor/contracts/common';
+import { CONFIGS, parseLoginSecret, SecretValue } from '@dozor/contracts/common';
 
 export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly field: string; readonly reason: string };
 
@@ -45,6 +45,14 @@ export type SecretState = 'ok' | 'secret_missing' | 'secret_invalid';
 export function secretState(value: unknown): SecretState {
   if (value === undefined || value === null || value === '') return 'secret_missing';
   return SecretValue.safeParse(value).success ? 'ok' : 'secret_invalid';
+}
+
+// A `login` secret as the contract stores it: `username:password`, split at the first colon.
+export function loginSecret(value: unknown): { readonly state: 'ok'; readonly username: string; readonly password: string } | { readonly state: Exclude<SecretState, 'ok'> } {
+  const state = secretState(value);
+  if (state !== 'ok' || typeof value !== 'string') return { state: state === 'ok' ? 'secret_invalid' : state };
+  const login = parseLoginSecret(value);
+  return login === null ? { state: 'secret_invalid' } : { state: 'ok', username: login.username, password: login.password };
 }
 
 // ---- server text that may end up in a stored result ----

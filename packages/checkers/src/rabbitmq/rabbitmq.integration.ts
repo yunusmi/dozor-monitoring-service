@@ -11,7 +11,9 @@ import { runRabbit, type RabbitRunOptions } from './index.ts';
 const url = requiredUrl('DOZOR_TEST_RABBIT_URL');
 const amqpUrl = requiredUrl('DOZOR_TEST_AMQP_URL');
 const vhost = decodeURIComponent(amqpUrl.pathname.slice(1));
-const auth = { username: decodeURIComponent(url.username), password: decodeURIComponent(url.password) };
+const admin = { username: decodeURIComponent(url.username), password: decodeURIComponent(url.password) };
+// a `login` secret as the contract stores it
+const auth = `${admin.username}:${admin.password}`;
 const base = { mgmt_url: `http://mq.integration.example:${url.port}`, auth: { secret: 'mq' }, vhost, queues: 't072-check-*' };
 const dial: Dial = () => Promise.resolve({ ok: true, address: url.hostname });
 const options: RabbitRunOptions = { ...RABBIT_OPTIONS, limits: { ...RABBIT_OPTIONS.limits, maxResponseBytes: 1024 * 1024 }, clock: { now: () => Date.now() }, dial, timeoutMs: 10_000 };
@@ -62,8 +64,8 @@ describe('rabbitmq checker against a real broker', () => {
   });
 
   it('reports wrong credentials, an account without the management tag and an unknown vhost', async () => {
-    expect((await runRabbit(base, { auth: { ...auth, password: 'wrong-value' } }, options)).error).toEqual({ code: 'auth_failed', params: {} });
-    const slot = { username: decodeURIComponent(amqpUrl.username), password: decodeURIComponent(amqpUrl.password) };
+    expect((await runRabbit(base, { auth: `${admin.username}:wrong-value` }, options)).error).toEqual({ code: 'auth_failed', params: {} });
+    const slot = `${decodeURIComponent(amqpUrl.username)}:${decodeURIComponent(amqpUrl.password)}`;
     expect((await runRabbit(base, { auth: slot }, options)).error?.code).toBe('auth_failed');
     expect((await runRabbit({ ...base, vhost: 't072-no-such-vhost' }, { auth }, options)).error?.code).toBe('vhost_not_found');
   });

@@ -2285,7 +2285,9 @@
         "T-073"
       ],
       "owns": [
-        "apps/agent/src/**"
+        "apps/agent/src/**",
+        "apps/agent/package.json",
+        "pnpm-lock.yaml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -3647,21 +3649,22 @@
         "apps/web/src/app/build/**",
         "apps/web/src/app/demo/**",
         "apps/web/src/app/session/fake.ts",
-        "apps/web/vite.config.ts"
+        "apps/web/vite.config.ts",
+        "apps/web/src/app/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "F1 the demo marker is load-bearing (used by createFakeBootstrap and demoLoaders) and a real build test proves the plugin fails a bundle with a fake import",
         "the guard reads env files from the config's own directory",
-        "F2 rights remembered per company",
+        "F2 rights remembered per company (T-089 review F2: App.tsx remembers only the last company, so a role drop in company A while the user is in B leaves A pages cached under the old rights; remember rights per company and clear that company cache when its rights change)",
         "F3 .app-slow styled, SignedOutPage keeps the return address"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-02T10:18:58.109Z"
     },
     {
       "id": "T-079",
@@ -3677,13 +3680,15 @@
         "packages/database/src/tooling/**",
         "vitest.workspace.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the B2 test of tooling.test.ts checks the folder of its own run (path returned or injected), not a count of all dozor-sequelize-* folders in the system temp directory, so parallel db:* runs of other agents cannot make it fail",
         "three runs in a row green while another db:* run is active"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; on main 41 tooling tests green; lint and typecheck of packages/database clean (implementer)"
+      ],
+      "review": "accepted; 2 minors fixed in 0c23784 (checked by the orchestrator)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-079",
@@ -3702,10 +3707,42 @@
       "owns": [
         "packages/checkers/src/node/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "node.test.ts 'a closed port is refused' (and any other test that dials a just-closed port) uses a port that cannot be reused meanwhile, for example a listening socket that refuses (a server that destroys every connection) or a reserved address",
         "the tests stay green when other agents run tests in parallel"
+      ],
+      "evidence": [
+        "merged; on main src/node 448 tests green; implementer ran 3 times green, lint and typecheck clean"
+      ],
+      "review": "orchestrator: 3-line test-only change, dials reserved port 1 instead of a just-closed port",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T10:19:24.005Z"
+    },
+    {
+      "id": "T-105",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-067"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/search/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ErrorScreen replaces or reuses app NotFoundPage/ForbiddenPage (no duplicate pages)",
+        "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
+        "X6: entity results inside the Ctrl+K palette as in the mockup, or the /search page confirmed by the owner",
+        "optional: ApiClient reads bounded response bodies",
+        "search parser stops at SEARCH_LIMIT"
       ],
       "evidence": [],
       "review": null,

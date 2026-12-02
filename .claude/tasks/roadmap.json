@@ -2231,13 +2231,15 @@
         "apps/web/src/features/search/**",
         "apps/web/src/features/states/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "keyboard control",
         "role-aware actions"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged e84e915; on main 402 web tests green; branch tsc and lint clean; implementer gate GREEN at 7a317d1"
+      ],
+      "review": "accepted in round 2; 6, 7, 10 and notes in T-105",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-067",
@@ -3759,7 +3761,10 @@
         "X6: entity results inside the Ctrl+K palette as in the mockup, or the /search page confirmed by the owner",
         "optional: ApiClient reads bounded response bodies",
         "search parser stops at SEARCH_LIMIT",
-        "T-088 review: rights-change cache clearing fails closed for keys not built by queryKey() (or a lint/test enforces queryKey); removed companies dropped from cache and map; envDir: configDir in vite.config; signed-out return-address tests cover //evil, /\\evil and /login; demo-guard comments match the marked modules; guards.test temp dirs removed"
+        "T-088 review: rights-change cache clearing fails closed for keys not built by queryKey() (or a lint/test enforces queryKey); removed companies dropped from cache and map; envDir: configDir in vite.config; signed-out return-address tests cover //evil, /\\evil and /login; demo-guard comments match the marked modules; guards.test temp dirs removed",
+        "T-067 review round 2: a mouse click on a stale search row still opens it (only Enter is blocked); SearchPage Escape reads the router private __TSR_index (fails safe to /)",
+        "T-067 assumptions to confirm with the owner: empty-state step roles (add service: engineer; schedules: engineer with unrestricted scope (Q-51); agents: admin; channels and incident history: everyone); Q-60 whether to show a live-updates-off banner when only the WebSocket is down",
+        "X6 deviations: no G E shortcut / switch environment action in search; offline banner says changes are not saved (the web app does not queue actions)"
       ],
       "evidence": [],
       "review": null,

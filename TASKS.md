@@ -85,7 +85,7 @@
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-061, T-032, T-031, T-080 | ⬜ TODO |  |  |
 | T-065 | Web team: T1, T2, X2, X3 | frontend | T-027, T-031 | ⬜ TODO |  |  |
 | T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-030, T-061, T-053 | ⬜ TODO |  |  |
-| T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | 🟡 IN_PROGRESS |  |  |
+| T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | ⚙️ CONFIGURED | merged e84e915; on main 402 web tests green; branch tsc and lint clean; implementer gate GREEN at 7a317d1 |  |
 
 ## Phase 5 — Agent and checks
 

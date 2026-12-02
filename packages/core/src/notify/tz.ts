@@ -118,6 +118,26 @@ export function zonedToUtc(date: CalendarDate, hour: number, minute: number, tim
   return zonedInstants(date, hour, minute, timeZone)[0] ?? Number.NaN;
 }
 
+/** No zone changes its offset there and back within this time. */
+const PROBE_STEP = 3 * 3_600_000;
+
+/** The first instant in (fromMs, toMs] at which the offset of the zone differs from the offset at fromMs; null: no change. */
+export function nextOffsetChange(fromMs: number, toMs: number, timeZone: string): number | null {
+  const before = offsetMs(fromMs, timeZone);
+  for (let lo = fromMs; lo < toMs; lo = Math.min(lo + PROBE_STEP, toMs)) {
+    let hi = Math.min(lo + PROBE_STEP, toMs);
+    if (offsetMs(hi, timeZone) === before) continue;
+    let left = lo;
+    while (hi - left > 1) {
+      const mid = left + Math.floor((hi - left) / 2);
+      if (offsetMs(mid, timeZone) === before) left = mid;
+      else hi = mid;
+    }
+    return hi;
+  }
+  return null;
+}
+
 /** Calendar date shifted by whole days (pure calendar arithmetic). */
 export function addDays(date: CalendarDate, days: number): CalendarDate {
   const d = new Date(Date.UTC(date.year, date.month - 1, date.day + days));

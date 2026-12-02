@@ -12,12 +12,19 @@
 // Without a human to ask they are denials: letting them through would void every deny rule.
 const UNVERIFIABLE = new Set(['G-INDIRECT', 'G-HARNESS-ENV', 'G-GIT-CONFIG']);
 
-import { evaluate } from './lib/policy.mjs';
+import { commitClaims, evaluate } from './lib/policy.mjs';
 import { loadConfig } from './lib/config.mjs';
 
 function deny(reason) {
   process.stderr.write(`Blocked by guard: ${reason}\n`);
   process.exit(2);
+}
+
+// The call is let through: the worktree claims it needs are written now (never for a denied or prompted call).
+function pass(result) {
+  const failed = commitClaims(result.claims);
+  if (failed) deny(`[G-WORKTREE] ${failed}`);
+  process.exit(0);
 }
 
 let raw = '';
@@ -52,7 +59,7 @@ process.stdin.on('end', () => {
     if (harness && input.agent_id) deny(`[${harness}] Subagents may not change the harness (${result.reason})`);
     const blind = result.rules.find((r) => UNVERIFIABLE.has(r));
     if (blind) deny(`[${blind}] the guard cannot verify this command, and confirmations are switched off (guard.askMode "allow"): write it without eval, piped shells, computed program names and harness overrides`);
-    process.exit(0);
+    pass(result);
   }
   // In auto mode an "ask" from a hook is decided by a classifier, not a human; in dontAsk it is a silent denial.
   // Wherever a human is not guaranteed, an ask becomes a denial.
@@ -75,6 +82,7 @@ process.stdin.on('end', () => {
         },
       }),
     );
+    process.exit(0);
   }
-  process.exit(0);
+  pass(result);
 });

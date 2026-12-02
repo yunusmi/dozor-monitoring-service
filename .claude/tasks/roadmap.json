@@ -310,7 +310,7 @@
     },
     {
       "id": "Q-53",
-      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: parameters without defaults: header size, TLS minimum for HTTPS, http and IP base URLs, the default DNS resolver, hiding of forbidden names; changed: timeout up to 600 s, banner 512 characters; still fixed, to confirm: body 10 MiB, 10 redirects, 64 addresses, 4 dial attempts, 16 KiB response headers, 50 ms resolution delay (a forbidden answer of the second family after 50 ms no longer refuses the name, it is never dialled), json_path values always masked. From T-034 round 3: does a pasted secret keep or lose its trailing line breaks in a header (SecretInHeader, no default); JSON bounds 100,000 strings, 16,000 bytes per string, depth 512; TLS without close_notify accepted as complete; which codes do not judge the target; the base64 tail of at most 6 bits. T-034 round 3: one string over 16,000 bytes or a number over 400 characters anywhere in a JSON answer fails every json_path condition (body_not_json); one hostile check can hold about one core for its whole timeout (up to 600 s)",
+      "text": "Cloud checks, choices to confirm: limits of headers (8192 bytes in total), banner 256 bytes, 10 redirects, 120 s, 10 MiB; HTTPS needs TLS 1.2; POST, PUT, PATCH without a body; custom headers dropped when the origin changes; a name with one forbidden address is refused; an expired certificate always fails; may json_path values of the customer appear in results unmasked. After round 1 of T-034: parameters without defaults: header size, TLS minimum for HTTPS, http and IP base URLs, the default DNS resolver, hiding of forbidden names; changed: timeout up to 600 s, banner 512 characters; still fixed, to confirm: body 10 MiB, 10 redirects, 64 addresses, 4 dial attempts, 16 KiB response headers, 50 ms resolution delay (a forbidden answer of the second family after 50 ms no longer refuses the name, it is never dialled), json_path values always masked. From T-034 round 3: does a pasted secret keep or lose its trailing line breaks in a header (SecretInHeader, no default); JSON bounds 100,000 strings, 16,000 bytes per string, depth 512; TLS without close_notify accepted as complete; which codes do not judge the target; the base64 tail of at most 6 bits. T-034 round 3: one string over 16,000 bytes or a number over 400 characters anywhere in a JSON answer fails every json_path condition (body_not_json); one hostile check can hold about one core for its whole timeout (up to 600 s). From T-096: CA bundles with comment lines (curl cacert.pem, openssl s_client output, TRUSTED CERTIFICATE blocks) are refused as invalid: allow lines outside the blocks, or explain it in the UI?",
       "status": "open"
     },
     {
@@ -1463,7 +1463,8 @@
         "CA expiry",
         "plaintextProblem before writing a secret; webhookSecretProblem when a reference is saved and when the value is replaced",
         "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)",
-        "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)"
+        "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
+        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)"
       ],
       "evidence": [],
       "review": null,
@@ -3545,16 +3546,17 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "F1 the result says whether the TLS peer was verified",
         "F2 a CA secret that is not a valid certificate (each PEM block parsed with X509Certificate) is secret_invalid, not a target failure, for postgres, redis and rabbitmq",
         "F3 the Redis guard parses exactly one complete command per write"
       ],
       "evidence": [
-        "8965ff6: F1 tls_verified, F2 CA secrets parsed as certificates, F3 one command per write; 805 tests, gate GREEN in the branch (agent's report)"
+        "8965ff6: F1 tls_verified, F2 CA secrets parsed as certificates, F3 one command per write; 805 tests, gate GREEN in the branch (agent's report)",
+        "merged; checkers tests on main after the merge"
       ],
-      "review": null,
+      "review": "accepted: F1-F3 verified by the reviewer on loopback; f1 in Q-53, f2 in T-033",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-096",

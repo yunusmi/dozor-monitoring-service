@@ -1,30 +1,23 @@
 # syntax=docker/dockerfile:1
-# Dozor agent image. Build from the repository root:
-#   docker build -f infra/agent/Dockerfile -t dozor-agent:local .
+# Dozor agent image: packages the bundle that was built and signed on the host (apps/agent/build/package.ts). Nothing is fetched
+# or compiled during this build, so the image carries exactly the signed bits.
 #
-# The run image is pinned by digest (resolved 2026-12-02, moving tag :nonroot); the build image by exact tag, because its digest was
-# not resolved here. Release pipeline: pin both and refresh (`docker buildx imagetools inspect <image>`), pass them as build args:
-ARG BUILD_IMAGE=node:22.12.0-alpine3.21
+#   pnpm --filter @dozor/agent build
+#   DOZOR_SIGNING_KEY_FILE=... node --experimental-strip-types apps/agent/build/package.ts --version X.Y.Z --out release
+#   (verify.ts the result, see README.md)
+#   docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release
+#
+# The build context is the release directory. The run image is pinned by digest (resolved 2026-12-02 for the moving tag
+# :nonroot); the release pipeline refreshes it (`docker buildx imagetools inspect <image>`) and may pass it as --build-arg RUN_IMAGE.
 ARG RUN_IMAGE=gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e
 
-FROM ${BUILD_IMAGE} AS build
-WORKDIR /repo
-RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
-# manifests first: the dependency layer is cached until a manifest changes
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json vitest.workspace.ts ./
-COPY apps/agent/package.json apps/agent/
-COPY packages packages
-RUN pnpm install --frozen-lockfile --filter "@dozor/agent..." --ignore-scripts
-COPY apps/agent apps/agent
-RUN pnpm --filter @dozor/agent build
-
 FROM ${RUN_IMAGE}
-# distroless: no shell, no package manager; the entrypoint is `node`. Numeric non-root user (65532), nothing writes to disk,
+ARG VERSION
+# distroless: no shell, no package manager. The entrypoint names node and the file, so `docker run <image> --help` reaches the agent. Numeric non-root user (65532), nothing writes to disk,
 # so the root filesystem can be read-only.
 USER 65532:65532
 WORKDIR /app
-COPY --from=build --chown=65532:65532 /repo/apps/agent/dist/agent.cjs /app/agent.cjs
+COPY --chown=65532:65532 dozor-agent-${VERSION}.cjs /app/agent.cjs
 ENV NODE_ENV=production
-# no EXPOSE and no HEALTHCHECK: the agent listens on nothing; it exits when its connection cannot be kept, so the
-# orchestrator's restart policy is the liveness check
-CMD ["/app/agent.cjs"]
+# no EXPOSE and no HEALTHCHECK: the agent listens on nothing; the orchestrator's restart policy is the liveness check
+ENTRYPOINT ["/nodejs/bin/node", "/app/agent.cjs"]

@@ -40,10 +40,11 @@ docker run -d --name dozor-agent --restart=always \
 With Docker Swarm or Compose use a `secrets:` entry instead of the bind mount. Add `-v ca.pem:/run/secrets/dozor_ca:ro -e
 DOZOR_CA_FILE=/run/secrets/dozor_ca` for a private CA.
 
-Build (from the repository root): `docker build -f infra/agent/Dockerfile -t dozor-agent:local .`. The image is multi-stage, on
-distroless `nodejs22` (no shell), runs as `65532:65532`, writes nothing to disk (works with `--read-only`), has no `EXPOSE`
-and no `HEALTHCHECK` (nothing listens; the restart policy is the liveness check). Base images are pinned by exact tag; the release
-pipeline should pass digests with `--build-arg BUILD_IMAGE=...@sha256:...` and `RUN_IMAGE=...@sha256:...`.
+The image only packages the signed release file (see "Producing a release"); nothing is built or downloaded inside the build:
+`docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release` (the context is the
+`release` directory holding `dozor-agent-X.Y.Z.cjs`). It is one stage on distroless `nodejs22` (no shell) pinned by digest
+(refresh it in the release pipeline, `--build-arg RUN_IMAGE=...@sha256:...`), runs as `65532:65532`, writes nothing to disk (works
+with `--read-only`), has no `EXPOSE` and no `HEALTHCHECK` (nothing listens; the restart policy is the liveness check).
 
 ## Kubernetes (Helm)
 
@@ -91,6 +92,8 @@ openssl genpkey -algorithm ed25519 -out release.key     # once; keep it outside 
 openssl pkey -in release.key -pubout -out dozor-release.pub.pem
 DOZOR_SIGNING_KEY_FILE=/secure/path/release.key \
   node --experimental-strip-types apps/agent/build/package.ts --version X.Y.Z [--out release]
+node --experimental-strip-types apps/agent/build/verify.ts release/dozor-agent-X.Y.Z.cjs --pubkey dozor-release.pub.pem
+docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release   # same signed bits
 ```
 
 ## Not done here (follow-ups)

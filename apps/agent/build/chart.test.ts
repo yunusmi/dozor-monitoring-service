@@ -1,5 +1,5 @@
 // helm is not part of the toolchain: the chart and the Dockerfile are checked as text (the guarantees that must not be lost).
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -46,11 +46,11 @@ describe('helm chart', () => {
 describe('Dockerfile', () => {
   const dockerfile = read('Dockerfile');
 
-  it('is multi-stage, non-root numeric, without HEALTHCHECK and EXPOSE', () => {
-    expect(dockerfile.match(/^FROM /gm)).toHaveLength(2);
+  it('is one stage on a digest-pinned base, non-root numeric, without HEALTHCHECK and EXPOSE', () => {
+    expect(dockerfile.match(/^FROM /gm)).toHaveLength(1);
+    expect(dockerfile).toMatch(/@sha256:[0-9a-f]{64}/);
     expect(dockerfile).toMatch(/^USER 65532:65532$/m);
     expect(dockerfile).not.toMatch(/^(HEALTHCHECK|EXPOSE)/m);
     expect(dockerfile).not.toMatch(/latest/);
-    expect(existsSync(join(infra, 'Dockerfile.dockerignore'))).toBe(true);
   });
 });

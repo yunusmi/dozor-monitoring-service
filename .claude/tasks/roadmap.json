@@ -1206,7 +1206,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "tokens equal _ds/styles.css and dozor-theme.css",
         "button, tag, card, input, field, segmented, dialog, toggle, uptime bars, table rule, toast, sparkline",
@@ -1220,7 +1220,8 @@
         "merged 8effa15: 219 tests, lint and typecheck green in the branch, check-diff OK; not seen in a browser",
         "owner, 2026-12-01: start the next wave at once; the review is running and decides VERIFIED",
         "d0b833d on the branch: B0, I1-I13 and minors; 455 tests, Chromium tests, gate GREEN in the branch, check-diff 91 files OK (agent's report); tests not run against the old code",
-        "owner, 2026-12-02: block lifted; fixes of the last review round"
+        "owner, 2026-12-02: block lifted; fixes of the last review round",
+        "389786d: N1-N13 and minors, 558 ui tests incl. Chromium, new tests red on d0b833d (agent's report); gate red only on the database tooling timeout, fixed on main; rail tooltip not done"
       ],
       "review": "round 2: N1 critical (CI), N2-N13 important",
       "blockers": [

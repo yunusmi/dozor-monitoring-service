@@ -3607,7 +3607,7 @@
         "apps/web/vite.config.ts",
         "apps/web/src/main.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "R3-1 a role or scope change clears the cache of the company (a page that stays allowed is tested)",
         "m1 a build refuses the demo mode or the fake session in any NODE_ENV (vite.config throws for build) and a bundle check finds no demo marker",
@@ -3619,7 +3619,9 @@
         "m7 the CSS cascade checked in a real build",
         "minor 10 SignedOutPage offers sign-in"
       ],
-      "evidence": [],
+      "evidence": [
+        "62f9ad6: R3-1, m1-m7, minor 10; 355 web tests, lint, typecheck, build (agent's report); gate running"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

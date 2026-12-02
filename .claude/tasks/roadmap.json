@@ -1483,7 +1483,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1495,9 +1495,10 @@
         "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times",
         "6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report)",
         "owner, 2026-12-02: block lifted; fixes of the last review round",
-        "fc7150a: C2, C3, I5-I8, minors, bounded JSON, judgesTarget; 3112 checker tests, each fix proven red on 6ccb56b (agent's report); gate red only on the database tooling timeout, fixed on main by T-020"
+        "fc7150a: C2, C3, I5-I8, minors, bounded JSON, judgesTarget; 3112 checker tests, each fix proven red on 6ccb56b (agent's report); gate red only on the database tooling timeout, fixed on main by T-020",
+        "73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main"
       ],
-      "review": "round 3: all round 2 findings fixed and reproduced; N1 blocks (dialAny reports the first address error, an outage can end as a probe fault)",
+      "review": "accepted: round 3 confirmed every round 2 fix; N1 fixed and checked by the orchestrator's diff reading",
       "blockers": [
         "critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner"
       ],

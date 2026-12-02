@@ -668,7 +668,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "every rule of BUSINESS_LOGIC 4 opening/notification/closing",
         "ack idempotent and atomic as a decision",
@@ -690,9 +690,10 @@
         "owner, 2026-12-02: block lifted (all except the questions), fixes of the last review round",
         "7042e83: F1-F8 fixed, reproduced on b579998 by a probe; 1061 core tests, tsc and eslint clean, gate GREEN in the branch (agent's report); Q-55 is the parameter whenSilent",
         "fix attempt after round 4",
-        "33f1dbe: B1-B3, I4, minors; 1072 core tests (agent's report); gate red only on a checkers timeout from the old base"
+        "33f1dbe: B1-B3, I4, minors; 1072 core tests (agent's report); gate red only on a checkers timeout from the old base",
+        "merged; tsc clean and 1092 core test marks green in the worktree with main merged (orchestrator)"
       ],
-      "review": "round 4: F1-F8 fixed or mostly; B1 (unknown gap pages level 2 at once), B2 (round span 1 h against heartbeat grace up to 24 h), B3 (root muted by deleted check or no data still carries) block",
+      "review": "accepted in round 5; minors in T-095; I5 (oncall's text) stays with T-013 and Q-56",
       "blockers": [
         "critical findings remain after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
         "review round 3 (the extra one): 2 critical (F1 a legal gap of 0 stops all alerting of a check, F2 absorb silences an unacknowledged critical outage) and F3-F8; only the owner lifts the block; Q-55 is wider than stated"
@@ -1259,7 +1260,7 @@
         "apps/web/index.html",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "sidebar 220-232, icon rail 68 at 768-1199, drawer under 768 (W1-W4)",
         "env switcher",
@@ -1273,9 +1274,11 @@
       "evidence": [
         "b209b3c on the branch, not merged: lint and typecheck clean, check-diff OK (68 files, rerun by the orchestrator); the last full test run was 201 of 203, the two fixed expectations were rerun alone; gate running, no verdict yet",
         "482c21b on the branch: C1-C4, I1-I12, minors; 302 web tests (agent's report), check-diff 81 files; gate still running at the hand-back",
-        "owner, 2026-12-02: block lifted; round 2 findings B1-B4, R2-1 to R2-8"
+        "owner, 2026-12-02: block lifted; round 2 findings B1-B4, R2-1 to R2-8",
+        "21f899e: B1-B4, R2-1 to R2-8, minors, contracts and kit merged in, workaround removed; 335 web tests, lint, typecheck, build (agent's report); demo mode served at 127.0.0.1:5199 by the orchestrator",
+        "merged 582b7c7; demo mode served at 127.0.0.1:5199"
       ],
-      "review": "round 2: B1-B4 critical (from the fixes of I4 and I5), R2-1 to R2-8 important; C1-C4 of round 1 fixed",
+      "review": "accepted in round 3 (335 web tests and typecheck run by the reviewer); follow-ups in T-089",
       "blockers": [
         "critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner"
       ],
@@ -1483,7 +1486,7 @@
       "owns": [
         "packages/checkers/src/cloud/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "phases dns/tcp/tls/ttfb",
         "private, link-local and metadata addresses blocked after DNS resolution incl. redirects and rebinding",
@@ -1495,9 +1498,10 @@
         "832e354 on the branch (merge waits for the running gate): 714 tests, lint, typecheck, gate GREEN in the branch; mutation run incomplete, the executor killed it with mutants applied four times",
         "6ccb56b on the branch, not merged: C1, I1-I4 and the minors; node:http instead of undici (technical decision, under review); 905 tests, gate GREEN in the branch (agent's report)",
         "owner, 2026-12-02: block lifted; fixes of the last review round",
-        "fc7150a: C2, C3, I5-I8, minors, bounded JSON, judgesTarget; 3112 checker tests, each fix proven red on 6ccb56b (agent's report); gate red only on the database tooling timeout, fixed on main by T-020"
+        "fc7150a: C2, C3, I5-I8, minors, bounded JSON, judgesTarget; 3112 checker tests, each fix proven red on 6ccb56b (agent's report); gate red only on the database tooling timeout, fixed on main by T-020",
+        "73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main"
       ],
-      "review": "round 3: all round 2 findings fixed and reproduced; N1 blocks (dialAny reports the first address error, an outage can end as a probe fault)",
+      "review": "accepted: round 3 confirmed every round 2 fix; N1 fixed and checked by the orchestrator's diff reading",
       "blockers": [
         "critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner"
       ],
@@ -2221,7 +2225,7 @@
         "apps/web/src/features/search/**",
         "apps/web/src/features/states/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "keyboard control",
         "role-aware actions"
@@ -2230,8 +2234,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-067",
+      "claimedAt": "2026-12-02T09:46:52.447Z"
     },
     {
       "id": "T-070",
@@ -2280,7 +2284,7 @@
       "owns": [
         "apps/agent/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "outgoing connections only",
         "reconnect with backoff",
@@ -2295,8 +2299,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "agent-T-071",
+      "claimedAt": "2026-12-02T09:37:09.579Z"
     },
     {
       "id": "T-072",
@@ -3541,18 +3545,82 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "F1 the result says whether the TLS peer was verified",
         "F2 a CA secret that is not a valid certificate (each PEM block parsed with X509Certificate) is secret_invalid, not a target failure, for postgres, redis and rabbitmq",
         "F3 the Redis guard parses exactly one complete command per write"
       ],
-      "evidence": [],
+      "evidence": [
+        "8965ff6: F1 tls_verified, F2 CA secrets parsed as certificates, F3 one command per write; 805 tests, gate GREEN in the branch (agent's report)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-096",
       "claimedAt": "2026-12-02T09:29:36.677Z"
+    },
+    {
+      "id": "T-095",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident engine: follow-ups of the T-012 review round 5",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-012"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "every release writes escalationWaits null",
+        "lastStepAt in the future trusted only within the clock skew",
+        "a one-step plan after an unknown lift still sends first_notice from the timer",
+        "a broken root row counts as not carrying instead of blocking the own incident",
+        "a repeat deferred by first_step_pending is not held back for a whole first gap"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-095",
+      "claimedAt": "2026-12-02T09:37:09.743Z"
+    },
+    {
+      "id": "T-089",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web foundation: follow-ups of the T-027 review round 3",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-027"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/web/vite.config.ts",
+        "apps/web/src/main.tsx"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "R3-1 a role or scope change clears the cache of the company (a page that stays allowed is tested)",
+        "m1 a build refuses the demo mode or the fake session in any NODE_ENV (vite.config throws for build) and a bundle check finds no demo marker",
+        "m2 the switch timeout path tested, slow chunks do not show an error while navigation still runs, the error reported once",
+        "m3 a follower resyncs only after being away",
+        "m4 the refusal retry respects visibility",
+        "m5 the refusal counter resets after a stable open",
+        "m6 demo features do not collide with real ones",
+        "m7 the CSS cascade checked in a real build",
+        "minor 10 SignedOutPage offers sign-in"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "agent-T-089",
+      "claimedAt": "2026-12-02T09:46:52.262Z"
     }
   ]
 }

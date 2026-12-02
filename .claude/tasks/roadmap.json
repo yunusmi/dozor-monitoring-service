@@ -276,7 +276,7 @@
     },
     {
       "id": "Q-47",
-      "text": "Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics passes under ignore; a password may be sent in clear text or with a weak proof when TLS is off or not verified. T-018: which result codes alert and which do not (a checker limit such as 500 queues, the agent shutting down, an invalid config or a missing secret, an address refused by the policy); may DHE key exchange be switched off in all checks (a server chooses the prime and costs about half a second of CPU, but servers that offer only DHE would fail). Also: a server that changed its sign-in method (auth_unsupported): alert or not.",
+      "text": "Checkers: no traffic and maxmemory 0 count as OK? hit rate since server start or between runs? thresholds strict or inclusive (K1 against BUSINESS_LOGIC 3)? queues without statistics? Also (T-072 round 2): the first run without a baseline, after a restart or a lost state, counts as OK; a queue mask that matches nothing counts as OK (a typo is green for ever); a vhost where no queue has statistics passes under ignore; a password may be sent in clear text or with a weak proof when TLS is off or not verified. T-018: which result codes alert and which do not (a checker limit such as 500 queues, the agent shutting down, an invalid config or a missing secret, an address refused by the policy); may DHE key exchange be switched off in all checks (a server chooses the prime and costs about half a second of CPU, but servers that offer only DHE would fail). Also: a server that changed its sign-in method (auth_unsupported): alert or not. Also (T-097): with reject_unauthorized false the password goes to an unverified peer; should the result carry tls_verified: false and the UI warn?",
       "status": "open"
     },
     {
@@ -3465,16 +3465,17 @@
         "packages/checkers/src/rabbitmq/**",
         "packages/checkers/src/data-shared/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "all tests of postgres, redis, rabbitmq and data-shared pass against the contract of T-024 (new keys: redis username and reject_unauthorized, rabbitmq ca and reject_unauthorized, login secret username:password)",
         "every new key is used or refused deliberately",
         "nothing else changes"
       ],
       "evidence": [
-        "acb91fe: redis ACL user and reject_unauthorized, rabbitmq ca, reject_unauthorized and the login secret parsed by the contract; 773 tests of the four folders, integration 13 of 13 on slot t097 (agent's report)"
+        "acb91fe: redis ACL user and reject_unauthorized, rabbitmq ca, reject_unauthorized and the login secret parsed by the contract; 773 tests of the four folders, integration 13 of 13 on slot t097 (agent's report)",
+        "merged together with T-024 and T-098"
       ],
-      "review": null,
+      "review": "accepted; F1-F3 in T-096, F1 also in Q-47",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-097",
@@ -3507,6 +3508,35 @@
       "retries": 0,
       "claimedBy": "agent-T-098",
       "claimedAt": "2026-12-02T08:45:35.841Z"
+    },
+    {
+      "id": "T-096",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Data checkers: follow-ups of the T-097 review",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-097"
+      ],
+      "owns": [
+        "packages/checkers/src/postgres/**",
+        "packages/checkers/src/redis/**",
+        "packages/checkers/src/rabbitmq/**",
+        "packages/checkers/src/data-shared/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "F1 the result says whether the TLS peer was verified",
+        "F2 a CA secret that is not a valid certificate (each PEM block parsed with X509Certificate) is secret_invalid, not a target failure, for postgres, redis and rabbitmq",
+        "F3 the Redis guard parses exactly one complete command per write"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -54,6 +54,12 @@ export interface RealtimeOptions {
    * the environment list changes), so that the slow retry keeps growing instead of starting over.
    */
   refusals?: { count: number };
+  /**
+   * This tab is coming BACK to the company (another company was on screen in between): while it queues behind another tab's connection,
+   * what it missed was delivered to that tab only, so it refetches once. A cold start does not (the data was loaded a moment ago), and a
+   * tab that was away while hidden resyncs through the visibility path. Default false.
+   */
+  resyncWhenQueued?: boolean;
   /** Delay of the first retry after a refusal (default 60 s, doubling, capped at 5 minutes, jittered). */
   refusalRetryMs?: number;
   onStatus?: (status: SocketStatus) => void;
@@ -164,6 +170,8 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
       ...(opts.stableMs === undefined ? {} : { stableMs: opts.stableMs }),
       onStatus: (s) => opts.onStatus?.(s),
       onRejected: () => { refused(); },
+      // a connection that STAYED open is healthy: the refusals of the past do not count against the next one
+      onStable: () => { refusals.count = 0; },
       onError: report,
       onEvent: (event: ServerEvent) => {
         const resources = resourcesForEvent(event.type);
@@ -204,7 +212,9 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
     if (retryTimer !== undefined) clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
-      if (!stopped) acquire();
+      if (stopped) return;
+      // a hidden tab holds no connection: when it is shown again the visibility path calls acquire() (the retry is already due)
+      if (!opts.visibility.isHidden()) acquire();
     }, step * (0.5 + random() / 2));
   };
 
@@ -240,7 +250,8 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
   };
 
   const acquire = (): void => {
-    if (stopped || leader || waiting !== null) return;
+    // while the slow retry after a refusal is counting down, nothing (a tab shown again, a lock released) may connect early
+    if (stopped || leader || waiting !== null || retryTimer !== undefined) return;
     if (!opts.locks) {
       void becomeLeader();
       return;
@@ -252,8 +263,8 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
         waiting = null;
         if (stopped) return;
         if (lock === null) {
-          // Behind another tab's connection: whatever happened while this tab was away was delivered to that tab only.
-          local({ resources: 'all', envId: null });
+          // Behind another tab's connection. Only a tab that is coming back to this company missed anything (see resyncWhenQueued).
+          if (opts.resyncWhenQueued === true) local({ resources: 'all', envId: null });
           queued();
           return;
         }

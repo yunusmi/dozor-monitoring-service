@@ -1,5 +1,9 @@
 import { ApiError } from '../api/errors';
+import { MARKER } from '../demo/marker';
 import type { OnCallNow, SessionBootstrap, SessionSnapshot } from './types';
+
+/** Proof for the build check that this module is fake-session code (see build/demo-guard.ts). */
+export const FAKE_MODULE: string = MARKER;
 
 export const FAKE_SNAPSHOT: SessionSnapshot = {
   user: { id: 'u-1', email: 'anna@acme.test', name: 'Аня Ковалёва', locale: 'ru', timezone: 'Europe/Moscow' },

@@ -39,6 +39,8 @@ export interface FeatureRegistry {
   readonly bundles: ReadonlyMap<string, MessageBundle>;
   /** Features that were left out (lenient mode only; strict mode throws). */
   readonly failures: readonly FeatureFailure[];
+  /** Optional (demo) features that were left out because a real feature already owns their id, namespace, path or entry: not failures. */
+  readonly skipped: readonly FeatureFailure[];
 }
 
 const PATH = /^\/$|^(\/(\$[A-Za-z][A-Za-z0-9]*|[a-z0-9]+(-[a-z0-9]+)*))+$/;
@@ -214,6 +216,11 @@ export interface BuildOptions {
 }
 
 export interface Candidate {
+  /**
+   * An optional feature (the demo pages of `vite --mode demo`) gives way to every real one: a conflict with another feature's id,
+   * namespace, route path, navigation entry or command skips it quietly instead of failing the registry. Real features always win.
+   */
+  readonly optional?: boolean;
   readonly dir: string;
   /** The loaded module namespace, or the error of loading it. */
   readonly result: { readonly ok: true; readonly module: unknown } | { readonly ok: false; readonly error: unknown };
@@ -221,7 +228,9 @@ export interface Candidate {
 
 export function buildRegistry(candidates: readonly Candidate[], options: BuildOptions): FeatureRegistry {
   const failures: FeatureFailure[] = [];
-  const ordered = [...candidates].sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  // real features first (by directory name), optional ones after them: a real feature is never the loser of a conflict
+  const ordered = [...candidates].sort((a, b) => Number(a.optional === true) - Number(b.optional === true) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  const skipped: FeatureFailure[] = [];
 
   const features: FeatureModule[] = [];
   const routes: RegisteredRoute[] = [];
@@ -263,7 +272,8 @@ export function buildRegistry(candidates: readonly Candidate[], options: BuildOp
     for (const n of feature.navigation ?? []) if (seen.nav.has(n.id)) conflicts.push(`navigation id "${n.id}" is taken`);
     for (const cmd of feature.commands ?? []) if (seen.cmd.has(cmd.id)) conflicts.push(`command id "${cmd.id}" is taken`);
     if (conflicts.length > 0) {
-      failures.push({ featureId: c.dir, problems: conflicts });
+      if (c.optional === true) skipped.push({ featureId: c.dir, problems: conflicts });
+      else failures.push({ featureId: c.dir, problems: conflicts });
       continue;
     }
     seen.id.add(feature.id);
@@ -300,7 +310,7 @@ export function buildRegistry(candidates: readonly Candidate[], options: BuildOp
   }
 
   navigation.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
-  return { features, routes, navigation, commands: goodCommands, bundles, failures };
+  return { features, routes, navigation, commands: goodCommands, bundles, failures, skipped };
 }
 
 export type ModuleLoaders = Readonly<Record<string, () => Promise<unknown>>>;
@@ -321,19 +331,21 @@ function withTimeout(load: () => Promise<unknown>, ms: number, dir: string): Pro
   });
 }
 
-export async function loadFeatures(loaders: ModuleLoaders, options: BuildOptions & { loadTimeoutMs?: number }): Promise<FeatureRegistry> {
-  const entries = Object.entries(loaders);
+export async function loadFeatures(loaders: ModuleLoaders, options: BuildOptions & { loadTimeoutMs?: number; optionalLoaders?: ModuleLoaders }): Promise<FeatureRegistry> {
+  const entries = [...Object.entries(loaders), ...Object.entries(options.optionalLoaders ?? {})];
+  const optionalFrom = Object.keys(loaders).length;
   const timeout = options.loadTimeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS;
   const settled = await Promise.allSettled(entries.map(([path, load]) => withTimeout(load, timeout, FEATURE_PATH.exec(path)?.[1] ?? path)));
   const candidates: Candidate[] = entries.map(([path, ], i) => {
     const dir = FEATURE_PATH.exec(path)?.[1] ?? path;
     const s = settled[i];
-    if (s === undefined) return { dir, result: { ok: false, error: new Error('module was not loaded') } };
+    const optional = i >= optionalFrom ? { optional: true } : {};
+    if (s === undefined) return { dir, ...optional, result: { ok: false, error: new Error('module was not loaded') } };
     if (s.status === 'rejected') {
       const reason: unknown = s.reason;
-      return { dir, result: { ok: false, error: reason } };
+      return { dir, ...optional, result: { ok: false, error: reason } };
     }
-    return { dir, result: { ok: true, module: s.value } };
+    return { dir, ...optional, result: { ok: true, module: s.value } };
   });
   return buildRegistry(candidates, options);
 }

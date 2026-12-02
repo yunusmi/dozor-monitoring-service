@@ -4,11 +4,19 @@ import { join } from 'node:path';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import config from '../../../vite.config';
+import configFactory from '../../../vite.config';
 import { checkBudget, measure, type Budget, type OutputItem } from './budget';
 import { buildCsp, cspPlugin, inlineScripts, sha256Source } from './csp';
 
 const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
+
+/** The resolved object of the config for a given command and mode (the config is a function of them since the demo guard). */
+function resolveConfig(command: 'build' | 'serve' = 'build', mode = 'production') {
+  const result = typeof configFactory === 'function' ? configFactory({ command, mode, isSsrBuild: false, isPreview: false }) : configFactory;
+  if (result instanceof Promise) throw new Error('the config must be synchronous');
+  return result;
+}
+const config = resolveConfig();
 
 describe('CSP of the build', () => {
   it('finds inline scripts only (a script with src is not inline), byte for byte', () => {

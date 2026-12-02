@@ -1,4 +1,8 @@
 import type { ModuleLoaders } from '../features/registry';
+import { MARKER } from './marker';
+
+/** Proof for the build check that this module is demo code (see build/demo-guard.ts). */
+export const DEMO_MODULE: string = MARKER;
 
 /**
  * Demo mode: fake pages and fake data so that the shell can be looked at in a browser before the real features exist.

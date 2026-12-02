@@ -42,6 +42,8 @@ before(() => {
   git(repo, 'remote', 'add', 'origin', bare);
   for (const b of ['development', 'release/1.0', 'feat/T-1']) git(repo, 'branch', b);
   git(repo, 'worktree', 'add', '-b', 'feat/T-2', wt);
+  // created here, before the first evaluate(): the list of worktrees is cached per process
+  git(repo, 'worktree', 'add', '-b', 'feat/T-3', path.join(tmp, 'wt3'));
   secretsDir = path.join(tmp, 'secrets');
   fs.mkdirSync(secretsDir);
   fs.writeFileSync(path.join(secretsDir, '.env'), 'FAKE_SECRET=synthetic-not-a-real-value\n');
@@ -257,6 +259,64 @@ describe('G-WORKTREE', () => {
     expect(bash(`git -C ${bashPath(repo)} commit -m x`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
   it('a redirect write into a foreign worktree from a subagent → deny', () =>
     expect(bash(`echo x > ${bashPath(path.join(repo, 'f.txt'))}`, { cwd: wt, agent_id: 'a1' }), 'deny', 'G-WORKTREE'));
+});
+
+describe('G-WORKTREE: a subagent from the main checkout takes one worktree', () => {
+  let wt3;
+  const claims = () => path.join(repo, '.claude/state/worktree-claims.json');
+  before(() => {
+    wt3 = path.join(tmp, 'wt3');
+    fs.rmSync(claims(), { force: true });
+  });
+  after(() => fs.rmSync(path.join(repo, '.claude/state'), { recursive: true, force: true }));
+  const sub = (id, type = 'backend') => ({ cwd: repo, agent_id: id, agent_type: type });
+
+  it('the first cd takes the worktree → allow, and the claim is written', () => {
+    expect(bash(`cd ${bashPath(wt)} && git status`, sub('s1')), 'allow');
+    const saved = JSON.parse(fs.readFileSync(claims(), 'utf8'));
+    assert.deepEqual(Object.values(saved), ['s1']);
+  });
+  it('the same agent again: cd, git commit -C and a file edit → allow', () => {
+    expect(bash(`cd ${bashPath(wt)} && pnpm test`, sub('s1')), 'allow');
+    expect(bash(`git -C ${bashPath(wt)} commit -m x`, sub('s1')), 'allow');
+    expect(tool('Edit', { file_path: path.join(wt, 'README.md'), old_string: 'a', new_string: 'b' }, sub('s1')), 'allow');
+  });
+  it('the same agent in a second worktree → deny', () =>
+    expect(bash(`cd ${bashPath(wt3)}`, sub('s1')), 'deny', 'G-WORKTREE'));
+  it('another agent in the taken worktree → deny (cd, write, git, edit)', () => {
+    expect(bash(`cd ${bashPath(wt)}`, sub('s2')), 'deny', 'G-WORKTREE');
+    expect(bash(`echo x > ${bashPath(path.join(wt, 'f.txt'))}`, sub('s2')), 'deny', 'G-WORKTREE');
+    expect(bash(`git -C ${bashPath(wt)} commit -m x`, sub('s2')), 'deny', 'G-WORKTREE');
+    expect(tool('Write', { file_path: path.join(wt, 'x.md'), content: 'x' }, sub('s2')), 'deny', 'G-WORKTREE');
+  });
+  it('another agent takes a free worktree → allow', () => expect(bash(`cd ${bashPath(wt3)} && ls`, sub('s2')), 'allow'));
+  it('from inside its worktree the main checkout stays foreign → deny', () =>
+    expect(tool('Edit', { file_path: path.join(repo, 'README.md'), old_string: 'a', new_string: 'b' }, { cwd: wt, agent_id: 's1' }), 'deny', 'G-WORKTREE'));
+  it('a reviewer may change into any worktree, but takes none and writes nothing', () => {
+    expect(bash(`cd ${bashPath(wt)} && git diff --stat`, sub('r9', 'reviewer')), 'allow');
+    expect(bash(`cd ${bashPath(wt)} && touch f`, sub('r9', 'reviewer')), 'deny', 'G-REVIEWER');
+    assert.ok(!Object.values(JSON.parse(fs.readFileSync(claims(), 'utf8'))).includes('r9'));
+  });
+  it('the main session is unchanged: a foreign worktree is ask', () =>
+    expect(tool('Write', { file_path: path.join(wt3, 'x.md'), content: 'x' }, { cwd: repo }), 'ask', 'G-WORKTREE'));
+  it('an unreadable claims file → deny, nothing is overwritten', () => {
+    const before = fs.readFileSync(claims(), 'utf8');
+    fs.writeFileSync(claims(), '[broken');
+    try {
+      expect(bash(`cd ${bashPath(wt3)}`, sub('s3')), 'deny', 'G-WORKTREE');
+      assert.equal(fs.readFileSync(claims(), 'utf8'), '[broken');
+    } finally {
+      fs.writeFileSync(claims(), before);
+    }
+  });
+  it('a subagent never edits the claims file silently: G-HARNESS (ask by default, deny with askMode "allow")', () => {
+    expect(tool('Write', { file_path: claims(), content: '{}' }, sub('s1')), 'ask', 'G-HARNESS');
+    const input = { tool_name: 'Write', tool_input: { file_path: claims(), content: '{}' }, ...sub('s1') };
+    const r = spawnSync(process.execPath, [GUARD], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: repo } });
+    const out = `${r.stdout}${r.stderr}`;
+    assert.match(out, /G-HARNESS/);
+    assert.ok(r.status === 2 || /"permissionDecision":"ask"/.test(r.stdout), out);
+  });
 });
 
 describe('G-REVIEWER', () => {

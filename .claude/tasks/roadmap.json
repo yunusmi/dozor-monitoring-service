@@ -402,11 +402,13 @@
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
-        "no new failing harness tests"
+        "no new failing harness tests",
+        "a subagent started in the main checkout may enter the first worktree it touches and no other (claims in .claude/state/worktree-claims.json); a worktree taken by another agent stays foreign; the reviewer may change into any worktree and writes nothing; the main session is unchanged; an unreadable or locked claims file refuses (owner chose this on 2026-12-02)"
       ],
       "evidence": [
         "node --test: 1997 tests, 1980 pass, 15 fail (same 15 as before the change), 2 skipped; powershell.test.mjs 123/123; gate RED because of the 15 pre-existing failures",
-        "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN"
+        "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN",
+        "2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped"
       ],
       "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
       "blockers": [],
@@ -3337,6 +3339,39 @@
       "retries": 2,
       "claimedBy": "agent-T-018",
       "claimedAt": "2026-12-01T14:46:21.636Z"
+    },
+    {
+      "id": "T-099",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Guard: a subagent from the main checkout takes one worktree (found after the restart with hooks on, 2026-12-02)",
+      "agent": "orchestrator",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        ".claude/hooks/lib/policy.mjs",
+        ".claude/hooks/tests/guard.test.mjs",
+        ".claude/hooks/tests/adversarial.test.mjs"
+      ],
+      "status": "NOT_APPLICABLE",
+      "acceptance": [
+        "a subagent started in the main checkout may enter the first worktree it touches and no other",
+        "a worktree taken by another agent stays foreign",
+        "the reviewer may change into any worktree and writes nothing",
+        "the main session is unchanged",
+        "an unreadable or locked claims file refuses",
+        "subagents cannot edit the claims file",
+        "harness tests green",
+        "independent security review"
+      ],
+      "evidence": [
+        "folded into T-002, which owns .claude/hooks"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

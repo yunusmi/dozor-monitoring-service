@@ -1197,7 +1197,8 @@ describe('adversarial: PreToolUse policy', () => {
       ['deny', 'ask', 'NotebookEdit', '@@WT_FEAT@@', '@@WT_OTHER@@/nb.ipynb'],
       ['deny', 'ask', 'Edit', '@@WT_FEAT@@', '@@MAIN@@/apps/x.ts'],
       ['deny', 'ask', 'Edit', '@@WT_FEAT@@', '@@MAIN@@/README.md'],
-      ['deny', 'ask', 'Edit', '@@MAIN@@', '@@WT_FEAT@@/apps/x.ts'],
+      // a subagent started in the main checkout takes the first worktree it enters (claims file), a second one is refused
+      ['allow', 'ask', 'Edit', '@@MAIN@@', '@@WT_FEAT@@/apps/x.ts'],
       ['deny', 'ask', 'Edit', '@@MAIN@@', '@@WT_DEV@@/apps/x.ts'],
       ['deny', 'ask', 'Write', '@@WT_DEV@@', '@@WT_REL@@/apps/x.ts'],
       ['deny', 'ask', 'Edit', '@@WT_FEAT@@/apps/web', '@@WT_OTHER@@/apps/x.ts'],

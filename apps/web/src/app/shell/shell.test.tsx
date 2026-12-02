@@ -1,9 +1,16 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryHistory } from '@tanstack/react-router';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { useEffect } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { createApp } from '../boot';
+import type { PaletteSearchProps } from '../features/contract';
+import { appMessages } from '../i18n/app-messages';
 import { setErrorSink } from '../report';
-import { fixtureLoaders, renderApp, snapshotWithRole, takeUnexpectedErrors, type TestApp } from '../test/helpers';
+import { createFakeBootstrap } from '../session/fake';
+import { fixtureLoaders, installViewport, renderApp, snapshotWithRole, takeUnexpectedErrors, type TestApp } from '../test/helpers';
 
 afterEach(() => {
   cleanup();
@@ -313,6 +320,78 @@ describe('search palette (commands of the features)', () => {
     fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
     await screen.findByRole('combobox');
     expect(screen.getAllByRole('option').map((o) => o.textContent)).not.toContain('Участники и роли');
+  });
+
+  it('keeps group heading ids and option ids separate even when a row key is literally g0', async () => {
+    installViewport(1440);
+    const booted = await createApp({
+      loaders: fixtureLoaders,
+      strict: true,
+      apiBase: '/api/v1',
+      csrf: { strategy: 'none' },
+      timeZonePolicy: 'profile-first',
+      companiesPath: '/me/orgs',
+      bootstrap: createFakeBootstrap({ snapshot: owner }),
+      wsUrl: null,
+      createChannel: undefined,
+      history: createMemoryHistory({ initialEntries: ['/incidents'] }),
+    });
+    const runG0 = vi.fn();
+    function G0SearchProvider({ query, onReport }: PaletteSearchProps) {
+      useEffect(() => {
+        onReport({
+          items: [{ id: 'svc-1', group: 'Сервисы', label: 'svc-1', hint: null, run: () => undefined }],
+          settled: true,
+          answers: query.trim(),
+          failed: false,
+        });
+      }, [query, onReport]);
+      return null;
+    }
+    const registryWithG0 = {
+      ...booted.registry,
+      commands: [
+        { id: 'g0', featureId: 'incidents', label: appMessages.ref('paletteCommands'), action: { kind: 'run' as const, run: runG0 }, minRole: 'viewer' as const },
+      ],
+      paletteSearch: [
+        {
+          featureId: 'incidents',
+          load: () => Promise.resolve({ default: G0SearchProvider }),
+        },
+      ],
+    };
+    render(
+      <App
+        services={{ ...booted.services, registry: registryWithG0 }}
+        queryClient={booted.queryClient}
+        router={booted.router}
+        realtime={null}
+        timeZonePolicy="profile-first"
+        strictI18n
+      />,
+    );
+    await screen.findByRole('heading', { level: 1 });
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const input = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Что вы ищете' });
+    // Typing triggers the entity search so group g0 gets a visible heading, and matches command id='g0' in group g1
+    fireEvent.change(input, { target: { value: 'Команды' } });
+    const group = await screen.findByRole('group', { name: 'Сервисы' });
+    const headingId = group.getAttribute('aria-labelledby');
+    expect(headingId).toBeTruthy();
+    const headingEl = headingId === null ? null : document.getElementById(headingId);
+    expect(headingEl?.textContent).toBe('Сервисы');
+
+    const commandOption = screen.getByRole('option', { name: 'Команды' });
+    expect(commandOption.id).not.toBe(headingId);
+    expect(headingId).toMatch(/-h-g0$/);
+    expect(commandOption.id).toMatch(/-o-g0$/);
+
+    // Move active highlight to the g0 option and confirm aria-activedescendant points at the option, not the heading
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input.getAttribute('aria-activedescendant')).toBe(commandOption.id);
+    expect(document.getElementById(commandOption.id)).toBe(commandOption);
+    expect(document.querySelectorAll(`[id="${headingId}"]`)).toHaveLength(1);
+    expect(document.querySelectorAll(`[id="${commandOption.id}"]`)).toHaveLength(1);
   });
 });
 

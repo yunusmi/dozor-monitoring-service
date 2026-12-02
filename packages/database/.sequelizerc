@@ -1,4 +1,5 @@
-// The connection comes only from `--url` of the db:* scripts. The config file holds no connection and throws when it is loaded.
+// Paths for a direct call of sequelize-cli. The db:* scripts replace this file and pass a generated config of their own; the config named
+// here holds no connection and throws when it is loaded.
 const path = require('node:path');
 
 module.exports = {

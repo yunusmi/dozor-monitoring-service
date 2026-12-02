@@ -7,7 +7,9 @@ import pg from 'pg';
 import type { Sequelize } from 'sequelize';
 import { type CoreModels, defineCoreModels } from '../../models/core/index.ts';
 import { Lease } from '../lease.ts';
-import { AREAS, PACKAGE } from './areas.ts';
+import { AREAS, migrationFiles as migrationFileList, PACKAGE } from './areas.ts';
+
+const migrationFileCount = (): number => migrationFileList().length;
 import { type AppDatabase, createAppDatabase, createSystemDatabase, type DatabaseOptions, type SystemDatabase, uuidv7 } from '../index.ts';
 
 export { migrationFiles, PACKAGE } from './areas.ts';
@@ -117,6 +119,15 @@ export function cli(
   );
   const timedOut = result.error !== undefined ? `\n${result.error.name}: timed out or did not start` : '';
   return { status: result.status, output: `${result.stdout}${result.stderr}${timedOut}` };
+}
+
+/** The scripts take one step back at a time: back until nothing is applied, as often as there are migrations at most. */
+export function undoAll(database: string): void {
+  for (let step = 0; step <= migrationFileCount() + 1; step += 1) {
+    if (!/^up /m.test(cliOk(database, 'db:migrate:status'))) return;
+    cliOk(database, 'db:migrate:undo');
+  }
+  throw new Error(`migrations of ${database} could not all be taken back`);
 }
 
 export function cliOk(database: string, command: string, env: Record<string, string> = {}): string {

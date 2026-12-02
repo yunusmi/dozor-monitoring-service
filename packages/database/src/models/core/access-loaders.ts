@@ -2,18 +2,12 @@
 // column, an outer join without a match or an empty aggregate must never turn into null. The database therefore stores a marker
 // (`scope_kind`), and this file is the only place that produces null, only for the marker 'all'.
 import type { Scope } from '../../client/index.ts';
+import { StoredAccessError } from '../../client/stored-access-error.ts';
 import type { CoreModels } from './index.ts';
 import { ROLES, type SCOPE_KINDS } from './values.ts';
 
+export { StoredAccessError };
 export type EnvScope = readonly string[] | null;
-
-export class StoredAccessError extends Error {
-  override readonly name = 'StoredAccessError';
-
-  constructor() {
-    super('a stored access scope is missing or malformed');
-  }
-}
 
 /** Stored to core. Anything but exactly ('all', []) or ('list', [ids]) throws: no access is better than too much. */
 export function toEnvScope(stored: { readonly scopeKind: unknown; readonly envScope: unknown }): EnvScope {

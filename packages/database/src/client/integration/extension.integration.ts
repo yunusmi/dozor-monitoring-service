@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dumpCatalog } from '../catalog.ts';
-import { cliOk, DATABASES, diskProblem, MAIN, PACKAGE, withClient } from './support.ts';
+import { cliOk, DATABASES, diskProblem, MAIN, PACKAGE, undoAll, withClient } from './support.ts';
 
 const ROOT = path.resolve(PACKAGE, '..', '..');
 let copy = '';
@@ -192,12 +192,14 @@ beforeAll(() => {
 
 afterAll(() => {
   // The migration 0002 is known only to the copy.
-  for (const name of DATABASES) sequelize(name, 'db:migrate:undo:all');
+  for (const name of DATABASES) {
+    for (let step = 0; step < 10 && /^up /m.test(sequelize(name, 'db:migrate:status').output); step += 1) sequelize(name, 'db:migrate:undo');
+  }
   // The links first, so that nothing behind them can be deleted.
   for (const link of links()) if (existsSync(link)) rmdirSync(link);
   rmSync(copy, { recursive: true, force: true });
   for (const name of DATABASES) {
-    cliOk(name, 'db:migrate:undo:all');
+    undoAll(name);
     cliOk(name, 'db:migrate');
   }
 });

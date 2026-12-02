@@ -1,4 +1,4 @@
-import { cliOk, DATABASES, diskProblem, tempBytes, TEMP_BYTES_LIMIT, withClient } from './support.ts';
+import { cliOk, DATABASES, diskProblem, tempBytes, TEMP_BYTES_LIMIT, undoAll, withClient } from './support.ts';
 
 const WATCH_EVERY_MS = 5_000;
 let watch: NodeJS.Timeout | undefined;
@@ -26,7 +26,7 @@ export async function setup(): Promise<void> {
         `The dev stand with the slot database ${database} is needed and not reachable (${String(code)}). See packages/database/README.md.`,
       );
     }
-    cliOk(database, 'db:migrate:undo:all');
+    undoAll(database);
     // A broken earlier run must not be blamed on the migrations.
     const left = await withClient(
       'dozor_owner',

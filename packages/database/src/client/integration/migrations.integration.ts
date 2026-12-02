@@ -8,7 +8,7 @@ import { Sequelize } from 'sequelize';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { dumpCatalog } from '../catalog.ts';
 import { ACCESS, AREAS, migrationHash } from './areas.ts';
-import { asContext, cli, cliOk, connect, DATABASES, failure, MAIN, migrationFiles, PACKAGE, params, type Role, withClient } from './support.ts';
+import { asContext, cli, undoAll, cliOk, connect, DATABASES, failure, MAIN, migrationFiles, PACKAGE, params, type Role, withClient } from './support.ts';
 
 type Run = (sql: string) => Promise<[Record<string, unknown>[], unknown]>;
 type Steps = { up: (string | ((q: Run) => Promise<void>))[]; down: string[] };
@@ -59,7 +59,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     const relations = up1.flatMap((line) => /^relation public (\S+) /.exec(line)?.[1] ?? []);
     const declared = [ACCESS.tables, ACCESS.views ?? {}, ACCESS.sequences ?? {}].flatMap((kind) => Object.keys(kind));
     expect(relations.sort()).toEqual([...new Set([...declared, ...Object.keys(ACCESS.withoutRls)])].filter((n) => !['SequelizeMeta', 'migration_marks'].includes(n)).sort());
-    cliOk(database, 'db:migrate:undo:all');
+    undoAll(database);
     expect(await applied(database)).toEqual([]);
     const empty1 = await dump(database);
     await withClient('dozor_owner', async (owner) => expect((await owner.query(`SELECT to_regclass('public.migration_marks') AS t`)).rows).toEqual([{ t: null }]), database);
@@ -67,7 +67,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     cliOk(database, 'db:migrate');
     const up2 = await dump(database);
     expect(up2).toEqual(up1);
-    cliOk(database, 'db:migrate:undo:all');
+    undoAll(database);
     expect(await dump(database)).toEqual(empty1);
     cliOk(database, 'db:migrate');
     expect(await dump(database)).toEqual(up1);
@@ -111,7 +111,7 @@ describe('a failed migration', () => {
   });
 
   it.each(migrationFiles())('%s failing at its last statement leaves nothing', async (file) => {
-    cliOk(MAIN, 'db:migrate:undo:all');
+    undoAll(MAIN);
     const files = migrationFiles();
     for (const earlier of files.slice(0, files.indexOf(file))) await frame.migration(earlier, stepsOf(earlier)).up(queryInterface());
     const before = await dump();
@@ -374,7 +374,7 @@ describe('sequelize-cli without a URL', () => {
     return spawnSync(process.execPath, [bin, ...args], { cwd: PACKAGE, encoding: 'utf8', env });
   };
 
-  it.each([[['db:migrate']], [['db:migrate:undo:all']], [['db:seed:all']], [['--', 'db:migrate']]])('%j does not connect', async (args) => {
+  it.each([[['db:migrate']], [['db:migrate:undo']], [['db:seed:all']], [['--', 'db:migrate']]])('%j does not connect', async (args) => {
     const before = await dump();
     const result = run(args);
     expect(result.status).not.toBe(0);
@@ -388,6 +388,21 @@ describe('sequelize-cli without a URL', () => {
   });
 });
 
+/** Environment variables for the duration of a step of this test. */
+async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
+  const before = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, key);
+      else process.env[key] = value;
+    }
+  }
+}
+const seeder = () => load(path.join(PACKAGE, 'seeders', '0001-demo.cjs')) as { up: (qi: unknown) => Promise<void>; down: (qi: unknown) => Promise<void> };
+
 describe('seeders', () => {
   let app: pg.Client;
   const org = '01900000-0000-7000-8000-000000000001';
@@ -395,13 +410,13 @@ describe('seeders', () => {
 
   beforeAll(async () => {
     // Companies of other test files would make the seeder refuse (tested below): start from an empty schema.
-    cliOk(MAIN, 'db:migrate:undo:all');
+    undoAll(MAIN);
     cliOk(MAIN, 'db:migrate');
     app = await connect('dozor_app');
   });
   afterAll(async () => {
     await app.end();
-    cliOk(MAIN, 'db:migrate:undo:all');
+    undoAll(MAIN);
     cliOk(MAIN, 'db:migrate');
   });
 
@@ -429,7 +444,8 @@ describe('seeders', () => {
     expect(first.length).toBeGreaterThan(12);
     cliOk(MAIN, 'db:seed:all', development);
     expect(await rows()).toEqual(first);
-    cliOk(MAIN, 'db:seed:undo:all', development);
+    // The scripts have no command to take demo data back: the seeder itself, as sequelize-cli would call it.
+    await withEnv(development, () => seeder().down(queryInterface()));
     expect(await rows()).toEqual([]);
     cliOk(MAIN, 'db:seed:all', development);
     expect(await rows()).toEqual(first);

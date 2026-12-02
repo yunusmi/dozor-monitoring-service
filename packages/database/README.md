@@ -29,11 +29,12 @@ The second command undoes and repeats all migrations on `dozor_t022` and `dozor_
 only names of that form, never `dozor`), so both must belong to the run alone: two runs at the same time need two pairs. Files run one after
 another. Without the stand, or with a slot that is not empty after undoing everything, it fails; it never skips.
 
-Migrations: `db:migrate`, `db:rollback`, `db:seed`, `db:status` with a complete literal `DATABASE_MIGRATION_URL`, role `dozor_owner`, no
-PG* variables, no extra arguments. With a bare `--` sequelize-cli ignores the URL and loads `config/config.cjs`, which throws. Calling the
-`sequelize` binary directly with `--url` goes past the production refusal of the scripts: only the role check of the frame and the password are
-left, so never do it. The demo seeder needs `NODE_ENV=development`, a database on this machine and no other company in it; it can run again
-without a change. `down` drops the data without a question.
+Migrations: `db:migrate`, `db:rollback` (one step), `db:seed`, `db:status` with `DATABASE_MIGRATION_URL` of a local database, role
+`dozor_owner`, no extra arguments; the scripts (`vitest.workspace.ts`, T-020) parse the URL once and pass sequelize-cli a generated config. A
+direct call of the `sequelize` binary loads `config/config.cjs`, which throws; with a connection of its own it goes past the production refusal
+of the scripts, only the role check of the frame and the password are left, so never do it. There is no "undo all" and no undo of seeders: the
+tests take one step back at a time and call the seeder's `down` themselves. The demo seeder needs `NODE_ENV=development`, a database on this
+machine and no other company in it; it can run again without a change. `down` drops the data without a question.
 
 ## Design
 

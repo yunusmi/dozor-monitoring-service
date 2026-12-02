@@ -3607,7 +3607,7 @@
         "apps/web/vite.config.ts",
         "apps/web/src/main.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "R3-1 a role or scope change clears the cache of the company (a page that stays allowed is tested)",
         "m1 a build refuses the demo mode or the fake session in any NODE_ENV (vite.config throws for build) and a bundle check finds no demo marker",
@@ -3620,13 +3620,44 @@
         "minor 10 SignedOutPage offers sign-in"
       ],
       "evidence": [
-        "62f9ad6: R3-1, m1-m7, minor 10; 355 web tests, lint, typecheck, build (agent's report); gate running"
+        "62f9ad6: R3-1, m1-m7, minor 10; 355 web tests, lint, typecheck, build (agent's report); gate running",
+        "merged; 355 web tests run by the reviewer"
       ],
-      "review": null,
+      "review": "accepted; F1-F3 in T-088",
       "blockers": [],
       "retries": 0,
       "claimedBy": "agent-T-089",
       "claimedAt": "2026-12-02T09:46:52.262Z"
+    },
+    {
+      "id": "T-088",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: follow-ups of the T-089 review",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-089"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**",
+        "apps/web/src/app/demo/**",
+        "apps/web/src/app/session/fake.ts",
+        "apps/web/vite.config.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "F1 the demo marker is load-bearing (used by createFakeBootstrap and demoLoaders) and a real build test proves the plugin fails a bundle with a fake import",
+        "the guard reads env files from the config's own directory",
+        "F2 rights remembered per company",
+        "F3 .app-slow styled, SignedOutPage keeps the return address"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

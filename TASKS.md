@@ -20,6 +20,7 @@
 | T-088 | Web: follow-ups of the T-089 review | frontend | T-089 | 🟡 IN_PROGRESS |  |  |
 | T-079 | Tooling test: the config-folder check counts only its own folder (found by the gate of T-089) | backend | T-020 | ⚙️ CONFIGURED | merged; on main 41 tooling tests green; lint and typecheck of packages/database clean (implementer) |  |
 | T-078 | Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095) | backend | T-073 | 🟡 IN_PROGRESS |  |  |
+| T-105 | Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067) | frontend | T-067 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

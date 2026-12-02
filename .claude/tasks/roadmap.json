@@ -2285,7 +2285,9 @@
         "T-073"
       ],
       "owns": [
-        "apps/agent/src/**"
+        "apps/agent/src/**",
+        "apps/agent/package.json",
+        "pnpm-lock.yaml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -3647,13 +3649,14 @@
         "apps/web/src/app/build/**",
         "apps/web/src/app/demo/**",
         "apps/web/src/app/session/fake.ts",
-        "apps/web/vite.config.ts"
+        "apps/web/vite.config.ts",
+        "apps/web/src/app/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "F1 the demo marker is load-bearing (used by createFakeBootstrap and demoLoaders) and a real build test proves the plugin fails a bundle with a fake import",
         "the guard reads env files from the config's own directory",
-        "F2 rights remembered per company",
+        "F2 rights remembered per company (T-089 review F2: App.tsx remembers only the last company, so a role drop in company A while the user is in B leaves A pages cached under the old rights; remember rights per company and clear that company cache when its rights change)",
         "F3 .app-slow styled, SignedOutPage keeps the return address"
       ],
       "evidence": [],
@@ -3715,6 +3718,36 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-02T10:19:24.005Z"
+    },
+    {
+      "id": "T-105",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-067"
+      ],
+      "owns": [
+        "apps/web/src/app/**",
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/search/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ErrorScreen replaces or reuses app NotFoundPage/ForbiddenPage (no duplicate pages)",
+        "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
+        "X6: entity results inside the Ctrl+K palette as in the mockup, or the /search page confirmed by the owner",
+        "optional: ApiClient reads bounded response bodies",
+        "search parser stops at SEARCH_LIMIT"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

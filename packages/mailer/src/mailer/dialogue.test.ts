@@ -347,10 +347,13 @@ describe('the idle time and the greeting time', () => {
           socket.write('220 fake.test\r\n');
         }
         socket.on('close', () => clearInterval(drip));
+        // The end of the body may come in a chunk of its own: it is searched in all that was received.
+        let received = '';
         socket.on('data', (chunk: Buffer) => {
           const text = chunk.toString('latin1');
+          received += text;
           if (/^EHLO/.test(text) && which === 'ehlo') {
-            const line = [...'250 slow and slower\r\n'];
+            const line = [...`250 ${'slow '.repeat(24)}\r\n`];
             const again = setInterval(() => {
               const byte = line.shift();
               if (byte === undefined || socket.destroyed) clearInterval(again);
@@ -359,7 +362,7 @@ describe('the idle time and the greeting time', () => {
           } else if (/^EHLO|^MAIL|^RCPT/.test(text)) socket.write('250 ok\r\n');
           else if (text === 'DATA\r\n') socket.write('354 go\r\n');
           else if (text === 'QUIT\r\n') socket.end('221 bye\r\n');
-          else if (text.endsWith('\r\n.\r\n')) socket.write('250 queued\r\n');
+          else if (received.endsWith('\r\n.\r\n')) socket.write('250 queued\r\n');
         });
       },
     });
@@ -371,11 +374,12 @@ describe('the idle time and the greeting time', () => {
       (error: unknown) => error,
     );
   };
-  // Each answer takes about a second, byte by byte.
+  // The greeting takes about a second byte by byte, the answer to EHLO about six; a byte comes every 50 ms.
   const base = { totalTimeoutMs: 30_000, connectTimeoutMs: 10_000, greetingTimeoutMs: 10_000, idleTimeoutMs: 10_000, closeTimeoutMs: 10_000 };
 
   it('the idle time starts again with every byte', async () => {
-    expect(await slowly('ehlo', { ...base, idleTimeoutMs: 700 })).toBe('sent');
+    // 3 s idle against 50 ms between bytes survives a stalled loop; against an answer of 6 s it holds only if it starts again.
+    expect(await slowly('ehlo', { ...base, idleTimeoutMs: 3000 })).toBe('sent');
   }, 40_000);
 
   it('the greeting time does not', async () => {

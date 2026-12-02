@@ -46,13 +46,18 @@ function flood(socket: net.Socket, chunk: string | Buffer, counter: Counter): vo
   pump();
 }
 
-/** Plays the first steps of a normal server, then hands over. */
+/**
+ * Plays the first steps of a normal server, then hands over. A pattern that ends with `$` is searched in all that was received,
+ * since the end of the body may come in a chunk of its own; the others in the chunk.
+ */
 function speak(socket: net.Socket, steps: ReadonlyArray<[RegExp, (s: net.Socket) => void]>, greeting: (s: net.Socket) => void): void {
   greeting(socket);
+  let received = '';
   socket.on('data', (chunk: Buffer) => {
     const text = chunk.toString('latin1');
+    received += text;
     for (const [pattern, action] of steps) {
-      if (pattern.test(text)) {
+      if (pattern.source.endsWith('$') ? pattern.test(received) : pattern.test(text)) {
         action(socket);
         return;
       }
@@ -223,7 +228,9 @@ describe('a hostile server cannot hang, crash or exhaust memory', () => {
         ok('220 fake.test'),
       ),
     );
-    expect(error).toMatchObject({ outcome: 'unknown', stage: 'data' });
+    expect(error).toMatchObject({ code: 'protocol_error', outcome: 'unknown', stage: 'data' });
+    // The flood really started: the end of the body was seen.
+    expect(counter.written).toBeGreaterThan(0);
     expect(counter.written).toBeLessThan(MAX_WRITTEN);
   });
 

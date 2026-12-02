@@ -127,6 +127,8 @@ async function open(wire: Wire, config: MailerConfig, resolve: () => Promise<str
  * connection closed, the time was up) says nothing and changes nothing.
  * After a success some servers say goodbye with another 2xx. That may also be the answer of an earlier command, so it counts only
  * when nothing but the real goodbye follows it: in a shifted dialogue the decision about the message would still come.
+ * What remains: a server that sends an answer out of turn and then decides later than `closeTimeoutMs` is not caught; no finite
+ * wait can catch it.
  */
 async function inStep(wire: Wire, config: MailerConfig, final: Reply): Promise<boolean> {
   try {

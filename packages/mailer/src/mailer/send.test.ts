@@ -783,12 +783,15 @@ describe('the total deadline', () => {
     const fake = await server({
       raw: (socket) => {
         socket.write('220 fake.test\r\n');
+        // The end of the body may come in a chunk of its own: it is searched in all that was received.
+        let received = '';
         socket.on('data', (chunk: Buffer) => {
           const text = chunk.toString('latin1');
+          received += text;
           if (/^EHLO/i.test(text)) socket.write('250 fake.test\r\n');
           else if (/MAIL FROM/i.test(text) || /RCPT TO/i.test(text)) socket.write('250 ok\r\n');
           else if (/^DATA/i.test(text)) socket.write('354 go\r\n');
-          else if (text.endsWith('\r\n.\r\n')) socket.write('250 queued\r\n');
+          else if (received.endsWith('\r\n.\r\n')) socket.write('250 queued\r\n');
           // QUIT is never answered and the socket stays open
         });
       },

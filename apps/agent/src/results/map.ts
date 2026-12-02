@@ -96,10 +96,11 @@ export function boundedJson(value: unknown): Json {
     let keys = 0;
     for (const key of Object.keys(v)) {
       if (keys >= MAX_KEYS) break;
-      if (key === '__proto__' || key.length === 0 || key.length > 100) continue;
+      const clean = cleanText(key, 100);
+      if (clean === '__proto__' || clean.length === 0 || key.length > 100) continue;
       const item = (v as Record<string, unknown>)[key];
       if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue;
-      out[cleanText(key, 100)] = copy(item, depth + 1);
+      out[clean] = copy(item, depth + 1);
       keys += 1;
     }
     return out;

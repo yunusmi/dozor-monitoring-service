@@ -13,6 +13,7 @@ import {
   isTlsMinVersion,
   isValidTimeout,
   leakForms,
+  loginSecret,
   leaks,
   notAVerdict,
   openTcp,
@@ -88,11 +89,15 @@ export interface RabbitConfig {
   readonly max_ready: number;
   // The check fails when a queue has had no consumers for this many seconds or longer.
   readonly no_consumers_s: number;
+  // https only: whether the certificate is verified, and whether a CA of the tenant replaces the roots of the process.
+  readonly reject_unauthorized: boolean;
+  readonly ca: boolean;
 }
 
-// The value of the `auth` secret, already split by the caller: the documents do not say how a login secret is stored.
+// Resolved values of the secrets the config refers to. `auth` is a `login` secret: `username:password`.
 export interface RabbitSecrets {
-  readonly auth?: { readonly username: string; readonly password: string } | undefined;
+  readonly auth?: string | undefined;
+  readonly ca?: string | undefined;
 }
 
 // Product decisions that are open (Q-47). None of them has a default.
@@ -185,7 +190,7 @@ function refused(field: string, reason: string): { readonly ok: false; readonly 
 export function parseRabbitConfig(raw: unknown): Parsed<RabbitConfig> {
   const parsed = parseRabbitmq(raw);
   if (!parsed.ok) return parsed;
-  const { mgmt_url, vhost, queues, max_ready, no_consumers_s } = parsed.value;
+  const { mgmt_url, vhost, queues, max_ready, no_consumers_s, reject_unauthorized, ca } = parsed.value;
   let url: URL;
   try {
     url = new URL(mgmt_url);
@@ -194,6 +199,7 @@ export function parseRabbitConfig(raw: unknown): Parsed<RabbitConfig> {
   }
   const https = url.protocol === 'https:';
   if (!https && url.protocol !== 'http:') return refused('mgmt_url', 'invalid_scheme');
+  // the contract refuses these already (MgmtUrl, Vhost, the mask); what follows is the second line, should it ever change
   // a query or a fragment cannot be a prefix of a path
   if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '' || url.hostname === '') return refused('mgmt_url', 'invalid_url');
   const port = url.port === '' ? (https ? 443 : 80) : Number(url.port);
@@ -217,6 +223,8 @@ export function parseRabbitConfig(raw: unknown): Parsed<RabbitConfig> {
       queues: queues.replace(/\*{2,}/g, '*'),
       max_ready,
       no_consumers_s,
+      reject_unauthorized,
+      ca: ca !== undefined,
     },
   };
 }
@@ -619,15 +627,9 @@ export function assessQueues(
 }
 
 function credentials(secrets: RabbitSecrets): { readonly username: string; readonly password: string } {
-  const auth = secrets.auth;
-  if (auth === undefined || auth === null || typeof auth !== 'object') throw new RabbitFailure('secret_missing', { field: 'auth' });
-  for (const value of [auth.username, auth.password]) {
-    const state = secretState(value);
-    if (state !== 'ok') throw new RabbitFailure(state, { field: 'auth' });
-  }
-  // Basic authentication ends the user name at the first colon
-  if (auth.username.includes(':')) throw new RabbitFailure('secret_invalid', { field: 'auth' });
-  return auth;
+  const login = loginSecret(secrets.auth);
+  if (login.state !== 'ok') throw new RabbitFailure(login.state, { field: 'auth' });
+  return login;
 }
 
 export async function runRabbit(config: unknown, secrets: RabbitSecrets, options: RabbitRunOptions): Promise<RabbitResult> {
@@ -653,10 +655,16 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
   const scope = new SocketScope();
   try {
     const auth = credentials(secrets);
+    let ca: string | null = null;
+    if (cfg.ca) {
+      const state = secretState(secrets.ca);
+      if (state !== 'ok' || secrets.ca === undefined) throw new RabbitFailure(state === 'ok' ? 'secret_missing' : state, { field: 'ca' });
+      ca = secrets.ca;
+    }
     const basic = Buffer.from(`${auth.username}:${auth.password}`, 'utf8').toString('base64');
     const address = await approveTarget({ host: bareHost(cfg.host), port: cfg.port }, options.dial, deadline);
-    // The contract has neither a CA nor a switch for the verification: https is verified against the roots of the process.
-    const tls: TlsSettings = { host: cfg.host, verify: true, minVersion: options.tlsMinVersion, ca: null, alpn: ['http/1.1'] };
+    // without a CA of the tenant, https is verified against the roots of the process
+    const tls: TlsSettings = { host: cfg.host, verify: cfg.reject_unauthorized, minVersion: options.tlsMinVersion, ca, alpn: ['http/1.1'] };
     const target: Target = {
       cfg,
       address,
@@ -664,7 +672,7 @@ export async function runRabbit(config: unknown, secrets: RabbitSecrets, options
       context: cfg.https ? secureContext(tls) : null,
       tls,
     };
-    if (cfg.https && target.context === null) throw new RabbitFailure('tls_failed');
+    if (cfg.https && target.context === null) throw new RabbitFailure(ca === null ? 'tls_failed' : 'secret_invalid', ca === null ? {} : { field: 'ca' });
 
     // 1. node health
     const health = await get(target, 'health', '/api/health/checks/alarms', Math.min(MAX_HEALTH_BYTES, options.limits.maxResponseBytes), scope, deadline);

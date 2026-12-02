@@ -13,8 +13,8 @@ const DOLLAR = 0x24;
 const CR = 0x0d;
 const LF = 0x0a;
 
-// AUTH, PING and INFO are all this checker may say.
-const ALLOWED_COMMAND = /^\*[12]\r\n\$4\r\n(?:auth|ping|info)\r\n/i;
+// AUTH (with or without a user name), PING and INFO are all this checker may say.
+const ALLOWED_COMMAND = /^(?:\*[23]\r\n\$4\r\nauth|\*1\r\n\$4\r\n(?:ping|info))\r\n/i;
 
 export type ReplyKind = 'status' | 'bulk';
 

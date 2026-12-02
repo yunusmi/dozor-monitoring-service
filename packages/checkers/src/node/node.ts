@@ -3,7 +3,7 @@ import { CONFIGS } from '@dozor/contracts/checks';
 import { beginsLikeScrape, parseExposition } from './exposition.ts';
 import type { NodeState } from './measure.ts';
 import { METRICS, cpuSample, cpuUsage, judgeCpu, measureDisk, measureMemory, readState } from './measure.ts';
-import { parseConfig, problemOf } from './shared/config.ts';
+import { parseConfig, problemOf, secretValue } from './shared/config.ts';
 import { CheckFailure } from './shared/failure.ts';
 import { httpGet } from './shared/http.ts';
 import type { CheckRun, Condition, OutcomeRules } from './shared/result.ts';
@@ -42,7 +42,7 @@ export interface NodeRules {
 }
 
 export interface NodeOptions extends RunOptions {
-  /** Trusted CA for an https url (PEM); null: the built-in roots. The contract has no key for it. */
+  /** Value of the secret the config names in `ca` (PEM, for an https url); null when it names none: the built-in roots. */
   readonly ca: string | null;
   readonly nowMs: number;
   /** `state` of the previous run, null for the first one. Without it CPU is no_data. */
@@ -95,12 +95,13 @@ export async function runNode(rawConfig: unknown, options: NodeOptions): Promise
     const withoutPrevious = oneOf('withoutPreviousSample', rules.withoutPreviousSample, ['no_data', 'skip_cpu']);
     const nowMs = intOption('nowMs', options.nowMs, 0, Number.MAX_SAFE_INTEGER);
     const { config, url } = parse(rawConfig);
-    assertCa(options.ca);
+    const ca = secretValue('ca', config.ca !== undefined, options.ca);
+    assertCa(ca);
 
     const answer = await inScope(options, (scope) =>
       httpGet(scope, {
         url,
-        tls: { ca: options.ca },
+        tls: { ca },
         headers: { accept: 'text/plain;version=0.0.4' },
         maxBodyBytes: MAX_BODY_BYTES,
         begins: beginsLikeScrape,

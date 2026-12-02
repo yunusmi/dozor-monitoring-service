@@ -77,12 +77,13 @@ describe('redis checker', () => {
   });
 
   it('runs with the sample of the contract: thresholds are percent', async () => {
-    const s = await fake({ password: PASSWORD, info: infoText({ keyspace_hits: 80, keyspace_misses: 20, used_memory: 89, maxmemory: 100 }) });
+    // the sample has the ACL user "dozor"
+    const s = await fake({ password: PASSWORD, username: 'dozor', info: infoText({ keyspace_hits: 80, keyspace_misses: 20, used_memory: 89, maxmemory: 100 }) });
     const config = { ...contractSample('redis'), port: s.port };
     const r = await runRedis(config, { password: PASSWORD }, opts());
     expect(r.error).toBeNull();
     expect(r.payload?.hit_rate_pct).toBe(80);
-    const low = await fake({ password: PASSWORD, info: infoText({ keyspace_hits: 79, keyspace_misses: 21 }) });
+    const low = await fake({ password: PASSWORD, username: 'dozor', info: infoText({ keyspace_hits: 79, keyspace_misses: 21 }) });
     const failed = await runRedis({ ...contractSample('redis'), port: low.port }, { password: PASSWORD }, opts());
     expect(failed.error).toEqual({ code: 'hit_rate_low', params: { hit_rate_pct: 79, min_hit_rate: 80 } });
     // 1 is one percent, not everything
@@ -111,7 +112,8 @@ describe('redis checker', () => {
     });
 
     it('sends any password as one argument, whatever bytes it has', async () => {
-      const odd = 'a\r\n*1\r\n$8\r\nFLUSHALL\r\n"пароль" \0 x';
+      // a NUL is refused by the contract (SecretValue)
+      const odd = 'a\r\n*1\r\n$8\r\nFLUSHALL\r\n"пароль" x';
       const s = await fake({ password: odd });
       const r = await runRedis(cfg(s.port, { password: { secret: 'r' } }), { password: odd }, opts());
       expect(r.error).toBeNull();
@@ -137,6 +139,19 @@ describe('redis checker', () => {
       expect(r.error?.code).toBe('auth_not_configured');
       expect(warn).not.toHaveBeenCalled();
     });
+  });
+
+  it('authenticates an ACL user with AUTH user password, and the default user with AUTH password', async () => {
+    const s = await fake({ password: PASSWORD, username: 'monitor' });
+    const r = await runRedis(cfg(s.port, { username: 'monitor', password: { secret: 'r' } }), { password: PASSWORD }, opts());
+    expect(r.error).toBeNull();
+    expect(s.commands[0]).toEqual(['AUTH', 'monitor', PASSWORD]);
+    expect((await runRedis(cfg(s.port, { username: 'other', password: { secret: 'r' } }), { password: PASSWORD }, opts())).error?.code).toBe('auth_failed');
+    expect((await runRedis(cfg(s.port, { password: { secret: 'r' } }), { password: PASSWORD }, opts())).error?.code).toBe('auth_failed');
+    expect(JSON.stringify(r)).not.toContain(PASSWORD);
+    const plain = await fake({ password: PASSWORD });
+    await runRedis(cfg(plain.port, { password: { secret: 'r' } }), { password: PASSWORD }, opts());
+    expect(plain.commands[0]).toEqual(['AUTH', PASSWORD]);
   });
 
   it('names the command an ACL refused', async () => {
@@ -366,7 +381,14 @@ describe('redis checker', () => {
   describe('TLS', () => {
     const tlsCfg = (port: number, extra: Record<string, unknown> = {}): Record<string, unknown> => cfg(port, { host: 'localhost', tls: true, ca: { secret: 'ca' }, ...extra });
 
-    it('a TLS config of the contract works: the server is always verified', async () => {
+    it('verifies unless reject_unauthorized is false, and that is the only way to skip it', async () => {
+      const s = await fake({ tls: true });
+      expect((await runRedis(cfg(s.port, { host: 'wrong.example', tls: true, reject_unauthorized: false }), {}, opts())).error).toBeNull();
+      expect((await runRedis(cfg(s.port, { host: 'wrong.example', tls: true }), {}, opts())).error?.code).toBe('tls_verify_failed');
+      expect((await runRedis(cfg(s.port, { host: 'wrong.example', tls: true, reject_unauthorized: true }), {}, opts())).error?.code).toBe('tls_verify_failed');
+    });
+
+    it('a TLS config of the contract works: the server is verified by default', async () => {
       const s = await fake({ tls: true, password: PASSWORD });
       const good = await runRedis(tlsCfg(s.port, { password: { secret: 'r' } }), { ca: testPki().ca, password: PASSWORD }, opts());
       expect(good.error).toBeNull();
@@ -414,8 +436,12 @@ describe('redis checker', () => {
       ['max_mem_pct', { ...base, max_mem_pct: 101 }],
       ['password', { ...base, password: 'plain-text-password' }],
       // keys the contract does not have
-      ['config', { ...base, username: 'u' }],
-      ['config', { ...base, reject_unauthorized: true }],
+      ['username', { ...base, username: 'u' }],
+      ['username', { ...base, username: 'a b', password: { secret: 'r' } }],
+      ['username', { ...base, username: 'a\u0085', password: { secret: 'r' } }],
+      ['ca', { ...base, ca: { secret: 'c' } }],
+      ['reject_unauthorized', { ...base, reject_unauthorized: 'false' }],
+      ['config', { ...base, surprise: true }],
     ];
     it.each(cases)('rejects a bad %s', async (field, config) => {
       const r = await runRedis(config, {}, opts());
@@ -449,7 +475,12 @@ describe('RedisGuard', () => {
   };
 
   it('lets only AUTH, PING and INFO out, one at a time', () => {
-    for (const text of ['*1\r\n$8\r\nFLUSHALL\r\n', '*2\r\n$4\r\nKEYS\r\n$1\r\n*\r\n', 'PING\r\n', '*3\r\n$4\r\nAUTH\r\n', '']) {
+    for (const command of ['*2\r\n$4\r\nAUTH\r\n$1\r\np\r\n', '*3\r\n$4\r\nauth\r\n$1\r\nu\r\n$1\r\np\r\n', '*1\r\n$4\r\nPING\r\n', '*1\r\n$4\r\ninfo\r\n']) {
+      const guard = new RedisGuard();
+      guard.expect('status');
+      expect(guard.outgoing(Buffer.from(command)).toString()).toBe(command);
+    }
+    for (const text of ['*1\r\n$4\r\nAUTH\r\n', '*4\r\n$4\r\nAUTH\r\n', '*2\r\n$4\r\nPING\r\n$1\r\nx\r\n', '*3\r\n$4\r\nINFO\r\n', '*1\r\n$8\r\nFLUSHALL\r\n', '*2\r\n$4\r\nKEYS\r\n$1\r\n*\r\n', 'PING\r\n', '*3\r\n$4\r\nPING\r\n', '*2\r\n$4\r\nINFO\r\n', '']) {
       const guard = new RedisGuard();
       guard.expect('status');
       expect(() => guard.outgoing(Buffer.from(text)), text).toThrow('bad_response');

@@ -4,7 +4,8 @@ import {
   LIMITS,
   Name,
   NameNotUuid,
-  hasUserinfo,
+  MAX_URL_LENGTH,
+  isBaseAddress,
   NoContent,
   Page,
   ServiceState,
@@ -21,12 +22,8 @@ import {
 
 export const MANAGED_BY = ['terraform'] as const;
 export const ManagedBy = z.enum(MANAGED_BY);
-/** Address of a service in an environment. For `http` a URL, for the other types a host or connection string; the server validates by type. */
-export const BaseUrl = text(2048, 1).check(
-  z.refine((u) => !hasUserinfo(u) && !/^(?!https?:)[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(u), {
-    message: 'no credentials and no connection string: use host[:port] or an http(s) URL',
-  }),
-);
+/** Address of a service in an environment: `host[:port]` (a DNS name, IPv4 or bracketed IPv6) or a strict http(s) URL without credentials. Nothing else (no connection string, no other scheme) is allowed. */
+export const BaseUrl = text(MAX_URL_LENGTH, 1).check(z.refine(isBaseAddress, { message: 'use host[:port] or an http(s) URL without credentials' }));
 
 export const ServiceEnv = z.object({ env_id: Uuid, base_url: BaseUrl.nullable(), enabled: z.boolean() });
 export const SERVICE_DEP_SOURCES = ['manual', 'traffic'] as const;

@@ -1,10 +1,10 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { parseKeyring } from '../keyring/index.ts';
 import { Secret } from '../redact/index.ts';
 import {
-  decrypt, DecryptError, encrypt, EncryptError, envelopeKeyId, MAX_PLAINTEXT_BYTES, reencrypt, type EnvelopeContext,
+  decrypt, DecryptError, encrypt, EncryptError, envelopeKeyId, MAX_PLAINTEXT_BYTES, plaintextProblem, reencrypt, type EnvelopeContext,
 } from './index.ts';
 
 const key1 = randomBytes(32).toString('base64');
@@ -16,7 +16,6 @@ const ITEM = '0190a5b2-7c3d-7e4f-8a1b-000000000001';
 const ENV = '0190a5b2-7c3d-7e4f-8a1b-000000000002';
 
 const base = { purpose: 'secret-value', orgId: ORG, secretId: ITEM, environmentId: ENV } as const;
-const channel = { purpose: 'channel-config', orgId: ORG, channelId: ITEM, field: 'hmac_secret' } as const;
 const VALUE = 'значение \u{1f511} value';
 const secret = new Secret(VALUE);
 
@@ -43,7 +42,6 @@ const contexts: readonly EnvelopeContext[] = [
   base,
   { ...base, environmentId: null },
   { purpose: 'totp-secret', userId: ITEM },
-  channel,
   { purpose: 'heartbeat-token', orgId: ORG, checkId: ITEM },
 ];
 
@@ -97,23 +95,19 @@ describe('format', () => {
     expect(encrypt(keyring, base, new Secret('A'.repeat(64))).includes('AAAA')).toBe(false);
   });
 
-  // A storage format. If this test breaks, values stored earlier cannot be read: add a version, do not update the bytes.
-  it('a stored value of version 1 opens', () => {
-    const fixed = parseKeyring(`k1:active:${Buffer.from(Array.from({ length: 32 }, (_, i) => (i * i * 5 + i * 3 + 1) % 256)).toString('base64')}`);
-    const stored: Readonly<Record<string, string>> = {
-      'secret-value':
-        '01026b31010101010101010101010101998fee7b2f152f0d20124044aa268a4205f7552c2a4458ad975aa875',
-      'totp-secret':
-        '01026b31020202020202020202020202dab01b19897920aea8900c435987d40c115bb9bae02ed070b34bb4e7',
-      'channel-config':
-        '01026b31030303030303030303030303b1f675ee3f501f07c77da9fd5668040f3b8d76176ba9e6c758b30839',
-      'heartbeat-token':
-        '01026b310404040404040404040404049bfee8414240f4073f62a8245e752e0f7740184e0688082bf255e98f',
-    };
-    for (const context of contexts.slice(1)) {
-      const envelope = Buffer.from(stored[context.purpose] ?? '', 'hex');
-      expect(decrypt(fixed, context, envelope).expose()).toBe('known answer');
-    }
+  // A storage format, computed outside this package. If this test breaks, values stored earlier cannot be read: add a version, do
+  // not update the bytes.
+  it.each<[string, EnvelopeContext, string]>([
+    ['secret of an environment', base, '01026b3101010101010101010101010133c17f2fded6aaf3d7e37c61bd8059857732415088d5e833254fc826'],
+    ['secret of all environments', { ...base, environmentId: null },
+      '01026b3102020202020202020202020290433ed188c99275795c5d09a83c350d9c3150a8790ec978afe62990'],
+    ['TOTP secret', { purpose: 'totp-secret', userId: ITEM },
+      '01026b3103030303030303030303030374bee93e1308dcdebf1ca78c18fa4a82f5803a856b5a2c1b0b4027f1'],
+    ['heartbeat token', { purpose: 'heartbeat-token', orgId: ORG, checkId: ITEM },
+      '01026b310404040404040404040404046cae92c051d36163be447bdc6d4d6bc0aae4765f75e3849a4c2b0407'],
+  ])('a stored value of version 1 opens: %s', (_name, context, stored) => {
+    const fixed = parseKeyring(`k1:active:${createHash('sha256').update('dozor test fixture').digest('base64')}`);
+    expect(decrypt(fixed, context, Buffer.from(stored, 'hex')).expose()).toBe('known answer');
   });
 });
 
@@ -194,10 +188,6 @@ describe('binding to the place', () => {
     { ...base, secretId: ENV, environmentId: ITEM },
     { purpose: 'totp-secret', userId: ITEM },
     { purpose: 'totp-secret', userId: ORG },
-    channel,
-    { ...channel, field: 'bot_token' },
-    { ...channel, channelId: OTHER },
-    { ...channel, orgId: OTHER },
     { purpose: 'heartbeat-token', orgId: ORG, checkId: ITEM },
     { purpose: 'heartbeat-token', orgId: OTHER, checkId: ITEM },
     { purpose: 'heartbeat-token', orgId: ORG, checkId: OTHER },
@@ -224,12 +214,6 @@ describe('binding to the place', () => {
     ['environment empty', { ...base, environmentId: '' }],
     ['no environment', { purpose: 'secret-value', orgId: ORG, secretId: ITEM }],
     ['user undefined', { purpose: 'totp-secret' }],
-    ['channel undefined', { ...channel, channelId: undefined }],
-    ['channel without an org', { ...channel, orgId: undefined }],
-    ['field empty', { ...channel, field: '' }],
-    ['field missing', { ...channel, field: undefined }],
-    ['field with a line end', { ...channel, field: 'x\n' }],
-    ['field too long', { ...channel, field: 'x'.repeat(65) }],
     ['check undefined', { purpose: 'heartbeat-token', orgId: ORG }],
     ['heartbeat without an org', { purpose: 'heartbeat-token', checkId: ITEM }],
     ['unknown purpose', { purpose: 'other', orgId: ORG }],
@@ -237,6 +221,77 @@ describe('binding to the place', () => {
   ])('invalid context: %s', (_name, context) => {
     expect((): unknown => Reflect.apply(encrypt, undefined, [keyring, context, secret])).toThrow(new EncryptError('invalid_context'));
     expectRefused(context, encrypt(keyring, base, secret));
+  });
+});
+
+describe('only EncryptError leaves encrypt', () => {
+  const marker = 'marker-of-a-value';
+  const boom = (): never => {
+    throw new Error(marker);
+  };
+  it.each<[string, unknown, unknown, unknown, string]>([
+    ['no context', keyring, undefined, secret, 'invalid_context'],
+    ['null context', keyring, null, secret, 'invalid_context'],
+    ['a string as context', keyring, 'secret-value', secret, 'invalid_context'],
+    ['no keyring', undefined, base, secret, 'invalid_keyring'],
+    ['null keyring', null, base, secret, 'invalid_keyring'],
+    ['a look-alike keyring', { activeKeyId: 'k1', keyIds: ['k1'], has: () => true }, base, secret, 'invalid_keyring'],
+    ['a proxy of a keyring', new Proxy(keyring, {}), base, secret, 'invalid_keyring'],
+    ['a throwing getter of the context', keyring, { get purpose() { return boom(); } }, secret, 'encryption_failed'],
+    ['a throwing getter of an id', keyring, { ...base, get orgId() { return boom(); } }, secret, 'encryption_failed'],
+    ['a throwing proxy as context', keyring, new Proxy({}, { get: boom }), secret, 'encryption_failed'],
+  ])('%s', (_name, ring, context, plaintext, code) => {
+    let caught: unknown;
+    try {
+      Reflect.apply(encrypt, undefined, [ring, context, plaintext]);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught instanceof EncryptError ? caught.code : 'no EncryptError').toBe(code);
+    expect(inspect(caught, { showHidden: true, depth: 9 }).includes(marker)).toBe(false);
+    expect(caught instanceof Error && 'cause' in caught).toBe(false);
+  });
+
+  it('reencrypt: DecryptError for a wrong call', () => {
+    for (const args of [[undefined, base, Buffer.alloc(0)], [keyring, undefined, encrypt(keyring, base, secret)], [keyring, base, undefined]]) {
+      expect(() => Reflect.apply(reencrypt, undefined, args) as unknown).toThrow(DecryptError);
+    }
+  });
+
+  it('envelopeKeyId never throws', () => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const hostile = new Proxy(Buffer.alloc(60, 1), { get: boom, getPrototypeOf: boom });
+    for (const value of [revoked.proxy, hostile]) expect(Reflect.apply(envelopeKeyId, undefined, [value])).toBeNull();
+  });
+});
+
+describe('plaintextProblem', () => {
+  it('agrees with encrypt, exactly at the limit in bytes', () => {
+    const texts = [
+      '', 'a', 'a'.repeat(MAX_PLAINTEXT_BYTES), 'a'.repeat(MAX_PLAINTEXT_BYTES + 1), 'я'.repeat(MAX_PLAINTEXT_BYTES / 2),
+      `${'я'.repeat(MAX_PLAINTEXT_BYTES / 2)}a`, '€'.repeat(MAX_PLAINTEXT_BYTES), '\ud800', `${'a'.repeat(10)}\udc00`,
+    ];
+    const problems = texts.map((text) => plaintextProblem(text));
+    expect(problems).toEqual([null, null, null, 'plaintext_too_large', null, 'plaintext_too_large', 'plaintext_too_large', 'invalid_plaintext', 'invalid_plaintext']);
+    for (const [index, text] of texts.entries()) {
+      let code: string | null = null;
+      try {
+        encrypt(keyring, base, new Secret(text));
+      } catch (error) {
+        code = error instanceof EncryptError ? error.code : 'another error';
+      }
+      expect(code).toBe(problems[index]);
+    }
+  });
+
+  // The contracts allow 65,536 CHARACTERS: the limits differ, and the server must check this one before it writes.
+  it('65,536 characters may be too large', () => {
+    expect(plaintextProblem('я'.repeat(65_536))).toBe('plaintext_too_large');
+  });
+
+  it('a wrong type, also a Secret, is a problem', () => {
+    for (const value of [undefined, null, 1, {}, [], secret, Buffer.from('x')]) expect(plaintextProblem(value)).toBe('invalid_plaintext');
   });
 });
 

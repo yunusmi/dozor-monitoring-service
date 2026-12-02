@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type RefObject } from 'react';
+import { useId, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { cx } from '../internal/cx';
 import { ModalSurface } from '../internal/ModalSurface';
 import './dialog.css';
@@ -39,4 +39,9 @@ export function Dialog({ open, onClose, title, children, actions, role = 'dialog
       {actions !== undefined && <div className="dz-dialog-actions">{actions}</div>}
     </ModalSurface>
   );
+}
+
+/** The softened paragraph of the dialog body (14px, opacity .85). Text only. */
+export function DialogText({ className, ...rest }: HTMLAttributes<HTMLParagraphElement>) {
+  return <p {...rest} className={cx('dz-dialog-text', className)} />;
 }

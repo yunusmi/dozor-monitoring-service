@@ -3575,7 +3575,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every release writes escalationWaits null",
         "lastStepAt in the future trusted only within the clock skew",
@@ -3586,9 +3586,9 @@
       "evidence": [
         "af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report)"
       ],
-      "review": null,
+      "review": "items 1-5 fixed; B-1 blocks: a timer first_notice tells the caller to page step.targets (index 1, or null since T-095/3) instead of step 0",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "agent-T-095",
       "claimedAt": "2026-12-02T09:37:09.743Z"
     },

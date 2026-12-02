@@ -1,6 +1,7 @@
 // Random bearer tokens: `dz_<kind>_` + 43 base62 characters (256 random bits) + 6 base62 characters of checksum.
 // 256 bits cannot be guessed, so a plain SHA-256 is enough for storage; no salt and no slow hash are needed.
 import { randomBytes } from 'node:crypto';
+import { types } from 'node:util';
 import { base62, equalBytes } from '../internal/bytes.ts';
 import { sha256 } from '../internal/primitives.ts';
 import { Secret } from '../redact/secret.ts';
@@ -102,7 +103,7 @@ export function parseToken(input: unknown, ...allowed: readonly [TokenKind, ...T
 /** Compares with the stored hash in constant time. False for any malformed token or hash, never throws. */
 export function verifyToken(input: unknown, kind: TokenKind, storedHash: unknown): boolean {
   const parsed = parseToken(input, kind);
-  return parsed !== null && storedHash instanceof Uint8Array && equalBytes(parsed.hash, storedHash);
+  return parsed !== null && types.isUint8Array(storedHash) && equalBytes(parsed.hash, storedHash);
 }
 
 /** `dz_ci_••••••••7f2a`. Bullets only for anything that is not a token of ours: a part of it could be a secret. */

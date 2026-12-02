@@ -49,6 +49,8 @@ export type AgentDecision =
       // repeats and of the escalation).
       readonly affectedIncidentIds: readonly string[];
       readonly envs: readonly AgentEnvDecision[];
+      // Input that was broken and worked around (a broken escalation gap is armed for now); to be reported.
+      readonly warnings: readonly string[];
     };
 
 // One separate incident per environment when an agent has been silent longer than the threshold (> 60 s).
@@ -83,6 +85,7 @@ export function decideAgentOffline(input: {
     .filter((i) => i.kind === 'check' && i.rootCheckId !== null && agent.checkIds.includes(i.rootCheckId))
     .map((i) => i.id);
   const envs: AgentEnvDecision[] = [];
+  const warnings: string[] = [];
   for (const env of agent.environments) {
     // Matched like the unique index (agent, environment), whatever else the row says: a broken kind must not open a second.
     if (open.some((i) => i.kind !== 'check' && i.agentId === agent.id && i.envId === env.envId)) {
@@ -92,9 +95,10 @@ export function decideAgentOffline(input: {
     const id = input.newIncidentIds.get(env.envId);
     if (id === undefined) return { status: 'invalid', field: 'newIncidentIds' };
     const scope = { windows: input.maintenanceWindows, serviceIds: env.serviceIds, suppressWhen: params.suppressWhen };
-    envs.push(openFor(agent.id, env.envId, id, at, params, input.escalation, isSuppressedForServices(scope, at)));
+    const muted = isSuppressedForServices(scope, at);
+    envs.push(openFor(agent.id, env.envId, id, at, params, input.escalation, muted, warnings));
   }
-  return { status: 'offline', noDataCheckIds: agent.checkIds, affectedIncidentIds, envs };
+  return { status: 'offline', noDataCheckIds: agent.checkIds, affectedIncidentIds, envs, warnings };
 }
 
 function openFor(
@@ -105,8 +109,11 @@ function openFor(
   params: AgentOfflineParams,
   escalation: EscalationGap,
   muted: boolean,
+  warnings: string[],
 ): AgentEnvDecision {
-  const escalateAt = muted ? null : armAfter(escalation, at).escalateAt;
+  const armed = muted ? { escalateAt: null, problem: null } : armAfter(escalation, at);
+  if (armed.problem !== null && !warnings.includes(armed.problem)) warnings.push(armed.problem);
+  const { escalateAt } = armed;
   const incident: Incident = {
     id,
     kind: 'agent_offline',
@@ -123,8 +130,10 @@ function openFor(
     escalated: false,
     escalationLevel: 0,
     lastNotifiedAt: muted ? null : at,
+    lastStepAt: muted ? null : at,
     lastAlertAt: at,
     escalateAt,
+    escalationWaits: null,
     maintenance: muted,
     groupedInto: null,
     openedRoundAt: null,

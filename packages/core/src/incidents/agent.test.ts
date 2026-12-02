@@ -62,6 +62,7 @@ test('offline after more than 60 s: a separate incident per environment, the who
           severity: 'warning',
           startedAt: AT,
           lastNotifiedAt: AT,
+          lastStepAt: AT,
           lastAlertAt: AT,
           escalateAt: AT + 1000,
         }),
@@ -73,6 +74,7 @@ test('offline after more than 60 s: a separate incident per environment, the who
         notify: true,
       },
     ],
+    warnings: [],
   });
 });
 
@@ -88,6 +90,7 @@ test('the no_data checks are returned on every tick, an open incident is not dup
     noDataCheckIds: ['c1', 'c2'],
     affectedIncidentIds: [],
     envs: [{ envId: 'prod', action: 'none', reason: 'already_open' }],
+    warnings: [],
   });
   assert.equal(actions(off({ openIncidents: [agentInc({ status: 'acknowledged' })] })), 'prod:none');
 });
@@ -123,11 +126,11 @@ test("open incidents of the agent's checks are listed while its results are no_d
 test('suppressed only if all services are in a window, or any - by parameter', () => {
   const open = (suppressWhen: AgentOfflineParams['suppressWhen'], maintenanceWindows: MaintenanceWindow[]) => {
     const e = firstOpen(off({ maintenanceWindows, ...gap1000, params: { ...ap, suppressWhen } }));
-    const { maintenance, lastNotifiedAt, escalateAt } = e.incident;
-    return [maintenance, lastNotifiedAt, escalateAt, e.notify, e.events.map((x) => x.type), e.timers.length];
+    const { maintenance, lastNotifiedAt, lastStepAt, escalateAt } = e.incident;
+    return [maintenance, lastNotifiedAt, lastStepAt, escalateAt, e.notify, e.events.map((x) => x.type), e.timers.length];
   };
-  const loud = [false, AT, AT + 1000, true, ['opened', 'notified'], 1];
-  const muted = [true, null, null, false, ['opened'], 0];
+  const loud = [false, AT, AT, AT + 1000, true, ['opened', 'notified'], 1];
+  const muted = [true, null, null, null, false, ['opened'], 0];
   const partial = [window(0, 2_000_000, 'svc-1')];
   assert.deepEqual(open('all_services', partial), loud);
   assert.deepEqual(open('any_service', partial), muted);
@@ -143,6 +146,15 @@ test('F1: a wait of 0 after step 0 is legal, a policy that cannot be loaded or a
   assert.deepEqual(armed({ kind: 'gap', ms: 0 }), [AT, true]);
   assert.deepEqual(armed({ kind: 'unknown' }), [AT, true]);
   assert.deepEqual(armed({ kind: 'gap', ms: NaN }), [AT, true]);
+  // B1: a broken gap is reported, once for all environments; an unknown one is not a fault of the input.
+  const two: AgentRef = {
+    ...agent,
+    environments: [agent.environments[0] ?? { envId: 'prod', serviceIds: [] }, { envId: 'stage', serviceIds: [] }],
+  };
+  const broken = off({ agent: two, escalation: { kind: 'gap', ms: NaN } });
+  assert.deepEqual(broken.status === 'offline' && broken.warnings, ['escalation gap']);
+  const unknown = off({ escalation: { kind: 'unknown' } });
+  assert.deepEqual(unknown.status === 'offline' && unknown.warnings, []);
   assert.deepEqual(armed(none as { kind: 'none' }), [AT, true]);
   assert.deepEqual(armed({ kind: 'none' }), [null, true]);
 });

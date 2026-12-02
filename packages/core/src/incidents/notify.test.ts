@@ -30,7 +30,15 @@ test('repeat: the whole decision moves last_notified_at and never started_at; it
       incidentId: 'inc-1',
       incident: { ...i, lastNotifiedAt: at },
       patch: { lastNotifiedAt: at },
-      expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: null, lastNotifiedAt: last },
+      expect: {
+        status: 'triggered',
+        severity: 'critical',
+        maintenance: false,
+        groupedInto: null,
+        lastNotifiedAt: last,
+        escalateAt: null,
+        lastStepAt: last,
+      },
       events: [{ type: 'notified', at, actorId: null, data: { reason: 'repeat' } }],
       timers: [],
     },
@@ -67,6 +75,25 @@ test('F3: an absorbed incident repeats again, with its own cooldown, as soon as 
   }
   // The cooldown counts from its own last notification, released or not.
   assert.deepEqual(dec({ groupedInto: 'inc-9' }, last + 1000, { root: null }), skip('cooldown', last + 5 * MINUTE_MS));
+});
+
+test('B3: an absorbed incident repeats again as soon as its root only waits - for every mute', () => {
+  for (const escalationWaits of ['window', 'deleted_check', 'no_data', 'label', 'grouped'] as const) {
+    const root = incident({ id: 'inc-9', rootCheckId: 'chk-9', escalateAt: LATER + 1, escalationWaits });
+    assert.equal(what(dec({ groupedInto: 'inc-9' }, LATER, { root })), 'notify', escalationWaits);
+  }
+});
+
+test('I4: an incident lifted while absorbed leaves its step 0 to the timer; a repeat does not skip it', () => {
+  const never = { groupedInto: 'inc-9', lastNotifiedAt: null, lastStepAt: null };
+  assert.deepEqual(dec({ ...never, escalateAt: LATER + 5 }, LATER, { root: null }), skip('first_step_pending', LATER + 5));
+  // Without a timer (no policy) the repeat is its only voice.
+  assert.equal(what(dec({ ...never, escalateAt: null }, LATER, { root: null })), 'notify');
+  // Only an absorbed incident that was never told waits for its timer.
+  assert.equal(what(dec({ ...never, groupedInto: null, escalateAt: LATER + 5 })), 'notify');
+  for (const over of [{ lastNotifiedAt: 5 }, { lastStepAt: 5 }]) {
+    assert.equal(what(dec({ ...never, ...over, escalateAt: LATER + 5 }, LATER, { root: null })), 'notify', JSON.stringify(over));
+  }
 });
 
 test('F5: a last notification from the future does not mute the repeats for good', () => {

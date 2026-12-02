@@ -39,7 +39,15 @@ export interface RepeatInput {
 }
 
 export type RepeatSkip =
-  'resolved' | 'maintenance' | 'grouped' | 'window' | 'acknowledged' | 'deleted_check' | 'no_data' | 'cooldown';
+  | 'resolved'
+  | 'maintenance'
+  | 'grouped'
+  | 'first_step_pending'
+  | 'window'
+  | 'acknowledged'
+  | 'deleted_check'
+  | 'no_data'
+  | 'cooldown';
 
 export type RepeatDecision =
   | { readonly status: 'notify'; readonly change: IncidentChange }
@@ -74,6 +82,9 @@ export function decideRepeatNotification(incident: Incident, input: RepeatInput)
   // Silent only while the incident it is absorbed into carries the alarm (grouping.ts); otherwise it speaks again.
   const release = incident.groupedInto !== null;
   if (release && input.root?.id === incident.groupedInto && carriesFor(input.root, incident, false)) return skip('grouped');
+  // Lifted while absorbed, never told: its timer sends step 0 first (escalation.ts, item 10); a repeat would skip it.
+  const stepZeroOwed = incident.lastStepAt === null && incident.lastNotifiedAt === null && incident.escalateAt !== null;
+  if (release && stepZeroOwed) return skip('first_step_pending', incident.escalateAt);
   const windowEnd = p.muteExistingDuringWindow ? mutedUntil(input.mute, at) : null;
   if (windowEnd !== null) return skip('window', windowEnd);
   if (incident.status === 'acknowledged' && !p.repeatWhenAcknowledged) return skip('acknowledged');
@@ -98,7 +109,16 @@ export function decideRepeatNotification(incident: Incident, input: RepeatInput)
       incidentId: incident.id,
       incident: { ...incident, ...patch },
       patch,
-      expect: expectOf(incident, 'status', 'severity', 'maintenance', 'groupedInto', 'lastNotifiedAt'),
+      expect: expectOf(
+        incident,
+        'status',
+        'severity',
+        'maintenance',
+        'groupedInto',
+        'lastNotifiedAt',
+        'escalateAt',
+        'lastStepAt',
+      ),
       events,
       timers: [],
     },

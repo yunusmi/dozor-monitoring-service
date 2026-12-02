@@ -10,7 +10,8 @@ const RANK: Readonly<Record<string, number>> = { warning: 1, critical: 2 };
 
 // Whether `root` carries the alarm of `own` (group_first_absorb_own): somebody is being paged by it and will be paged
 // further - triggered, not muted (`rootMuted`: the label, or a window that mutes it), not absorbed itself, its timer armed
-// (its plan goes on), and at least as severe. Anything else and the own incident speaks for itself.
+// (its plan goes on) and not only waiting (escalationWaits: a window, a deleted check or missing data muted by a parameter),
+// and at least as severe. Anything else and the own incident speaks for itself.
 export function carriesFor(root: Incident | null, own: Incident, rootMuted: boolean): boolean {
   return (
     root !== null &&
@@ -19,6 +20,7 @@ export function carriesFor(root: Incident | null, own: Incident, rootMuted: bool
     !root.maintenance &&
     root.groupedInto === null &&
     root.escalateAt !== null &&
+    root.escalationWaits === null &&
     (RANK[root.severity] ?? 0) >= (RANK[own.severity] ?? 3)
   );
 }

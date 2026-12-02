@@ -1,9 +1,14 @@
 // Shared shapes of the incident engine. Time is epoch milliseconds, ids are opaque non-empty strings.
-// Two clocks exist and no rule compares them (round.ts only rejects a round that lies in the future): the processing clock (`at`, startedAt, ackedAt, resolvedAt,
-// lastNotifiedAt, escalateAt, maintenance windows) and the round clock (Round.at, openedRoundAt, closedRoundAt, RoundCursor).
+// Two clocks exist and no rule compares them (round.ts only rejects a round that lies in the future): the processing clock
+// (`at`, startedAt, ackedAt, resolvedAt, lastNotifiedAt, lastStepAt, escalateAt, maintenance windows) and the round clock
+// (Round.at, openedRoundAt, closedRoundAt, RoundCursor).
 export type Severity = 'warning' | 'critical';
 export type IncidentStatus = 'triggered' | 'acknowledged' | 'resolved';
 export type IncidentKind = 'check' | 'agent_offline';
+
+// Why an armed escalation timer only waits instead of paging: the label, a window, a deleted check or missing data (each
+// muted by a parameter), or an absorbed incident whose root carries the alarm. null = it pages when it is due.
+export type EscalationWait = 'label' | 'window' | 'deleted_check' | 'no_data' | 'grouped';
 
 export interface Incident {
   readonly id: string;
@@ -22,11 +27,16 @@ export interface Incident {
   // 0-based index of the last escalation step sent in the whole plan; 0 = only the opening notification (see escalation.ts).
   readonly escalationLevel: number;
   readonly lastNotifiedAt: number | null;
+  // When the step `escalationLevel` was really sent (step 0: the opening or lift notification); null = step 0 is not sent
+  // yet (a labelled incident). The next step is due at lastStepAt + the wait after that step, whatever escalateAt says.
+  readonly lastStepAt: number | null;
   readonly lastAlertAt: number | null;
   readonly escalateAt: number | null;
+  // Set while the armed timer only waits (rearm with a mute), cleared when it pages, stops or the incident is lifted.
+  readonly escalationWaits: EscalationWait | null;
   // The "maintenance" label: opened inside a suppressing window, nobody was notified.
   readonly maintenance: boolean;
-  // The own incident of a check whose failure is now carried by this dependency incident: its timers and repeats are off.
+  // The own incident of a check whose failure is now carried by this dependency incident: no repeats, its timer only waits.
   readonly groupedInto: string | null;
   // Round clock: the round that opened the incident and the newest round known when it was closed. null for agent incidents.
   readonly openedRoundAt: number | null;
@@ -66,7 +76,9 @@ export type PatchKey =
   | 'escalated'
   | 'escalationLevel'
   | 'escalateAt'
+  | 'escalationWaits'
   | 'lastNotifiedAt'
+  | 'lastStepAt'
   | 'lastAlertAt'
   | 'severity'
   | 'maintenance'
@@ -81,16 +93,24 @@ export type IncidentPatch = { -readonly [K in PatchKey]?: Incident[K] };
 // An absent key is not compared. Zero rows updated is a conflict, and a conflict means "reload and decide again": roll back
 // everything, send nothing, read the rows anew and call the decision with them. It is never "drop it" and never "re-apply".
 // A database deadlock or serialization error is a conflict too.
-//   ack, resolve         status
-//   repeat               status, severity, maintenance, groupedInto, lastNotifiedAt
-//   escalate, stop,      status, escalationLevel, escalateAt, maintenance, groupedInto, lastNotifiedAt
-//   rearm
-//   lift                 the same as escalate
-//   update, group (root) status, severity, maintenance, groupedInto;
-//                        with a notification also escalationLevel, escalateAt, lastNotifiedAt
-//   absorb (own row)     status, severity, escalateAt, groupedInto, lastNotifiedAt
+//   ack, resolve           status
+//   repeat                 status, severity, maintenance, groupedInto, lastNotifiedAt, escalateAt, lastStepAt
+//   escalate, rearm, stop  status, escalationLevel, escalateAt, escalationWaits, lastStepAt, maintenance, groupedInto,
+//                          lastNotifiedAt
+//   lift                   the same as escalate
+//   update, group (root)   status, severity, maintenance, groupedInto, escalateAt, escalationWaits;
+//                          with a notification also escalationLevel, lastNotifiedAt, lastStepAt
+//   absorb, release (own)  status, severity, groupedInto (release of a never notified incident: as with a notification)
 export type ExpectKey =
-  'status' | 'severity' | 'escalationLevel' | 'escalateAt' | 'lastNotifiedAt' | 'maintenance' | 'groupedInto';
+  | 'status'
+  | 'severity'
+  | 'escalationLevel'
+  | 'escalateAt'
+  | 'escalationWaits'
+  | 'lastNotifiedAt'
+  | 'lastStepAt'
+  | 'maintenance'
+  | 'groupedInto';
 export type Expect = { readonly [K in ExpectKey]?: Incident[K] };
 
 export function expectOf(i: Incident, ...keys: readonly ExpectKey[]): Expect {
@@ -137,7 +157,9 @@ const COLUMN: { readonly [K in keyof Incident]?: (v: unknown) => boolean } = {
   status: (v) => oneOf(v, 'triggered', 'acknowledged', 'resolved'),
   startedAt: isFiniteNumber,
   lastNotifiedAt: (v) => isNullOr(v, isFiniteNumber),
+  lastStepAt: (v) => isNullOr(v, isFiniteNumber),
   escalateAt: (v) => isNullOr(v, isFiniteNumber),
+  escalationWaits: (v) => v === null || oneOf(v, 'label', 'window', 'deleted_check', 'no_data', 'grouped'),
   openedRoundAt: (v) => isNullOr(v, isFiniteNumber),
   escalationLevel: (v) => isCount(v, 0),
   maintenance: isBool,
@@ -158,7 +180,9 @@ export const SPEAKING: readonly (keyof Incident)[] = [
   'severity',
   'escalationLevel',
   'escalateAt',
+  'escalationWaits',
   'lastNotifiedAt',
+  'lastStepAt',
   'maintenance',
   'groupedInto',
 ];
@@ -169,8 +193,7 @@ export function isValidIncident(i: Incident): boolean {
 
 // Clocks of two hosts may disagree by this much; an instant further in the future than that is a broken one.
 export const MAX_CLOCK_SKEW_MS = 10 * MINUTE_MS;
-// The longest wait between two escalation steps (core/oncall: a delay or a pause of at most 1440 minutes). An escalate_at
-// further away than that (and the skew) is broken and is treated as due.
+// The longest wait between two escalation steps (core/oncall: a delay or a pause of at most 1440 minutes).
 export const MAX_ESCALATION_WAIT_MS = DAY_MS;
 
 // What the escalation policy says about the wait after the step that is being sent (index 0 at an opening or a lift):
@@ -178,7 +201,8 @@ export const MAX_ESCALATION_WAIT_MS = DAY_MS;
 //  - "gap": wait this long, 0 included (core/oncall gives it);
 //  - "unknown": the policy could not be loaded or is stale or invalid. The decision is made anyway (an escalation problem
 //    never stops an incident from opening or closing): the timer is armed for "now", and the timer path asks for the policy
-//    again and leaves the timer due while it still fails (see escalation.ts, item 6).
+//    again. Once it gets it, it waits until lastStepAt + the real wait after step 0 (EscalationStep.afterMs) before it pages
+//    step 1, so a policy outage never pages two levels at once (see escalation.ts, item 6).
 export type EscalationGap =
   { readonly kind: 'none' } | { readonly kind: 'gap'; readonly ms: number } | { readonly kind: 'unknown' };
 

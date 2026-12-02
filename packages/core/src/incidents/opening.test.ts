@@ -67,8 +67,10 @@ test('a tripped failed run opens a new incident: every field, events, timer, ale
       escalated: false,
       escalationLevel: 0,
       lastNotifiedAt: NOW,
+      lastStepAt: NOW,
       lastAlertAt: NOW,
       escalateAt: NOW + 300_000,
+      escalationWaits: null,
       maintenance: false,
       groupedInto: null,
       openedRoundAt: 2000,
@@ -97,7 +99,14 @@ test('an open incident of the same check/env: last_alert and the alert row, star
       incidentId: 'inc-1',
       incident: { ...own, lastAlertAt: NOW },
       patch: { lastAlertAt: NOW },
-      expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: null, escalateAt: null },
+      expect: {
+        status: 'triggered',
+        severity: 'critical',
+        maintenance: false,
+        groupedInto: null,
+        escalateAt: null,
+        escalationWaits: null,
+      },
       events: [],
       timers: [],
     },
@@ -142,7 +151,14 @@ test('a failed dependency in the same environment: grouped, the whole decision',
       incidentId: 'inc-db',
       incident: { ...root, lastAlertAt: NOW },
       patch: { lastAlertAt: NOW },
-      expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: null, escalateAt: NOW + 100_000 },
+      expect: {
+        status: 'triggered',
+        severity: 'critical',
+        maintenance: false,
+        groupedInto: null,
+        escalateAt: NOW + 100_000,
+        escalationWaits: null,
+      },
       events: [groupedEvent],
       timers: [],
     },
@@ -405,7 +421,14 @@ test('F3: when the dependency incident is gone and the check still fails, the ow
     incidentId: 'inc-own',
     incident: { ...absorbed, groupedInto: null, lastAlertAt: NOW },
     patch: { lastAlertAt: NOW, groupedInto: null },
-    expect: { status: 'triggered', severity: 'critical', maintenance: false, groupedInto: 'inc-db', escalateAt: NOW - 5 },
+    expect: {
+      status: 'triggered',
+      severity: 'critical',
+      maintenance: false,
+      groupedInto: 'inc-db',
+      escalateAt: NOW - 5,
+      escalationWaits: null,
+    },
     events: [{ type: 'note', at: NOW, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-db' } }],
     timers: [],
   });
@@ -425,8 +448,8 @@ const rootWindow = { maintenanceWindows: [window(NOW - 10, NOW + 10, 'svc-db')] 
 test('maintenance with suppress_alerts: opened with the label, nobody notified, no escalation', () => {
   const o = as(decide(inWindow), 'open');
   assert.deepEqual(
-    [o.incident.maintenance, o.incident.lastNotifiedAt, o.incident.escalateAt, o.timers, o.notify],
-    [true, null, null, [], false],
+    [o.incident.maintenance, o.incident.lastNotifiedAt, o.incident.lastStepAt, o.incident.escalateAt, o.timers, o.notify],
+    [true, null, null, null, [], false],
   );
   assert.deepEqual(o.events, [
     { type: 'opened', at: NOW, actorId: null, data: { checkId: 'chk-1', severity: 'critical', maintenance: true } },
@@ -501,7 +524,9 @@ test('Q-16: raise on the same incident, quietly or with an immediate notificatio
     groupedInto: null,
     escalationLevel: 0,
     escalateAt: NOW + 100_000,
+    escalationWaits: null,
     lastNotifiedAt: 1_000_000,
+    lastStepAt: 1_000_000,
   });
   assert.equal(loud.change.incident.severity, 'critical');
 });
@@ -582,6 +607,85 @@ test('N1/Q-28: a critical check that newly failed in a warning or acknowledged r
   assert.deepEqual(wake(db({ status: 'acknowledged' }), done), [false, 'done', 'done']);
   // Another check of the same incident is another newly failed check.
   assert.deepEqual(wake(db({ status: 'acknowledged' }), { alerts: [row('inc-db', 'done', 'chk-2')] }), [true, null, 'done']);
+});
+
+test("B3/F7: a root whose timer only waits is quiet and carries nobody's alarm - for every mute", () => {
+  for (const escalationWaits of ['window', 'deleted_check', 'no_data', 'label', 'grouped'] as const) {
+    const root = db({ escalationWaits });
+    // A newly failed critical check wakes somebody once.
+    assert.deepEqual(wake(root), [true, null, 'done'], escalationWaits);
+    // An own critical incident is not absorbed into it; one absorbed before is released.
+    assert.deepEqual(ownChange(own(), root), ['unchanged', false, 'done'], escalationWaits);
+    assert.deepEqual(ownChange(own({ groupedInto: 'inc-db' }), root), [null, false, 'done'], escalationWaits);
+  }
+});
+
+test('I4: released by a round, an incident that was lifted while absorbed sends its step 0 and arms the wait after it', () => {
+  const never = own({ groupedInto: 'inc-db', lastNotifiedAt: null, lastStepAt: null, escalateAt: NOW + 50_000 });
+  const o = as(decide({ openIncidents: [never] }), 'update');
+  assert.deepEqual(
+    [o.notify, o.change.patch],
+    [
+      true,
+      {
+        lastAlertAt: NOW,
+        groupedInto: null,
+        lastStepAt: NOW,
+        escalateAt: NOW + 300_000,
+        escalationWaits: null,
+        lastNotifiedAt: NOW,
+      },
+    ],
+  );
+  assert.deepEqual(
+    o.change.events.map((e) => e.data),
+    [{ kind: 'released', rootIncidentId: 'inc-db' }, { reason: 'first_notice' }],
+  );
+  assert.deepEqual(o.change.timers, [
+    { kind: 'cancel', incidentId: 'inc-own', name: 'escalate' },
+    { kind: 'schedule', incidentId: 'inc-own', name: 'escalate', at: NOW + 300_000, index: 1 },
+  ]);
+  // Through a root that stopped carrying it, in absorb mode: the group decision carries the own change and notifies.
+  const g = as(
+    decide({ openIncidents: [never, db({ status: 'acknowledged', escalateAt: null })], dependency, ...absorbOwn }),
+    'group',
+  );
+  assert.deepEqual(
+    [g.notify, g.own?.events.map((e) => e.data)],
+    [true, [{ kind: 'released', rootIncidentId: 'inc-db' }, { reason: 'first_notice' }]],
+  );
+  assert.deepEqual(g.own?.expect, {
+    status: 'triggered',
+    groupedInto: 'inc-db',
+    lastNotifiedAt: null,
+    lastStepAt: null,
+    escalateAt: NOW + 50_000,
+  });
+  // A broken gap is armed for now and reported.
+  const broken = decideRound(input({ openIncidents: [never], escalation: { kind: 'gap', ms: NaN } }));
+  assert.deepEqual(broken.status === 'decided' && broken.warnings, ['escalation gap']);
+  // No policy: step 0 alone, the old timer is cancelled.
+  const noPolicy = as(decide({ openIncidents: [never], escalation: { kind: 'none' } }), 'update');
+  assert.deepEqual(
+    [noPolicy.change.patch.escalateAt, noPolicy.change.timers],
+    [null, [{ kind: 'cancel', incidentId: 'inc-own', name: 'escalate' }]],
+  );
+  // A raise in the same round is made, but the first notice is the one message.
+  const raised = as(decide({ openIncidents: [{ ...never, severity: 'warning' }], ...P(raise(true)) }), 'update');
+  assert.deepEqual(
+    [raised.change.patch.severity, raised.change.events.filter((e) => e.type === 'notified').map((e) => e.data)],
+    ['critical', [{ reason: 'first_notice' }]],
+  );
+  // A row with a notification or a sent step owes no step 0.
+  for (const over of [{ lastNotifiedAt: 5 }, { lastStepAt: 5 }]) {
+    const o3 = as(decide({ openIncidents: [{ ...never, ...over }] }), 'update');
+    assert.deepEqual([o3.notify, o3.change.patch.lastStepAt], [false, undefined], JSON.stringify(over));
+  }
+  // Acknowledged or still labelled: no step 0 is owed by the release.
+  for (const over of [{ status: 'acknowledged', escalateAt: null }, { maintenance: true }] as const) {
+    const o2 = decideRound(input({ openIncidents: [{ ...never, ...over }] }));
+    assert.equal(o2.status === 'decided' && 'change' in o2.outcome && o2.outcome.notify, false, JSON.stringify(over));
+  }
 });
 
 test('F7: a critical root that is not escalating any more (plan ended, or no policy) wakes nobody by itself: once per check', () => {

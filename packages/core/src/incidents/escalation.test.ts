@@ -18,6 +18,8 @@ const fullExpect = {
   status: 'triggered',
   escalationLevel: 0,
   escalateAt: DUE,
+  escalationWaits: null,
+  lastStepAt: 1_000_000,
   maintenance: false,
   groupedInto: null,
   lastNotifiedAt: 1_000_000,
@@ -25,7 +27,14 @@ const fullExpect = {
 
 test('timer: the whole decision - flag, index, notified time, next timer, preconditions', () => {
   const i = armed();
-  const patch = { escalated: true, escalationLevel: 1, escalateAt: DUE + 600_000, lastNotifiedAt: DUE };
+  const patch = {
+    escalated: true,
+    escalationLevel: 1,
+    escalateAt: DUE + 600_000,
+    escalationWaits: null,
+    lastNotifiedAt: DUE,
+    lastStepAt: DUE,
+  };
   assert.deepEqual(run(), {
     kind: 'changed',
     incidentId: 'inc-1',
@@ -45,15 +54,15 @@ test('timer: the whole decision - flag, index, notified time, next timer, precon
 });
 
 test('timer: the last step of the plan clears the timer', () => {
-  const r = run({}, { step: { index: 1, gapMs: null } });
+  const r = run({}, { step: { index: 1, afterMs: 300_000, gapMs: null } });
   assert.equal(r.kind === 'changed' && r.patch.escalateAt, null);
   assert.deepEqual(r.kind === 'changed' && r.timers, [{ kind: 'cancel', incidentId: 'inc-1', name: 'escalate' }]);
 });
 
 test('N10: a gap of 0 is legal, the next step is due at once', () => {
-  const r = run({}, { step: { index: 1, gapMs: 0 } });
+  const r = run({}, { step: { index: 1, afterMs: 300_000, gapMs: 0 } });
   assert.equal(r.kind === 'changed' && r.patch.escalateAt, DUE);
-  const next = r.kind === 'changed' ? escalate(r.incident, escalateInput({ step: { index: 2, gapMs: 600_000 } })) : r;
+  const next = r.kind === 'changed' ? escalate(r.incident, escalateInput({ step: { index: 2, afterMs: 0, gapMs: 600_000 } })) : r;
   assert.equal(what(next), 'changed');
 });
 
@@ -70,7 +79,7 @@ test('N10: the index is global and 0-based - a second cycle is not mistaken for 
   assert.deepEqual(seen, [[1, 1_900_000], [2, 2_200_000], [3, null], [3, null]]); // prettier-ignore
   assert.equal(world.count('escalation'), 3);
   // Passing the 1-based level of the second cycle instead of the index loses the step: it looks like an old one.
-  const level1 = escalate(armed({ escalationLevel: 1 }), escalateInput({ step: { index: 1, gapMs: null } }));
+  const level1 = escalate(armed({ escalationLevel: 1 }), escalateInput({ step: { index: 1, afterMs: 300_000, gapMs: null } }));
   assert.equal(what(level1), 'no_change:already_applied');
 });
 
@@ -80,7 +89,7 @@ test('timer redelivery: the step is already taken', () => {
 });
 
 test('a skipped index is a typed error', () => {
-  const r = run({}, { step: { index: 2, gapMs: null } });
+  const r = run({}, { step: { index: 2, afterMs: 0, gapMs: null } });
   const error = { code: 'index_mismatch', action: 'escalate', from: 'triggered', field: 'step.index' };
   assert.deepEqual(r, { kind: 'error', error });
 });
@@ -153,7 +162,7 @@ test('N3: a labelled incident waits for the window, then for the lift, or stops 
     reason: 'label_kept',
     incidentId: 'inc-1',
     incident: { ...i, escalateAt: null },
-    patch: { escalateAt: null },
+    patch: { escalateAt: null, escalationWaits: null },
     expect: { ...fullExpect, maintenance: true },
     events: [],
     timers: [{ kind: 'cancel', incidentId: 'inc-1', name: 'escalate' }],
@@ -240,6 +249,84 @@ test('F5: an escalate_at further away than any wait can be is broken and is due 
   assert.deepEqual(pair(run({ escalateAt: far })), ['not_due', far]);
 });
 
+test('B1: a timer armed for "now" (policy unknown at the opening) waits the real wait after step 0 before step 1', () => {
+  // Opened at 1_000_000 with an unknown policy: the timer is armed for 1_000_000. The policy loads, step 1 waits 300_000.
+  const early = armed({ escalateAt: 1_000_000 });
+  assert.deepEqual(pair(escalate(early, escalateInput({ at: 1_000_010 }))), ['not_due', 1_300_000]);
+  assert.equal(what(escalate(early, escalateInput({ at: 1_300_000 }))), 'changed');
+  // The same after a step: step 2 waits its gap after the real send of step 1.
+  const after = armed({ escalationLevel: 1, lastStepAt: 2_000_000, escalateAt: 2_000_000 });
+  const step2 = { index: 2, afterMs: 600_000, gapMs: null };
+  assert.deepEqual(pair(escalate(after, escalateInput({ at: 2_000_001, step: step2 }))), ['not_due', 2_600_000]);
+  assert.equal(what(escalate(after, escalateInput({ at: 2_600_000, step: step2 }))), 'changed');
+  // A last step further ahead than any wait is broken and not trusted: the timer instant rules.
+  const future = armed({ lastStepAt: DUE + 86_400_001 });
+  assert.equal(what(escalate(future, escalateInput())), 'changed');
+});
+
+test('B1 (minor): a worker whose clock is behind does not fire a legitimate one-day wait early', () => {
+  // The step was sent at 5_000_000 (another worker's clock), its timer is a day later; this worker's clock is an hour behind.
+  const day = armed({ lastStepAt: 5_000_000, escalateAt: 5_000_000 + 86_400_000 });
+  assert.deepEqual(pair(escalate(day, escalateInput({ at: 5_000_000 - 3_600_000 }))), ['not_due', 5_000_000 + 86_400_000]);
+  // Far beyond any wait after the last step: broken, replaced by the real due time of the step.
+  const broken = armed({ lastStepAt: 5_000_000, escalateAt: 5_000_000 + 86_400_000 + 10 * 60_000 + 1 });
+  assert.deepEqual(pair(escalate(broken, escalateInput({ at: 5_000_000 }))), ['not_due', 5_300_000]);
+  assert.equal(what(escalate({ ...broken, escalateAt: 5_300_000 }, escalateInput({ at: 5_300_000 }))), 'changed');
+});
+
+test('B3: a re-arm with a mute records why the timer waits; paging, stopping and lifting clear it', () => {
+  const waits = (r: EscalateResult) =>
+    r.kind === 'rearm' || r.kind === 'stop' || r.kind === 'changed' ? r.patch.escalationWaits : what(r);
+  assert.equal(waits(run({}, { mute: scope([window(DUE - 10, DUE + 500)]) })), 'window');
+  assert.equal(waits(run({ maintenance: true })), 'label');
+  assert.equal(waits(run({}, { checkDeleted: true, ...with_({ whileDeletedCheck: 'mute' }) })), 'deleted_check');
+  assert.equal(waits(run({}, { checkNoData: true, ...with_({ whileNoData: 'mute' }) })), 'no_data');
+  assert.equal(waits(run({ groupedInto: 'inc-9' }, { root: root9() })), 'grouped');
+  // Not due is no mute: what was recorded stays.
+  assert.equal(waits(run({ escalationWaits: 'window' }, { at: DUE - 1 })), undefined);
+  assert.equal(waits(run({ escalationWaits: 'window' })), null);
+  assert.equal(waits(run({ escalationWaits: 'window' }, { step: null })), null);
+});
+
+test("B3: a root whose timer only waits carries nobody's alarm - for every mute", () => {
+  for (const escalationWaits of ['window', 'deleted_check', 'no_data', 'label', 'grouped'] as const) {
+    const r = run({ groupedInto: 'inc-9' }, { root: root9({ escalationWaits }) });
+    assert.equal(what(r), 'changed', escalationWaits);
+    assert.equal(r.kind === 'changed' && r.patch.groupedInto, null, escalationWaits);
+  }
+});
+
+test('I4: an incident lifted while absorbed sends its step 0 when it is released, then the plan from step 1', () => {
+  const never = { groupedInto: 'inc-9', lastNotifiedAt: null, lastStepAt: null };
+  const r = run(never, { root: null });
+  assert.deepEqual(r.kind === 'changed' && [r.patch, r.events, r.notify, r.incident.escalationLevel], [
+    { escalateAt: DUE + 300_000, escalationWaits: null, lastNotifiedAt: DUE, lastStepAt: DUE, groupedInto: null },
+    [
+      { type: 'note', at: DUE, actorId: null, data: { kind: 'released', rootIncidentId: 'inc-9' } },
+      { type: 'notified', at: DUE, actorId: null, data: { reason: 'first_notice' } },
+    ],
+    true,
+    0,
+  ]);
+  assert.deepEqual(r.kind === 'changed' && r.timers[1], schedule(DUE + 300_000));
+  // Still absorbed: it waits like any absorbed incident.
+  assert.equal(what(run(never, { root: root9() })), 'rearm:grouped');
+  // Only "never told" means step 0 is owed: a row with a notification or a sent step takes step 1.
+  for (const over of [{ lastNotifiedAt: 5 }, { lastStepAt: 5 }]) {
+    const s = run({ ...never, ...over }, { root: null });
+    assert.equal(s.kind === 'changed' && s.incident.escalationLevel, 1, JSON.stringify(over));
+  }
+  // Not absorbed and never told (no lift): its step 0 goes out too, without a release note.
+  const plain = run({ lastNotifiedAt: null, lastStepAt: null });
+  assert.deepEqual(plain.kind === 'changed' && plain.events.map((e) => e.data), [{ reason: 'first_notice' }]);
+});
+
+test('B1: a last step exactly one wait ahead is still trusted; one more ms is broken', () => {
+  const ahead = (lastStepAt: number) => escalate(armed({ lastStepAt, escalateAt: DUE }), escalateInput());
+  assert.deepEqual(pair(ahead(DUE + 86_400_000)), ['not_due', DUE + 86_400_000 + 300_000]);
+  assert.equal(what(ahead(DUE + 86_400_001)), 'changed');
+});
+
 test('N2: the timer never runs on an acknowledged incident, whatever the parameters and the instant', () => {
   for (const manualWhenAcknowledged of ['allow', 'refuse'] as const) {
     for (const escalateAt of [DUE, null]) {
@@ -255,7 +342,7 @@ test('N2: manual escalation needs neither a due time nor a timer', () => {
   const early = run({}, { at: DUE - 200_000, trigger: manual });
   const at = DUE - 200_000;
   assert.deepEqual(early.kind === 'changed' && [early.patch, early.timers, early.expect], [
-    { escalated: true, escalationLevel: 1, escalateAt: at + 600_000, lastNotifiedAt: at },
+    { escalated: true, escalationLevel: 1, escalateAt: at + 600_000, escalationWaits: null, lastNotifiedAt: at, lastStepAt: at },
     [
       { kind: 'cancel', incidentId: 'inc-1', name: 'escalate' },
       { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: at + 600_000, index: 2 },
@@ -320,12 +407,15 @@ test('N11: every number and enum is validated, a missing one is a typed error th
     [{ trigger: { kind: 'cron' as 'timer' } }, 'trigger.kind'],
     [{ trigger: { kind: 'manual', actorId: '' } }, 'trigger.actorId'],
     [{ step: none as null }, 'step.index'],
-    [{ step: { index: 0, gapMs: 1 } }, 'step.index'],
-    [{ step: { index: NaN, gapMs: 1 } }, 'step.index'],
-    [{ step: { index: 1, gapMs: -1 } }, 'step.gapMs'],
-    [{ step: { index: 1, gapMs: NaN } }, 'step.gapMs'],
-    [{ step: { index: 1, gapMs: Infinity } }, 'step.gapMs'],
-    [{ step: { index: 1, gapMs: none as null } }, 'step.gapMs'],
+    [{ step: { index: 0, afterMs: 1, gapMs: 1 } }, 'step.index'],
+    [{ step: { index: NaN, afterMs: 1, gapMs: 1 } }, 'step.index'],
+    [{ step: { index: 1, afterMs: -1, gapMs: 1 } }, 'step.afterMs'],
+    [{ step: { index: 1, afterMs: NaN, gapMs: 1 } }, 'step.afterMs'],
+    [{ step: { index: 1, afterMs: none as number, gapMs: 1 } }, 'step.afterMs'],
+    [{ step: { index: 1, afterMs: 300_000, gapMs: -1 } }, 'step.gapMs'],
+    [{ step: { index: 1, afterMs: 300_000, gapMs: NaN } }, 'step.gapMs'],
+    [{ step: { index: 1, afterMs: 300_000, gapMs: Infinity } }, 'step.gapMs'],
+    [{ step: { index: 1, afterMs: 300_000, gapMs: none as null } }, 'step.gapMs'],
     [{ mute: { ...scope(), suppressWhen: none as 'any_service' } }, 'mute.suppressWhen'],
     [{ checkDeleted: none as boolean }, 'checkDeleted'],
     [{ checkNoData: none as boolean }, 'checkNoData'],

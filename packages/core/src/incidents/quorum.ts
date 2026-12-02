@@ -1,4 +1,4 @@
-import { isBool, isCount, isFiniteNumber, isId, isNullOr, oneOf } from './types.ts';
+import { DAY_MS, isBool, isCount, isFiniteNumber, isId, isNullOr, MAX_CLOCK_SKEW_MS, oneOf } from './types.ts';
 
 export type RunOutcome = 'ok' | 'fail' | 'no_data';
 export type LocationSource = 'cloud' | 'agent';
@@ -34,16 +34,19 @@ export interface Round {
   readonly verdict: RoundVerdict | null;
 }
 
-// A heartbeat round may wait for its grace time; a round open longer than this is broken.
-export const MAX_ROUND_SPAN_MS = 3_600_000;
+// A heartbeat round is created at the instant the job should have run and waits for its grace time: Round.at = the fire
+// instant, deadlineAt = fire + grace. The longest grace (contracts check-config grace_min) is 1440 minutes, plus the clock
+// skew. A round open longer than this is broken.
+export const MAX_ROUND_SPAN_MS = DAY_MS + MAX_CLOCK_SKEW_MS;
 
-// Q-55, open: what a location that did not report says when the round did not confirm the failure.
+// Q-55, open: what a location that did not report says when the round did not confirm the failure. Under every reading a
+// round is also blind when nobody reported, and when a blocked quorum (fewer locations than min_locations) has a failure.
 //  - "too_few_or_could_confirm": the round is blind when fewer locations reported than the quorum needs, or when the
 //    silent ones could have confirmed the failure. Never closes on partial evidence; an incident may stay open while a
 //    location stays silent (the round says "blind").
 //  - "could_confirm": blind only when the silent ones could have confirmed the failure.
-//  - "not_counted": a silent location is simply not counted (the letter of Q-43); blind only when nobody reported. A location
-//    that drops out now and then during a 2-of-3 failure closes and reopens the incident.
+//  - "not_counted": a silent location is simply not counted (the letter of Q-43). A location that drops out now and then
+//    during a 2-of-3 failure closes and reopens the incident.
 export type WhenSilent = 'too_few_or_could_confirm' | 'could_confirm' | 'not_counted';
 
 // What to do when fewer locations are selected than min_locations (e.g. 1 selected, min 2); always reported as misconfigured.

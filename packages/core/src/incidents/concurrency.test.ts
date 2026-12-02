@@ -66,7 +66,15 @@ const rootOf = (s: Store, i: Incident): Incident | null =>
 const esc = (s: Store, over: Partial<EscalateInput>): Tx | null => {
   const i = s.get(ID);
   return txOfEscalation(
-    escalate(i, escalateInput({ at: AT, root: rootOf(s, i), step: { index: i.escalationLevel + 1, gapMs: 600_000 }, ...over })),
+    escalate(
+      i,
+      escalateInput({
+        at: AT,
+        root: rootOf(s, i),
+        step: { index: i.escalationLevel + 1, afterMs: 300_000, gapMs: 600_000 },
+        ...over,
+      }),
+    ),
     AT,
   );
 };

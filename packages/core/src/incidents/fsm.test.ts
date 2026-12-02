@@ -133,6 +133,8 @@ test('N11: a row with a missing column, a NaN or an unknown value is not an inci
     escalateAt: [NaN, none],
     openedRoundAt: [NaN, none],
     escalationLevel: [-1, 0.5, NaN, null, none],
+    lastStepAt: [NaN, none],
+    escalationWaits: ['x', none],
     maintenance: [null, none],
     groupedInto: ['', none],
   };

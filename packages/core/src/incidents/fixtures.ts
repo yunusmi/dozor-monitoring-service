@@ -31,8 +31,10 @@ export function incident(over: Partial<Incident> = {}): Incident {
     escalated: false,
     escalationLevel: 0,
     lastNotifiedAt: 1_000_000,
+    lastStepAt: 1_000_000,
     lastAlertAt: 1_000_000,
     escalateAt: null,
+    escalationWaits: null,
     maintenance: false,
     groupedInto: null,
     openedRoundAt: 1_000_000,
@@ -100,7 +102,7 @@ export const window = (startsAt: number, endsAt: number, ...serviceIds: string[]
 export const escalateInput = (over: Partial<EscalateInput> = {}): EscalateInput => ({
   at: 1_300_000,
   trigger: { kind: 'timer' },
-  step: { index: 1, gapMs: 600_000 },
+  step: { index: 1, afterMs: 300_000, gapMs: 600_000 },
   mute: scope(),
   root: null,
   checkDeleted: false,
@@ -455,7 +457,8 @@ export class World {
   escalate(id: string, at: number, trigger: EscalationTrigger = { kind: 'timer' }): EscalateResult {
     const i = this.store.get(id);
     const index = i.escalationLevel + 1;
-    const step = index <= this.gaps.length ? { index, gapMs: this.gapAfter(index) } : null;
+    const afterMs = this.gaps[index - 1] ?? 0;
+    const step = index <= this.gaps.length ? { index, afterMs, gapMs: this.gapAfter(index) } : null;
     const params = escalateParams(this.config.escalate);
     const r = escalate(i, escalateInput({ at, trigger, step, mute: this.muteOf(i), root: this.rootOf(i), params }));
     const tx = txOfEscalation(r, at);

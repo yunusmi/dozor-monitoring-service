@@ -16,7 +16,16 @@ import {
   scheduleEscalation,
   SPEAKING,
 } from './types.ts';
-import type { EscalationGap, ExpectKey, Incident, IncidentChange, IncidentEventDraft, IncidentPatch, Severity } from './types.ts';
+import type {
+  EscalationGap,
+  ExpectKey,
+  Incident,
+  IncidentChange,
+  IncidentEventDraft,
+  IncidentPatch,
+  Severity,
+  TimerCommand,
+} from './types.ts';
 
 export interface CheckRef {
   readonly id: string;
@@ -131,8 +140,8 @@ export function invalidOpenField(input: FailureContext): string | null {
   ]);
 }
 
-const READ: readonly ExpectKey[] = ['status', 'severity', 'maintenance', 'groupedInto', 'escalateAt'];
-const READ_TO_NOTIFY: readonly ExpectKey[] = [...READ, 'escalationLevel', 'lastNotifiedAt'];
+const READ: readonly ExpectKey[] = ['status', 'severity', 'maintenance', 'groupedInto', 'escalateAt', 'escalationWaits'];
+const READ_TO_NOTIFY: readonly ExpectKey[] = [...READ, 'escalationLevel', 'lastNotifiedAt', 'lastStepAt'];
 
 export type FailureResult =
   { readonly outcome: FailureOutcome; readonly warnings: readonly string[] } | { readonly invalid: string };
@@ -221,7 +230,12 @@ function touch(
   target: Incident,
   at: number,
   raise: Raise,
-  extra: { patch: IncidentPatch; events: readonly IncidentEventDraft[]; reason: string | null },
+  extra: {
+    patch: IncidentPatch;
+    events: readonly IncidentEventDraft[];
+    reason: string | null;
+    timers?: readonly TimerCommand[];
+  },
 ): IncidentChange {
   // A broken last_alert_at is repaired, not a reason to stop.
   const before = isFiniteNumber(target.lastAlertAt) ? target.lastAlertAt : at;
@@ -235,7 +249,7 @@ function touch(
     patch,
     expect: expectOf(target, ...(reason === null ? READ : READ_TO_NOTIFY)),
     events: [...extra.events, ...raise.events, ...(reason === null ? [] : [notified(at, reason)])],
-    timers: [],
+    timers: extra.timers ?? [],
   };
 }
 
@@ -263,7 +277,9 @@ function group(ctx: Ctx, root: Incident, own: Incident | null, rootMuted: boolea
   const raise = raiseSeverity(root, input, muted);
   // Judged before the raise: nobody is woken for a critical failure by an incident that is a warning, acknowledged by
   // somebody, or not escalating any more (its plan ended or it has none).
-  const quiet = root.severity === 'warning' || root.status === 'acknowledged' || root.escalateAt === null;
+  // Nor by one whose timer only waits (escalationWaits: a window, a deleted check or missing data muted by a parameter).
+  const quiet =
+    root.severity === 'warning' || root.status === 'acknowledged' || root.escalateAt === null || root.escalationWaits !== null;
   const ownChange = ownAgainst(ctx, own, root, rootMuted);
   const ownAfter = ownChange?.incident ?? own;
   // The own critical incident already woke somebody: it was acknowledged, or its own chain goes on. An unanswered page alone
@@ -286,7 +302,8 @@ function group(ctx: Ctx, root: Incident, own: Incident | null, rootMuted: boolea
     events: alert.isNew ? [{ type: 'grouped', at, actorId: null, data: { checkId: check.id, serviceId: check.serviceId } }] : [],
     reason: wakes ? 'critical_in_quiet_root' : null,
   });
-  return { action: 'group', change, alert, own: ownChange, notify: notifies(change) };
+  const notify = notifies(change) || (ownChange !== null && notifies(ownChange));
+  return { action: 'group', change, alert, own: ownChange, notify };
 }
 
 // Absorb the own incident into the root, release it, or leave it as it is.
@@ -294,7 +311,32 @@ function ownAgainst(ctx: Ctx, own: Incident | null, root: Incident, rootMuted: b
   if (own === null || ctx.input.params.ownVsGrouping !== 'group_first_absorb_own') return null;
   const absorbs = own.status === 'acknowledged' || carriesFor(root, own, rootMuted);
   if (absorbs) return own.groupedInto === root.id ? null : absorb(own, root, ctx.input.at);
-  return own.groupedInto === null || ctx.ownMuted ? null : release(own, ctx.input.at);
+  return own.groupedInto === null || ctx.ownMuted ? null : release(ctx, own);
+}
+
+// Lifted while it was absorbed: nobody was ever told about it, so its release sends step 0 (escalation.ts, item 10). A
+// labelled incident is never released (it is muted), so the label needs no test here.
+const stepZeroOwed = (i: Incident): boolean => i.lastStepAt === null && i.lastNotifiedAt === null && i.status === 'triggered';
+
+// What a release writes: the pointer, and for a never notified incident its step 0 and the timer after it.
+function released(ctx: Ctx, own: Incident): { patch: IncidentPatch; events: IncidentEventDraft[]; timers: TimerCommand[] } {
+  const { at } = ctx.input;
+  const events: IncidentEventDraft[] = [
+    { type: 'note', at, actorId: null, data: { kind: 'released', rootIncidentId: own.groupedInto } },
+  ];
+  if (!stepZeroOwed(own)) return { patch: { groupedInto: null }, events, timers: [] };
+  const armed = armAfter(ctx.input.escalation, at);
+  if (armed.problem !== null) ctx.warnings.push(armed.problem);
+  const patch: IncidentPatch = {
+    groupedInto: null,
+    lastNotifiedAt: at,
+    lastStepAt: at,
+    escalateAt: armed.escalateAt,
+    escalationWaits: null,
+  };
+  const cancel: TimerCommand = { kind: 'cancel', incidentId: own.id, name: 'escalate' };
+  const timers = armed.escalateAt === null ? [cancel] : [cancel, scheduleEscalation(own, armed.escalateAt)];
+  return { patch, events: [...events, notified(at, 'first_notice')], timers };
 }
 
 // The timer of the own incident is not touched: while it is absorbed the timer only waits (escalation.ts), so the chain
@@ -311,17 +353,20 @@ function absorb(own: Incident, root: Incident, at: number): IncidentChange {
   };
 }
 
-// The own incident speaks again. Nothing is sent now: its timer was kept (the next step comes when it is due, at once if it
+// The own incident speaks again. Nothing else is sent: its timer was kept (the next step comes when it is due, at once if it
 // is overdue) and its repeats count the cooldown from its last notification.
-function release(own: Incident, at: number): IncidentChange {
-  const patch: IncidentPatch = { groupedInto: null };
+function release(ctx: Ctx, own: Incident): IncidentChange {
+  const { patch, events, timers } = released(ctx, own);
+  const notifies = patch.lastNotifiedAt !== undefined;
   return {
     incidentId: own.id,
     incident: { ...own, ...patch },
     patch,
-    expect: expectOf(own, 'status', 'groupedInto'),
-    events: [{ type: 'note', at, actorId: null, data: { kind: 'released', rootIncidentId: own.groupedInto } }],
-    timers: [],
+    expect: notifies
+      ? expectOf(own, 'status', 'groupedInto', 'lastNotifiedAt', 'lastStepAt', 'escalateAt')
+      : expectOf(own, 'status', 'groupedInto'),
+    events,
+    timers,
   };
 }
 
@@ -330,13 +375,16 @@ function updateOwn(ctx: Ctx, own: Incident): FailureOutcome {
   const alert = alertRow(ctx, own.id, () => 'done');
   const raise = raiseSeverity(own, input, ctx.ownMuted);
   // No dependency incident speaks for it any more. While a window mutes it, it stays absorbed, so nothing is lost.
-  const released = own.groupedInto !== null && !ctx.ownMuted;
-  const change = touch(own, input.at, raise, {
-    patch: released ? { groupedInto: null } : {},
-    events: released
-      ? [{ type: 'note', at: input.at, actorId: null, data: { kind: 'released', rootIncidentId: own.groupedInto } }]
-      : [],
-    reason: null,
+  const release = own.groupedInto !== null && !ctx.ownMuted ? released(ctx, own) : null;
+  const firstNotice = release?.patch.lastNotifiedAt !== undefined;
+  // touch sets lastNotifiedAt again (to the same instant) together with its event.
+  const patch: IncidentPatch = { ...release?.patch };
+  // A raise in the same round is made, but the first notice is the one message.
+  const change = touch(own, input.at, firstNotice ? { ...raise, notify: false } : raise, {
+    patch,
+    events: release?.events.filter((e) => e.type !== 'notified') ?? [],
+    reason: firstNotice ? 'first_notice' : null,
+    timers: release?.timers ?? [],
   });
   return { action: 'update', change, alert, notify: notifies(change) };
 }
@@ -363,8 +411,10 @@ function openNew(ctx: Ctx, roundAt: number, muted: boolean): FailureOutcome {
     escalated: false,
     escalationLevel: 0,
     lastNotifiedAt: muted ? null : at,
+    lastStepAt: muted ? null : at,
     lastAlertAt: at,
     escalateAt: armed.escalateAt,
+    escalationWaits: null,
     maintenance: muted,
     groupedInto: null,
     openedRoundAt: roundAt,

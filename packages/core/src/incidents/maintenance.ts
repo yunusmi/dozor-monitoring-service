@@ -1,5 +1,5 @@
 import { applied, transitionError } from './fsm.ts';
-import type { TransitionResult } from './fsm.ts';
+import type { Changed, TransitionResult } from './fsm.ts';
 import {
   expectOf,
   firstInvalid,
@@ -79,7 +79,7 @@ export function decideMaintenanceLift(input: {
   mute: MuteScope;
   escalation: EscalationGap;
   params: LiftParams;
-}): TransitionResult {
+}): LiftResult {
   const { at, incident, params, mute } = input;
   const field = firstInvalid([
     ['incident', brokenColumn(incident, ...SPEAKING) === null],
@@ -96,16 +96,33 @@ export function decideMaintenanceLift(input: {
   const patch: IncidentPatch = { maintenance: false };
   const events: IncidentEventDraft[] = [{ type: 'note', at, actorId: null, data: { kind: 'maintenance_lifted' } }];
   const timers: TimerCommand[] = [];
+  // Step 0. An absorbed incident is not told now: its step 0 goes out when it is released (escalation.ts, item 10).
   const notify = incident.status === 'triggered' && incident.groupedInto === null;
   if (notify) {
     patch.lastNotifiedAt = at;
+    patch.lastStepAt = at;
     events.push({ type: 'notified', at, actorId: null, data: { reason: 'maintenance_ended' } });
   }
-  const { escalateAt } = armAfter(input.escalation, at);
-  if (incident.status === 'triggered' && escalateAt !== null) {
-    patch.escalateAt = escalateAt;
-    timers.push(scheduleEscalation(incident, escalateAt));
+  const armed = armAfter(input.escalation, at);
+  if (incident.status === 'triggered' && armed.escalateAt !== null) {
+    patch.escalateAt = armed.escalateAt;
+    patch.escalationWaits = null;
+    timers.push(scheduleEscalation(incident, armed.escalateAt));
   }
-  const expect = expectOf(incident, 'status', 'escalationLevel', 'escalateAt', 'maintenance', 'groupedInto', 'lastNotifiedAt');
-  return applied(incident, patch, expect, events, timers, notify);
+  const expect = expectOf(
+    incident,
+    'status',
+    'escalationLevel',
+    'escalateAt',
+    'escalationWaits',
+    'lastStepAt',
+    'maintenance',
+    'groupedInto',
+    'lastNotifiedAt',
+  );
+  const warnings = armed.problem === null ? [] : [armed.problem];
+  return { ...applied(incident, patch, expect, events, timers, notify), warnings };
 }
+
+export type LiftResult =
+  (Changed & { readonly warnings: readonly string[] }) | Exclude<TransitionResult, { readonly kind: 'changed' }>;

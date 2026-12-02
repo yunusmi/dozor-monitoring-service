@@ -130,7 +130,8 @@ export function decideRound(input: RoundInput): RoundDecision {
   if (inFuture(current.at, at)) return { status: 'invalid', field: 'round.at' };
   const warnings: string[] = [];
   // A cursor from the future (a clock that jumped) would make every round stale without a word: it is not trusted, and the
-  // compare-and-set still expects the stored value.
+  // compare-and-set still expects the stored value. The cursor then moves back to this round, so an older round may be
+  // decided once more; that is idempotent (an open is held by the unique index, a close and a wake by their rows).
   const last = inFuture(cursor.lastRoundAt, at) ? null : cursor.lastRoundAt;
   if (last !== cursor.lastRoundAt) warnings.push('cursor.lastRoundAt is in the future');
   if (current.verdict !== null || (last !== null && current.at <= last)) {

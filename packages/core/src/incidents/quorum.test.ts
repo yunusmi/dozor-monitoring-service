@@ -214,7 +214,23 @@ test('the counts include clouds and agents; the limits are what they say', () =>
   const j = judge('F.x|Fx', { agentWithClouds: 'counts_as_location' });
   assert.deepEqual(j.status === 'judged' && [j.failing, j.reporting, j.missing], [2, 3, 2]);
   assert.equal(verdict('...|F', { agentWithClouds: 'never_confirms' }), 'unconfirmed');
-  assert.deepEqual([MAX_LOCATIONS, MAX_ROUND_SPAN_MS], [64, 3_600_000]);
+  assert.deepEqual([MAX_LOCATIONS, MAX_ROUND_SPAN_MS], [64, 1440 * 60_000 + 10 * 60_000]);
+});
+
+test('B2: a heartbeat round with the longest grace (1440 min) is a sound round that waits for its deadline', () => {
+  const fire = 1_000_000;
+  const grace = 1440 * 60_000;
+  const hb = round(fire, '|?', fire + grace);
+  assert.equal(invalid(hb), null);
+  assert.deepEqual(judgeRound(hb, fire + grace - 1, quorumParams()), { status: 'pending', decideAt: fire + grace });
+  const late = judgeRound(hb, fire + grace, quorumParams());
+  assert.equal(late.status === 'judged' && late.verdict, 'blind');
+  // A ping before the deadline settles it at once.
+  const pinged = judgeRound(round(fire, '|.', fire + grace), fire + 60_000, quorumParams());
+  assert.equal(pinged.status === 'judged' && pinged.verdict, 'ok');
+  // The skew on top is accepted, anything more is broken.
+  assert.equal(invalid(round(fire, '|?', fire + grace + 10 * 60_000)), null);
+  assert.equal(invalid(round(fire, '|?', fire + grace + 10 * 60_000 + 1)), 'round.deadlineAt');
 });
 
 test('Q-55: what a silent location says is a parameter; nobody reporting is blind under every reading', () => {

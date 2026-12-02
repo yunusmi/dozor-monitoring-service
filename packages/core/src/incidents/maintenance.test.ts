@@ -10,13 +10,13 @@ const AT = 5_000_000;
 const lp: LiftParams = { onWindowEnd: 'lift_and_notify' };
 const gap = { kind: 'gap', ms: 300_000 } as const;
 const w = (over: Partial<ReturnType<typeof window>> = {}) => ({ ...window(AT - 10, AT + 10), ...over });
-const label = incident({ maintenance: true, lastNotifiedAt: null });
+const label = incident({ maintenance: true, lastNotifiedAt: null, lastStepAt: null });
 
 const lift = (over: Partial<Parameters<typeof decideMaintenanceLift>[0]> = {}) =>
   decideMaintenanceLift({ at: AT, incident: label, stillFailing: true, mute: scope(), escalation: gap, params: lp, ...over });
 
 test('after the window the label is lifted, the incident notifies and escalation is armed: the whole decision', () => {
-  const patch = { maintenance: false, lastNotifiedAt: AT, escalateAt: AT + 300_000 };
+  const patch = { maintenance: false, lastNotifiedAt: AT, lastStepAt: AT, escalateAt: AT + 300_000, escalationWaits: null };
   assert.deepEqual(lift(), {
     kind: 'changed',
     incidentId: 'inc-1',
@@ -26,6 +26,8 @@ test('after the window the label is lifted, the incident notifies and escalation
       status: 'triggered',
       escalationLevel: 0,
       escalateAt: null,
+      escalationWaits: null,
+      lastStepAt: null,
       maintenance: true,
       groupedInto: null,
       lastNotifiedAt: null,
@@ -36,12 +38,13 @@ test('after the window the label is lifted, the incident notifies and escalation
     ],
     timers: [{ kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: AT + 300_000, index: 1 }],
     notify: true,
+    warnings: [],
   });
 });
 
 test('without an escalation policy only the notification happens', () => {
   const r = lift({ escalation: { kind: 'none' } });
-  assert.deepEqual(r.kind === 'changed' && [r.patch, r.timers], [{ maintenance: false, lastNotifiedAt: AT }, []]);
+  assert.deepEqual(r.kind === 'changed' && [r.patch, r.timers], [{ maintenance: false, lastNotifiedAt: AT, lastStepAt: AT }, []]);
 });
 
 test('the timer is armed for the step after the last one sent', () => {
@@ -56,7 +59,8 @@ test('an acknowledged or absorbed incident loses the label but nobody is woken; 
   const absorbed = lift({ incident: { ...label, groupedInto: 'inc-9' } });
   const timer = { kind: 'schedule', incidentId: 'inc-1', name: 'escalate', at: AT + 300_000, index: 1 };
   assert.deepEqual(absorbed.kind === 'changed' && [absorbed.patch, absorbed.timers, absorbed.notify], [
-    { maintenance: false, escalateAt: AT + 300_000 },
+    // I4: no step 0 now (lastStepAt stays null): it goes out when the incident is released.
+    { maintenance: false, escalateAt: AT + 300_000, escalationWaits: null },
     [timer],
     false,
   ]);
@@ -70,6 +74,11 @@ test('F1: a wait of 0 after the lift is legal; an unknown or broken policy lifts
   assert.deepEqual(armedAt({ kind: 'gap', ms: 0 }), [AT, true]);
   assert.deepEqual(armedAt({ kind: 'unknown' }), [AT, true]);
   assert.deepEqual(armedAt({ kind: 'gap', ms: -1 }), [AT, true]);
+  // B1: the broken gap is reported by the lift too; an unknown policy is not a fault of the input.
+  const broken = lift({ escalation: { kind: 'gap', ms: NaN } });
+  assert.deepEqual(broken.kind === 'changed' && broken.warnings, ['escalation gap']);
+  const unknown = lift({ escalation: { kind: 'unknown' } });
+  assert.deepEqual(unknown.kind === 'changed' && unknown.warnings, []);
   assert.deepEqual(armedAt({ kind: 'gap', ms: 86_400_001 }), [AT, true]);
   assert.deepEqual(armedAt({ kind: 'gap', ms: 86_400_000 }), [AT + 86_400_000, true]);
 });

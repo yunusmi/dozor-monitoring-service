@@ -3575,7 +3575,7 @@
       "owns": [
         "packages/core/src/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every release writes escalationWaits null",
         "lastStepAt in the future trusted only within the clock skew",
@@ -3583,7 +3583,9 @@
         "a broken root row counts as not carrying instead of blocking the own incident",
         "a repeat deferred by first_step_pending is not held back for a whole first gap"
       ],
-      "evidence": [],
+      "evidence": [
+        "af9ffba: seven follow-ups; 1076 core tests, tsc, eslint, gate GREEN in the branch (agent's report)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

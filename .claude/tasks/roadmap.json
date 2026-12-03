@@ -3,7 +3,7 @@
   "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
-    "maxConcurrentAgents": 8,
+    "maxConcurrentAgents": 12,
     "retryBudget": 2
   },
   "statuses": [
@@ -1683,7 +1683,7 @@
       "owns": [
         "apps/web/src/features/overview/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "KPI, incident banner, service table with strips",
         "empty and error states X7, X8",
@@ -1695,8 +1695,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:30:18.482Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-056, T-060, T-035 (owner: speed up)"
     },
     {
@@ -2179,7 +2179,7 @@
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "14-day layers, now line, drag-and-drop with a keyboard alternative",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
@@ -2189,8 +2189,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:30:16.612Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)"
     },
     {
@@ -2207,7 +2207,7 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "live simulation equals the server",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
@@ -2217,8 +2217,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:30:16.795Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)"
     },
     {
@@ -4018,7 +4018,7 @@
       "owns": [
         "apps/agent/src/runtime/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "find the cause of the doubled values in scheduler.test.ts:230 (a test race or a real double run)",
         "fix it",
@@ -4028,8 +4028,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-03T14:30:16.961Z"
     },
     {
       "id": "T-077",

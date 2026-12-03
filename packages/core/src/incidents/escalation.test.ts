@@ -17,6 +17,7 @@ const with_ = (over: Partial<EscalateParams>): Partial<EscalateInput> => ({ para
 const fullExpect = {
   status: 'triggered',
   escalationLevel: 0,
+  planBase: 0,
   escalateAt: DUE,
   escalationWaits: null,
   lastStepAt: 1_000_000,
@@ -491,4 +492,48 @@ test('N11: every number and enum is validated, a missing one is a typed error th
   }
   const broken = run({ escalationLevel: NaN });
   assert.equal(broken.kind === 'error' && broken.error.field, 'incident.escalationLevel');
+});
+
+test('Q-40: a manual escalation of an acknowledged incident needs no due time (before it, no timer)', () => {
+  const allow = with_({ manualWhenAcknowledged: 'allow' });
+  const r = run({ status: 'acknowledged', escalateAt: null }, { at: DUE - 250_000, trigger: manual, ...allow });
+  assert.equal(what(r), 'changed');
+  assert.equal(r.kind === 'changed' && r.patch.escalateAt, null);
+});
+
+test('T-116: a manual restart of a finished plan writes planBase and guards it with the expectation', () => {
+  const step = { index: 1, afterMs: 0, gapMs: 600_000 };
+  const r = run({ planBase: 0, escalateAt: null }, { trigger: manual, step, restart: true });
+  assert.equal(what(r), 'changed');
+  if (r.kind !== 'changed') return;
+  assert.equal(r.patch.planBase, 1);
+  assert.equal(r.patch.escalationLevel, 1);
+  assert.equal(r.expect.planBase, 0);
+  assert.deepEqual(r.events[0], { type: 'escalated', at: 1_300_000, actorId: 'u1', data: { index: 1, trigger: 'manual', restart: true } });
+  // Without restart planBase is untouched; a restart over an ended restarted plan is still an exhausted no_change.
+  assert.equal(what(run({}, { trigger: manual, step, restart: true })), 'no_change:not_finished', 'a timer is running');
+  assert.equal(what(run({ escalateAt: null }, { trigger: manual, step: { ...step, afterMs: 5 }, restart: true })), 'no_change:not_finished');
+  const plain = run({}, { trigger: manual });
+  assert.equal(plain.kind === 'changed' && 'planBase' in plain.patch, false);
+  assert.equal(what(run({ escalateAt: null }, { trigger: manual, step: null, restart: true })), 'no_change:exhausted');
+});
+
+test('T-116: restart is for a person only, and planBase is a validated column', () => {
+  const step = { index: 1, afterMs: 0, gapMs: null };
+  assert.deepEqual(what(run({}, { step, restart: true })), 'error:invalid_input');
+  assert.deepEqual(what(run({}, { trigger: manual, restart: 1 as never })), 'error:invalid_input');
+  for (const planBase of [-1, 1.5, Number.NaN, undefined as never]) assert.equal(what(run({ planBase }, { trigger: manual })), 'error:invalid_input');
+});
+
+test('T-116: the world restarts a finished plan by hand and lets the timer follow the new plan', () => {
+  const w = new World({ checks: [], gapsMs: [600_000] });
+  w.store.put(armed());
+  w.escalate('inc-1', 2_000_000, manual);
+  assert.equal(w.store.get('inc-1').escalationLevel, 1);
+  assert.equal(what(w.escalate('inc-1', 2_100_000, manual)), 'changed');
+  const i = w.store.get('inc-1');
+  assert.deepEqual([i.escalationLevel, i.planBase], [2, 2]);
+  w.escalate('inc-1', 2_100_000 + 600_000);
+  const j = w.store.get('inc-1');
+  assert.deepEqual([j.escalationLevel, j.planBase], [3, 2]);
 });

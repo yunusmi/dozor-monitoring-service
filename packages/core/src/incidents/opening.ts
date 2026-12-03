@@ -411,6 +411,7 @@ function openNew(ctx: Ctx, roundAt: number, muted: boolean): FailureOutcome {
     resolvedAt: null,
     escalated: false,
     escalationLevel: 0,
+    planBase: 0,
     lastNotifiedAt: muted ? null : at,
     lastStepAt: muted ? null : at,
     lastAlertAt: at,

@@ -277,7 +277,7 @@ function dailySchedule(id: string, timezone: string): Schedule {
   };
 }
 
-test('simulate rows give the people onCallAt gives at that instant, over a range with real changes of clocks in 4 zones', () => {
+test('simulate rows give the people onCallAt gives at that instant, over a range with real changes of clocks in at least 3 of 4 zones', () => {
   const schedules = Object.fromEntries(zones.map((z, i) => [`s${i}`, dailySchedule(`s${i}`, z)]));
   const targets: Target[] = zones.flatMap((_, i): Target[] => [
     { type: 'schedule', scheduleId: `s${i}`, layer: 'primary' },
@@ -317,4 +317,13 @@ test('simulate rows give the people onCallAt gives at that instant, over a range
     assert.ok(seen.size > 10, 'the rows differ: the people really change');
     if (severity === 'warning') assert.deepEqual([...muted].sort(), [false, true], 'restrictions are met on both sides');
   }
+});
+
+test('validatePolicy turns what the copy refuses (a sparse in-memory array) into an issue at the field, never a throw', () => {
+  const targets: Target[] = [];
+  targets[1] = { type: 'user', userId: 'u1' };
+  const sparse: Policy = { id: 'p', version: 1, repeatTimes: 0, levels: [{ delayMin: 0, targets }] };
+  const ctx = { userIds: new Set(['u1']), channelIds: new Set<string>(), schedules: new Map() };
+  const issues = validatePolicy(sparse, ctx);
+  assert.ok(issues.some((i) => i.code === 'invalid_policy' && i.path.startsWith('levels')), JSON.stringify(issues));
 });

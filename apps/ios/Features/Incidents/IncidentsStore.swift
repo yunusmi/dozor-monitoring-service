@@ -185,7 +185,7 @@ final class IncidentsStore: ObservableObject {
         // While the network path is unsatisfied nothing is sent: the queue just waits (the monitor triggers a refresh when it is back).
         if pending.isEmpty || !monitor.isOnline { return QueueFlushResult(remaining: pending.count) }
         let client: DozorSource = source
-        let result: QueueFlushResult = await queue.flush(now: clock.now(), send: { (action: QueuedAction) async throws -> Void in
+        let result: QueueFlushResult = await queue.flush(now: clock.now(), countsTimeouts: monitor.isOnline, send: { (action: QueuedAction) async throws -> Void in
             try await client.performQueued(action)
         })
         await reloadPending()

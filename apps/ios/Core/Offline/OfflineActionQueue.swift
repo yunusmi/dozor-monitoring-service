@@ -169,19 +169,23 @@ actor OfflineActionQueue {
     static let defaultCapacity: Int = 50
     /// An action that failed this many times in a retryable way is dropped (with a notice) so it cannot block the queue forever.
     static let maxAttempts: Int = 10
+    /// Timeouts while the network path is usable count toward this more generous cap (a server that never answers).
+    static let maxTimeouts: Int = 20
     /// An action older than this is dropped (with a notice): it describes a moment that is long gone.
     static let maxAge: TimeInterval = 24 * 3600
 
     private let store: QueueStoring
     private let capacity: Int
     private let attemptLimit: Int
+    private let timeoutLimit: Int
     private let maxAge: TimeInterval
     private var actions: [QueuedAction]
     private var isFlushing: Bool = false
     private var isClosed: Bool = false
 
-    init(store: QueueStoring, capacity: Int = OfflineActionQueue.defaultCapacity, attemptLimit: Int = OfflineActionQueue.maxAttempts, maxAge: TimeInterval = OfflineActionQueue.maxAge) {
+    init(store: QueueStoring, capacity: Int = OfflineActionQueue.defaultCapacity, attemptLimit: Int = OfflineActionQueue.maxAttempts, timeoutLimit: Int = OfflineActionQueue.maxTimeouts, maxAge: TimeInterval = OfflineActionQueue.maxAge) {
         self.maxAge = maxAge
+        self.timeoutLimit = max(1, timeoutLimit)
         self.store = store
         self.capacity = max(1, capacity)
         self.attemptLimit = max(1, attemptLimit)
@@ -221,7 +225,7 @@ actor OfflineActionQueue {
 
     /// Sends the queued actions in order through `send` (which must use `action.id` as the Idempotency-Key).
     /// Only one flush runs at a time; a second call returns at once.
-    func flush(now: Date = Date(), send: @Sendable (QueuedAction) async throws -> Void) async -> QueueFlushResult {
+    func flush(now: Date = Date(), countsTimeouts: Bool = false, send: @Sendable (QueuedAction) async throws -> Void) async -> QueueFlushResult {
         var result: QueueFlushResult = QueueFlushResult()
         guard !isFlushing, !isClosed else {
             result.remaining = actions.count
@@ -244,7 +248,7 @@ actor OfflineActionQueue {
                 if error == .unauthenticated || error == .cancelled { break }
                 if error.isRetryable {
                     // Offline, timeout and transport errors never use attempts up: the phone may stay offline for days.
-                    if error.isServerSideRetryable && registerFailure(next.id) {
+                    if (error.isServerSideRetryable || (countsTimeouts && error == .timeout)) && registerFailure(next.id, limit: error == .timeout ? timeoutLimit : attemptLimit) {
                         result.rejected.append(next)
                         remove(next.id)
                         continue
@@ -263,10 +267,10 @@ actor OfflineActionQueue {
     }
 
     /// Counts a failure the server really answered (5xx, 408, 429); true when the action reached the attempt limit and must be dropped.
-    private func registerFailure(_ id: String) -> Bool {
+    private func registerFailure(_ id: String, limit: Int) -> Bool {
         guard !isClosed, let position: Int = actions.firstIndex(where: { $0.id == id }) else { return false }
         actions[position].attempts += 1
-        if actions[position].attempts >= attemptLimit { return true }
+        if actions[position].attempts >= limit { return true }
         store.save(actions)
         return false
     }

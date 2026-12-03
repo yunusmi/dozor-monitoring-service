@@ -206,7 +206,7 @@ struct NoticeBanner: View {
                     .foregroundColor(DZColor.neutral300)
                     .frame(width: DZLayout.minTap, height: DZLayout.minTap)
             }
-            .accessibilityLabel(Text("common.ok"))
+            .accessibilityLabel(Text("incident.alert.close"))
         }
         .padding(.leading, DZSpace.s4)
         .padding(.vertical, DZSpace.s2)

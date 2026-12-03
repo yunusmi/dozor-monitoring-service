@@ -211,6 +211,46 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertEqual(total, 4, "manual escalations (Q-40) and identical notes stay separate")
     }
 
+    func testQueueIsBounded() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), capacity: 3)
+        for index in 0..<3 {
+            _ = try await queue.enqueue(kind: .ack, incidentID: "i" + String(index), now: t0)
+        }
+        do {
+            _ = try await queue.enqueue(kind: .ack, incidentID: "i3", now: t0)
+            XCTFail("the fourth action must be refused")
+        } catch {
+            XCTAssertEqual(error as? OfflineQueueError, .full)
+        }
+        let ids: [String] = await queue.pending.map { $0.incidentID }
+        XCTAssertEqual(ids, ["i0", "i1", "i2"], "nothing already queued is dropped")
+    }
+
+    func testOversizedStoredQueueIsCutToTheBound() async {
+        let many: [QueuedAction] = (0..<10).map { (n: Int) -> QueuedAction in
+            QueuedAction(id: "k" + String(n), kind: .ack, incidentID: "i" + String(n), noteText: nil, createdAt: Date(timeIntervalSince1970: 1))
+        }
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(many), capacity: 4)
+        let count: Int = await queue.count
+        XCTAssertEqual(count, 4)
+    }
+
+    func testNoteIsValidated() async {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore())
+        do {
+            _ = try await queue.enqueue(kind: .note, incidentID: "a", noteText: "   ", now: t0)
+            XCTFail("empty note")
+        } catch {
+            XCTAssertEqual(error as? OfflineQueueError, .emptyNote)
+        }
+        do {
+            _ = try await queue.enqueue(kind: .note, incidentID: "a", noteText: String(repeating: "x", count: IncidentLimits.maxNoteLength + 1), now: t0)
+            XCTFail("note too long")
+        } catch {
+            XCTAssertEqual(error as? OfflineQueueError, .noteTooLong)
+        }
+    }
+
     func testActionIsDroppedAfterTheAttemptLimitOfServerFailuresAndTheQueueMovesOn() async throws {
         let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), attemptLimit: 3)
         _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "stuck", now: t0)
@@ -240,6 +280,26 @@ final class OfflineQueueTests: XCTestCase {
         }
         let kept: [QueuedAction] = await queue.pending
         XCTAssertEqual(kept.first?.attempts, 0, "no connection says nothing about the action")
+    }
+
+    func testTimeoutsCountTowardAMoreGenerousSeparateCap() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), attemptLimit: 2, timeoutLimit: 4)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "k", now: t0)
+        for _ in 0..<3 {
+            let result: QueueFlushResult = await queue.flush(now: t0, countsTimeouts: true, send: { (_: QueuedAction) async throws -> Void in throw APIError.timeout })
+            XCTAssertEqual(result.remaining, 1, "more tolerant than the server-failure cap of 2")
+        }
+        let last: QueueFlushResult = await queue.flush(now: t0, countsTimeouts: true, send: { (_: QueuedAction) async throws -> Void in throw APIError.timeout })
+        XCTAssertEqual(last.rejected.count, 1, "the fourth timeout reaches the cap")
+    }
+
+    func testTimeoutsDoNotCountWhileTheNetworkIsDown() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), attemptLimit: 2, timeoutLimit: 2)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "k", now: t0)
+        for _ in 0..<5 {
+            let result: QueueFlushResult = await queue.flush(now: t0, countsTimeouts: false, send: { (_: QueuedAction) async throws -> Void in throw APIError.timeout })
+            XCTAssertEqual(result.remaining, 1)
+        }
     }
 
     func testRateLimitAnd408CountAsAttempts() async throws {

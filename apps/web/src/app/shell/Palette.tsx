@@ -98,6 +98,8 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const optionId = (key: string): string => `${listId}-o-${key}`;
+  const headingId = (groupId: string): string => `${listId}-h-${groupId}`;
   const registry = useRegistry();
   const [session, setSession] = useState(0);
   const [reports, setReports] = useState<Readonly<Record<string, PaletteSearchReport>>>({});
@@ -148,7 +150,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
     }
   }, [open]);
   // the active option stays visible in a long list
-  const activeId = active === undefined ? undefined : `${listId}-${active.key}`;
+  const activeId = active === undefined ? undefined : optionId(active.key);
   useEffect(() => {
     if (activeId !== undefined) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId]);
@@ -213,7 +215,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
           const options: ReactNode = g.rows.map(({ row, index: i }) => (
             <div
               key={row.key}
-              id={`${listId}-${row.key}`}
+              id={optionId(row.key)}
               role="option"
               aria-selected={row === active}
               aria-disabled={row.kind === 'entity' && !row.settled ? true : undefined}
@@ -228,8 +230,8 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
           ));
           if (g.label === null) return <Fragment key={g.id}>{options}</Fragment>;
           return (
-            <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="app-palette-groupbox">
-              <span id={`${listId}-${g.id}`} className="app-palette-group dz-text-muted">{g.label}</span>
+            <div key={g.id} role="group" aria-labelledby={headingId(g.id)} className="app-palette-groupbox">
+              <span id={headingId(g.id)} className="app-palette-group dz-text-muted">{g.label}</span>
               {options}
             </div>
           );

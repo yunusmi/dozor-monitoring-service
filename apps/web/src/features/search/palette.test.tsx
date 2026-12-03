@@ -26,7 +26,7 @@ async function openPalette(boot: Parameters<typeof renderProbe>[2]) {
 }
 
 describe('X6: entity results inside the Ctrl+K palette', () => {
-  it('shows the found entities under a group heading after the commands, and opens one', async () => {
+  it('shows the found entities under a group heading before the commands, and opens one', async () => {
     const { app, input } = await openPalette({ boot: { fetch: () => Promise.resolve(answer([GATE])) } });
     fireEvent.change(input, { target: { value: 'поиск' } });
     const row = await screen.findByRole('option', { name: /^gate-x/ }, { timeout: 3000 });

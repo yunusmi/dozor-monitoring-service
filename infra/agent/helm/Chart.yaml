@@ -1,0 +1,6 @@
+apiVersion: v2
+name: dozor-agent
+description: Dozor agent - checks services inside your network and reports over one outgoing WSS connection. Listens on nothing.
+type: application
+version: 0.1.0
+appVersion: "0.0.0"

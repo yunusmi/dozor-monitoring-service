@@ -365,8 +365,9 @@
     },
     {
       "id": "Q-64",
-      "status": "open",
-      "text": "Secret value fields (T-042): keep type=password with autocomplete=new-password and password-manager opt-outs (browsers may still offer to save the value), or use a masked text field without type=password (no save prompt, but Firefox shows the text unmasked)?"
+      "status": "answered",
+      "text": "Secret value fields (T-042): keep type=password with autocomplete=new-password and password-manager opt-outs (browsers may still offer to save the value), or use a masked text field without type=password (no save prompt, but Firefox shows the text unmasked)?",
+      "answer": "Owner, 2026-12-03: keep type=password (with autocomplete=new-password and the password-manager opt-outs)"
     }
   ],
   "tasks": [

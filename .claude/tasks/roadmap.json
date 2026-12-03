@@ -2582,7 +2582,7 @@
         "apps/web/src/features/heartbeat/**",
         "apps/web/src/features/graph/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "graph has a list alternative for screen readers",
         "unconfirmed traffic edges are dashed and can be confirmed",
@@ -2593,8 +2593,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T15:28:06.725Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-070, T-074, T-032 (owner: speed up)"
     },
     {
@@ -4422,6 +4422,32 @@
         "the tab title counter and the icon from M13",
         "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-126",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web services: review round 2 minors (found during the T-039 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-039"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
+        "a public http:// address is labelled agent-only, not internal",
+        "the SSL boundary UI test uses the now prop"
       ],
       "evidence": [],
       "review": null,

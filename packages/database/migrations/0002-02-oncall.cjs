@@ -105,6 +105,7 @@ module.exports = migration(__filename, {
      GRANT SELECT, INSERT (org_id, id, schedule_id, kind, user_id, starts_at, ends_at, created_by, swap_id), DELETE
        ON public.schedule_overrides TO dozor_app;`,
 
+    // core/oncall refuses a swap with oneself (oncall.swap.same_user); the database does not repeat that rule.
     `CREATE TABLE public.swap_requests (
        ${orgId('swap_requests')},
        id uuid NOT NULL,
@@ -122,7 +123,6 @@ module.exports = migration(__filename, {
        ${member('swap_requests', 'from_user_id')},
        ${member('swap_requests', 'to_user_id')},
        CONSTRAINT swap_requests_range_check CHECK (ends_at > starts_at),
-       CONSTRAINT swap_requests_users_check CHECK (from_user_id <> to_user_id),
        CONSTRAINT swap_requests_decided_check CHECK ((status = 'pending') = (decided_at IS NULL))
      );
      CREATE INDEX swap_requests_schedule_idx ON public.swap_requests (org_id, schedule_id, status);

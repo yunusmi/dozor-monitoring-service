@@ -12,3 +12,5 @@ export const date = (field: string) => ({ type: DataTypes.DATEONLY, field, allow
 export const clock = (field: string) => ({ type: DataTypes.TIME, field, allowNull: false });
 export const decimal = (field: string) => ({ type: DataTypes.DECIMAL(6, 3), field, allowNull: false });
 export const textsOrNull = (field: string) => ({ type: DataTypes.ARRAY(DataTypes.TEXT), field, allowNull: true });
+/** NOT NULL boolean without a default: the caller decides. */
+export const requiredFlag = (field: string) => ({ type: DataTypes.BOOLEAN, field, allowNull: false });

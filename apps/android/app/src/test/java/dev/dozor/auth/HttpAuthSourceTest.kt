@@ -114,9 +114,10 @@ class HttpAuthSourceTest {
     }
 
     @Test
-    fun logoutIsAuthenticatedAndAccepts204() = runBlocking {
+    fun logoutUsesTheRefreshTokenAsTheCredentialAndAccepts204() = runBlocking {
         val t = FakeTransport { reply(204) }
         source(t).logout("r1")
-        assertEquals("Bearer tok", t.requests.single().headers["Authorization"])
+        assertEquals("""{"refresh_token":"r1"}""", t.requests.single().body)
+        assertFalse(t.requests.single().headers.containsKey("Authorization")) // local tokens are already gone
     }
 }

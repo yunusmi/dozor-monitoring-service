@@ -36,7 +36,7 @@ fun DozorApp(container: AppContainer) {
     when (val s = sessionState) {
         SessionState.Loading -> Box(Modifier.fillMaxSize().background(Dozor.colors.bg))
         SessionState.SignedOut -> {
-            val vm = viewModel<AuthViewModel>(factory = factory { AuthViewModel(container.authSource, container.session) })
+            val vm = viewModel<AuthViewModel>(factory = factory { AuthViewModel(container.authSource, container.session) { container.region.wire } })
             var region by rememberSaveable { mutableStateOf(container.region) }
             SignedOutFlow(
                 vm,

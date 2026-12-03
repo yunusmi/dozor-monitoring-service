@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -41,10 +44,10 @@ import dev.dozor.core.design.Kicker
 import dev.dozor.core.design.contentWidth
 
 enum class MainTab(@StringRes val label: Int, @DrawableRes val icon: Int) {
-    Incidents(R.string.tab_incidents, R.drawable.ph_warning_circle),
-    Services(R.string.tab_services, R.drawable.ph_stack),
-    OnCall(R.string.tab_oncall, R.drawable.ph_calendar_check),
-    Profile(R.string.tab_profile, R.drawable.ph_user_circle),
+    Incidents(R.string.tab_incidents, R.drawable.ph_siren),
+    Services(R.string.tab_services, R.drawable.ph_pulse),
+    OnCall(R.string.tab_oncall, R.drawable.ph_calendar_dots),
+    Profile(R.string.tab_profile, R.drawable.ph_user),
 }
 
 /**
@@ -60,7 +63,7 @@ fun MainShell(user: ApiUser, onOpenMfaSetup: () -> Unit, onSignOut: () -> Unit) 
 
     Scaffold(
         containerColor = c.bg,
-        topBar = { DozorTopBar(stringResource(tab.label), Modifier.background(c.bg)) },
+        topBar = { DozorTopBar(stringResource(tab.label), Modifier.background(c.bg).statusBarsPadding()) },
         bottomBar = {
             NavigationBar(containerColor = c.surface, contentColor = c.text) {
                 MainTab.entries.forEach { item ->
@@ -72,9 +75,9 @@ fun MainShell(user: ApiUser, onOpenMfaSetup: () -> Unit, onSignOut: () -> Unit) 
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = c.text,
                             selectedTextColor = c.text,
-                            unselectedIconColor = c.textMuted,
-                            unselectedTextColor = c.textMuted,
-                            indicatorColor = c.fill,
+                            unselectedIconColor = c.navInactive,
+                            unselectedTextColor = c.navInactive,
+                            indicatorColor = c.navPill,
                         ),
                     )
                 }
@@ -107,7 +110,7 @@ private fun ProfileTab(user: ApiUser, onOpenMfaSetup: () -> Unit, onSignOut: () 
     val c = Dozor.colors
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxWidth().padding(top = DozorSpacing.s6),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = DozorSpacing.s6),
         verticalArrangement = Arrangement.spacedBy(DozorSpacing.s6),
     ) {
         Column(

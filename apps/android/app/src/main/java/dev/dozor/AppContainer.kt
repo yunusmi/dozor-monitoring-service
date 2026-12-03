@@ -36,7 +36,7 @@ class AppContainer(context: Context) {
 
     private val api: ApiClient by lazy {
         ApiClient(
-            config = { ApiConfig.of(region, localBackendUrl) },
+            config = { ApiConfig.of(Region.fromWire(session.activeRegion) ?: region, localBackendUrl) },
             transport = OkHttpTransport(OkHttpTransport.defaultClient(allowCleartext = localBackendUrl != null)),
             clientHeader = "android/${BuildConfig.VERSION_NAME}",
             language = { if (Locale.getDefault().language == "ru") "ru" else "en" },

@@ -19,7 +19,7 @@ Demo code never ships in release: the `live` flavor contains no `FakeAuthSource`
 
 ## Gradle wrapper
 
-The wrapper **jar is not committed** (`gradle/wrapper/gradle-wrapper.jar` is git-ignored). Create the wrapper once:
+The wrapper **jar is not committed** (`gradle/wrapper/gradle-wrapper.jar` is git-ignored), but `gradle/wrapper/gradle-wrapper.properties` is (Gradle 8.13, bin). Create the missing scripts and the jar once:
 
 1. Easiest: open the `apps/android` folder in Android Studio. If the wrapper is missing, Studio asks to use a Gradle
    distribution or create one; choose "Gradle 8.13" (or newer 8.x) and let it sync.
@@ -80,7 +80,7 @@ JUnit 4 only (no Android runtime needed). What they cover: API error mapping (`E
 (`ApiClientTest`: idempotency keys, refresh on 401, timeouts, oversize, malformed answers), the base URL rules
 (`ApiConfigTest`), token storage and its encryption wrapper (`SessionCodecTest`), the session manager (refresh,
 sign-out), validation rules (`AuthValidationTest`), the fake source (`FakeAuthSourceTest`), the HTTP auth source
-(`HttpAuthSourceTest`), log redaction, FLAG_SECURE counting, the network-security files and RU/EN string parity
+(`HttpAuthSourceTest`), log redaction, the OkHttp transport size cap (an interceptor stands in for the socket, no MockWebServer), FLAG_SECURE counting, the network-security files and RU/EN string parity
 (`NetworkSecurityConfigTest`).
 
 ## Layout
@@ -124,7 +124,7 @@ The contracts (`packages/contracts`) do not describe everything the app needs. T
 
 1. `POST /api/v1/auth/refresh` with `{refresh_token}` answers `{tokens: {access_token, refresh_token, expires_in}}`
    (`user` optional). The refresh token is rotated: the new one replaces the old.
-2. `POST /api/v1/auth/logout` (Bearer) with `{refresh_token}` answers 204.
+2. `POST /api/v1/auth/logout` with `{refresh_token}` answers 204. The refresh token is the credential; no Bearer is sent, because the local tokens are already deleted when the revoke runs (sign-out clears locally first, then revokes on an app-wide scope, with the refresh token that is current at that moment).
 3. Mobile clients receive `tokens` in the body of `verify-email`, `login` (when no MFA) and `mfa`. The contract says so
    ("Mobile clients get tokens in the body; the web client gets a cookie"), but not how the server tells the two apart.
    The app sends `X-Dozor-Client: android/<version>` on every request (unknown headers are ignored by a server that
@@ -132,11 +132,19 @@ The contracts (`packages/contracts`) do not describe everything the app needs. T
 4. The second factor posts `{ticket, code}` or `{ticket, backup_code}` as in the contract (API.md shows no ticket).
 5. `Idempotency-Key` (a random UUID) is sent on every POST, PUT, PATCH and DELETE, including the auth calls. The server
    does not store those responses (`storeResponse: false`), so a repeated key only de-duplicates.
-6. A 401 on an authenticated call refreshes once and re-sends once, with the same idempotency key.
+6. A 401 on an authenticated call refreshes once and re-sends once, with the same idempotency key. Any 4xx answer of the refresh call except 429 ends the session; a network failure, 5xx or 429 keeps it and the user sees "no connection" or "try later", not "session expired".
 7. The access token lifetime is `expires_in` seconds; the app refreshes when fewer than 30 seconds remain.
 8. Error bodies are `{error: {code, message, field?}}`; unknown codes fall back to the HTTP status.
 9. Sign-up answers 2xx and sends the email code; there is no "resend code" endpoint in the contracts (the web screens
    assume `POST /auth/verify-email/resend`), so the app has no resend button yet.
+
+## Token encryption: fail closed (Tink 1.18)
+
+- `AndroidKeysetManager` stores the keyset in the clear only when no master key URI is set or the device is below API 23. The app sets the URI and its minSdk is 26, so this should not happen. This is from memory of the Tink source, not checked here: verify on the Mac.
+- Independent of that, `TinkSecretBox` refuses to run unless `AndroidKeyStore` really contains the master key after the keyset was built.
+- If the keyset cannot be built (key lost or invalidated, corrupt prefs), it deletes the keyset prefs and the Keystore alias and builds once more. The old blob is then unreadable and is dropped, so the user signs in again and sign-in works. If the second build fails too, nothing is stored (sign-in shows an error); tokens are never written unencrypted. Covered by `ResilientSecretBoxTest` and `EncryptedTokenStoreTest`.
+- Keystore, Tink and DataStore work runs on `Dispatchers.IO`.
+- The `demoRelease` variant is disabled in `app/build.gradle.kts`; the fake backend can only be built as debug.
 
 ## What was never compiled
 

@@ -14,3 +14,7 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+
+# Optional annotation-only dependencies of Tink and others.
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**

@@ -6,11 +6,17 @@ import dev.dozor.core.api.MobileTokens
 import dev.dozor.core.storage.StoredSession
 import dev.dozor.core.storage.TokenStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 sealed interface SessionState {
     /** The store has not been read yet. */
@@ -22,26 +28,36 @@ sealed interface SessionState {
 /**
  * Owns the tokens: storage, expiry, refresh (one at a time) and sign-out.
  * The API client asks it for the access token and tells it when a token was rejected.
+ *
+ * @param appScope outlives every screen; the server-side revoke of a sign-out runs here so a cancelled UI scope cannot drop it.
  */
 class SessionManager(
     private val source: AuthSource,
     private val store: TokenStore,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val mutex = Mutex()
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
+    /** The region of the signed-in account (wire name), or null when signed out. Requests use it, not the sign-in picker. */
+    @Volatile
+    var activeRegion: String? = null
+        private set
+
     /** Reads the store once at start-up. */
     suspend fun restore() {
         val stored = store.read()
+        activeRegion = stored?.region
         _state.value = if (stored == null) SessionState.SignedOut else SessionState.SignedIn(stored.toUser())
     }
 
     /** Takes over a session just issued by sign-in, sign-up confirmation or the second factor. */
-    suspend fun adopt(session: AuthSession) {
+    suspend fun adopt(session: AuthSession, region: String? = null) {
         mutex.withLock {
-            store.write(session.toStored())
+            store.write(session.toStored(region))
+            activeRegion = region
             _state.value = SessionState.SignedIn(session.user)
         }
     }
@@ -50,10 +66,18 @@ class SessionManager(
     suspend fun accessToken(): String? {
         val stored = store.read() ?: return null
         if (stored.accessExpiresAtMillis - clock() > EXPIRY_MARGIN_MILLIS) return stored.accessToken
-        return if (refreshIfStale(stored.accessToken)) store.read()?.accessToken else stored.accessToken
+        return try {
+            if (refreshIfStale(stored.accessToken)) store.read()?.accessToken else null
+        } catch (e: ApiException) {
+            stored.accessToken // refresh failed for a transient reason: try the old token, the 401 path decides
+        }
     }
 
-    /** A request was answered 401 with [rejectedToken]: true when a newer token is now in the store. */
+    /**
+     * A request was answered 401 with [rejectedToken]: true when a newer token is now in the store.
+     * False when the session is over. Throws the [ApiException] of a transient failure (offline, 5xx, 429) so the caller
+     * reports "no connection" instead of "session expired".
+     */
     suspend fun onUnauthorized(rejectedToken: String?): Boolean = refreshIfStale(rejectedToken)
 
     private suspend fun refreshIfStale(staleToken: String?): Boolean = mutex.withLock {
@@ -66,33 +90,54 @@ class SessionManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
-            // The server says the refresh token is dead: the session is over. A network failure keeps the session.
-            if (e.isAuthFailure) endLocally()
-            false
+            // Any 4xx except 429 means the server rejected the refresh token: the session is over.
+            if (e.httpStatus in 400..499 && e.httpStatus != 429) {
+                endLocally()
+                false
+            } else {
+                throw e
+            }
         }
     }
 
-    /** Sign-out: tell the server (best effort), then forget everything locally whatever the answer was. */
+    /**
+     * Sign-out. The local part (tokens gone, state SignedOut) cannot be cancelled: leaving a screen mid-call never
+     * keeps the user signed in. The server revoke is best effort, on the app scope, with the refresh token that is
+     * current at this moment (after any refresh).
+     */
     suspend fun signOut() {
-        val stored = store.read()
-        if (stored != null) {
-            try {
-                source.logout(stored.refreshToken)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Offline or a server error must not keep the user signed in on this device.
+        // Everything happens inside NonCancellable, including the launch of the revoke: a cancelled caller would
+        // otherwise get a CancellationException when withContext returns and skip whatever came after it.
+        withContext(NonCancellable) {
+            val refreshToken = mutex.withLock {
+                val stored = store.read()
+                endLocally()
+                stored?.refreshToken
+            }
+            if (refreshToken != null) {
+                appScope.launch {
+                    try {
+                        source.logout(refreshToken)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Offline or a server error: the device is already signed out.
+                    }
+                }
             }
         }
-        mutex.withLock { endLocally() }
     }
 
     private suspend fun endLocally() {
-        store.clear()
-        _state.value = SessionState.SignedOut
+        try {
+            store.clear()
+        } finally {
+            activeRegion = null
+            _state.value = SessionState.SignedOut
+        }
     }
 
-    private fun AuthSession.toStored() = StoredSession(
+    private fun AuthSession.toStored(region: String?) = StoredSession(
         accessToken = tokens.accessToken,
         refreshToken = tokens.refreshToken,
         accessExpiresAtMillis = clock() + tokens.expiresIn * 1000,
@@ -101,6 +146,7 @@ class SessionManager(
         name = user.name,
         locale = user.locale,
         timezone = user.timezone,
+        region = region,
     )
 
     private fun StoredSession.withTokens(t: MobileTokens) = copy(

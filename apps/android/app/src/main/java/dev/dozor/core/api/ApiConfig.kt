@@ -78,6 +78,6 @@ object ApiPaths {
     /** ASSUMPTION: not in packages/contracts yet. Body `{refresh_token}`, answers like a session. */
     const val REFRESH = "/api/v1/auth/refresh"
 
-    /** ASSUMPTION: not in packages/contracts yet. Bearer + body `{refresh_token}`, answers 204. */
+    /** ASSUMPTION: not in packages/contracts yet. Body `{refresh_token}` is the credential (no Bearer: the local tokens are gone when this is sent), answers 204. */
     const val LOGOUT = "/api/v1/auth/logout"
 }

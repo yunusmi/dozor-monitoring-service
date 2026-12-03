@@ -19,7 +19,7 @@ val InterFamily = FontFamily(
 
 @Immutable
 class DozorTypography(
-    /** Page title 24/500. */
+    /** Page and top-bar title 22/500. */
     val title: TextStyle,
     /** Section title 18/500. */
     val section: TextStyle,
@@ -43,7 +43,7 @@ fun dozorTypography(): DozorTypography {
         letterSpacing = spacing.em,
     )
     return DozorTypography(
-        title = style(24, FontWeight.Medium, 30, -0.01f),
+        title = style(22, FontWeight.Medium, 28, -0.01f),
         section = style(18, FontWeight.Medium, 24),
         body = style(14, FontWeight.Normal, 20),
         bodyMedium = style(14, FontWeight.Medium, 20),

@@ -72,7 +72,7 @@ class HttpAuthSource(private val api: ApiClient) : AuthSource {
     }
 
     override suspend fun logout(refreshToken: String) {
-        api.postUnit(ApiPaths.LOGOUT, RefreshRequest(refreshToken), RefreshRequest.serializer(), authenticated = true)
+        api.postUnit(ApiPaths.LOGOUT, RefreshRequest(refreshToken), RefreshRequest.serializer(), authenticated = false)
     }
 
     override suspend fun mfaSetup(): MfaSetup {

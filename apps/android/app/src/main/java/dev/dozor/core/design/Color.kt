@@ -35,11 +35,16 @@ class DozorColors(
     val fill: Color,
     /** Outlines (neutral 700). */
     val outline: Color,
+    /** Row divider: rgba(233,233,237,.16) in dark, the text colour at the same alpha in light. */
     val divider: Color,
     /** Healthy dot or bar (neutral 500/600). */
     val healthy: Color,
     /** Text or icon on an accent-filled control. */
     val onAccent: Color,
+    /** Active bottom-navigation pill (accent 800). */
+    val navPill: Color,
+    /** Inactive navigation items (neutral 400). */
+    val navInactive: Color,
 )
 
 /** Step n in 1..9 (n*100) of the dark scale; the light theme reads the mirrored step. */
@@ -60,7 +65,9 @@ fun dozorColors(dark: Boolean): DozorColors =
         onProblem = accent(2, dark),
         fill = neutral(8, dark),
         outline = neutral(7, dark),
-        divider = neutral(8, dark),
+        divider = if (dark) Color(0xFFE9E9ED).copy(alpha = 0.16f) else Color(0xFF292B31).copy(alpha = 0.16f),
         healthy = neutral(6, dark),
+        navPill = accent(8, dark),
+        navInactive = neutral(4, dark),
         onAccent = if (dark) Color(0xFF161826) else Color(0xFFF3F5FE),
     )

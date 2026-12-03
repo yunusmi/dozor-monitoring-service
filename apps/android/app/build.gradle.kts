@@ -10,7 +10,7 @@ plugins {
 // Debug builds talk ONLY to the local backend. 10.0.2.2 is the emulator's alias of the host machine, and the debug
 // network_security_config allows cleartext for exactly that host. Override the port in gradle.properties if needed.
 val debugApiBaseUrl: String = (project.findProperty("dozor.debugApiBaseUrl") as String?) ?: "http://10.0.2.2:3000"
-check(Regex("^https?://10\.0\.2\.2(:\d{1,5})?/?$").matches(debugApiBaseUrl)) {
+check(Regex("""^https?://10\.0\.2\.2(:\d{1,5})?/?$""").matches(debugApiBaseUrl)) {
     "dozor.debugApiBaseUrl must be http://10.0.2.2[:port] (the local backend as seen from the emulator), got: $debugApiBaseUrl"
 }
 
@@ -76,6 +76,15 @@ android {
     }
 }
 
+// The demo flavor (fake backend) must never be built as release.
+androidComponents {
+    beforeVariants { variant ->
+        if (variant.buildType == "release" && variant.productFlavors.any { it.second == "demo" }) {
+            variant.enable = false
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
@@ -105,5 +114,4 @@ dependencies {
     implementation(libs.tink.android)
 
     testImplementation(libs.junit)
-    testImplementation(libs.kotlinx.coroutines.test)
 }

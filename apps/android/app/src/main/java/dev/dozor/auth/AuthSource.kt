@@ -46,7 +46,7 @@ interface AuthSource {
     /** Exchanges the refresh token for new tokens (assumed endpoint, see README). Never needs a Bearer token. */
     suspend fun refresh(refreshToken: String): MobileTokens
 
-    /** Revokes the session on the server (assumed endpoint). The caller clears local state whatever happens here. */
+    /** Revokes the session on the server (assumed endpoint; the refresh token is the credential, no Bearer). The caller has already cleared local state. */
     suspend fun logout(refreshToken: String)
 
     /** `POST /me/mfa/setup`: a new TOTP secret. Needs a signed-in session. */

@@ -39,3 +39,25 @@ class SessionCodec(
         val AAD = "dozor.session.v1".toByteArray(Charsets.UTF_8)
     }
 }
+
+/**
+ * Builds the real box lazily. If building fails (the Keystore key was lost or invalidated, the keyset file is corrupt)
+ * it calls [reset] to wipe the old key material and builds once more. Whatever was encrypted before is then unreadable,
+ * which the store treats as "signed out". A second failure propagates: nothing is ever stored unencrypted.
+ */
+class ResilientSecretBox(
+    private val build: () -> SecretBox,
+    private val reset: () -> Unit,
+) : SecretBox {
+    private val box: SecretBox by lazy {
+        try {
+            build()
+        } catch (e: Exception) {
+            reset()
+            build()
+        }
+    }
+
+    override fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray = box.encrypt(plain, aad)
+    override fun decrypt(cipher: ByteArray, aad: ByteArray): ByteArray = box.decrypt(cipher, aad)
+}

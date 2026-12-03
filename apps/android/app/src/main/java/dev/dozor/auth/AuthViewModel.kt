@@ -39,6 +39,8 @@ data class AuthUiState(
 class AuthViewModel(
     private val source: AuthSource,
     private val session: SessionManager,
+    /** Wire name of the region picked on the sign-in screen; stored with the session. */
+    private val region: () -> String? = { null },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AuthUiState())
@@ -102,7 +104,7 @@ class AuthViewModel(
 
     /** Hands the session over and resets the flow, so the next sign-out starts from a clean sign-in screen. */
     private suspend fun finish(authenticated: AuthSession) {
-        session.adopt(authenticated)
+        session.adopt(authenticated, region())
         _state.value = AuthUiState(busy = true) // the action wrapper clears busy right after
     }
 

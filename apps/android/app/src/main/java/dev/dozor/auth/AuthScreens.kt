@@ -184,6 +184,7 @@ private fun CodeScreen(
 @Composable
 private fun MfaScreen(state: AuthUiState, vm: AuthViewModel) {
     var useBackup by rememberSaveable { mutableStateOf(false) }
+    if (useBackup) SecureWindow() // a backup code is on screen while it is typed
     var code by remember(useBackup) { mutableStateOf("") }
     val submit = { if (useBackup) vm.submitBackupCode(code) else vm.submitTotp(code) }
     Heading(

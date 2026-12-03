@@ -5,6 +5,13 @@ import dev.dozor.core.api.ApiException
 import dev.dozor.core.api.ApiUser
 import dev.dozor.core.api.MobileTokens
 import dev.dozor.core.storage.InMemoryTokenStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +23,7 @@ class SessionManagerTest {
     private var now = 1_000_000L
     private val fake = FakeAuthSource()
     private val store = InMemoryTokenStore()
-    private val manager = SessionManager(fake, store) { now }
+    private val manager = SessionManager(fake, store, { now }, CoroutineScope(Dispatchers.Unconfined))
 
     private suspend fun signIn(): AuthSession {
         val s = (fake.login(FakeAuthSource.DEMO_EMAIL, FakeAuthSource.DEMO_PASSWORD) as LoginOutcome.Authenticated).session
@@ -35,7 +42,7 @@ class SessionManagerTest {
     fun adoptStoresTheSessionAndRestoreBringsItBack() = runBlocking {
         val s = signIn()
         assertTrue(manager.state.value is SessionState.SignedIn)
-        val again = SessionManager(fake, store) { now }
+        val again = SessionManager(fake, store, { now }, CoroutineScope(Dispatchers.Unconfined))
         again.restore()
         val state = again.state.value as SessionState.SignedIn
         assertEquals(s.user.email, state.user.email)
@@ -86,12 +93,92 @@ class SessionManagerTest {
     }
 
     @Test
-    fun aNetworkFailureDuringRefreshKeepsTheSession() = runBlocking {
+    fun aNetworkFailureDuringRefreshKeepsTheSessionAndSurfacesAsNetwork() = runBlocking {
         val s = signIn()
         fake.failNextWith = ApiException(ApiErrorCode.NETWORK)
-        assertFalse(manager.onUnauthorized(s.tokens.accessToken))
+        try {
+            manager.onUnauthorized(s.tokens.accessToken)
+            org.junit.Assert.fail()
+        } catch (e: ApiException) {
+            assertEquals(ApiErrorCode.NETWORK, e.code) // not "session expired"
+        }
         assertTrue(manager.state.value is SessionState.SignedIn)
         assertEquals(s.tokens.accessToken, store.read()?.accessToken)
+    }
+
+    @Test
+    fun any4xxFromRefreshExceptTooManyRequestsEndsTheSession() = runBlocking {
+        for (status in listOf(400, 401, 403, 404, 422)) {
+            val m = SessionManager(fake, InMemoryTokenStore(), { now }, CoroutineScope(Dispatchers.Unconfined))
+            val login = (fake.login(FakeAuthSource.DEMO_EMAIL, FakeAuthSource.DEMO_PASSWORD) as LoginOutcome.Authenticated).session
+            m.adopt(login)
+            fake.failNextWith = ApiException(ApiErrorCode.UNKNOWN, status)
+            assertFalse("status $status", m.onUnauthorized(login.tokens.accessToken))
+            assertEquals(SessionState.SignedOut, m.state.value)
+        }
+    }
+
+    @Test
+    fun tooManyRequestsOnRefreshKeepsTheSession() = runBlocking {
+        val s = signIn()
+        fake.failNextWith = ApiException(ApiErrorCode.RATE_LIMITED, 429)
+        try {
+            manager.onUnauthorized(s.tokens.accessToken)
+            org.junit.Assert.fail()
+        } catch (e: ApiException) {
+            assertEquals(ApiErrorCode.RATE_LIMITED, e.code)
+        }
+        assertTrue(manager.state.value is SessionState.SignedIn)
+    }
+
+    @Test
+    fun twoConcurrent401sRefreshOnlyOnce() = runBlocking {
+        val s = signIn()
+        val results = coroutineScope {
+            listOf(
+                async { manager.onUnauthorized(s.tokens.accessToken) },
+                async { manager.onUnauthorized(s.tokens.accessToken) },
+            ).awaitAll()
+        }
+        assertEquals(listOf(true, true), results)
+        assertEquals(1, fake.calls.count { it == "refresh" })
+    }
+
+    @Test
+    fun aCancelledSignOutStillClearsTheSessionAndRevokes() = runBlocking {
+        val s = signIn()
+        // ATOMIC: the body starts even though the job is cancelled before it runs
+        val job = launch(start = CoroutineStart.ATOMIC) { manager.signOut() }
+        job.cancel()
+        job.join()
+        assertEquals(SessionState.SignedOut, manager.state.value)
+        assertNull(store.read())
+        assertTrue(fake.calls.contains("logout"))
+        assertNull(manager.activeRegion)
+        assertEquals(ApiErrorCode.TOKEN_INVALID, (runCatching { fake.refresh(s.tokens.refreshToken) }.exceptionOrNull() as ApiException).code)
+    }
+
+    @Test
+    fun signOutRevokesTheRefreshTokenThatIsCurrentAfterARefresh() = runBlocking {
+        val s = signIn()
+        manager.onUnauthorized(s.tokens.accessToken)
+        val current = store.read()!!.refreshToken
+        manager.signOut()
+        assertTrue(current != s.tokens.refreshToken)
+        // the rotated token was revoked, so using it fails
+        assertEquals(ApiErrorCode.TOKEN_INVALID, (runCatching { fake.refresh(current) }.exceptionOrNull() as ApiException).code)
+    }
+
+    @Test
+    fun theRegionIsStoredWithTheSessionAndRestored() = runBlocking {
+        val login = (fake.login(FakeAuthSource.DEMO_EMAIL, FakeAuthSource.DEMO_PASSWORD) as LoginOutcome.Authenticated).session
+        manager.adopt(login, "eu")
+        assertEquals("eu", manager.activeRegion)
+        val again = SessionManager(fake, store, { now }, CoroutineScope(Dispatchers.Unconfined))
+        again.restore()
+        assertEquals("eu", again.activeRegion)
+        manager.signOut()
+        assertNull(manager.activeRegion)
     }
 
     @Test

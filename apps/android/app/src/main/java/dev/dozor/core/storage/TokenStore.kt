@@ -14,6 +14,8 @@ data class StoredSession(
     val name: String? = null,
     val locale: String = "ru",
     val timezone: String = "UTC",
+    /** Wire name of the account's region ("ru" or "eu"); requests while signed in go to it. Null in sessions stored before this field. */
+    val region: String? = null,
 ) {
     override fun toString(): String = "StoredSession(userId=$userId)"
 }

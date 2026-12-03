@@ -198,7 +198,7 @@ fun DozorTopBar(title: String, modifier: Modifier = Modifier, onBack: (() -> Uni
         } else {
             Spacer(Modifier.size(DozorSpacing.s6))
         }
-        Text(title, style = Dozor.type.section, color = c.text, maxLines = 1)
+        Text(title, style = Dozor.type.title, color = c.text, maxLines = 1)
     }
 }
 

@@ -1395,7 +1395,11 @@
         "the web auth screens of T-036 (built against a fake) work against the real endpoints",
         "the screens of T-066 (built against a fake) work against the real endpoints",
         "the screens of T-100 (built against a fake) work against the real endpoints",
-        "the screens of T-110 (built against a fake) work against the real endpoints"
+        "the screens of T-110 (built against a fake) work against the real endpoints",
+        "OAuth: the authorize call sets an httpOnly, SameSite=Lax, single-use, short-lived state cookie; the callback refuses a mismatch with token_invalid; next is checked with the safeNextPath rules (T-036 review)",
+        "no account enumeration: sign-up with a taken email answers 202 and emails the owner of the address; login reveals email_not_verified and account_locked only after a correct password; resend answers the same for unknown emails (T-036 review)",
+        "MFA challenge error carries attempts_left as a structured field (add it to packages/contracts), the web reads it instead of parsing the message (T-036 review)",
+        "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4132,7 +4136,8 @@
       "owns": [
         "apps/web/src/app/session/**",
         "apps/web/src/app/public.ts",
-        "apps/web/src/features/environments/**"
+        "apps/web/src/features/environments/**",
+        "apps/web/index.html"
       ],
       "status": "TODO",
       "acceptance": [
@@ -4140,7 +4145,8 @@
         "environments calls it after create, copy, rename and delete",
         "a deleted environment selected in the switcher falls back to another one and its cached queries are removed",
         "tests",
-        "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign"
+        "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign",
+        "Referrer-Policy no-referrer (meta in index.html, and the header in T-122 production images): tokens in reset and invite links never reach a Referer (T-036 review)"
       ],
       "evidence": [],
       "review": null,

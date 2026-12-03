@@ -13,6 +13,7 @@ import dev.dozor.core.api.MfaSetupResponse
 import dev.dozor.core.api.MobileTokens
 import dev.dozor.core.api.RefreshRequest
 import dev.dozor.core.api.RefreshResponse
+import dev.dozor.core.api.Region
 import dev.dozor.core.api.SessionResponse
 import dev.dozor.core.api.SignupRequest
 import dev.dozor.core.api.VerifyEmailRequest
@@ -71,8 +72,14 @@ class HttpAuthSource(private val api: ApiClient) : AuthSource {
         return answer.tokens ?: throw ApiException(ApiErrorCode.MALFORMED_RESPONSE)
     }
 
-    override suspend fun logout(refreshToken: String) {
-        api.postUnit(ApiPaths.LOGOUT, RefreshRequest(refreshToken), RefreshRequest.serializer(), authenticated = false)
+    override suspend fun logout(refreshToken: String, region: String?) {
+        api.postUnit(
+            ApiPaths.LOGOUT,
+            RefreshRequest(refreshToken),
+            RefreshRequest.serializer(),
+            authenticated = false,
+            region = Region.fromWire(region),
+        )
     }
 
     override suspend fun mfaSetup(): MfaSetup {

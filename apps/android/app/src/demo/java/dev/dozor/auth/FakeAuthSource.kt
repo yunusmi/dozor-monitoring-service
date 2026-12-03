@@ -106,8 +106,13 @@ class FakeAuthSource(
         return MobileTokens("fake-access-$counter", next, 900)
     }
 
-    override suspend fun logout(refreshToken: String) {
+    /** Region of the last logout call (null when none was given): lets tests assert the revoke went to the session's region. */
+    var lastLogoutRegion: String? = null
+        private set
+
+    override suspend fun logout(refreshToken: String, region: String?) {
         enter("logout")
+        lastLogoutRegion = region
         liveRefreshTokens -= refreshToken
     }
 

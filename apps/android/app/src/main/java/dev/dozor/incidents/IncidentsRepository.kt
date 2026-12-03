@@ -1,0 +1,148 @@
+package dev.dozor.incidents
+
+import dev.dozor.core.api.ApiErrorCode
+import dev.dozor.core.api.ApiException
+import dev.dozor.incidents.queue.EnqueueResult
+import dev.dozor.incidents.queue.FlushResult
+import dev.dozor.incidents.queue.OfflineQueue
+import dev.dozor.incidents.queue.QueuedAction
+import dev.dozor.incidents.queue.SendOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/** What happened to an action the user asked for. */
+sealed interface ActionOutcome {
+    /** The server accepted it. */
+    data object Sent : ActionOutcome
+
+    /** No connection (or the server is busy): saved, goes out by itself, in order. */
+    data object Queued : ActionOutcome
+
+    /** The server refused it and it was NOT saved: tell the user now. */
+    data class Rejected(val code: ApiErrorCode) : ActionOutcome
+
+    /** It could not be saved (queue full or the file is not writable): tell the user, nothing will be sent. */
+    data object NotSaved : ActionOutcome
+
+    /** The session is over. */
+    data object SessionEnded : ActionOutcome
+}
+
+/**
+ * The one place the screens go through to change an incident. It decides between sending now and queueing:
+ *  - an incident that already has queued actions gets the new one queued BEHIND them (FIFO per incident), never sent past them;
+ *  - a send that fails for a transient reason is queued with the SAME Idempotency-Key, so a request that did reach the server is not applied twice;
+ *  - a refusal is returned to the caller at once and not queued.
+ * Work runs on [scope], which outlives screens: leaving the screen mid-send does not lose track of the action.
+ */
+class IncidentsRepository(
+    private val source: IncidentsSource,
+    private val queue: OfflineQueue,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val newKey: () -> String = { UUID.randomUUID().toString() },
+    private val retryStartMillis: Long = 15_000,
+    private val retryMaxMillis: Long = 120_000,
+) {
+    @Volatile
+    private var retryJob: Job? = null
+
+    suspend fun list(filter: IncidentFilter, userId: String, cursor: String?): IncidentPage = source.list(filter, userId, cursor)
+
+    suspend fun get(id: String): IncidentDetail = source.get(id)
+
+    /** What is waiting to be sent (for the "waiting" notes on the screens). */
+    val queued get() = queue.actions
+
+    /** What the queue gave up on and the user has not seen yet. */
+    val rejections get() = queue.rejections
+
+    fun consumeRejections(keys: Set<String>) = queue.consumeRejections(keys)
+
+    /** A request just succeeded, so the connection is there: send what is waiting without waiting for the next retry. */
+    fun connectionRestored() {
+        if (queue.actions.value.isNotEmpty()) scope.launch { flushNow() }
+    }
+
+    suspend fun perform(kind: IncidentAction, incidentId: String, minutes: Int? = null, text: String? = null): ActionOutcome =
+        scope.async { performNow(kind, incidentId, minutes, text) }.await()
+
+    private suspend fun performNow(kind: IncidentAction, incidentId: String, minutes: Int?, text: String?): ActionOutcome {
+        val note = text?.trim()
+        if (kind == IncidentAction.NOTE && (note.isNullOrEmpty() || note.length > HttpIncidentsSource.MAX_NOTE_LENGTH)) {
+            return ActionOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
+        }
+        if (kind == IncidentAction.SNOOZE && (minutes == null || minutes !in 1..HttpIncidentsSource.MAX_SNOOZE_MINUTES)) {
+            return ActionOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
+        }
+        val action = QueuedAction(
+            key = newKey(),
+            incidentId = incidentId,
+            kind = kind,
+            minutes = if (kind == IncidentAction.SNOOZE) minutes else null,
+            text = if (kind == IncidentAction.NOTE) note else null,
+            createdAtMillis = clock(),
+        )
+        if (!queue.isOpen) return ActionOutcome.SessionEnded
+        // Something for this incident is already waiting: stay behind it.
+        if (queue.hasPending(incidentId)) return enqueue(action)
+        return try {
+            source.send(action)
+            ActionOutcome.Sent
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            ActionOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED) // an id that is not a plain id never reaches the URL
+        } catch (e: ApiException) {
+            when (val outcome = OfflineQueue.classify(e)) {
+                SendOutcome.Sent -> ActionOutcome.Sent
+                is SendOutcome.Rejected -> ActionOutcome.Rejected(outcome.code)
+                SendOutcome.Invalid -> ActionOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
+                is SendOutcome.Transient -> enqueue(action)
+                SendOutcome.AuthEnded -> ActionOutcome.SessionEnded
+            }
+        }
+    }
+
+    private suspend fun enqueue(action: QueuedAction): ActionOutcome =
+        when (queue.enqueue(action)) {
+            EnqueueResult.Queued -> {
+                kick()
+                ActionOutcome.Queued
+            }
+            EnqueueResult.Full, EnqueueResult.StorageFailed -> ActionOutcome.NotSaved
+            EnqueueResult.Closed -> ActionOutcome.SessionEnded
+        }
+
+    /** Tries the queue now (a request just succeeded, so the connection is there). Returns when done. */
+    suspend fun flushNow(): FlushResult = queue.flush { source.send(it) }
+
+    /**
+     * Starts the background retry (a no-op when it already runs): wait, flush, wait longer, until the queue is empty or the
+     * session ends. [immediately] flushes first (a session just started with actions left from the last run); after a fresh
+     * failure the first wait is the point, so the default waits.
+     */
+    fun kick(immediately: Boolean = false) {
+        if (retryJob?.isActive == true) return
+        retryJob = scope.launch {
+            var wait = retryStartMillis
+            var first = immediately
+            while (queue.actions.value.isNotEmpty()) {
+                if (!first) {
+                    delay(wait)
+                    wait = (wait * 2).coerceAtMost(retryMaxMillis)
+                }
+                first = false
+                val result = flushNow()
+                if (result == FlushResult.AuthEnded || result == FlushResult.Closed) break
+            }
+        }
+    }
+}

@@ -1,8 +1,9 @@
 # Dozor for Android
 
-Native app (Kotlin, Jetpack Compose, Material 3). This is the T-110 foundation: design tokens, API client, auth
+Native app (Kotlin, Jetpack Compose, Material 3). T-110 is the foundation: design tokens, API client, auth
 (email + password, email code, TOTP and backup-code second factor, sign-out), the app shell with bottom navigation.
-Everything except auth is a placeholder.
+T-111 adds the incidents tab: the list (D3), one incident with its bottom sheet of actions (D4), the escalation
+countdown and the offline action queue. Services and On call are still placeholders.
 
 Demo code never ships in release: the `live` flavor contains no `FakeAuthSource` (it exists only in `src/demo`).
 `AppContainer` gets its source and token store from the flavor-specific `SourceFactory`.
@@ -76,7 +77,12 @@ cd apps/android
 ./gradlew :app:testDemoDebugUnitTest      # shared tests + the fake source and session manager tests (src/testDemo)
 ```
 
-JUnit 4 only (no Android runtime needed). What they cover: API error mapping (`ErrorMapperTest`), the API client
+JUnit 4 only (no Android runtime needed). T-111 adds: `OfflineQueueTest` (owner binding, late writes, idempotency keys,
+bound, rejection reported once, attempt cap, age cap, FIFO per incident, classification), `CountdownTest` (rounding,
+format, the injectable clock, ages), `IncidentMappingTest` (wire to types, unknown enum values, paths, bodies, the
+`android` action source, 2xx with a garbage body, the Q-40 action rules), and in `testDemo` `IncidentsRepositoryTest`
+(send or queue, same key on retry, enqueue behind, refusal returned at once) plus the new session manager tests (observer,
+region of the revoke, a really concurrent refresh). `OkHttpTransportTest` is `@Ignore`d (see the T-110 notes below). What the T-110 tests cover: API error mapping (`ErrorMapperTest`), the API client
 (`ApiClientTest`: idempotency keys, refresh on 401, timeouts, oversize, malformed answers), the base URL rules
 (`ApiConfigTest`), token storage and its encryption wrapper (`SessionCodecTest`), the session manager (refresh,
 sign-out), validation rules (`AuthValidationTest`), the fake source (`FakeAuthSourceTest`), the HTTP auth source
@@ -92,14 +98,16 @@ app/src/main/java/dev/dozor/
   core/storage   TokenStore, SecretBox, SessionCodec, EncryptedTokenStore (DataStore + Tink + Keystore)
   core/log       Redactor, DozorLog
   auth           AuthSource (+ HttpAuthSource, FakeAuthSource), SessionManager, validation, view models, screens
-  shell          DozorApp (root), MainShell (top bar, bottom navigation, placeholders, profile)
+  incidents      D3/D4 screens and view models, IncidentsRepository (send or queue), HttpIncidentsSource, Countdown,
+                 QueueSessionObserver; incidents/queue: OfflineQueue, QueuedAction, FileQueueStorage
+  shell          DozorApp (root), MainShell (top bar, bottom navigation, incidents tab, placeholders, profile)
   AppContainer, DozorApplication, MainActivity
 app/src/main/res        strings (values = Russian, values-en = English), Phosphor icons, Inter font
 app/src/debug/res/xml   debug-only network security config
-app/src/demo            demo flavor only: FakeAuthSource, DemoHint, SourceFactory (fake + in-memory tokens), demo strings
+app/src/demo            demo flavor only: FakeAuthSource, FakeIncidentsSource, DemoHint, SourceFactory (fakes + in-memory tokens), demo strings
 app/src/live            live flavor only: SourceFactory (HTTP source + Keystore tokens), empty DemoHint
 app/src/test            shared unit tests
-app/src/testDemo        unit tests that need the fake (FakeAuthSourceTest, SessionManagerTest)
+app/src/testDemo        unit tests that need the fakes (FakeAuthSourceTest, SessionManagerTest, IncidentsRepositoryTest)
 ```
 
 ## Design notes
@@ -138,13 +146,67 @@ The contracts (`packages/contracts`) do not describe everything the app needs. T
 9. Sign-up answers 2xx and sends the email code; there is no "resend code" endpoint in the contracts (the web screens
    assume `POST /auth/verify-email/resend`), so the app has no resend button yet.
 
+## Incidents (T-111)
+
+Contracts: `packages/contracts/src/incidents`. All paths are under `/api/v1/incidents`; `ApiPaths.incident(id, suffix)` refuses any id
+that is not `[A-Za-z0-9-]{1,64}`. Assumptions (each is a guess to check against the real API):
+
+1. `GET /incidents` takes one `status`, so the "Open" chip is two queries (triggered, acknowledged; first 100 of each) merged newest
+   first, with no cursor. "Mine" is `assignee=<my user id>`, "All" has no filter; both page with `cursor` (50 per page).
+2. `GET /incidents/{id}`: the first page of events (up to 200, oldest first); `events_next_cursor` is not followed yet.
+3. A `note` event keeps its text in `data.text` (the contract calls `data` an opaque payload).
+4. The contract has no names, only ids: "taken by you" is `acked_by == my user id`; someone else's is just "taken".
+5. `ack` sends `{source: "android"}`; `escalate` and `resolve` send no body; `snooze` sends `{minutes}` (1..1440, the sheet offers 15, 30,
+   60, 240, 1440); `note` sends `{text}` (1..4000) to `/notes`. The answers are ignored on purpose: a 2xx is success, so a body the app
+   cannot read never looks like a failure. The screen re-reads the incident afterwards.
+6. Only a TRIGGERED incident with `escalate_at` shows the countdown. The countdown uses this phone's clock against the server's
+   `escalate_at`, so a skewed phone clock shifts it; at zero it says "escalating now" and the server stays the authority.
+7. Q-40 (decisions log): an acknowledged incident can still be escalated by hand (the sheet offers "Escalate now" for any open
+   incident); snooze mutes only the non-critical notifications of that person, which the sheet says in its hint. Both are enforced by
+   the server; the app only offers the actions (`IncidentRules.available`).
+8. Not in this task: "update the status page" and "call for help" of the D4 sheet (they need a status-page state picker and the
+   on-call directory), pagination of events, the incident search of D3.
+
+### Offline queue
+
+`incidents/queue/OfflineQueue.kt`, one file `files/dozor_action_queue.json` (app-private, no secrets: ids, kinds, minutes, note text).
+
+- Owner: `QueueOwner(region, userId)`, set by `QueueSessionObserver` from `SessionManager` (a new `SessionObserver`: `started` on sign-in
+  and restore, `ended` on sign-out and on a dead refresh token). A file of another owner is deleted on load. `close()` clears memory and
+  file, cannot be cancelled, and bumps a generation: a send that was in flight when the user signed out finds a different generation under
+  the lock and writes nothing, so a late result never revives the queue.
+- Sending: `IncidentsRepository.perform` sends at once; a transient failure (no connection, 429, 5xx) queues the SAME action with the SAME
+  `Idempotency-Key`; a refusal (403, 404, 409, 422, ...) is returned to the screen at once and not queued. If the incident already has
+  queued actions the new one is queued behind them even when online (FIFO per incident). A background retry (15 s, doubling to 2 min)
+  runs while anything is queued, and a successful list or detail load flushes it at once.
+- Flush: head of each incident first; a transient failure holds back only that incident. 2xx with an unreadable body counts as sent. A 401-type
+  error stops the flush and keeps the queue (the session owner closes it).
+- Caps: 50 actions (a full queue refuses and the screen says so); 8 failed sends with a server answer per action; no-answer failures (offline)
+  do not count but an action older than 24 h is dropped as stale.
+- Dropped actions (refused, too many attempts, stale) are listed once in a dialog with the note text, so a lost note can be copied.
+- No connectivity callback: it needs `ACCESS_NETWORK_STATE`, and the manifest belongs to another task. The retry timer stands in.
+
 ## Token encryption: fail closed (Tink 1.18)
 
 - `AndroidKeysetManager` stores the keyset in the clear only when no master key URI is set or the device is below API 23. The app sets the URI and its minSdk is 26, so this should not happen. This is from memory of the Tink source, not checked here: verify on the Mac.
 - Independent of that, `TinkSecretBox` refuses to run unless `AndroidKeyStore` really contains the master key after the keyset was built.
 - If the keyset cannot be built (key lost or invalidated, corrupt prefs), it deletes the keyset prefs and the Keystore alias and builds once more. The old blob is then unreadable and is dropped, so the user signs in again and sign-in works. If the second build fails too, nothing is stored (sign-in shows an error); tokens are never written unencrypted. Covered by `ResilientSecretBoxTest` and `EncryptedTokenStoreTest`.
+- If the keyset cannot be built twice in a row, the box resets once more before it rethrows, so no half-built key material stays.
+- A one-off keyset failure signs the user out: the first failure wipes the keyset and the Keystore alias, the old token blob can no
+  longer be decrypted, and the app treats it as "signed out". The user signs in again once; nothing is ever written unencrypted. This is
+  the intended behaviour (to be recorded in the decisions log by the orchestrator: this task does not own `docs/`).
 - Keystore, Tink and DataStore work runs on `Dispatchers.IO`.
 - The `demoRelease` variant is disabled in `app/build.gradle.kts`; the fake backend can only be built as debug.
+
+## Sign-out region, wrapper, one ignored test
+
+- Sign-out revokes on the region of the session that ended (captured with the refresh token before the local clear), not on the
+  sign-in picker's region: `AuthSource.logout(refreshToken, region)`.
+- `gradle/wrapper/gradle-wrapper.properties` carries `distributionSha256Sum` of `gradle-8.13-bin.zip` (fetched from
+  `https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256`, the official checksum file). Change it together with the version.
+- `OkHttpTransportTest` is `@Ignore`d: it was never run and may not work on the plain JVM unit-test classpath with OkHttp 5. Moving it
+  to `androidTest` needs the AndroidX test libraries (a new dependency), so that waits for the owner. Try it on the Mac, remove the
+  annotation if it passes.
 
 ## What was never compiled
 
@@ -157,8 +219,14 @@ Everything. The riskiest spots, in the order they are likely to break:
 3. `core/api/HttpTransport.kt`: OkHttp 5 API (`response.body` non-null, `source.buffer`).
 4. `core/design/Type.kt`: variable font with `FontVariation` (needs API 26+, which is the minSdk).
 5. `core/design/Components.kt`: Material 3 `OutlinedTextField` colors, `KeyboardOptions(autoCorrectEnabled)`.
-6. Compose screens in `auth/` and `shell/` (imports, experimental opt-ins such as `ModalBottomSheet`).
-7. R8 rules for release (`proguard-rules.pro`): a release build has not been tried.
+6. Compose screens in `auth/`, `shell/` and `incidents/` (imports, experimental opt-ins such as `ModalBottomSheet`; whether a
+   `BackHandler` inside the sheet's window is called, otherwise Back just closes the sheet).
+7. R8 rules for release (`proguard-rules.pro`): a release build has not been tried. The new `@Serializable` types
+   (`ApiIncident...`, `QueuedAction`, `QueueSnapshot`) are read by kotlinx.serialization: check them on a release build too.
+8. `incidents/queue/OfflineQueue.kt`: nested `withLock` lambdas with labelled returns (`return@withLock`), non-local `return` from
+   `lock.withLock` in `open`.
+9. New icons `ph_check`, `ph_warning`, `ph_check_circle`, `ph_arrow_up`, `ph_clock`, `ph_chat_text`, `ph_list` are stroke outlines drawn on
+   the Phosphor grid, not the exact Phosphor exports; swap them for the real files when convenient.
 
 ## What the owner must check first on the Mac
 

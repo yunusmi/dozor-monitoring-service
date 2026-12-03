@@ -24,14 +24,18 @@
 | T-106 | Crypto: T-009 review minors (zeroing wording, Cf in TOTP labels, TOTP input normalisation) | backend | T-009 | ⚙️ CONFIGURED | merged; on main 1430 crypto tests green, tsc clean |  |
 | T-107 | Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name) | frontend | T-105 | ⚙️ CONFIGURED | merged; branch: lint, typecheck, 427 web tests, production build green (orchestrator); main gate GREEN before the merge |  |
 | T-068 | Agent self-update: signed release manifest, no downgrade, real version in version.ts (found during T-075) | backend | T-075, T-070 | ⬜ TODO |  |  |
-| T-069 | Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review) | backend | T-071 | 🟡 IN_PROGRESS |  |  |
+| T-069 | Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review) | backend | T-071 | ⚙️ CONFIGURED | merged 0eed5e3; on main 103 agent tests green; 20 runs under load green (implementer) |  |
 | T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | ⬜ TODO |  |  |
 | T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | ⬜ TODO |  |  |
 | T-109 | Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review) | backend | T-019 | ⬜ TODO |  |  |
 | T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | ⬜ TODO |  |  |
 | T-115 | Web: session and environment switcher refresh after an environment is created, copied, renamed or deleted (found during the T-041 review) | frontend | T-041 | ⬜ TODO |  |  |
-| T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | ⬜ TODO |  |  |
+| T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | 🟡 IN_PROGRESS |  |  |
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
+| T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
+| T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | ⬜ TODO |  |  |
+| T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⬜ TODO |  |  |
+| T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -39,7 +43,7 @@
 |---|---|---|---|---|---|---|
 | T-011 | core/checks: assertions, thresholds, cron and heartbeat deadline, jitter | backend | T-010 | ⚙️ CONFIGURED | accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML) |  |
 | T-012 | core/incidents: FSM, flapping, location quorum, grouping, cooldown, closing | backend | T-010 | ⚙️ CONFIGURED | merged; tsc clean and 1092 core test marks green in the worktree with main merged (orchestrator) | review round 3 (the extra one): 2 critical (F1 a legal gap of 0 stops all alerting of a check, F2 absorb silences an unacknowledged critical outage) and F3-F8; only the owner lifts the block; Q-55 is… |
-| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | 🟡 IN_PROGRESS | S1 accepted by the reviewer (12,906 old/new comparisons, 0 differences) and merged; core tests exit 0 on main after the merge | step 2 (escalation contract) waits for the owner: Q-56, an edited policy and open incidents |
+| T-013 | core/oncall: rotations, overrides, restrictions, timeline, escalation plan and simulate | backend | T-010 | ⚙️ CONFIGURED | merged 2266083; on main core 1107 tests green, typecheck clean | step 2 (escalation contract) waits for the owner: Q-56, an edited policy and open incidents |
 | T-014 | core/notify: backoff, expiry, routing matrix, personal rules, quiet hours, templates | backend | T-010 | ⚙️ CONFIGURED | merged cc80126: core tests exit 0 on main after the merge; gate GREEN only in the branch (agent's report); VERIFIED waits for a full gate on main and the YAML check |  |
 | T-015 | core/slo: error budget, burn rate, uptime strips, MTTA/MTTR analytics | backend | T-010 | ⚙️ CONFIGURED | accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML) |  |
 | T-016 | core/config: environment copy rewrite, slug, RBAC matrix, dependency graph | backend | T-010 | ⚙️ CONFIGURED | accepted by the independent review in round 3 and merged; VERIFIED waits for a gate without skipped checks (YAML) |  |
@@ -81,7 +85,7 @@
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051 | ⬜ TODO |  |  |
 | T-056 | WebSocket gateway | backend | T-025 | ⬜ TODO |  |  |
-| T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
 
 ## Phase 4 — On-call and settings
@@ -92,9 +96,9 @@
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
-| T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | ⬜ TODO |  |  |
-| T-065 | Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117) | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
-| T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-024 | ⬜ TODO |  |  |
+| T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-065 | Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117) | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 904a6b0; on main 26 web files, 579 tests, tsc clean, production build ok |  |
+| T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | ⚙️ CONFIGURED | merged e84e915; on main 402 web tests green; branch tsc and lint clean; implementer gate GREEN at 7a317d1 |  |
 
 ## Phase 5 — Agent and checks
@@ -137,8 +141,8 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | 🟡 IN_PROGRESS |  |  |
-| T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⬜ TODO |  |  |
+| T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build |  |
+| T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | 🟡 IN_PROGRESS |  |  |
 | T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-032, T-060, T-061 | ⬜ TODO |  |  |
 | T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⬜ TODO |  |  |
 | T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | ⬜ TODO |  |  |
@@ -147,7 +151,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | 🟡 IN_PROGRESS |  |  |
+| T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no JDK here): Gradle sync, unit tests and assembleLiveRelease are PENDING the owner's Mac build |  |
 | T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | ⬜ TODO |  |  |
 | T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | ⬜ TODO |  |  |
 | T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110, T-032, T-060, T-061 | ⬜ TODO |  |  |

@@ -216,8 +216,8 @@ describe('the screen N1', () => {
     await mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }));
     const dialog = await screen.findByRole('dialog', { name: 'Изменить SLO' });
-    expect((within(dialog).getByLabelText(/^Название/) as HTMLInputElement).value).toBe('Push-уведомления доходят');
-    expect((within(dialog).getByLabelText(/^Цель/) as HTMLInputElement).value).toBe('99,5');
-    expect((within(dialog).getByLabelText(/^Окно/) as HTMLInputElement).value).toBe('30');
+    expect(within(dialog).getByLabelText<HTMLInputElement>(/^Название/).value).toBe('Push-уведомления доходят');
+    expect(within(dialog).getByLabelText<HTMLInputElement>(/^Цель/).value).toBe('99,5');
+    expect(within(dialog).getByLabelText<HTMLInputElement>(/^Окно/).value).toBe('30');
   });
 });

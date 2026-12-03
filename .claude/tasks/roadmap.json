@@ -3205,14 +3205,14 @@
         "apps/android/app/src/main/java/dev/dozor/shell/**",
         "apps/android/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "bottom sheet, system back",
         "T-110 review round 2 follow-ups: logout goes to the session region (capture it with the refresh token); ResilientSecretBox resets again before rethrowing the second build failure (no unencrypted keyset left); the concurrent-refresh test uses a latency or gate so it can fail without the mutex; a one-off keyset failure signs the user out (record in DECISIONS); gradle-wrapper.properties gets distributionSha256Sum; OkHttpTransportTest moves to androidTest or is ignored if OkHttp Android platform detection fails in JVM tests",
         "UI-first against packages/contracts (incidents) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac; apply the iOS T-101 review lessons: offline queue bound to the session owner, rejected actions reported, a 2xx with an undecodable body counts as sent, per-action attempt cap, FIFO per incident"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; never compiled (no JDK here): Gradle sync and unit tests PENDING the owner Mac build",
+      "review": "accepted in round 2; minors in T-113",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",

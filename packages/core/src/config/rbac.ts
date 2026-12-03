@@ -183,11 +183,17 @@ export function visibleEnvironmentIds(subject: Subject, allEnvIds: readonly stri
 // a service are always a list (`COALESCE(array_agg(...), '{}')`, all rows, the disabled ones too: a switched off
 // environment can be switched on); null, undefined and a missing property are refused for seeing and for changing.
 
-/** Own list of a check, an incident or a rule. `null`: that of its service (Q-57 is open); for a rule: every environment. */
+/** Own list of a check or a rule. `null`: that of its service (Q-57 is open); for a rule: every environment. */
 export type ObjectEnvs = readonly string[] | null;
 
 interface OfService {
   readonly envIds: ObjectEnvs;
+  readonly serviceEnvIds: readonly string[];
+}
+
+/** An incident of a service always has an environment list of its own: it does not take that of the service over. */
+interface IncidentOfService {
+  readonly envIds: readonly string[];
   readonly serviceEnvIds: readonly string[];
 }
 
@@ -205,7 +211,7 @@ interface WithoutService {
 export type ViewedObject =
   | { readonly kind: 'service'; readonly envIds: readonly string[] }
   | ({ readonly kind: 'check' } & OfService)
-  | ({ readonly kind: 'incident' } & (OfService | WithoutService));
+  | ({ readonly kind: 'incident' } & (IncidentOfService | WithoutService));
 
 /**
  * What `canChange` answers about. A service carries the own environments of all its checks (`checkEnvIds`, one list for
@@ -215,7 +221,7 @@ export type ViewedObject =
 export type ChangedObject =
   | { readonly kind: 'service'; readonly envIds: readonly string[]; readonly checkEnvIds: readonly string[] }
   | ({ readonly kind: 'check' } & OfService)
-  | ({ readonly kind: 'incident' } & (OfService | WithoutService))
+  | ({ readonly kind: 'incident' } & (IncidentOfService | WithoutService))
   | { readonly kind: 'deploy'; readonly envIds: readonly string[]; readonly serviceEnvIds: readonly string[] }
   | { readonly kind: 'rule'; readonly envIds: ObjectEnvs };
 
@@ -228,24 +234,31 @@ interface Place {
   readonly own: Envs;
   /** Those of its service; `'all'` when there is none to set a limit. */
   readonly home: Envs;
+  /** The list was missing (`null`) and is taken over from the service; read once, together with the list itself. */
+  readonly inherited: boolean;
+  /** An incident that says it has no service. */
+  readonly alone: boolean;
 }
 
 /** Where an object is. Null: another kind of object, or a list that is missing or malformed (see above). */
 function placeOf(object: ViewedObject | ChangedObject): Place | null {
   const listed: unknown = object.envIds;
-  if (object.kind === 'service') return isIdList(listed) ? { own: listed, home: 'all' } : null;
-  if (object.kind === 'rule') return listed === null ? { own: 'all', home: 'all' } : isIdList(listed) ? { own: listed, home: 'all' } : null;
+  if (object.kind === 'service') return isIdList(listed) ? { own: listed, home: 'all', inherited: false, alone: false } : null;
+  if (object.kind === 'rule') {
+    if (listed === null) return { own: 'all', home: 'all', inherited: true, alone: false };
+    return isIdList(listed) ? { own: listed, home: 'all', inherited: false, alone: false } : null;
+  }
   if (object.kind !== 'check' && object.kind !== 'incident' && object.kind !== 'deploy') return null;
   if ('service' in object) {
     // Both at once is a contradiction, not a choice.
     const alone = object.kind === 'incident' && object.service === 'none' && !('serviceEnvIds' in object);
-    return alone && isIdList(listed) ? { own: listed, home: 'all' } : null;
+    return alone && isIdList(listed) ? { own: listed, home: 'all', inherited: false, alone: true } : null;
   }
   const home: unknown = object.serviceEnvIds;
   if (!isIdList(home)) return null;
-  // A deploy is always in an environment of its own.
-  if (listed === null) return object.kind === 'deploy' ? null : { own: home, home };
-  return isIdList(listed) ? { own: listed, home } : null;
+  // A deploy and an incident are always in an environment of their own; only a check may take over that of its service.
+  if (listed === null) return object.kind === 'check' ? { own: home, home, inherited: true, alone: false } : null;
+  return isIdList(listed) ? { own: listed, home, inherited: false, alone: false } : null;
 }
 
 function within(ids: Envs, limit: Envs): boolean {
@@ -311,14 +324,14 @@ function readSide(object: ChangedObject): Side | null {
   if (typeof object !== 'object' || object === null) return null;
   const place = placeOf(object);
   if (place === null) return null;
-  const { own, home } = place;
+  const { own, home, inherited, alone } = place;
   if (object.kind === 'service') {
     const inner: unknown = object.checkEnvIds;
-    return isIdList(inner) ? { kind: object.kind, own, home, inner, consistent: within(inner, own) } : null;
+    return isIdList(inner) ? { kind: object.kind, own, home, inherited, alone, inner, consistent: within(inner, own) } : null;
   }
   // A list taken over from the service may be empty, one of its own may not; a rule is in no service.
-  const consistent = object.kind === 'rule' || object.envIds === null || (own.length > 0 && within(own, home));
-  return { kind: object.kind, own, home, inner: [], consistent };
+  const consistent = object.kind === 'rule' || inherited || (own.length > 0 && within(own, home));
+  return { kind: object.kind, own, home, inherited, alone, inner: [], consistent };
 }
 
 function mentioned(side: Side): readonly string[] {
@@ -337,13 +350,16 @@ function sameEnvs(a: Envs, b: Envs): boolean {
  *    place, so that an incident on it can still be closed and an administrator can repair it; it cannot get there.
  * 4. A limited subject covers every environment of both sides, its checks included, and both sides are consistent.
  */
-function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[]): boolean {
+function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[], flow: Flow = 'any'): boolean {
   if (!isIdList(companyEnvIds)) return false;
+  if (!flowAllows(flow, change)) return false;
   const before: Side | 'none' | null = change.before === 'new' ? 'none' : readSide(change.before);
   const after: Side | 'none' | null = change.after === 'deleted' ? 'none' : readSide(change.after);
   if (before === null || after === null) return false;
   const sides = [before, after].filter((side): side is Side => side !== 'none');
   if (sides.length === 0 || sides.some((side) => side.kind !== kind)) return false;
+  // An incident of a service stays one, an incident without a service stays one: it is not moved from one to the other.
+  if (before !== 'none' && after !== 'none' && kind === 'incident' && before.alone !== after.alone) return false;
   const company = new Set(companyEnvIds);
   if (after !== 'none') {
     const known = new Set(before === 'none' ? [] : mentioned(before));
@@ -354,6 +370,18 @@ function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, c
   if (scope === null) return true;
   const limit = scope.filter((id) => company.has(id));
   return sides.every((side) => side.consistent && side.own.length > 0 && within(side.own, limit));
+}
+
+/**
+ * The transitions an action makes: `create` needs a new object and gives one, `update` an object on both sides, `any` also
+ * allows deletion and has no rule. A token is not asked: its scope does not say which action it is used for.
+ */
+type Flow = 'any' | 'create' | 'update';
+
+function flowAllows(flow: Flow, change: ObjectChange): boolean {
+  if (flow === 'any') return true;
+  const isNew = change.before === 'new';
+  return change.after !== 'deleted' && isNew === (flow === 'create');
 }
 
 // The kind of object every action is about. Q-58 is open: a limited member may change a rule and cannot see it, and
@@ -372,6 +400,20 @@ const ACTION_KIND: Readonly<Record<EnvironmentAction, ObjectKind>> = {
   'deploys.mark': 'deploy',
 };
 
+const ACTION_FLOW: Readonly<Record<EnvironmentAction, Flow>> = {
+  'services.manage': 'any',
+  'checks.manage': 'any',
+  'checks.test': 'any',
+  'rules.manage': 'any',
+  'incidents.create': 'create',
+  'incidents.ack': 'update',
+  'incidents.escalate': 'update',
+  'incidents.resolve': 'update',
+  'incidents.note': 'update',
+  'postmortems.manage': 'update',
+  'deploys.mark': 'create',
+};
+
 function isEnvironmentAction(action: string): action is EnvironmentAction {
   return Object.hasOwn(ACTION_KIND, action);
 }
@@ -387,7 +429,7 @@ export function canChange(subject: Subject, action: string, change: ObjectChange
   if (scope === 'invalid') return false;
   // An owner is never limited: such a record is corrupt (see `can`).
   if (subject.role === 'owner' && scope !== null) return false;
-  return changeWithin(scope, ACTION_KIND[action], change, companyEnvIds);
+  return changeWithin(scope, ACTION_KIND[action], change, companyEnvIds, ACTION_FLOW[action]);
 }
 
 // ---- API tokens (T2) ----

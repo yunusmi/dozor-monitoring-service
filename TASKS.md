@@ -67,7 +67,7 @@
 | T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
-| T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⬜ TODO |  |  |
 | T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | ⚙️ CONFIGURED | merged 390035f; on main 23 web files, 518 tests green, tsc clean |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer) |  |

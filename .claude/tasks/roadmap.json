@@ -1721,15 +1721,17 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "groups, wizard with live address checks, tabs",
         "empty states",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0"
+      ],
+      "review": "accepted in round 2; minors in T-126",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

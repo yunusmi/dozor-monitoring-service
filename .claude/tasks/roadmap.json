@@ -1124,7 +1124,8 @@
         "databases migrated before 96467da keep the old 0001-03 address CHECK: reset the slots and the long-lived dev databases before T-023 migrations (T-022 review round 3)",
         "catalog test of the real privileges of dozor_app (has_table_privilege, including through PUBLIC) on every relation of every schema, chunks created later included; a pinned list of the Timescale catalog relations PUBLIC can read",
         "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test",
-        "environments.archived_at timestamptz null (Q-65), index for the janitor; checks and lists skip archived environments"
+        "environments.archived_at timestamptz null (Q-65), index for the janitor; checks and lists skip archived environments",
+        "incidents.escalation_policy_snapshot jsonb NOT NULL with CHECK octet_length(::text) <= 65536 (shape from core/oncall snapshotPolicy, Q-56 = A) and incidents.escalation_plan_base int NOT NULL DEFAULT 0 (T-013 step 2)"
       ],
       "evidence": [],
       "review": null,
@@ -1399,7 +1400,8 @@
         "OAuth: the authorize call sets an httpOnly, SameSite=Lax, single-use, short-lived state cookie; the callback refuses a mismatch with token_invalid; next is checked with the safeNextPath rules (T-036 review)",
         "no account enumeration: sign-up with a taken email answers 202 and emails the owner of the address; login reveals email_not_verified and account_locked only after a correct password; resend answers the same for unknown emails (T-036 review)",
         "MFA challenge error carries attempts_left as a structured field (add it to packages/contracts), the web reads it instead of parsing the message (T-036 review)",
-        "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)"
+        "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)",
+        "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)"
       ],
       "evidence": [],
       "review": null,
@@ -2963,7 +2965,10 @@
       "owns": [
         "apps/ios/Core/**",
         "apps/ios/Features/Auth/**",
-        "apps/ios/project.yml"
+        "apps/ios/project.yml",
+        "apps/ios/README.md",
+        "apps/ios/Tests/**",
+        "apps/ios/.gitignore"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -3099,7 +3104,12 @@
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/core/**",
         "apps/android/app/src/main/java/dev/dozor/auth/**",
-        "apps/android/*"
+        "apps/android/*",
+        "apps/android/app/build.gradle.kts",
+        "apps/android/app/src/main/AndroidManifest.xml",
+        "apps/android/app/src/main/res/**",
+        "apps/android/app/src/test/**",
+        "apps/android/gradle/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -4146,7 +4156,37 @@
         "a deleted environment selected in the switcher falls back to another one and its cached queries are removed",
         "tests",
         "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign",
-        "Referrer-Policy no-referrer (meta in index.html, and the header in T-122 production images): tokens in reset and invite links never reach a Referer (T-036 review)"
+        "Referrer-Policy no-referrer (meta in index.html, and the header in T-122 production images): tokens in reset and invite links never reach a Referer (T-036 review)",
+        "T-041 review round 2 minors: 409 idempotency_in_progress maps to unknown; after an unknown delete outcome the dialog closes or a 404 counts as done; ruleToNeedsService text only blames the zero case",
+        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-116",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-013"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "planBase in Incident, IncidentPatch and the compare-and-set Expect",
+        "a manual trigger after the plan ended (lookup null) sets planBase = escalationLevel + 1 and takes lookupStep(snapshot, escalationLevel + 1, {planBase})",
+        "every lookup passes planBase",
+        "the stale Q-56 text in incidents/escalation.ts item 6 updated (Q-56 = A, copy at open)",
+        "tests"
       ],
       "evidence": [],
       "review": null,

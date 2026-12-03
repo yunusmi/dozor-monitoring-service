@@ -1,0 +1,106 @@
+import { CalendarDots } from '@phosphor-icons/react/dist/ssr/CalendarDots';
+import { DeviceMobile } from '@phosphor-icons/react/dist/ssr/DeviceMobile';
+import { EnvelopeSimple } from '@phosphor-icons/react/dist/ssr/EnvelopeSimple';
+import { PaperPlaneTilt } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
+import { User } from '@phosphor-icons/react/dist/ssr/User';
+import { WebhooksLogo } from '@phosphor-icons/react/dist/ssr/WebhooksLogo';
+import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
+import type { ReactNode } from 'react';
+import type { MessageKey } from './messages';
+import type { messages } from './messages';
+import type { Directory, Target } from './model';
+
+export type Translate = ReturnType<typeof messages.useT>;
+
+const ICON = { size: 14, 'aria-hidden': true } as const;
+
+export function channelIcon(type: string): ReactNode {
+  switch (type) {
+    case 'telegram': return <PaperPlaneTilt {...ICON} />;
+    case 'email': return <EnvelopeSimple {...ICON} />;
+    case 'webhook': return <WebhooksLogo {...ICON} />;
+    case 'push': return <DeviceMobile {...ICON} />;
+    default: return <Warning {...ICON} />;
+  }
+}
+
+export interface TargetView {
+  readonly text: string;
+  readonly icon: ReactNode;
+  /** A channel that is switched off, or a recipient that no longer exists: not quiet. */
+  readonly problem: boolean;
+  readonly channel: boolean;
+}
+
+export function layerText(layer: string, t: Translate): string {
+  return layer === 'secondary' ? t('layerSecondary') : t('layerPrimary');
+}
+
+export function targetView(target: Target, dir: Directory, t: Translate): TargetView {
+  if (target.type === 'user') {
+    const p = dir.people.find((x) => x.id === target.userId);
+    return { text: p?.name ?? t('unknownTarget'), icon: <User {...ICON} />, problem: p === undefined, channel: false };
+  }
+  if (target.type === 'channel') {
+    const c = dir.channels.find((x) => x.id === target.channelId);
+    if (c === undefined) return { text: t('unknownTarget'), icon: <Warning {...ICON} />, problem: true, channel: true };
+    return { text: c.enabled ? c.name : `${c.name} (${t('channelOff')})`, icon: channelIcon(c.type), problem: !c.enabled, channel: true };
+  }
+  const s = dir.schedules.find((x) => x.id === target.scheduleId);
+  if (s === undefined) return { text: t('unknownTarget'), icon: <Warning {...ICON} />, problem: true, channel: false };
+  return { text: `${s.name}, ${layerText(target.layer, t)}`, icon: <CalendarDots {...ICON} />, problem: !s.schedule.layers.some((l) => l.kind === target.layer), channel: false };
+}
+
+export function targetValue(t: Target): string {
+  return t.type === 'user' ? `user:${t.userId}` : t.type === 'channel' ? `channel:${t.channelId}` : `schedule:${t.layer}:${t.scheduleId}`;
+}
+
+export function parseTargetValue(value: string): Target | null {
+  const [kind, a, ...rest] = value.split(':');
+  if (kind === 'user' && a !== undefined) return { type: 'user', userId: [a, ...rest].join(':') };
+  if (kind === 'channel' && a !== undefined) return { type: 'channel', channelId: [a, ...rest].join(':') };
+  if (kind === 'schedule' && (a === 'primary' || a === 'secondary') && rest.length > 0) return { type: 'schedule', scheduleId: rest.join(':'), layer: a };
+  return null;
+}
+
+const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
+  name_required: 'issue_name_required',
+  name_long: 'issue_name_long',
+  pause_out_of_range: 'issue_pause_out_of_range',
+  bad_version: 'issue_bad_version',
+  repeat_times_invalid: 'issue_repeat_times_invalid',
+  no_levels: 'issue_no_levels',
+  too_many_levels: 'issue_too_many_levels',
+  delay_out_of_range: 'issue_delay_out_of_range',
+  no_targets: 'issue_no_targets',
+  too_many_targets: 'issue_too_many_targets',
+  duplicate_target: 'issue_duplicate_target',
+  unknown_user: 'issue_unknown_user',
+  unknown_channel: 'issue_unknown_channel',
+  unknown_schedule: 'issue_unknown_schedule',
+  unknown_layer: 'issue_unknown_layer',
+  bad_target_type: 'issue_bad_target_type',
+};
+
+export function issueText(code: string, t: Translate): string {
+  return t(ISSUE_KEYS[code] ?? 'issue_other');
+}
+
+const NOBODY_KEYS: Readonly<Record<string, MessageKey>> = {
+  no_layer: 'nobody_no_layer',
+  invalid_layer: 'nobody_invalid_layer',
+  invalid_schedule: 'nobody_invalid_schedule',
+  all_on_vacation: 'nobody_all_on_vacation',
+  same_as_primary: 'nobody_same_as_primary',
+  unknown_schedule: 'nobody_unknown_schedule',
+  invalid_target: 'nobody_invalid_target',
+  no_targets: 'nobody_no_targets',
+};
+
+export function nobodyText(reason: string, t: Translate): string {
+  return t('nobody', { reason: t(NOBODY_KEYS[reason] ?? 'nobody_invalid_target') });
+}
+
+export function offsetText(min: number, t: Translate): string {
+  return min < 60 ? t('offset', { min }) : t('offsetHours', { hours: Math.floor(min / 60), min: String(min % 60).padStart(2, '0') });
+}

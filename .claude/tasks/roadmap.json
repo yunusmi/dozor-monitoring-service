@@ -3058,25 +3058,32 @@
       "model": "sonnet",
       "deps": [
         "T-100",
-        "T-032",
-        "T-060",
-        "T-061"
+        "T-101",
+        "T-024"
       ],
       "owns": [
         "apps/ios/Features/Services/**",
         "apps/ios/Features/OnCall/**",
-        "apps/ios/Features/Profile/**"
+        "apps/ios/Features/Profile/**",
+        "apps/ios/Core/**",
+        "apps/ios/Tests/**",
+        "apps/ios/README.md",
+        "apps/ios/project.yml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "screens match the mockups"
+        "screens match the mockups",
+        "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
+        "the server-side API tasks (T-032, T-060, T-061) check these screens against the real endpoints"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: started UI-first (owner: speed up)",
+      "updated": "2026-12-03T15:51:19.209Z"
     },
     {
       "id": "T-103",
@@ -4212,7 +4219,7 @@
         "apps/web/src/features/environments/**",
         "apps/web/index.html"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "app/public offers a supported session refresh",
         "environments calls it after create, copy, rename and delete",
@@ -4230,7 +4237,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "updated": "2026-12-03T15:51:19.209Z"
     },
     {
       "id": "T-116",
@@ -4280,7 +4288,7 @@
         "apps/web/src/features/company/**",
         "apps/web/src/features/audit/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "X2 company and plan per the screen map",
         "X3 audit log with filters, the source column (web, api, telegram, push, system",
@@ -4294,7 +4302,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "updated": "2026-12-03T15:51:19.209Z"
     },
     {
       "id": "T-118",

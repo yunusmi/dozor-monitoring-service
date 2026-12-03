@@ -1413,7 +1413,8 @@
         "no account enumeration: sign-up with a taken email answers 202 and emails the owner of the address; login reveals email_not_verified and account_locked only after a correct password; resend answers the same for unknown emails (T-036 review)",
         "MFA challenge error carries attempts_left as a structured field (add it to packages/contracts), the web reads it instead of parsing the message (T-036 review)",
         "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)",
-        "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)"
+        "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)",
+        "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)"
       ],
       "evidence": [],
       "review": null,
@@ -1720,15 +1721,17 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "groups, wizard with live address checks, tabs",
         "empty states",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0"
+      ],
+      "review": "accepted in round 2; minors in T-126",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -2581,7 +2584,7 @@
         "apps/web/src/features/heartbeat/**",
         "apps/web/src/features/graph/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "graph has a list alternative for screen readers",
         "unconfirmed traffic edges are dashed and can be confirmed",
@@ -2592,8 +2595,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T15:28:06.725Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-070, T-074, T-032 (owner: speed up)"
     },
     {
@@ -2644,7 +2647,7 @@
         "apps/web/src/features/deploys/**",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "charts readable in both themes with text alternatives",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
@@ -2654,8 +2657,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T15:37:10.401Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-080 (owner: speed up)"
     },
     {
@@ -2900,7 +2903,7 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "live preview",
         "CNAME state",
@@ -2911,8 +2914,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T15:37:12.521Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-090 (owner: speed up)"
     },
     {
@@ -3026,15 +3029,17 @@
         "apps/ios/project.yml",
         "apps/ios/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "slider ack",
         "queued actions are idempotent",
         "T-100 review round 3 follow-ups: the install marker is set only when the Keychain read was not unavailable (fix the test name and assert the marker); re-read the session on protectedDataDidBecomeAvailable or scene activation after an unavailable read; check the real 302 refusal on the Mac; SessionVault.ReadResult.none spelled out in the test",
         "UI-first against packages/contracts (incidents) with the fake source of T-100; RU and EN; light and dark; never compiled here, the owner builds on the Mac"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; never compiled (no Xcode here): the owner's Mac build and tests are PENDING"
+      ],
+      "review": "accepted after round 3 (orchestrator verified R1-R3: three tests restored, timeout cap 20 when online, close label)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
@@ -4389,6 +4394,64 @@
         "core oncall onNobody gains notify_admins (Q-40: nobody on call -> company admins) and simulate shows it",
         "contract and core tests",
         "the web policies source drops its assumption"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-125",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-066",
+        "T-036"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/profile/**",
+        "apps/web/src/features/auth/**",
+        "packages/ui/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
+        "the tab title counter and the icon from M13",
+        "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-126",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web services: review round 2 minors (found during the T-039 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-039"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
+        "a public http:// address is labelled agent-only, not internal",
+        "the SSL boundary UI test uses the now prop"
       ],
       "evidence": [],
       "review": null,

@@ -4392,7 +4392,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "source.ts item 11 says the badge shows the lower bound, items in order",
         "escCancelledHint neutral when escalate is not allowed",
@@ -4404,7 +4404,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "updated": "2026-12-03T16:26:13.559Z"
     },
     {
       "id": "T-124",
@@ -4484,18 +4485,20 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
         "a public http:// address is labelled agent-only, not internal",
-        "the SSL boundary UI test uses the now prop"
+        "the SSL boundary UI test uses the now prop",
+        "the service page links its tabs to /services/$serviceId/deploys (K5) and /metrics (K3) from T-081, and to the heartbeat page of T-076"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "updated": "2026-12-03T16:26:13.559Z"
     },
     {
       "id": "T-127",

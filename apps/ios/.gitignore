@@ -1,0 +1,6 @@
+Dozor.xcodeproj/
+Core/Resources/Info.plist
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/

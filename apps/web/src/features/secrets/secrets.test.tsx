@@ -275,6 +275,56 @@ describe('rotating a secret that has several values', () => {
   });
 });
 
+describe('rotating with unusual scopes', () => {
+  const only = (id: string, valueEnvIds: SecretRow['valueEnvIds']): SecretRow => ({ id, name: id, type: 'token', usedBy: [], valueEnvIds, updatedAt: '2026-12-01T10:00:00Z' });
+
+  it('a value only in an environment the session does not know: an "unavailable" option, preselected, and it is what gets written', async () => {
+    const source = createFakeSecretsSource([only('ghost', ['e-hidden'])]);
+    await mount(source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Заменить значение секрета ghost' }));
+    const dialog = await dialogOf('Заменить значение: ghost');
+    const select = within(dialog).getByLabelText<HTMLSelectElement>(/^Окружение/);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['1 недоступное']);
+    expect(select.value).toBe('__unknown__');
+    fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.sentValueFor('ghost', 'e-hidden')).toBe(NEW_VALUE);
+    expect(source.sentValueFor('ghost', null)).toBeUndefined();
+    expect(notice()).toBe('Значение секрета «ghost» заменено: 1 недоступное.');
+  });
+
+  it('known and unknown environments together: "all existing (3)" writes exactly the three, the single options name the known ones and the group', async () => {
+    const source = createFakeSecretsSource([only('mix', ['e-prod', 'e-x', 'e-y'])]);
+    await mount(source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Заменить значение секрета mix' }));
+    const dialog = await dialogOf('Заменить значение: mix');
+    const select = within(dialog).getByLabelText<HTMLSelectElement>(/^Окружение/);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Выберите, что заменить', 'Все существующие значения (3)', 'production', '2 недоступных']);
+    fireEvent.change(select, { target: { value: '__all__' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    for (const id of ['e-prod', 'e-x', 'e-y']) expect(source.sentValueFor('mix', id)).toBe(NEW_VALUE);
+    expect(source.sentValueFor('mix', null)).toBeUndefined();
+    expect(notice()).toContain('(3)');
+  });
+
+  it('a secret whose only value is the default: one option, preselected, writes the default', async () => {
+    const source = createFakeSecretsSource([only('dflt', [null])]);
+    await mount(source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Заменить значение секрета dflt' }));
+    const dialog = await dialogOf('Заменить значение: dflt');
+    const select = within(dialog).getByLabelText<HTMLSelectElement>(/^Окружение/);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Все окружения (по умолчанию)']);
+    fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.sentValueFor('dflt', null)).toBe(NEW_VALUE);
+    expect(source.sentValueFor('dflt', 'e-prod')).toBeUndefined();
+  });
+});
+
 describe('an unknown outcome', () => {
   const timeout = () => Object.assign(new Error('timeout'), { name: 'TimeoutError', mayHaveBeenApplied: true });
 

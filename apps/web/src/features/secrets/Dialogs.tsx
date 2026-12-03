@@ -143,6 +143,7 @@ export function CreateDialog({ source, envs, onClose, onDone, onStale }: FormPro
 const PICK_DEFAULT = '__default__';
 const PICK_ALL = '__all__';
 const PICK_NONE = '__none__';
+const PICK_UNKNOWN = '__unknown__';
 
 export function RotateDialog({ source, secret, envs, onClose, onDone, onStale }: FormProps & { source: SecretsSource; secret: SecretRow; envs: readonly EnvOption[]; onDone: (notice: string) => void }) {
   const t = messages.useT();
@@ -153,7 +154,10 @@ export function RotateDialog({ source, secret, envs, onClose, onDone, onStale }:
   // several values: nothing is preselected, a wrong default would leave the old value alive in the other environments
   const multi = valued.length > 1;
   const envName = (id: string | null): string => (id === null ? t('envAll') : (envs.find((e) => e.id === id)?.name ?? id));
-  const [pick, setPick] = useState(multi ? PICK_NONE : valued.length === 1 ? (valued[0] ?? PICK_DEFAULT) : PICK_DEFAULT);
+  const known = (id: string | null): boolean => id === null || envs.some((e) => e.id === id);
+  const unknownIds = valued.filter((id): id is string => id !== null && !known(id));
+  const single = valued[0];
+  const [pick, setPick] = useState(multi ? PICK_NONE : single === undefined || single === null ? PICK_DEFAULT : known(single) ? single : PICK_UNKNOWN);
   const [errors, setErrors] = useState<ValueErrors>({});
   const [chooseError, setChooseError] = useState(false);
   const [failure, setFailure] = useState<MessageKey | null>(null);
@@ -162,7 +166,11 @@ export function RotateDialog({ source, secret, envs, onClose, onDone, onStale }:
   const choices: readonly { id: string; label: string }[] =
     valued.length === 0
       ? [{ id: PICK_DEFAULT, label: t('envAll') }, ...envs.map((e) => ({ id: e.id, label: e.name }))]
-      : valued.flatMap((v) => (v === null ? [{ id: PICK_DEFAULT, label: t('envAll') }] : envs.some((e) => e.id === v) ? [{ id: v, label: envName(v) }] : []));
+      : [
+          ...valued.flatMap((v) => (v === null ? [{ id: PICK_DEFAULT, label: t('envAll') }] : known(v) ? [{ id: v, label: envName(v) }] : [])),
+          // values in environments this member cannot see: named as a group, never left out (the select must not be empty)
+          ...(unknownIds.length > 0 ? [{ id: PICK_UNKNOWN, label: t('envUnknown', { count: unknownIds.length }) }] : []),
+        ];
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -178,8 +186,9 @@ export function RotateDialog({ source, secret, envs, onClose, onDone, onStale }:
     setFailure(null);
     setBusy(true);
     draft.clear();
-    const writes = pick === PICK_ALL ? valued.map((envId) => ({ envId, value: composed.value })) : [{ envId: pick === PICK_DEFAULT ? null : pick, value: composed.value }];
-    const notice = pick === PICK_ALL ? t('rotatedAll', { name: secret.name, count: valued.length }) : t('rotated', { name: secret.name, where: envName(pick === PICK_DEFAULT ? null : pick) });
+    const targets: readonly (string | null)[] = pick === PICK_ALL ? valued : pick === PICK_UNKNOWN ? unknownIds : [pick === PICK_DEFAULT ? null : pick];
+    const writes = targets.map((envId) => ({ envId, value: composed.value }));
+    const notice = pick === PICK_ALL ? t('rotatedAll', { name: secret.name, count: targets.length }) : pick === PICK_UNKNOWN ? t('rotated', { name: secret.name, where: t('envUnknown', { count: targets.length }) }) : t('rotated', { name: secret.name, where: envName(targets[0] ?? null) });
     try {
       await source.replaceValues(secret.id, writes);
       onDone(notice);

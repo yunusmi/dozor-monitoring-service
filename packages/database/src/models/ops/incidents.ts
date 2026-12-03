@@ -5,7 +5,6 @@ import {
   flag,
   id,
   integer,
-  integerOrNull,
   json,
   type Json,
   type JsonObject,
@@ -36,7 +35,8 @@ import type {
 export function defineIncident(sequelize: Sequelize) {
   /**
    * The columns of core/incidents Incident. root_check_id, root_service_id and agent_id have no foreign key: an incident outlives what it
-   * is about. policyVersion, planBase and policySnapshot are the escalation state of Q-56, which is open: all nullable.
+   * is about. Q-56 (owner: A): the escalation policy is copied into the incident when it opens (core/oncall snapshotPolicy) and never
+   * changes; policyId stays for display.
    */
   class Incident extends Model<InferAttributes<Incident>, InferCreationAttributes<Incident>> {
     declare orgId: string;
@@ -67,9 +67,10 @@ export function defineIncident(sequelize: Sequelize) {
     declare groupedInto: CreationOptional<string | null>;
     declare openedRoundAt: CreationOptional<Date | null>;
     declare closedRoundAt: CreationOptional<Date | null>;
-    declare policyVersion: CreationOptional<number | null>;
-    declare planBase: CreationOptional<number | null>;
-    declare policySnapshot: CreationOptional<JsonObject | null>;
+    /** The copy of the escalation policy made at the opening, with the id and version of the live policy inside. */
+    declare escalationPolicySnapshot: Json;
+    /** core/oncall EscalationState.planBase: the global index of the first step of the current plan. */
+    declare escalationPlanBase: CreationOptional<number>;
     declare aiSummary: CreationOptional<Json | null>;
   }
   Incident.init(
@@ -101,9 +102,8 @@ export function defineIncident(sequelize: Sequelize) {
       groupedInto: uuidOrNull('grouped_into'),
       openedRoundAt: timeOrNull('opened_round_at'),
       closedRoundAt: timeOrNull('closed_round_at'),
-      policyVersion: integerOrNull('policy_version'),
-      planBase: integerOrNull('plan_base'),
-      policySnapshot: jsonOrNull('policy_snapshot'),
+      escalationPolicySnapshot: json('escalation_policy_snapshot'),
+      escalationPlanBase: integer('escalation_plan_base', 0),
       aiSummary: jsonOrNull('ai_summary'),
     },
     { sequelize, tableName: 'incidents' },

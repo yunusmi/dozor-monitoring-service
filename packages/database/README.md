@@ -1,16 +1,17 @@
 # @dozor/database
 
 Schema, migrations, row level security, the tenant transaction and the Sequelize models. T-022 is the core part (access, environments,
-services, checks, secrets, agents, idempotency keys); T-023 adds the rest as `src/models/ops`, `migrations/0002*` and `seeders/0002*`.
+services, checks, secrets, agents, idempotency keys); T-023 adds the rest as `src/models/ops` and `migrations/0002*` (see "The ops area").
 
 ## Use
 
 ```ts
 import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
 import { defineCoreModels, findSessionByTokenHash, loadMember } from '@dozor/database/models/core';
+import { defineOpsModels } from '@dozor/database/models/ops';
 
 const db = createAppDatabase({ ...parseDatabaseUrl(url), tls: {}, poolMax: 10, acquireTimeoutMs: 5000, connectTimeoutMs: 5000,
-  scopeTimeoutMs: 30_000, applicationName: 'api' }, defineCoreModels); // T-023: (s) => ({ ...defineCoreModels(s), ...defineOpsModels(s) })
+  scopeTimeoutMs: 30_000, applicationName: 'api' }, (s) => ({ ...defineCoreModels(s), ...defineOpsModels(s) }));
 
 const services = await db.tenant(orgId, ({ models, transaction }) => models.Service.findAll({ transaction }));
 ```
@@ -134,10 +135,13 @@ of companies, accounts and expired rows has no grant yet (T-058, Q-62); the colu
 | session, refresh, reset, pairing | `app.lookup_hash` | four token tables | row id, user id | `db.user` |
 | API token, agent, invite | `app.lookup_hash` | three tables | row id, company id | `db.tenant` |
 | heartbeat | `app.lookup_hash` | checks | check id, company id | `db.tenant` |
+| button of a push or Telegram message (ops) | `app.lookup_hash` | ack_tokens | row id, company id | `db.tenant` |
+| visitor of a status page (ops) | `app.lookup_public` | status_pages, by slug or verified domain | page id, company id | `db.tenant` |
 
 A hit is not an authentication: expiry, revocation, lockout, one-time use and rights are checked in the scope that follows. Whoever can call
 `lookup('email', ...)` learns whether an account exists and reads its name, language and time zone: only the sign-in code may call it, and it limits
-the rate. `app.lookup_public` is reserved for public status pages (T-023).
+the rate. A status page is found by `app.lookup_public` only: its components and states are read in the scope of its company, and the public
+answer shows only what the page shows.
 
 ### Access scope: NULL never means "everything"
 
@@ -255,6 +259,82 @@ expressions and migration hashes (`node --experimental-strip-types config/record
 `fixture` with rows: the isolation tests run over every declared table and view, one without rows is red. `extension.integration.ts` proves it
 with a throwaway area (sequence, push token, hypertable with chunk, aggregate and view, three-column foreign key, closed list).
 
+## The ops area (T-023)
+
+`src/models/ops`, migrations `0002-01` to `0002-05`: due times, rounds and results of checks, heartbeat signals, schedules with layers,
+overrides and swap requests, escalation policies with steps and bindings, incidents with alerts, events and postmortems, maintenance windows,
+action tokens, channels, routes, templates, personal contacts, rules and devices, the outbox, status pages with components, updates and
+subscribers, SLOs and deploys. 31 tables, all tenant tables with `tenant` policies, except `user_contacts` and `devices` (rows of an account,
+read by every company the person is a member of, like `users`), and the hypertable. The models: `defineOpsModels` (see Use); rows for core:
+`toCoreOverride`, `toCoreSwap`, `toCoreOutboxMessage` (integer epoch milliseconds).
+
+### Results: Q-49 variant a
+
+`check_results` is a Timescale hypertable (1-day chunks) WITHOUT row level security: RLS on a hypertable excludes compression and continuous
+aggregates and is bypassed through the chunks (T-021). Nobody but the owner has a right on it, its chunks, its compressed chunks, its
+aggregates (`check_results_1m`, `check_results_1h`, `uptime_daily`) and their materialization tables, partial and direct views. dozor_app reads
+and writes only four views made by ONE template (`ofOrg` in `0002-01-results.cjs`):
+
+```sql
+CREATE VIEW public.<x>_of_org WITH (security_barrier) AS SELECT <columns> FROM public.<source>
+  WHERE org_id = (SELECT nullif(current_setting('app.org_id', true), '')::uuid) [WITH CASCADED CHECK OPTION]
+```
+
+Nothing without a company, an error for a malformed one; security_barrier keeps any condition of the caller, leaky functions included,
+behind the one of the view. `check_results_of_org` takes INSERT (the agent gateway and the worker write in the scope of the company, at most
+`MAX_RESULTS_PER_INSERT` = 500 rows a statement with `insertResults`); the check option refuses a row of another company. A view over the
+results never joins a table with FORCE RLS (the owner would see nothing there) and is never owned by a role with BYPASSRLS (one grant would
+show every company). The owner's policies do the rest: compression after 7 days, raw rows dropped after 30 days, the aggregates refreshed
+(real time: the newest buckets come from the raw rows) and kept 30 days (1m) and 400 days (1h, daily).
+
+`src/models/ops/ops.integration.ts` proves it on the migrated slots: the real privileges of dozor_app (`has_table_privilege`,
+`has_any_column_privilege`, `has_sequence_privilege`, also through PUBLIC) on every relation of every schema, chunks and compressed chunks made
+later included, equal the declared matrix plus `TIMESCALE_PUBLIC_READ`; one grant on a chunk, the hypertable, an aggregate or a
+materialization table is red; the views follow the template; leaky conditions; compression, retention and refresh run as the owner's jobs.
+
+**Accepted residual risk (owner, 2026-12-02).** Timescale 2.17 needs USAGE on `_timescaledb_internal` for EVERY role that queries anything
+(revoking the PUBLIC grant breaks all queries), so dozor_app keeps it. Its catalog (`TIMESCALE_PUBLIC_READ`, 51 relations of the superuser) and
+functions such as `approximate_row_count`, `hypertable_size`, `show_chunks` are open to PUBLIC: a raw connection with the app password sees
+metadata of all companies together (chunk ranges, sizes, jobs, approximate row counts), never rows. The product client refuses all of them
+(sql-guard: `_timescaledb*` and `timescaledb_*` names, functions not on its list); `ops.test.ts` pins that.
+
+### dozor_system: the scheduler and the outbox relay
+
+- `check_due`: the scheduler claims rows with `FOR UPDATE SKIP LOCKED`, which needs an UPDATE right: it may change `due_at` only. It also adds
+  the row of a check that has none (INSERT), so a check made by any path is scheduled. A deleted check takes its row along.
+- `outbox`: the relay reads every column (it sends the payload) and moves only the delivery state: `status`, `attempts`, `next_retry_at`,
+  `last_attempt_at`, `retry_delay_ms`. The app writes `kind`, `payload`, `max_attempts` and `due_at`; `next_retry_at` is NULL in a new row
+  because the app cannot write it. The id is a bigserial (USAGE on `outbox_id_seq` for the app).
+- `incidents`: the escalation sweep reads `org_id`, `id`, `status`, `escalate_at` of all companies (index `incidents_escalate_at_idx`) and decides
+  each incident in the scope of its company.
+
+### Incidents and escalation
+
+`one_open_per_check` (one open incident per check and environment) and `one_open_per_agent` (per agent and environment) are the preconditions
+of core/incidents. Q-56, owner answer A: the escalation policy is copied into the incident when it opens (`escalation_policy_snapshot`, NOT
+NULL, at most 64 KiB, written once: the app has no UPDATE on it) together with `escalation_plan_base`; `policy_id` stays for display. The app
+never deletes an incident and never changes what opened it (number, kind, environment, root, agent, start). `number` is not made by the
+database: the API takes the next one, a collision fails on `incidents_number_key` and is retried.
+
+### Decisions and risks of the ops area
+
+- The 1-minute aggregate is kept 30 days, not 400 as DATA_MODEL says for aggregates: the 1h and daily ones are kept 400 days.
+- `uptime_daily` cuts days in UTC. Days in the time zone of a company are built from `check_results_1h`.
+- p95 of latency is approximate: `latency_histogram` of the 1h and daily aggregates has 100 buckets of 100 ms up to 10 s.
+- Late results are not materialised: a result older than the refresh window (2 hours for 1m, 3 days for 1h, 7 days for daily) is never added to
+  an aggregate whose watermark has passed it. A long backlog of an agent is lost from the aggregates.
+- Retention is one value for all companies (raw 30 days, Q-62): a company with a longer raw retention still loses its rows at 30 days.
+- Lists of ids are checked by triggers for NEW elements only, like those of core: `service_ids` (windows, components, SLOs) against services,
+  `schedule_layers.members` against memberships, `subscribers.component_ids` against the components of the page. jsonb references (policy
+  targets, SLI checks) are not checked.
+- No foreign key from incidents to checks, services and agents (`root_check_id`, `root_service_id`, `agent_id`): an incident outlives them, and
+  the engine finds out by their absence (`escalation_waits` 'deleted_check'). No foreign key from results to checks either: a cascade would
+  rewrite chunks; the retention drops them.
+- `at` of `incident_events`, `status_updates`, `deploys` and `heartbeat_runs` is the time of the database, not the time of the engine.
+- A status page domain is unique only once verified (`status_pages_custom_domain_key` is partial): an unverified claim blocks nobody.
+- The database allows a swap request from a person to themselves; core/oncall refuses it (the fixture needs one member only).
+- Q-40 (`schedules.same_person_both_layers`) and Q-19 (`escalation_policies.repeat_pause_min`) are open: nullable, no default.
+
 ## Deviations from DATA_MODEL
 
 | DATA_MODEL | Here | Why |
@@ -288,6 +368,18 @@ with a throwaway area (sequence, push token, hypertable with chunk, aggregate an
 | orgs | deletion_requested_at | X2: deletion after 7 days |
 | bounds of device (200), user_agent (512), version (64), subject (255), action and object_type (100), object_id (200), challenge (16 to 128) | CHECK | unbounded input; the challenge has to be unguessable |
 | check config, audit diff, stored answer | at most 1 MiB | the largest config of the contract fits |
+| check_results.ok | `outcome` 'ok', 'fail', 'no_data'; `round_at` | core/incidents: three-valued outcome, the round of the result |
+| check_results with RLS by org_id | no RLS, no right of the app, views by app.org_id | Q-49 variant a |
+| aggregates kept 400 days | 1m 30 days, 1h and daily 400 days | size |
+| incidents | kind, agent_id, escalation_level, last_step_at, last_alert_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at, escalation_policy_snapshot, escalation_plan_base | core/incidents, Q-56 A |
+| schedules | anchor_date (its weekday is handoff_dow, ISO 1..7), same_person_both_layers (Q-40, null) | Q-32 |
+| schedule_overrides | kind, swap_id (text), created_at; created_by NULL when the person leaves | core/oncall, Q-44 |
+| escalation_policies | version, repeat_pause_min (Q-19, null) | core/oncall |
+| outbox | due_at, last_attempt_at, retry_delay_ms | core/notify |
+| incident_alerts | wake | Q-28 |
+| user_rules | primary key (org_id, user_id, severity), a member of the company | the notifier works per company |
+| devices.push_token | plain, exempted (notSecret) | the address of a device, useless without the keys of the push service |
+| not there | check_due, check_rounds, round_cursors, heartbeat_runs, swap_requests, ack_tokens | acceptance of T-023 |
 | not there | org_settings (mfa_required; sign_in_only null without a grant, Q-14; retention 30 and 400, at least 1, no upper bound and no order, Q-62), email_codes, password_reset_tokens, backup_codes, refresh_tokens, user_identities, pairing_codes, domain_verifications, idempotency_keys, account_idempotency_keys, migration_marks | acceptance, API.md |
 
 There is no table for MFA tickets and OAuth state (T-030): signed values are possible, `@dozor/crypto` has no label for them yet.

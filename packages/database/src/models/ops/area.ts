@@ -72,13 +72,14 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
   const incidentId = uuidv7();
   await run(
     `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, title, started_at, policy_id,
-       policy_version, plan_base, opened_round_at, escalate_at, last_step_at, last_notified_at)
-     VALUES ($1, $2, 1, 'check', $3, $4, $5, 'critical', 'gateway is down', $6, $7, 1, 0, $6, $8, $6, $6)`,
-    [orgId, incidentId, envId, checkId, serviceId, now, policyId, later],
+       escalation_policy_snapshot, escalation_plan_base, opened_round_at, escalate_at, last_step_at, last_notified_at)
+     VALUES ($1, $2, 1, 'check', $3, $4, $5, 'critical', 'gateway is down', $6, $7, $9, 0, $6, $8, $6, $6)`,
+    [orgId, incidentId, envId, checkId, serviceId, now, policyId, later, json({ id: policyId, version: 1, repeatTimes: 1, levels: [{ delayMin: 5, targets: [] }] })],
   );
   await run(
-    `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, title, started_at, status, acked_at, acked_by)
-     VALUES ($1, $2, 2, 'agent_offline', $3, $4, 'warning', 'agent-1 is offline', $5, 'acknowledged', $5, $6)`,
+    `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, title, started_at, status, acked_at, acked_by,
+       escalation_policy_snapshot)
+     VALUES ($1, $2, 2, 'agent_offline', $3, $4, 'warning', 'agent-1 is offline', $5, 'acknowledged', $5, $6, '{}')`,
     [orgId, uuidv7(), envId, agentId, now, userId],
   );
   await run(

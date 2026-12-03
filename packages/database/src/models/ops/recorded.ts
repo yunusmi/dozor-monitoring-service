@@ -176,7 +176,7 @@ export const recorded: Recorded = {
 export const migrations: Readonly<Record<string, string>> = {
   "0002-01-results.cjs": "755e391f879a0583e22adb7248cac3e0b7dd37cf48f4834e687abecda1207bf5",
   "0002-02-oncall.cjs": "8e77fbbf13f7a5dae95f2c0604da29d2e5607be19dac43031f46d6610dad45df",
-  "0002-03-incidents.cjs": "e432e336486c320ae9de9b674f600934200bdf6109b95d38bc06778bca2348be",
+  "0002-03-incidents.cjs": "8ceaabf01429267dc602358f71a324e439f70738db6de7f5100c9b38a625a96d",
   "0002-04-notifications.cjs": "cd3cdd8b0b0443309c75075d2d081d2786b9051b804dc93f318346e4e1eb3c78",
   "0002-05-pages.cjs": "8e8db413b5f32572991869841cfc174471ba29d981042619825e758728a73f4c"
 };

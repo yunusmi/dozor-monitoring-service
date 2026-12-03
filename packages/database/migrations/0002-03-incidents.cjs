@@ -7,7 +7,7 @@ const pkey = (table) => `CONSTRAINT ${table}_pkey PRIMARY KEY (org_id, id)`;
 const ofIncident = (table) =>
   `CONSTRAINT ${table}_incident_fkey FOREIGN KEY (org_id, incident_id) REFERENCES public.incidents (org_id, id) ON DELETE CASCADE`;
 const json = (column, type, max) => `jsonb_typeof(${column}) = '${type}' AND octet_length(${column}::text) <= ${max}`;
-/** Columns an incident decision of core/incidents writes (IncidentPatch), plus the escalation state of Q-56 and the AI summary. */
+/** Columns an incident decision of core/incidents writes (IncidentPatch), plus the plan base of the escalation and the AI summary. */
 const PATCH = [
   'status',
   'acked_at',
@@ -25,18 +25,31 @@ const PATCH = [
   'grouped_into',
   'closed_round_at',
   'policy_id',
-  'policy_version',
-  'plan_base',
-  'policy_snapshot',
+  'escalation_plan_base',
   'ai_summary',
 ];
-const CREATED = ['org_id', 'id', 'number', 'kind', 'env_id', 'root_check_id', 'root_service_id', 'agent_id', 'title', 'started_at', 'opened_round_at'];
+const CREATED = [
+  'org_id',
+  'id',
+  'number',
+  'kind',
+  'env_id',
+  'root_check_id',
+  'root_service_id',
+  'agent_id',
+  'title',
+  'started_at',
+  'opened_round_at',
+  'escalation_policy_snapshot',
+];
 
 module.exports = migration(__filename, {
   up: [
     // The columns of core/incidents Incident. root_check_id, root_service_id and agent_id have no foreign key: an incident outlives its
     // check, service or agent (escalation_waits 'deleted_check' is about exactly that), and the engine finds out by their absence.
-    // Q-56 is open (a policy snapshot per incident, or policy_version and plan_base): all three are nullable and fit both answers.
+    // Q-56, owner: A. The escalation policy is copied into the incident when it opens (core/oncall snapshotPolicy) and never changes
+    // afterwards; the id and version of the live policy are inside the copy, policy_id stays for display. escalation_plan_base is the global
+    // index of the first step of the current plan (core/oncall EscalationState.planBase).
     `CREATE TABLE public.incidents (
        ${orgId('incidents')},
        id uuid NOT NULL,
@@ -66,9 +79,9 @@ module.exports = migration(__filename, {
        grouped_into uuid,
        opened_round_at ${TIME},
        closed_round_at ${TIME},
-       policy_version integer CONSTRAINT incidents_policy_version_check CHECK (policy_version >= 1),
-       plan_base integer CONSTRAINT incidents_plan_base_check CHECK (plan_base >= 0),
-       policy_snapshot jsonb CONSTRAINT incidents_policy_snapshot_check CHECK (${json('policy_snapshot', 'object', 1048576)}),
+       escalation_policy_snapshot jsonb NOT NULL CONSTRAINT incidents_escalation_policy_snapshot_check
+         CHECK (octet_length(escalation_policy_snapshot::text) <= 65536),
+       escalation_plan_base integer NOT NULL DEFAULT 0 CONSTRAINT incidents_escalation_plan_base_check CHECK (escalation_plan_base >= 0),
        ai_summary jsonb CONSTRAINT incidents_ai_summary_check CHECK (octet_length(ai_summary::text) <= 1048576),
        ${pkey('incidents')},
        CONSTRAINT incidents_number_key UNIQUE (org_id, number),

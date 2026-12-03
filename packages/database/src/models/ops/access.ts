@@ -35,12 +35,23 @@ const INCIDENT_PATCH = [
   'grouped_into',
   'closed_round_at',
   'policy_id',
-  'policy_version',
-  'plan_base',
-  'policy_snapshot',
+  'escalation_plan_base',
   'ai_summary',
 ];
-const INCIDENT_CREATED = ['org_id', 'id', 'number', 'kind', 'env_id', 'root_check_id', 'root_service_id', 'agent_id', 'title', 'started_at', 'opened_round_at'];
+const INCIDENT_CREATED = [
+  'org_id',
+  'id',
+  'number',
+  'kind',
+  'env_id',
+  'root_check_id',
+  'root_service_id',
+  'agent_id',
+  'title',
+  'started_at',
+  'opened_round_at',
+  'escalation_policy_snapshot',
+];
 const RESULT = 'a Timescale hypertable without RLS (Q-49 a): nobody but the owner has a right on it, dozor_app reads and writes the views by app.org_id';
 
 /** The views by app.org_id over the results and their aggregates, all from one template (migration 0002-01). */

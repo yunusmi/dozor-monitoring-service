@@ -392,7 +392,19 @@ describe('the scheduler and the outbox relay (dozor_system)', () => {
 
 describe('incidents', () => {
   const open = (c: Company, number: number, extra: Record<string, unknown> = {}): Promise<string | null> => {
-    const row = { org_id: c.orgId, id: uuidv7(), number, kind: 'check', env_id: c.envId, root_check_id: c.checkId, severity: 'critical', title: 'x', started_at: new Date(), ...extra };
+    const row = {
+      org_id: c.orgId,
+      id: uuidv7(),
+      number,
+      kind: 'check',
+      env_id: c.envId,
+      root_check_id: c.checkId,
+      severity: 'critical',
+      title: 'x',
+      started_at: new Date(),
+      escalation_policy_snapshot: JSON.stringify({ id: uuidv7(), version: 3, repeatTimes: 0, levels: [] }),
+      ...extra,
+    };
     const columns = Object.keys(row);
     return inOrg(c.orgId, () => stateOf(() => app.query(`INSERT INTO public.incidents (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(row))));
   };
@@ -426,10 +438,18 @@ describe('incidents', () => {
     expect(await open(c, 34, { env_id: c.otherEnvId, status: 'acknowledged' })).toBe('23514');
     expect(await open(c, 35, { env_id: c.otherEnvId, escalation_waits: 'later' })).toBe('23514');
     expect(await open(c, 36, { env_id: c.otherEnvId, escalation_level: -1 })).toBe('23514');
-    // Q-56 is open: the incident works without any of its columns, and holds either answer.
-    expect(await open(c, 37, { env_id: c.otherEnvId, status: 'resolved', resolved_at: new Date(), policy_snapshot: JSON.stringify({ levels: [] }) })).toBeNull();
-    expect(await open(c, 38, { env_id: c.otherEnvId, status: 'resolved', resolved_at: new Date(), policy_snapshot: '[]' })).toBe('23514');
-    expect(await open(c, 39, { env_id: c.otherEnvId, status: 'resolved', resolved_at: new Date(), plan_base: -1 })).toBe('23514');
+    // Q-56, owner: A. The copy of the policy is part of every incident, bounded, and the plan base starts at 0.
+    const resolved = { env_id: c.otherEnvId, status: 'resolved', resolved_at: new Date() };
+    expect(await open(c, 37, resolved)).toBeNull();
+    const [made] = await db.tenant(c.orgId, ({ query }) => query('SELECT escalation_plan_base, escalation_policy_snapshot FROM incidents WHERE number = 37'));
+    expect(made).toMatchObject({ escalation_plan_base: 0, escalation_policy_snapshot: { version: 3, levels: [] } });
+    expect(await open(c, 38, { ...resolved, escalation_policy_snapshot: null })).toBe('23502');
+    expect(await open(c, 39, { ...resolved, escalation_policy_snapshot: JSON.stringify({ levels: ['x'.repeat(65_536)] }) })).toBe('23514');
+    expect(await open(c, 40, { ...resolved, escalation_plan_base: -1 })).toBe('23514');
+    expect(await open(c, 41, { ...resolved, escalation_plan_base: 4 })).toBeNull();
+    // Copied at the opening: the app cannot change it afterwards, only the plan base.
+    expect(await tryIn(c.orgId, `UPDATE public.incidents SET escalation_policy_snapshot = '{}'`)).toBe('42501');
+    expect(await tryIn(c.orgId, `UPDATE public.incidents SET escalation_plan_base = escalation_plan_base + 1`)).toBeNull();
   });
 
   it('the app never deletes an incident and never changes what opened it', async () => {

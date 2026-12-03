@@ -1,6 +1,7 @@
 // Proof that another task can add an area (tables, a sequence, a view, a hypertable with an aggregate, grants in other schemas, models, closed
 // lists, a three-column foreign key, rows for the isolation tests) with files of its own only. A copy of the package in the temporary
-// directory gets a throwaway area and a migration 0002, and the unchanged tests of this package run there against the slot databases.
+// directory gets a throwaway area and a migration 9000 (a number no area uses), and the unchanged tests of this package run there against
+// the slot databases.
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,8 @@ import { dumpCatalog } from '../catalog.ts';
 import { cliOk, DATABASES, diskProblem, MAIN, PACKAGE, undoAll, withClient } from './support.ts';
 
 const ROOT = path.resolve(PACKAGE, '..', '..');
+/** The throwaway migration: a number no real area uses, so that it is recorded alone. */
+const EXTRA_MIGRATION = '9000-01-extra.cjs';
 let copy = '';
 let database = '';
 
@@ -187,12 +190,12 @@ beforeAll(() => {
   symlinkSync(path.join(ROOT, 'node_modules'), path.join(copy, 'node_modules'), 'junction');
   symlinkSync(path.join(PACKAGE, 'node_modules'), path.join(database, 'node_modules'), 'junction');
   mkdirSync(path.join(database, 'src', 'models', 'extra'));
-  writeFileSync(path.join(database, 'migrations', '0002-01-extra.cjs'), MIGRATION);
+  writeFileSync(path.join(database, 'migrations', EXTRA_MIGRATION), MIGRATION);
   writeFileSync(path.join(database, 'src', 'models', 'extra', 'area.ts'), AREA);
 });
 
 afterAll(() => {
-  // The migration 0002 is known only to the copy.
+  // The migration 9000 is known only to the copy.
   for (const name of DATABASES) {
     for (let step = 0; step < 10 && /^up /m.test(sequelize(name, 'db:migrate:status').output); step += 1) sequelize(name, 'db:migrate:undo');
   }
@@ -214,7 +217,7 @@ describe('an area of another task', () => {
     const parsed = JSON.parse(recorded.output) as { recorded: { policies: object; views: object }; migrations: Record<string, string> };
     expect(Object.keys(parsed.recorded.policies)).toEqual(['extra_orders.tenant']);
     expect(Object.keys(parsed.recorded.views)).toEqual(['extra_results_1h', 'extra_results_of_org']);
-    const own = Object.fromEntries(Object.entries(parsed.migrations).filter(([file]) => file.startsWith('0002')));
+    const own = Object.fromEntries(Object.entries(parsed.migrations).filter(([file]) => file === EXTRA_MIGRATION));
     writeFileSync(path.join(database, 'src', 'models', 'extra', 'recorded.ts'), recordedFile(parsed.recorded, own));
   });
 

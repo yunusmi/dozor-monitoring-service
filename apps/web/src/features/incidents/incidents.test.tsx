@@ -1,0 +1,209 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../app/public';
+import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { clockText, hasForbiddenCharacters, secondsUntil, toLf } from './text';
+import { allowedActions, canWriteIncidents } from './rules';
+import { createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
+import { IncidentsView } from './IncidentsPage';
+import { createHttpIncidentsSource, type IncidentsSource } from './source';
+import { readSummary } from './present';
+import { ENV_ID, manualClock, mount, T0, type Who } from './harness.test-utils';
+import type { IncidentDetailRecord } from './contract';
+
+const OWNER: Who = { role: 'owner' };
+const ENGINEER: Who = { role: 'engineer' };
+const VIEWER: Who = { role: 'viewer' };
+const WAITING = uuid(1);
+
+beforeEach(() => {
+  localStorage.clear();
+  document.documentElement.removeAttribute('data-theme');
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
+
+function fakeOf(options: FakeOptions = {}, rows?: IncidentDetailRecord[]): FakeIncidents {
+  return createFakeIncidentsSource(rows ?? sampleIncidents(T0), { now: () => T0, ...options });
+}
+
+async function openList(source: IncidentsSource = fakeOf(), who: Who = OWNER) {
+  const app = await mount(<IncidentsView source={source} />, who, manualClock());
+  return { app, source };
+}
+
+describe('what the screen offers (mirror of core)', () => {
+  it('ack and escalate only before the acknowledgement, resolve until resolved, never for a viewer or an unknown role or status', () => {
+    expect(allowedActions('triggered', 'engineer')).toEqual({ ack: true, escalate: true, resolve: true, note: true, statusPage: true });
+    expect(allowedActions('acknowledged', 'admin')).toEqual({ ack: false, escalate: false, resolve: true, note: true, statusPage: true });
+    expect(allowedActions('resolved', 'owner')).toEqual({ ack: false, escalate: false, resolve: false, note: true, statusPage: false });
+    for (const status of ['triggered', 'acknowledged', 'resolved']) {
+      expect(Object.values(allowedActions(status, 'viewer')).some(Boolean)).toBe(false);
+      expect(Object.values(allowedActions(status, 'superuser')).some(Boolean)).toBe(false);
+      expect(Object.values(allowedActions(status, undefined)).some(Boolean)).toBe(false);
+    }
+    expect(Object.values(allowedActions('paused', 'owner')).some(Boolean)).toBe(false);
+    expect(canWriteIncidents('engineer')).toBe(true);
+    expect(canWriteIncidents('Owner')).toBe(false);
+  });
+});
+
+describe('text helpers', () => {
+  it('rejects control, zero width and direction characters, allows line breaks only where asked', () => {
+    expect(hasForbiddenCharacters('ok text', false)).toBe(false);
+    for (const cp of [0x00, 0x07, 0x1b, 0x7f, 0x85, 0x200b, 0x200e, 0x202e, 0x2066, 0xfeff]) expect(hasForbiddenCharacters(`a${String.fromCodePoint(cp)}b`, true)).toBe(true);
+    expect(hasForbiddenCharacters('a\nb', true)).toBe(false);
+    expect(hasForbiddenCharacters('a\nb', false)).toBe(true);
+    expect(toLf('a\r\nb\rc')).toBe('a\nb\nc');
+  });
+  it('formats the countdown and never goes below zero', () => {
+    expect(clockText(272)).toBe('4:32');
+    expect(clockText(3725)).toBe('1:02:05');
+    expect(clockText(-5)).toBe('0:00');
+    expect(secondsUntil('2026-12-03T03:15:10.000Z', T0)).toBe(10);
+    expect(secondsUntil('nonsense', T0)).toBeNull();
+  });
+  it('reads the summary tolerantly: an unreadable document is "no summary"', () => {
+    expect(readSummary(null)).toBeNull();
+    expect(readSummary({ happening: 42 })).toBeNull();
+    expect(readSummary({ happening: 'x', actions: ['a', 3], sources: 'nope' })).toMatchObject({ happening: 'x', actions: ['a'], sources: [] });
+  });
+});
+
+describe('the HTTP source', () => {
+  const incident = sampleIncidents(T0)[0] as IncidentDetailRecord;
+  const row = (n: number) => ({ ...incident, id: uuid(n), number: n, started_at: new Date(T0 - n * 1000).toISOString() });
+  type Call = { path: string; query?: Record<string, unknown>; method?: string; body?: unknown; idempotencyKey?: string };
+  const stub = (answers: unknown[]) => {
+    const calls: Call[] = [];
+    let i = 0;
+    const api = {
+      request: vi.fn((o: Call & { parse: (raw: unknown) => unknown }) => {
+        calls.push({ path: o.path, ...(o.query === undefined ? {} : { query: o.query }), ...(o.method === undefined ? {} : { method: o.method }), ...(o.body === undefined ? {} : { body: o.body }), ...(o.idempotencyKey === undefined ? {} : { idempotencyKey: o.idempotencyKey }) });
+        const answer = answers[Math.min(i, answers.length - 1)];
+        i += 1;
+        try { return Promise.resolve(o.parse(answer)); } catch (e) { return Promise.reject(e instanceof Error ? e : new Error('parse')); }
+      }),
+    };
+    return { calls, source: createHttpIncidentsSource(api as unknown as Parameters<typeof createHttpIncidentsSource>[0]) };
+  };
+  const signal = new AbortController().signal;
+
+  it('open = triggered + acknowledged, merged newest first, env and assignee passed on, flagged partial when a page is full', async () => {
+    const { calls, source } = stub([{ items: [row(1), row(3)], next_cursor: null }, { items: [row(2)], next_cursor: 'more' }]);
+    const page = await source.list({ view: 'open', envId: ENV_ID, assignee: 'me-id', from: '2026-01-01T00:00:00.000Z', cursor: null, signal });
+    expect(page.items.map((r) => r.number)).toEqual([1, 2, 3]);
+    expect(page.partial).toBe(true);
+    expect(calls.map((c) => c.query?.['status'])).toEqual(['triggered', 'acknowledged']);
+    expect(calls[0]?.query).toMatchObject({ env: ENV_ID, assignee: 'me-id', limit: 200 });
+    expect(calls[0]?.query).not.toHaveProperty('from');
+  });
+  it('resolved pages by cursor; a row that breaks the contract fails the whole page', async () => {
+    const ok = stub([{ items: [row(5)], next_cursor: 'c2' }]);
+    const page = await ok.source.list({ view: 'resolved', envId: null, assignee: null, from: '2026-11-01T00:00:00.000Z', cursor: 'c1', signal });
+    expect(page.nextCursor).toBe('c2');
+    expect(ok.calls[0]?.query).toMatchObject({ status: 'resolved', cursor: 'c1', from: '2026-11-01T00:00:00.000Z', limit: 50 });
+    const broken = stub([{ items: [{ ...row(6), number: 'x' }], next_cursor: null }]);
+    await expect(broken.source.list({ view: 'all', envId: null, assignee: null, from: null, cursor: null, signal })).rejects.toBeInstanceOf(TypeError);
+  });
+  it('an unknown status or severity of a newer server is kept, not an error', async () => {
+    const { source } = stub([{ items: [{ ...row(7), status: 'snoozed', severity: 'fatal' }], next_cursor: null }]);
+    const page = await source.list({ view: 'all', envId: null, assignee: null, from: null, cursor: null, signal });
+    expect(page.items[0]).toMatchObject({ status: 'snoozed', severity: 'fatal' });
+  });
+  it('posts with the key of the action to the documented paths; ack says where it came from', async () => {
+    const detail = { ...row(8), events: [], events_next_cursor: null, alerts: [] };
+    const ev = { id: uuid(9), at: new Date(T0).toISOString(), type: 'note', actor_id: null, data: { text: 'x' } };
+    const { calls, source } = stub([row(8), row(8), row(8), ev, ev, detail]);
+    await source.ack(uuid(8), 'k1');
+    await source.escalate(uuid(8), 'k2');
+    await source.resolve(uuid(8), 'k3');
+    await source.note(uuid(8), 'hello', 'k4');
+    await source.statusPage(uuid(8), 'monitoring', 'text', 'k5');
+    await source.get({ id: uuid(8), eventsCursor: 'cur', signal });
+    expect(calls.map((c) => `${c.method ?? 'GET'} ${c.path.replace(uuid(8), '{id}')} ${c.idempotencyKey ?? ''}`)).toEqual([
+      'POST /incidents/{id}/ack k1', 'POST /incidents/{id}/escalate k2', 'POST /incidents/{id}/resolve k3', 'POST /incidents/{id}/notes k4', 'POST /incidents/{id}/status-page k5', 'GET /incidents/{id} ',
+    ]);
+    expect(calls[0]?.body).toEqual({ source: 'web' });
+    expect(calls[3]?.body).toEqual({ text: 'hello' });
+    expect(calls[4]?.body).toEqual({ state: 'monitoring', message: 'text' });
+    expect(calls[5]?.query).toMatchObject({ events_cursor: 'cur', events_limit: 200 });
+  });
+});
+
+describe('I1: the list', () => {
+  it('shows the open incidents first and highlighted, the count in the tab, grey for the rest', async () => {
+    await openList();
+    expect((await screen.findByRole<HTMLInputElement>('radio', { name: 'Открытые · 2' })).checked).toBe(true);
+    const table = await screen.findByRole('table', { name: 'Инциденты' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(2);
+    const first = rows[0] as HTMLElement;
+    const second = rows[1] as HTMLElement;
+    expect(first.className).toContain('inc-row-open');
+    expect((within(first).getByRole('link', { name: 'gateway: /push-api/health отвечает 503' })).getAttribute('href')).toBe(`/incidents/${WAITING}`);
+    expect(within(first).getByText('Ждёт подтверждения')).toBeTruthy();
+    expect(within(first).getByText('INC-147')).toBeTruthy();
+    expect(within(second).getByText('Участник')).toBeTruthy();
+  });
+  it('switches to resolved and all, filters by severity and by "me"', async () => {
+    await openList();
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('radio', { name: 'Решённые' }));
+    expect(await screen.findByText('mailer: timeout 5000 ms')).toBeTruthy();
+    expect(screen.getByText('Диск / на main: 91%')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Важность'), { target: { value: 'critical' } });
+    await waitFor(() => { expect(screen.queryByText('mailer: timeout 5000 ms')).toBeNull(); });
+    expect(await screen.findByText('Диск / на main: 91%')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Важность'), { target: { value: 'any' } });
+    fireEvent.change(screen.getByLabelText('Ведёт'), { target: { value: 'me' } });
+    await waitFor(() => { expect(screen.queryByText('mailer: timeout 5000 ms')).toBeNull(); });
+    expect(await screen.findByText('Диск / на main: 91%')).toBeTruthy();
+    expect(screen.getByLabelText('Период')).toBeTruthy();
+  });
+  it('an empty list says so and stays quiet', async () => {
+    await openList(createFakeIncidentsSource([], { now: () => T0 }));
+    expect(await screen.findByRole('heading', { name: 'Открытых инцидентов нет' })).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+  it('403 is the forbidden screen and is not retried; a refusal offers a manual retry', async () => {
+    const forbidden = fakeOf({ fail: () => new ApiError({ code: 'forbidden', status: 403, message: 'no' }) });
+    await openList(forbidden);
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
+    expect(forbidden.calls.lists).toHaveLength(1);
+    cleanup();
+    let failing = true;
+    const flaky = fakeOf({ fail: () => (failing ? new ApiError({ code: 'validation_failed', status: 422, message: 'bad' }) : null) });
+    await openList(flaky);
+    await screen.findByRole('button', { name: 'Повторить' });
+    expect(flaky.calls.lists).toHaveLength(1);
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByRole('table')).toBeTruthy();
+  });
+  it('a viewer sees the list and no create button; an engineer can create by hand', async () => {
+    await openList(fakeOf(), VIEWER);
+    await screen.findByRole('table');
+    expect(screen.queryByRole('button', { name: 'Создать вручную' })).toBeNull();
+    cleanup();
+    const source = fakeOf();
+    await openList(source, ENGINEER);
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать вручную' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Новый инцидент' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Создать инцидент' }));
+    expect(await within(dialog).findByText('Введите название')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText(/^Название/), { target: { value: `bad${String.fromCodePoint(0x202e)}title` } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Создать инцидент' }));
+    expect(await within(dialog).findByText(/Название не подходит/)).toBeTruthy();
+    expect(source.calls.writes).toHaveLength(0);
+    fireEvent.change(within(dialog).getByLabelText(/^Название/), { target: { value: 'Ручной сбой' } });
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Критично' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Создать инцидент' }));
+    await waitFor(() => { expect(source.calls.writes).toHaveLength(1); });
+    expect(source.calls.writes[0]).toMatchObject({ call: 'create', body: { env_id: ENV_ID, service_id: null, severity: 'critical', title: 'Ручной сбой' } });
+  });
+});

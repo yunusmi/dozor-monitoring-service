@@ -348,6 +348,34 @@ describe('the directory and the data of the server', () => {
   });
 });
 
+describe('the new engine rules and the scope', () => {
+  it('a damaged id and an oversized snapshot have messages; a new policy simulates with a valid id', () => {
+    const base = draftOf(CRITICAL);
+    expect(problemsOf(base, SAMPLE_DIRECTORY, 'new').map((p) => p.code)).toEqual([]);
+    expect(problemsOf(base, SAMPLE_DIRECTORY, 'bad id!').map((p) => p.code)).toContain('bad_id');
+    expect(runSimulation(emptyDraft(), SAMPLE_DIRECTORY, NOW, 'critical').kind).toBe('invalid');
+    expect(runSimulation(base, SAMPLE_DIRECTORY, NOW, 'critical').kind).toBe('ok');
+    const l0 = base.levels[0];
+    if (l0 === undefined) throw new Error('fixture');
+    const big = { ...l0, targets: Array.from({ length: 20 }, (_, i) => ({ type: 'user' as const, userId: 'u'.repeat(64) + String(i) })) };
+    const codes = problemsOf({ ...base, levels: Array.from({ length: 20 }, (_, i) => ({ ...big, key: String(i) })) }, SAMPLE_DIRECTORY).map((p) => p.code);
+    expect(codes.some((c) => c === 'snapshot_too_large' || c === 'bad_id')).toBe(true);
+  });
+
+  it('a member limited to some environments sees no escalation entry in the navigation', async () => {
+    await mount(source(), { role: 'engineer', unrestrictedScope: false });
+    await waitFor(() => { expect(screen.queryByRole('link', { name: 'Эскалация' })).toBeNull(); });
+  });
+
+  it('the nobody row says the alert goes to the administrators (Q-40)', async () => {
+    const broken = { ...SAMPLE_DIRECTORY, schedules: SAMPLE_DIRECTORY.schedules.map((s) => ({ ...s, schedule: { ...s.schedule, timezone: 'Nowhere/Zone' } })) };
+    await renderProbe(<PoliciesView source={createFakePoliciesSource(SAMPLE_POLICIES, broken)} now={clock} />, ENGINEER, { boot: { loaders } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
+    await screen.findByRole('list', { name: 'Кому и когда уйдёт алерт, если никто не подтвердит' });
+    expect(simRows()[0]).toContain('оповещение уйдёт администраторам компании');
+  });
+});
+
 describe('English', () => {
   it('shows the editor and the simulation in English', async () => {
     await renderProbe(<PoliciesView source={source()} now={clock} />, { ...ENGINEER, locale: 'en' }, { boot: { loaders } });

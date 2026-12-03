@@ -80,6 +80,8 @@ const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
   unknown_schedule: 'issue_unknown_schedule',
   unknown_layer: 'issue_unknown_layer',
   bad_target_type: 'issue_bad_target_type',
+  bad_id: 'issue_bad_id',
+  snapshot_too_large: 'issue_snapshot_too_large',
 };
 
 export function issueText(code: string, t: Translate): string {

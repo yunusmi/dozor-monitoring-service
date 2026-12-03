@@ -3250,9 +3250,7 @@
         "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json",
         "follow-up of the T-015 review: typed errors for undefined analytics input and out-of-range dates, no wall-clock assertion in forecast.test.ts",
         "toReversed() and other ES2023 in core against the browser target",
-        "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins",
-        "README of packages/core: no node: built-ins in product code, in tests they are allowed (T-017)",
-        "follow-ups of T-017, before the first caller: an incident requires its own list; a transition table per action (create and mark need new, ack, escalate, resolve, note and postmortem an object on both sides); an incident does not lose its service; no second read of object.envIds (rbac.ts:320); a typecheck script for core so that the type test counts in the gate"
+        "README of packages/core: no node: built-ins in product code, in tests they are allowed (T-017)"
       ],
       "evidence": [],
       "review": null,
@@ -3260,7 +3258,7 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-02T12:12:00.253Z",
-      "notes": "2026-12-02: dependency on T-013 removed (T-013 step 2 waits for Q-56 and blocked the whole API chain); T-013 step 2 merges main after T-019"
+      "notes": "2026-12-02: dependency on T-013 removed (T-013 step 2 waits for Q-56 and blocked the whole API chain); T-013 step 2 merges main after T-019 2026-12-03: the T-014 and T-017 follow-ups (behaviour changes) moved to T-108"
     },
     {
       "id": "T-029",
@@ -3846,15 +3844,17 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/search/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "css-order plugin throws when ctx.bundle is undefined, when a linked href is missing from the bundle, and when no linked stylesheet contains .app-skip",
         "no stylesheet outside the page links holds a kit marker rule",
         "palette group heading ids and option ids in separate id spaces",
         "palette.test.tsx:30 name matches the new order"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; branch: lint, typecheck, 427 web tests, production build green (orchestrator); main gate GREEN before the merge"
+      ],
+      "review": "accepted (made by Gemini, reviewed by Claude); minors in T-077",
       "blockers": [],
       "retries": 0,
       "claimedBy": "gemini",
@@ -3936,6 +3936,38 @@
         ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
         "tests for decodeSource with a Uint8Array source and for a base-prefixed href",
         "the comment says any linked stylesheet outside the bundle fails the build on purpose"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-108",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-019"
+      ],
+      "owns": [
+        "packages/core/src/notify/**",
+        "packages/core/src/incidents/**",
+        "packages/core/src/config/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins",
+        "follow-ups of T-017, before the first caller: an incident requires its own list",
+        "a transition table per action (create and mark need new, ack, escalate, resolve, note and postmortem an object on both sides)",
+        "an incident does not lose its service",
+        "no second read of object.envIds (rbac.ts:320)",
+        "a typecheck script for core so that the type test counts in the gate",
+        "T-015: typed error for out-of-range dates verified or added"
       ],
       "evidence": [],
       "review": null,

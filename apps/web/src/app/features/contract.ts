@@ -4,7 +4,7 @@
 //
 // feature.ts must stay LIGHT: it is loaded at start. Screens are lazy (`component: () => import('./IncidentsPage')`), so their
 // code is split into chunks that are fetched on first visit.
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import type { Role } from '../session/types';
 import type { MessageBundle, MessageRef } from '../i18n/messages';
 
@@ -78,6 +78,36 @@ export interface FeatureCommand {
   readonly unrestrictedScope?: boolean;
 }
 
+/** One row of the entity results the palette shows under its commands (X6). */
+export interface PaletteSearchItem {
+  /** Unique inside one report. */
+  readonly id: string;
+  /** Name of the group the row belongs to ("Сервисы"); consecutive rows of one group share a heading. */
+  readonly group: string;
+  readonly label: string;
+  /** Second, quiet column. */
+  readonly hint: string | null;
+  /** A decorative icon (the row is named by its label). */
+  readonly icon?: ReactNode;
+  readonly run: () => void;
+}
+
+export interface PaletteSearchReport {
+  readonly items: readonly PaletteSearchItem[];
+  /** The rows answer exactly the query that was given (not the previous one, no request in flight). While false, a row does nothing when chosen. */
+  readonly settled: boolean;
+  /** The trimmed query the rows were asked for; the palette compares it with the field, so rows of an older query never count as settled. */
+  readonly answers: string;
+  readonly failed: boolean;
+}
+
+export interface PaletteSearchProps {
+  /** What the person typed (not trimmed). */
+  readonly query: string;
+  /** Called whenever the report changes. */
+  readonly onReport: (report: PaletteSearchReport) => void;
+}
+
 export interface FeatureModule {
   /** Equals the directory name. */
   readonly id: string;
@@ -86,6 +116,11 @@ export interface FeatureModule {
   readonly routes?: readonly FeatureRoute[];
   readonly navigation?: readonly NavEntry[];
   readonly commands?: readonly FeatureCommand[];
+  /**
+   * A headless component the palette mounts (lazily, only while it is open) to add entity results to its list. It renders nothing: it
+   * reports through `onReport`. The palette keeps the field, the keyboard and the stale-row rule; the feature owns the data.
+   */
+  readonly paletteSearch?: () => Promise<{ readonly default: ComponentType<PaletteSearchProps> }>;
 }
 
 export function defineFeature(feature: FeatureModule): FeatureModule {

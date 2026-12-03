@@ -288,7 +288,7 @@
       "id": "Q-49",
       "text": "Check results and tenant isolation. Proven on the stand (Timescale 2.17.2): RLS is bypassed by querying a chunk directly, compression and continuous aggregates are refused on a hypertable with RLS. Options: a) no RLS on the hypertable, the app role has no rights on it and reads only through security-barrier views filtered by app.org_id; b) plain Postgres partitions with RLS and own rollups; c) hypertable with RLS, closed chunk schema, own rollups, no compression",
       "status": "answered",
-      "answer": "Owner, 2026-12-01: variant a: Timescale without RLS on the hypertable; the app role has no rights on the table, its chunks, aggregates and their internal tables and reads only through security-barrier views filtered by app.org_id. If the stand does not confirm it, come back with variant b"
+      "answer": "Owner, 2026-12-01: variant a: Timescale without RLS on the hypertable; the app role has no rights on the table, its chunks, aggregates and their internal tables and reads only through security-barrier views filtered by app.org_id. If the stand does not confirm it, come back with variant b Owner, 2026-12-02, after the T-023 proof: variant a stays; dozor_app keeps the USAGE on _timescaledb_internal that Timescale grants to PUBLIC; the residual risk is accepted: a raw connection with the app password can read cross-company totals and sizes (not rows) through Timescale metadata functions, which the product SQL filter refuses"
     },
     {
       "id": "Q-50",
@@ -996,7 +996,8 @@
         "no secrets",
         "review round 1 (I1-I6) fixed",
         "RabbitMQ rabbitmq:4-management: pinned, 127.0.0.1 only, user and vhost per slot, health check, memory limit, CI service; .env.example with the key format of packages/crypto but no usable key",
-        "temp_file_limit (and statement_timeout as a default) for dozor_app and dozor_system on the stand and in production; the health check proves them (incident 2026-12-01: one test query filled drive C)"
+        "temp_file_limit (and statement_timeout as a default) for dozor_app and dozor_system on the stand and in production; the health check proves them (incident 2026-12-01: one test query filled drive C)",
+        "temp_file_limit (and log_temp_files) for dozor_app on the dev stand server: the SQL allow list cannot bound generators (WITH RECURSIVE, regexp_matches, unnest of split text); statement_timeout is the only bound today (T-022 review round 2)"
       ],
       "evidence": [
         "merged 5ded57d: stand verified by the executor (health, roles, RLS, hypertable, Redis auth, SMTP); CI never ran; check-diff OK",
@@ -1031,7 +1032,7 @@
         "packages/database/config/**",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "DATA_MODEL sections 1-2 plus missing tables (email codes, reset tokens, backup codes, refresh tokens, org settings, domain verification)",
         "RLS with FORCE and tests that another org sees nothing",
@@ -1055,9 +1056,10 @@
       ],
       "evidence": [
         "ec5f5e1 on the branch: 25 tables with FORCE RLS, 312 tests without and 950 with a database, up-down-up, gate GREEN in the branch (agent's report); continued after three shell parse errors without asking; two independent reviews with different scopes",
-        "incident 2026-12-01 21:40: test queries of the rework (generate_series in FROM, cancelled only on the client) filled the Docker disk to 101 GB and drive C to 0 bytes; the owner wiped Docker data and moved its disk to D: on 2026-12-02; slots t022, t022b, t022r, t072 are gone with it; branch f03f599 must not run its scopes and errors tests before the fix"
+        "incident 2026-12-01 21:40: test queries of the rework (generate_series in FROM, cancelled only on the client) filled the Docker disk to 101 GB and drive C to 0 bytes; the owner wiped Docker data and moved its disk to D: on 2026-12-02; slots t022, t022b, t022r, t072 are gone with it; branch f03f599 must not run its scopes and errors tests before the fix",
+        "merged b877b83; orchestrator full integration on 7fa5d1c 1152/1152; implementer 808/808 on the touched files at 96467da; on main 434 unit tests green, tsc clean"
       ],
-      "review": "round 1: isolation held up under live attack (no foreign row read or written); schema review I1-I10, isolation review: advisory locks through the guard",
+      "review": "accepted in round 3 (two reviews in round 1, one in rounds 2 and 3)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "agent-T-022",
@@ -1078,7 +1080,7 @@
         "packages/database/migrations/0002*",
         "packages/database/seeders/0002*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "hypertable, continuous aggregates and retention",
         "one_open_per_check index",
@@ -1090,7 +1092,7 @@
         "outbox: due time and time of the last attempt; schedules: anchor date and policy version",
         "hypertable, aggregates and retention as plain SQL in sequelize-cli migrations; bulk inserts of results bounded",
         "schedules.anchor_date date not null, handoff_dow 1..7 (Q-32)",
-        "Q-49 variant a, FIRST step is a proof on the stand: security-barrier views by app.org_id made from one template, no rights of the app role on the hypertable, chunks, aggregates and materialization tables, no USAGE on _timescaledb_internal, leaky functions cannot see foreign rows, a view without app.org_id returns nothing; compression, retention and aggregates work; if the proof fails, stop and report",
+        "Q-49 variant a, FIRST step is a proof on the stand: security-barrier views by app.org_id made from one template, no rights of the app role on the hypertable, chunks, aggregates and materialization tables, leaky functions cannot see foreign rows, a view without app.org_id returns nothing; compression, retention and aggregates work; if the proof fails, stop and report [amended 2026-12-02 by the owner after the proof: Timescale 2.17 needs USAGE on _timescaledb_internal for every querying role (PUBLIC grant), so that USAGE stays]",
         "a catalog test reads every grant in the database and fails when the app role gets access to the table, a chunk or an internal table, also for chunks created later",
         "outbox (from T-014): status, attempts, max_attempts, created_at; nullable due_at, next_retry_at, last_attempt_at, retry_delay_ms bigint; next_retry_at is NULL on insert",
         "schedule_overrides: kind, created_at, swap id that does not need to be a uuid; timestamps reach core/oncall as integer epoch milliseconds",
@@ -1099,14 +1101,19 @@
         "views over the hypertable never join a FORCE RLS table as the owner (they would be empty) and are never owned by dozor_system or another BYPASSRLS role (one grant would show every company); constraints added to filled tables are checked under the frame that makes hidden rows an error; FOR UPDATE SKIP LOCKED by dozor_system: UPDATE on one harmless column only; Timescale chunk numbers differ after a rollback",
         "rounds table with a verdict column written with the cursor; an index on incidents.escalate_at for the escalation sweep (T-012 round 4)",
         "columns of core/incidents not in DATA_MODEL: incidents kind, agent_id, escalation_level, last_alert_at, maintenance, grouped_into, opened_round_at, closed_round_at; unique open index for agent incidents; incident_alerts.wake; cursor last_round_at; rounds at, deadline_at, expected; check_results round_at and a three-valued outcome",
-        "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)"
+        "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)",
+        "databases migrated before 96467da keep the old 0001-03 address CHECK: reset the slots and the long-lived dev databases before T-023 migrations (T-022 review round 3)",
+        "catalog test of the real privileges of dozor_app (has_table_privilege, including through PUBLIC) on every relation of every schema, chunks created later included; a pinned list of the Timescale catalog relations PUBLIC can read",
+        "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "Q-49 proof (2026-12-02): everything the owner asked holds (no rights of dozor_app on the hypertable, chunks, aggregates, internal tables; views by app.org_id isolate; compression, retention, aggregates work), but the acceptance item 'no USAGE on _timescaledb_internal' cannot hold: Timescale 2.17 needs USAGE for every querying role (PUBLIC grant), revoking it breaks every query. Also Timescale metadata functions show cross-company totals and sizes (not rows) to a raw app connection; the SQL filter refuses them. Owner: A) keep variant a, drop the USAGE item, accept the metadata residual risk; or B) variant b"
+      ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T11:38:53.015Z"
     },
     {
       "id": "T-024",
@@ -1364,7 +1371,8 @@
         "the address is checked with the rule of the mailer before an account is created (Q-61)",
         "backup-code regeneration is serialised per user (SELECT ... FOR UPDATE on user_credentials) so concurrent regenerations cannot leave more than 20 unused rows (T-009 review m3)",
         "the password hasher gets a small maxQueued (a few times maxConcurrent) or a wait limit, so abandoned requests do not keep argon2 busy (T-009 review m2)",
-        "TOTP step stored by compare-and-set; backup code used_at by compare-and-set (contracts in packages/crypto headers)"
+        "TOTP step stored by compare-and-set; backup code used_at by compare-and-set (contracts in packages/crypto headers)",
+        "the web auth screens of T-036 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1397,7 +1405,8 @@
         "audit filters and CSV",
         "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
         "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
-        "an invite is checked against the current rights of the inviter at acceptance (Q-51)"
+        "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
+        "the web screens of T-065 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1437,7 +1446,8 @@
         "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)",
         "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)",
         "the approval hook of the checkers: refused by the policy and a name that does not resolve look the same to users (T-073)",
-        "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)"
+        "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
+        "the web environments screens of T-041 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1467,7 +1477,8 @@
         "plaintextProblem before writing a secret; webhookSecretProblem when a reference is saved and when the value is replaced",
         "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)",
         "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
-        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)"
+        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
+        "the web screens of T-042 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1560,29 +1571,31 @@
       "phase": 2,
       "priority": "P0",
       "title": "Web auth: O1, A1-A6",
-      "agent": "frontend",
+      "agent": "gemini",
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-030",
-        "T-031"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
         "loading and error states",
-        "a11y"
+        "a11y",
+        "data goes through a source interface: HTTP source typed by packages/contracts auth schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-02T13:47:40.694Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-030, T-031; the API task checks the HTTP source against the real endpoints"
     },
     {
       "id": "T-037",
@@ -1706,26 +1719,29 @@
       "phase": 2,
       "priority": "P1",
       "title": "Web environments S1 and copy dialog",
-      "agent": "frontend",
+      "agent": "gemini",
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "preview with matched flag from dry_run",
-        "unique name"
+        "unique name",
+        "data goes through a source interface: HTTP source typed by packages/contracts environments schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-02T13:47:40.813Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-032; the API task checks the HTTP source against the real endpoints"
     },
     {
       "id": "T-042",
@@ -1736,21 +1752,24 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-033"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "values never shown after saving"
+        "values never shown after saving",
+        "data goes through a source interface: HTTP source typed by packages/contracts secrets schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:28.405Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-033"
     },
     {
       "id": "T-050",
@@ -2171,23 +2190,26 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-031"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "role-aware UI",
         "token shown once",
-        "warning before demoting or removing a member who created tokens that are in use"
+        "warning before demoting or removing a member who created tokens that are in use",
+        "data goes through a source interface: HTTP source typed by packages/contracts orgs schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:29.443Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-031"
     },
     {
       "id": "T-066",
@@ -2439,9 +2461,10 @@
       ],
       "owns": [
         "apps/agent/build/**",
-        "infra/agent/**"
+        "infra/agent/**",
+        "apps/agent/tsconfig.json"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "sha256 and signature verified",
         "runs as non-root",
@@ -2451,8 +2474,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-02T10:59:57.125Z"
     },
     {
       "id": "T-076",
@@ -3187,7 +3210,8 @@
         "no secrets in images",
         "backup and restore rehearsed locally",
         "rollback plan",
-        "two independent regional contours"
+        "two independent regional contours",
+        "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)"
       ],
       "evidence": [],
       "review": null,
@@ -3206,7 +3230,6 @@
       "deps": [
         "T-011",
         "T-012",
-        "T-013",
         "T-014",
         "T-015",
         "T-016",
@@ -3219,7 +3242,7 @@
         "packages/core/tsconfig.json",
         "packages/core/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "core has lint and typecheck scripts and both are green",
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
@@ -3235,8 +3258,9 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T12:12:00.253Z",
+      "notes": "2026-12-02: dependency on T-013 removed (T-013 step 2 waits for Q-56 and blocked the whole API chain); T-013 step 2 merges main after T-019"
     },
     {
       "id": "T-029",
@@ -3752,9 +3776,10 @@
       "owns": [
         "apps/web/src/app/**",
         "apps/web/src/features/states/**",
-        "apps/web/src/features/search/**"
+        "apps/web/src/features/search/**",
+        "apps/web/vite.config.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "ErrorScreen replaces or reuses app NotFoundPage/ForbiddenPage (no duplicate pages)",
         "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
@@ -3766,12 +3791,14 @@
         "T-067 assumptions to confirm with the owner: empty-state step roles (add service: engineer; schedules: engineer with unrestricted scope (Q-51); agents: admin; channels and incident history: everyone); Q-60 whether to show a live-updates-off banner when only the WebSocket is down",
         "X6 deviations: no G E shortcut / switch environment action in search; offline banner says changes are not saved (the web app does not queue actions)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; production build ok on the merged branch (index 83.96 kB gzip, Shell 83.88 kB, budget passed); on main web tests green, tsc clean"
+      ],
+      "review": "accepted in round 2; minors in T-107; owner confirmations (empty-state roles, Q-60 banner, X6 deviations) stay in T-105 acceptance for the owner",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-02T10:59:56.056Z"
     },
     {
       "id": "T-106",
@@ -3803,6 +3830,119 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-02T10:41:53.075Z"
+    },
+    {
+      "id": "T-107",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-105"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**",
+        "apps/web/src/app/shell/**",
+        "apps/web/src/features/search/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "css-order plugin throws when ctx.bundle is undefined, when a linked href is missing from the bundle, and when no linked stylesheet contains .app-skip",
+        "no stylesheet outside the page links holds a kit marker rule",
+        "palette group heading ids and option ids in separate id spaces",
+        "palette.test.tsx:30 name matches the new order"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:30.640Z"
+    },
+    {
+      "id": "T-068",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent self-update: signed release manifest, no downgrade, real version in version.ts (found during T-075)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-075",
+        "T-070"
+      ],
+      "owns": [
+        "apps/agent/src/update/**",
+        "apps/agent/src/version.ts",
+        "apps/agent/build/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "release manifest {name, version, sha256} signed with Ed25519 (the signature covers name and version, so a renamed older release fails)",
+        "the agent refuses versions older than its own",
+        "atomic replace for the binary form, a new image for the container form",
+        "the release version injected into version.ts at build time",
+        "owner decides: is self-update wanted (T-075 open question)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-069",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-071"
+      ],
+      "owns": [
+        "apps/agent/src/runtime/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "find the cause of the doubled values in scheduler.test.ts:230 (a test race or a real double run)",
+        "fix it",
+        "the file passes 20 runs in a row under parallel load"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-077",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: css-order unlinked check matches only real kit rules (found during the T-107 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-107"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
+        ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
+        "tests for decodeSource with a Uint8Array source and for a base-prefixed href",
+        "the comment says any linked stylesheet outside the bundle fails the build on purpose"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -8,6 +8,8 @@ import { List } from '@phosphor-icons/react/dist/ssr/List';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Outlet, useRouter } from '@tanstack/react-router';
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { OfflineBanner } from '../../features/states/Banners';
 import { appMessages } from '../i18n/app-messages';
 import { ErrorPage, PendingPage } from '../router/pages';
 import { usePageTitle } from '../router/title';
@@ -59,6 +61,29 @@ function NavGroup({ layout, onNavigate }: { layout: Layout | 'drawer'; onNavigat
   return (
     <div className="app-nav-group" role="group" aria-label={model.settingsMode ? t('navSettings') : t('navProduct')}>
       {items}
+    </div>
+  );
+}
+
+/**
+ * The banner slot above the page: what is true of the whole app, not of one screen. Today: no network (shown only while the browser has
+ * none; "retry" asks the data again) and features that failed to load. Quiet when there is nothing to say.
+ */
+function ShellBanners({ failed }: { failed: number }) {
+  const t = appMessages.useT();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  return (
+    <div className="app-banners">
+      <OfflineBanner onRetry={() => { void router.invalidate(); void queryClient.refetchQueries({ type: 'active' }); }} />
+      {failed > 0 && (
+        <Banner
+          tone="notice"
+          icon={<Warning size={18} />}
+          title={t('brokenFeatures', { count: failed })}
+          action={<Button variant="secondary" onClick={() => { window.location.reload(); }}>{t('reload')}</Button>}
+        />
+      )}
     </div>
   );
 }
@@ -189,14 +214,7 @@ export function Shell() {
   const failed = registry.failures.length;
   const main = (
     <main id={MAIN_ID} tabIndex={-1} className="app-main">
-      {failed > 0 && (
-        <Banner
-          tone="notice"
-          icon={<Warning size={18} />}
-          title={t('brokenFeatures', { count: failed })}
-          action={<Button variant="secondary" onClick={() => { window.location.reload(); }}>{t('reload')}</Button>}
-        />
-      )}
+      <ShellBanners failed={failed} />
       {gateError !== null ? (
         <ErrorPage error={gateError} reset={() => { setGateError(null); setAttempt((n) => n + 1); }} />
       ) : ready.key === scopeKey ? (

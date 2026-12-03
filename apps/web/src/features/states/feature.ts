@@ -1,4 +1,4 @@
-import { defineFeature } from '../../app/public';
+import { defineFeature } from '../../app/features/contract';
 import { messages } from './messages';
 
 export default defineFeature({

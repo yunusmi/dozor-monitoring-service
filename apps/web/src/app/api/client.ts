@@ -11,6 +11,8 @@ export interface ApiClientOptions {
   csrf: CsrfStrategy;
   /** Default timeout of a request; a request can override it. */
   timeoutMs?: number;
+  /** Largest response body that is read, in bytes (default MAX_BODY_BYTES); a larger one is refused as an unreadable answer. */
+  maxBodyBytes?: number;
   /** Called ONCE per signed-in period when the server says the session is gone (401 unauthenticated). */
   onUnauthenticated?: () => void;
   fetch?: typeof fetch;
@@ -40,6 +42,11 @@ export type RequestOptions<T> =
   | (BaseRequest<T> & { method: 'POST'; idempotencyKey: string });
 
 export const DEFAULT_TIMEOUT_MS = 15_000;
+/**
+ * Cap of a response body: 5 MiB. The largest honest answer of the API is a page of a list (tens of KB; the contracts cap pages and
+ * the search at 20 rows), so this is two orders of magnitude of headroom; it only stops a runaway or hostile body from filling memory.
+ */
+export const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 export { isValidIdempotencyKey };
 
@@ -55,6 +62,33 @@ function anySignal(signals: readonly AbortSignal[]): AbortSignal {
     s.addEventListener('abort', () => { controller.abort(); }, { once: true });
   }
   return controller.signal;
+}
+
+class BodyTooLarge extends Error {}
+
+/** Reads the body as text but gives up past `max` bytes (the declared length is checked first, the stream while it is read). */
+async function readCapped(response: Response, max: number): Promise<string> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new BodyTooLarge();
+  }
+  if (response.body === null) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      void reader.cancel().catch(() => undefined);
+      throw new BodyTooLarge();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 export class ApiClient {
@@ -122,7 +156,14 @@ export class ApiClient {
       } catch (error) {
         throw this.classify(error, options.signal, timeout.signal, timeoutMs, unsafe);
       }
-      const parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs, unsafe);
+      let parsed: unknown;
+      try {
+        parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs, unsafe);
+      } catch (error) {
+        // An answer (even an oversized or unreadable one) that belongs to a session that is over is dropped, not reported as a failure.
+        if (epoch !== this.epoch) throw new AbortedError();
+        throw error;
+      }
       // The answer belongs to a session that is over (signed out, or another account since): deliver nothing, not even a 200 whose
       // handler would write the old account's data into the new account's cache.
       if (epoch !== this.epoch) throw new AbortedError();
@@ -167,9 +208,13 @@ export class ApiClient {
   private async readBody(response: Response, caller: AbortSignal | undefined, own: AbortSignal, timeoutMs: number, unsafe: boolean): Promise<unknown> {
     if (response.status === 204 || response.status === 205) return undefined;
     let text: string;
+    const max = this.opts.maxBodyBytes ?? MAX_BODY_BYTES;
     try {
-      text = await response.text();
+      text = await readCapped(response, max);
     } catch (error) {
+      if (error instanceof BodyTooLarge) {
+        throw new ApiError({ code: 'invalid_response', status: response.status, message: `the answer is larger than ${max} bytes`, mayHaveBeenApplied: unsafe });
+      }
       throw this.classify(error, caller, own, timeoutMs, unsafe);
     }
     if (text === '') return undefined;

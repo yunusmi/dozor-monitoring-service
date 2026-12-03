@@ -4,7 +4,7 @@
 //
 // Adding a feature = adding a directory with `feature.ts` (see features/contract.ts); nothing else is edited.
 export { defineFeature } from './features/contract';
-export type { FeatureModule, FeatureRoute, NavEntry, FeatureCommand, RouteAccess } from './features/contract';
+export type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport, FeatureModule, FeatureRoute, NavEntry, FeatureCommand, RouteAccess } from './features/contract';
 export { defineMessages } from './i18n/messages';
 export { useFormat, useI18n } from './i18n/context';
 export { queryKey } from './api/keys';
@@ -24,3 +24,11 @@ export type { Layout } from './shell/layout';
 export { useOpenPalette } from './shell/Shell';
 export { safeNextPath } from './router/guards';
 export { useTheme } from './theme/ThemeProvider';
+// The states of X7/X8 for any screen: an empty list, the offline banner, notices about agents, channels, secrets and updates.
+// (features/states imports the app foundation by internal paths, so this re-export makes no import cycle.)
+export { ListEmpty } from '../features/states/ListEmpty';
+export type { EmptyKind } from '../features/states/ListEmpty';
+export { OfflineBanner, NoticeBanner } from '../features/states/Banners';
+export type { OfflineBannerProps, NoticeBannerProps } from '../features/states/Banners';
+export { ErrorScreen } from '../features/states/ErrorScreen';
+export type { ErrorKind } from '../features/states/ErrorScreen';

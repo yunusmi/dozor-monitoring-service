@@ -77,7 +77,7 @@ describe('another account, a changed role or a changed scope without a sign-out'
     fake.state.snapshot = viewerBob;
     await act(async () => { await app.services.session.load(); });
     // another person starts at the start page (here the fixture has none: not found), not on the page of the previous one
-    expect(await screen.findByRole('heading', { name: 'Страница не найдена' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
     expect(app.router.state.location.pathname).toBe('/');
     rec.stop();
     expect(screen.queryByTestId('secret')).toBeNull();

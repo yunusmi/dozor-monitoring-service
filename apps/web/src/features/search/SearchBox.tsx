@@ -2,40 +2,14 @@ import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Input } from '@dozor/ui/input';
 import { Tag } from '@dozor/ui/tag';
-import { CalendarDots } from '@phosphor-icons/react/dist/ssr/CalendarDots';
-import { Cube } from '@phosphor-icons/react/dist/ssr/Cube';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
-import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
-import { Pulse } from '@phosphor-icons/react/dist/ssr/Pulse';
-import { Siren } from '@phosphor-icons/react/dist/ssr/Siren';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { isAbort, queryKey, useSession } from '../../app/public';
-import { offeredActions, type SearchAction } from './actions';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { messages } from './messages';
-import { hitPath, type SearchHit, type SearchKind, type SearchSource } from './source';
+import type { SearchSource } from './source';
+import { ICONS } from './icons';
+import { GROUP_ORDER, GROUP_TITLE, useSearchRows, type Row } from './useSearchRows';
 import './search.css';
-
-type GroupId = SearchKind | 'action';
-const GROUP_ORDER: readonly GroupId[] = ['service', 'incident', 'check', 'schedule', 'action'];
-const GROUP_TITLE = { service: 'groupService', incident: 'groupIncident', check: 'groupCheck', schedule: 'groupSchedule', action: 'groupAction' } as const;
-const ICONS: Record<GroupId, ReactNode> = {
-  service: <Cube size={17} />,
-  incident: <Siren size={17} />,
-  check: <Pulse size={17} />,
-  schedule: <CalendarDots size={17} />,
-  action: <Plus size={17} />,
-};
-
-interface Row {
-  readonly id: string;
-  readonly group: GroupId;
-  readonly label: string;
-  readonly hint: string | null;
-  readonly go: () => void;
-}
 
 export interface SearchBoxProps {
   source: SearchSource;
@@ -48,65 +22,14 @@ export interface SearchBoxProps {
   onChosen?: () => void;
 }
 
-function useDebounced<T>(value: T, ms: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    if (ms <= 0) {
-      setDebounced(value);
-      return undefined;
-    }
-    const timer = setTimeout(() => { setDebounced(value); }, ms);
-    return () => { clearTimeout(timer); };
-  }, [value, ms]);
-  return debounced;
-}
-
 /** X6. A combobox with a grouped listbox: the focus stays in the field, arrows move `aria-activedescendant`. */
 export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscape, onChosen }: SearchBoxProps) {
   const t = messages.useT();
-  const navigate = useNavigate();
-  const { company, environment } = useSession();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
-  const term = useDebounced(query.trim(), debounceMs);
-  const envId = environment?.id ?? null;
-
-  const result = useQuery({
-    queryKey: queryKey({ orgId: company?.id ?? '', envId }, 'search', term),
-    queryFn: ({ signal }) => source.search({ query: term, envId, signal }),
-    enabled: term !== '',
-    placeholderData: keepPreviousData,
-    // an abort of the previous keystroke is not a failure; anything else is shown with a retry
-    retry: (count, error) => !isAbort(error) && count < 1,
-  });
-  const settled = term !== '' && term === query.trim() && !result.isFetching;
-
-  const rows = useMemo<Row[]>(() => {
-    if (term === '') return [];
-    const hits: readonly SearchHit[] = result.data ?? [];
-    const go = (to: string, search?: Readonly<Record<string, string>>) => () => { void navigate(search === undefined ? { to } : { to, search }); };
-    const list: Row[] = hits.map((h) => ({ id: '', group: h.kind, label: h.title, hint: h.hint, go: go(hitPath(h)) }));
-    if (hits.length > 0) {
-      const topService = hits.find((h) => h.kind === 'service') ?? null;
-      const words = term.toLocaleLowerCase().split(/\s+/).filter((w) => w !== '');
-      for (const a of offeredActions({ role: company?.role, unrestrictedScope: company?.unrestrictedScope === true }, topService)) {
-        const label = t(a.label, a.params);
-        // contextual actions belong to the found service; generic ones only when the words match them
-        const contextual = a.params !== undefined;
-        const hay = `${label} ${a.keywords === null ? '' : t(a.keywords)}`.toLocaleLowerCase();
-        if (!contextual && !words.every((w) => hay.includes(w))) continue;
-        list.push(actionRow(a, label, go));
-      }
-    }
-    // The list is shown grouped, so the keyboard must walk it in the SHOWN order (a stable sort keeps the server's order inside a group).
-    // Ids come from the position: a server id may repeat or hold spaces, which would break aria-activedescendant.
-    return list
-      .map((row, i) => ({ row, i }))
-      .sort((a, b) => GROUP_ORDER.indexOf(a.row.group) - GROUP_ORDER.indexOf(b.row.group) || a.i - b.i)
-      .map(({ row }, position) => ({ ...row, id: `o${position}` }));
-  }, [term, result.data, company, navigate, t]);
+  const { term, envId, rows, result, settled, failed } = useSearchRows(source, query, debounceMs);
 
   const activeIndex = Math.min(index, Math.max(0, rows.length - 1));
   const active = rows[activeIndex];
@@ -151,7 +74,6 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
   };
 
   const groups = GROUP_ORDER.map((g) => ({ id: g, rows: rows.filter((r) => r.group === g) })).filter((g) => g.rows.length > 0);
-  const failed = result.isError && !isAbort(result.error);
   let status: string;
   if (term === '') status = t('idle');
   else if (failed) status = ''; // the banner (role=alert) says it
@@ -205,11 +127,13 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
                 id={optionId(row)}
                 role="option"
                 aria-selected={row === active}
+                aria-disabled={settled ? undefined : true}
                 className="search-item"
                 onMouseMove={() => { setIndex(rows.indexOf(row)); }}
                 // keep the focus in the field: the click must not blur it before the row is chosen
                 onMouseDown={(e) => { e.preventDefault(); }}
-                onClick={() => { choose(row); }}
+                // a mouse click on a row of an older query does nothing, like Enter (the rows may be about to be replaced)
+                onClick={() => { if (settled) choose(row); }}
               >
                 <span className="search-item-icon" aria-hidden="true">{ICONS[row.group]}</span>
                 <span className="search-item-label">{row.label}</span>
@@ -226,8 +150,4 @@ export function SearchBox({ source, debounceMs = 200, autoFocus = false, onEscap
       {settled && rows.length === 0 && !failed && <p className="search-status dz-text-muted">{t(envId === null ? 'nothingHintAll' : 'nothingHint')}</p>}
     </div>
   );
-}
-
-function actionRow(a: SearchAction, label: string, go: (to: string, search?: Readonly<Record<string, string>>) => () => void): Row {
-  return { id: `action:${a.id}`, group: 'action', label, hint: null, go: go(a.target.to, a.target.search) };
 }

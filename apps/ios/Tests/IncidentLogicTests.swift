@@ -125,15 +125,16 @@ final class EscalationCountdownTests: XCTestCase {
     func testQueuedAckStopsTheCountdownLocally() {
         let incident: Incident = makeIncident(escalateAt: start.addingTimeInterval(300))
         let queued: QueuedAction = QueuedAction(id: "k1", kind: .ack, incidentID: incident.id, noteText: nil, createdAt: start)
-        let shown: Incident = incident.applying([queued], now: start)
+        let shown: Incident = incident.applying([queued], userID: "me")
         XCTAssertEqual(shown.status, .acknowledged)
+        XCTAssertEqual(shown.ackedBy, "me", "a queued ack reads as taken by the current user")
         XCTAssertEqual(EscalationCountdown.state(for: shown, now: start), .none)
     }
 
     func testQueuedEscalateWorksOnAnAcknowledgedIncident() {
         let incident: Incident = makeIncident(status: .acknowledged)
         let queued: QueuedAction = QueuedAction(id: "k1", kind: .escalate, incidentID: incident.id, noteText: nil, createdAt: start)
-        let shown: Incident = incident.applying([queued], now: start)
+        let shown: Incident = incident.applying([queued], userID: "me")
         XCTAssertTrue(shown.escalated)
         XCTAssertEqual(shown.status, .acknowledged)
     }
@@ -141,7 +142,7 @@ final class EscalationCountdownTests: XCTestCase {
     func testQueuedActionsOfOtherIncidentsAreIgnored() {
         let incident: Incident = makeIncident()
         let queued: QueuedAction = QueuedAction(id: "k1", kind: .resolve, incidentID: "other", noteText: nil, createdAt: start)
-        XCTAssertEqual(incident.applying([queued], now: start), incident)
+        XCTAssertEqual(incident.applying([queued], userID: "me"), incident)
     }
 
     func testShortDurationAndClockTime() {
@@ -174,10 +175,60 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertEqual(first, second)
         let count: Int = await queue.count
         XCTAssertEqual(count, 1)
-        _ = try await queue.enqueue(kind: .escalate, incidentID: "a", now: t0)
         _ = try await queue.enqueue(kind: .ack, incidentID: "b", now: t0)
         let total: Int = await queue.count
-        XCTAssertEqual(total, 3)
+        XCTAssertEqual(total, 2)
+    }
+
+    func testSameKeyIsTheSameActionButEscalationsAndNotesAreNeverMerged() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore())
+        let once: QueuedAction = try await queue.enqueue(kind: .escalate, incidentID: "a", key: "k1", now: t0)
+        let again: QueuedAction = try await queue.enqueue(kind: .escalate, incidentID: "a", key: "k1", now: t0)
+        XCTAssertEqual(once, again, "a retry of the same action (same key) is not a second action")
+        _ = try await queue.enqueue(kind: .escalate, incidentID: "a", key: "k2", now: t0)
+        _ = try await queue.enqueue(kind: .note, incidentID: "a", noteText: "same", key: "n1", now: t0)
+        _ = try await queue.enqueue(kind: .note, incidentID: "a", noteText: "same", key: "n2", now: t0)
+        let total: Int = await queue.count
+        XCTAssertEqual(total, 4, "manual escalations (Q-40) and identical notes stay separate")
+    }
+
+    func testActionIsDroppedAfterTheAttemptLimitAndTheQueueMovesOn() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), attemptLimit: 3)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "stuck", now: t0)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "b", key: "fine", now: t0)
+        let alwaysFails: @Sendable (QueuedAction) async throws -> Void = { (action: QueuedAction) async throws -> Void in
+            if action.id == "stuck" { throw APIError.timeout }
+        }
+        let first: QueueFlushResult = await queue.flush(send: alwaysFails)
+        XCTAssertEqual(first.remaining, 2)
+        let second: QueueFlushResult = await queue.flush(send: alwaysFails)
+        XCTAssertEqual(second.remaining, 2)
+        let third: QueueFlushResult = await queue.flush(send: alwaysFails)
+        XCTAssertEqual(third.rejected.map { $0.id }, ["stuck"], "the third failure drops it")
+        XCTAssertEqual(third.sent, 1, "and the action behind it is sent in the same flush")
+        XCTAssertEqual(third.remaining, 0)
+    }
+
+    func testFlushInFlightWhenTheSessionEndsNeverWritesBack() async throws {
+        let store: InMemoryQueueStore = InMemoryQueueStore()
+        let queue: OfflineActionQueue = OfflineActionQueue(store: store)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "k", now: t0)
+        async let flushed: QueueFlushResult = queue.flush(send: { (_: QueuedAction) async throws -> Void in
+            try await Task.sleep(nanoseconds: 200_000_000)
+        })
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await queue.close() // sign-out while the send is in the air
+        _ = await flushed
+        XCTAssertTrue(store.load().isEmpty, "the late remove must not write the file again")
+        let left: Int = await queue.count
+        XCTAssertEqual(left, 0)
+        do {
+            _ = try await queue.enqueue(kind: .ack, incidentID: "b", now: t0)
+            XCTFail("a closed queue accepts nothing")
+        } catch {
+            XCTAssertEqual(error as? OfflineQueueError, .closed)
+        }
+        XCTAssertTrue(store.load().isEmpty)
     }
 
     func testQueueIsBounded() async throws {
@@ -297,16 +348,20 @@ final class OfflineQueueTests: XCTestCase {
         let store: InMemoryQueueStore = InMemoryQueueStore()
         let queue: OfflineActionQueue = OfflineActionQueue(store: store)
         _ = try await queue.enqueue(kind: .ack, incidentID: "a", now: t0)
-        await queue.clear()
+        await queue.close()
         XCTAssertTrue(store.load().isEmpty)
     }
 
+    private func tempURL() -> URL {
+        return FileManager.default.temporaryDirectory.appendingPathComponent("dozor-queue-" + UUID().uuidString + ".json")
+    }
+
     func testFileStoreRoundTripAndDamagedFile() throws {
-        let url: URL = FileManager.default.temporaryDirectory.appendingPathComponent("dozor-queue-" + UUID().uuidString + ".json")
+        let url: URL = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
-        let store: FileQueueStore = FileQueueStore(url: url)
+        let store: FileQueueStore = FileQueueStore(url: url, owner: "cloud:ru|u1")
         XCTAssertTrue(store.load().isEmpty)
-        let action: QueuedAction = QueuedAction(id: "k1", kind: .note, incidentID: "a", noteText: "hello", createdAt: Date(timeIntervalSince1970: 1_700_000_000))
+        let action: QueuedAction = QueuedAction(id: "k1", kind: .note, incidentID: "a", noteText: "hello", createdAt: Date(timeIntervalSince1970: 1_700_000_000), attempts: 2)
         store.save([action])
         XCTAssertEqual(store.load(), [action])
         try Data("not json".utf8).write(to: url)
@@ -316,15 +371,43 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertTrue(store.load().isEmpty)
     }
 
-    func testFileStoreUsesCompleteUntilFirstUserAuthenticationProtection() throws {
-        let url: URL = FileManager.default.temporaryDirectory.appendingPathComponent("dozor-queue-" + UUID().uuidString + ".json")
+    func testAFileOfAnotherOwnerReadsAsEmpty() {
+        let url: URL = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
-        FileQueueStore(url: url).save([QueuedAction(id: "k", kind: .ack, incidentID: "a", noteText: nil, createdAt: Date())])
+        let action: QueuedAction = QueuedAction(id: "k1", kind: .ack, incidentID: "a", noteText: nil, createdAt: Date(timeIntervalSince1970: 1))
+        FileQueueStore(url: url, owner: "cloud:ru|user-1").save([action])
+        XCTAssertTrue(FileQueueStore(url: url, owner: "cloud:ru|user-2").load().isEmpty, "another user must not see or send it")
+        XCTAssertTrue(FileQueueStore(url: url, owner: "cloud:eu|user-1").load().isEmpty, "nor the same user on another server")
+        XCTAssertEqual(FileQueueStore(url: url, owner: "cloud:ru|user-1").load(), [action])
+    }
+
+    func testFileNameIsHashedFromTheOwner() {
+        let a: URL = FileQueueStore.fileURL(owner: "cloud:ru|user-1")
+        let b: URL = FileQueueStore.fileURL(owner: "cloud:ru|user-2")
+        XCTAssertNotEqual(a, b)
+        XCTAssertFalse(a.lastPathComponent.contains("user-1"))
+    }
+
+    func testFileStoreWritesWithProtectionUntilFirstUserAuthentication() throws {
+        XCTAssertTrue(FileQueueStore.writeOptions.contains(.completeFileProtectionUntilFirstUserAuthentication))
+        XCTAssertTrue(FileQueueStore.writeOptions.contains(.atomic))
+        let url: URL = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        FileQueueStore(url: url, owner: "o").save([QueuedAction(id: "k", kind: .ack, incidentID: "a", noteText: nil, createdAt: Date())])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        // The simulator may report no protection class; when it reports one, it must be this one.
         let attributes: [FileAttributeKey: Any] = try FileManager.default.attributesOfItem(atPath: url.path)
-        // The simulator may report no protection class; on a device it must be this one.
         if let protection: FileProtectionType = attributes[.protectionKey] as? FileProtectionType {
             XCTAssertEqual(protection, FileProtectionType.completeUntilFirstUserAuthentication)
         }
+    }
+
+    func testFileIsExcludedFromBackup() throws {
+        let url: URL = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        FileQueueStore(url: url, owner: "o").save([QueuedAction(id: "k", kind: .ack, incidentID: "a", noteText: nil, createdAt: Date())])
+        let values: URLResourceValues = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
     }
 
     func testRetryClassification() {
@@ -334,6 +417,8 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertFalse(APIError.server(status: 409, code: "conflict", message: "", field: nil).isRetryable)
         XCTAssertFalse(APIError.server(status: 422, code: "validation_failed", message: "", field: nil).isRetryable)
         XCTAssertFalse(APIError.unauthenticated.isRetryable)
+        XCTAssertFalse(APIError.invalidResponse.isRetryable, "an unreadable 2xx is never queued")
+        XCTAssertFalse(APIError.responseTooLarge.isRetryable)
         XCTAssertTrue(APIError.server(status: 422, code: "x", message: "", field: nil).isDefiniteClientError)
         XCTAssertFalse(APIError.server(status: 429, code: "x", message: "", field: nil).isDefiniteClientError)
     }

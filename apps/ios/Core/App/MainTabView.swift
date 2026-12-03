@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Tab bar from the spec: Инциденты / Сервисы / Дежурства / Профиль. All but the profile are placeholders until their tasks land.
 /// Icons are SF Symbols for now; Phosphor is a follow-up.
+@MainActor
 struct MainTabView: View {
     let user: SessionUser
     @StateObject private var incidents: IncidentsStore

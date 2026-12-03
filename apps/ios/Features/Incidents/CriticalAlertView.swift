@@ -3,6 +3,7 @@ import SwiftUI
 /// B1: full-screen critical alert. Radial accent glow, the 64 px "Беру" slider, Escalate and Snooze.
 /// Snooze mutes only this person's NON-critical notifications (Q-40): the critical alert keeps escalating, and the screen says so.
 /// Real push and Critical Alerts (entitlement) are a follow-up: for now the alert opens from the incident list refresh.
+@MainActor
 struct CriticalAlertView: View {
     static let snoozeMinutes: Int = 10
 

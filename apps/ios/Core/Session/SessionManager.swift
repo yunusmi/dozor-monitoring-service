@@ -39,8 +39,9 @@ final class SessionManager: ObservableObject {
     /// True while the install check or the session read could not run (protected data locked, Keychain unreadable):
     /// the next `protectedDataBecameAvailable()` repeats them.
     private var needsReload: Bool = false
-    /// Persistent offline queue of incident actions. Emptied whenever the session ends: another user must never send these.
-    var queueStore: QueueStoring = InMemoryQueueStore()
+    /// Builds the persistent store of the offline queue for an owner (`QueueOwner`: server + user). Real builds use a file.
+    var queueStoreFactory: (String) -> QueueStoring = { (_: String) -> QueueStoring in InMemoryQueueStore() }
+    private var activeQueue: (owner: String, queue: OfflineActionQueue)?
 
     init(
         vault: SessionVault,
@@ -99,6 +100,8 @@ final class SessionManager: ObservableObject {
                 }
                 state = .signedIn(saved.user)
             } else {
+                // The target of the stored session is unreadable: its queue (owner built from the raw value) goes with it.
+                endQueue(ownerOverride: QueueOwner.make(targetStorage: saved.serverTarget, userID: saved.user.id))
                 vault.clear()
                 state = .signedOut
             }
@@ -113,6 +116,39 @@ final class SessionManager: ObservableObject {
     func protectedDataBecameAvailable() {
         guard needsReload else { return }
         restoreStoredSession(protectedDataAvailable: true)
+    }
+
+    deinit {
+        if let observer: NSObjectProtocol = expiryObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer: NSObjectProtocol = unlockObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    // MARK: offline queue
+
+    /// The offline queue of the signed-in user on this server. One actor per session, so a sign-out can close the very
+    /// instance that a screen is using.
+    func offlineQueue(for user: SessionUser) -> OfflineActionQueue {
+        let owner: String = QueueOwner.make(targetStorage: target.storageValue, userID: user.id)
+        if let active = activeQueue, active.owner == owner { return active.queue }
+        endQueue()
+        let queue: OfflineActionQueue = OfflineActionQueue(store: queueStoreFactory(owner))
+        activeQueue = (owner: owner, queue: queue)
+        return queue
+    }
+
+    /// Ends the queue of a finished session: the file goes at once, and the actor is closed so a send that is still in flight
+    /// cannot write it back.
+    private func endQueue(ownerOverride: String? = nil) {
+        let owner: String? = ownerOverride ?? activeQueue?.owner
+        if let active = activeQueue {
+            activeQueue = nil
+            Task { await active.queue.close() }
+        }
+        if let owner: String = owner { queueStoreFactory(owner).clear() }
     }
 
     /// Picks the server (M1). Allowed only while signed out: tokens belong to one server.
@@ -132,14 +168,21 @@ final class SessionManager: ObservableObject {
         state = .signedIn(response.user)
     }
 
+    /// Owner of the queue of the current session (server + user), if signed in.
+    private var currentOwner: String? {
+        if case .signedIn(let user) = state { return QueueOwner.make(targetStorage: target.storageValue, userID: user.id) }
+        return nil
+    }
+
     /// Server-side revoke is best effort; local tokens are always removed.
     func signOut() async {
+        let ownerBefore: String? = currentOwner
         if state != .signedOut {
             try? await source.revokeCurrentSession()
         }
         vault.clear()
         state = .signedOut
-        queueStore.clear()
+        endQueue(ownerOverride: ownerBefore)
     }
 
     /// Expires the session only if the rejected token is the current one: a late 401 of an old token
@@ -147,9 +190,10 @@ final class SessionManager: ObservableObject {
     func expireSession(rejectedTokenHash: Int?) {
         guard state != .signedOut, let hash: Int = rejectedTokenHash else { return }
         guard vault.accessToken()?.hashValue == hash else { return }
+        let ownerBefore: String? = currentOwner
         vault.clear()
         state = .signedOut
-        queueStore.clear()
+        endQueue(ownerOverride: ownerBefore)
     }
 }
 
@@ -167,7 +211,7 @@ enum AppBootstrap {
             let client: APIClient = APIClient(baseURL: target.baseURL, accessToken: { vault.accessToken() })
             return HTTPDozorSource(client: client)
         }
-        manager.queueStore = FileQueueStore()
+        manager.queueStoreFactory = { (owner: String) -> QueueStoring in FileQueueStore(owner: owner) }
         return manager
     }
 

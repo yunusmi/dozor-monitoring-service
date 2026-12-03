@@ -152,6 +152,31 @@ final class IncidentMappingTests: XCTestCase {
         XCTAssertEqual(text, ["text": "hi"])
     }
 
+    func testQueuedActionCountsAsSentEvenWhenTheBodyIsGarbage() async throws {
+        let stub: StubTransport = StubTransport()
+        stub.body = data("<html>not json</html>")
+        let source: HTTPDozorSource = HTTPDozorSource(client: client(stub))
+        let ack: QueuedAction = QueuedAction(id: "queued-1", kind: .ack, incidentID: "i1", noteText: nil, createdAt: Date())
+        let note: QueuedAction = QueuedAction(id: "queued-2", kind: .note, incidentID: "i1", noteText: "hi", createdAt: Date())
+        try await source.performQueued(ack)
+        try await source.performQueued(note)
+        let requests: [URLRequest] = stub.requests
+        XCTAssertEqual(requests.map { $0.url?.path ?? "" }, ["/api/v1/incidents/i1/ack", "/api/v1/incidents/i1/notes"])
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Idempotency-Key") ?? "" }, ["queued-1", "queued-2"])
+    }
+
+    func testQueuedActionStillFailsOnANon2xxAnswer() async {
+        let stub: StubTransport = StubTransport()
+        stub.status = 503
+        let source: HTTPDozorSource = HTTPDozorSource(client: client(stub))
+        do {
+            try await source.performQueued(QueuedAction(id: "q", kind: .resolve, incidentID: "i1", noteText: nil, createdAt: Date()))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.isRetryable, true)
+        }
+    }
+
     func testServerRefusalMapsToAnApiError() async {
         let stub: StubTransport = StubTransport()
         stub.status = 409

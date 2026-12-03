@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Incident actions that can wait for the network (snooze cannot: it is time bound).
 enum QueuedActionKind: String, Codable, Equatable, Sendable {
@@ -16,6 +17,15 @@ struct QueuedAction: Codable, Equatable, Identifiable, Sendable {
     let incidentID: String
     let noteText: String?
     let createdAt: Date
+    /// Failed sends so far (retryable failures only). At `OfflineActionQueue.maxAttempts` the action is dropped with a notice.
+    var attempts: Int = 0
+}
+
+/// Who a queue belongs to: the server plus the user. A queue is never read or sent by anyone else.
+enum QueueOwner {
+    static func make(targetStorage: String, userID: String) -> String {
+        return targetStorage + "|" + userID
+    }
 }
 
 enum OfflineQueueError: Error, Equatable {
@@ -23,6 +33,8 @@ enum OfflineQueueError: Error, Equatable {
     case full
     case emptyNote
     case noteTooLong
+    /// The session ended: nothing may be queued any more.
+    case closed
 }
 
 /// Where the queue lives between launches.
@@ -58,34 +70,52 @@ final class InMemoryQueueStore: QueueStoring, @unchecked Sendable {
 
 /// A JSON file in Application Support (the app container): no secrets in it (action kind, incident id, note text, key),
 /// written with file protection `completeUntilFirstUserAuthentication` and kept out of backups.
+/// The file is bound to an owner (server + user): its name is a hash of the owner and the owner is repeated inside,
+/// so a file that belongs to someone else reads as an empty queue.
 struct FileQueueStore: QueueStoring {
-    let url: URL
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
 
-    init(url: URL = FileQueueStore.defaultURL()) {
-        self.url = url
+    private struct Payload: Codable {
+        let owner: String
+        let actions: [QueuedAction]
     }
 
-    static func defaultURL() -> URL {
+    let url: URL
+    let owner: String
+
+    init(url: URL, owner: String) {
+        self.url = url
+        self.owner = owner
+    }
+
+    init(owner: String) {
+        self.init(url: FileQueueStore.fileURL(owner: owner), owner: owner)
+    }
+
+    static func fileURL(owner: String) -> URL {
         let base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("dozor-offline-queue.json")
+        let digest: SHA256.Digest = SHA256.hash(data: Data(owner.utf8))
+        let name: String = digest.prefix(12).map { (byte: UInt8) -> String in String(format: "%02x", byte) }.joined()
+        return base.appendingPathComponent("dozor-queue-" + name + ".json")
     }
 
     func load() -> [QueuedAction] {
         guard let data: Data = try? Data(contentsOf: url) else { return [] }
         let decoder: JSONDecoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        return (try? decoder.decode([QueuedAction].self, from: data)) ?? []
+        guard let payload: Payload = try? decoder.decode(Payload.self, from: data), payload.owner == owner else { return [] }
+        return payload.actions
     }
 
     func save(_ actions: [QueuedAction]) {
         let encoder: JSONEncoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        guard let data: Data = try? encoder.encode(actions) else { return }
+        guard let data: Data = try? encoder.encode(Payload(owner: owner, actions: actions)) else { return }
         let directory: URL = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         do {
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try data.write(to: url, options: FileQueueStore.writeOptions)
         } catch {
             return
         }
@@ -95,6 +125,7 @@ struct FileQueueStore: QueueStoring {
         try? target.setResourceValues(values)
     }
 
+    /// Removes the file only if it is this owner's (a file of another owner is not ours to delete or read).
     func clear() {
         try? FileManager.default.removeItem(at: url)
     }
@@ -108,21 +139,29 @@ struct QueueFlushResult: Equatable, Sendable {
     var rejected: [QueuedAction] = []
     /// Still waiting (no connection, 5xx, 429, expired session).
     var remaining: Int = 0
+    /// The actions that were sent (the screens use them, for example to reload an incident after its queued note went out).
+    var sentActions: [QueuedAction] = []
 }
 
 /// FIFO queue of offline actions. Bounded; an action keeps its key for its whole life; the order is kept
-/// (a flush stops at the first action that cannot be sent right now).
+/// (a flush stops at the first action that cannot be sent right now). Once `close()` was called (the session ended)
+/// it never writes again, so a late remove or enqueue cannot bring a finished session's actions back.
 actor OfflineActionQueue {
     static let defaultCapacity: Int = 50
+    /// An action that failed this many times in a retryable way is dropped (with a notice) so it cannot block the queue forever.
+    static let maxAttempts: Int = 10
 
     private let store: QueueStoring
     private let capacity: Int
+    private let attemptLimit: Int
     private var actions: [QueuedAction]
     private var isFlushing: Bool = false
+    private var isClosed: Bool = false
 
-    init(store: QueueStoring, capacity: Int = OfflineActionQueue.defaultCapacity) {
+    init(store: QueueStoring, capacity: Int = OfflineActionQueue.defaultCapacity, attemptLimit: Int = OfflineActionQueue.maxAttempts) {
         self.store = store
         self.capacity = max(1, capacity)
+        self.attemptLimit = max(1, attemptLimit)
         // A damaged or oversized file is cut to the bound; the oldest actions win (they were taken first).
         self.actions = Array(store.load().prefix(max(1, capacity)))
     }
@@ -131,9 +170,12 @@ actor OfflineActionQueue {
     var count: Int { return actions.count }
 
     /// Adds an action. `key` is the Idempotency-Key the action was first tried with (online attempt), or nil for a new one.
-    /// The same ack/escalate/resolve for an incident that is already queued returns the queued one (no second key, no double apply).
+    /// An action with a key that is already queued is returned as is; ack and resolve of an incident that already has one queued
+    /// are the same action. Notes and escalations are never merged: two identical notes are two notes, a manual escalation
+    /// can be repeated (Q-40).
     @discardableResult
     func enqueue(kind: QueuedActionKind, incidentID: String, noteText: String? = nil, key: String? = nil, now: Date = Date()) throws -> QueuedAction {
+        guard !isClosed else { throw OfflineQueueError.closed }
         var text: String? = nil
         if kind == .note {
             let trimmed: String = (noteText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -141,7 +183,10 @@ actor OfflineActionQueue {
             guard trimmed.count <= IncidentLimits.maxNoteLength else { throw OfflineQueueError.noteTooLong }
             text = trimmed
         }
-        if let existing: QueuedAction = actions.first(where: { $0.kind == kind && $0.incidentID == incidentID && $0.noteText == text }) {
+        if let key: String = key, let existing: QueuedAction = actions.first(where: { $0.id == key }) {
+            return existing
+        }
+        if kind == .ack || kind == .resolve, let existing: QueuedAction = actions.first(where: { $0.kind == kind && $0.incidentID == incidentID }) {
             return existing
         }
         guard actions.count < capacity else { throw OfflineQueueError.full }
@@ -155,19 +200,28 @@ actor OfflineActionQueue {
     /// Only one flush runs at a time; a second call returns at once.
     func flush(send: @Sendable (QueuedAction) async throws -> Void) async -> QueueFlushResult {
         var result: QueueFlushResult = QueueFlushResult()
-        guard !isFlushing else {
+        guard !isFlushing, !isClosed else {
             result.remaining = actions.count
             return result
         }
         isFlushing = true
         defer { isFlushing = false }
-        while let next: QueuedAction = actions.first {
+        while !isClosed, let next: QueuedAction = actions.first {
             do {
                 try await send(next)
                 result.sent += 1
+                result.sentActions.append(next)
                 remove(next.id)
             } catch let error as APIError {
-                if error == .unauthenticated || error == .cancelled || error.isRetryable { break }
+                if error == .unauthenticated || error == .cancelled { break }
+                if error.isRetryable {
+                    if registerFailure(next.id) {
+                        result.rejected.append(next)
+                        remove(next.id)
+                        continue
+                    }
+                    break
+                }
                 // A definite refusal: this key will never succeed, keeping it would block the queue.
                 result.rejected.append(next)
                 remove(next.id)
@@ -179,30 +233,41 @@ actor OfflineActionQueue {
         return result
     }
 
+    /// Counts a retryable failure; true when the action reached the attempt limit and must be dropped.
+    private func registerFailure(_ id: String) -> Bool {
+        guard !isClosed, let position: Int = actions.firstIndex(where: { $0.id == id }) else { return false }
+        actions[position].attempts += 1
+        if actions[position].attempts >= attemptLimit { return true }
+        store.save(actions)
+        return false
+    }
+
     private func remove(_ id: String) {
+        guard !isClosed else { return }
         actions.removeAll(where: { $0.id == id })
         store.save(actions)
     }
 
-    /// Drops everything (sign-out: another user must never send these).
-    func clear() {
+    /// The session ended: drops everything and refuses every later write.
+    func close() {
+        isClosed = true
         actions = []
         store.clear()
     }
 }
 
-/// Sends one queued action with its own key.
-enum QueuedActionSender {
-    static func send(_ action: QueuedAction, via source: DozorSource, platform: ActionSource = .ios) async throws {
+extension DozorSource {
+    /// Sends a queued action with its own key through the typed calls (the fake source, tests).
+    func performQueued(_ action: QueuedAction) async throws {
         switch action.kind {
         case .ack:
-            _ = try await source.ackIncident(id: action.incidentID, source: platform, idempotencyKey: action.id)
+            _ = try await ackIncident(id: action.incidentID, source: .ios, idempotencyKey: action.id)
         case .escalate:
-            _ = try await source.escalateIncident(id: action.incidentID, idempotencyKey: action.id)
+            _ = try await escalateIncident(id: action.incidentID, idempotencyKey: action.id)
         case .resolve:
-            _ = try await source.resolveIncident(id: action.incidentID, idempotencyKey: action.id)
+            _ = try await resolveIncident(id: action.incidentID, idempotencyKey: action.id)
         case .note:
-            _ = try await source.noteIncident(id: action.incidentID, text: action.noteText ?? "", idempotencyKey: action.id)
+            _ = try await noteIncident(id: action.incidentID, text: action.noteText ?? "", idempotencyKey: action.id)
         }
     }
 }

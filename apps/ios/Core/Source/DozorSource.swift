@@ -24,6 +24,9 @@ protocol DozorSource: Sendable {
     func snoozeIncident(id: String, minutes: Int, idempotencyKey: String) async throws -> Incident
     func noteIncident(id: String, text: String, idempotencyKey: String) async throws -> IncidentEvent
     func resolveIncident(id: String, idempotencyKey: String) async throws -> Incident
+    /// Sends one queued action with its own key (`action.id`). Only the status matters: a 2xx counts as sent even if the body
+    /// cannot be read, so a damaged answer can never keep an applied action in the queue.
+    func performQueued(_ action: QueuedAction) async throws
 }
 
 /// Convenience calls with a fresh key (one-shot actions, tests).
@@ -133,5 +136,21 @@ struct HTTPDozorSource: DozorSource {
     func resolveIncident(id: String, idempotencyKey: String) async throws -> Incident {
         let data: Data = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/resolve"), authorized: true, idempotencyKey: idempotencyKey)
         return try APIClient.decode(Incident.self, from: data)
+    }
+
+    func performQueued(_ action: QueuedAction) async throws {
+        let id: String = action.incidentID
+        switch action.kind {
+        case .ack:
+            let body: Data = try JSONEncoder().encode(AckRequest(source: ActionSource.ios.rawValue))
+            _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/ack"), body: body, authorized: true, idempotencyKey: action.id)
+        case .escalate:
+            _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/escalate"), authorized: true, idempotencyKey: action.id)
+        case .resolve:
+            _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/resolve"), authorized: true, idempotencyKey: action.id)
+        case .note:
+            let body: Data = try JSONEncoder().encode(NoteRequest(text: action.noteText ?? ""))
+            _ = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/notes"), body: body, authorized: true, idempotencyKey: action.id)
+        }
     }
 }

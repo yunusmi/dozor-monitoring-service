@@ -89,8 +89,18 @@ T-101 adds: slider state, escalation countdown (injected clock), offline queue i
   Same kind for the same incident is one queued action. Bounded at 50 (a new action is refused with a message, nothing older is dropped).
   Flush runs in order and stops at the first retryable failure or an expired session; a definite 4xx (for example 409) drops that action.
   It runs when `NWPathMonitor` reports the network back, on every refresh and pull to refresh. Stored as JSON in Application Support,
-  file protection `completeUntilFirstUserAuthentication`, excluded from backup, no secrets in it. Emptied on sign-out and session expiry.
+  file protection `completeUntilFirstUserAuthentication`, excluded from backup, no secrets in it.
+  The queue is bound to its owner (server + user): the file name is a hash of the owner and the owner is repeated inside, a file of another
+  owner reads as empty. Sign-out, session expiry and an unreadable stored target delete the file and close the actor, so an in-flight send
+  cannot write it back. A queued send ignores the answer body (a 2xx is enough). An action that fails 10 times in a retryable way, or is
+  refused for good, is dropped and the user gets a message (with the text of a lost note). A new action for an incident that already has
+  queued ones goes behind them (FIFO per incident). Ack and resolve of one incident are queued once; escalations and notes are never merged (Q-40).
 - Queued actions show at once (the incident reads as taken / escalated / resolved with a "В очереди" tag) until the server confirms.
+- **B1 scope gap**: the incident contract has no assignee or on-call person, so B1 is shown to everyone who has the app open and sees a critical,
+  untaken incident. Dismissals are remembered per incident across launches. Showing B1 only to the person on call needs on-call data
+  (T-102) or an `assignee` on the incident; the product question is recorded for the owner.
+- The list is kept in memory and marked "Нет связи. Данные на HH:mm" when a refresh fails. A persistent cache of the list across launches
+  (BUSINESS_LOGIC §13) is a follow-up (needs an Encodable `Incident`).
 - Real push, Critical Alerts (entitlement `com.apple.developer.usernotifications.critical-alerts`, waits for the Apple account), Live Activity and
   notification actions are out of scope (T-103). Today B1 opens from the list refresh while the app is open.
 

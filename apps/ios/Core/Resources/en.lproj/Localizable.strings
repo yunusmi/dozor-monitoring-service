@@ -147,3 +147,12 @@
 "incident.alert.snoozeNote" = "Snooze mutes only non-critical notifications. Escalation does not stop.";
 "incident.alert.hint" = "If nobody takes it in %@, the alert goes to the next level.";
 "incident.alert.close" = "Close";
+
+"incident.queue.rejected.title" = "Actions not sent";
+"incident.queue.rejected" = "Actions that could not be sent: %ld (%@). The server refused them or they failed after several tries.";
+"incident.queue.rejected.note" = "Note text was not saved: \"%@\"";
+"incident.kind.ack" = "take";
+"incident.kind.escalate" = "escalate";
+"incident.kind.resolve" = "resolve";
+"incident.kind.note" = "note";
+"incident.stale" = "No connection. Data as of %@.";

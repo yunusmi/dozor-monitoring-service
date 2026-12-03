@@ -43,15 +43,15 @@ enum APIError: Error, Equatable, Sendable {
         "token_expired", "unavailable", "forbidden", "region_mismatch", "conflict", "not_found"
     ]
 
-    /// The call may succeed if repeated unchanged (same Idempotency-Key): no connection, timeout, 5xx, 408, 429, or an unreadable answer
-    /// (the server may have applied the action). Everything else is a definite answer: repeating cannot help.
+    /// The call may succeed if repeated unchanged (same Idempotency-Key): no connection, timeout, 5xx, 408, 429.
+    /// An unreadable answer is not queued (the action may well have been applied). Everything else cannot be helped by repeating.
     var isRetryable: Bool {
         switch self {
-        case .offline, .timeout, .transport, .rateLimited, .invalidResponse, .responseTooLarge:
+        case .offline, .timeout, .transport, .rateLimited:
             return true
         case .server(let status, _, _, _):
             return status >= 500 || status == 408
-        case .unauthenticated, .invalidURL, .insecureTransport, .cancelled:
+        case .unauthenticated, .invalidURL, .insecureTransport, .cancelled, .invalidResponse, .responseTooLarge:
             return false
         }
     }

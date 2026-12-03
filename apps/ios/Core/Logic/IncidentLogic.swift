@@ -116,7 +116,7 @@ struct SlideToConfirmState: Equatable {
 extension Incident {
     /// What the incident looks like once the queued (not yet sent) actions are applied. The server stays the source of truth:
     /// a refresh that succeeds replaces this.
-    func applying(_ queued: [QueuedAction], now: Date) -> Incident {
+    func applying(_ queued: [QueuedAction], userID: String) -> Incident {
         var copy: Incident = self
         for action in queued where action.incidentID == id {
             switch action.kind {
@@ -124,6 +124,7 @@ extension Incident {
                 if copy.status == .triggered {
                     copy.status = .acknowledged
                     copy.ackedAt = action.createdAt
+                    copy.ackedBy = userID
                     copy.escalateAt = nil
                 }
             case .escalate:

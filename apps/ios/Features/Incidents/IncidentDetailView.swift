@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// B2: one incident. Timeline, note field, and the actions: take it, escalate (also after it was taken, Q-40), resolve.
+@MainActor
 struct IncidentDetailView: View {
     @StateObject private var vm: IncidentDetailViewModel
     @ObservedObject private var store: IncidentsStore
@@ -39,6 +40,10 @@ struct IncidentDetailView: View {
         .toolbarBackground(DZColor.bg, for: .navigationBar)
         .task { await vm.load() }
         .refreshable { await vm.load() }
+        .onChange(of: store.flushGeneration) { (_: Int, _: Int) in
+            // A queued note (or action) of this incident may just have gone out: reload the timeline.
+            Task { await vm.load() }
+        }
         .onChange(of: vm.message) { (_: String?, newValue: String?) in
             showMessage = newValue != nil
         }

@@ -147,3 +147,12 @@
 "incident.alert.snoozeNote" = "Отложить глушит только некритичные уведомления. Эскалация не останавливается.";
 "incident.alert.hint" = "Если не подтвердить за %@, алерт уйдёт на следующий уровень.";
 "incident.alert.close" = "Закрыть";
+
+"incident.queue.rejected.title" = "Действия не отправлены";
+"incident.queue.rejected" = "Не удалось отправить действий: %ld (%@). Сервер их отклонил или они не прошли после нескольких попыток.";
+"incident.queue.rejected.note" = "Текст заметки не сохранён: «%@»";
+"incident.kind.ack" = "взять";
+"incident.kind.escalate" = "эскалация";
+"incident.kind.resolve" = "решено";
+"incident.kind.note" = "заметка";
+"incident.stale" = "Нет связи. Данные на %@.";

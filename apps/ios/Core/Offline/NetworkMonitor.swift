@@ -8,11 +8,13 @@ final class NetworkMonitor: @unchecked Sendable {
     private let queue: DispatchQueue = DispatchQueue(label: "dev.dozor.network-monitor")
     private var wasSatisfied: Bool = false
     private var started: Bool = false
+    /// A cancelled NWPathMonitor cannot be started again: after `stop()` this object is finished.
+    private var stopped: Bool = false
 
     init() {}
 
     func start(onRestored: @escaping @Sendable () -> Void) {
-        guard !started else { return }
+        guard !started, !stopped else { return }
         started = true
         monitor.pathUpdateHandler = { [weak self] (path: NWPath) in
             guard let self = self else { return }
@@ -25,7 +27,8 @@ final class NetworkMonitor: @unchecked Sendable {
     }
 
     func stop() {
-        guard started else { return }
+        guard !stopped else { return }
+        stopped = true
         started = false
         monitor.cancel()
     }

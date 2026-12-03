@@ -32,6 +32,13 @@ final class IncidentsStore: ObservableObject {
     @Published private(set) var pending: [QueuedAction] = []
     @Published private(set) var alertIncident: Incident? = nil
     @Published var filter: Filter = .open
+    /// One-time message for the user: actions the server refused or that could not be sent (nil when there is none).
+    @Published var queueNotice: String? = nil
+    /// Grows each time a flush sent something: open screens reload what they show.
+    @Published private(set) var flushGeneration: Int = 0
+    /// When the list on screen was loaded; shown as "as of" while a refresh fails.
+    @Published private(set) var lastLoadedAt: Date? = nil
+    @Published private(set) var isStale: Bool = false
 
     let source: DozorSource
     let userID: String
@@ -43,7 +50,11 @@ final class IncidentsStore: ObservableObject {
     private let monitor: NetworkMonitor
     /// One Idempotency-Key per logical action: kept after a failure that may be retried, dropped on success or a definite 4xx.
     private var keys: [String: String] = [:]
-    private var dismissedAlerts: Set<String> = []
+    private var dismissedAlerts: Set<String>
+    private let defaults: UserDefaults
+    private let dismissedKey: String
+    /// Dismissals are remembered across launches, but only the latest ones.
+    static let maxRememberedDismissals: Int = 200
     private var isLoadingMore: Bool = false
     private var isRefreshing: Bool = false
 
@@ -54,8 +65,13 @@ final class IncidentsStore: ObservableObject {
         timeZone: TimeZone = TimeZone.current,
         clock: DozorClock = DozorClock.system,
         makeKey: @escaping @Sendable () -> String = { UUID().uuidString },
-        monitor: NetworkMonitor = NetworkMonitor()
+        monitor: NetworkMonitor = NetworkMonitor(),
+        owner: String = "local",
+        defaults: UserDefaults = UserDefaults.standard
     ) {
+        self.defaults = defaults
+        self.dismissedKey = "dozor.alert.dismissed." + owner
+        self.dismissedAlerts = Set(defaults.stringArray(forKey: "dozor.alert.dismissed." + owner) ?? [])
         self.source = source
         self.queue = queue
         self.userID = userID
@@ -71,8 +87,9 @@ final class IncidentsStore: ObservableObject {
 
     /// Wires a store to the session: real queue file, the profile time zone.
     static func make(session: SessionManager, user: SessionUser) -> IncidentsStore {
-        let queue: OfflineActionQueue = OfflineActionQueue(store: session.queueStore)
-        return IncidentsStore(source: session.source, queue: queue, userID: user.id, timeZone: IncidentFormat.timeZone(named: user.timezone))
+        let queue: OfflineActionQueue = session.offlineQueue(for: user)
+        let owner: String = QueueOwner.make(targetStorage: session.target.storageValue, userID: user.id)
+        return IncidentsStore(source: session.source, queue: queue, userID: user.id, timeZone: IncidentFormat.timeZone(named: user.timezone), owner: owner)
     }
 
     // MARK: network
@@ -90,7 +107,7 @@ final class IncidentsStore: ObservableObject {
 
     /// Displayed form of an incident: the server state with queued actions applied.
     func displayed(_ incident: Incident) -> Incident {
-        return incident.applying(pending, now: clock.now())
+        return incident.applying(pending, userID: userID)
     }
 
     var displayedIncidents: [Incident] {
@@ -130,12 +147,14 @@ final class IncidentsStore: ObservableObject {
             incidents = page.items
             nextCursor = page.nextCursor
             loadState = .loaded
+            lastLoadedAt = clock.now()
+            isStale = false
             updateAlert()
         } catch let error as APIError {
-            // A failed refresh keeps what is on screen (offline reading of the last list).
-            if incidents.isEmpty { loadState = .failed(error.messageKey) } else { loadState = .loaded }
+            // A failed refresh keeps what is on screen (offline reading of the last list), marked with its age.
+            if incidents.isEmpty { loadState = .failed(error.messageKey) } else { loadState = .loaded; isStale = true }
         } catch {
-            if incidents.isEmpty { loadState = .failed("error.generic") } else { loadState = .loaded }
+            if incidents.isEmpty { loadState = .failed("error.generic") } else { loadState = .loaded; isStale = true }
         }
     }
 
@@ -164,15 +183,31 @@ final class IncidentsStore: ObservableObject {
         await reloadPending()
         if pending.isEmpty { return }
         let client: DozorSource = source
-        _ = await queue.flush(send: { (action: QueuedAction) async throws -> Void in
-            try await QueuedActionSender.send(action, via: client)
+        let result: QueueFlushResult = await queue.flush(send: { (action: QueuedAction) async throws -> Void in
+            try await client.performQueued(action)
         })
         await reloadPending()
+        if result.sent > 0 { flushGeneration += 1 }
+        if !result.rejected.isEmpty { announceRejected(result.rejected) }
+    }
+
+    /// Tells the user which queued actions were dropped for good, and gives back the text of a note that was lost.
+    private func announceRejected(_ rejected: [QueuedAction]) {
+        var kinds: [String] = []
+        for action in rejected {
+            let name: String = L10n.string("incident.kind." + action.kind.rawValue)
+            if !kinds.contains(name) { kinds.append(name) }
+        }
+        var message: String = L10n.format("incident.queue.rejected", rejected.count, kinds.joined(separator: ", "))
+        for action in rejected where action.kind == .note {
+            if let text: String = action.noteText { message += "\n" + L10n.format("incident.queue.rejected.note", text) }
+        }
+        queueNotice = queueNotice.map { (old: String) -> String in old + "\n" + message } ?? message
     }
 
     /// Sign-out: the queue of this user is dropped.
     func clearQueue() async {
-        await queue.clear()
+        await queue.close()
         pending = []
     }
 
@@ -191,6 +226,21 @@ final class IncidentsStore: ObservableObject {
         if kind == .note {
             guard let text: String = trimmed, !text.isEmpty else { return .failed("incident.note.empty") }
             guard text.count <= IncidentLimits.maxNoteLength else { return .failed("incident.note.tooLong") }
+        }
+        // FIFO per incident: while something for this incident waits in the queue, the new action goes behind it.
+        await reloadPending()
+        if hasQueuedActions(for: incidentID) {
+            do {
+                let queued: QueuedAction = try await queue.enqueue(kind: kind, incidentID: incidentID, noteText: trimmed, key: makeKey(), now: clock.now())
+                await reloadPending()
+                updateAlert()
+                await refresh()
+                return isPendingNow(queued.id) ? .queued : .done
+            } catch OfflineQueueError.full {
+                return .failed("incident.queue.full")
+            } catch {
+                return .failed("error.generic")
+            }
         }
         let logical: String = kind.rawValue + "|" + incidentID + "|" + (trimmed ?? "")
         let key: String = keys[logical] ?? makeKey()
@@ -223,10 +273,21 @@ final class IncidentsStore: ObservableObject {
                 }
             }
             if error.isDefiniteClientError { keys[logical] = nil }
+            // The incident changed under us (already resolved, or gone): show the real state. A 2xx with an unreadable body is not queued
+            // (the action may have been applied; a retry carries the same key), the list is reloaded as well.
+            if case .server(let status, _, _, _) = error, status == 409 || status == 404 {
+                await refresh()
+            } else if error == .invalidResponse {
+                await refresh()
+            }
             return .failed(error.messageKey)
         } catch {
             return .failed("error.generic")
         }
+    }
+
+    private func isPendingNow(_ id: String) -> Bool {
+        return pending.contains(where: { (action: QueuedAction) -> Bool in action.id == id })
     }
 
     /// Snooze mutes this person's NON-critical notifications for `minutes` (Q-40). It needs the server: it is not queued.
@@ -260,7 +321,16 @@ final class IncidentsStore: ObservableObject {
 
     /// Closes B1 without acting: the incident stays open and escalation continues.
     func dismissAlert() {
-        if let current: Incident = alertIncident { dismissedAlerts.insert(current.id) }
+        if let current: Incident = alertIncident {
+            dismissedAlerts.insert(current.id)
+            rememberDismissals()
+        }
         alertIncident = nil
+    }
+
+    private func rememberDismissals() {
+        // A Set has no order; cutting to the bound drops arbitrary old ids, which only means an old incident may alert again.
+        let kept: [String] = Array(dismissedAlerts.prefix(IncidentsStore.maxRememberedDismissals))
+        defaults.set(kept, forKey: dismissedKey)
     }
 }

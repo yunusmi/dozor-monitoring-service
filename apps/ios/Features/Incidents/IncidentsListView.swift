@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// M2: the incidents tab. Open / mine / all, pull to refresh, a banner while actions wait for the network.
+@MainActor
 struct IncidentsListView: View {
     @ObservedObject var store: IncidentsStore
 
@@ -19,6 +20,20 @@ struct IncidentsListView: View {
             await store.refresh()
             store.startMonitoring()
         }
+        .alert(L10n.string("incident.queue.rejected.title"), isPresented: noticeBinding) {
+            Button("common.ok", role: .cancel) { store.queueNotice = nil }
+        } message: {
+            Text(store.queueNotice ?? "")
+        }
+    }
+
+    private var noticeBinding: Binding<Bool> {
+        return Binding<Bool>(
+            get: { store.queueNotice != nil },
+            set: { (shown: Bool) in
+                if !shown { store.queueNotice = nil }
+            }
+        )
     }
 
     @ViewBuilder
@@ -32,6 +47,11 @@ struct IncidentsListView: View {
                 filterPicker
                 if !store.pending.isEmpty {
                     QueueBanner(count: store.pending.count)
+                }
+                if store.isStale, let loaded: Date = store.lastLoadedAt {
+                    Text(L10n.format("incident.stale", IncidentFormat.clockTime(loaded, timeZone: store.timeZone)))
+                        .font(DZFont.caption)
+                        .foregroundColor(DZColor.neutral400)
                 }
                 listBody
             }

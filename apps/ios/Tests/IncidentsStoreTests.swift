@@ -17,7 +17,11 @@ final class KeyCounter: @unchecked Sendable {
 final class IncidentsStoreTests: XCTestCase {
     private let frozen: Date = Date(timeIntervalSince1970: 1_796_000_000)
 
-    private func makeStore(_ fake: FakeDozorSource, queue: OfflineActionQueue? = nil, counter: KeyCounter = KeyCounter()) -> IncidentsStore {
+    private func freshDefaults() -> UserDefaults {
+        return UserDefaults(suiteName: "dev.dozor.tests." + UUID().uuidString)!
+    }
+
+    private func makeStore(_ fake: FakeDozorSource, queue: OfflineActionQueue? = nil, counter: KeyCounter = KeyCounter(), defaults: UserDefaults? = nil) -> IncidentsStore {
         let actual: OfflineActionQueue = queue ?? OfflineActionQueue(store: InMemoryQueueStore())
         return IncidentsStore(
             source: fake,
@@ -25,7 +29,9 @@ final class IncidentsStoreTests: XCTestCase {
             userID: FakeDozorSource.demoUserID,
             timeZone: TimeZone(identifier: "UTC")!,
             clock: DozorClock.fixed(frozen),
-            makeKey: { counter.next() }
+            makeKey: { counter.next() },
+            owner: "test-owner",
+            defaults: defaults ?? freshDefaults()
         )
     }
 
@@ -72,15 +78,105 @@ final class IncidentsStoreTests: XCTestCase {
         XCTAssertEqual(detail?.events.filter { $0.type == "acked" }.count, 1)
     }
 
-    func testRepeatedTapWhileQueuedDoesNotCreateASecondAction() async {
+    func testRepeatedAckWhileQueuedDoesNotCreateASecondAction() async {
         let fake: FakeDozorSource = FakeDozorSource()
         let store: IncidentsStore = makeStore(fake)
         await store.refresh()
         await fake.setNextError(.offline)
-        _ = await store.perform(.escalate, incidentID: FakeDozorSource.criticalIncidentID)
+        _ = await store.perform(.ack, incidentID: FakeDozorSource.criticalIncidentID)
         await fake.setNextError(.offline)
-        _ = await store.perform(.escalate, incidentID: FakeDozorSource.criticalIncidentID)
+        _ = await store.perform(.ack, incidentID: FakeDozorSource.criticalIncidentID)
         XCTAssertEqual(store.pending.count, 1)
+    }
+
+    func testNewActionGoesBehindQueuedOnesOfTheSameIncident() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        await fake.setNextError(.offline)
+        _ = await store.perform(.ack, incidentID: FakeDozorSource.criticalIncidentID)
+        // The network is back, but the ack is still queued: the escalate must not overtake it.
+        let result: IncidentsStore.ActionResult = await store.perform(.escalate, incidentID: FakeDozorSource.criticalIncidentID)
+        XCTAssertEqual(result, .done, "the queue was flushed in order and the list refreshed")
+        let calls: [String] = await fake.calls.filter { $0 == "ackIncident" || $0 == "escalateIncident" }
+        XCTAssertEqual(calls, ["ackIncident", "ackIncident", "escalateIncident"])
+        XCTAssertTrue(store.pending.isEmpty)
+        XCTAssertEqual(store.incidents.first?.escalated, true)
+    }
+
+    func testRejectedQueuedActionsReachTheUser() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        await fake.setNextError(.offline)
+        _ = await store.perform(.note, incidentID: FakeDozorSource.resolvedIncidentID, note: "lost words")
+        XCTAssertEqual(store.pending.count, 1)
+        // The server refuses it for good when the queue is sent.
+        await fake.setNextError(APIError.server(status: 409, code: "conflict", message: "", field: nil))
+        await store.refresh()
+        XCTAssertTrue(store.pending.isEmpty)
+        let notice: String = store.queueNotice ?? ""
+        XCTAssertTrue(notice.contains("1"))
+        XCTAssertTrue(notice.contains("lost words"), "the text of a lost note is given back")
+        store.queueNotice = nil
+        XCTAssertNil(store.queueNotice)
+    }
+
+    func testConflictOnTakeReloadsTheList() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        // Someone resolved it meanwhile.
+        _ = try? await fake.resolveIncident(id: FakeDozorSource.criticalIncidentID, idempotencyKey: "other-person")
+        let result: IncidentsStore.ActionResult = await store.perform(.escalate, incidentID: FakeDozorSource.criticalIncidentID)
+        XCTAssertEqual(result, .failed("error.conflict"))
+        XCTAssertEqual(store.incidents.first?.status, .resolved, "the list was reloaded after the 409")
+        XCTAssertNil(store.alertIncident)
+    }
+
+    func testUnreadableAnswerIsNotQueued() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        await fake.setNextError(.invalidResponse)
+        let result: IncidentsStore.ActionResult = await store.perform(.ack, incidentID: FakeDozorSource.criticalIncidentID)
+        XCTAssertEqual(result, .failed("error.generic"))
+        XCTAssertTrue(store.pending.isEmpty)
+    }
+
+    func testDismissedAlertsAreRememberedAcrossLaunches() async {
+        let defaults: UserDefaults = freshDefaults()
+        let first: IncidentsStore = makeStore(FakeDozorSource(), defaults: defaults)
+        await first.refresh()
+        XCTAssertNotNil(first.alertIncident)
+        first.dismissAlert()
+        let relaunched: IncidentsStore = makeStore(FakeDozorSource(), defaults: defaults)
+        await relaunched.refresh()
+        XCTAssertNil(relaunched.alertIncident)
+    }
+
+    func testStaleListIsMarkedWithItsTime() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        XCTAssertEqual(store.lastLoadedAt, frozen)
+        XCTAssertFalse(store.isStale)
+        await fake.setNextError(.offline)
+        await store.refresh()
+        XCTAssertTrue(store.isStale)
+        await store.refresh()
+        XCTAssertFalse(store.isStale)
+    }
+
+    func testFlushGenerationGrowsWhenQueuedActionsWereSent() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        let before: Int = store.flushGeneration
+        await fake.setNextError(.offline)
+        _ = await store.perform(.note, incidentID: FakeDozorSource.criticalIncidentID, note: "hello")
+        await store.refresh()
+        XCTAssertEqual(store.flushGeneration, before + 1)
     }
 
     func testFullQueueRefusesTheActionWithAMessage() async {
@@ -190,13 +286,80 @@ final class IncidentsStoreTests: XCTestCase {
         XCTAssertEqual(vm.queuedNotes.count, 1)
     }
 
-    func testSessionManagerClearsTheQueueFileWhenTheSessionEnds() async throws {
-        let queueStore: InMemoryQueueStore = InMemoryQueueStore([QueuedAction(id: "k", kind: .ack, incidentID: "a", noteText: nil, createdAt: frozen)])
+    // MARK: queue bound to the session
+
+    private func signedInManager(_ fake: FakeDozorSource, stores: StoreRegistry, userEmail: String = "demo@dozor.dev") async throws -> (SessionManager, SessionVault) {
+        let vault: SessionVault = SessionVault(keychain: InMemoryKeychain())
+        let manager: SessionManager = SessionManager(vault: vault, defaults: freshDefaults(), initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
+        manager.queueStoreFactory = { (owner: String) -> QueueStoring in stores.store(for: owner) }
+        guard case .session(let response) = try await fake.login(email: userEmail, password: FakeDozorSource.demoPassword) else { throw APIError.invalidResponse }
+        try manager.complete(response)
+        return (manager, vault)
+    }
+
+    func testSignOutEmptiesAndClosesTheQueue() async throws {
+        let stores: StoreRegistry = StoreRegistry()
         let fake: FakeDozorSource = FakeDozorSource()
-        let defaults: UserDefaults = UserDefaults(suiteName: "dev.dozor.tests." + UUID().uuidString)!
-        let manager: SessionManager = SessionManager(vault: SessionVault(keychain: InMemoryKeychain()), defaults: defaults, initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
-        manager.queueStore = queueStore
+        let (manager, _) = try await signedInManager(fake, stores: stores)
+        guard case .signedIn(let user) = manager.state else { return XCTFail("signed in") }
+        let queue: OfflineActionQueue = manager.offlineQueue(for: user)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "a", now: frozen)
+        let owner: String = QueueOwner.make(targetStorage: "cloud:ru", userID: user.id)
+        XCTAssertEqual(stores.store(for: owner).load().count, 1)
         await manager.signOut()
-        XCTAssertTrue(queueStore.load().isEmpty)
+        XCTAssertTrue(stores.store(for: owner).load().isEmpty)
+        try await Task.sleep(nanoseconds: 100_000_000) // the actor is closed by a task
+        do {
+            _ = try await queue.enqueue(kind: .ack, incidentID: "b", now: frozen)
+            XCTFail("a closed queue accepts nothing")
+        } catch {
+            XCTAssertEqual(error as? OfflineQueueError, .closed)
+        }
+        XCTAssertTrue(stores.store(for: owner).load().isEmpty)
+    }
+
+    func testExpiredSessionEmptiesTheQueue() async throws {
+        let stores: StoreRegistry = StoreRegistry()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let (manager, vault) = try await signedInManager(fake, stores: stores)
+        guard case .signedIn(let user) = manager.state else { return XCTFail("signed in") }
+        let queue: OfflineActionQueue = manager.offlineQueue(for: user)
+        _ = try await queue.enqueue(kind: .escalate, incidentID: "a", now: frozen)
+        let owner: String = QueueOwner.make(targetStorage: "cloud:ru", userID: user.id)
+        let token: String = try XCTUnwrap(vault.accessToken())
+        manager.expireSession(rejectedTokenHash: token.hashValue)
+        XCTAssertEqual(manager.state, .signedOut)
+        XCTAssertTrue(stores.store(for: owner).load().isEmpty)
+    }
+
+    func testAnotherUserSigningInDoesNotGetTheQueueOfTheFirst() async throws {
+        let stores: StoreRegistry = StoreRegistry()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let first: SessionUser = SessionUser(id: "user-1", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
+        let second: SessionUser = SessionUser(id: "user-2", email: "c@d.co", name: nil, locale: "ru", timezone: "UTC")
+        let manager: SessionManager = SessionManager(vault: SessionVault(keychain: InMemoryKeychain()), defaults: freshDefaults(), initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
+        manager.queueStoreFactory = { (owner: String) -> QueueStoring in stores.store(for: owner) }
+        let firstQueue: OfflineActionQueue = manager.offlineQueue(for: first)
+        _ = try await firstQueue.enqueue(kind: .ack, incidentID: "a", now: frozen)
+        let secondQueue: OfflineActionQueue = manager.offlineQueue(for: second)
+        let seen: [QueuedAction] = await secondQueue.pending
+        XCTAssertTrue(seen.isEmpty, "the second user starts with an empty queue")
+        try await Task.sleep(nanoseconds: 100_000_000) // the old actor is closed by a task
+        let stale: Int = await firstQueue.count
+        XCTAssertEqual(stale, 0, "the first user's queue was closed when the owner changed")
+    }
+}
+
+/// Hands out one in-memory store per owner (the factory of the session manager is called more than once).
+final class StoreRegistry: @unchecked Sendable {
+    private let lock: NSLock = NSLock()
+    private var stores: [String: InMemoryQueueStore] = [:]
+
+    func store(for owner: String) -> InMemoryQueueStore {
+        lock.lock(); defer { lock.unlock() }
+        if let existing: InMemoryQueueStore = stores[owner] { return existing }
+        let created: InMemoryQueueStore = InMemoryQueueStore()
+        stores[owner] = created
+        return created
     }
 }

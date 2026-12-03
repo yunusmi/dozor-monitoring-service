@@ -362,6 +362,11 @@
       "id": "Q-63",
       "status": "open",
       "text": "Agent delivery (T-075): is a .cjs file that needs Node.js 22.12+ on the host enough as the binary, or a standalone executable (Node SEA)? Self-update wanted (T-068)? Agent endpoint on bare dozor.dev or only ru./eu.dozor.dev? Registry name, where the public signing key is published, who holds and where is stored the release signing key"
+    },
+    {
+      "id": "Q-64",
+      "status": "open",
+      "text": "Secret value fields (T-042): keep type=password with autocomplete=new-password and password-manager opt-outs (browsers may still offer to save the value), or use a masked text field without type=password (no save prompt, but Firefox shows the text unmasked)?"
     }
   ],
   "tasks": [
@@ -3966,7 +3971,10 @@
       "owns": [
         "packages/core/src/notify/**",
         "packages/core/src/incidents/**",
-        "packages/core/src/config/**"
+        "packages/core/src/config/**",
+        "packages/core/src/time/**",
+        "packages/core/src/oncall/zone.test.ts",
+        "packages/core/src/checks/cron-dst.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -3976,7 +3984,8 @@
         "an incident does not lose its service",
         "no second read of object.envIds (rbac.ts:320)",
         "a typecheck script for core so that the type test counts in the gate",
-        "T-015: typed error for out-of-range dates verified or added"
+        "T-015: typed error for out-of-range dates verified or added",
+        "T-019 review round 2 test nits: oncall/zone.test.ts:12 expects OnCallError; the last LRU loop in time.test.ts compares against a value computed before the evictions; the Kelvin sign written as K in the four tests"
       ],
       "evidence": [],
       "review": null,
@@ -4005,6 +4014,34 @@
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
         "no-restricted-properties (or a lib setting) forbids toReversed/toSorted/toSpliced/findLast/findLastIndex/with in core product code",
         "the core lint script runs eslint once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-114",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-042"
+      ],
+      "owns": [
+        "apps/web/src/app/api/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
+        "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
+        "a lint rule (or test) enforces the chosen boundary"
       ],
       "evidence": [],
       "review": null,

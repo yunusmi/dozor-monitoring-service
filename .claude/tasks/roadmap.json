@@ -3846,15 +3846,17 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/search/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "css-order plugin throws when ctx.bundle is undefined, when a linked href is missing from the bundle, and when no linked stylesheet contains .app-skip",
         "no stylesheet outside the page links holds a kit marker rule",
         "palette group heading ids and option ids in separate id spaces",
         "palette.test.tsx:30 name matches the new order"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; branch: lint, typecheck, 427 web tests, production build green (orchestrator); main gate GREEN before the merge"
+      ],
+      "review": "accepted (made by Gemini, reviewed by Claude); minors in T-077",
       "blockers": [],
       "retries": 0,
       "claimedBy": "gemini",

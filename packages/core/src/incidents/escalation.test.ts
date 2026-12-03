@@ -503,7 +503,7 @@ test('Q-40: a manual escalation of an acknowledged incident needs no due time (b
 
 test('T-116: a manual restart of a finished plan writes planBase and guards it with the expectation', () => {
   const step = { index: 1, afterMs: 0, gapMs: 600_000 };
-  const r = run({ planBase: 0 }, { trigger: manual, step, restart: true });
+  const r = run({ planBase: 0, escalateAt: null }, { trigger: manual, step, restart: true });
   assert.equal(what(r), 'changed');
   if (r.kind !== 'changed') return;
   assert.equal(r.patch.planBase, 1);
@@ -511,9 +511,11 @@ test('T-116: a manual restart of a finished plan writes planBase and guards it w
   assert.equal(r.expect.planBase, 0);
   assert.deepEqual(r.events[0], { type: 'escalated', at: 1_300_000, actorId: 'u1', data: { index: 1, trigger: 'manual', restart: true } });
   // Without restart planBase is untouched; a restart over an ended restarted plan is still an exhausted no_change.
+  assert.equal(what(run({}, { trigger: manual, step, restart: true })), 'no_change:not_finished', 'a timer is running');
+  assert.equal(what(run({ escalateAt: null }, { trigger: manual, step: { ...step, afterMs: 5 }, restart: true })), 'no_change:not_finished');
   const plain = run({}, { trigger: manual });
   assert.equal(plain.kind === 'changed' && 'planBase' in plain.patch, false);
-  assert.equal(what(run({}, { trigger: manual, step: null, restart: true })), 'no_change:exhausted');
+  assert.equal(what(run({ escalateAt: null }, { trigger: manual, step: null, restart: true })), 'no_change:exhausted');
 });
 
 test('T-116: restart is for a person only, and planBase is a validated column', () => {
@@ -531,4 +533,7 @@ test('T-116: the world restarts a finished plan by hand and lets the timer follo
   assert.equal(what(w.escalate('inc-1', 2_100_000, manual)), 'changed');
   const i = w.store.get('inc-1');
   assert.deepEqual([i.escalationLevel, i.planBase], [2, 2]);
+  w.escalate('inc-1', 2_100_000 + 600_000);
+  const j = w.store.get('inc-1');
+  assert.deepEqual([j.escalationLevel, j.planBase], [3, 2]);
 });

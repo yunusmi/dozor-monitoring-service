@@ -101,7 +101,7 @@ export type IncidentPatch = { -readonly [K in PatchKey]?: Incident[K] };
 //   repeat                 status, severity, maintenance, groupedInto, lastNotifiedAt, escalateAt, lastStepAt
 //   escalate, rearm, stop  status, escalationLevel, planBase, escalateAt, escalationWaits, lastStepAt, maintenance, groupedInto,
 //                          lastNotifiedAt
-//   lift                   the same as escalate
+//   lift                   the same as escalate, without planBase (a lift does not read or write it)
 //   update, group (root)   status, severity, maintenance, groupedInto, escalateAt, escalationWaits;
 //                          with a notification also escalationLevel, lastNotifiedAt, lastStepAt
 //   absorb, release (own)  status, severity, groupedInto (release of a never notified incident: as with a notification)

@@ -357,6 +357,16 @@
       "id": "Q-62",
       "status": "open",
       "text": "Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then replaced in the audit? 5) does an acknowledgement from Telegram or an action of the worker count as a source of its own in the audit? 6) is the retention of results one value for all or per company (30/400), within which bounds? 7) language and time zone at sign-up when the form has neither? 8) environment key and name limits: core 2-16 and 40, contracts 1-40 and 120? 9) what may a company admin see of sign-ins; is there a team on an invite (A5 shows it)"
+    },
+    {
+      "id": "Q-63",
+      "status": "open",
+      "text": "Agent delivery (T-075): is a .cjs file that needs Node.js 22.12+ on the host enough as the binary, or a standalone executable (Node SEA)? Self-update wanted (T-068)? Agent endpoint on bare dozor.dev or only ru./eu.dozor.dev? Registry name, where the public signing key is published, who holds and where is stored the release signing key"
+    },
+    {
+      "id": "Q-64",
+      "status": "open",
+      "text": "Secret value fields (T-042): keep type=password with autocomplete=new-password and password-manager opt-outs (browsers may still offer to save the value), or use a masked text field without type=password (no save prompt, but Firefox shows the text unmasked)?"
     }
   ],
   "tasks": [
@@ -2461,16 +2471,19 @@
       ],
       "owns": [
         "apps/agent/build/**",
-        "infra/agent/**"
+        "infra/agent/**",
+        "apps/agent/tsconfig.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "sha256 and signature verified",
         "runs as non-root",
         "recommend DOZOR_TOKEN_FILE (env token stays visible in /proc/<pid>/environ and docker inspect) and document DOZOR_ALLOW_CIDRS (required, no default) in the docker command of the mockup (T-071 review)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; orchestrator: docker run --read-only --cap-drop ALL --help exit 0, user 65532, no ports; on main agent tests green, tsc clean; main gate GREEN before the merge"
+      ],
+      "review": "accepted in round 2; minors and helm render checks in T-122; owner questions Q-63",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -3209,7 +3222,10 @@
         "no secrets in images",
         "backup and restore rehearsed locally",
         "rollback plan",
-        "two independent regional contours"
+        "two independent regional contours",
+        "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)",
+        "helm lint, helm template (allowCidrs empty and set; region and url both or none; token.value; networkPolicy.enabled; ca.existingSecret) and kubeconform of infra/agent/helm in CI; openssl verify of a real release (T-075 review)",
+        "infra/agent/README: bash fences for read -s and <(...); the Linux run command uses DOZOR_REGION; values.yaml notes NodeLocal DNSCache, OpenShift DNS (port 5353), and that empty dns labels widen the rule (T-075 review round 2)"
       ],
       "evidence": [],
       "review": null,
@@ -3248,9 +3264,7 @@
         "erasableSyntaxOnly and types [\"node\"] in packages/core/tsconfig.json",
         "follow-up of the T-015 review: typed errors for undefined analytics input and out-of-range dates, no wall-clock assertion in forecast.test.ts",
         "toReversed() and other ES2023 in core against the browser target",
-        "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins",
-        "README of packages/core: no node: built-ins in product code, in tests they are allowed (T-017)",
-        "follow-ups of T-017, before the first caller: an incident requires its own list; a transition table per action (create and mark need new, ack, escalate, resolve, note and postmortem an object on both sides); an incident does not lose its service; no second read of object.envIds (rbac.ts:320); a typecheck script for core so that the type test counts in the gate"
+        "README of packages/core: no node: built-ins in product code, in tests they are allowed (T-017)"
       ],
       "evidence": [],
       "review": null,
@@ -3258,7 +3272,7 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-02T12:12:00.253Z",
-      "notes": "2026-12-02: dependency on T-013 removed (T-013 step 2 waits for Q-56 and blocked the whole API chain); T-013 step 2 merges main after T-019"
+      "notes": "2026-12-02: dependency on T-013 removed (T-013 step 2 waits for Q-56 and blocked the whole API chain); T-013 step 2 merges main after T-019 2026-12-03: the T-014 and T-017 follow-ups (behaviour changes) moved to T-108"
     },
     {
       "id": "T-029",
@@ -3844,19 +3858,197 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/search/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "css-order plugin throws when ctx.bundle is undefined, when a linked href is missing from the bundle, and when no linked stylesheet contains .app-skip",
         "no stylesheet outside the page links holds a kit marker rule",
         "palette group heading ids and option ids in separate id spaces",
         "palette.test.tsx:30 name matches the new order"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; branch: lint, typecheck, 427 web tests, production build green (orchestrator); main gate GREEN before the merge"
+      ],
+      "review": "accepted (made by Gemini, reviewed by Claude); minors in T-077",
       "blockers": [],
       "retries": 0,
       "claimedBy": "gemini",
       "claimedAt": "2026-12-02T14:07:30.640Z"
+    },
+    {
+      "id": "T-068",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent self-update: signed release manifest, no downgrade, real version in version.ts (found during T-075)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-075",
+        "T-070"
+      ],
+      "owns": [
+        "apps/agent/src/update/**",
+        "apps/agent/src/version.ts",
+        "apps/agent/build/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "release manifest {name, version, sha256} signed with Ed25519 (the signature covers name and version, so a renamed older release fails)",
+        "the agent refuses versions older than its own",
+        "atomic replace for the binary form, a new image for the container form",
+        "the release version injected into version.ts at build time",
+        "owner decides: is self-update wanted (T-075 open question)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-069",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-071"
+      ],
+      "owns": [
+        "apps/agent/src/runtime/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "find the cause of the doubled values in scheduler.test.ts:230 (a test race or a real double run)",
+        "fix it",
+        "the file passes 20 runs in a row under parallel load"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-077",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: css-order unlinked check matches only real kit rules (found during the T-107 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-107"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
+        ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
+        "tests for decodeSource with a Uint8Array source and for a base-prefixed href",
+        "the comment says any linked stylesheet outside the bundle fails the build on purpose"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-108",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-019"
+      ],
+      "owns": [
+        "packages/core/src/notify/**",
+        "packages/core/src/incidents/**",
+        "packages/core/src/config/**",
+        "packages/core/src/time/**",
+        "packages/core/src/oncall/zone.test.ts",
+        "packages/core/src/checks/cron-dst.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins",
+        "follow-ups of T-017, before the first caller: an incident requires its own list",
+        "a transition table per action (create and mark need new, ack, escalate, resolve, note and postmortem an object on both sides)",
+        "an incident does not lose its service",
+        "no second read of object.envIds (rbac.ts:320)",
+        "a typecheck script for core so that the type test counts in the gate",
+        "T-015: typed error for out-of-range dates verified or added",
+        "T-019 review round 2 test nits: oncall/zone.test.ts:12 expects OnCallError; the last LRU loop in time.test.ts compares against a value computed before the evictions; the Kelvin sign written as K in the four tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-109",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-019"
+      ],
+      "owns": [
+        "eslint.config.mjs",
+        "packages/core/package.json"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
+        "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
+        "no-restricted-properties (or a lib setting) forbids toReversed/toSorted/toSpliced/findLast/findLastIndex/with in core product code",
+        "the core lint script runs eslint once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-114",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-042"
+      ],
+      "owns": [
+        "apps/web/src/app/api/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
+        "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
+        "a lint rule (or test) enforces the chosen boundary"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

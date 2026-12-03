@@ -12,7 +12,7 @@ vi.mock('vite', async (original) => {
   return { ...real, loadEnv: vi.fn(real.loadEnv) };
 });
 import configFactory from '../../../vite.config';
-import { cssOrderProblems, cssOrderProblemsOfPage, linkedStylesheets, APP_MARKER } from './css-order';
+import { cssOrderPlugin, cssOrderProblems, cssOrderProblemsOfBundle, cssOrderProblemsOfPage, linkedStylesheets, APP_MARKER } from './css-order';
 import { demoLoaders } from '../demo';
 import { createFakeBootstrap } from '../session/fake';
 import { DEMO_MARKER, demoMarkerPlugin, assertNoDemoSwitches, demoSwitchProblem, filesWithDemoMarker } from './demo-guard';
@@ -101,6 +101,45 @@ describe('the CSS order check', () => {
     expect(linkedStylesheets(page(['/a/kit.css', '/a/app.css']))).toEqual(['/a/kit.css', '/a/app.css']);
     expect(cssOrderProblemsOfPage(page(['/a/kit.css', '/a/app.css']), (h) => files[h])).toEqual([]);
     expect(cssOrderProblemsOfPage(page(['/a/app.css', '/a/kit.css']), (h) => files[h]).join()).toContain('.dz-menu');
+  });
+
+  it('fails closed when ctx.bundle is undefined, a linked href is missing, APP_MARKER is absent, or an unlinked CSS asset carries a kit rule', () => {
+    const page = (order: string[]): string => order.map((h) => `<link rel="stylesheet" crossorigin href="${h}">`).join('');
+    // 1. ctx.bundle is undefined
+    expect(cssOrderProblemsOfBundle(page(['/assets/app.css']), undefined).join()).toContain('ctx.bundle is undefined');
+    const plugin = cssOrderPlugin();
+    const transform = plugin.transformIndexHtml;
+    if (typeof transform !== 'object' || transform === null || !('handler' in transform)) throw new Error('plugin shape');
+    const handler = transform.handler as (html: string, ctx: { path: string; filename: string; bundle?: unknown }) => unknown;
+    expect(() => handler(page(['/assets/app.css']), { path: '/index.html', filename: 'index.html' })).toThrow(/ctx\.bundle is undefined/);
+
+    // 2. a linked stylesheet href is not found in the bundle
+    const missingProblems = cssOrderProblemsOfPage(page(['/a/kit.css', '/a/app.css']), (h) => (h === '/a/app.css' ? `${APP_MARKER}{c:d}` : undefined));
+    expect(missingProblems.join()).toContain('/a/kit.css');
+
+    // 3. no linked stylesheet contains APP_MARKER (either empty links or no marker inside linked CSS)
+    expect(cssOrderProblemsOfPage('', () => undefined).join()).toContain(APP_MARKER);
+    expect(cssOrderProblemsOfPage(page(['/a/kit.css']), () => '.dz-btn{a:b}').join()).toContain(APP_MARKER);
+
+    // 4. unlinked stylesheet in the bundle outside page links contains a kit marker rule
+    const bundleWithLazyKit = {
+      'assets/kit.css': { type: 'asset' as const, fileName: 'assets/kit.css', source: '.dz-btn{a:b}' },
+      'assets/app.css': { type: 'asset' as const, fileName: 'assets/app.css', source: `${APP_MARKER}{c:d}` },
+      'assets/lazy.css': { type: 'asset' as const, fileName: 'assets/lazy.css', source: '.dz-dialog{display:flex}' },
+      'assets/other.css': { type: 'asset' as const, fileName: 'assets/other.css', source: '.search-page{padding:4px}' },
+    };
+    const lazyProblems = cssOrderProblemsOfBundle(page(['/assets/kit.css', '/assets/app.css']), bundleWithLazyKit);
+    expect(lazyProblems).toHaveLength(1);
+    expect(lazyProblems[0]).toContain('assets/lazy.css');
+    expect(lazyProblems[0]).toContain('.dz-dialog');
+
+    // clean bundle without kit rules in unlinked CSS passes
+    const cleanBundle = {
+      'assets/kit.css': { type: 'asset' as const, fileName: 'assets/kit.css', source: '.dz-btn{a:b}' },
+      'assets/app.css': { type: 'asset' as const, fileName: 'assets/app.css', source: `${APP_MARKER}{c:d}` },
+      'assets/other.css': { type: 'asset' as const, fileName: 'assets/other.css', source: '.search-page{padding:4px}' },
+    };
+    expect(cssOrderProblemsOfBundle(page(['/assets/kit.css', '/assets/app.css']), cleanBundle)).toEqual([]);
   });
 });
 

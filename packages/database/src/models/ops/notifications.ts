@@ -12,7 +12,6 @@ import {
   requiredFlag,
   serialPk,
   text,
-  textOrNull,
   timeOrNull,
   uuid,
   uuidPk,

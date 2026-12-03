@@ -38,19 +38,31 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         # Debug-only local backend host:port (plain http). Ignored by release builds, which require https.
         DozorDebugHost: $(DOZOR_DEBUG_HOST)
-        # http is allowed only for localhost and local-network names; everything else must be https.
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
+        # No NSAppTransportSecurity here: release keeps the default (https only). The Debug-only exception
+        # (NSAllowsLocalNetworking) is added by the "Debug ATS" script below.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: Core/Resources/Info.plist
         ENABLE_PREVIEWS: YES
-        DOZOR_DEBUG_HOST: "localhost:3000"
+        DOZOR_DEBUG_HOST: "127.0.0.1:3000"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
       configs:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+    postBuildScripts:
+      - name: Debug ATS (local networking, Debug only)
+        basedOnDependencyAnalysis: false
+        script: |
+          PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          if [ "${CONFIGURATION}" = "Debug" ]; then
+            /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+          else
+            /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          fi
   DozorTests:
     type: bundle.unit-test
     platform: iOS

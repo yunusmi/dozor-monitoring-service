@@ -33,9 +33,15 @@ SwiftUI app, iOS 17+, Swift 5.9+, no third-party packages. The Xcode project is 
 
 ## Backend
 
-- Debug builds start pointed at the LOCAL backend: `http://localhost:3000` (build setting `DOZOR_DEBUG_HOST` in `project.yml`,
-  exposed as Info.plist key `DozorDebugHost`). Change it if the API listens elsewhere. On a physical device use the Mac's LAN address.
-- Plain `http` is refused in release builds and for any non-debug path (`APIClient.allowInsecureHTTP`).
+- Debug builds start pointed at the LOCAL backend `http://127.0.0.1:3000`. **The port is not defined yet**: `infra/dev/README.md`
+  lists only Postgres, Redis, AMQP and SMTP ports and `apps/api` has no server code. `3000` matches the default
+  `DOZOR_API_ORIGIN` (`http://127.0.0.1:3000`) in `apps/web/vite.config.ts`. When the API port is fixed, change the build setting
+  `DOZOR_DEBUG_HOST` in `project.yml` (exposed as Info.plist key `DozorDebugHost`) and regenerate. On a physical device use the Mac's LAN address.
+- Cleartext (ATS): the generated Info.plist has no ATS exception, so Release is https only. XcodeGen cannot vary Info.plist per
+  configuration, so a post-build script phase ("Debug ATS" in `project.yml`) uses PlistBuddy on the built Info.plist: in Debug it adds
+  `NSAppTransportSecurity/NSAllowsLocalNetworking = true`, in any other configuration it removes the key. Check after a Release build:
+  `/usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity" <Dozor.app>/Info.plist` must fail.
+  The app code also refuses plain http outside debug builds (`APIClient.allowInsecureHTTP`).
 - The M1 screen lets you choose dozor.dev (region ru/eu) or an own server address.
 
 ## Demo mode (no backend)
@@ -66,8 +72,7 @@ validators, `FakeDozorSource`, `SessionManager`, and RU/EN key parity.
 
 ## Git
 
-Add `apps/ios/Dozor.xcodeproj/`, `apps/ios/Core/Resources/Info.plist` and `apps/ios/build/` to `.gitignore`
-(the file is outside T-100 `owns`, so it was not changed).
+`apps/ios/.gitignore` ignores the generated project, `Core/Resources/Info.plist`, `build/`, `DerivedData/` and Xcode user state.
 
 ## Follow-ups (not in T-100)
 

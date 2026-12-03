@@ -171,7 +171,7 @@ enum BuildConfig {
     /// Debug builds default to the LOCAL backend (host:port from Info.plist DozorDebugHost); release goes to dozor.dev.
     static var defaultTarget: ServerTarget {
         if isDebug {
-            let host: String = (Bundle.main.object(forInfoDictionaryKey: "DozorDebugHost") as? String) ?? "localhost:3000"
+            let host: String = (Bundle.main.object(forInfoDictionaryKey: "DozorDebugHost") as? String) ?? "127.0.0.1:3000"
             if let url: URL = URL(string: "http://" + host), url.host != nil {
                 return .custom(url)
             }

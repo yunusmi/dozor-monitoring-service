@@ -25,7 +25,11 @@ export function createBrowserDesktopApi(): DesktopApi {
     async request() {
       if (!supported()) return 'unsupported';
       try {
-        await Notification.requestPermission();
+        // callback style (old Safari) or promise style: either way the permission is read again below
+        await new Promise<void>((resolve) => {
+          const maybe: unknown = Notification.requestPermission(() => { resolve(); });
+          if (maybe instanceof Promise) void maybe.then(() => { resolve(); }, () => { resolve(); });
+        });
       } catch {
         // an old Safari throws on the promise form; the permission is read again below
       }

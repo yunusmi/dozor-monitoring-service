@@ -73,7 +73,7 @@ function RulesBlock({ source, enabled }: { source: ProfileSource; enabled: boole
   else if (rules.isPending) body = <p role="status" className="profile-meta">{t('loading')}</p>;
   else if (rules.isError) body = <p className="profile-meta">{t('rulesError')} <Button variant="ghost" onClick={() => { void rules.refetch(); }}>{t('rulesRetry')}</Button></p>;
   else if (rules.data.length === 0) body = <p className="profile-meta">{t('rulesEmpty')}</p>;
-  else body = <ul className="profile-rules">{rules.data.map((r) => <RuleRow key={r.severity} rule={r} />)}</ul>;
+  else body = <ul className="profile-rules">{rules.data.map((r, i) => <RuleRow key={`${String(i)}-${r.severity}`} rule={r} />)}</ul>;
   return (
     <section className="profile-block" aria-labelledby="profile-rules-h">
       <h2 id="profile-rules-h" className="profile-kicker">{t('rulesKicker')}</h2>
@@ -94,6 +94,18 @@ function SettingsForm({ me, source, onSaved, onStale }: { me: ProfileMe; source:
   const [failure, setFailure] = useState<MessageKey | null>(null);
   const [saved, setSaved] = useState(false);
   const zones = useMemo(() => timeZoneOptions(me.timezone), [me.timezone]);
+  // a refetch (after an unknown outcome, or from another tab) brings the stored values: show them, and follow a changed language
+  const seen = useRef(me.locale);
+  useEffect(() => {
+    setName(me.name ?? '');
+    setTimezone(me.timezone);
+    setLocaleChoice(me.locale);
+    if (seen.current !== me.locale) {
+      seen.current = me.locale;
+      if (me.locale !== uiLocale) setLocale(me.locale);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the stored values drive this
+  }, [me.name, me.timezone, me.locale]);
   const trimmed = name.trim();
   const nameError: MessageKey | undefined = trimmed.length > NAME_MAX ? 'nameTooLong' : undefined;
 
@@ -212,7 +224,6 @@ export function ProfileView({ source, desktop, clock }: ProfileViewProps) {
         </section>
         <RulesBlock source={source} enabled={company !== undefined} />
         <SettingsForm
-          key={`${data.timezone}|${data.locale}|${data.name ?? ''}`}
           me={data}
           source={source}
           onSaved={(next) => { client.setQueryData(key, next); }}

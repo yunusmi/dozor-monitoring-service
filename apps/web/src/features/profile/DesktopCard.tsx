@@ -22,9 +22,11 @@ export function DesktopCard({ source, desktop, userId, clock = Date.now }: { sou
   const [permission, setPermission] = useState<DesktopPermission>(() => desktop.permission());
   const [asking, setAsking] = useState(false);
 
+  const listening = prefs.enabled && permission === 'granted';
   const shift = useQuery({
     queryKey: queryKey({ orgId: company?.id ?? '', envId: null }, 'profile', 'shift'),
     queryFn: ({ signal }) => source.loadShift(signal),
+    enabled: listening,
     refetchInterval: SHIFT_REFRESH_MS,
     retry: (count, error) => !isAbort(error) && count < 1,
   });
@@ -48,11 +50,14 @@ export function DesktopCard({ source, desktop, userId, clock = Date.now }: { sou
   const enabled = prefs.enabled && permission === 'granted';
 
   let shiftLine;
-  if (shift.isPending) shiftLine = null;
+  if (!listening || shift.isPending) shiftLine = null;
   else if (shift.isError) shiftLine = (
     <p className="profile-meta">{t('deskShiftUnknown')} <Button variant="ghost" onClick={() => { void shift.refetch(); }}>{t('deskShiftRetry')}</Button></p>
   );
-  else if (shift.data.onShift) shiftLine = <p className="profile-meta">{t('deskShiftOn', { until: shift.data.until === null ? '' : t('deskShiftUntil', { time: format.time(shift.data.until) }) })}</p>;
+  else if (shift.data?.onShift ?? false) {
+    const until = shift.data?.until ?? null;
+    shiftLine = <p className="profile-meta">{t('deskShiftOn', { until: until === null ? '' : t('deskShiftUntil', { time: format.time(until) }) })}</p>;
+  }
   else shiftLine = <p className="profile-meta">{t('deskShiftOff')}</p>;
 
   return (

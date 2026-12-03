@@ -2,15 +2,13 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
-import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
+import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeDesktopApi, createFakeProfileSource, SAMPLE_ME, type FakeDesktop, type FakeOptions } from './fake';
 import { shouldNotify, readPrefs, writePrefs, type DesktopDecisionInput } from './notify';
 import { ProfileView } from './ProfilePage';
 import { PAIRING_TTL_MS, parseMe, parsePairing, parseRules, parseShift } from './source';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
-const loaders = { ...probeLoaders, '/src/features/profile/feature.ts': () => import('./feature') };
-void loaders;
 
 beforeEach(() => {
   localStorage.clear();
@@ -93,6 +91,42 @@ describe('X1 profile', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     expect(await screen.findByText('Имя длиннее 120 символов.')).toBeTruthy();
     expect(source.calls).not.toContain('update');
+  });
+});
+
+describe('the saved state survives the refresh of the profile', () => {
+  it('keeps "Профиль сохранён." after a successful save', async () => {
+    await mount();
+    fireEvent.change(await screen.findByLabelText('Часовой пояс'), { target: { value: 'Europe/Berlin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByText('Профиль сохранён.', { selector: '[role="status"]' })).toBeTruthy();
+  });
+
+  it('an unknown outcome that did apply: the banner stays and the language follows the refetched profile', async () => {
+    const real = createFakeProfileSource(SAMPLE_ME);
+    let lost = true;
+    const source = {
+      ...real,
+      updateMe: async (patch: Parameters<typeof real.updateMe>[0]) => {
+        const next = await real.updateMe(patch);
+        if (lost) { lost = false; throw Object.assign(new Error('t'), { name: 'TimeoutError', mayHaveBeenApplied: true }); }
+        return next;
+      },
+    };
+    await renderProbe(<ProfileView source={source} desktop={createFakeDesktopApi()} />, OWNER);
+    fireEvent.change(await screen.findByLabelText('Язык'), { target: { value: 'en' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'My profile' })).toBeTruthy();
+    expect(screen.getByText(/may already be saved/)).toBeTruthy();
+  });
+});
+
+describe('the route', () => {
+  it('is for any signed-in person and has a settings nav entry', async () => {
+    const feature = (await import('./feature')).default;
+    expect(feature.id).toBe('profile');
+    expect(feature.routes?.map((r) => [r.path, r.access.kind])).toEqual([['/profile', 'signed-in']]);
+    expect(feature.navigation?.map((n) => [n.to, n.section])).toEqual([['/profile', 'settings']]);
   });
 });
 
@@ -193,13 +227,29 @@ describe('M13 desktop notifications', () => {
     expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(true);
   });
 
-  it('tells whether it is the person\'s shift', async () => {
-    await mount({ shift: { onShift: false, until: null } });
+  const turnedOn = (): void => { writePrefs(SAMPLE_ME.id, { enabled: true, snoozedUntil: null }); };
+
+  it('tells that it is the persons shift, without promising delivery now', async () => {
+    turnedOn();
+    await mount({}, createFakeDesktopApi('granted'));
+    expect(await screen.findByText(/Сейчас ваша смена, до .*Уведомления будут приходить в вашу смену\./)).toBeTruthy();
+  });
+
+  it('does not ask for the shift while the switch is off', async () => {
+    const { source } = await mount();
+    await toggle();
+    expect(source.calls).not.toContain('shift');
+  });
+
+  it('tells when it is not the persons shift', async () => {
+    turnedOn();
+    await mount({ shift: { onShift: false, until: null } }, createFakeDesktopApi('granted'));
     expect(await screen.findByText('Сейчас не ваша смена: уведомления молчат.')).toBeTruthy();
   });
 
   it('an unknown shift is silent, not "on shift"', async () => {
-    await mount({ fail: (a) => (a === 'shift' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) });
+    turnedOn();
+    await mount({ fail: (a) => (a === 'shift' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) }, createFakeDesktopApi('granted'));
     expect(await screen.findByText(/Не удалось узнать, ваша ли смена/, {}, { timeout: 4000 })).toBeTruthy();
   });
 
@@ -208,7 +258,7 @@ describe('M13 desktop notifications', () => {
     writePrefs(SAMPLE_ME.id, { enabled: true, snoozedUntil: null });
     await mount({}, desktop);
     await toggle();
-    expect(screen.getByText('Заглушает только некритичные уведомления. Критичные приходят всегда.')).toBeTruthy();
+    expect(screen.getByText('В этом браузере заглушает только некритичные уведомления. Критичные не заглушаются.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'На 1 час' }));
     expect(await screen.findByText(/Некритичные молчат до/)).toBeTruthy();
     expect(readPrefs(SAMPLE_ME.id, Date.now()).snoozedUntil).not.toBeNull();

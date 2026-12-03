@@ -34,6 +34,7 @@
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
 | T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
 | T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | ⬜ TODO |  |  |
+| T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

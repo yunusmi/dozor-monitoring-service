@@ -4322,6 +4322,33 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-123",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web incidents: review round 2 nits (found during the T-057 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-057"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "source.ts item 11 says the badge shows the lower bound, items in order",
+        "escCancelledHint neutral when escalate is not allowed",
+        "a test of the badge hook",
+        "switch the badge to a count endpoint when Q-46 adds one"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

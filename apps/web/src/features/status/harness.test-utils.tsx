@@ -8,7 +8,17 @@ import type { ReactNode } from 'react';
 export const probe: { node: ReactNode } = { node: null };
 const probeMessages = defineMessages('probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
 
+const otherMessages = defineMessages('other', { ru: { title: 'Другая' }, en: { title: 'Other' } });
+
 export const loaders: ModuleLoaders = {
+  '/src/features/other/feature.ts': () =>
+    Promise.resolve({
+      default: defineFeature({
+        id: 'other',
+        i18n: [otherMessages],
+        routes: [{ id: 'other.page', path: '/other', access: { kind: 'role', minRole: 'viewer' }, title: otherMessages.ref('title'), component: () => Promise.resolve({ default: () => <h1>Другая страница</h1> }) }],
+      }),
+    }),
   '/src/features/status/feature.ts': () => import('./feature'),
   '/src/features/probe/feature.ts': () =>
     Promise.resolve({

@@ -17,6 +17,8 @@ import type { useApi } from '../../app/public';
  *  - GAP: the live preview needs the current state of components and recent incidents. The contract has none; assumed
  *    GET /status-pages/{id}/preview -> {notice, components: {<component id>: {state, uptime, response_ms, days[]}}, incidents: [...]}.
  *    A component that is not in the answer (a new one) is shown without state. All strings of the answer are shown as TEXT only.
+ *  - The TXT challenge is NOT in the StatusPage contract: it comes only from the verify-domain answer (`challenge`), so it is shown after a check
+ *    and is not available on first load. CONTRACT QUESTION (apex domains need ALIAS/ANAME, internationalised names): see the report.
  *  - minRole: engineer changes the page, admin changes or verifies the domain; a member with a limited scope (Q-51) only views.
  */
 export const CNAME_TARGET = 'pages.dozor.dev';
@@ -108,7 +110,7 @@ export interface PreviewIncident {
 }
 export interface PreviewFeed {
   readonly notice: { readonly title: string; readonly body: string } | null;
-  readonly components: Readonly<Record<string, PreviewComponent>>;
+  readonly components: ReadonlyMap<string, PreviewComponent>;
   readonly incidents: readonly PreviewIncident[];
 }
 
@@ -186,12 +188,13 @@ const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slic
 
 export function parsePreview(raw: unknown): PreviewFeed {
   if (!isRecord(raw)) throw new TypeError('status pages: unreadable preview');
-  const components: Record<string, PreviewComponent> = {};
+  // a Map: an id like "__proto__" from the server must stay an ordinary key
+  const components = new Map<string, PreviewComponent>();
   if (isRecord(raw['components'])) {
     for (const [id, c] of Object.entries(raw['components'])) {
       if (!isRecord(c)) continue;
       const days = Array.isArray(c['days']) ? (c['days'] as unknown[]).slice(-MAX_DAYS).map(readState) : [];
-      components[id] = { state: readState(c['state']), uptime: num(c['uptime']), responseMs: num(c['response_ms']), days };
+      components.set(id, { state: readState(c['state']), uptime: num(c['uptime']), responseMs: num(c['response_ms']), days });
     }
   }
   const incidents: PreviewIncident[] = [];

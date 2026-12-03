@@ -1,5 +1,5 @@
 import { ApiError } from '../../app/public';
-import { type CreatePageInput, type PageRow, type PagePatch, type PreviewFeed, type ServiceOption, type StatusPagesSource, type VerifyOutcome } from './source';
+import { type CreatePageInput, type PageRow, type PagePatch, type PreviewFeed, type PreviewState, type ServiceOption, type StatusPagesSource, type VerifyOutcome } from './source';
 
 export interface FakeStatusPages extends StatusPagesSource {
   readonly calls: string[];
@@ -7,6 +7,8 @@ export interface FakeStatusPages extends StatusPagesSource {
   dnsReady(value: boolean): void;
   /** The last patch the "server" got. */
   lastPatch(): PagePatch | null;
+  /** Somebody else changes the saved page (another tab, another person). */
+  external(id: string, change: (row: PageRow) => PageRow): void;
 }
 
 export interface FakeOptions {
@@ -41,6 +43,7 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
     calls,
     dnsReady: (value) => { ready = value; },
     lastPatch: () => patched,
+    external: (id, change) => { put(change(find(id))); },
     async list() {
       await enter('list');
       return rows;
@@ -106,18 +109,18 @@ export const SAMPLE_SERVICES: readonly ServiceOption[] = [
   { id: 'svc-mailer', name: 'mailer' },
 ];
 
-const days = (n: number, mark: Readonly<Record<number, 'degraded' | 'major_outage'>> = {}): PreviewFeed['components'][string]['days'] =>
+const days = (n: number, mark: Readonly<Record<number, 'degraded' | 'major_outage'>> = {}): PreviewState[] =>
   Array.from({ length: n }, (_, i) => mark[i] ?? 'operational');
 
 export const SAMPLE_PREVIEW: PreviewFeed = {
   notice: { title: 'Плановые работы 4 дек, 02:00–02:30', body: 'Обновление API-шлюза. Возможны кратковременные ошибки push-уведомлений.' },
-  components: {
-    'cmp-app': { state: 'operational', uptime: 99.98, responseMs: 120, days: days(60, { 41: 'degraded' }) },
-    'cmp-api': { state: 'major_outage', uptime: 99.93, responseMs: 480, days: days(60, { 59: 'major_outage' }) },
-    'cmp-push': { state: 'degraded', uptime: 99.71, responseMs: 310, days: days(60, { 30: 'degraded', 31: 'degraded', 59: 'degraded' }) },
-    'cmp-chats': { state: 'operational', uptime: 100, responseMs: 90, days: days(60) },
-    'cmp-mail': { state: 'operational', uptime: 99.9, responseMs: 210, days: days(60, { 57: 'degraded' }) },
-  },
+  components: new Map([
+    ['cmp-app', { state: 'operational', uptime: 99.98, responseMs: 120, days: days(60, { 41: 'degraded' }) }],
+    ['cmp-api', { state: 'major_outage', uptime: 99.93, responseMs: 480, days: days(60, { 59: 'major_outage' }) }],
+    ['cmp-push', { state: 'degraded', uptime: 99.71, responseMs: 310, days: days(60, { 30: 'degraded', 31: 'degraded', 59: 'degraded' }) }],
+    ['cmp-chats', { state: 'operational', uptime: 100, responseMs: 90, days: days(60) }],
+    ['cmp-mail', { state: 'operational', uptime: 99.9, responseMs: 210, days: days(60, { 57: 'degraded' }) }],
+  ]),
   incidents: [
     { id: 'inc-147', title: 'API gateway: ошибки 503', updates: [{ id: 'u2', at: '2026-12-03T03:30:00Z', body: 'Причина найдена, выкатываем исправление.' }, { id: 'u1', at: '2026-12-03T03:12:00Z', body: 'Расследуем рост ошибок.' }] },
   ],

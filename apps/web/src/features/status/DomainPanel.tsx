@@ -7,7 +7,7 @@ import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useState } from 'react';
 import { isApiError, useActionKey } from '../../app/public';
 import type { DomainState } from './domain';
-import type { DraftErrorKey } from './draft';
+import { normalizeDomain, type DraftErrorKey } from './draft';
 import { messages } from './messages';
 import { CNAME_TARGET, type DnsChallengeRow, type PageRow, type StatusPagesSource } from './source';
 
@@ -34,7 +34,7 @@ export function DomainPanel({ source, page, value, onChange, error, state, canEd
   const [failure, setFailure] = useState<Failure>(null);
   const [challenge, setChallenge] = useState<DnsChallengeRow | null>(null);
   const [note, setNote] = useState('');
-  const edited = value.trim().toLowerCase() !== (page.customDomain ?? '');
+  const edited = normalizeDomain(value) !== (page.customDomain ?? '');
 
   const verify = (): void => {
     if (busy) return;
@@ -75,6 +75,9 @@ export function DomainPanel({ source, page, value, onChange, error, state, canEd
             <span>{t(state === 'verified' ? 'domainVerified' : state === 'failed' ? 'domainFailed' : 'domainPending', { target: CNAME_TARGET })}</span>
           </div>
         )
+      )}
+      {state !== 'none' && !edited && state !== 'verified' && (
+        <p className="status-domain-sub dz-text-muted">{t('hintApex')}</p>
       )}
       {state !== 'none' && !edited && state !== 'verified' && (
         <dl className="status-dns">

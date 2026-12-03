@@ -1,15 +1,17 @@
 import { Button } from '@dozor/ui/button';
 import { EmptyState } from '@dozor/ui/empty-state';
+import { Dialog } from '@dozor/ui/dialog';
 import { Select } from '@dozor/ui/select';
 import { Broadcast } from '@phosphor-icons/react/dist/ssr/Broadcast';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
+import { useBlocker } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useSession } from '../../app/public';
 import { CreateDialog, type ServicesLoad } from './Dialogs';
 import { Editor } from './Editor';
 import { Preview, type PreviewLoad } from './Preview';
-import { draftFromPage, type Draft } from './draft';
+import { changedElsewhere, draftFromPage, isDirty, rebaseDraft, type Draft } from './draft';
 import { messages } from './messages';
 import { createHttpStatusPagesSource, type PageRow, type StatusPagesSource } from './source';
 import './status.css';
@@ -26,15 +28,22 @@ export function canManageDomain(role: string | undefined, unrestrictedScope: boo
 // a refusal (4xx) is final; only a flaky network or a 5xx is worth one more try
 const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
-function PageBody({ source, page, onSaved, onStale, onVerified }: { source: StatusPagesSource; page: PageRow; onSaved: (row: PageRow) => void; onStale: () => void; onVerified: () => void }) {
+function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }: { source: StatusPagesSource; page: PageRow; onSaved: (row: PageRow) => void; onStale: () => void; onVerified: () => void; onDirtyChange: (dirty: boolean) => void }) {
   const { company } = useSession();
+  const client = useQueryClient();
   const orgId = company?.id ?? '';
   const canEdit = canManagePage(company?.role, company?.unrestrictedScope);
   const canDomain = canManageDomain(company?.role, company?.unrestrictedScope);
+  // `base` is the saved page the draft was made from: the patch is computed against it, never against a newer page the draft has not seen
+  const [base, setBase] = useState<PageRow>(page);
   const [draft, setDraft] = useState<Draft>(() => draftFromPage(page));
+  const [elsewhere, setElsewhere] = useState(false);
+  const latest = useRef({ base, draft });
+  latest.current = { base, draft };
 
+  const previewKey = queryKey({ orgId, envId: null }, 'status-pages', 'preview', page.id);
   const services = useQuery({ queryKey: queryKey({ orgId, envId: null }, 'status-pages', 'services'), queryFn: ({ signal }) => source.services(signal), retry: retryOnce, staleTime: 60_000 });
-  const preview = useQuery({ queryKey: queryKey({ orgId, envId: null }, 'status-pages', 'preview', page.id), queryFn: ({ signal }) => source.preview(page.id, signal), retry: retryOnce });
+  const preview = useQuery({ queryKey: previewKey, queryFn: ({ signal }) => source.preview(page.id, signal), retry: retryOnce });
   const refetchServices = services.refetch;
   const servicesLoad = useMemo<ServicesLoad>(
     () => ({ status: services.isError ? 'error' : services.isPending ? 'loading' : 'ready', services: services.data ?? [], retry: () => { void refetchServices(); } }),
@@ -43,20 +52,67 @@ function PageBody({ source, page, onSaved, onStale, onVerified }: { source: Stat
   const refetchPreview = preview.refetch;
   const load: PreviewLoad = preview.isError ? { kind: 'error', retry: () => { void refetchPreview(); } } : preview.data === undefined ? { kind: 'loading' } : { kind: 'ready', feed: preview.data };
 
-  const saved = useCallback((row: PageRow) => { setDraft(draftFromPage(row)); onSaved(row); }, [onSaved]);
-  // the saved page changed under the editor while nothing was edited (a verification, another tab): follow it
-  const base = useRef(page);
+  const saved = useCallback((row: PageRow) => {
+    setBase(row);
+    setDraft(draftFromPage(row));
+    setElsewhere(false);
+    void client.invalidateQueries({ queryKey: previewKey });
+    onSaved(row);
+  // previewKey is rebuilt every render from the same values
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, onSaved, orgId, page.id]);
+
+  // The saved page changed under the editor (a verification, a refetch after an unknown outcome, another person): untouched fields follow it,
+  // touched ones keep the edit; a draft with edits tells the person.
   useEffect(() => {
-    const before = JSON.stringify(draftFromPage(base.current));
-    base.current = page;
-    setDraft((cur) => (JSON.stringify(cur) === before ? draftFromPage(page) : cur));
+    const { base: before, draft: mine } = latest.current;
+    if (JSON.stringify(before) === JSON.stringify(page)) return;
+    const dirty = isDirty(mine, before);
+    setDraft(rebaseDraft(mine, before, page));
+    setBase(page);
+    if (dirty && changedElsewhere(before, page)) setElsewhere(true);
   }, [page]);
 
   return (
     <div className="status-layout">
-      <Editor source={source} page={page} draft={draft} setDraft={setDraft} canEdit={canEdit} canDomain={canDomain} services={servicesLoad} onSaved={saved} onStale={onStale} onVerified={onVerified} />
+      <Editor
+        source={source}
+        page={base}
+        draft={draft}
+        setDraft={setDraft}
+        canEdit={canEdit}
+        canDomain={canDomain}
+        services={servicesLoad}
+        elsewhere={elsewhere ? { reload: () => { setDraft(draftFromPage(page)); setBase(page); setElsewhere(false); }, keep: () => { setElsewhere(false); } } : null}
+        onDirtyChange={onDirtyChange}
+        onSaved={saved}
+        onStale={onStale}
+        onVerified={onVerified}
+      />
       <Preview draft={draft} load={load} />
     </div>
+  );
+}
+
+function LeaveDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  const t = messages.useT();
+  const stay = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      open
+      role="alertdialog"
+      onClose={onStay}
+      title={t('leaveTitle')}
+      initialFocus={stay}
+      actions={
+        <>
+          <Button ref={stay} variant="secondary" onClick={onStay}>{t('leaveStay')}</Button>
+          <Button variant="ghost" onClick={onLeave}>{t('leaveGo')}</Button>
+        </>
+      }
+    >
+      <p className="status-quiet">{t('leaveText')}</p>
+    </Dialog>
   );
 }
 
@@ -70,6 +126,11 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
   const key = queryKey({ orgId, envId: null }, 'status-pages', 'list');
   const [creating, setCreating] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  // an action that would drop the draft (switch, create) waits for the person's answer
+  const [ask, setAsk] = useState<(() => void) | null>(null);
+  const guard = (action: () => void): void => { if (dirty) setAsk(() => action); else action(); };
+  const blocker = useBlocker({ shouldBlockFn: () => dirty, enableBeforeUnload: () => dirty, withResolver: true });
 
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => source.list(signal), retry: retryOnce });
   const stale = useCallback(() => { void client.invalidateQueries({ queryKey: key }); }, [client, key]);
@@ -96,7 +157,7 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
       />
     );
   } else {
-    body = <PageBody key={page.id} source={source} page={page} onSaved={onSaved} onStale={stale} onVerified={stale} />;
+    body = <PageBody key={page.id} source={source} page={page} onSaved={onSaved} onStale={stale} onVerified={stale} onDirtyChange={setDirty} />;
   }
 
   return (
@@ -104,13 +165,15 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
       <div className="status-head">
         <h1 className="status-title">{t('title')}</h1>
         {pages.length > 1 && page !== undefined && (
-          <Select aria-label={t('pickPage')} className="status-pick" value={page.id} onChange={(e) => { setChosen(e.target.value); }}>
+          <Select aria-label={t('pickPage')} className="status-pick" value={page.id} onChange={(e) => { const id = e.target.value; guard(() => { setChosen(id); setDirty(false); }); }}>
             {pages.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
         )}
-        {canEdit && pages.length > 0 && <Button variant="secondary" className="status-add" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { setCreating(true); }}>{t('add')}</Button>}
+        {canEdit && pages.length > 0 && <Button variant="secondary" className="status-add" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { guard(() => { setCreating(true); }); }}>{t('add')}</Button>}
       </div>
       {body}
+      {blocker.status === 'blocked' && <LeaveDialog onStay={blocker.reset} onLeave={blocker.proceed} />}
+      {ask !== null && <LeaveDialog onStay={() => { setAsk(null); }} onLeave={() => { const go = ask; setAsk(null); go(); }} />}
       {creating && (
         <CreateDialog
           source={source}
@@ -118,6 +181,7 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
           onClose={() => { setCreating(false); }}
           onDone={(row) => {
             setCreating(false);
+            setDirty(false);
             setChosen(row.id);
             client.setQueryData<readonly PageRow[]>(key, (cur) => [...(cur ?? []), row]);
             stale();

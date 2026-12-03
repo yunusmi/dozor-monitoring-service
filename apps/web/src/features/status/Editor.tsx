@@ -40,7 +40,7 @@ const TOGGLE_ROWS: readonly { key: keyof OptionToggles; label: 'optAuto' | 'optT
 
 let localKey = 0;
 
-export function Editor({ source, page, draft, setDraft, canEdit, canDomain, services, onSaved, onStale, onVerified }: {
+export function Editor({ source, page, draft, setDraft, canEdit, canDomain, services, elsewhere, onDirtyChange, onSaved, onStale, onVerified }: {
   source: StatusPagesSource;
   page: PageRow;
   draft: Draft;
@@ -48,6 +48,9 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
   canEdit: boolean;
   canDomain: boolean;
   services: ServicesLoad;
+  /** The saved page changed while this draft was open: the person chooses (reload the latest, or keep the edits). null: no change. */
+  elsewhere: { reload: () => void; keep: () => void } | null;
+  onDirtyChange: (dirty: boolean) => void;
   onSaved: (row: PageRow) => void;
   onStale: () => void;
   onVerified: () => void;
@@ -73,7 +76,12 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
   const patch = patchOf(draft, page);
   const dirty = isDirty(draft, page);
   const valid = isValid(errors);
+  // errors of a changed draft are shown at once: they are also the reason why Publish is unavailable
+  const showErrors = shown || dirty;
   const serviceName = new Map(services.services.map((s) => [s.id, s.name]));
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  const domainRoleBlocked = !canDomain && patch.customDomain !== undefined;
+  const blocked: 'blockedInvalid' | 'blockedDomainRole' | null = !dirty ? null : !valid ? 'blockedInvalid' : domainRoleBlocked ? 'blockedDomainRole' : null;
   const state = domainState(page, failedFor !== null && failedFor === page.customDomain);
 
   const setComps = (fn: (cur: readonly DraftComponent[]) => DraftComponent[]): void => { setDraft((d) => ({ ...d, components: fn(d.components) })); };
@@ -89,7 +97,7 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
     setShown(true);
     if (!canEdit || saving || !dirty || !valid) return;
     // a domain change is the admin's (fieldRoles of the contract): a patch the role may not send is never sent
-    if (!canDomain && patch.customDomain !== undefined) return;
+    if (domainRoleBlocked) return;
     setSaving(true);
     setFailure(null);
     source.update(page.id, patch).then(
@@ -122,12 +130,26 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
   return (
     <form className="status-editor" onSubmit={(e) => { e.preventDefault(); publish(); }} noValidate aria-label={t('editorLabel')}>
       {!canEdit && <Banner title={t('readOnlyTitle')}>{t('readOnlyText')}</Banner>}
+      {elsewhere !== null && (
+        <Banner
+          announce="polite"
+          title={t('elsewhereTitle')}
+          action={
+            <>
+              <Button variant="secondary" onClick={elsewhere.reload}>{t('elsewhereReload')}</Button>
+              <Button variant="ghost" onClick={elsewhere.keep}>{t('elsewhereKeep')}</Button>
+            </>
+          }
+        >
+          {t('elsewhereText')}
+        </Banner>
+      )}
       {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure)} />}
       <div className="status-two">
-        <Field label={t('fieldName')} required {...(shown && errors.name !== undefined ? { error: t(errors.name) } : {})}>
+        <Field label={t('fieldName')} required {...(showErrors && errors.name !== undefined ? { error: t(errors.name) } : {})}>
           {(c) => <Input {...c} value={draft.name} disabled={!canEdit} maxLength={120} autoComplete="off" onChange={(e) => { setDraft((d) => ({ ...d, name: e.target.value })); }} />}
         </Field>
-        <Field label={t('fieldSlug')} hint={t('hintSlug')} required {...(shown && errors.slug !== undefined ? { error: t(errors.slug) } : {})}>
+        <Field label={t('fieldSlug')} hint={t('hintSlug')} required {...(showErrors && errors.slug !== undefined ? { error: t(errors.slug) } : {})}>
           {(c) => <Input {...c} value={draft.slug} disabled={!canEdit} maxLength={40} autoComplete="off" spellCheck={false} onChange={(e) => { setDraft((d) => ({ ...d, slug: e.target.value })); }} />}
         </Field>
       </div>
@@ -136,7 +158,7 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
         page={page}
         value={draft.domain}
         onChange={(v) => { setDraft((d) => ({ ...d, domain: v })); }}
-        error={shown || draft.domain !== '' ? errors.domain : undefined}
+        error={showErrors || draft.domain !== '' ? errors.domain : undefined}
         state={state}
         canEdit={canEdit}
         canVerify={canDomain}
@@ -204,9 +226,10 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
       </section>
 
       <p role="status" className="status-saved dz-text-muted">{saving ? t('saving') : dirty ? t('unsaved') : notice}</p>
+      {blocked !== null && <p id="status-blocked" className="status-error">{t(blocked)}</p>}
       {canEdit && (
         <div className="status-foot">
-          <Button variant="primary" type="submit" loading={saving} disabled={!dirty || (!canDomain && patch.customDomain !== undefined)}>{t('publish')}</Button>
+          <Button variant="primary" type="submit" loading={saving} disabled={!dirty || blocked !== null} aria-describedby={blocked === null ? undefined : 'status-blocked'}>{t('publish')}</Button>
           {dirty && !saving && <Button variant="ghost" onClick={() => { setShown(false); setFailure(null); onSaved(page); }}>{t('discard')}</Button>}
         </div>
       )}

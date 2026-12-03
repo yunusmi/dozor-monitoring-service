@@ -56,7 +56,7 @@ export function Preview({ draft, load }: { draft: Draft; load: PreviewLoad }) {
         ) : (
           <ul className="status-comps" aria-label={t('previewComponents')}>
             {draft.components.map((c) => {
-              const data: PreviewComponent | undefined = feed?.components[c.key];
+              const data: PreviewComponent | undefined = feed?.components.get(c.key);
               const name = c.name.trim() === '' ? t('componentUnnamed') : c.name.trim();
               const days: UptimeDay[] = (data?.days ?? []).map((d) => ({ state: BAR[d] }));
               const bad = data !== undefined && data.state !== 'operational';

@@ -80,7 +80,7 @@ describe('P1 editor and live preview', () => {
   it('draws user text as text only: no markup, no frames, nothing from another origin', async () => {
     const evil = '<img src="https://evil.example/x.png" onerror="alert(1)"><iframe src="https://evil.example"></iframe>';
     const pages = [{ ...PAGE, name: evil, components: [{ id: 'cmp-api', name: '<b>API</b>', serviceIds: [] }] }];
-    const preview = { notice: { title: '<script>x()</script>', body: evil }, components: {}, incidents: [{ id: 'i', title: evil, updates: [{ id: 'u', at: 'not a date', body: '<a href="https://evil.example">update</a>' }] }] };
+    const preview = { notice: { title: '<script>x()</script>', body: evil }, components: new Map(), incidents: [{ id: 'i', title: evil, updates: [{ id: 'u', at: 'not a date', body: '<a href="https://evil.example">update</a>' }] }] };
     await open(pages, OWNER, { preview });
     const frame = await screen.findByTestId('status-preview');
     await within(frame).findByText('<script>x()</script>');
@@ -90,10 +90,16 @@ describe('P1 editor and live preview', () => {
     expect(document.querySelector('iframe')).toBeNull();
   });
 
+  it('keeps a hostile component id as a plain key', () => {
+    const feed = parsePreview(JSON.parse('{"components":{"__proto__":{"state":"degraded"}}}'));
+    expect(feed.components.get('__proto__')?.state).toBe('degraded');
+    expect(Object.keys(Object.prototype)).toEqual([]);
+  });
+
   it('reads an unknown component state of a newer server as "no data", never as healthy', () => {
     const feed = parsePreview({ components: { c: { state: 'on_fire', uptime: 99, days: ['operational', 'on_fire'] } } });
-    expect(feed.components['c']?.state).toBe('unknown');
-    expect(feed.components['c']?.days).toEqual(['operational', 'unknown']);
+    expect(feed.components.get('c')?.state).toBe('unknown');
+    expect(feed.components.get('c')?.days).toEqual(['operational', 'unknown']);
   });
 
   it('reorders a component with buttons and removes one', async () => {
@@ -328,6 +334,100 @@ describe('P1 states and languages', () => {
     const frame = await screen.findByTestId('status-preview');
     await within(frame).findByText('Недоступен');
     expect(screen.getByRole('button', { name: 'Опубликовать' })).toBeTruthy();
+  });
+});
+
+describe('P1 lost update and leaving', () => {
+  const refetch = (app: Awaited<ReturnType<typeof open>>['app']) => app.app.queryClient.invalidateQueries();
+
+  it('a refetch that changed the name does not revert the components being edited, and publishing does not write the old name back', async () => {
+    const { source, app } = await open();
+    await nameInput();
+    type(screen.getAllByRole('textbox', { name: 'Название компонента' })[0] as HTMLElement, 'Вход');
+    source.external(PAGE.id, (r) => ({ ...r, name: 'Renamed elsewhere' }));
+    await refetch(app);
+    await screen.findByText('Страница изменена в другом месте');
+    expect((await nameInput()).value).toBe('Renamed elsewhere');
+    expect(screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Название компонента' })[0]?.value).toBe('Вход');
+    click(screen.getByRole('button', { name: 'Опубликовать' }));
+    await screen.findByText('Статус-страница опубликована.');
+    const patch = source.lastPatch();
+    expect(patch?.name).toBeUndefined();
+    expect(patch?.components?.[0]?.name).toBe('Вход');
+    expect((await nameInput()).value).toBe('Renamed elsewhere');
+  });
+
+  it('a changed domain elsewhere is followed; an engineer who cannot change the domain is not stuck', async () => {
+    const { source, app } = await open([PAGE], { role: 'engineer' });
+    type(await nameInput(), 'Мой заголовок');
+    source.external(PAGE.id, (r) => ({ ...r, customDomain: 'new.example.com', domainVerifiedAt: null }));
+    await refetch(app);
+    await waitFor(() => { expect(screen.getByRole<HTMLInputElement>('textbox', { name: /Домен/ }).value).toBe('new.example.com'); });
+    const publish = screen.getByRole<HTMLButtonElement>('button', { name: 'Опубликовать' });
+    expect(publish.disabled).toBe(false);
+    click(publish);
+    await screen.findByText('Статус-страница опубликована.');
+    expect(source.lastPatch()).toEqual({ name: 'Мой заголовок' });
+  });
+
+  it('"load the latest version" drops the edits', async () => {
+    const { source, app } = await open();
+    type(await nameInput(), 'Мой заголовок');
+    source.external(PAGE.id, (r) => ({ ...r, name: 'Чужой' }));
+    await refetch(app);
+    click(await screen.findByRole('button', { name: 'Загрузить свежую версию' }));
+    expect((await nameInput()).value).toBe('Чужой');
+    expect(screen.queryByText('Страница изменена в другом месте')).toBeNull();
+  });
+
+  it('says why publishing is blocked', async () => {
+    await open();
+    type(await screen.findByRole('textbox', { name: /Адрес/ }), 'Bad Slug');
+    expect(screen.getByText('Публикация недоступна: исправьте отмеченные поля.')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Опубликовать' }).disabled).toBe(true);
+  });
+
+  it('asks before leaving with unpublished changes; Stay is focused and keeps the draft', async () => {
+    const { app } = await open();
+    type(await nameInput(), 'Черновик');
+    void app.app.router.navigate({ to: '/other' });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Выйти без публикации?' });
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Остаться' }));
+    click(within(dialog).getByRole('button', { name: 'Остаться' }));
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+    expect((await nameInput()).value).toBe('Черновик');
+    void app.app.router.navigate({ to: '/other' });
+    click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Выйти и потерять изменения' }));
+    await screen.findByText('Другая страница');
+  });
+
+  it('does not ask when nothing changed', async () => {
+    const { app } = await open();
+    await nameInput();
+    void app.app.router.navigate({ to: '/other' });
+    await screen.findByText('Другая страница');
+  });
+
+  it('asks before switching to another page while the draft is dirty', async () => {
+    const { source } = await open([PAGE, { ...PAGE, id: 'sp-2', name: 'Second', slug: 'second' }]);
+    type(await nameInput(), 'Черновик');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Статус-страница' }), { target: { value: 'sp-2' } });
+    const dialog = await screen.findByRole('alertdialog');
+    click(within(dialog).getByRole('button', { name: 'Остаться' }));
+    expect((await nameInput()).value).toBe('Черновик');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Статус-страница' }), { target: { value: 'sp-2' } });
+    click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Выйти и потерять изменения' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLInputElement>('textbox', { name: /^Название$/ }).value).toBe('Second'); });
+    expect(source.calls).not.toContain('update');
+  });
+
+  it('reloads the preview after a save', async () => {
+    const { source } = await open();
+    await screen.findByTestId('status-preview');
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'preview')).toHaveLength(1); });
+    type(await nameInput(), 'Другое');
+    click(screen.getByRole('button', { name: 'Опубликовать' }));
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'preview')).toHaveLength(2); });
   });
 });
 

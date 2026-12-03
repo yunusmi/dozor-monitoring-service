@@ -96,3 +96,32 @@ export function move<T>(list: readonly T[], from: number, to: number): T[] {
   if (item !== undefined) out.splice(to, 0, item);
   return out;
 }
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Did the saved page change in a field the editor shows (not only in something it never edits, like the verification time)? */
+export function changedElsewhere(before: PageRow, after: PageRow): boolean {
+  return !sameJson(draftFromPage(before), draftFromPage(after));
+}
+
+/**
+ * The saved page moved from `before` to `after` under an open draft. A field the person did not touch follows the new page, so a later
+ * publish never writes the old value back over somebody else's change; a field the person did touch keeps their edit.
+ */
+export function rebaseDraft(draft: Draft, before: PageRow, after: PageRow): Draft {
+  const was = draftFromPage(before);
+  const now = draftFromPage(after);
+  const pick = <T,>(mine: T, old: T, fresh: T): T => (sameJson(mine, old) ? fresh : mine);
+  return {
+    name: pick(draft.name, was.name, now.name),
+    slug: pick(draft.slug, was.slug, now.slug),
+    domain: pick(draft.domain, was.domain, now.domain),
+    components: pick(draft.components, was.components, now.components),
+    toggles: {
+      autoStatus: pick(draft.toggles.autoStatus, was.toggles.autoStatus, now.toggles.autoStatus),
+      criticalTemplate: pick(draft.toggles.criticalTemplate, was.toggles.criticalTemplate, now.toggles.criticalTemplate),
+      subscriptions: pick(draft.toggles.subscriptions, was.toggles.subscriptions, now.toggles.subscriptions),
+      showResponseTime: pick(draft.toggles.showResponseTime, was.toggles.showResponseTime, now.toggles.showResponseTime),
+    },
+  };
+}

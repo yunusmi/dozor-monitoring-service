@@ -1490,7 +1490,8 @@
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused"
+        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
+        "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web"
       ],
       "evidence": [],
       "review": null,
@@ -3139,15 +3140,17 @@
         "apps/android/app/src/live/**",
         "apps/android/app/src/testDemo/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "debug build talks only to the local backend",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "the project builds on macOS (owner): exact build and run steps in apps/android/README.md",
         "RU and EN strings, light and dark themes, phone sizes from compact to large"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; never compiled (no JDK here): Gradle sync, unit tests and assembleLiveRelease are PENDING the owner's Mac build"
+      ],
+      "review": "accepted in round 2; follow-ups in T-111",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
@@ -3165,11 +3168,18 @@
         "T-110"
       ],
       "owns": [
-        "apps/android/app/src/main/java/dev/dozor/incidents/**"
+        "apps/android/app/src/main/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/java/dev/dozor/core/**",
+        "apps/android/app/src/main/java/dev/dozor/auth/**",
+        "apps/android/app/src/test/**",
+        "apps/android/app/src/testDemo/**",
+        "apps/android/gradle/**",
+        "apps/android/app/src/main/java/dev/dozor/*.kt"
       ],
       "status": "TODO",
       "acceptance": [
-        "bottom sheet, system back"
+        "bottom sheet, system back",
+        "T-110 review round 2 follow-ups: logout goes to the session region (capture it with the refresh token); ResilientSecretBox resets again before rethrowing the second build failure (no unencrypted keyset left); the concurrent-refresh test uses a latency or gate so it can fail without the mutex; a one-off keyset failure signs the user out (record in DECISIONS); gradle-wrapper.properties gets distributionSha256Sum; OkHttpTransportTest moves to androidTest or is ignored if OkHttp Android platform detection fails in JVM tests"
       ],
       "evidence": [],
       "review": null,
@@ -4188,7 +4198,9 @@
         "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign",
         "Referrer-Policy no-referrer (meta in index.html, and the header in T-122 production images): tokens in reset and invite links never reach a Referer (T-036 review)",
         "T-041 review round 2 minors: 409 idempotency_in_progress maps to unknown; after an unknown delete outcome the dialog closes or a 404 counts as done; ruleToNeedsService text only blames the zero case",
-        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)"
+        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)",
+        "the demo session fake (app/session/fake.ts) uses UUIDs for companies and environments, so feature code can run the contract request schemas in demo mode (T-039 review)",
+        "the shell nav badge accepts a capped count and shows N+ (T-057: open incidents above 400)"
       ],
       "evidence": [],
       "review": null,

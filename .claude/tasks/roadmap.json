@@ -110,7 +110,8 @@
     {
       "id": "Q-15",
       "text": "iOS cannot be built or tested on this Windows machine (needs macOS and an Apple developer account with the Critical Alerts entitlement). Who builds it?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-03: both iOS and Android are written now; the owner builds and tests both on a MacBook. The Critical Alerts entitlement and the Apple developer account stay open until the first device test"
     },
     {
       "id": "Q-16",
@@ -130,7 +131,8 @@
     {
       "id": "Q-19",
       "text": "R2 simulation repeats the cycle 15 min after the last level, prototype 2 has last delay 0, BUSINESS_LOGIC has no rule. What is the pause before a repeat?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-03: the pause before a repeat cycle is set per policy, 0..1440 minutes, default 15"
     },
     {
       "id": "Q-20",
@@ -239,7 +241,8 @@
     {
       "id": "Q-40",
       "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members Also: forbid makes the reserve level nobody (its delay is lost), a swap is refused when the recipient is the reserve at any moment, restart pages level 1 again, limits 2000 overrides and vacations, 10 restrictions, 200 people, an event and a reminder per handoff",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-03 (recommended answers): one person is never primary and reserve at the same time (same_person_both_layers = false, refused by validation); a vacation cover does not shift the rotation; when nobody is on call the alert goes to the company admins; snooze mutes only the non-critical notifications of that person; an acknowledged incident may be escalated by hand at any time, also before the due time"
     },
     {
       "id": "Q-41",
@@ -356,8 +359,9 @@
     },
     {
       "id": "Q-62",
-      "status": "open",
-      "text": "Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then replaced in the audit? 5) does an acknowledgement from Telegram or an action of the worker count as a source of its own in the audit? 6) is the retention of results one value for all or per company (30/400), within which bounds? 7) language and time zone at sign-up when the form has neither? 8) environment key and name limits: core 2-16 and 40, contracts 1-40 and 120? 9) what may a company admin see of sign-ins; is there a team on an invite (A5 shows it)"
+      "status": "answered",
+      "text": "Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then replaced in the audit? 5) does an acknowledgement from Telegram or an action of the worker count as a source of its own in the audit? 6) is the retention of results one value for all or per company (30/400), within which bounds? 7) language and time zone at sign-up when the form has neither? 8) environment key and name limits: core 2-16 and 40, contracts 1-40 and 120? 9) what may a company admin see of sign-ins; is there a team on an invite (A5 shows it)",
+      "answer": "Owner, 2026-12-03: 6) one retention for all companies, raw results 30 days, 1h and daily aggregates 400 days. The rest delegated to the orchestrator (same principle as Q-65): 1) a check left without environments or without its agent stays, shown as not running with the reason, no deletion; 2) an invite naming an archived environment is accepted with the remaining ones, and is invalid when none remain; 3) ended sessions and used or expired tokens kept 90 days, the audit log 365 days, a deleted company is erased 7 days after deletion; 4) a person may delete their account unless they are the last owner of a company; audit entries keep a pseudonym (deleted user #id) instead of the name; 5) the audit records the source: web, api, telegram, push, system (worker); 7) language from the browser (ru or en, default ru) and time zone from the browser at sign-up, both editable in the profile; 8) environment key 2..16 [a-z0-9-], name 1..40 characters: contracts follow core; 9) a company admin sees the last sign-in time and method of members, not IPs or devices; an invite may name teams (optional), as A5 shows"
     },
     {
       "id": "Q-63",
@@ -372,8 +376,9 @@
     },
     {
       "id": "Q-65",
-      "status": "open",
-      "text": "Deleting an environment (T-041 review): API.md has no DELETE and BUSINESS_LOGIC no rule. What happens to its check results, per-environment secret values, deploys, agents bound to it, and members or tokens whose env_scope names it (a member limited to it loses all access)? Allowed at all, only when empty, or archive instead?"
+      "status": "answered",
+      "text": "Deleting an environment (T-041 review): API.md has no DELETE and BUSINESS_LOGIC no rule. What happens to its check results, per-environment secret values, deploys, agents bound to it, and members or tokens whose env_scope names it (a member limited to it loses all access)? Allowed at all, only when empty, or archive instead?",
+      "answer": "Decided by the orchestrator on the owner request (\"предложи сам\"), 2026-12-03: (1) production cannot be deleted; (2) only an admin or owner with unrestricted scope deletes; (3) refused with 409 while an agent is bound only to this environment or a member, invite or API token has an env_scope that names only this environment: reassign first; for scopes that also name other environments the id is removed; (4) deletion is an archive: at once the environment leaves the switcher and all lists, its checks stop running for it, open incidents in it are resolved with reason environment_archived, notifications stop; (5) restore within 30 days brings it back as it was (checks resume, history kept); (6) after 30 days the janitor deletes its check results and aggregates, per-environment secret values, deploys and maintenance windows; audit entries stay; (7) the dialog says all of this, including the 30 days"
     }
   ],
   "tasks": [
@@ -1095,7 +1100,9 @@
       "owns": [
         "packages/database/src/models/ops/**",
         "packages/database/migrations/0002*",
-        "packages/database/seeders/0002*"
+        "packages/database/seeders/0002*",
+        "packages/database/src/client/integration/extension.integration.ts",
+        "packages/database/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -1121,7 +1128,10 @@
         "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)",
         "databases migrated before 96467da keep the old 0001-03 address CHECK: reset the slots and the long-lived dev databases before T-023 migrations (T-022 review round 3)",
         "catalog test of the real privileges of dozor_app (has_table_privilege, including through PUBLIC) on every relation of every schema, chunks created later included; a pinned list of the Timescale catalog relations PUBLIC can read",
-        "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test"
+        "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test",
+        "environments.archived_at timestamptz null (Q-65), index for the janitor; checks and lists skip archived environments",
+        "incidents.escalation_policy_snapshot jsonb NOT NULL with CHECK octet_length(::text) <= 65536 (shape from core/oncall snapshotPolicy, Q-56 = A) and incidents.escalation_plan_base int NOT NULL DEFAULT 0 (T-013 step 2)",
+        "Q-19: escalation_policies.repeat_pause_min int NOT NULL DEFAULT 15 CHECK 0..1440; Q-40: schedules.same_person_both_layers boolean NOT NULL DEFAULT false (validation refuses true); Q-62: one retention 30/400 days; sessions and tokens kept 90 days for the janitor (T-058)"
       ],
       "evidence": [],
       "review": null,
@@ -1392,7 +1402,12 @@
         "the web auth screens of T-036 (built against a fake) work against the real endpoints",
         "the screens of T-066 (built against a fake) work against the real endpoints",
         "the screens of T-100 (built against a fake) work against the real endpoints",
-        "the screens of T-110 (built against a fake) work against the real endpoints"
+        "the screens of T-110 (built against a fake) work against the real endpoints",
+        "OAuth: the authorize call sets an httpOnly, SameSite=Lax, single-use, short-lived state cookie; the callback refuses a mismatch with token_invalid; next is checked with the safeNextPath rules (T-036 review)",
+        "no account enumeration: sign-up with a taken email answers 202 and emails the owner of the address; login reveals email_not_verified and account_locked only after a correct password; resend answers the same for unknown emails (T-036 review)",
+        "MFA challenge error carries attempts_left as a structured field (add it to packages/contracts), the web reads it instead of parsing the message (T-036 review)",
+        "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)",
+        "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)"
       ],
       "evidence": [],
       "review": null,
@@ -1473,7 +1488,8 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "the screens of T-076 (built against a fake) work against the real endpoints"
+        "the screens of T-076 (built against a fake) work against the real endpoints",
+        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused"
       ],
       "evidence": [],
       "review": null,
@@ -1697,7 +1713,7 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "groups, wizard with live address checks, tabs",
         "empty states",
@@ -1708,8 +1724,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:00:42.478Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-060, T-090 (owner: speed up)"
     },
     {
@@ -1756,15 +1772,17 @@
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "preview with matched flag from dry_run",
         "unique name",
         "data goes through a source interface: HTTP source typed by packages/contracts environments schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 390035f; on main 23 web files, 518 tests green, tsc clean"
+      ],
+      "review": "accepted in round 2; minors and Q-65 wording in T-115",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
@@ -1785,14 +1803,16 @@
       "owns": [
         "apps/web/src/features/secrets/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "values never shown after saving",
         "data goes through a source interface: HTTP source typed by packages/contracts secrets schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer)"
+      ],
+      "review": "accepted after round 3 (value never kept; draft.ts text and LF; rotate scopes); Q-64 owner: keep type=password; follow-up T-114",
       "blockers": [],
       "retries": 0,
       "claimedBy": "gemini",
@@ -2034,7 +2054,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "prototype 1 behaviour",
         "countdown from escalate_at",
@@ -2046,8 +2066,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:00:43.769Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-055, T-056, T-051, T-090 (owner: speed up)"
     },
     {
@@ -2070,7 +2090,8 @@
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",
-        "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)"
+        "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
+        "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay"
       ],
       "evidence": [],
       "review": null,
@@ -2234,7 +2255,7 @@
       "id": "T-065",
       "phase": 4,
       "priority": "P0",
-      "title": "Web team: T1, T2, X2, X3",
+      "title": "Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117)",
       "agent": "frontend",
       "model": "sonnet",
       "deps": [
@@ -2954,23 +2975,24 @@
       "owns": [
         "apps/ios/Core/**",
         "apps/ios/Features/Auth/**",
-        "apps/ios/project.yml"
+        "apps/ios/project.yml",
+        "apps/ios/README.md",
+        "apps/ios/Tests/**",
+        "apps/ios/.gitignore"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "builds on macOS CI",
         "keychain",
-        "blocked by Q-15",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
-        "RU and EN messages, both themes, widths 1440/768/390",
-        "the project builds on macOS (owner): exact build and run steps in apps/ios/README.md"
+        "the project builds on macOS (owner): exact build and run steps in apps/ios/README.md",
+        "RU and EN strings, light and dark themes, iPhone sizes from SE to Pro Max"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-03T13:46:35.151Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-030, T-055 (owner: speed up) The owner builds and tests on a MacBook (Xcode for iOS, Android Studio for Android); nothing is built on the Windows machine"
     },
     {
@@ -3092,22 +3114,26 @@
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/core/**",
         "apps/android/app/src/main/java/dev/dozor/auth/**",
-        "apps/android/*"
+        "apps/android/*",
+        "apps/android/app/build.gradle.kts",
+        "apps/android/app/src/main/AndroidManifest.xml",
+        "apps/android/app/src/main/res/**",
+        "apps/android/app/src/test/**",
+        "apps/android/gradle/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "debug build talks only to the local backend",
-        "needs a JDK on this machine",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
-        "RU and EN messages, both themes, widths 1440/768/390",
-        "the project builds on macOS (owner): exact build and run steps in apps/android/README.md"
+        "the project builds on macOS (owner): exact build and run steps in apps/android/README.md",
+        "RU and EN strings, light and dark themes, phone sizes from compact to large"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-03T13:46:36.385Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-030, T-055 (owner: speed up) The owner builds and tests on a MacBook (Xcode for iOS, Android Studio for Android); nothing is built on the Windows machine"
     },
     {
@@ -4130,14 +4156,77 @@
       "owns": [
         "apps/web/src/app/session/**",
         "apps/web/src/app/public.ts",
-        "apps/web/src/features/environments/**"
+        "apps/web/src/features/environments/**",
+        "apps/web/index.html"
       ],
       "status": "TODO",
       "acceptance": [
         "app/public offers a supported session refresh",
         "environments calls it after create, copy, rename and delete",
         "a deleted environment selected in the switcher falls back to another one and its cached queries are removed",
+        "tests",
+        "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign",
+        "Referrer-Policy no-referrer (meta in index.html, and the header in T-122 production images): tokens in reset and invite links never reach a Referer (T-036 review)",
+        "T-041 review round 2 minors: 409 idempotency_in_progress maps to unknown; after an unknown delete outcome the dialog closes or a 404 counts as done; ruleToNeedsService text only blames the zero case",
+        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-116",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-013"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "planBase in Incident, IncidentPatch and the compare-and-set Expect",
+        "a manual trigger after the plan ended (lookup null) sets planBase = escalationLevel + 1 and takes lookupStep(snapshot, escalationLevel + 1, {planBase})",
+        "every lookup passes planBase",
+        "the stale Q-56 text in incidents/escalation.ts item 6 updated (Q-56 = A, copy at open)",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-117",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web company X2 and audit log X3; leave the company (found during the T-065 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-065"
+      ],
+      "owns": [
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/audit/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "X2 company and plan per the screen map",
+        "X3 audit log with filters, the source column (web, api, telegram, push, system",
+        "Q-62) and pseudonyms of deleted users",
+        "leave the company refused for the last owner",
+        "UI-first against packages/contracts with a fake source",
+        "RU and EN, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,

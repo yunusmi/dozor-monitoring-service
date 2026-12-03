@@ -1,0 +1,90 @@
+import type { useApi } from '../../app/public';
+import { parseEnvironment, parsePreview, type CopyPreviewRecord, type CopyRequest, type CreateRequest, type EnvironmentRecord } from './contract';
+
+/**
+ * No server API exists yet. The contract (packages/contracts/src/environments) has list, create and copy (with `dry_run`). ASSUMED, not in
+ * the contract, one place to change when the backend decides:
+ *
+ *   1. `GET /environments` rows may carry `summary: {services, checks, open_incidents}` (integers) for the status line of S1 and for the
+ *      delete confirmation ("what is lost"). A missing or malformed summary is shown as "no data", never as zero.
+ *   2. Rename: `PATCH /environments/{id}` body `{name}` -> 200 Environment. The key is not editable (it is in URLs and tokens).
+ *   3. Delete: `DELETE /environments/{id}` -> 204. `production` is not offered for deletion (BUSINESS_LOGIC 1: production is mandatory).
+ *   4. A name or key that is taken answers 409 `conflict` with `field` = "name" | "key"; without `field` the screen reads it as the name.
+ *   5. The copy preview `matched` flag is the CONTRACT's: false = the host did not match the rewrite rule `from`, the address is copied
+ *      as is and needs a manual edit. (The T-041 brief reads it as "already present in the target"; the contract wins.)
+ *   6. The member's own limited scope: the server returns only the environments in scope; the screen also drops rows outside the
+ *      session's list (fails closed).
+ *
+ * A POST (create, copy) takes the Idempotency-Key of the user ACTION (useActionKey); PATCH and DELETE are idempotent by nature; the
+ * preview is a read-like POST that gets a fresh key per call.
+ */
+export interface EnvironmentSummary {
+  readonly services: number;
+  readonly checks: number;
+  readonly openIncidents: number;
+}
+
+export interface EnvironmentRow extends EnvironmentRecord {
+  /** null: the server did not say. */
+  readonly summary: EnvironmentSummary | null;
+}
+
+export interface EnvironmentsSource {
+  list(signal: AbortSignal): Promise<readonly EnvironmentRow[]>;
+  create(request: CreateRequest, idempotencyKey: string): Promise<EnvironmentRecord>;
+  rename(id: string, name: string): Promise<EnvironmentRecord>;
+  remove(id: string): Promise<void>;
+  /** `dry_run=true`: creates nothing, answers the preview. */
+  previewCopy(sourceId: string, request: CopyRequest): Promise<CopyPreviewRecord>;
+  copy(sourceId: string, request: CopyRequest, idempotencyKey: string): Promise<EnvironmentRecord>;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+
+function readSummary(raw: unknown): EnvironmentSummary | null {
+  if (!isRecord(raw)) return null;
+  const services = count(raw['services']);
+  const checks = count(raw['checks']);
+  const openIncidents = count(raw['open_incidents']);
+  return services === null || checks === null || openIncidents === null ? null : { services, checks, openIncidents };
+}
+
+/** A body that is not an array is an error (shown with a retry); a row that does not match the contract is an error too: a half list would hide an environment. */
+export function parseEnvironmentList(raw: unknown): EnvironmentRow[] {
+  if (!Array.isArray(raw)) throw new TypeError('environments: the answer is not a list');
+  return (raw as unknown[]).map((row) => {
+    const env = parseEnvironment(row);
+    if (env === null) throw new TypeError('environments: a row does not match the contract');
+    return { ...env, summary: readSummary(isRecord(row) ? row['summary'] : undefined) };
+  });
+}
+
+function parseOneEnvironment(raw: unknown): EnvironmentRecord {
+  const env = parseEnvironment(raw);
+  if (env === null) throw new TypeError('environments: the answer does not match the contract');
+  return env;
+}
+
+function parseOnePreview(raw: unknown): CopyPreviewRecord {
+  const preview = parsePreview(raw);
+  if (preview === null) throw new TypeError('environments: the preview does not match the contract');
+  return preview;
+}
+
+export const ENVIRONMENTS_PATH = '/environments';
+
+export function createHttpEnvironmentsSource(api: ReturnType<typeof useApi>): EnvironmentsSource {
+  const one = (id: string): string => `${ENVIRONMENTS_PATH}/${encodeURIComponent(id)}`;
+  return {
+    list: (signal) => api.request({ path: ENVIRONMENTS_PATH, signal, parse: parseEnvironmentList }),
+    create: (request, idempotencyKey) => api.request({ method: 'POST', path: ENVIRONMENTS_PATH, body: request, idempotencyKey, parse: parseOneEnvironment }),
+    rename: (id, name) => api.request({ method: 'PATCH', path: one(id), body: { name }, parse: parseOneEnvironment }),
+    remove: (id) => api.request({ method: 'DELETE', path: one(id), parse: () => undefined }),
+    previewCopy: (sourceId, request) => api.request({ method: 'POST', path: `${one(sourceId)}/copy`, query: { dry_run: true }, body: request, idempotencyKey: api.newIdempotencyKey(), parse: parseOnePreview }),
+    copy: (sourceId, request, idempotencyKey) => api.request({ method: 'POST', path: `${one(sourceId)}/copy`, body: request, idempotencyKey, parse: parseOneEnvironment }),
+  };
+}

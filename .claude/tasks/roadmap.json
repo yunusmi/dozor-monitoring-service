@@ -1097,7 +1097,9 @@
       "owns": [
         "packages/database/src/models/ops/**",
         "packages/database/migrations/0002*",
-        "packages/database/seeders/0002*"
+        "packages/database/seeders/0002*",
+        "packages/database/src/client/integration/extension.integration.ts",
+        "packages/database/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -3,8 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { "./*": "./src/*/index.ts" },
+  "exports": {
+    "./*": "./src/*/index.ts"
+  },
   "scripts": {
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
+    "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/run-tests.mjs && node --test scripts/run-tests.test.mjs"
   }
 }

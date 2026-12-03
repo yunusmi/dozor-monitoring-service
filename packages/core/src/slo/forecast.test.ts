@@ -218,7 +218,7 @@ test('cost is bounded: the largest accepted input is quick and one more bucket i
 });
 
 test('bad input is a typed error', () => {
-  const bad = (over: object): void => assert.throws(() => run(clean, over as Partial<Input>), SloError, JSON.stringify(over));
+  const bad = (over: object): void => assert.throws(() => run(clean, over), SloError, JSON.stringify(over));
   for (const k of ['budgetMs', 'windowMs', 'rate', 'nowMs', 'horizonMs']) {
     for (const v of [Number.NaN, Infinity, -Infinity, undefined, null, '5']) bad({ [k]: v });
   }

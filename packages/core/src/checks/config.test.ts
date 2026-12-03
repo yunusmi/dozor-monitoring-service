@@ -183,7 +183,7 @@ test('m-4: malformed JSON is reported, never thrown', () => {
     assert.deepEqual(validateHttpExpect({ status: 200, json_path: '$.a', equals }, RULES), { ok: true }, JSON.stringify(equals));
   }
   for (const json_path of [null, 5, {}, [], Object.create(null), { toString: 1 }]) {
-    const v = validateHttpExpect({ status: 200, json_path } as unknown as HttpExpect, RULES);
+    const v = validateHttpExpect({ status: 200, json_path }, RULES);
     assert.deepEqual(v, { ok: false, issues: [{ key: 'checks.config.json_path_invalid', params: { path: null } }] });
   }
   const long = validateHttpExpect({ status: 200, json_path: `$.${'a'.repeat(5000)}` }, RULES);

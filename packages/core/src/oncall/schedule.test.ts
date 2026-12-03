@@ -444,7 +444,7 @@ test('a window edge inside the repeated autumn hour covers both occurrences', ()
 test('the cost is bounded: two years of daily shifts need a handful of zone lookups per shift, longer ranges are refused', () => {
   const s = weekly({ timezone: 'Europe/Berlin' }, { rotationDays: 1, members: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] });
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = Reflect.get(proto, 'formatToParts') as Intl.DateTimeFormat['formatToParts'];
   let calls = 0;
   proto.formatToParts = function (this: Intl.DateTimeFormat, ...args: Parameters<Intl.DateTimeFormat['formatToParts']>) {
     calls++;
@@ -527,7 +527,7 @@ test('N3: a reminder window that runs backwards and a malformed lead are typed e
 
 function zoneLookups<T>(limit: number, run: () => T): { value: T; calls: number } {
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = Reflect.get(proto, 'formatToParts') as Intl.DateTimeFormat['formatToParts'];
   let calls = 0;
   proto.formatToParts = function (this: Intl.DateTimeFormat, ...args: Parameters<Intl.DateTimeFormat['formatToParts']>) {
     if (++calls > limit) throw new Error(`more than ${limit} zone lookups`);

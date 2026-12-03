@@ -120,7 +120,7 @@ test('fast path agrees with a minute-by-minute oracle around transitions', () =>
 
 test('`* * * * *` is cheap: a constant number of Intl calls and no scan of the day', () => {
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = Reflect.get(proto, 'formatToParts') as Intl.DateTimeFormat['formatToParts'];
   let calls = 0;
   proto.formatToParts = function (this: Intl.DateTimeFormat, date?: Date | number) {
     calls++;
@@ -214,7 +214,7 @@ test('parse rejects the usual malformed numbers', () => {
 // Counts the Intl formatting calls (the cost of a time zone) made by `run`.
 function intlCalls(run: () => void): number {
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = Reflect.get(proto, 'formatToParts') as Intl.DateTimeFormat['formatToParts'];
   let calls = 0;
   proto.formatToParts = function (this: Intl.DateTimeFormat, date?: Date | number) {
     calls++;

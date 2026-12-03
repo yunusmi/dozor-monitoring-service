@@ -58,6 +58,8 @@ fun DozorApp(container: AppContainer) {
             } else {
                 MainShell(
                     user = s.user,
+                    incidents = container.incidents,
+                    clock = container.clock,
                     onOpenMfaSetup = { mfaSetupRun += 1 },
                     onSignOut = { scope.launch { container.session.signOut() } },
                 )
@@ -66,7 +68,7 @@ fun DozorApp(container: AppContainer) {
     }
 }
 
-private fun <T : ViewModel> factory(build: () -> T): ViewModelProvider.Factory =
+internal fun <T : ViewModel> factory(build: () -> T): ViewModelProvider.Factory =
     object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <V : ViewModel> create(modelClass: Class<V>): V = build() as V

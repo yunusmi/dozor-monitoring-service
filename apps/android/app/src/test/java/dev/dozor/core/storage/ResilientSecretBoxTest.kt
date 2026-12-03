@@ -34,8 +34,28 @@ class ResilientSecretBoxTest {
     }
 
     @Test
-    fun aSecondFailurePropagates() {
-        val box = ResilientSecretBox(build = { throw GeneralSecurityException("still broken") }, reset = {})
+    fun aSecondFailurePropagatesAfterResettingAgain() {
+        var resets = 0
+        val box = ResilientSecretBox(build = { throw GeneralSecurityException("still broken") }, reset = { resets += 1 })
+        try {
+            box.encrypt(byteArrayOf(1), byteArrayOf())
+            fail()
+        } catch (e: GeneralSecurityException) {
+            assertEquals("still broken", e.message)
+        }
+        assertEquals(2, resets) // once before the retry, once more so no half-built key material stays behind
+    }
+
+    @Test
+    fun aFailingSecondResetDoesNotHideTheBuildFailure() {
+        var resets = 0
+        val box = ResilientSecretBox(
+            build = { throw GeneralSecurityException("still broken") },
+            reset = {
+                resets += 1
+                if (resets == 2) throw IllegalStateException("reset failed")
+            },
+        )
         try {
             box.encrypt(byteArrayOf(1), byteArrayOf())
             fail()

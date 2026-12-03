@@ -104,8 +104,8 @@ export interface ProbeTarget {
   readonly port: number;
 }
 
-/** `invalid`: not an address the contract accepts. `internal`: the cloud must not be asked to knock on it (an agent checks it). `cloud`: may be probed. */
-export type ProbePlan = { readonly kind: 'invalid' } | { readonly kind: 'internal' } | { readonly kind: 'cloud'; readonly target: ProbeTarget };
+/** `invalid`: not an address the contract accepts. `internal`: the cloud must not be asked to knock on it (an agent checks it). `agentOnly`: a public host over plain http://, which only an agent checks. `cloud`: may be probed. */
+export type ProbePlan = { readonly kind: 'invalid' } | { readonly kind: 'internal' } | { readonly kind: 'agentOnly' } | { readonly kind: 'cloud'; readonly target: ProbeTarget };
 
 interface Split {
   readonly scheme: 'http' | 'https' | null;
@@ -155,14 +155,15 @@ export function probePlan(type: string, raw: string): ProbePlan {
   const port = parts.port ?? fallback;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return { kind: 'invalid' };
   const host = parts.host.toLowerCase();
-  if (parts.scheme === 'http') return { kind: 'internal' };
   const bare = host.replace(/\.$/, '');
   if (isIpLiteral(host) || host.includes(':') || isIpLiteral(`[${host}]`)) return { kind: 'internal' };
   if (bare === 'localhost' || INTERNAL_SUFFIXES.some((s) => bare.endsWith(s)) || !bare.includes('.')) return { kind: 'internal' };
   if (!isHostName(bare, false)) return { kind: 'internal' };
   // the last word on the form: what core would not accept for a cloud check is not sent to the cloud
   const core = parseBaseUrl(`https://${host}`, { via: 'cloud', onboarding: false });
-  return core.ok ? { kind: 'cloud', target: { host: bare, port } } : { kind: 'internal' };
+  if (!core.ok) return { kind: 'internal' };
+  // a public host over plain http:// is not internal, the cloud just does not probe it
+  return parts.scheme === 'http' ? { kind: 'agentOnly' } : { kind: 'cloud', target: { host: bare, port } };
 }
 
 /** The same address in a stable key (one probe per address). */
@@ -189,18 +190,19 @@ export interface HeatCell {
 }
 
 const DAY_MS = 86_400_000;
+const HEAT_DAYS = 90;
 
 /**
  * The cells of the heat map: weeks are columns, rows are Monday to Sunday (UTC, like `uptime_daily`, Q-62). A date the server did not send
  * between the first and the last day is a "none" cell; before the first day the column is padded so every row is one weekday.
  */
 export function heatCells(days: readonly { readonly date: string; readonly state: HeatCell['state'] }[]): HeatCell[] {
-  const first = days[0];
-  const last = days[days.length - 1];
-  if (first === undefined || last === undefined) return [];
+  const stamps = days.map((d) => Date.parse(`${d.date}T00:00:00Z`)).filter((t) => Number.isFinite(t));
+  if (stamps.length === 0) return [];
   const byDate = new Map(days.map((d) => [d.date, d.state]));
-  const start = Date.parse(`${first.date}T00:00:00Z`);
-  const end = Date.parse(`${last.date}T00:00:00Z`);
+  const end = Math.max(...stamps);
+  // only the 90 calendar days up to the last date: a stray old date never stretches the span
+  const start = Math.max(Math.min(...stamps), end - (HEAT_DAYS - 1) * DAY_MS);
   const cells: HeatCell[] = [];
   const lead = (new Date(start).getUTCDay() + 6) % 7;
   for (let i = 0; i < lead; i += 1) cells.push({ date: null, state: 'none' });

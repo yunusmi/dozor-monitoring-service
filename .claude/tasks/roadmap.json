@@ -2265,7 +2265,7 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "role-aware UI",
         "token shown once",
@@ -2273,8 +2273,10 @@
         "data goes through a source interface: HTTP source typed by packages/contracts orgs schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 904a6b0; on main 26 web files, 579 tests, tsc clean, production build ok"
+      ],
+      "review": "accepted in round 2; minors in T-118",
       "blockers": [],
       "retries": 0,
       "claimedBy": "gemini",
@@ -4195,7 +4197,10 @@
         "T-013"
       ],
       "owns": [
-        "packages/core/src/incidents/**"
+        "packages/core/src/incidents/**",
+        "packages/core/src/oncall/validate.ts",
+        "packages/core/src/oncall/config.ts",
+        "packages/core/src/oncall/snapshot.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -4203,7 +4208,8 @@
         "a manual trigger after the plan ended (lookup null) sets planBase = escalationLevel + 1 and takes lookupStep(snapshot, escalationLevel + 1, {planBase})",
         "every lookup passes planBase",
         "the stale Q-56 text in incidents/escalation.ts item 6 updated (Q-56 = A, copy at open)",
-        "tests"
+        "tests",
+        "T-013 step 2 review round 2 minors (packages/core/src/oncall, add to owns when taken): validatePolicy turns any invalid_policy from the copy into an issue at e.field (sparse in-memory arrays); the zones test title says 3 zones or the range covers Lord Howe; config.ts says the CHECK lives in T-023 (octet_length(col::text) <= 65536); snapshot ids [A-Za-z0-9_-]{1,64}: note in the API contracts (zod) that ids stay in that alphabet"
       ],
       "evidence": [],
       "review": null,
@@ -4234,6 +4240,32 @@
         "leave the company refused for the last owner",
         "UI-first against packages/contracts with a fake source",
         "RU and EN, both themes, widths 1440/768/390"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-118",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web team: review round 2 minors (found during the T-065 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-065"
+      ],
+      "owns": [
+        "apps/web/src/features/team/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
+        "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
+        "ScopeDialog compares scopes as sets"
       ],
       "evidence": [],
       "review": null,

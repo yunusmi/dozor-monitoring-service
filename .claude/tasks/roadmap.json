@@ -3260,11 +3260,15 @@
         "apps/android/app/src/main/java/dev/dozor/services/**",
         "apps/android/app/src/main/java/dev/dozor/oncall/**",
         "apps/android/app/src/main/java/dev/dozor/profile/**",
-        "apps/android/app/src/main/java/dev/dozor/widgets/**"
+        "apps/android/app/src/main/java/dev/dozor/widgets/**",
+        "apps/android/app/src/main/java/dev/dozor/incidents/**",
+        "apps/android/app/src/test/**",
+        "apps/android/app/src/testDemo/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "screens match the mockups"
+        "screens match the mockups",
+        "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import"
       ],
       "evidence": [],
       "review": null,
@@ -4140,7 +4144,7 @@
         "T-015: typed error for out-of-range dates verified or added",
         "T-019 review round 2 test nits: oncall/zone.test.ts:12 expects OnCallError; the last LRU loop in time.test.ts compares against a value computed before the evictions; the Kelvin sign written as K in the four tests"
       ],
-      "evidence": "branch: 1121 core tests, lint, typecheck (reviewer); merge and main check by the orchestrator",
+      "evidence": "merged 7f94654; on main 1121 core tests, core and web typecheck clean; full web suite re-run after the merge",
       "review": "accepted (Kelvin escapes verified, no weakened assertions); minors in T-129 and T-130",
       "blockers": [],
       "retries": 0,

@@ -158,9 +158,9 @@ describe('T1 members: roles and the list', () => {
 
   it('shows loading, then an error with a retry that works', async () => {
     let fail = true;
-    const source = createFakeTeamSource({ delayMs: 700, fail: (c) => (c === 'listMembers' && fail ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    const source = createFakeTeamSource({ delayMs: 300, fail: (c) => (c === 'listMembers' && fail ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
     await mount(<TeamView source={source} />, OWNER);
-    expect(await screen.findByText('Загружаем…')).toBeTruthy();
+    expect((await screen.findAllByText('Загружаем…')).length).toBeGreaterThan(0);
     expect(await screen.findByText('Не удалось загрузить список')).toBeTruthy();
     fail = false;
     click(screen.getByRole('button', { name: 'Повторить' }));

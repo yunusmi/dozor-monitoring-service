@@ -1,3 +1,4 @@
+import { canonicalTimeZone, isValidTimeZone as isZone, wallClockMs, zoneOffsetMs } from '../time/index.ts';
 import type { Issue } from './types.ts';
 
 // 5-field cron (minute hour day-of-month month day-of-week): lists, ranges, steps, month and weekday names.
@@ -172,61 +173,19 @@ export function isDstPolicy(value: unknown): value is DstPolicy {
 }
 
 const DAY_MS = 86_400_000;
-const MAX_CACHED_ZONES = 32;
-const formatters = new Map<string, Intl.DateTimeFormat>();
 
-function formatterFor(timeZone: string): Intl.DateTimeFormat {
-  if (typeof timeZone !== 'string' || timeZone.length === 0 || timeZone.length > 64) {
-    throw new RangeError('time zone must be a non-empty name');
-  }
-  // Intl names are case-insensitive: one cache entry per spelling would let callers fill the cache
-  const key = timeZone.toLowerCase();
-  let f = formatters.get(key);
-  if (f === undefined) {
-    f = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric',
-    });
-    if (formatters.size >= MAX_CACHED_ZONES) {
-      const oldest = formatters.keys().next();
-      if (!oldest.done) formatters.delete(oldest.value);
-    }
-    formatters.set(key, f);
-  }
-  return f;
-}
-
-// The name Intl resolves a zone to (the form to store), or null when it is not a zone.
-export function canonicalTimeZone(timeZone: unknown): string | null {
-  if (typeof timeZone !== 'string') return null;
-  try {
-    return formatterFor(timeZone).resolvedOptions().timeZone;
-  } catch {
-    return null;
-  }
-}
-
-export function isValidTimeZone(timeZone: unknown): boolean {
-  return canonicalTimeZone(timeZone) !== null;
-}
-
-// Local wall clock of an instant, as if it were UTC.
 function wallClock(timeZone: string, ms: number): number {
-  const v: Record<string, number> = {};
-  for (const p of formatterFor(timeZone).formatToParts(new Date(ms))) {
-    if (p.type !== 'literal') v[p.type] = Number(p.value);
-  }
-  return Date.UTC(v['year'] ?? 0, (v['month'] ?? 1) - 1, v['day'] ?? 1, (v['hour'] ?? 0) % 24, v['minute'] ?? 0, v['second'] ?? 0);
+  return wallClockMs(ms, timeZone);
 }
 
 function offsetAt(timeZone: string, ms: number): number {
-  return wallClock(timeZone, ms) - Math.floor(ms / 1000) * 1000;
+  return zoneOffsetMs(ms, timeZone);
+}
+
+export { canonicalTimeZone };
+
+export function isValidTimeZone(timeZone: unknown): boolean {
+  return isZone(timeZone);
 }
 
 // The UTC offsets of a local day. `at` is the first instant with the offset `after`; on a day without a transition
@@ -377,7 +336,10 @@ export function previousFire(schedule: CronSchedule, timeZone: string, atOrBefor
     if (w < limit || (best !== null && w < foundAt - EXTRA_DAYS * DAY_MS)) break;
     const day = dayOf(w);
     let cand: number | null = null;
-    for (const m of schedule.timesOfDay.toReversed()) {
+    // descending without toReversed(): ES2023 array methods are not in the browser target
+    for (let i = schedule.timesOfDay.length - 1; i >= 0; i--) {
+      const m = schedule.timesOfDay[i];
+      if (m === undefined) continue;
       for (const t of firesAt(day, m, dst)) if (t <= atOrBeforeMs && (cand === null || t > cand)) cand = t;
       if (cand !== null && day.at === null) break;
     }

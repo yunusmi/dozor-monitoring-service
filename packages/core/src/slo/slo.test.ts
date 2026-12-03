@@ -630,25 +630,25 @@ test('status page: unknown data is a matter of one component, maintenance is sho
   assert.equal(p.state, 'major_outage');
   assert.equal(pageState(comps.slice(0, 2), [], policy).state, 'degraded');
   // a component without its own data field is an error, not "no incidents"
-  throwsCode(() => pageState(JSON.parse('[{"id":"a","serviceIds":["s1"]}]'), [], policy), 'invalid_input');
+  throwsCode(() => pageState(JSON.parse('[{"id":"a","serviceIds":["s1"]}]') as never, [], policy), 'invalid_input');
 });
 
 test('status page: unknown severity, override and bad policy are typed errors', () => {
   const c = { id: 'a', serviceIds: ['s1'] };
-  const bad: OpenIncident = JSON.parse('{"serviceIds":["s1"],"severity":"urgent"}');
+  const bad = JSON.parse('{"serviceIds":["s1"],"severity":"urgent"}') as OpenIncident;
   throwsCode(() => componentState(c, [bad], [], policy), 'unknown_severity');
-  const badElsewhere: OpenIncident = JSON.parse('{"serviceIds":["zzz"],"severity":"urgent"}');
+  const badElsewhere = JSON.parse('{"serviceIds":["zzz"],"severity":"urgent"}') as OpenIncident;
   throwsCode(() => componentState(c, [badElsewhere], [], policy), 'unknown_severity');
-  const badOverride: OpenIncident = JSON.parse('{"serviceIds":["s1"],"severity":"warning","stateOverride":"on_fire"}');
+  const badOverride = JSON.parse('{"serviceIds":["s1"],"severity":"warning","stateOverride":"on_fire"}') as OpenIncident;
   throwsCode(() => componentState(c, [badOverride], [], policy), 'unknown_state');
-  const badOverrideElsewhere: OpenIncident = JSON.parse('{"serviceIds":["zzz"],"severity":"warning","stateOverride":"on_fire"}');
+  const badOverrideElsewhere = JSON.parse('{"serviceIds":["zzz"],"severity":"warning","stateOverride":"on_fire"}') as OpenIncident;
   throwsCode(() => componentState(c, [badOverrideElsewhere], [], policy), 'unknown_state');
-  throwsCode(() => worstState(JSON.parse('["on_fire"]'), policy), 'unknown_state');
-  const noRank: StatusPolicy = JSON.parse('{"ranks":{"operational":0},"warning":"degraded","criticalPartial":"degraded","criticalFull":"degraded","noServices":"degraded","noData":"degraded","noDataDuringMaintenance":"degraded"}');
+  throwsCode(() => worstState(JSON.parse('["on_fire"]') as never, policy), 'unknown_state');
+  const noRank = JSON.parse('{"ranks":{"operational":0},"warning":"degraded","criticalPartial":"degraded","criticalFull":"degraded","noServices":"degraded","noData":"degraded","noDataDuringMaintenance":"degraded"}') as StatusPolicy;
   throwsCode(() => worstState([], noRank), 'invalid_policy');
-  const badState: StatusPolicy = JSON.parse(JSON.stringify({ ...policy, warning: 'meh' }));
+  const badState = JSON.parse(JSON.stringify({ ...policy, warning: 'meh' })) as StatusPolicy;
   throwsCode(() => componentState(c, [], [], badState), 'unknown_state');
-  const fracRank: StatusPolicy = JSON.parse(JSON.stringify({ ...policy, ranks: { ...policy.ranks, degraded: 1.5 } }));
+  const fracRank = JSON.parse(JSON.stringify({ ...policy, ranks: { ...policy.ranks, degraded: 1.5 } })) as StatusPolicy;
   throwsCode(() => worstState([], fracRank), 'invalid_policy');
 });
 

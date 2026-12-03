@@ -1,71 +1,12 @@
 // Wall-clock arithmetic in an IANA time zone, built on Intl only. All instants are epoch milliseconds.
+import { DAY, HOUR, MINUTE, floorDiv, isIntIn, isValidTimeZone, mod, zoneOffsetMs } from '../time/index.ts';
 import { OnCallError } from './errors.ts';
 
-export const MINUTE = 60_000;
-export const HOUR = 3_600_000;
-export const DAY = 86_400_000;
+export { DAY, HOUR, MINUTE, floorDiv, isIntIn, isValidTimeZone, mod, zoneOffsetMs };
 
 /** Days (since 1970-01-01) for which wall-clock arithmetic is defined: 1970..9999 and a margin for shifts that straddle the ends. */
 const MIN_DAY = -10_000;
 const MAX_DAY = 2_950_000;
-
-/** Zone names are case-insensitive, so the number of spellings is not bounded by the number of zones. */
-const MAX_FORMATTERS = 1000;
-
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatter(timeZone: string): Intl.DateTimeFormat {
-  let f = formatters.get(timeZone);
-  if (!f) {
-    f = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric',
-    });
-    if (formatters.size >= MAX_FORMATTERS) formatters.clear();
-    formatters.set(timeZone, f);
-  }
-  return f;
-}
-
-/** A missing zone is invalid: Intl would silently take the zone of the host. */
-export function isValidTimeZone(timeZone: unknown): timeZone is string {
-  if (typeof timeZone !== 'string') return false;
-  try {
-    formatter(timeZone);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Offset of the zone from UTC at an instant, in ms (positive east of Greenwich). */
-export function zoneOffsetMs(ms: number, timeZone: string): number {
-  const p: Record<string, number> = {};
-  for (const part of formatter(timeZone).formatToParts(ms)) {
-    if (part.type !== 'literal') p[part.type] = Number(part.value);
-  }
-  const asUtc = Date.UTC(p['year'] ?? 1970, (p['month'] ?? 1) - 1, p['day'] ?? 1, p['hour'] ?? 0, p['minute'] ?? 0, p['second'] ?? 0);
-  return asUtc - Math.floor(ms / 1000) * 1000;
-}
-
-/** A safe integer within [min, max]; false for NaN, infinities, fractions and everything that is not a number. */
-export function isIntIn(x: unknown, min: number, max: number): x is number {
-  return typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
-}
-
-export function floorDiv(a: number, b: number): number {
-  return Math.floor(a / b);
-}
-
-export function mod(a: number, b: number): number {
-  return ((a % b) + b) % b;
-}
 
 /** Offsets of one zone, remembered for the duration of one computation: many instants of a year cost a lookup per day. */
 export interface Zone {

@@ -120,7 +120,7 @@ test('fast path agrees with a minute-by-minute oracle around transitions', () =>
 
 test('`* * * * *` is cheap: a constant number of Intl calls and no scan of the day', () => {
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = (proto as { formatToParts: (this: Intl.DateTimeFormat, date?: Date | number) => Intl.DateTimeFormatPart[] }).formatToParts;
   let calls = 0;
   proto.formatToParts = function (this: Intl.DateTimeFormat, date?: Date | number) {
     calls++;
@@ -214,7 +214,7 @@ test('parse rejects the usual malformed numbers', () => {
 // Counts the Intl formatting calls (the cost of a time zone) made by `run`.
 function intlCalls(run: () => void): number {
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = (proto as { formatToParts: (this: Intl.DateTimeFormat, date?: Date | number) => Intl.DateTimeFormatPart[] }).formatToParts;
   let calls = 0;
   proto.formatToParts = function (this: Intl.DateTimeFormat, date?: Date | number) {
     calls++;
@@ -359,9 +359,9 @@ test('a fire moved past midnight is compared with the fires of the next day (Pyo
   assert.equal(iso(prev(s, 'Asia/Pyongyang', utc(2018, 5, 4, 15, 14))), '2018-05-04T15:00:00.000Z');
 });
 
-test('the formatter cache keeps 32 zones, drops the oldest one and knows a zone by any spelling', () => {
-  const zones = Intl.supportedValuesOf('timeZone').filter((z) => z.startsWith('America/')).slice(0, 33);
-  assert.equal(zones.length, 33);
+test('the formatter cache keeps 128 zones (LRU) and knows a zone by any ASCII spelling', () => {
+  const zones = Intl.supportedValuesOf('timeZone');
+  assert.ok(zones.length >= 300);
   const Original = Intl.DateTimeFormat;
   let created = 0;
   const Counting = new Proxy(Original, {
@@ -377,16 +377,26 @@ test('the formatter cache keeps 32 zones, drops the oldest one and knows a zone 
   };
   Object.defineProperty(Intl, 'DateTimeFormat', { value: Counting, configurable: true, writable: true });
   try {
-    for (let i = 0; i < 33; i++) use([`Etc/GMT-${i % 13}`]);
-    use(zones.slice(0, 32).map((z) => z.toUpperCase()));
-    assert.equal(use(zones.slice(0, 32)), 0, '32 zones are kept, whatever the spelling');
-    assert.equal(use(zones.slice(32)), 1, 'the 33rd is new');
-    assert.equal(use(zones.slice(1)), 0, 'the others are still there');
-    assert.equal(use(zones.slice(0, 1)), 1, 'the oldest one was dropped');
-    assert.equal(use(zones.slice(2)), 0, 'one zone in, one zone out');
+    use(zones.slice(200, 328)); // flush whatever earlier tests left
+    use(zones.slice(0, 128));
+    assert.equal(use(zones.slice(0, 128).map((z) => z.toUpperCase())), 0, '128 zones are kept, whatever the spelling');
+    use(zones.slice(0, 1)); // the oldest one is used again: it is the newest now
+    assert.equal(use(zones.slice(128, 129)), 1, 'the 129th is new');
+    assert.equal(use(zones.slice(0, 1)), 0, 'a used zone survives');
+    assert.equal(use(zones.slice(2, 129)), 0, 'the others are still there');
+    assert.equal(use(zones.slice(1, 2)), 1, 'the least recently used one was dropped');
   } finally {
     Object.defineProperty(Intl, 'DateTimeFormat', { value: Original, configurable: true, writable: true });
   }
+});
+
+test('a Kelvin-sign spelling of a zone stays invalid, cold or cached', () => {
+  const kelvin = 'Asia/ToKyo';
+  assert.equal(isValidTimeZone(kelvin), false);
+  assert.ok(isValidTimeZone('Asia/Tokyo'));
+  assert.equal(isValidTimeZone(kelvin), false);
+  assert.equal(nextFire(sched('0 9 * * *'), 'Asia/Tokyo', utc(2026, 11, 30, 12), SHIFT) !== null, true);
+  assert.throws(() => nextFire(sched('0 9 * * *'), kelvin, utc(2026, 11, 30, 12), SHIFT), RangeError);
 });
 
 test('the DST policy is checked, not assumed', () => {

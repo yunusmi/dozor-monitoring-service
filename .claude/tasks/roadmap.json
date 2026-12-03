@@ -1419,7 +1419,8 @@
         "MFA challenge error carries attempts_left as a structured field (add it to packages/contracts), the web reads it instead of parsing the message (T-036 review)",
         "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)",
         "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)",
-        "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)"
+        "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)",
+        "the mobile session carries the company reference (or GET /orgs lists the member companies) so the iOS and Android apps can load /orgs/{org}/members and show colleague names on the on-call screens (T-102 review: today they show placeholders)"
       ],
       "evidence": [],
       "review": null,
@@ -3277,7 +3278,8 @@
         "apps/android/app/src/main/res/**",
         "apps/android/app/src/demo/**",
         "apps/android/app/src/live/**",
-        "apps/android/README.md"
+        "apps/android/README.md",
+        "apps/android/app/src/main/AndroidManifest.xml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

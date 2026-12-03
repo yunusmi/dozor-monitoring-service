@@ -1,0 +1,31 @@
+/* X1 + M13. Tokens only; healthy is grey and quiet, accent only in a problem banner. The QR is the one fixed black on white (scanners). */
+.profile-page { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px 28px; align-content: start; max-width: 1100px; }
+.profile-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; }
+.profile-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.profile-title { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: normal; }
+.profile-sub { font-size: 13px; color: var(--color-neutral-400); overflow-wrap: anywhere; }
+.profile-main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.profile-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.profile-block { display: flex; flex-direction: column; gap: 10px; }
+.profile-card { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 18px; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-sm); }
+.profile-kicker { margin: 0; font-size: 11px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--color-neutral-400); }
+.profile-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--color-neutral-300); }
+.profile-meta { margin: 0; font-size: 12px; line-height: 1.5; color: var(--color-neutral-400); }
+.profile-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.profile-contact { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-surface); font-size: 13px; color: var(--color-neutral-300); }
+.profile-contact-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.profile-rules { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.profile-rule { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; align-items: center; font-size: 13px; }
+.profile-rule-when { color: var(--color-neutral-300); }
+.profile-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.profile-qr-box { padding: 0; line-height: 0; border-radius: var(--radius-md); overflow: hidden; max-width: 100%; }
+.profile-qr { display: block; max-width: 100%; height: auto; }
+.profile-snooze { display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 1023px) {
+  .profile-page { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .profile-rule { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .profile-card { padding: 14px; }
+}

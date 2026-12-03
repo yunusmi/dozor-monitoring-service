@@ -42,7 +42,7 @@ class SessionCodec(
 
 /**
  * Builds the real box lazily. If building fails (the Keystore key was lost or invalidated, the keyset file is corrupt)
- * it calls [reset] to wipe the old key material and builds once more. Whatever was encrypted before is then unreadable,
+ * it calls [reset] to wipe the old key material and builds once more (a second failure resets again before it propagates). Whatever was encrypted before is then unreadable,
  * which the store treats as "signed out". A second failure propagates: nothing is ever stored unencrypted.
  */
 class ResilientSecretBox(
@@ -54,7 +54,17 @@ class ResilientSecretBox(
             build()
         } catch (e: Exception) {
             reset()
-            build()
+            try {
+                build()
+            } catch (second: Exception) {
+                // Leave no half-built key material behind: the next attempt (a later call) starts from scratch.
+                try {
+                    reset()
+                } catch (ignored: Exception) {
+                    // the second failure is the one worth reporting
+                }
+                throw second
+            }
         }
     }
 

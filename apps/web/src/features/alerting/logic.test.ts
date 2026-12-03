@@ -232,7 +232,9 @@ describe('G2 numbers and newer servers', () => {
     expect(o.thresholds.cpu).toEqual({ warning: '', critical: '5' });
     expect(checkDraft(o, o).count).toBe(0);
     expect(canSave(odd, o, checkDraft(o, o))).toBe(true);
-    expect(checkDraft({ ...o, thresholds: { ...o.thresholds, cpu: { warning: '', critical: '7' } } }, o).count).toBe(0);
+    // an EDITED row with a critical level and no warning would never fire (core: no_data): refused
+    expect(checkDraft({ ...o, thresholds: { ...o.thresholds, cpu: { warning: '', critical: '7' } } }, o).thresholds.cpu?.warning?.code).toBe('required');
+    expect(checkDraft({ ...o, thresholds: { ...o.thresholds, cpu: { warning: '3', critical: '5' } } }, o).count).toBe(0);
     expect(checkDraft({ ...base, thresholds: { ...base.thresholds, disk: { warning: '', critical: '95' } } }, base).thresholds.disk?.warning?.code).toBe('required');
   });
 
@@ -265,6 +267,11 @@ describe('N5 what the recipient sees', () => {
     let depth = 0;
     for (let n: unknown = deep[0]; typeof n === 'object' && n !== null && 'children' in n; n = (n as { children: unknown[] }).children[0]) depth++;
     expect(depth).toBeLessThanOrEqual(21);
+  });
+
+  it('a block opens after a paragraph ends: no list inside a <p>', () => {
+    const nodes = toPreviewNodes('<p>a<ul><li>x</li></ul>b</p>');
+    expect(nodes.map((n) => (typeof n === 'string' ? n : n.tag))).toEqual(['p', 'ul', 'b']);
   });
 
   it('line and column are 1-based', () => {

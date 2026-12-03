@@ -382,12 +382,14 @@ describe('a save that is still running when the user moves on', () => {
     await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toContain('{{service.name}}'); });
     type(screen.getByRole('textbox', { name: 'Текст шаблона' }), 'email draft');
     gate.resolve({ event: 'warning', channel: 'telegram', body: 'first {{cause}}', updated_at: '2026-12-03T00:00:00Z' });
-    await screen.findByText('Сохранено.');
-    // Email is untouched by the answer
-    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toBe('email draft');
-    // Telegram keeps the text typed after the send (still a draft), not the sent one
+    // the notice belongs to Telegram, the pair that was saved
     fireEvent.click(screen.getByRole('radio', { name: 'Telegram' }));
+    await screen.findByText('Сохранено.');
+    // Telegram keeps the text typed after the send (still a draft), not the sent one
     await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toBe('first {{cause}} more'); });
+    // Email is untouched by the answer
+    fireEvent.click(screen.getByRole('radio', { name: 'Email' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toBe('email draft'); });
   });
 
   it('N5: the unknown-outcome banner stays on its own pair', async () => {
@@ -489,7 +491,7 @@ describe('G2 newer server', () => {
     expect(Object.keys(put.mock.calls[0]?.[0].defaults.thresholds ?? {}).sort()).toEqual(['http', 'kafka', 'node', 'rabbitmq', 'ssl']);
   });
 
-  it('a saved level without a warning (null) does not force "required"', async () => {
+  it('a saved level without a warning (null) stays valid untouched; an edited row without a warning is refused', async () => {
     const { parseRules } = await import('./contract');
     const { fakeRules } = await import('./fake');
     const base = fakeRules();
@@ -501,5 +503,31 @@ describe('G2 newer server', () => {
     expect(screen.queryByText('Укажите значение')).toBeNull();
     type(screen.getByRole('textbox', { name: 'Диск: Warning' }), '75');
     expect(screen.getByRole('button', { name: 'Сохранить' }).hasAttribute('disabled')).toBe(false);
+    type(screen.getByRole('textbox', { name: 'CPU: Critical' }), '7');
+    expect(screen.getByText('Укажите значение')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Сохранить' }).hasAttribute('disabled')).toBe(true);
+  });
+});
+
+describe('N5 notice and nesting', () => {
+  it('the "Сохранено." notice belongs to its pair', async () => {
+    await open('templates');
+    type(await screen.findByRole('textbox', { name: 'Текст шаблона' }), 'x {{cause}}');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await screen.findByText('Сохранено.');
+    fireEvent.click(screen.getByRole('radio', { name: 'Email' }));
+    await waitFor(() => { expect(screen.queryByText('Сохранено.')).toBeNull(); });
+    fireEvent.click(screen.getByRole('radio', { name: 'Telegram' }));
+    await screen.findByText('Сохранено.');
+  });
+
+  it('an email with a list inside a paragraph renders without DOM nesting warnings', async () => {
+    const spy = vi.spyOn(console, 'error');
+    await open('templates');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Email' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toContain('service.name'); });
+    type(screen.getByRole('textbox', { name: 'Текст шаблона' }), '<p>Hi<ul><li>{{service.name}}</li></ul></p>');
+    await waitFor(() => { expect(document.querySelector('.al-msg li')?.textContent).toBe('gateway'); });
+    expect(spy.mock.calls.filter((c) => String(c[0]).includes('cannot be a descendant') || String(c[0]).includes('validateDOMNesting'))).toEqual([]);
   });
 });

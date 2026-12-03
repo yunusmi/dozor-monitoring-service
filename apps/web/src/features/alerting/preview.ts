@@ -81,6 +81,7 @@ const TAGS: Readonly<Record<string, PreviewTag>> = {
   blockquote: 'blockquote', p: 'p', br: 'br', ul: 'ul', ol: 'ol', li: 'li', h1: 'h1', h2: 'h2', h3: 'h3', a: 'link', 'tg-spoiler': 'spoiler', span: 'spoiler',
 };
 const MAX_DEPTH = 20;
+const BLOCKS: ReadonlySet<PreviewTag> = new Set<PreviewTag>(['ul', 'ol', 'pre', 'blockquote', 'p', 'h1', 'h2', 'h3']);
 const MAX_NODES = 5000;
 
 const ENTITY = /^&(?:(amp|lt|gt|quot)|#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6}));/;
@@ -123,6 +124,8 @@ export function toPreviewNodes(markup: string): PreviewNode[] {
           current.push({ tag, children: [] });
           count++;
         } else if (stack.length < MAX_DEPTH) {
+          // as HTML does: a block opens after a paragraph ends, so a list never sits inside a <p> (invalid nesting)
+          if (BLOCKS.has(tag) && stack[stack.length - 1]?.tag === 'p') { stack.pop(); current = stack[stack.length - 1]?.children ?? root; }
           const node = { tag, children: [] as PreviewNode[] };
           current.push(node);
           count++;

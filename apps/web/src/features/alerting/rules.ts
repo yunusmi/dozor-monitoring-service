@@ -136,8 +136,8 @@ export function checkDraft(draft: RulesDraft, original: RulesDraft): RulesErrors
     const critEmpty = norm(row.critical) === '';
     const warning = parseDecimal(row.warning);
     const critical = critEmpty ? null : parseDecimal(row.critical);
-    // the contract allows no warning level (null); a level that was saved may not be cleared by accident
-    if (warnEmpty ? norm(was.warning) !== '' : warning === null) errors.warning = { code: warnEmpty ? 'required' : 'notNumber' };
+    // an edited row needs a warning: without one the threshold never fires (core: no_data). An untouched stored null stays as it is (skipped above)
+    if (warnEmpty ? true : warning === null) errors.warning = { code: warnEmpty ? 'required' : 'notNumber' };
     if (!critEmpty && critical === null) errors.critical = { code: 'notNumber' };
     for (const [field, v] of [['warning', warning], ['critical', critical]] as const) {
       if (v !== null && v > LEVEL_MAX) errors[field] = { code: 'outOfRange', min: 0, max: LEVEL_MAX };

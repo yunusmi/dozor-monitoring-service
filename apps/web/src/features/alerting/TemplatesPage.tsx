@@ -131,7 +131,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
   const [channel, setChannel] = useState<TemplateChannel>('telegram');
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [problems, setProblems] = useState<Readonly<Record<string, SaveProblem>>>({});
-  const [notice, setNotice] = useState('');
+  const [notices, setNotices] = useState<Readonly<Record<string, string>>>({});
   const area = useRef<HTMLTextAreaElement>(null);
   const bodyId = useId();
   const key = queryKey(scope, 'templates', event, channel);
@@ -149,7 +149,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
 
   const setBody = (next: string): void => {
     setProblems((p) => without(p, pair));
-    setNotice('');
+    setNotices((n) => without(n, pair));
     setDrafts((d) => (next === saved ? without(d, pair) : { ...without(d, pair), [pair]: next }));
   };
 
@@ -162,7 +162,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
       // the draft goes only if it is still what was sent; text typed meanwhile stays
       setDrafts((d) => (d[at] === v.body ? without(d, at) : d));
       setProblems((p) => without(p, at));
-      setNotice(t('saved'));
+      setNotices((n) => ({ ...n, [at]: t('saved') }));
     },
     onError: async (error, v) => {
       const at = pairKey(v.event, v.channel);
@@ -185,7 +185,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
       </PageHead>
       {!rights.canEdit && <p className="al-quiet">{t('readOnlyNote')}</p>}
       {problem !== null && <SaveFailure problem={problem} />}
-      <div role="status" className="al-notice">{notice}</div>
+      <div role="status" className="al-notice">{notices[pair] ?? ''}</div>
 
       <div className="al-tpl">
         <Card kicker={t('kTemplates')} className="al-card al-tpl-list">
@@ -194,7 +194,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
               const changed = Object.keys(drafts).some((k) => k.startsWith(`${ev}/`));
               return (
                 <li key={ev}>
-                  <button type="button" className="al-tpl-item" aria-current={ev === event ? 'true' : undefined} onClick={() => { setEvent(ev); setNotice(''); }}>
+                  <button type="button" className="al-tpl-item" aria-current={ev === event ? 'true' : undefined} onClick={() => { setEvent(ev); }}>
                     {t(`ev_${ev}`)}{changed && <span className="al-quiet"> · {t('changed')}</span>}
                   </button>
                 </li>
@@ -208,7 +208,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
             label={t('tplChannel')}
             value={channel}
             options={TEMPLATE_CHANNELS.map((c) => ({ value: c, label: t(`type_${c}`) }))}
-            onChange={(v) => { if (isTemplateChannel(v)) { setChannel(v); setNotice(''); } }}
+            onChange={(v) => { if (isTemplateChannel(v)) { setChannel(v); } }}
           />
           <p className="al-quiet">{t('webhookNote')}</p>
           {query.isPending ? <Loading /> : query.isError ? <LoadError onRetry={() => { void query.refetch(); }} /> : (

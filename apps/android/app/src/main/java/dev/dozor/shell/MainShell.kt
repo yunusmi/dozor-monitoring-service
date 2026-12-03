@@ -42,6 +42,15 @@ import dev.dozor.core.design.DozorTextButton
 import dev.dozor.core.design.DozorTopBar
 import dev.dozor.core.design.Kicker
 import dev.dozor.core.design.contentWidth
+import dev.dozor.incidents.IncidentDetailScreen
+import dev.dozor.incidents.IncidentDetailViewModel
+import dev.dozor.incidents.IncidentsListScreen
+import dev.dozor.incidents.IncidentsListViewModel
+import dev.dozor.incidents.IncidentsRepository
+import dev.dozor.incidents.RejectionsDialog
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 enum class MainTab(@StringRes val label: Int, @DrawableRes val icon: Int) {
     Incidents(R.string.tab_incidents, R.drawable.ph_siren),
@@ -55,17 +64,41 @@ enum class MainTab(@StringRes val label: Int, @DrawableRes val icon: Int) {
  * indicator is the 64x32 pill) and system Back. Everything but Profile is a placeholder until its task lands.
  */
 @Composable
-fun MainShell(user: ApiUser, onOpenMfaSetup: () -> Unit, onSignOut: () -> Unit) {
+fun MainShell(
+    user: ApiUser,
+    incidents: IncidentsRepository,
+    clock: () -> Long,
+    onOpenMfaSetup: () -> Unit,
+    onSignOut: () -> Unit,
+) {
     val c = Dozor.colors
     var tabName by rememberSaveable { mutableStateOf(MainTab.Incidents.name) }
     val tab = MainTab.valueOf(tabName)
+    // The incident that is open on the Incidents tab (D4): its id and number (for the top bar before it has loaded).
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var openNumber by rememberSaveable { mutableIntStateOf(0) }
+    val inDetail = tab == MainTab.Incidents && openId != null
     BackHandler(enabled = tab != MainTab.Incidents) { tabName = MainTab.Incidents.name }
+
+    val queued by incidents.queued.collectAsState()
+    val rejections by incidents.rejections.collectAsState()
+    if (rejections.isNotEmpty()) {
+        val shown = rejections
+        RejectionsDialog(shown, onDismiss = { incidents.consumeRejections(shown.map { it.key }.toSet()) })
+    }
 
     Scaffold(
         containerColor = c.bg,
-        topBar = { DozorTopBar(stringResource(tab.label), Modifier.background(c.bg).statusBarsPadding()) },
+        topBar = {
+            val title = if (inDetail) stringResource(R.string.incident_number, openNumber) else stringResource(tab.label)
+            DozorTopBar(
+                title,
+                Modifier.background(c.bg).statusBarsPadding(),
+                onBack = if (inDetail) ({ openId = null }) else null,
+            )
+        },
         bottomBar = {
-            NavigationBar(containerColor = c.surface, contentColor = c.text) {
+            if (!inDetail) NavigationBar(containerColor = c.surface, contentColor = c.text) {
                 MainTab.entries.forEach { item ->
                     NavigationBarItem(
                         selected = item == tab,
@@ -86,7 +119,29 @@ fun MainShell(user: ApiUser, onOpenMfaSetup: () -> Unit, onSignOut: () -> Unit) 
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.contentWidth().fillMaxWidth().padding(horizontal = DozorSpacing.s6)) {
-                if (tab == MainTab.Profile) ProfileTab(user, onOpenMfaSetup, onSignOut) else Placeholder(tab)
+                when (tab) {
+                    MainTab.Profile -> ProfileTab(user, onOpenMfaSetup, onSignOut)
+                    MainTab.Incidents -> {
+                        val id = openId
+                        if (id != null) {
+                            val vm = viewModel<IncidentDetailViewModel>(
+                                key = "incident-${user.id}-$id",
+                                factory = factory { IncidentDetailViewModel(incidents, id) },
+                            )
+                            IncidentDetailScreen(vm, user.id, clock, onBack = { openId = null })
+                        } else {
+                            val vm = viewModel<IncidentsListViewModel>(
+                                key = "incidents-list-${user.id}",
+                                factory = factory { IncidentsListViewModel(incidents, user.id) },
+                            )
+                            IncidentsListScreen(vm, user.id, clock, queued.size, onOpen = {
+                                openNumber = it.number
+                                openId = it.id
+                            })
+                        }
+                    }
+                    else -> Placeholder(tab)
+                }
             }
         }
     }

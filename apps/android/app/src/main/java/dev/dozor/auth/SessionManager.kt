@@ -26,6 +26,18 @@ sealed interface SessionState {
 }
 
 /**
+ * Hears about the life of a session, always one call at a time and in order (the session mutex serializes them).
+ * The offline action queue uses it to bind itself to the session owner and to close on sign-out or expiry.
+ */
+interface SessionObserver {
+    /** A session is now active: restored from storage, or just adopted after a sign-in. [region] is the wire name or null. */
+    suspend fun started(region: String?, userId: String)
+
+    /** The session is over (sign-out, a dead refresh token). Local tokens are already gone. Must not throw. */
+    suspend fun ended()
+}
+
+/**
  * Owns the tokens: storage, expiry, refresh (one at a time) and sign-out.
  * The API client asks it for the access token and tells it when a token was rejected.
  *
@@ -36,6 +48,7 @@ class SessionManager(
     private val store: TokenStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val observer: SessionObserver? = null,
 ) {
     private val mutex = Mutex()
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
@@ -48,9 +61,12 @@ class SessionManager(
 
     /** Reads the store once at start-up. */
     suspend fun restore() {
-        val stored = store.read()
-        activeRegion = stored?.region
-        _state.value = if (stored == null) SessionState.SignedOut else SessionState.SignedIn(stored.toUser())
+        mutex.withLock {
+            val stored = store.read()
+            activeRegion = stored?.region
+            if (stored != null) notifyStarted(stored.region, stored.userId)
+            _state.value = if (stored == null) SessionState.SignedOut else SessionState.SignedIn(stored.toUser())
+        }
     }
 
     /** Takes over a session just issued by sign-in, sign-up confirmation or the second factor. */
@@ -58,6 +74,7 @@ class SessionManager(
         mutex.withLock {
             store.write(session.toStored(region))
             activeRegion = region
+            notifyStarted(region, session.user.id)
             _state.value = SessionState.SignedIn(session.user)
         }
     }
@@ -109,15 +126,16 @@ class SessionManager(
         // Everything happens inside NonCancellable, including the launch of the revoke: a cancelled caller would
         // otherwise get a CancellationException when withContext returns and skip whatever came after it.
         withContext(NonCancellable) {
-            val refreshToken = mutex.withLock {
+            val ended = mutex.withLock {
                 val stored = store.read()
                 endLocally()
-                stored?.refreshToken
+                stored
             }
-            if (refreshToken != null) {
+            if (ended != null) {
                 appScope.launch {
                     try {
-                        source.logout(refreshToken)
+                        // The revoke goes to the region of the session that just ended; activeRegion is already null here.
+                        source.logout(ended.refreshToken, ended.region)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -129,11 +147,29 @@ class SessionManager(
     }
 
     private suspend fun endLocally() {
+        // NonCancellable: a cancelled caller must still finish the local clear and the observer's clean-up.
+        withContext(NonCancellable) {
+            try {
+                store.clear()
+            } finally {
+                activeRegion = null
+                _state.value = SessionState.SignedOut
+                try {
+                    observer?.ended()
+                } catch (e: Exception) {
+                    // clean-up of the observer must never keep the user signed in
+                }
+            }
+        }
+    }
+
+    private suspend fun notifyStarted(region: String?, userId: String) {
         try {
-            store.clear()
-        } finally {
-            activeRegion = null
-            _state.value = SessionState.SignedOut
+            observer?.started(region, userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // a failing observer (a queue file that cannot be read) must not block sign-in
         }
     }
 

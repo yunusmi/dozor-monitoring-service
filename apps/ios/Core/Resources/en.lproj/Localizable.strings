@@ -78,3 +78,83 @@
 "error.token_expired" = "The sign-in session expired. Start again.";
 "error.forbidden" = "Not enough permissions.";
 "error.region_mismatch" = "This account lives in another region.";
+
+"common.ok" = "OK";
+"error.conflict" = "That action no longer applies: the incident changed.";
+"error.not_found" = "Not found. It may have been deleted.";
+
+"time.lessThanMinute" = "<1 min";
+"time.minutes" = "%ld min";
+"time.hours" = "%ld h";
+"time.days" = "%ld d";
+
+"incident.severity.critical" = "Critical";
+"incident.severity.warning" = "Warning";
+"incident.status.resolved" = "Resolved";
+"incident.ago" = "%@ ago";
+
+"incident.filter.title" = "Filter";
+"incident.filter.open" = "Open · %ld";
+"incident.filter.mine" = "Mine";
+"incident.filter.all" = "All";
+"incident.retry" = "Retry";
+"incident.empty.open" = "No open incidents.";
+"incident.empty" = "No incidents.";
+
+"incident.row.queued" = "Waiting to send · goes out when the network is back";
+"incident.row.escalated" = "Escalated · nobody has taken it";
+"incident.row.unclaimed" = "Nobody has taken it · tap to take";
+"incident.row.youOwn" = "You are on it";
+"incident.row.acked" = "Taken";
+"incident.row.resolvedIn" = "Resolved in %@";
+
+"incident.tag.youOwn" = "You are on it";
+"incident.tag.escalated" = "Escalated";
+"incident.tag.queued" = "Queued";
+
+"incident.stat.duration" = "Duration";
+"incident.stat.alerts" = "Alerts";
+"incident.stat.escalation" = "Escalates in";
+"incident.stat.noTimer" = "no timer";
+"incident.countdown" = "Until escalation: %@";
+"incident.countdown.due" = "Acknowledge time is up, the incident is moving on.";
+"incident.countdown.dueShort" = "now";
+
+"incident.event.opened" = "Incident opened";
+"incident.event.notified" = "On-call notified";
+"incident.event.acked" = "Incident taken";
+"incident.event.escalated" = "Escalated to the next level";
+"incident.event.note" = "Note";
+"incident.event.status_page" = "Status page updated";
+"incident.event.resolved" = "Resolved";
+"incident.event.grouped" = "Alert added";
+"incident.event.other" = "Event";
+
+"incident.action.take" = "Take it";
+"incident.action.escalate" = "Escalate";
+"incident.action.resolve" = "Resolve";
+"incident.note.placeholder" = "Note for the timeline…";
+"incident.note.send" = "Send note";
+"incident.note.empty" = "Type the note text.";
+"incident.note.tooLong" = "The note is too long.";
+"incident.queued.info" = "No connection: the action is saved and goes out when the network is back.";
+"incident.queue.banner" = "Waiting to send: %ld";
+"incident.queue.full" = "The action queue is full. Wait for the network.";
+
+"incident.alert.kicker" = "CRITICAL";
+"incident.alert.slide" = "Slide to take the incident";
+"incident.alert.snooze" = "Snooze %ld min";
+"incident.alert.snoozeNote" = "Snooze mutes only non-critical notifications. Escalation does not stop.";
+"incident.alert.hint" = "If nobody takes it in %@, the alert goes to the next level.";
+"incident.alert.close" = "Close";
+
+"incident.queue.rejected.title" = "Actions not sent";
+"incident.queue.rejected" = "Actions that could not be sent: %ld (%@). The server refused them or they failed after several tries.";
+"incident.queue.rejected.note" = "Note text was not saved: \"%@\"";
+"incident.kind.ack" = "take";
+"incident.kind.escalate" = "escalate";
+"incident.kind.resolve" = "resolve";
+"incident.kind.note" = "note";
+"incident.stale" = "No connection. Data as of %@.";
+
+"incident.queue.rejectedOne" = "The server refused this action. It was not done.";

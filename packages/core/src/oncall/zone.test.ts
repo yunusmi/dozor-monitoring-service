@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isValidTimeZone, localToUtc } from './index.ts';
+import { OnCallError } from './errors.ts';
 import { zoneOffsetMs, zoneView } from './time.ts';
 
 test('a Kelvin-sign spelling of a zone stays invalid, cold or cached', () => {
-  const kelvin = 'Asia/ToKyo';
+  const kelvin = 'Asia/To\u212Ayo';
   assert.equal(isValidTimeZone(kelvin), false);
   assert.ok(isValidTimeZone('Asia/Tokyo'));
   assert.equal(isValidTimeZone(kelvin), false);
   assert.equal(zoneOffsetMs(0, 'Asia/Tokyo'), 9 * 3_600_000);
-  assert.throws(() => localToUtc(0, 0, kelvin));
+  assert.throws(() => localToUtc(0, 0, kelvin), OnCallError);
 });
 
 // Coverage, not a regression test of a known bug: the zone view at every change of clocks, one millisecond either side, cold and warm.

@@ -1,0 +1,98 @@
+import { Name, Slug } from '@dozor/contracts/common';
+import { DomainName, MAX_COMPONENTS } from '@dozor/contracts/status-pages';
+import { readToggles, writeToggles, type OptionToggles, type PagePatch, type PageRow } from './source';
+
+export interface DraftComponent {
+  /** Stable key of the row in the editor (the server id, or a local one for a new component). */
+  readonly key: string;
+  readonly name: string;
+  readonly serviceIds: readonly string[];
+}
+export interface Draft {
+  readonly name: string;
+  readonly slug: string;
+  /** '' = no custom domain. */
+  readonly domain: string;
+  readonly components: readonly DraftComponent[];
+  readonly toggles: OptionToggles;
+}
+
+export function draftFromPage(page: PageRow): Draft {
+  return {
+    name: page.name,
+    slug: page.slug,
+    domain: page.customDomain ?? '',
+    components: page.components.map((c) => ({ key: c.id, name: c.name, serviceIds: [...c.serviceIds] })),
+    toggles: readToggles(page.options),
+  };
+}
+
+export type DraftErrorKey = 'errorNameRequired' | 'errorNameLong' | 'errorSlug' | 'errorDomain' | 'errorComponentName' | 'errorTooMany';
+export interface DraftErrors {
+  readonly name?: DraftErrorKey;
+  readonly slug?: DraftErrorKey;
+  readonly domain?: DraftErrorKey;
+  /** By component key. */
+  readonly components: Readonly<Record<string, DraftErrorKey>>;
+  readonly tooMany?: DraftErrorKey;
+}
+
+/** The domain as typed, made canonical: surrounding blanks and the case do not matter, a trailing dot of a DNS name is dropped. */
+export function normalizeDomain(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\.$/, '');
+}
+
+export function validate(draft: Draft): DraftErrors {
+  const components: Record<string, DraftErrorKey> = {};
+  for (const c of draft.components) {
+    if (!Name.safeParse(c.name.trim()).success) components[c.key] = 'errorComponentName';
+  }
+  const errors: { name?: DraftErrorKey; slug?: DraftErrorKey; domain?: DraftErrorKey; tooMany?: DraftErrorKey } = {};
+  const name = draft.name.trim();
+  if (name === '') errors.name = 'errorNameRequired';
+  else if (!Name.safeParse(name).success) errors.name = 'errorNameLong';
+  if (!Slug.safeParse(draft.slug).success) errors.slug = 'errorSlug';
+  const domain = normalizeDomain(draft.domain);
+  if (domain !== '' && !DomainName.safeParse(domain).success) errors.domain = 'errorDomain';
+  if (draft.components.length > MAX_COMPONENTS) errors.tooMany = 'errorTooMany';
+  return { ...errors, components };
+}
+
+export function isValid(errors: DraftErrors): boolean {
+  return errors.name === undefined && errors.slug === undefined && errors.domain === undefined && errors.tooMany === undefined && Object.keys(errors.components).length === 0;
+}
+
+function sameTogglesOf(a: OptionToggles, b: OptionToggles): boolean {
+  return a.autoStatus === b.autoStatus && a.criticalTemplate === b.criticalTemplate && a.subscriptions === b.subscriptions && a.showResponseTime === b.showResponseTime;
+}
+function sameComponents(draft: readonly DraftComponent[], page: PageRow): boolean {
+  if (draft.length !== page.components.length) return false;
+  return draft.every((c, i) => {
+    const p = page.components[i];
+    return p !== undefined && c.key === p.id && c.name.trim() === p.name && c.serviceIds.length === p.serviceIds.length && c.serviceIds.every((s, j) => s === p.serviceIds[j]);
+  });
+}
+
+/** Only what differs from the saved page; empty: nothing to publish. Components and options are sent whole (the contract replaces them). */
+export function patchOf(draft: Draft, page: PageRow): PagePatch {
+  const patch: { name?: string; slug?: string; customDomain?: string | null; options?: Record<string, unknown>; components?: { name: string; serviceIds: readonly string[] }[] } = {};
+  if (draft.name.trim() !== page.name) patch.name = draft.name.trim();
+  if (draft.slug !== page.slug) patch.slug = draft.slug;
+  const domain = normalizeDomain(draft.domain);
+  if (domain !== (page.customDomain ?? '')) patch.customDomain = domain === '' ? null : domain;
+  if (!sameTogglesOf(draft.toggles, readToggles(page.options))) patch.options = writeToggles(page.options, draft.toggles);
+  if (!sameComponents(draft.components, page)) patch.components = draft.components.map((c) => ({ name: c.name.trim(), serviceIds: [...c.serviceIds] }));
+  return patch;
+}
+
+export function isDirty(draft: Draft, page: PageRow): boolean {
+  return Object.keys(patchOf(draft, page)).length > 0;
+}
+
+export function move<T>(list: readonly T[], from: number, to: number): T[] {
+  const out = [...list];
+  if (to < 0 || to >= out.length || from === to) return out;
+  const [item] = out.splice(from, 1);
+  if (item !== undefined) out.splice(to, 0, item);
+  return out;
+}

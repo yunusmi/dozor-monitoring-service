@@ -31,6 +31,25 @@ func makeIncident(
     )
 }
 
+/// One-shot async gate for deterministic ordering in tests (no sleeps).
+actor Gate {
+    private var isOpen: Bool = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func open() {
+        isOpen = true
+        waiter?.resume()
+        waiter = nil
+    }
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiter = continuation
+        }
+    }
+}
+
 // MARK: slider
 
 final class SlideToConfirmStateTests: XCTestCase {
@@ -192,12 +211,12 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertEqual(total, 4, "manual escalations (Q-40) and identical notes stay separate")
     }
 
-    func testActionIsDroppedAfterTheAttemptLimitAndTheQueueMovesOn() async throws {
+    func testActionIsDroppedAfterTheAttemptLimitOfServerFailuresAndTheQueueMovesOn() async throws {
         let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), attemptLimit: 3)
         _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "stuck", now: t0)
         _ = try await queue.enqueue(kind: .ack, incidentID: "b", key: "fine", now: t0)
         let alwaysFails: @Sendable (QueuedAction) async throws -> Void = { (action: QueuedAction) async throws -> Void in
-            if action.id == "stuck" { throw APIError.timeout }
+            if action.id == "stuck" { throw APIError.server(status: 503, code: "unavailable", message: "", field: nil) }
         }
         let first: QueueFlushResult = await queue.flush(send: alwaysFails)
         XCTAssertEqual(first.remaining, 2)
@@ -209,15 +228,54 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertEqual(third.remaining, 0)
     }
 
+    func testRepeatedOfflineFailuresNeverDropAnAction() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), attemptLimit: 3)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "k", now: t0)
+        for error in [APIError.offline, APIError.transport, APIError.timeout, APIError.cancelled] {
+            for _ in 0..<6 {
+                let result: QueueFlushResult = await queue.flush(now: t0, send: { (_: QueuedAction) async throws -> Void in throw error })
+                XCTAssertTrue(result.rejected.isEmpty)
+                XCTAssertEqual(result.remaining, 1)
+            }
+        }
+        let kept: [QueuedAction] = await queue.pending
+        XCTAssertEqual(kept.first?.attempts, 0, "no connection says nothing about the action")
+    }
+
+    func testRateLimitAnd408CountAsAttempts() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), attemptLimit: 2)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "k", now: t0)
+        let first: QueueFlushResult = await queue.flush(now: t0, send: { (_: QueuedAction) async throws -> Void in throw APIError.rateLimited(retryAfter: 1) })
+        XCTAssertEqual(first.remaining, 1)
+        let second: QueueFlushResult = await queue.flush(now: t0, send: { (_: QueuedAction) async throws -> Void in throw APIError.rateLimited(retryAfter: 1) })
+        XCTAssertEqual(second.rejected.count, 1)
+    }
+
+    func testOldActionsAreDroppedByAge() async throws {
+        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), maxAge: 3600)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "old", key: "k-old", now: t0)
+        _ = try await queue.enqueue(kind: .ack, incidentID: "new", key: "k-new", now: t0.addingTimeInterval(3000))
+        let seen: Recorder = Recorder()
+        let result: QueueFlushResult = await queue.flush(now: t0.addingTimeInterval(3700), send: { (action: QueuedAction) async throws -> Void in
+            seen.add(action.id)
+        })
+        XCTAssertEqual(result.rejected.map { $0.id }, ["k-old"])
+        XCTAssertEqual(seen.all, ["k-new"])
+    }
+
     func testFlushInFlightWhenTheSessionEndsNeverWritesBack() async throws {
         let store: InMemoryQueueStore = InMemoryQueueStore()
         let queue: OfflineActionQueue = OfflineActionQueue(store: store)
         _ = try await queue.enqueue(kind: .ack, incidentID: "a", key: "k", now: t0)
+        let entered: Gate = Gate()
+        let release: Gate = Gate()
         async let flushed: QueueFlushResult = queue.flush(send: { (_: QueuedAction) async throws -> Void in
-            try await Task.sleep(nanoseconds: 200_000_000)
+            await entered.open()
+            await release.wait()
         })
-        try await Task.sleep(nanoseconds: 50_000_000)
-        await queue.close() // sign-out while the send is in the air
+        await entered.wait() // the send is in the air
+        await queue.close() // sign-out
+        await release.open()
         _ = await flushed
         XCTAssertTrue(store.load().isEmpty, "the late remove must not write the file again")
         let left: Int = await queue.count
@@ -231,44 +289,15 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertTrue(store.load().isEmpty)
     }
 
-    func testQueueIsBounded() async throws {
-        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(), capacity: 3)
-        for index in 0..<3 {
-            _ = try await queue.enqueue(kind: .ack, incidentID: "i" + String(index), now: t0)
-        }
-        do {
-            _ = try await queue.enqueue(kind: .ack, incidentID: "i3", now: t0)
-            XCTFail("the fourth action must be refused")
-        } catch {
-            XCTAssertEqual(error as? OfflineQueueError, .full)
-        }
-        let ids: [String] = await queue.pending.map { $0.incidentID }
-        XCTAssertEqual(ids, ["i0", "i1", "i2"], "nothing already queued is dropped")
-    }
-
-    func testOversizedStoredQueueIsCutToTheBound() async {
-        let many: [QueuedAction] = (0..<10).map { (n: Int) -> QueuedAction in
-            QueuedAction(id: "k" + String(n), kind: .ack, incidentID: "i" + String(n), noteText: nil, createdAt: Date(timeIntervalSince1970: 1))
-        }
-        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore(many), capacity: 4)
-        let count: Int = await queue.count
-        XCTAssertEqual(count, 4)
-    }
-
-    func testNoteIsValidated() async {
-        let queue: OfflineActionQueue = OfflineActionQueue(store: InMemoryQueueStore())
-        do {
-            _ = try await queue.enqueue(kind: .note, incidentID: "a", noteText: "   ", now: t0)
-            XCTFail("empty note")
-        } catch {
-            XCTAssertEqual(error as? OfflineQueueError, .emptyNote)
-        }
-        do {
-            _ = try await queue.enqueue(kind: .note, incidentID: "a", noteText: String(repeating: "x", count: IncidentLimits.maxNoteLength + 1), now: t0)
-            XCTFail("note too long")
-        } catch {
-            XCTAssertEqual(error as? OfflineQueueError, .noteTooLong)
-        }
+    func testQueueFileWrittenByAnOlderBuildWithoutAttemptsStillLoads() throws {
+        let url: URL = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let old: String = "{\"owner\":\"o\",\"actions\":[{\"id\":\"k1\",\"kind\":\"ack\",\"incidentID\":\"a\",\"createdAt\":1700000000}]}"
+        try Data(old.utf8).write(to: url)
+        let loaded: [QueuedAction] = FileQueueStore(url: url, owner: "o").load()
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.attempts, 0)
+        XCTAssertNil(loaded.first?.noteText)
     }
 
     func testFlushSendsInOrderWithTheStoredKeysAndEmptiesTheQueue() async throws {

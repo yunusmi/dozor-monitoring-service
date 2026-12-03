@@ -179,16 +179,19 @@ final class IncidentsStore: ObservableObject {
         pending = await queue.pending
     }
 
-    func flushQueue() async {
+    @discardableResult
+    func flushQueue() async -> QueueFlushResult {
         await reloadPending()
-        if pending.isEmpty { return }
+        // While the network path is unsatisfied nothing is sent: the queue just waits (the monitor triggers a refresh when it is back).
+        if pending.isEmpty || !monitor.isOnline { return QueueFlushResult(remaining: pending.count) }
         let client: DozorSource = source
-        let result: QueueFlushResult = await queue.flush(send: { (action: QueuedAction) async throws -> Void in
+        let result: QueueFlushResult = await queue.flush(now: clock.now(), send: { (action: QueuedAction) async throws -> Void in
             try await client.performQueued(action)
         })
         await reloadPending()
         if result.sent > 0 { flushGeneration += 1 }
         if !result.rejected.isEmpty { announceRejected(result.rejected) }
+        return result
     }
 
     /// Tells the user which queued actions were dropped for good, and gives back the text of a note that was lost.
@@ -234,6 +237,12 @@ final class IncidentsStore: ObservableObject {
                 let queued: QueuedAction = try await queue.enqueue(kind: kind, incidentID: incidentID, noteText: trimmed, key: makeKey(), now: clock.now())
                 await reloadPending()
                 updateAlert()
+                let flushed: QueueFlushResult = await flushQueue()
+                if flushed.rejected.contains(where: { (action: QueuedAction) -> Bool in action.id == queued.id }) {
+                    // Refused for good (the notice already says so): not done, the caller keeps what the user typed.
+                    await refresh()
+                    return .failed("incident.queue.rejectedOne")
+                }
                 await refresh()
                 return isPendingNow(queued.id) ? .queued : .done
             } catch OfflineQueueError.full {

@@ -54,12 +54,25 @@ actor FakeDozorSource: DozorSource {
         nextError = error
     }
 
+    /// The error is thrown by the call after the next `calls` calls (tests of ordered sends).
+    func setNextErrorAfter(calls: Int, _ error: APIError) {
+        delayedError = (skip: max(0, calls), error: error)
+    }
+    private var delayedError: (skip: Int, error: APIError)?
+
     private func begin(_ name: String) async throws {
         calls.append(name)
         if latency > 0 { try? await Task.sleep(nanoseconds: latency) }
         if let error: APIError = nextError {
             nextError = nil
             throw error
+        }
+        if let delayed = delayedError {
+            if delayed.skip == 0 {
+                delayedError = nil
+                throw delayed.error
+            }
+            delayedError = (skip: delayed.skip - 1, error: delayed.error)
         }
     }
 

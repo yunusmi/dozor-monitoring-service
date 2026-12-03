@@ -11,7 +11,7 @@ enum QueuedActionKind: String, Codable, Equatable, Sendable {
 
 /// One action taken while the server was out of reach. `id` is its Idempotency-Key and never changes,
 /// so a resend (or a repeat of a request that did reach the server) cannot be applied twice.
-struct QueuedAction: Codable, Equatable, Identifiable, Sendable {
+struct QueuedAction: Encodable, Equatable, Identifiable, Sendable {
     let id: String
     let kind: QueuedActionKind
     let incidentID: String
@@ -19,6 +19,25 @@ struct QueuedAction: Codable, Equatable, Identifiable, Sendable {
     let createdAt: Date
     /// Failed sends so far (retryable failures only). At `OfflineActionQueue.maxAttempts` the action is dropped with a notice.
     var attempts: Int = 0
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, incidentID, noteText, createdAt, attempts
+    }
+}
+
+extension QueuedAction: Decodable {
+    /// Fields added after the first release are read with `decodeIfPresent`, so a queue file written by an older build still loads.
+    init(from decoder: Decoder) throws {
+        let c: KeyedDecodingContainer<CodingKeys> = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            kind: try c.decode(QueuedActionKind.self, forKey: .kind),
+            incidentID: try c.decode(String.self, forKey: .incidentID),
+            noteText: try c.decodeIfPresent(String.self, forKey: .noteText),
+            createdAt: try c.decode(Date.self, forKey: .createdAt),
+            attempts: try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
+        )
+    }
 }
 
 /// Who a queue belongs to: the server plus the user. A queue is never read or sent by anyone else.
@@ -75,7 +94,7 @@ final class InMemoryQueueStore: QueueStoring, @unchecked Sendable {
 struct FileQueueStore: QueueStoring {
     static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
 
-    private struct Payload: Codable {
+    private struct Payload: Encodable, Decodable {
         let owner: String
         let actions: [QueuedAction]
     }
@@ -150,15 +169,19 @@ actor OfflineActionQueue {
     static let defaultCapacity: Int = 50
     /// An action that failed this many times in a retryable way is dropped (with a notice) so it cannot block the queue forever.
     static let maxAttempts: Int = 10
+    /// An action older than this is dropped (with a notice): it describes a moment that is long gone.
+    static let maxAge: TimeInterval = 24 * 3600
 
     private let store: QueueStoring
     private let capacity: Int
     private let attemptLimit: Int
+    private let maxAge: TimeInterval
     private var actions: [QueuedAction]
     private var isFlushing: Bool = false
     private var isClosed: Bool = false
 
-    init(store: QueueStoring, capacity: Int = OfflineActionQueue.defaultCapacity, attemptLimit: Int = OfflineActionQueue.maxAttempts) {
+    init(store: QueueStoring, capacity: Int = OfflineActionQueue.defaultCapacity, attemptLimit: Int = OfflineActionQueue.maxAttempts, maxAge: TimeInterval = OfflineActionQueue.maxAge) {
+        self.maxAge = maxAge
         self.store = store
         self.capacity = max(1, capacity)
         self.attemptLimit = max(1, attemptLimit)
@@ -198,7 +221,7 @@ actor OfflineActionQueue {
 
     /// Sends the queued actions in order through `send` (which must use `action.id` as the Idempotency-Key).
     /// Only one flush runs at a time; a second call returns at once.
-    func flush(send: @Sendable (QueuedAction) async throws -> Void) async -> QueueFlushResult {
+    func flush(now: Date = Date(), send: @Sendable (QueuedAction) async throws -> Void) async -> QueueFlushResult {
         var result: QueueFlushResult = QueueFlushResult()
         guard !isFlushing, !isClosed else {
             result.remaining = actions.count
@@ -207,6 +230,11 @@ actor OfflineActionQueue {
         isFlushing = true
         defer { isFlushing = false }
         while !isClosed, let next: QueuedAction = actions.first {
+            if now.timeIntervalSince(next.createdAt) > maxAge {
+                result.rejected.append(next)
+                remove(next.id)
+                continue
+            }
             do {
                 try await send(next)
                 result.sent += 1
@@ -215,7 +243,8 @@ actor OfflineActionQueue {
             } catch let error as APIError {
                 if error == .unauthenticated || error == .cancelled { break }
                 if error.isRetryable {
-                    if registerFailure(next.id) {
+                    // Offline, timeout and transport errors never use attempts up: the phone may stay offline for days.
+                    if error.isServerSideRetryable && registerFailure(next.id) {
                         result.rejected.append(next)
                         remove(next.id)
                         continue
@@ -233,7 +262,7 @@ actor OfflineActionQueue {
         return result
     }
 
-    /// Counts a retryable failure; true when the action reached the attempt limit and must be dropped.
+    /// Counts a failure the server really answered (5xx, 408, 429); true when the action reached the attempt limit and must be dropped.
     private func registerFailure(_ id: String) -> Bool {
         guard !isClosed, let position: Int = actions.firstIndex(where: { $0.id == id }) else { return false }
         actions[position].attempts += 1

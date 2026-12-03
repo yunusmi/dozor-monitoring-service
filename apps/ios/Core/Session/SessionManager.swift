@@ -40,7 +40,13 @@ final class SessionManager: ObservableObject {
     /// the next `protectedDataBecameAvailable()` repeats them.
     private var needsReload: Bool = false
     /// Builds the persistent store of the offline queue for an owner (`QueueOwner`: server + user). Real builds use a file.
-    var queueStoreFactory: (String) -> QueueStoring = { (_: String) -> QueueStoring in InMemoryQueueStore() }
+    var queueStoreFactory: (String) -> QueueStoring = { (_: String) -> QueueStoring in InMemoryQueueStore() } {
+        didSet { cleanOrphanedQueues() }
+    }
+    /// Close of the last ended queue (tests await it; `signOut` awaits it itself).
+    private(set) var lastQueueClose: Task<Void, Never>?
+    /// Owners whose session ended before the real store factory was installed (during `init`): their files are removed on first use.
+    private var orphanedOwners: [String] = []
     private var activeQueue: (owner: String, queue: OfflineActionQueue)?
 
     init(
@@ -101,7 +107,8 @@ final class SessionManager: ObservableObject {
                 state = .signedIn(saved.user)
             } else {
                 // The target of the stored session is unreadable: its queue (owner built from the raw value) goes with it.
-                endQueue(ownerOverride: QueueOwner.make(targetStorage: saved.serverTarget, userID: saved.user.id))
+                // (the real store factory is not installed yet during init: the file is removed on first use)
+                orphanedOwners.append(QueueOwner.make(targetStorage: saved.serverTarget, userID: saved.user.id))
                 vault.clear()
                 state = .signedOut
             }
@@ -135,6 +142,7 @@ final class SessionManager: ObservableObject {
         let owner: String = QueueOwner.make(targetStorage: target.storageValue, userID: user.id)
         if let active = activeQueue, active.owner == owner { return active.queue }
         endQueue()
+        cleanOrphanedQueues()
         let queue: OfflineActionQueue = OfflineActionQueue(store: queueStoreFactory(owner))
         activeQueue = (owner: owner, queue: queue)
         return queue
@@ -142,13 +150,24 @@ final class SessionManager: ObservableObject {
 
     /// Ends the queue of a finished session: the file goes at once, and the actor is closed so a send that is still in flight
     /// cannot write it back.
-    private func endQueue(ownerOverride: String? = nil) {
+    @discardableResult
+    private func endQueue(ownerOverride: String? = nil) -> Task<Void, Never>? {
         let owner: String? = ownerOverride ?? activeQueue?.owner
+        var closing: Task<Void, Never>? = nil
         if let active = activeQueue {
             activeQueue = nil
-            Task { await active.queue.close() }
+            let queue: OfflineActionQueue = active.queue
+            closing = Task { await queue.close() }
         }
         if let owner: String = owner { queueStoreFactory(owner).clear() }
+        lastQueueClose = closing
+        return closing
+    }
+
+    private func cleanOrphanedQueues() {
+        let owners: [String] = orphanedOwners
+        orphanedOwners = []
+        for owner in owners { queueStoreFactory(owner).clear() }
     }
 
     /// Picks the server (M1). Allowed only while signed out: tokens belong to one server.
@@ -182,7 +201,9 @@ final class SessionManager: ObservableObject {
         }
         vault.clear()
         state = .signedOut
-        endQueue(ownerOverride: ownerBefore)
+        if let closing: Task<Void, Never> = endQueue(ownerOverride: ownerBefore) {
+            await closing.value
+        }
     }
 
     /// Expires the session only if the rejected token is the current one: a late 401 of an old token

@@ -56,6 +56,16 @@ enum APIError: Error, Equatable, Sendable {
         }
     }
 
+    /// The server really answered with a failure that may pass (5xx, 408, 429). Only these count toward a queued action's attempt cap:
+    /// "no connection", a timeout or a cancelled request say nothing about the action and never use attempts up.
+    var isServerSideRetryable: Bool {
+        switch self {
+        case .rateLimited: return true
+        case .server(let status, _, _, _): return status >= 500 || status == 408
+        default: return false
+        }
+    }
+
     /// A definite client error (4xx other than 408/429): the idempotency key of that action is dropped.
     var isDefiniteClientError: Bool {
         if case .server(let status, _, _, _) = self { return status >= 400 && status < 500 && status != 408 && status != 429 }

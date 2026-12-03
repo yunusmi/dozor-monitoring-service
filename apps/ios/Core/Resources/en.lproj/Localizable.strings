@@ -156,3 +156,5 @@
 "incident.kind.resolve" = "resolve";
 "incident.kind.note" = "note";
 "incident.stale" = "No connection. Data as of %@.";
+
+"incident.queue.rejectedOne" = "The server refused this action. It was not done.";

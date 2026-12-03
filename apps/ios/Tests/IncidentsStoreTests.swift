@@ -122,6 +122,19 @@ final class IncidentsStoreTests: XCTestCase {
         XCTAssertNil(store.queueNotice)
     }
 
+    func testRejectedFifoActionIsNotDone() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: IncidentsStore = makeStore(fake)
+        await store.refresh()
+        await fake.setNextError(.offline)
+        _ = await store.perform(.ack, incidentID: FakeDozorSource.warningIncidentID)
+        // Behind the queued ack: the flush sends the ack, then the server refuses the note for good.
+        await fake.setNextErrorAfter(calls: 1, APIError.server(status: 422, code: "validation_failed", message: "", field: nil))
+        let result: IncidentsStore.ActionResult = await store.perform(.note, incidentID: FakeDozorSource.warningIncidentID, note: "kept text")
+        XCTAssertEqual(result, .failed("incident.queue.rejectedOne"))
+        XCTAssertTrue((store.queueNotice ?? "").contains("kept text"))
+    }
+
     func testConflictOnTakeReloadsTheList() async {
         let fake: FakeDozorSource = FakeDozorSource()
         let store: IncidentsStore = makeStore(fake)
@@ -308,7 +321,6 @@ final class IncidentsStoreTests: XCTestCase {
         XCTAssertEqual(stores.store(for: owner).load().count, 1)
         await manager.signOut()
         XCTAssertTrue(stores.store(for: owner).load().isEmpty)
-        try await Task.sleep(nanoseconds: 100_000_000) // the actor is closed by a task
         do {
             _ = try await queue.enqueue(kind: .ack, incidentID: "b", now: frozen)
             XCTFail("a closed queue accepts nothing")
@@ -344,7 +356,7 @@ final class IncidentsStoreTests: XCTestCase {
         let secondQueue: OfflineActionQueue = manager.offlineQueue(for: second)
         let seen: [QueuedAction] = await secondQueue.pending
         XCTAssertTrue(seen.isEmpty, "the second user starts with an empty queue")
-        try await Task.sleep(nanoseconds: 100_000_000) // the old actor is closed by a task
+        await manager.lastQueueClose?.value
         let stale: Int = await firstQueue.count
         XCTAssertEqual(stale, 0, "the first user's queue was closed when the owner changed")
     }

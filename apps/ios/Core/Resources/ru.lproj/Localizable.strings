@@ -156,3 +156,5 @@
 "incident.kind.resolve" = "решено";
 "incident.kind.note" = "заметка";
 "incident.stale" = "Нет связи. Данные на %@.";
+
+"incident.queue.rejectedOne" = "Сервер отклонил это действие. Оно не выполнено.";

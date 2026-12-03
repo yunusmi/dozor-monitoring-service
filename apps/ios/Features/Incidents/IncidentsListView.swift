@@ -20,20 +20,6 @@ struct IncidentsListView: View {
             await store.refresh()
             store.startMonitoring()
         }
-        .alert(L10n.string("incident.queue.rejected.title"), isPresented: noticeBinding) {
-            Button("common.ok", role: .cancel) { store.queueNotice = nil }
-        } message: {
-            Text(store.queueNotice ?? "")
-        }
-    }
-
-    private var noticeBinding: Binding<Bool> {
-        return Binding<Bool>(
-            get: { store.queueNotice != nil },
-            set: { (shown: Bool) in
-                if !shown { store.queueNotice = nil }
-            }
-        )
     }
 
     @ViewBuilder
@@ -47,6 +33,10 @@ struct IncidentsListView: View {
                 filterPicker
                 if !store.pending.isEmpty {
                     QueueBanner(count: store.pending.count)
+                }
+                if let notice: String = store.queueNotice {
+                    // Inline, not an alert: it cannot collide with B2's alert or the B1 cover.
+                    NoticeBanner(text: notice) { store.queueNotice = nil }
                 }
                 if store.isStale, let loaded: Date = store.lastLoadedAt {
                     Text(L10n.format("incident.stale", IncidentFormat.clockTime(loaded, timeZone: store.timeZone)))
@@ -194,5 +184,33 @@ struct QueueBanner: View {
         .padding(DZSpace.s4)
         .background(RoundedRectangle(cornerRadius: DZRadius.md).fill(DZColor.accent900))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Message with a dismiss button (dropped queue actions).
+struct NoticeBanner: View {
+    let text: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: DZSpace.s3) {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundColor(DZColor.accent300)
+            Text(text)
+                .font(DZFont.bodySmall)
+                .foregroundColor(DZColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .foregroundColor(DZColor.neutral300)
+                    .frame(width: DZLayout.minTap, height: DZLayout.minTap)
+            }
+            .accessibilityLabel(Text("common.ok"))
+        }
+        .padding(.leading, DZSpace.s4)
+        .padding(.vertical, DZSpace.s2)
+        .background(RoundedRectangle(cornerRadius: DZRadius.md).fill(DZColor.accent900))
+        .overlay(RoundedRectangle(cornerRadius: DZRadius.md).stroke(DZColor.accent700, lineWidth: 1))
     }
 }

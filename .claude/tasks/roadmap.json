@@ -357,6 +357,11 @@
       "id": "Q-62",
       "status": "open",
       "text": "Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then replaced in the audit? 5) does an acknowledgement from Telegram or an action of the worker count as a source of its own in the audit? 6) is the retention of results one value for all or per company (30/400), within which bounds? 7) language and time zone at sign-up when the form has neither? 8) environment key and name limits: core 2-16 and 40, contracts 1-40 and 120? 9) what may a company admin see of sign-ins; is there a team on an invite (A5 shows it)"
+    },
+    {
+      "id": "Q-63",
+      "status": "open",
+      "text": "Agent delivery (T-075): is a .cjs file that needs Node.js 22.12+ on the host enough as the binary, or a standalone executable (Node SEA)? Self-update wanted (T-068)? Agent endpoint on bare dozor.dev or only ru./eu.dozor.dev? Registry name, where the public signing key is published, who holds and where is stored the release signing key"
     }
   ],
   "tasks": [
@@ -2464,14 +2469,16 @@
         "infra/agent/**",
         "apps/agent/tsconfig.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "sha256 and signature verified",
         "runs as non-root",
         "recommend DOZOR_TOKEN_FILE (env token stays visible in /proc/<pid>/environ and docker inspect) and document DOZOR_ALLOW_CIDRS (required, no default) in the docker command of the mockup (T-071 review)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; orchestrator: docker run --read-only --cap-drop ALL --help exit 0, user 65532, no ports; on main agent tests green, tsc clean; main gate GREEN before the merge"
+      ],
+      "review": "accepted in round 2; minors and helm render checks in T-122; owner questions Q-63",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -3211,7 +3218,9 @@
         "backup and restore rehearsed locally",
         "rollback plan",
         "two independent regional contours",
-        "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)"
+        "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)",
+        "helm lint, helm template (allowCidrs empty and set; region and url both or none; token.value; networkPolicy.enabled; ca.existingSecret) and kubeconform of infra/agent/helm in CI; openssl verify of a real release (T-075 review)",
+        "infra/agent/README: bash fences for read -s and <(...); the Linux run command uses DOZOR_REGION; values.yaml notes NodeLocal DNSCache, OpenShift DNS (port 5353), and that empty dns labels widen the rule (T-075 review round 2)"
       ],
       "evidence": [],
       "review": null,

@@ -391,12 +391,30 @@ test('the formatter cache keeps 128 zones (LRU) and knows a zone by any ASCII sp
 });
 
 test('a Kelvin-sign spelling of a zone stays invalid, cold or cached', () => {
-  const kelvin = 'Asia/ToKyo';
+  const kelvin = 'Asia/To\u212Ayo';
   assert.equal(isValidTimeZone(kelvin), false);
   assert.ok(isValidTimeZone('Asia/Tokyo'));
   assert.equal(isValidTimeZone(kelvin), false);
   assert.equal(nextFire(sched('0 9 * * *'), 'Asia/Tokyo', utc(2026, 11, 30, 12), SHIFT) !== null, true);
   assert.throws(() => nextFire(sched('0 9 * * *'), kelvin, utc(2026, 11, 30, 12), SHIFT), RangeError);
+});
+
+// T-108 (T-015): an instant that is not a date is a RangeError, never a wrong answer. cron.ts does not validate the instant
+// itself (it lies outside this task); the RangeError comes from Intl, so the test pins what holds today.
+test('an instant outside the Date range or not finite is a RangeError, not a fire time', () => {
+  const daily = sched('0 0 * * *');
+  const MAX_DATE = 8.64e15;
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    assert.throws(() => nextFire(daily, 'UTC', bad, SHIFT), RangeError, `next ${bad}`);
+    assert.throws(() => previousFire(daily, 'UTC', bad, SHIFT), RangeError, `previous ${bad}`);
+    assert.throws(() => firesInZone(daily, 'UTC', bad, SHIFT), RangeError, `fires ${bad}`);
+  }
+  // beyond the last date, and so near it that the search would leave the range
+  for (const bad of [MAX_DATE, MAX_DATE + 1, MAX_DATE - 1, MAX_DATE - 3 * 86_400_000]) assert.throws(() => nextFire(daily, 'UTC', bad, SHIFT), RangeError, `next ${bad}`);
+  for (const bad of [MAX_DATE + 1, MAX_DATE - 1]) assert.throws(() => previousFire(daily, 'UTC', bad, SHIFT), RangeError, `previous ${bad}`);
+  // and an answer that is a date is never outside the range
+  const late = nextFire(daily, 'UTC', 0, SHIFT);
+  assert.ok(late !== null && Number.isFinite(new Date(late).getTime()));
 });
 
 test('the DST policy is checked, not assumed', () => {

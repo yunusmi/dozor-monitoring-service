@@ -4,6 +4,8 @@ import { isAbort, isApiError, queryKey, useApi, useSession } from '../../app/pub
 
 // The badge lives in feature.ts, which is loaded at start and must stay light: no contracts, no zod here. It reads only the length of the
 // `items` of `GET /incidents?status=` for the two open statuses (source.ts, item 1) and shows nothing for anything it cannot read.
+// TODO(T-055, Q-46): a count endpoint is only ASSUMED (`GET /incidents/count?status=` or a `total` in the page). Nothing is invented here:
+// when T-055 settles it, replace the two page reads below with one exact count and drop `more` / the lower bound.
 const OPEN_STATUSES = ['triggered', 'acknowledged'] as const;
 const LIMIT = 200;
 const POLL_MS = 30_000;
@@ -35,7 +37,7 @@ export function useOpenBadge(): number | undefined {
       const counts = await Promise.all(
         OPEN_STATUSES.map((status) => api.request({ path: '/incidents', query: { status, limit: LIMIT, ...(envId === null ? {} : { env: envId }) }, signal, parse: readBadgePage })),
       );
-      // a lower bound when a page was full: the shell's badge takes a number only, so "200+" is shown as 200 (source.ts, item 11)
+      // a lower bound when a page was full: the shell's badge takes a number only, so "200+" is shown as 200 (source.ts, item 10)
       return counts.reduce((a, b) => a + b.count, 0);
     },
     enabled: !DEMO && orgId !== '',

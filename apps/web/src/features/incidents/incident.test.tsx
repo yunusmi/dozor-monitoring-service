@@ -7,7 +7,9 @@ import { IncidentView } from './IncidentPage';
 import type { IncidentsSource } from './source';
 import { advance, manualClock, mount, T0, type ManualClock, type Who } from './harness.test-utils';
 import { preferred, readServerProblem } from './useIncidents';
-import { readBadgePage } from './badge';
+import { readBadgePage, useOpenBadge } from './badge';
+import { renderApp, snapshotWithRole } from '../../app/test/helpers';
+import { probe, probeLoaders } from '../search/probe.test-utils';
 import type { IncidentDetailRecord, IncidentRecord } from './contract';
 
 const OWNER: Who = { role: 'owner' };
@@ -342,6 +344,23 @@ describe('limited scope (Q-51)', () => {
   });
 });
 
+describe('the hint of a cancelled escalation', () => {
+  const HAND = /Передать выше можно вручную/;
+  it('offers "by hand" only to those who may escalate', async () => {
+    await openIncident(ACKED, ENGINEER);
+    await screen.findByText(/Подтверждение остановило автоматическую эскалацию/);
+    expect(screen.getByText(HAND)).toBeTruthy();
+  });
+  it('is neutral for a viewer and for a limited member outside the environment', async () => {
+    for (const who of [VIEWER, { role: 'owner', unrestricted: false, otherEnv: true }] satisfies Who[]) {
+      await openIncident(ACKED, who);
+      await screen.findByText(/Подтверждение остановило автоматическую эскалацию/);
+      expect(screen.queryByText(HAND)).toBeNull();
+      cleanup();
+    }
+  });
+});
+
 describe('edge cases of the countdown and the actions', () => {
   it('an escalate_at already past at load says "escalating" at once and re-reads once', async () => {
     const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, escalate_at: new Date(T0 - 60_000).toISOString() } : r));
@@ -373,6 +392,42 @@ describe('edge cases of the countdown and the actions', () => {
     await screen.findByText('Время подтверждения вышло, эскалация идёт.');
     fireEvent.click(screen.getByRole('button', { name: 'Беру' }));
     await waitFor(() => { expect(screen.queryByText('Время подтверждения вышло, эскалация идёт.')).toBeNull(); });
+  });
+});
+
+function BadgeProbe() {
+  const n = useOpenBadge();
+  return <p data-testid="badge">{n === undefined ? 'none' : String(n)}</p>;
+}
+
+async function badgeWith(respond: (url: URL) => Response) {
+  const calls: URL[] = [];
+  const fetchFn: typeof fetch = (input) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+    calls.push(url);
+    return Promise.resolve(respond(url));
+  };
+  probe.node = <BadgeProbe />;
+  await renderApp({ path: '/probe', fake: { snapshot: snapshotWithRole('owner') }, boot: { loaders: probeLoaders, fetch: fetchFn } });
+  return calls;
+}
+
+const page = (items: number, next: string | null) => new Response(JSON.stringify({ items: Array.from({ length: items }, (_, i) => ({ id: i })), next_cursor: next }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+describe('navigation badge hook', () => {
+  it('sums the two open statuses; a full page is read as its lower bound', async () => {
+    const calls = await badgeWith((url) => (url.searchParams.get('status') === 'triggered' ? page(3, 'more') : page(2, null)));
+    await waitFor(() => { expect(screen.getByTestId('badge').textContent).toBe('5'); });
+    expect(calls.map((c) => c.searchParams.get('status')).sort()).toEqual(['acknowledged', 'triggered']);
+    expect(calls.every((c) => c.pathname.endsWith('/incidents') && c.searchParams.get('limit') === '200')).toBe(true);
+  });
+  it('shows nothing at zero and nothing on an error', async () => {
+    await badgeWith(() => page(0, null));
+    await waitFor(() => { expect(screen.getByTestId('badge').textContent).toBe('none'); });
+    cleanup();
+    await badgeWith(() => new Response(JSON.stringify({ code: 'forbidden', message: 'no' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId('badge').textContent).toBe('none');
   });
 });
 

@@ -3119,7 +3119,12 @@
         "apps/android/app/src/main/AndroidManifest.xml",
         "apps/android/app/src/main/res/**",
         "apps/android/app/src/test/**",
-        "apps/android/gradle/**"
+        "apps/android/gradle/**",
+        "apps/android/app/proguard-rules.pro",
+        "apps/android/app/src/debug/**",
+        "apps/android/app/src/demo/**",
+        "apps/android/app/src/main/java/dev/dozor/*.kt",
+        "apps/android/app/src/main/java/dev/dozor/shell/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

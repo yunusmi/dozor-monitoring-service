@@ -11,6 +11,19 @@ protocol DozorSource: Sendable {
     func requestPasswordReset(email: String, idempotencyKey: String) async throws
     /// Best effort server-side sign-out of the current session; the caller clears local tokens regardless of the result.
     func revokeCurrentSession() async throws
+
+    // MARK: incidents (contracts/incidents)
+
+    /// `GET /incidents`: newest first, `status` filters on the server, `cursor` continues a page.
+    func listIncidents(status: IncidentStatus?, cursor: String?, limit: Int) async throws -> IncidentPage
+    /// `GET /incidents/{id}`: the incident with events and grouped alerts.
+    func incident(id: String) async throws -> IncidentDetail
+    /// The calls below are POST: each carries the Idempotency-Key of one logical action (a queued action keeps its key).
+    func ackIncident(id: String, source: ActionSource, idempotencyKey: String) async throws -> Incident
+    func escalateIncident(id: String, idempotencyKey: String) async throws -> Incident
+    func snoozeIncident(id: String, minutes: Int, idempotencyKey: String) async throws -> Incident
+    func noteIncident(id: String, text: String, idempotencyKey: String) async throws -> IncidentEvent
+    func resolveIncident(id: String, idempotencyKey: String) async throws -> Incident
 }
 
 /// Convenience calls with a fresh key (one-shot actions, tests).
@@ -66,5 +79,59 @@ struct HTTPDozorSource: DozorSource {
         let sessions: [SessionInfoDTO] = try await client.get(path: "/api/v1/me/sessions", as: [SessionInfoDTO].self)
         guard let current: SessionInfoDTO = sessions.first(where: { $0.current }) else { return }
         _ = try await client.perform(.delete, path: "/api/v1/me/sessions/" + current.id, authorized: true)
+    }
+
+    // MARK: incidents
+
+    /// Percent-encodes a query value: `+`, `&`, `=` and `#` would otherwise change the meaning of an opaque cursor.
+    static func queryEncode(_ value: String) -> String {
+        var allowed: CharacterSet = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=#?%")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    static func incidentsListPath(status: IncidentStatus?, cursor: String?, limit: Int) -> String {
+        var parts: [String] = ["limit=" + String(limit)]
+        if let status: IncidentStatus = status { parts.append("status=" + status.rawValue) }
+        if let cursor: String = cursor, !cursor.isEmpty { parts.append("cursor=" + queryEncode(cursor)) }
+        return "/api/v1/incidents?" + parts.joined(separator: "&")
+    }
+
+    /// A path segment: `/` is encoded too, so an id can never add segments.
+    static func incidentPath(_ id: String, _ suffix: String = "") -> String {
+        var allowed: CharacterSet = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#%")
+        let segment: String = id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
+        return "/api/v1/incidents/" + segment + suffix
+    }
+
+    func listIncidents(status: IncidentStatus?, cursor: String?, limit: Int) async throws -> IncidentPage {
+        return try await client.get(path: HTTPDozorSource.incidentsListPath(status: status, cursor: cursor, limit: limit), as: IncidentPage.self)
+    }
+
+    func incident(id: String) async throws -> IncidentDetail {
+        return try await client.get(path: HTTPDozorSource.incidentPath(id), as: IncidentDetail.self)
+    }
+
+    func ackIncident(id: String, source: ActionSource, idempotencyKey: String) async throws -> Incident {
+        return try await client.send(.post, path: HTTPDozorSource.incidentPath(id, "/ack"), body: AckRequest(source: source.rawValue), authorized: true, idempotencyKey: idempotencyKey, as: Incident.self)
+    }
+
+    func escalateIncident(id: String, idempotencyKey: String) async throws -> Incident {
+        let data: Data = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/escalate"), authorized: true, idempotencyKey: idempotencyKey)
+        return try APIClient.decode(Incident.self, from: data)
+    }
+
+    func snoozeIncident(id: String, minutes: Int, idempotencyKey: String) async throws -> Incident {
+        return try await client.send(.post, path: HTTPDozorSource.incidentPath(id, "/snooze"), body: SnoozeRequest(minutes: minutes), authorized: true, idempotencyKey: idempotencyKey, as: Incident.self)
+    }
+
+    func noteIncident(id: String, text: String, idempotencyKey: String) async throws -> IncidentEvent {
+        return try await client.send(.post, path: HTTPDozorSource.incidentPath(id, "/notes"), body: NoteRequest(text: text), authorized: true, idempotencyKey: idempotencyKey, as: IncidentEvent.self)
+    }
+
+    func resolveIncident(id: String, idempotencyKey: String) async throws -> Incident {
+        let data: Data = try await client.perform(.post, path: HTTPDozorSource.incidentPath(id, "/resolve"), authorized: true, idempotencyKey: idempotencyKey)
+        return try APIClient.decode(Incident.self, from: data)
     }
 }

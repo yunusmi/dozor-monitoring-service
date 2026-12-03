@@ -19,7 +19,11 @@ SwiftUI app, iOS 17+, Swift 5.9+, no third-party packages. The Xcode project is 
 | `Core/Session` | `SessionManager` (restore, complete, sign out), `AppBootstrap` |
 | `Core/App` | `DozorApp`, `RootView`, 4-tab shell |
 | `Core/Resources` | `ru.lproj` and `en.lproj` `Localizable.strings` (Russian is the development language) |
+| `Core/Models/Incidents.swift` | incident types mirroring `packages/contracts/src/incidents` (tolerant of unknown enum values and new fields) |
+| `Core/Offline` | bounded offline action queue (`OfflineActionQueue`, `FileQueueStore`), `NetworkMonitor` |
+| `Core/Logic` | injectable clock, escalation countdown, slide-to-confirm state, queued-action overlay, formatting |
 | `Features/Auth` | M1 server step, sign in, sign up, email code, TOTP/backup code, reset request |
+| `Features/Incidents` | M2 list, B2 incident, B1 critical alert (slider), `IncidentsStore` |
 | `Tests` | XCTest unit tests |
 
 ## First run (macOS)
@@ -69,6 +73,26 @@ xcodebuild test -project Dozor.xcodeproj -scheme Dozor \
 Pick any simulator name from `xcrun simctl list devices available`. Tests cover: API error mapping and request building
 (idempotency key, timeout, https only, response size cap), the Keychain wrapper (in-memory and a real round trip), token storage,
 validators, `FakeDozorSource`, `SessionManager`, and RU/EN key parity.
+T-101 adds: slider state, escalation countdown (injected clock), offline queue idempotency/bounds/persistence, incident source mapping, `IncidentsStore`.
+
+## Incidents (T-101)
+
+- **B1** (`CriticalAlertView`): full-screen cover shown by `MainTabView` while the list holds a critical, untaken incident. Radial accent glow,
+  the 64 px slide-to-take ("Беру"; VoiceOver gets a plain activate action), Escalate, Snooze 10 min. Snooze mutes only the person's
+  non-critical notifications (Q-40), and the screen says so; it needs the server and is never queued. Close (x) leaves without acting.
+- **B2** (`IncidentDetailView`): timeline, note field, take / escalate / resolve. Escalate stays available after the incident was taken (Q-40).
+  The sparkline of the mockup is not built (no series in the incident contract).
+- **M2** (`IncidentsListView`): open / mine / all (client-side over the loaded pages), pull to refresh, paging by `next_cursor`.
+- **Countdown**: `EscalationCountdown.state(for:now:)` from `escalate_at`; every screen takes a `DozorClock`, tests use `ManualClock`.
+- **Offline queue** (`OfflineActionQueue`): ack, escalate, resolve and note are queued when the call fails in a retryable way (no network,
+  timeout, 5xx, 408, 429). The action keeps the Idempotency-Key of the first try, so a resend of a request that did reach the server is a no-op.
+  Same kind for the same incident is one queued action. Bounded at 50 (a new action is refused with a message, nothing older is dropped).
+  Flush runs in order and stops at the first retryable failure or an expired session; a definite 4xx (for example 409) drops that action.
+  It runs when `NWPathMonitor` reports the network back, on every refresh and pull to refresh. Stored as JSON in Application Support,
+  file protection `completeUntilFirstUserAuthentication`, excluded from backup, no secrets in it. Emptied on sign-out and session expiry.
+- Queued actions show at once (the incident reads as taken / escalated / resolved with a "В очереди" tag) until the server confirms.
+- Real push, Critical Alerts (entitlement `com.apple.developer.usernotifications.critical-alerts`, waits for the Apple account), Live Activity and
+  notification actions are out of scope (T-103). Today B1 opens from the list refresh while the app is open.
 
 ## Git
 
@@ -79,7 +103,8 @@ validators, `FakeDozorSource`, `SessionManager`, and RU/EN key parity.
 - Tokens live only in the Keychain (`SessionVault`), together with the `ServerTarget` that issued them; a restored session always talks to that server.
   Keychain items survive an app reinstall, UserDefaults do not: when the install marker is missing (first launch after install) the stored session is deleted.
   The check runs only when protected data is available (`UIApplication.isProtectedDataAvailable`); a launch before first unlock never deletes anything,
-  and an unreadable Keychain is reported as "unavailable", not "empty". An idempotency key is kept after transport errors, 5xx and 429, and dropped after a definite 4xx.
+  and an unreadable Keychain is reported as "unavailable", not "empty". The install marker is set only after a readable Keychain, and the check
+  and the session read are repeated on `UIApplication.protectedDataDidBecomeAvailableNotification` (`SessionManager.protectedDataBecameAvailable()`). An idempotency key is kept after transport errors, 5xx and 429, and dropped after a definite 4xx.
 - A 401 on an authorized call signs out only if the rejected token is still the current one (the notification carries a hash of the token).
 - Redirects are refused (`NoRedirectDelegate`), so the Authorization header never follows a Location header.
 - `Idempotency-Key` is sent on POST only; the view model keeps one key per logical action until it succeeds or the input changes.
@@ -97,4 +122,5 @@ validators, `FakeDozorSource`, `SessionManager`, and RU/EN key parity.
 - Phosphor icons (SF Symbols are used now) and bundling the Inter font (`Font.custom("Inter")` falls back to the system font).
 - QR sign-in from the web panel (`POST /me/pairing-code`) and live server check on M1 ("Dozor v1.2 · PadelApp").
 - Token refresh: the contracts have no refresh endpoint yet. A 401 on an authorized call signs the user out locally.
+- Incident `ai_summary` and status-page updates (B2 "Статус") are not shown yet.
 - Password reset by link (needs a universal link), OAuth sign-in, push (critical alerts) and the real tab content.

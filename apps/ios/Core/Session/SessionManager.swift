@@ -35,6 +35,12 @@ final class SessionManager: ObservableObject {
     private let defaults: UserDefaults
     private let makeSource: (ServerTarget) -> DozorSource
     private var expiryObserver: NSObjectProtocol?
+    private var unlockObserver: NSObjectProtocol?
+    /// True while the install check or the session read could not run (protected data locked, Keychain unreadable):
+    /// the next `protectedDataBecameAvailable()` repeats them.
+    private var needsReload: Bool = false
+    /// Persistent offline queue of incident actions. Emptied whenever the session ends: another user must never send these.
+    var queueStore: QueueStoring = InMemoryQueueStore()
 
     init(
         vault: SessionVault,
@@ -46,42 +52,67 @@ final class SessionManager: ObservableObject {
         self.vault = vault
         self.defaults = defaults
         self.makeSource = makeSource
+        let stored: ServerTarget? = defaults.string(forKey: SessionManager.targetDefaultsKey).flatMap { ServerTarget(storageValue: $0) }
+        let resolved: ServerTarget = initialTarget ?? stored ?? BuildConfig.defaultTarget
+        self.state = .signedOut
+        self.target = resolved
+        self.source = makeSource(resolved)
         // Before the first unlock (prewarm, background launch) UserDefaults and the Keychain may both be unreadable:
         // the fresh-install check is skipped then, and nothing is deleted.
         let dataAvailable: Bool = protectedDataAvailable ?? UIApplication.shared.isProtectedDataAvailable
-        if dataAvailable && !defaults.bool(forKey: SessionManager.installMarkerKey) {
-            vault.clear()
-            defaults.set(true, forKey: SessionManager.installMarkerKey)
-        }
-        let stored: ServerTarget? = defaults.string(forKey: SessionManager.targetDefaultsKey).flatMap { ServerTarget(storageValue: $0) }
-        var resolved: ServerTarget = initialTarget ?? stored ?? BuildConfig.defaultTarget
-        switch vault.read() {
-        case .session(let saved):
-            if let sessionTarget: ServerTarget = ServerTarget(storageValue: saved.serverTarget) {
-                // The session's own server wins: its tokens must never go to another host.
-                resolved = sessionTarget
-                self.state = .signedIn(saved.user)
-            } else {
-                vault.clear()
-                self.state = .signedOut
-            }
-        case .none, .unavailable:
-            self.state = .signedOut
-        }
-        self.target = resolved
-        self.source = makeSource(resolved)
+        restoreStoredSession(protectedDataAvailable: dataAvailable)
         self.expiryObserver = NotificationCenter.default.addObserver(forName: .dozorSessionExpired, object: nil, queue: .main) { [weak self] (note: Notification) in
             let hash: Int? = note.userInfo?[dozorTokenHashKey] as? Int
             Task { @MainActor [weak self] in
                 self?.expireSession(rejectedTokenHash: hash)
             }
         }
+        self.unlockObserver = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] (_: Notification) in
+            Task { @MainActor [weak self] in
+                self?.protectedDataBecameAvailable()
+            }
+        }
     }
 
-    deinit {
-        if let observer: NSObjectProtocol = expiryObserver {
-            NotificationCenter.default.removeObserver(observer)
+    /// Install check and session restore. The install marker is set only after a readable Keychain:
+    /// an unreadable read leaves everything as it is and asks for a retry.
+    private func restoreStoredSession(protectedDataAvailable: Bool) {
+        needsReload = !protectedDataAvailable
+        var result: SessionVault.ReadResult = vault.read()
+        if protectedDataAvailable && !defaults.bool(forKey: SessionManager.installMarkerKey) {
+            if case SessionVault.ReadResult.unavailable = result {
+                needsReload = true
+                return
+            }
+            // Fresh install: a Keychain item that survived the reinstall is dropped.
+            vault.clear()
+            defaults.set(true, forKey: SessionManager.installMarkerKey)
+            result = SessionVault.ReadResult.none
         }
+        switch result {
+        case .session(let saved):
+            if let sessionTarget: ServerTarget = ServerTarget(storageValue: saved.serverTarget) {
+                // The session's own server wins: its tokens must never go to another host.
+                if sessionTarget != target {
+                    target = sessionTarget
+                    source = makeSource(sessionTarget)
+                }
+                state = .signedIn(saved.user)
+            } else {
+                vault.clear()
+                state = .signedOut
+            }
+        case .none:
+            state = .signedOut
+        case .unavailable:
+            needsReload = true
+        }
+    }
+
+    /// Protected data became readable (first unlock after boot): repeat the install check and the read that could not run earlier.
+    func protectedDataBecameAvailable() {
+        guard needsReload else { return }
+        restoreStoredSession(protectedDataAvailable: true)
     }
 
     /// Picks the server (M1). Allowed only while signed out: tokens belong to one server.
@@ -96,6 +127,8 @@ final class SessionManager: ObservableObject {
     func complete(_ response: SessionResponse) throws {
         guard let tokens: MobileTokens = response.tokens else { throw APIError.invalidResponse }
         try vault.save(StoredSession(user: response.user, tokens: tokens, savedAt: Date(), serverTarget: target.storageValue))
+        // A session saved by this install: a later install check must not treat it as a leftover.
+        defaults.set(true, forKey: SessionManager.installMarkerKey)
         state = .signedIn(response.user)
     }
 
@@ -106,6 +139,7 @@ final class SessionManager: ObservableObject {
         }
         vault.clear()
         state = .signedOut
+        queueStore.clear()
     }
 
     /// Expires the session only if the rejected token is the current one: a late 401 of an old token
@@ -115,6 +149,7 @@ final class SessionManager: ObservableObject {
         guard vault.accessToken()?.hashValue == hash else { return }
         vault.clear()
         state = .signedOut
+        queueStore.clear()
     }
 }
 
@@ -128,10 +163,12 @@ enum AppBootstrap {
             return makeDemoSessionManager()
         }
         let vault: SessionVault = SessionVault(keychain: SystemKeychain())
-        return SessionManager(vault: vault) { (target: ServerTarget) -> DozorSource in
+        let manager: SessionManager = SessionManager(vault: vault) { (target: ServerTarget) -> DozorSource in
             let client: APIClient = APIClient(baseURL: target.baseURL, accessToken: { vault.accessToken() })
             return HTTPDozorSource(client: client)
         }
+        manager.queueStore = FileQueueStore()
+        return manager
     }
 
     /// Fake source and in-memory keychain: no network, nothing persisted on the device.

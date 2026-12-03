@@ -40,8 +40,28 @@ enum APIError: Error, Equatable, Sendable {
     static let knownCodes: Set<String> = [
         "validation_failed", "invalid_credentials", "invalid_code", "code_expired", "account_locked",
         "email_not_verified", "email_taken", "password_weak", "password_leaked", "token_invalid",
-        "token_expired", "unavailable", "forbidden", "region_mismatch"
+        "token_expired", "unavailable", "forbidden", "region_mismatch", "conflict", "not_found"
     ]
+
+    /// The call may succeed if repeated unchanged (same Idempotency-Key): no connection, timeout, 5xx, 408, 429, or an unreadable answer
+    /// (the server may have applied the action). Everything else is a definite answer: repeating cannot help.
+    var isRetryable: Bool {
+        switch self {
+        case .offline, .timeout, .transport, .rateLimited, .invalidResponse, .responseTooLarge:
+            return true
+        case .server(let status, _, _, _):
+            return status >= 500 || status == 408
+        case .unauthenticated, .invalidURL, .insecureTransport, .cancelled:
+            return false
+        }
+    }
+
+    /// A definite client error (4xx other than 408/429): the idempotency key of that action is dropped.
+    var isDefiniteClientError: Bool {
+        if case .server(let status, _, _, _) = self { return status >= 400 && status < 500 && status != 408 && status != 429 }
+        if case .unauthenticated = self { return true }
+        return false
+    }
 
     private struct Envelope: Decodable {
         struct Body: Decodable {

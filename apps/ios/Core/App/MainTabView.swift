@@ -4,10 +4,17 @@ import SwiftUI
 /// Icons are SF Symbols for now; Phosphor is a follow-up.
 struct MainTabView: View {
     let user: SessionUser
+    @StateObject private var incidents: IncidentsStore
+
+    @MainActor
+    init(user: SessionUser, session: SessionManager) {
+        self.user = user
+        _incidents = StateObject(wrappedValue: IncidentsStore.make(session: session, user: user))
+    }
 
     var body: some View {
         TabView {
-            PlaceholderTab(titleKey: "tab.incidents")
+            IncidentsListView(store: incidents)
                 .tabItem { Label("tab.incidents", systemImage: "exclamationmark.triangle") }
             PlaceholderTab(titleKey: "tab.services")
                 .tabItem { Label("tab.services", systemImage: "square.stack.3d.up") }
@@ -18,6 +25,18 @@ struct MainTabView: View {
         }
         .toolbarBackground(DZColor.surface, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
+        .fullScreenCover(item: alertBinding) { (alert: Incident) in
+            CriticalAlertView(store: incidents, incident: alert)
+        }
+    }
+
+    /// B1 is shown while the store has a critical incident nobody has taken; it closes only through the store.
+    private var alertBinding: Binding<Incident?> {
+        return Binding<Incident?>(
+            get: { incidents.alertIncident },
+            // A full-screen cover cannot be swiped away; it closes only through the store (take, escalate, snooze).
+            set: { (_: Incident?) in }
+        )
     }
 }
 

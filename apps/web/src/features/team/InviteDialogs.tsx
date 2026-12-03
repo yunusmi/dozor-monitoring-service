@@ -64,7 +64,7 @@ export function InviteDialog({ source, members, invites, onClose, onDone }: Invi
 
 export function ResendDialog({ source, invite, onClose, onDone }: { source: TeamSource; invite: TeamInvite; onClose: () => void; onDone: (message: string) => void }) {
   const t = messages.useT();
-  const action = useTeamAction((_: null, key) => source.resendInvite(invite.id, key), ['invites']);
+  const action = useTeamAction((_: void, key) => source.resendInvite(invite.id, key), ['invites']);
   return (
     <ConfirmDialog
       destructive={false}
@@ -73,7 +73,7 @@ export function ResendDialog({ source, invite, onClose, onDone }: { source: Team
       busy={action.pending}
       error={action.error}
       onClose={onClose}
-      onConfirm={() => { action.run(null).then(() => { onDone(t('resendDone', { email: invite.email })); onClose(); }, () => undefined); }}
+      onConfirm={() => { action.run().then(() => { onDone(t('resendDone', { email: invite.email })); onClose(); }, () => undefined); }}
     >
       <p>{t('resendText', { email: invite.email })}</p>
     </ConfirmDialog>
@@ -82,7 +82,7 @@ export function ResendDialog({ source, invite, onClose, onDone }: { source: Team
 
 export function RevokeInviteDialog({ source, invite, onClose, onDone }: { source: TeamSource; invite: TeamInvite; onClose: () => void; onDone: (message: string) => void }) {
   const t = messages.useT();
-  const action = useTeamAction((_: null) => source.revokeInvite(invite.id), ['invites']);
+  const action = useTeamAction(() => source.revokeInvite(invite.id), ['invites']);
   return (
     <ConfirmDialog
       title={t('revokeInviteTitle')}
@@ -90,7 +90,7 @@ export function RevokeInviteDialog({ source, invite, onClose, onDone }: { source
       busy={action.pending}
       error={action.error}
       onClose={onClose}
-      onConfirm={() => { action.run(null).then(() => { onDone(t('revokeInviteDone', { email: invite.email })); onClose(); }, () => undefined); }}
+      onConfirm={() => { action.run().then(() => { onDone(t('revokeInviteDone', { email: invite.email })); onClose(); }, () => undefined); }}
     >
       <p>{t('revokeInviteText', { email: invite.email })}</p>
     </ConfirmDialog>

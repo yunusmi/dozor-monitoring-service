@@ -182,7 +182,7 @@ function TokenRow({ token, creator, now, onRevoke }: { token: TeamToken; creator
 
 function RevokeTokenDialog({ source, token, onClose, onDone }: { source: TeamSource; token: TeamToken; onClose: () => void; onDone: (message: string) => void }) {
   const t = messages.useT();
-  const action = useTeamAction((_: null) => source.revokeToken(token.id), ['api-tokens']);
+  const action = useTeamAction(() => source.revokeToken(token.id), ['api-tokens']);
   return (
     <ConfirmDialog
       title={t('revokeTokenTitle', { name: token.name })}
@@ -190,7 +190,7 @@ function RevokeTokenDialog({ source, token, onClose, onDone }: { source: TeamSou
       busy={action.pending}
       error={action.error}
       onClose={onClose}
-      onConfirm={() => { action.run(null).then(() => { onDone(t('revokeTokenDone', { name: token.name })); onClose(); }, () => undefined); }}
+      onConfirm={() => { action.run().then(() => { onDone(t('revokeTokenDone', { name: token.name })); onClose(); }, () => undefined); }}
     >
       <p>{t('revokeTokenText')}</p>
     </ConfirmDialog>

@@ -4188,7 +4188,8 @@
         "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign",
         "Referrer-Policy no-referrer (meta in index.html, and the header in T-122 production images): tokens in reset and invite links never reach a Referer (T-036 review)",
         "T-041 review round 2 minors: 409 idempotency_in_progress maps to unknown; after an unknown delete outcome the dialog closes or a 404 counts as done; ruleToNeedsService text only blames the zero case",
-        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)"
+        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)",
+        "the demo session fake (app/session/fake.ts) uses UUIDs for companies and environments, so feature code can run the contract request schemas in demo mode (T-039 review)"
       ],
       "evidence": [],
       "review": null,

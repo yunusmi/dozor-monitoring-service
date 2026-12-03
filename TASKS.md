@@ -38,6 +38,7 @@
 | T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | ⬜ TODO |  |  |
 | T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | ⬜ TODO |  |  |
 | T-126 | Web services: review round 2 minors (found during the T-039 review) | frontend | T-039 | ⬜ TODO |  |  |
+| T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -4462,6 +4462,34 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-127",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web overview: review round 2 minors (found during the T-038 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-038"
+      ],
+      "owns": [
+        "apps/web/src/features/overview/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
+        "the unknown-role and CTA tests assert exact names",
+        "useOnline exported through app/public replaces the local copy (needs app/public in owns or a T-115 item)",
+        "EN durations compact like MTTA",
+        "the search test name fixed"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

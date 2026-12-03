@@ -1,31 +1,43 @@
 import SwiftUI
 
-/// Tab bar from the spec: Инциденты / Сервисы / Дежурства / Профиль. All but the profile are placeholders until their tasks land.
+/// Tab bar from the spec: Инциденты / Сервисы / Дежурства / Профиль.
 /// Icons are SF Symbols for now; Phosphor is a follow-up.
 @MainActor
 struct MainTabView: View {
     let user: SessionUser
     @StateObject private var incidents: IncidentsStore
+    @StateObject private var services: ServicesStore
+    @StateObject private var onCall: OnCallStore
+    @StateObject private var profile: ProfileStore
 
     @MainActor
     init(user: SessionUser, session: SessionManager) {
         self.user = user
+        let zone: TimeZone = IncidentFormat.timeZone(named: user.timezone)
         _incidents = StateObject(wrappedValue: IncidentsStore.make(session: session, user: user))
+        _services = StateObject(wrappedValue: ServicesStore(source: session.source, timeZone: zone))
+        _onCall = StateObject(wrappedValue: OnCallStore(source: session.source, userID: user.id, viewerZone: zone))
+        _profile = StateObject(wrappedValue: ProfileStore(source: session.source, user: user, onUserChanged: { [weak session] (changed: SessionUser) in
+            session?.updateUser(changed)
+        }))
     }
 
     var body: some View {
         TabView {
             IncidentsListView(store: incidents)
                 .tabItem { Label("tab.incidents", systemImage: "exclamationmark.triangle") }
-            PlaceholderTab(titleKey: "tab.services")
+            ServicesListView(store: services)
                 .tabItem { Label("tab.services", systemImage: "square.stack.3d.up") }
-            PlaceholderTab(titleKey: "tab.oncall")
+            OnCallView(store: onCall)
                 .tabItem { Label("tab.oncall", systemImage: "calendar") }
-            ProfileTab(user: user)
+            ProfileView(store: profile)
                 .tabItem { Label("tab.profile", systemImage: "person.crop.circle") }
         }
         .toolbarBackground(DZColor.surface, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
+        .onChange(of: user.timezone) { (_: String, newZone: String) in
+            onCall.setViewerZone(IncidentFormat.timeZone(named: newZone))
+        }
         .fullScreenCover(item: alertBinding) { (alert: Incident) in
             CriticalAlertView(store: incidents, incident: alert)
         }
@@ -38,62 +50,5 @@ struct MainTabView: View {
             // A full-screen cover cannot be swiped away; it closes only through the store (take, escalate, snooze).
             set: { (_: Incident?) in }
         )
-    }
-}
-
-struct PlaceholderTab: View {
-    let titleKey: LocalizedStringKey
-
-    var body: some View {
-        ZStack {
-            DZColor.bg.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: DZSpace.s3) {
-                Text(titleKey)
-                    .font(DZFont.title)
-                    .foregroundColor(DZColor.text)
-                Text("placeholder.soon")
-                    .font(DZFont.body)
-                    .foregroundColor(DZColor.neutral400)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DZSpace.screen)
-            .padding(.top, DZSpace.screen)
-        }
-    }
-}
-
-struct ProfileTab: View {
-    @EnvironmentObject private var session: SessionManager
-    let user: SessionUser
-    @State private var isSigningOut: Bool = false
-
-    var body: some View {
-        ZStack {
-            DZColor.bg.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: DZSpace.s6) {
-                Text("tab.profile")
-                    .font(DZFont.title)
-                    .foregroundColor(DZColor.text)
-                Text(L10n.format("profile.signedInAs", user.email))
-                    .font(DZFont.body)
-                    .foregroundColor(DZColor.neutral300)
-                Button {
-                    isSigningOut = true
-                    Task {
-                        await session.signOut()
-                        isSigningOut = false
-                    }
-                } label: {
-                    Text("profile.signout")
-                }
-                .buttonStyle(DZButtonStyle(kind: .secondary))
-                .disabled(isSigningOut)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DZSpace.screen)
-            .padding(.top, DZSpace.screen)
-        }
     }
 }

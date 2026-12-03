@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import CryptoKit
 
 /// State machine of the signed-out flow: server (M1) -> sign in -> [email code | second factor], plus sign up and reset.
 @MainActor
@@ -43,6 +44,12 @@ final class AuthViewModel: ObservableObject {
         let fresh: String = UUID().uuidString
         pendingKeys[action] = (fingerprint: fingerprint, key: fresh)
         return fresh
+    }
+
+    /// SHA-256 over the parts (unit separator between them): the plaintext password is never kept in memory by the key cache.
+    private func fp(_ parts: String...) -> String {
+        let digest: SHA256.Digest = SHA256.hash(data: Data(parts.joined(separator: "\u{1F}").utf8))
+        return digest.map { (byte: UInt8) -> String in String(format: "%02x", byte) }.joined()
     }
 
     private func succeeded(_ action: String) {
@@ -153,11 +160,10 @@ final class AuthViewModel: ObservableObject {
     func signIn() async {
         showValidation = true
         guard isSignInValid, !isBusy else { return }
-        await run {
+        await run(action: "login") {
             let outcome: LoginOutcome = try await self.session.source.login(
                 email: self.trimmedEmail, password: self.password,
-                idempotencyKey: self.key(for: "login", fingerprint: self.trimmedEmail + "
-" + self.password)
+                idempotencyKey: self.key(for: "login", fingerprint: self.fp(self.trimmedEmail, self.password))
             )
             self.succeeded("login")
             switch outcome {
@@ -181,11 +187,10 @@ final class AuthViewModel: ObservableObject {
     func signUp() async {
         showValidation = true
         guard isSignUpValid, !isBusy else { return }
-        await run {
+        await run(action: "signup") {
             try await self.session.source.signup(
                 email: self.trimmedEmail, password: self.password,
-                idempotencyKey: self.key(for: "signup", fingerprint: self.trimmedEmail + "
-" + self.password)
+                idempotencyKey: self.key(for: "signup", fingerprint: self.fp(self.trimmedEmail, self.password))
             )
             self.succeeded("signup")
             self.code = ""
@@ -196,11 +201,10 @@ final class AuthViewModel: ObservableObject {
     func verifyEmail() async {
         showValidation = true
         guard case .verifyEmail(let target) = step, isCodeValid, !isBusy else { return }
-        await run {
+        await run(action: "verifyEmail") {
             let response: SessionResponse = try await self.session.source.verifyEmail(
                 email: target, code: self.code,
-                idempotencyKey: self.key(for: "verifyEmail", fingerprint: target + "
-" + self.code)
+                idempotencyKey: self.key(for: "verifyEmail", fingerprint: self.fp(target, self.code))
             )
             self.succeeded("verifyEmail")
             try self.finish(response)
@@ -213,9 +217,8 @@ final class AuthViewModel: ObservableObject {
         let factor: MfaFactor = useBackupCode
             ? .backup(backupCode.trimmingCharacters(in: .whitespacesAndNewlines))
             : .totp(code)
-        await run {
-            let fingerprint: String = ticket + "
-" + (self.useBackupCode ? "b:" + self.backupCode : "t:" + self.code)
+        await run(action: "mfa") {
+            let fingerprint: String = self.fp(ticket, self.useBackupCode ? "b:" + self.backupCode : "t:" + self.code)
             let response: SessionResponse = try await self.session.source.submitMfa(
                 ticket: ticket, factor: factor, idempotencyKey: self.key(for: "mfa", fingerprint: fingerprint)
             )
@@ -227,9 +230,9 @@ final class AuthViewModel: ObservableObject {
     func requestReset() async {
         showValidation = true
         guard Validators.isValidEmail(email), !isBusy else { return }
-        await run {
+        await run(action: "forgot") {
             try await self.session.source.requestPasswordReset(
-                email: self.trimmedEmail, idempotencyKey: self.key(for: "forgot", fingerprint: self.trimmedEmail)
+                email: self.trimmedEmail, idempotencyKey: self.key(for: "forgot", fingerprint: self.fp(self.trimmedEmail))
             )
             self.succeeded("forgot")
             self.go(.forgotSent)
@@ -251,6 +254,7 @@ final class AuthViewModel: ObservableObject {
     }
 
     private func run(
+        action: String,
         _ work: @MainActor () async throws -> Void,
         onAPIError: (APIError) -> Bool = { (_: APIError) -> Bool in false }
     ) async {
@@ -261,6 +265,9 @@ final class AuthViewModel: ObservableObject {
             try await work()
         } catch let error as APIError {
             if error == .cancelled { return }
+            // Keep the key only where the server may have processed the call (transport errors, 5xx, 429); drop it after a definite 4xx.
+            if case .server(let status, _, _, _) = error, status >= 400, status < 500, status != 429 { pendingKeys[action] = nil }
+            if error == .unauthenticated { pendingKeys[action] = nil }
             if onAPIError(error) { return }
             errorMessage = L10n.string(error.messageKey)
         } catch {

@@ -216,13 +216,10 @@ final class APIClientTests: XCTestCase {
         stub.status = 401
         stub.body = json(#"{"error":{"code":"token_invalid","message":"x"}}"#)
         let c: APIClient = client(stub, token: "tok-1")
-        let exp: XCTestExpectation = expectation(description: "expired notification")
-        var received: Int?
-        let observer: NSObjectProtocol = NotificationCenter.default.addObserver(forName: .dozorSessionExpired, object: nil, queue: nil) { (note: Notification) in
-            received = note.userInfo?[dozorTokenHashKey] as? Int
-            exp.fulfill()
+        let expected: Int = "tok-1".hashValue
+        let exp: XCTestExpectation = expectation(forNotification: .dozorSessionExpired, object: nil) { (note: Notification) -> Bool in
+            return (note.userInfo?[dozorTokenHashKey] as? Int) == expected
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
         do {
             _ = try await c.perform(.get, path: "/api/v1/me/sessions", authorized: true)
             XCTFail("expected an error")
@@ -230,7 +227,6 @@ final class APIClientTests: XCTestCase {
             XCTAssertEqual(error as? APIError, .unauthenticated)
         }
         await fulfillment(of: [exp], timeout: 2)
-        XCTAssertEqual(received, "tok-1".hashValue)
     }
 
     func testUnauthorized401OnPublicCallKeepsServerCode() async {

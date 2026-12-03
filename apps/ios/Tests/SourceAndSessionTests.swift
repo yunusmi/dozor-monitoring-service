@@ -164,6 +164,45 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: SessionManager.installMarkerKey))
     }
 
+    func testUnreadableKeychainDoesNotClearTheSessionOrSetTheMarker() throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        let user: SessionUser = SessionUser(id: "u", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
+        try vault.save(StoredSession(user: user, tokens: MobileTokens(accessToken: "keep", refreshToken: "r", expiresIn: 1), savedAt: Date(), serverTarget: "cloud:ru"))
+        keychain.failure = .unexpectedStatus(-25308) // errSecInteractionNotAllowed
+        let defaults: UserDefaults = freshDefaults()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let locked: SessionManager = SessionManager(vault: vault, defaults: defaults, initialTarget: .cloud(.ru), protectedDataAvailable: true) { (_: ServerTarget) -> DozorSource in fake }
+        XCTAssertEqual(locked.state, .signedOut)
+        keychain.failure = nil
+        XCTAssertEqual(vault.accessToken(), "keep", "an unreadable Keychain must not delete the session")
+    }
+
+    func testProtectedDataUnavailableSkipsTheInstallCheck() throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        let user: SessionUser = SessionUser(id: "u", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
+        try vault.save(StoredSession(user: user, tokens: MobileTokens(accessToken: "keep", refreshToken: "r", expiresIn: 1), savedAt: Date(), serverTarget: "cloud:ru"))
+        let defaults: UserDefaults = freshDefaults()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let early: SessionManager = SessionManager(vault: vault, defaults: defaults, initialTarget: .cloud(.ru), protectedDataAvailable: false) { (_: ServerTarget) -> DozorSource in fake }
+        XCTAssertEqual(early.state, .signedIn(user))
+        XCTAssertFalse(defaults.bool(forKey: SessionManager.installMarkerKey))
+        XCTAssertEqual(vault.accessToken(), "keep")
+    }
+
+    func testVaultReadDistinguishesNoneUnavailableAndCorrupt() throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        XCTAssertEqual(vault.read(), .none)
+        keychain.failure = .unexpectedStatus(-25308)
+        XCTAssertEqual(vault.read(), .unavailable)
+        keychain.failure = nil
+        try keychain.set(Data("garbage".utf8), forKey: SessionVault.itemKey)
+        XCTAssertEqual(vault.read(), .none)
+        XCTAssertNil(try keychain.data(forKey: SessionVault.itemKey))
+    }
+
     func testRestoredSessionKeepsItsOwnServerEvenIfDefaultsChanged() async throws {
         let keychain: InMemoryKeychain = InMemoryKeychain()
         let defaults: UserDefaults = freshDefaults()
@@ -238,13 +277,28 @@ final class AuthViewModelTests: XCTestCase {
     }
 
     func testKeyIsDroppedAfterSuccess() async {
+        // Sign-up succeeds, then the same input is submitted again (back to the form): it must be a new action with a new key.
+        let fake: FakeDozorSource = FakeDozorSource()
+        let vm: AuthViewModel = makeVM(fake)
+        vm.email = "fresh@dozor.dev"
+        vm.password = "a-long-enough-password"
+        await vm.signUp()
+        await vm.signUp()
+        let keys: [String] = await fake.keys
+        XCTAssertEqual(keys.count, 2)
+        XCTAssertNotEqual(keys[0], keys[1])
+    }
+
+    func testKeyIsDroppedAfterDefiniteClientError() async {
         let fake: FakeDozorSource = FakeDozorSource()
         let vm: AuthViewModel = makeVM(fake)
         vm.email = "demo@dozor.dev"
-        vm.password = FakeDozorSource.demoPassword
+        vm.password = "wrong-password-1"
+        await vm.signIn() // 401 invalid_credentials: a definite answer
         await vm.signIn()
         let keys: [String] = await fake.keys
-        XCTAssertEqual(keys.count, 1)
+        XCTAssertEqual(keys.count, 2)
+        XCTAssertNotEqual(keys[0], keys[1])
     }
 
     func testSubmitWithInvalidInputShowsValidationAndSendsNothing() async {

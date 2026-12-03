@@ -23,13 +23,32 @@ struct SessionVault: Sendable {
         try keychain.set(data, forKey: SessionVault.itemKey)
     }
 
-    /// Returns nil when nothing is stored or the item is unreadable; a corrupt item is removed so the app recovers to signed-out.
-    func load() -> StoredSession? {
-        guard let data: Data = try? keychain.data(forKey: SessionVault.itemKey) else { return nil }
-        if let session: StoredSession = try? JSONDecoder().decode(StoredSession.self, from: data) {
-            return session
+    enum ReadResult: Equatable {
+        case none
+        case session(StoredSession)
+        /// The Keychain could not be read (for example before the first unlock): nothing is known, nothing must be deleted.
+        case unavailable
+    }
+
+    /// Distinguishes "nothing stored" from "cannot read right now". A stored item that cannot be parsed is removed.
+    func read() -> ReadResult {
+        let data: Data?
+        do {
+            data = try keychain.data(forKey: SessionVault.itemKey)
+        } catch {
+            return .unavailable
+        }
+        guard let bytes: Data = data else { return .none }
+        if let session: StoredSession = try? JSONDecoder().decode(StoredSession.self, from: bytes) {
+            return .session(session)
         }
         try? keychain.remove(forKey: SessionVault.itemKey)
+        return .none
+    }
+
+    /// The stored session, or nil when there is none or the Keychain is unreadable.
+    func load() -> StoredSession? {
+        if case .session(let session) = read() { return session }
         return nil
     }
 

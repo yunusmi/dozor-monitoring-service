@@ -78,6 +78,8 @@ validators, `FakeDozorSource`, `SessionManager`, and RU/EN key parity.
 
 - Tokens live only in the Keychain (`SessionVault`), together with the `ServerTarget` that issued them; a restored session always talks to that server.
   Keychain items survive an app reinstall, UserDefaults do not: when the install marker is missing (first launch after install) the stored session is deleted.
+  The check runs only when protected data is available (`UIApplication.isProtectedDataAvailable`); a launch before first unlock never deletes anything,
+  and an unreadable Keychain is reported as "unavailable", not "empty". An idempotency key is kept after transport errors, 5xx and 429, and dropped after a definite 4xx.
 - A 401 on an authorized call signs out only if the rejected token is still the current one (the notification carries a hash of the token).
 - Redirects are refused (`NoRedirectDelegate`), so the Authorization header never follows a Location header.
 - `Idempotency-Key` is sent on POST only; the view model keeps one key per logical action until it succeeds or the input changes.

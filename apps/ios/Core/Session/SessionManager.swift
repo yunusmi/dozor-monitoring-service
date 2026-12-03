@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 enum L10n {
     /// Localized string by key (Localizable.strings, ru first).
@@ -39,23 +40,32 @@ final class SessionManager: ObservableObject {
         vault: SessionVault,
         defaults: UserDefaults = .standard,
         initialTarget: ServerTarget? = nil,
+        protectedDataAvailable: Bool? = nil,
         makeSource: @escaping (ServerTarget) -> DozorSource
     ) {
         self.vault = vault
         self.defaults = defaults
         self.makeSource = makeSource
-        if !defaults.bool(forKey: SessionManager.installMarkerKey) {
+        // Before the first unlock (prewarm, background launch) UserDefaults and the Keychain may both be unreadable:
+        // the fresh-install check is skipped then, and nothing is deleted.
+        let dataAvailable: Bool = protectedDataAvailable ?? UIApplication.shared.isProtectedDataAvailable
+        if dataAvailable && !defaults.bool(forKey: SessionManager.installMarkerKey) {
             vault.clear()
             defaults.set(true, forKey: SessionManager.installMarkerKey)
         }
         let stored: ServerTarget? = defaults.string(forKey: SessionManager.targetDefaultsKey).flatMap { ServerTarget(storageValue: $0) }
         var resolved: ServerTarget = initialTarget ?? stored ?? BuildConfig.defaultTarget
-        if let saved: StoredSession = vault.load(), let sessionTarget: ServerTarget = ServerTarget(storageValue: saved.serverTarget) {
-            // The session's own server wins: its tokens must never go to another host.
-            resolved = sessionTarget
-            self.state = .signedIn(saved.user)
-        } else {
-            vault.clear()
+        switch vault.read() {
+        case .session(let saved):
+            if let sessionTarget: ServerTarget = ServerTarget(storageValue: saved.serverTarget) {
+                // The session's own server wins: its tokens must never go to another host.
+                resolved = sessionTarget
+                self.state = .signedIn(saved.user)
+            } else {
+                vault.clear()
+                self.state = .signedOut
+            }
+        case .none, .unavailable:
             self.state = .signedOut
         }
         self.target = resolved

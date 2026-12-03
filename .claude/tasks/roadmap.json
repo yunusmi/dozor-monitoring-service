@@ -3278,7 +3278,8 @@
         "apps/android/app/src/main/res/**",
         "apps/android/app/src/demo/**",
         "apps/android/app/src/live/**",
-        "apps/android/README.md"
+        "apps/android/README.md",
+        "apps/android/app/src/main/AndroidManifest.xml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

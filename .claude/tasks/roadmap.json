@@ -3124,7 +3124,9 @@
         "apps/android/app/src/debug/**",
         "apps/android/app/src/demo/**",
         "apps/android/app/src/main/java/dev/dozor/*.kt",
-        "apps/android/app/src/main/java/dev/dozor/shell/**"
+        "apps/android/app/src/main/java/dev/dozor/shell/**",
+        "apps/android/app/src/live/**",
+        "apps/android/app/src/testDemo/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

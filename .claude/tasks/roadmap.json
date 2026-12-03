@@ -1130,7 +1130,8 @@
         "catalog test of the real privileges of dozor_app (has_table_privilege, including through PUBLIC) on every relation of every schema, chunks created later included; a pinned list of the Timescale catalog relations PUBLIC can read",
         "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test",
         "environments.archived_at timestamptz null (Q-65), index for the janitor; checks and lists skip archived environments",
-        "incidents.escalation_policy_snapshot jsonb NOT NULL with CHECK octet_length(::text) <= 65536 (shape from core/oncall snapshotPolicy, Q-56 = A) and incidents.escalation_plan_base int NOT NULL DEFAULT 0 (T-013 step 2)"
+        "incidents.escalation_policy_snapshot jsonb NOT NULL with CHECK octet_length(::text) <= 65536 (shape from core/oncall snapshotPolicy, Q-56 = A) and incidents.escalation_plan_base int NOT NULL DEFAULT 0 (T-013 step 2)",
+        "Q-19: escalation_policies.repeat_pause_min int NOT NULL DEFAULT 15 CHECK 0..1440; Q-40: schedules.same_person_both_layers boolean NOT NULL DEFAULT false (validation refuses true); Q-62: one retention 30/400 days; sessions and tokens kept 90 days for the janitor (T-058)"
       ],
       "evidence": [],
       "review": null,
@@ -2254,7 +2255,7 @@
       "id": "T-065",
       "phase": 4,
       "priority": "P0",
-      "title": "Web team: T1, T2, X2, X3",
+      "title": "Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117)",
       "agent": "frontend",
       "model": "sonnet",
       "deps": [
@@ -4196,6 +4197,36 @@
         "every lookup passes planBase",
         "the stale Q-56 text in incidents/escalation.ts item 6 updated (Q-56 = A, copy at open)",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-117",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web company X2 and audit log X3; leave the company (found during the T-065 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-065"
+      ],
+      "owns": [
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/audit/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "X2 company and plan per the screen map",
+        "X3 audit log with filters, the source column (web, api, telegram, push, system",
+        "Q-62) and pseudonyms of deleted users",
+        "leave the company refused for the last owner",
+        "UI-first against packages/contracts with a fake source",
+        "RU and EN, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,

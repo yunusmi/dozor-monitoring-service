@@ -336,7 +336,10 @@ export function previousFire(schedule: CronSchedule, timeZone: string, atOrBefor
     if (w < limit || (best !== null && w < foundAt - EXTRA_DAYS * DAY_MS)) break;
     const day = dayOf(w);
     let cand: number | null = null;
-    for (const m of schedule.timesOfDay.toReversed()) {
+    // descending without toReversed(): ES2023 array methods are not in the browser target
+    for (let i = schedule.timesOfDay.length - 1; i >= 0; i--) {
+      const m = schedule.timesOfDay[i];
+      if (m === undefined) continue;
       for (const t of firesAt(day, m, dst)) if (t <= atOrBeforeMs && (cand === null || t > cand)) cand = t;
       if (cand !== null && day.at === null) break;
     }

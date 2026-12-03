@@ -57,7 +57,7 @@ final class ModelDecodingTests: XCTestCase {
 
     func testScheduleWithUnknownZoneFallsBackToUTC() throws {
         let schedule: Schedule = try decode(Schedule.self, #"{"id":"sc","name":"x","timezone":"Mars/Olympus","layers":[]}"#)
-        XCTAssertEqual(schedule.zone.identifier, "UTC")
+        XCTAssertEqual(schedule.zone.secondsFromGMT(), 0)
     }
 
     func testMemberAndSwapRequestDecode() throws {

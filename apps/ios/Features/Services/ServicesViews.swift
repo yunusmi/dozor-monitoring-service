@@ -63,7 +63,7 @@ struct ServicesListView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { (id: String) in
                 if let row: ServiceRow = store.rows.first(where: { (item: ServiceRow) -> Bool in item.id == id }) {
-                    ServiceDetailView(row: row, envID: store.selectedEnvID, source: store.source)
+                    ServiceDetailView(row: row, envID: store.selectedEnvID, source: store.source, timeZone: store.timeZone)
                 }
             }
         }
@@ -80,6 +80,11 @@ struct ServicesListView: View {
                     .foregroundColor(DZColor.text)
                     .accessibilityAddTraits(.isHeader)
                 if !store.environments.isEmpty { envPills }
+                if store.isTruncated {
+                    Text(L10n.format("service.truncated", store.services.count))
+                        .font(DZFont.caption)
+                        .foregroundColor(DZColor.accent300)
+                }
                 if store.isStale, let loaded: Date = store.lastLoadedAt {
                     Text(L10n.format("incident.stale", IncidentFormat.clockTime(loaded, timeZone: store.timeZone)))
                         .font(DZFont.caption)
@@ -219,9 +224,12 @@ struct ServiceRowView: View {
 @MainActor
 struct ServiceDetailView: View {
     @StateObject private var store: ServiceDetailStore
+    @State private var confirmsSilence: Bool = false
+    private let timeZone: TimeZone
 
     @MainActor
-    init(row: ServiceRow, envID: String?, source: DozorSource) {
+    init(row: ServiceRow, envID: String?, source: DozorSource, timeZone: TimeZone = TimeZone.current) {
+        self.timeZone = timeZone
         _store = StateObject(wrappedValue: ServiceDetailStore(service: row.service, state: row.state, envID: envID, source: source))
     }
 
@@ -295,23 +303,29 @@ struct ServiceDetailView: View {
     private var actions: some View {
         VStack(alignment: .leading, spacing: DZSpace.s3) {
             Button {
-                Task { await store.silence() }
+                confirmsSilence = true
             } label: {
                 Text("service.silence")
             }
             .buttonStyle(DZButtonStyle(kind: .secondary))
-            .disabled(store.silenceState == .running)
-            switch store.silenceState {
-            case .done:
-                Text("service.silence.done")
+            .disabled(store.silenceState == .running || store.silencedUntil != nil)
+            .confirmationDialog(Text(L10n.format("service.silence.confirm.title", store.service.name)), isPresented: $confirmsSilence, titleVisibility: .visible) {
+                Button("service.silence.confirm.action") {
+                    Task { await store.silence() }
+                }
+                Button("service.silence.confirm.cancel", role: .cancel) {}
+            } message: {
+                Text(L10n.format("service.silence.confirm.message", IncidentFormat.clockTime(store.proposedEnd(), timeZone: timeZone)))
+            }
+            if let until: Date = store.silencedUntil {
+                Text(L10n.format("service.silence.done", IncidentFormat.clockTime(until, timeZone: timeZone)))
                     .font(DZFont.caption)
                     .foregroundColor(DZColor.accent300)
-            case .failed(let key):
+            }
+            if case .failed(let key) = store.silenceState {
                 Text(L10n.string(key))
                     .font(DZFont.caption)
                     .foregroundColor(DZColor.accent300)
-            case .idle, .running:
-                EmptyView()
             }
         }
     }

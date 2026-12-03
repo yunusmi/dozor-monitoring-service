@@ -125,23 +125,25 @@ struct OnCallView: View {
                 .font(DZFont.kicker)
                 .foregroundColor(DZColor.neutral400)
             if let now: OnCallNow = store.onCallNow {
-                if now.isNobody {
+                if let primary: OnCallSlot = now.primary {
+                    personRow(primary, role: "oncall.role.primary")
+                } else {
                     Text("oncall.nobody")
                         .font(DZFont.body)
                         .foregroundColor(DZColor.text)
-                    Text(NSLocalizedString("oncall.nobody.reason." + (now.nobodyReason ?? "no_layer"), value: L10n.string("oncall.nobody.reason.no_layer"), comment: ""))
-                        .font(DZFont.caption)
-                        .foregroundColor(DZColor.neutral400)
-                    Text("oncall.nobody.admins")
-                        .font(DZFont.caption)
-                        .foregroundColor(DZColor.accent300)
-                } else {
-                    if let primary: OnCallSlot = now.primary {
-                        personRow(primary, role: "oncall.role.primary")
+                    if let reason: String = now.nobodyReason {
+                        Text(NSLocalizedString("oncall.nobody.reason." + reason, value: L10n.string("oncall.nobody.reason.no_layer"), comment: ""))
+                            .font(DZFont.caption)
+                            .foregroundColor(DZColor.neutral400)
                     }
-                    if let backup: OnCallSlot = now.backup {
-                        personRow(backup, role: "oncall.role.backup")
+                    if now.backup == nil {
+                        Text("oncall.nobody.admins")
+                            .font(DZFont.caption)
+                            .foregroundColor(DZColor.accent300)
                     }
+                }
+                if let backup: OnCallSlot = now.backup {
+                    personRow(backup, role: "oncall.role.backup")
                 }
             }
         }
@@ -170,7 +172,7 @@ struct OnCallView: View {
     /// The range in the schedule zone and, when it reads differently there, in the viewer's zone.
     private func timeLines(start: Date, end: Date) -> some View {
         VStack(alignment: .leading, spacing: DZSpace.s1) {
-            Text(OnCallFormat.range(start, end, zone: store.scheduleZone) + " (" + OnCallFormat.offsetLabel(zone: store.scheduleZone, at: start) + ")")
+            Text(OnCallFormat.range(start, end, zone: store.scheduleZone) + " (" + OnCallFormat.offsetSpan(zone: store.scheduleZone, start: start, end: end) + ")")
                 .font(DZFont.caption)
                 .foregroundColor(DZColor.neutral300)
             if let mine: String = OnCallFormat.viewerRange(start, end, scheduleZone: store.scheduleZone, viewerZone: store.viewerZone) {
@@ -302,7 +304,7 @@ struct SwapView: View {
         let now: Date = store.clock.now()
         let start: Date = max(now, shift?.startsAt ?? now)
         let end: Date = shift?.endsAt ?? start.addingTimeInterval(86_400)
-        _model = StateObject(wrappedValue: SwapViewModel(scheduleID: schedule.id, scheduleZone: schedule.zone, start: start, end: end, source: store.source, clock: store.clock))
+        _model = StateObject(wrappedValue: SwapViewModel(scheduleID: schedule.id, scheduleZone: schedule.zone, start: start, end: end, source: store.source, ownSlots: store.mySlots, clock: store.clock))
         self.candidates = store.swapCandidates
         self.store = store
         _isPresented = isPresented
@@ -362,7 +364,7 @@ struct SwapView: View {
             DatePicker("swap.to", selection: $model.end, displayedComponents: [.date, .hourAndMinute])
                 .environment(\.timeZone, model.scheduleZone)
                 .environment(\.calendar, pickerCalendar)
-            Text(L10n.format("swap.zone", model.scheduleZone.identifier, OnCallFormat.offsetLabel(zone: model.scheduleZone, at: model.start)))
+            Text(L10n.format("swap.zone", model.scheduleZone.identifier, OnCallFormat.offsetSpan(zone: model.scheduleZone, start: model.start, end: model.end)))
                 .font(DZFont.caption)
                 .foregroundColor(DZColor.neutral400)
             if let mine: String = OnCallFormat.viewerRange(model.start, model.end, scheduleZone: model.scheduleZone, viewerZone: store.viewerZone) {

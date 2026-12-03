@@ -38,8 +38,9 @@ protocol DozorSource: Sendable {
     func serviceGraph(env: String?) async throws -> ServiceGraphDTO
     /// `GET /services/{id}/checks`.
     func serviceChecks(serviceID: String, env: String?) async throws -> [CheckSummary]
-    /// `POST /maintenance` with `suppress_alerts`: silences one service for `minutes` from now. One key per action.
-    func silenceService(serviceID: String, minutes: Int, idempotencyKey: String) async throws
+    /// `POST /maintenance` with `suppress_alerts`: silences one service in ALL environments (the contract has no environment on a window).
+    /// One key per action and one frozen plan per key.
+    func silenceService(serviceID: String, plan: SilencePlan, idempotencyKey: String) async throws
 
     // MARK: on-call (contracts/oncall, orgs members)
 
@@ -235,12 +236,11 @@ struct HTTPDozorSource: DozorSource {
         return try await client.get(path: HTTPDozorSource.checksPath(serviceID: serviceID, env: env), as: [CheckSummary].self)
     }
 
-    func silenceService(serviceID: String, minutes: Int, idempotencyKey: String) async throws {
-        let start: Date = Date()
+    func silenceService(serviceID: String, plan: SilencePlan, idempotencyKey: String) async throws {
         let body: MaintenanceRequest = MaintenanceRequest(
-            title: L10n.string("service.silence.title"),
-            startsAt: DozorDate.format(start),
-            endsAt: DozorDate.format(start.addingTimeInterval(Double(minutes) * 60)),
+            title: plan.title,
+            startsAt: DozorDate.format(plan.startsAt),
+            endsAt: DozorDate.format(plan.endsAt),
             serviceIDs: [serviceID],
             message: "",
             suppressAlerts: true

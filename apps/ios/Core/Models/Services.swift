@@ -202,3 +202,14 @@ struct MaintenanceRequest: Encodable, Equatable {
         case suppressAlerts = "suppress_alerts"
     }
 }
+
+/// What one silence action sends, frozen when the action starts: a retry with the same Idempotency-Key must carry the same body.
+struct SilencePlan: Equatable, Sendable {
+    var startsAt: Date
+    var endsAt: Date
+    var title: String
+
+    static func make(now: Date, minutes: Int, title: String) -> SilencePlan {
+        return SilencePlan(startsAt: now, endsAt: now.addingTimeInterval(Double(minutes) * 60), title: title)
+    }
+}

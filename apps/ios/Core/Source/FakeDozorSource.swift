@@ -46,8 +46,8 @@ actor FakeDozorSource: DozorSource {
     static let demoPrimaryLayerID: String = "00000000-0000-4000-8000-0000000005a1"
     static let demoSecondaryLayerID: String = "00000000-0000-4000-8000-0000000005a2"
     static let demoGatewayID: String = "00000000-0000-4000-8000-000000000501"
-    private(set) var silences: [(serviceID: String, minutes: Int)] = []
-    private var silenceDone: Set<String> = []
+    private(set) var silences: [(serviceID: String, plan: SilencePlan)] = []
+    private var silenceBodies: [String: (serviceID: String, plan: SilencePlan)] = [:]
     private(set) var swapRequests: [SwapRequest] = []
     private var swapReplies: [String: SwapRequest] = [:]
     private(set) var meState: Me = Me(id: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.dev", name: nil, locale: "ru", timezone: "Europe/Moscow", mfaEnabled: false)
@@ -358,8 +358,10 @@ extension FakeDozorSource {
         try await begin("services")
         // The staging and development environments hold no demo services.
         if let env: String = env, env != FakeDozorSource.demoEnvID { return ServicePage(items: [], nextCursor: nil) }
-        let all: [Service] = FakeDozorSource.demoServiceTable.enumerated().map { (offset: Int, row: (String, String, ServiceState)) -> Service in
-            Service(id: FakeDozorSource.demoServiceID(offset), name: row.0, type: row.1, ownerTeam: "Backend",
+        let all: [Service] = FakeDozorSource.demoServiceTable.enumerated().map { (pair: (offset: Int, element: (String, String, ServiceState))) -> Service in
+            let offset: Int = pair.offset
+            let row: (String, String, ServiceState) = pair.element
+            return Service(id: FakeDozorSource.demoServiceID(offset), name: row.0, type: row.1, ownerTeam: "Backend",
                     envs: [ServiceEnvLink(envID: FakeDozorSource.demoEnvID, baseURL: row.0 + ".padelapp.club", enabled: true)])
         }
         let start: Int = cursor.flatMap { Int($0) } ?? 0
@@ -371,8 +373,8 @@ extension FakeDozorSource {
     func serviceGraph(env: String?) async throws -> ServiceGraphDTO {
         try await begin("serviceGraph")
         if let env: String = env, env != FakeDozorSource.demoEnvID { return ServiceGraphDTO(nodes: []) }
-        let nodes: [ServiceGraphNode] = FakeDozorSource.demoServiceTable.enumerated().map { (offset: Int, row: (String, String, ServiceState)) -> ServiceGraphNode in
-            ServiceGraphNode(id: FakeDozorSource.demoServiceID(offset), state: row.2)
+        let nodes: [ServiceGraphNode] = FakeDozorSource.demoServiceTable.enumerated().map { (pair: (offset: Int, element: (String, String, ServiceState))) -> ServiceGraphNode in
+            return ServiceGraphNode(id: FakeDozorSource.demoServiceID(pair.offset), state: pair.element.2)
         }
         return ServiceGraphDTO(nodes: nodes)
     }
@@ -383,18 +385,22 @@ extension FakeDozorSource {
             return [CheckSummary(id: serviceID + "-c1", kind: "http", severity: .critical, intervalSeconds: 30, target: "GET /health")]
         }
         let paths: [String] = ["GET /api", "GET /push-api/health", "GET /notifications-api/health", "POST /api/v1/ping"]
-        return paths.enumerated().map { (offset: Int, path: String) -> CheckSummary in
-            CheckSummary(id: serviceID + "-c" + String(offset + 1), kind: "http", severity: .critical, intervalSeconds: 30, target: path)
+        return paths.enumerated().map { (pair: (offset: Int, element: String)) -> CheckSummary in
+            return CheckSummary(id: serviceID + "-c" + String(pair.offset + 1), kind: "http", severity: .critical, intervalSeconds: 30, target: pair.element)
         }
     }
 
-    func silenceService(serviceID: String, minutes: Int, idempotencyKey: String) async throws {
+    func silenceService(serviceID: String, plan: SilencePlan, idempotencyKey: String) async throws {
         keys.append(idempotencyKey)
         try await begin("silenceService")
-        guard minutes >= 1 && minutes <= IncidentLimits.maxSnoozeMinutes else { throw fail(422, "validation_failed") }
-        if silenceDone.contains(idempotencyKey) { return }
-        silenceDone.insert(idempotencyKey)
-        silences.append((serviceID: serviceID, minutes: minutes))
+        guard plan.endsAt > plan.startsAt else { throw fail(422, "validation_failed") }
+        if let earlier = silenceBodies[idempotencyKey] {
+            // Same key, same body: the answer repeats. Same key, another body: the server refuses it.
+            if earlier.serviceID == serviceID && earlier.plan == plan { return }
+            throw fail(409, "idempotency_conflict")
+        }
+        silenceBodies[idempotencyKey] = (serviceID: serviceID, plan: plan)
+        silences.append((serviceID: serviceID, plan: plan))
     }
 
     // MARK: on-call

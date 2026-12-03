@@ -97,6 +97,11 @@ struct ProfileView: View {
                 switchRow("profile.notif.warning", "profile.notif.warning.sub", isOn: store.warningOn) { (on: Bool) in await store.setWarning(on) }
                 switchRow("profile.notif.shift", "profile.notif.shift.sub", isOn: store.onlyOnShiftOn) { (on: Bool) in await store.setOnlyOnShift(on) }
                 switchRow("profile.notif.quiet", "profile.notif.quiet.sub", isOn: store.quietHoursOn) { (on: Bool) in await store.setQuietHours(on) }
+                if let hint: String = store.rulesHint {
+                    Text(LocalizedStringKey(hint))
+                        .font(DZFont.caption)
+                        .foregroundColor(DZColor.accent300)
+                }
                 if case .failed(let key) = store.rulesSave {
                     Text(L10n.string(key))
                         .font(DZFont.caption)
@@ -211,11 +216,9 @@ struct TimeZonePickerView: View {
     @Environment(\.dismiss) private var dismiss: DismissAction
     @State private var query: String = ""
 
-    private let all: [String] = TimeZoneCatalog.identifiers()
-
     var body: some View {
         List {
-            ForEach(TimeZoneCatalog.filtered(query, in: all), id: \.self) { (id: String) in
+            ForEach(TimeZoneCatalog.filtered(query, in: TimeZoneCatalog.all), id: \.self) { (id: String) in
                 Button {
                     selection = id
                     dismiss()

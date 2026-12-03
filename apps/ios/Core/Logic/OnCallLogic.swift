@@ -12,7 +12,7 @@ struct OnCallSlot: Equatable, Sendable {
 struct OnCallNow: Equatable, Sendable {
     var primary: OnCallSlot?
     var backup: OnCallSlot?
-    /// Why the primary layer has nobody (`NOBODY_REASONS`), when it has nobody.
+    /// Why the primary layer has nobody (`NOBODY_REASONS`), when it has nobody and the server said why. Shown even when a backup exists.
     var nobodyReason: String?
 
     /// Nobody on call: by Q-40 the alert goes to the company admins.
@@ -54,8 +54,9 @@ enum OnCallLogic {
         if let layer: LayerTimeline = primary {
             result.primary = slots(of: layer).first(where: { (slot: OnCallSlot) -> Bool in slot.startsAt <= moment && moment < slot.endsAt })
             if result.primary == nil {
+                // A reason is shown only when the server gave one for this moment: a moment outside the loaded window says nothing.
                 let gap: TimelineSegment? = layer.segments.first(where: { (segment: TimelineSegment) -> Bool in segment.contains(moment) })
-                result.nobodyReason = gap?.nobody ?? "no_layer"
+                result.nobodyReason = layer.segments.isEmpty ? "no_layer" : gap?.nobody
             }
         } else {
             result.nobodyReason = "no_layer"
@@ -161,6 +162,13 @@ enum OnCallFormat {
         return range(start, end, zone: viewerZone, locale: locale)
     }
 
+    /// "UTC+03:00", or "UTC-05:00 \u{2192} UTC-04:00" when the zone changes its offset between the two moments (a DST change inside the range).
+    static func offsetSpan(zone: TimeZone, start: Date, end: Date) -> String {
+        let first: String = offsetLabel(zone: zone, at: start)
+        let last: String = offsetLabel(zone: zone, at: end)
+        return first == last ? first : first + " \u{2192} " + last
+    }
+
     /// "Пн 7" style day caption in the schedule zone.
     static func dayCaption(_ date: Date, zone: TimeZone, locale: Locale? = nil) -> String {
         return formatter("EEE d", zone: zone, locale: locale).string(from: date)
@@ -180,14 +188,17 @@ enum SwapValidation: Equatable {
     case endBeforeStart
     case inThePast
     case tooLong
+    case outsideShift
     case nobodyChosen
 
     static let maxDays: Int = 31
 
-    static func check(start: Date, end: Date, now: Date, chosen: String?) -> SwapValidation {
+    /// `own` are the viewer's own shifts: only a slice inside one of them can be handed over.
+    static func check(start: Date, end: Date, now: Date, chosen: String?, own: [OnCallSlot]) -> SwapValidation {
         if end <= start { return .endBeforeStart }
         if end <= now { return .inThePast }
         if end.timeIntervalSince(start) > Double(maxDays) * 86_400 { return .tooLong }
+        if !own.contains(where: { (slot: OnCallSlot) -> Bool in slot.startsAt <= start && end <= slot.endsAt }) { return .outsideShift }
         if chosen == nil { return .nobodyChosen }
         return .ok
     }
@@ -199,6 +210,7 @@ enum SwapValidation: Equatable {
         case .endBeforeStart: return "swap.error.order"
         case .inThePast: return "swap.error.past"
         case .tooLong: return "swap.error.long"
+        case .outsideShift: return "swap.error.shift"
         case .nobodyChosen: return "swap.error.nobody"
         }
     }
@@ -220,12 +232,25 @@ enum NotificationToggles {
         return rules.contains(where: { (rule: UserRule) -> Bool in rule.severity == severity })
     }
 
-    static func setSeverity(_ severity: String, on: Bool, in rules: [UserRule]) -> [UserRule] {
+    /// Turning a severity on again restores the steps it had before (when known) and takes over the current "only on shift"
+    /// and quiet hours of the other rules (never quiet hours for Critical).
+    static func setSeverity(_ severity: String, on: Bool, in rules: [UserRule], restoring: UserRule? = nil) -> [UserRule] {
         if on {
             if isOn(severity: severity, in: rules) { return rules }
-            return rules + [defaultRule(severity: severity)]
+            var rule: UserRule = defaultRule(severity: severity)
+            if let old: UserRule = restoring, !old.steps.isEmpty { rule.steps = old.steps }
+            rule.onlyOnShift = rules.isEmpty ? (restoring?.onlyOnShift ?? false) : onlyOnShift(in: rules)
+            if severity != critical {
+                rule.quietHours = rules.first(where: { (other: UserRule) -> Bool in other.severity != critical && other.quietHours != nil })?.quietHours ?? restoring?.quietHours
+            }
+            return rules + [rule]
         }
         return rules.filter { (rule: UserRule) -> Bool in rule.severity != severity }
+    }
+
+    /// True when at least one rule is not Critical: only then do quiet hours have anything to apply to.
+    static func quietHoursApplicable(in rules: [UserRule]) -> Bool {
+        return rules.contains(where: { (rule: UserRule) -> Bool in rule.severity != critical })
     }
 
     static func onlyOnShift(in rules: [UserRule]) -> Bool {

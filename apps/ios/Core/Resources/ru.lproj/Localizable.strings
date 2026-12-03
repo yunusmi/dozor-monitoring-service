@@ -180,7 +180,7 @@
 "service.checks" = "Проверки";
 "service.checks.empty" = "У сервиса нет проверок.";
 "service.silence" = "Тишина 1 ч";
-"service.silence.done" = "Алерты сервиса приглушены на 1 час.";
+"service.silence.done" = "Приглушено до %@.";
 "service.silence.title" = "Тишина с телефона (1 ч)";
 "service.interval" = "каждые %ld с";
 "oncall.now" = "сейчас";
@@ -242,3 +242,10 @@
 "profile.saved" = "Сохранено.";
 "profile.saved.restart" = "Сохранено. Язык приложения сменится после перезапуска.";
 "profile.server" = "Сервер";
+"service.silence.confirm.title" = "Приглушить «%@»?";
+"service.silence.confirm.message" = "Во всех окружениях, до %@. Алерты сервиса не будут уходить.";
+"service.silence.confirm.action" = "Приглушить";
+"service.silence.confirm.cancel" = "Отмена";
+"swap.error.shift" = "Отдать можно только отрезок своей смены.";
+"profile.notif.quiet.none" = "Тихие часы не действуют на Critical: включите Warning, чтобы они к чему-то применялись.";
+"service.truncated" = "Показаны первые %ld сервисов: список обрезан.";

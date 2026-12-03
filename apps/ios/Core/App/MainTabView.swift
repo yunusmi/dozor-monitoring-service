@@ -36,7 +36,9 @@ struct MainTabView: View {
         .toolbarBackground(DZColor.surface, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .onChange(of: user.timezone) { (_: String, newZone: String) in
-            onCall.setViewerZone(IncidentFormat.timeZone(named: newZone))
+            let zone: TimeZone = IncidentFormat.timeZone(named: newZone)
+            onCall.setViewerZone(zone)
+            services.setTimeZone(zone)
         }
         .fullScreenCover(item: alertBinding) { (alert: Incident) in
             CriticalAlertView(store: incidents, incident: alert)

@@ -199,12 +199,57 @@ final class OnCallLogicTests: XCTestCase {
     func testSwapValidation() {
         let now: Date = date("2026-12-03T12:00:00Z")
         let start: Date = date("2026-12-05T10:00:00Z")
-        XCTAssertEqual(SwapValidation.check(start: start, end: start, now: now, chosen: "x"), .endBeforeStart)
-        XCTAssertEqual(SwapValidation.check(start: date("2026-12-01T10:00:00Z"), end: date("2026-12-02T10:00:00Z"), now: now, chosen: "x"), .inThePast)
-        XCTAssertEqual(SwapValidation.check(start: start, end: start.addingTimeInterval(40 * 86_400), now: now, chosen: "x"), .tooLong)
-        XCTAssertEqual(SwapValidation.check(start: start, end: start.addingTimeInterval(86_400), now: now, chosen: nil), .nobodyChosen)
-        XCTAssertEqual(SwapValidation.check(start: start, end: start.addingTimeInterval(86_400), now: now, chosen: "x"), .ok)
+        let shift: OnCallSlot = OnCallSlot(userID: "x", startsAt: date("2026-12-01T00:00:00Z"), endsAt: date("2027-02-01T00:00:00Z"), source: .layer)
+        func check(_ from: Date, _ to: Date, chosen: String? = "x", own: [OnCallSlot]? = nil) -> SwapValidation {
+            return SwapValidation.check(start: from, end: to, now: now, chosen: chosen, own: own ?? [shift])
+        }
+        XCTAssertEqual(check(start, start), .endBeforeStart)
+        XCTAssertEqual(check(date("2026-12-01T10:00:00Z"), date("2026-12-02T10:00:00Z")), .inThePast)
+        XCTAssertEqual(check(start, start.addingTimeInterval(40 * 86_400)), .tooLong)
+        XCTAssertEqual(check(start, start.addingTimeInterval(86_400), chosen: nil), .nobodyChosen)
+        XCTAssertEqual(check(start, start.addingTimeInterval(86_400)), .ok)
         XCTAssertNil(SwapValidation.ok.messageKey)
         XCTAssertEqual(SwapValidation.tooLong.messageKey, "swap.error.long")
+    }
+
+    func testSwapSliceMustLieInsideOneOwnShift() {
+        let now: Date = date("2026-12-03T12:00:00Z")
+        let shift: OnCallSlot = OnCallSlot(userID: "me", startsAt: date("2026-12-04T07:00:00Z"), endsAt: date("2026-12-11T07:00:00Z"), source: .layer)
+        func check(_ from: String, _ to: String, own: [OnCallSlot]) -> SwapValidation {
+            return SwapValidation.check(start: date(from), end: date(to), now: now, chosen: "x", own: own)
+        }
+        XCTAssertEqual(check("2026-12-05T07:00:00Z", "2026-12-06T07:00:00Z", own: [shift]), .ok)
+        XCTAssertEqual(check("2026-12-04T07:00:00Z", "2026-12-11T07:00:00Z", own: [shift]), .ok)
+        XCTAssertEqual(check("2026-12-04T06:00:00Z", "2026-12-06T07:00:00Z", own: [shift]), .outsideShift)
+        XCTAssertEqual(check("2026-12-10T07:00:00Z", "2026-12-12T07:00:00Z", own: [shift]), .outsideShift)
+        XCTAssertEqual(check("2026-12-05T07:00:00Z", "2026-12-06T07:00:00Z", own: []), .outsideShift)
+        XCTAssertEqual(SwapValidation.outsideShift.messageKey, "swap.error.shift")
+    }
+
+    func testOffsetSpanShowsBothOffsetsAcrossADstChange() throws {
+        let zone: TimeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        XCTAssertEqual(OnCallFormat.offsetSpan(zone: zone, start: date("2026-03-07T15:00:00Z"), end: date("2026-03-09T15:00:00Z")), "UTC-05:00 \u{2192} UTC-04:00")
+        XCTAssertEqual(OnCallFormat.offsetSpan(zone: zone, start: date("2026-03-10T15:00:00Z"), end: date("2026-03-12T15:00:00Z")), "UTC-04:00")
+    }
+
+    func testEmptyPrimaryKeepsItsReasonWhenABackupExists() {
+        let timeline: Timeline = Timeline(layers: [
+            LayerTimeline(layerID: "p", kind: .primary, segments: [segment(nil, "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z", nobody: "all_on_vacation")]),
+            LayerTimeline(layerID: "s", kind: .secondary, segments: [segment("c", "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z")])
+        ])
+        let now: OnCallNow = OnCallLogic.now(timeline: timeline, at: date("2026-12-03T12:00:00Z"))
+        XCTAssertNil(now.primary)
+        XCTAssertEqual(now.backup?.userID, "c")
+        XCTAssertEqual(now.nobodyReason, "all_on_vacation")
+        XCTAssertFalse(now.isNobody)
+    }
+
+    func testNoReasonIsInventedOutsideTheLoadedWindow() {
+        let timeline: Timeline = Timeline(layers: [
+            LayerTimeline(layerID: "p", kind: .primary, segments: [segment("a", "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z")])
+        ])
+        let now: OnCallNow = OnCallLogic.now(timeline: timeline, at: date("2026-12-20T12:00:00Z"))
+        XCTAssertTrue(now.isNobody)
+        XCTAssertNil(now.nobodyReason)
     }
 }

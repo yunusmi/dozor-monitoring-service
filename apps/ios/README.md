@@ -128,8 +128,12 @@ T-101 adds: slider state, escalation countdown (injected clock), offline queue i
   switches map to `GET/PUT /me/notification-rules`: Critical and Warning = a rule of that severity exists, "Только в мою смену" = `only_on_shift`,
   "Тихие часы 00-08" = `quiet_hours` on every rule except Critical. "Recovery" and "Тестовый алерт" are not built (no contract field or endpoint),
   nor are the Telegram row and the role line ("PadelApp · Инженер"; `Me` has no role).
-- **Names of people**: user ids become names through `GET /orgs/{org}/members`, but the session knows no company reference, so
-  `HTTPDozorSource.orgRef` stays nil and the app shows "Участник abcd" until the API tells a client its company (open question for T-030).
+- **Names of people (known gap, tracked for T-030)**: user ids become names through `GET /orgs/{org}/members`, but the session carries no company
+  reference and no contract endpoint tells a client its company. So `HTTPDozorSource.orgRef` is nil, `members()` returns an empty list, and the
+  real-server app shows the placeholder "Участник abcd" (first four characters of the id) for everyone except "Вы". The swap list is the same.
+  The demo fake serves real names. Once the API exposes the company, set `orgRef` in `AppBootstrap` and nothing else changes.
+- **Silence (M4)** covers the service in ALL environments (a maintenance window has no environment); the button asks first and names the scope and
+  the end time, then shows "Приглушено до HH:mm" and stays off. The window (start, end, title) is frozen with its Idempotency-Key, so a retry sends the same body.
 - Demo mode: the fake serves 8 services (gateway failing), 3 environments, one "Backend" schedule (Europe/Moscow, handover Friday 10:00,
   primary and backup layers, the demo user is on call next Friday), 4 people, profile and rules.
 

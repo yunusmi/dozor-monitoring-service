@@ -26,14 +26,19 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var loadState: LoadState = .idle
     @Published private(set) var profileSave: SaveState = .idle
     @Published private(set) var rulesSave: SaveState = .idle
-    @Published var nameDraft: String = ""
-    @Published var localeDraft: AppLocale = .ru
-    @Published var timezoneDraft: String = "UTC"
+    @Published var nameDraft: String = "" { didSet { editedAfterSave() } }
+    @Published var localeDraft: AppLocale = .ru { didSet { editedAfterSave() } }
+    @Published var timezoneDraft: String = "UTC" { didSet { editedAfterSave() } }
+    /// Localization key of a hint under the switches (quiet hours with only Critical left).
+    @Published private(set) var rulesHint: String? = nil
 
     let source: DozorSource
     private(set) var user: SessionUser
     private let onUserChanged: (SessionUser) -> Void
     private let applyLanguage: (String) -> Void
+    private var loadGeneration: Int = 0
+    /// Rules removed by a switch, so turning it on again restores their steps.
+    private var removedRules: [String: UserRule] = [:]
 
     init(source: DozorSource, user: SessionUser, onUserChanged: @escaping (SessionUser) -> Void = { (_: SessionUser) in }, applyLanguage: @escaping (String) -> Void = ProfileStore.rememberLanguage) {
         self.source = source
@@ -57,27 +62,37 @@ final class ProfileStore: ObservableObject {
     // MARK: load
 
     func load() async {
+        loadGeneration += 1
+        let mine: Int = loadGeneration
         if me == nil { loadState = .loading }
         do {
             let loaded: Me = try await source.me()
+            guard mine == loadGeneration else { return }
+            // Drafts the person is editing are kept: a reload must not throw their typing away.
+            let dirty: Bool = pendingChange() != nil
             me = loaded
-            adopt(loaded, applyLocale: false)
+            adopt(loaded, applyLocale: false, resetDrafts: !dirty)
             loadState = .loaded
         } catch {
+            guard mine == loadGeneration else { return }
             // The signed-in user (stored with the session) is enough to show the screen.
             loadState = me == nil ? .failed((error as? APIError)?.messageKey ?? "error.generic") : .loaded
         }
-        if let loadedRules: UserRules = try? await source.notificationRules() {
+        if let loadedRules: UserRules = try? await source.notificationRules(), mine == loadGeneration, rulesSave != .saving {
             rules = loadedRules.rules
             rulesLoaded = true
         }
     }
 
-    private func adopt(_ loaded: Me, applyLocale: Bool) {
+    private func editedAfterSave() {
+        if profileSave == .saved { profileSave = .idle }
+    }
+
+    private func adopt(_ loaded: Me, applyLocale: Bool, resetDrafts reset: Bool) {
         let next: SessionUser = loaded.sessionUser
         let changed: Bool = next != user
         user = next
-        resetDrafts(from: next)
+        if reset { resetDrafts(from: next) }
         if changed { onUserChanged(next) }
         if applyLocale { applyLanguage(loaded.locale) }
     }
@@ -115,7 +130,7 @@ final class ProfileStore: ObservableObject {
         do {
             let updated: Me = try await source.updateMe(request)
             me = updated
-            adopt(updated, applyLocale: request.locale != nil)
+            adopt(updated, applyLocale: request.locale != nil, resetDrafts: true)
             profileSave = .saved
         } catch {
             profileSave = .failed((error as? APIError)?.messageKey ?? "error.generic")
@@ -130,11 +145,16 @@ final class ProfileStore: ObservableObject {
     var quietHoursOn: Bool { return NotificationToggles.quietHoursOn(in: rules) }
 
     func setCritical(_ on: Bool) async {
-        await replaceRules(NotificationToggles.setSeverity(NotificationToggles.critical, on: on, in: rules))
+        await setSeverity(NotificationToggles.critical, on)
     }
 
     func setWarning(_ on: Bool) async {
-        await replaceRules(NotificationToggles.setSeverity(NotificationToggles.warning, on: on, in: rules))
+        await setSeverity(NotificationToggles.warning, on)
+    }
+
+    private func setSeverity(_ severity: String, _ on: Bool) async {
+        if !on, let old: UserRule = rules.first(where: { (rule: UserRule) -> Bool in rule.severity == severity }) { removedRules[severity] = old }
+        await replaceRules(NotificationToggles.setSeverity(severity, on: on, in: rules, restoring: removedRules[severity]))
     }
 
     func setOnlyOnShift(_ on: Bool) async {
@@ -142,12 +162,18 @@ final class ProfileStore: ObservableObject {
     }
 
     func setQuietHours(_ on: Bool) async {
+        guard NotificationToggles.quietHoursApplicable(in: rules) else {
+            // Quiet hours never apply to Critical, so with only Critical left there is nothing to change: say so.
+            rulesHint = "profile.notif.quiet.none"
+            return
+        }
         await replaceRules(NotificationToggles.setQuietHours(on, timezone: user.timezone, in: rules))
     }
 
     /// The switch moves at once; a refusal puts it back. One save at a time: a second switch waits for the first.
     private func replaceRules(_ next: [UserRule]) async {
         guard rulesSave != .saving, next != rules else { return }
+        rulesHint = nil
         let before: [UserRule] = rules
         rules = next
         rulesSave = .saving
@@ -164,8 +190,11 @@ final class ProfileStore: ObservableObject {
 
 /// Time zones for the picker: IANA identifiers with the current offset, filtered by a search text.
 enum TimeZoneCatalog {
+    /// Built once: the system list is long and sorting it on every screen build is wasted work.
+    static let all: [String] = TimeZone.knownTimeZoneIdentifiers.sorted()
+
     static func identifiers() -> [String] {
-        return TimeZone.knownTimeZoneIdentifiers.sorted()
+        return all
     }
 
     static func filtered(_ query: String, in all: [String]) -> [String] {

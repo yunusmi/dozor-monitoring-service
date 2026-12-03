@@ -76,7 +76,8 @@ final class OnCallStore: ObservableObject {
             lastLoadedAt = clock.now()
         } catch {
             guard mine == generation else { return }
-            if schedules.isEmpty {
+            if schedules.isEmpty || timeline == nil {
+                // Nothing to show for the chosen schedule (first load or a switch that failed): an error with a retry, never "no shifts".
                 loadState = .failed((error as? APIError)?.messageKey ?? "error.generic")
             } else {
                 loadState = .loaded
@@ -127,12 +128,20 @@ final class OnCallStore: ObservableObject {
         return OnCallLogic.nextShift(for: userID, timeline: timeline, after: clock.now())
     }
 
+    /// All running and coming shifts of the viewer in the loaded window (every layer).
+    var mySlots: [OnCallSlot] {
+        guard let timeline: Timeline = timeline else { return [] }
+        return timeline.layers.flatMap { (layer: LayerTimeline) -> [OnCallSlot] in
+            OnCallLogic.slots(of: layer).filter { (slot: OnCallSlot) -> Bool in slot.userID == userID }
+        }
+    }
+
     var week: [DayRotation] {
         guard let timeline: Timeline = timeline, let layer: LayerTimeline = OnCallLogic.primaryLayer(of: timeline) else { return [] }
         return OnCallLogic.days(from: clock.now(), count: OnCallStore.weekDays, zone: scheduleZone, slots: OnCallLogic.slots(of: layer))
     }
 
-    /// People the viewer can offer a swap to: every member of the schedule's layers except the viewer, then the rest of the company.
+    /// People the viewer can offer a swap to: every member of the schedule's layers except the viewer (the rest of the company is not offered).
     var swapCandidates: [OrgMember] {
         var ids: [String] = []
         for layer in schedule?.layers ?? [] {
@@ -165,25 +174,28 @@ final class SwapViewModel: ObservableObject {
     let scheduleZone: TimeZone
     let source: DozorSource
     let clock: DozorClock
+    /// The viewer's own shifts: the slice must lie inside one of them.
+    let ownSlots: [OnCallSlot]
     private let keys: ActionKeys
 
-    init(scheduleID: String, scheduleZone: TimeZone, start: Date, end: Date, source: DozorSource, clock: DozorClock = DozorClock.system, keys: ActionKeys = ActionKeys()) {
+    init(scheduleID: String, scheduleZone: TimeZone, start: Date, end: Date, source: DozorSource, ownSlots: [OnCallSlot] = [], clock: DozorClock = DozorClock.system, keys: ActionKeys? = nil) {
         self.scheduleID = scheduleID
         self.scheduleZone = scheduleZone
         self.start = start
         self.end = end
         self.source = source
         self.clock = clock
-        self.keys = keys
+        self.ownSlots = ownSlots
+        self.keys = keys ?? ActionKeys()
     }
 
     var validation: SwapValidation {
-        return SwapValidation.check(start: start, end: end, now: clock.now(), chosen: chosenID)
+        return SwapValidation.check(start: start, end: end, now: clock.now(), chosen: chosenID, own: ownSlots)
     }
 
     /// The action is its content: another slot or another colleague is another action with its own key.
     var actionName: String {
-        return "swap:" + scheduleID + ":" + (chosenID ?? "") + ":" + String(Int(start.timeIntervalSince1970)) + ":" + String(Int(end.timeIntervalSince1970))
+        return "swap:" + scheduleID + ":" + (chosenID ?? "") + ":" + DozorDate.format(start) + ":" + DozorDate.format(end)
     }
 
     func send() async {

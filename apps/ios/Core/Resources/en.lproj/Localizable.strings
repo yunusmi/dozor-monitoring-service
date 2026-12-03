@@ -180,7 +180,7 @@
 "service.checks" = "Checks";
 "service.checks.empty" = "This service has no checks.";
 "service.silence" = "Silence 1 h";
-"service.silence.done" = "Alerts of this service are silenced for 1 hour.";
+"service.silence.done" = "Silenced until %@.";
 "service.silence.title" = "Silence from the phone (1 h)";
 "service.interval" = "every %ld s";
 "oncall.now" = "now";
@@ -242,3 +242,10 @@
 "profile.saved" = "Saved.";
 "profile.saved.restart" = "Saved. The app language changes after a restart.";
 "profile.server" = "Server";
+"service.silence.confirm.title" = "Silence “%@”?";
+"service.silence.confirm.message" = "In all environments, until %@. The service will send no alerts.";
+"service.silence.confirm.action" = "Silence";
+"service.silence.confirm.cancel" = "Cancel";
+"swap.error.shift" = "You can only hand over a slice of your own shift.";
+"profile.notif.quiet.none" = "Quiet hours never apply to Critical: turn Warning on to give them something to apply to.";
+"service.truncated" = "Showing the first %ld services: the list is cut.";

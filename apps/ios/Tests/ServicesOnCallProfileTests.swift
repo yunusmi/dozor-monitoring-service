@@ -66,11 +66,32 @@ final class ServicesStoreTests: XCTestCase {
         XCTAssertEqual(store.loadState, .failed("error.offline"))
         await store.refresh()
         XCTAssertEqual(store.loadState, .loaded)
-        await fake.setNextError(.timeout)
+        // environments are reloaded first; the services call is the second.
+        await fake.setNextErrorAfter(calls: 1, .timeout)
         await store.refresh()
         XCTAssertEqual(store.loadState, .loaded)
         XCTAssertTrue(store.isStale)
         XCTAssertEqual(store.services.count, 8)
+    }
+
+    func testEnvironmentsAreReloadedAndAFailedReloadKeepsTheKnownOnes() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: ServicesStore = ServicesStore(source: fake, clock: DozorClock.fixed(frozen))
+        await store.refresh()
+        await store.refresh()
+        let calls: [String] = await fake.calls
+        XCTAssertEqual(calls.filter { (name: String) -> Bool in name == "environments" }.count, 2)
+        await fake.setNextError(.offline)
+        await store.refresh()
+        XCTAssertEqual(store.environments.count, 3)
+        XCTAssertEqual(store.services.count, 8)
+        XCTAssertFalse(store.isStale)
+    }
+
+    func testTruncatedListIsReported() async {
+        let store: ServicesStore = ServicesStore(source: FakeDozorSource(), clock: DozorClock.fixed(frozen))
+        await store.refresh()
+        XCTAssertFalse(store.isTruncated)
     }
 
     func testStatesAreOptionalWhenTheGraphFails() async {
@@ -85,31 +106,60 @@ final class ServicesStoreTests: XCTestCase {
         XCTAssertEqual(store.summary.healthy, 0)
     }
 
-    func testSilenceUsesOneKeyUntilItSucceeds() async {
+    func testSilenceRetryKeepsTheKeyAndTheFrozenBody() async {
         let fake: FakeDozorSource = FakeDozorSource()
         let counter: KeyCounter = KeyCounter()
+        let manual: ManualClock = ManualClock(frozen)
         let service: Service = Service(id: FakeDozorSource.demoServiceID(0), name: "gateway", type: "http", ownerTeam: nil, envs: [])
-        let detail: ServiceDetailStore = ServiceDetailStore(service: service, state: .critical, envID: nil, source: fake, keys: ActionKeys(make: { counter.next() }))
+        let detail: ServiceDetailStore = ServiceDetailStore(service: service, state: .critical, envID: nil, source: fake, keys: ActionKeys(make: { counter.next() }), clock: manual.clock)
         await fake.setNextError(.offline)
         await detail.silence()
         XCTAssertEqual(detail.silenceState, .failed("error.offline"))
+        // Time passes between the tries: the window must not move, or the server would see another body under the same key.
+        manual.advance(by: 90)
         await detail.silence()
         XCTAssertEqual(detail.silenceState, .done)
         let keys: [String] = await fake.keys
         XCTAssertEqual(keys, ["key-1", "key-1"])
-        let silences: Int = await fake.silences.count
-        XCTAssertEqual(silences, 1)
-        // A new tap after success is a new action.
+        let plans: [SilencePlan] = await fake.silences.map { (item: (serviceID: String, plan: SilencePlan)) -> SilencePlan in item.plan }
+        XCTAssertEqual(plans.count, 1)
+        XCTAssertEqual(plans.first?.startsAt, frozen)
+        XCTAssertEqual(detail.silencedUntil, frozen.addingTimeInterval(3600))
+    }
+
+    func testSilencedServiceCannotBeSilencedAgain() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let service: Service = Service(id: FakeDozorSource.demoServiceID(0), name: "gateway", type: "http", ownerTeam: nil, envs: [])
+        let detail: ServiceDetailStore = ServiceDetailStore(service: service, state: .critical, envID: nil, source: fake, clock: DozorClock.fixed(frozen))
+        XCTAssertEqual(detail.proposedEnd(), frozen.addingTimeInterval(3600))
         await detail.silence()
-        let after: [String] = await fake.keys
-        XCTAssertEqual(after.last, "key-2")
+        await detail.silence()
+        let calls: [String] = await fake.calls
+        XCTAssertEqual(calls.filter { (name: String) -> Bool in name == "silenceService" }.count, 1)
+        XCTAssertNotNil(detail.silencedUntil)
+    }
+
+    func testFakeRefusesAKeyReusedWithAnotherBody() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let one: SilencePlan = SilencePlan.make(now: frozen, minutes: 60, title: "t")
+        let other: SilencePlan = SilencePlan.make(now: frozen.addingTimeInterval(5), minutes: 60, title: "t")
+        try await fake.silenceService(serviceID: "s", plan: one, idempotencyKey: "k")
+        try await fake.silenceService(serviceID: "s", plan: one, idempotencyKey: "k")
+        do {
+            try await fake.silenceService(serviceID: "s", plan: other, idempotencyKey: "k")
+            XCTFail("a changed body under one key must be refused")
+        } catch let error as APIError {
+            XCTAssertEqual(error.code, "idempotency_conflict")
+        }
+        let stored: Int = await fake.silences.count
+        XCTAssertEqual(stored, 1)
     }
 
     func testSilenceDropsTheKeyAfterADefiniteRefusal() async {
         let fake: FakeDozorSource = FakeDozorSource()
         let counter: KeyCounter = KeyCounter()
         let service: Service = Service(id: "s", name: "x", type: "http", ownerTeam: nil, envs: [])
-        let detail: ServiceDetailStore = ServiceDetailStore(service: service, state: nil, envID: nil, source: fake, keys: ActionKeys(make: { counter.next() }))
+        let detail: ServiceDetailStore = ServiceDetailStore(service: service, state: nil, envID: nil, source: fake, keys: ActionKeys(make: { counter.next() }), clock: DozorClock.fixed(frozen))
         await fake.setNextError(.server(status: 403, code: "forbidden", message: "", field: nil))
         await detail.silence()
         XCTAssertEqual(detail.silenceState, .failed("error.forbidden"))
@@ -205,7 +255,8 @@ final class OnCallStoreTests: XCTestCase {
 
     private func makeSwap(_ fake: FakeDozorSource, counter: KeyCounter) -> SwapViewModel {
         let start: Date = frozen.addingTimeInterval(4 * 86_400)
-        let model: SwapViewModel = SwapViewModel(scheduleID: FakeDozorSource.demoScheduleID, scheduleZone: TimeZone(identifier: "Europe/Moscow")!, start: start, end: start.addingTimeInterval(86_400), source: fake, clock: DozorClock.fixed(frozen), keys: ActionKeys(make: { counter.next() }))
+        let own: OnCallSlot = OnCallSlot(userID: FakeDozorSource.demoUserID, startsAt: frozen, endsAt: frozen.addingTimeInterval(20 * 86_400), source: .layer)
+        let model: SwapViewModel = SwapViewModel(scheduleID: FakeDozorSource.demoScheduleID, scheduleZone: TimeZone(identifier: "Europe/Moscow")!, start: start, end: start.addingTimeInterval(86_400), source: fake, ownSlots: [own], clock: DozorClock.fixed(frozen), keys: ActionKeys(make: { counter.next() }))
         return model
     }
 
@@ -218,6 +269,23 @@ final class OnCallStoreTests: XCTestCase {
         XCTAssertEqual(model.validation, .nobodyChosen)
         let calls: [String] = await fake.calls
         XCTAssertFalse(calls.contains("createSwapRequest"))
+    }
+
+    func testSwapOutsideMyShiftIsRefusedBeforeTheCall() async {
+        let fake: FakeDozorSource = makeFake()
+        let model: SwapViewModel = makeSwap(fake, counter: KeyCounter())
+        model.chosenID = FakeDozorSource.demoOrgMembers[1].userID
+        model.end = frozen.addingTimeInterval(40 * 86_400)
+        await model.send()
+        XCTAssertEqual(model.sendState, .idle)
+        let calls: [String] = await fake.calls
+        XCTAssertFalse(calls.contains("createSwapRequest"))
+    }
+
+    func testActionNameUsesTheFormattedInstants() {
+        let model: SwapViewModel = makeSwap(makeFake(), counter: KeyCounter())
+        XCTAssertTrue(model.actionName.contains(DozorDate.format(model.start)))
+        XCTAssertTrue(model.actionName.contains(DozorDate.format(model.end)))
     }
 
     func testSwapRetryKeepsTheKeyAndAChangedSlotGetsANewOne() async {
@@ -334,6 +402,47 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertEqual(store.rulesSave, .failed("error.timeout"))
         await store.setWarning(false)
         XCTAssertFalse(store.warningOn)
+    }
+
+    func testReloadKeepsDirtyDraftsAndEditingClearsSaved() async {
+        let store: ProfileStore = ProfileStore(source: FakeDozorSource(), user: user, applyLanguage: { (_: String) in })
+        await store.load()
+        store.nameDraft = "Анна"
+        await store.load()
+        XCTAssertEqual(store.nameDraft, "Анна", "a reload must not throw typing away")
+        await store.saveProfile()
+        XCTAssertEqual(store.profileSave, .saved)
+        store.timezoneDraft = "Asia/Tokyo"
+        XCTAssertEqual(store.profileSave, .idle, "a further edit clears the saved mark")
+    }
+
+    func testQuietSwitchExplainsItselfWhenOnlyCriticalExists() async {
+        let store: ProfileStore = ProfileStore(source: FakeDozorSource(), user: user, applyLanguage: { (_: String) in })
+        await store.load()
+        await store.setWarning(false)
+        await store.setQuietHours(true)
+        XCTAssertEqual(store.rulesHint, "profile.notif.quiet.none")
+        XCTAssertFalse(store.quietHoursOn)
+    }
+
+    func testTurningWarningBackOnInheritsShiftAndQuietHoursAndRestoresSteps() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: ProfileStore = ProfileStore(source: fake, user: user, applyLanguage: { (_: String) in })
+        await store.load()
+        await store.setQuietHours(true)
+        await store.setWarning(false)
+        await store.setWarning(true)
+        let warning: UserRule? = store.rules.first(where: { (rule: UserRule) -> Bool in rule.severity == "warning" })
+        XCTAssertEqual(warning?.onlyOnShift, true)
+        XCTAssertEqual(warning?.quietHours?.from, "00:00", "quiet hours of the day come back")
+        let critical: UserRule = NotificationToggles.defaultRule(severity: "critical")
+        let withTelegram: UserRule = UserRule(severity: "warning", steps: [NotificationStep(channel: "telegram", delaySeconds: 120)], quietHours: nil, onlyOnShift: false)
+        let restored: [UserRule] = NotificationToggles.setSeverity("warning", on: true, in: [critical], restoring: withTelegram)
+        XCTAssertEqual(restored.last?.steps.first?.channel, "telegram")
+        XCTAssertNil(restored.last?.quietHours)
+        let criticalAgain: [UserRule] = NotificationToggles.setSeverity("critical", on: true, in: [UserRule(severity: "warning", steps: withTelegram.steps, quietHours: QuietHours(from: "00:00", to: "08:00", timezone: nil), onlyOnShift: true)])
+        XCTAssertNil(criticalAgain.last?.quietHours, "quiet hours never apply to Critical")
+        XCTAssertEqual(criticalAgain.last?.onlyOnShift, true)
     }
 
     func testTogglesLogic() {

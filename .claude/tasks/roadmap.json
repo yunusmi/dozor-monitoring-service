@@ -1413,7 +1413,8 @@
         "no account enumeration: sign-up with a taken email answers 202 and emails the owner of the address; login reveals email_not_verified and account_locked only after a correct password; resend answers the same for unknown emails (T-036 review)",
         "MFA challenge error carries attempts_left as a structured field (add it to packages/contracts), the web reads it instead of parsing the message (T-036 review)",
         "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)",
-        "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)"
+        "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)",
+        "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4389,6 +4390,38 @@
         "core oncall onNobody gains notify_admins (Q-40: nobody on call -> company admins) and simulate shows it",
         "contract and core tests",
         "the web policies source drops its assumption"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-125",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-066",
+        "T-036"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/profile/**",
+        "apps/web/src/features/auth/**",
+        "packages/ui/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
+        "the tab title counter and the icon from M13",
+        "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
+        "tests"
       ],
       "evidence": [],
       "review": null,

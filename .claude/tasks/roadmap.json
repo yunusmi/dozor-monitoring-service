@@ -131,7 +131,8 @@
     {
       "id": "Q-19",
       "text": "R2 simulation repeats the cycle 15 min after the last level, prototype 2 has last delay 0, BUSINESS_LOGIC has no rule. What is the pause before a repeat?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-03: the pause before a repeat cycle is set per policy, 0..1440 minutes, default 15"
     },
     {
       "id": "Q-20",
@@ -240,7 +241,8 @@
     {
       "id": "Q-40",
       "text": "On-call: does a vacation cover shift the rotation; may one person be primary and reserve; does nobody on call mean alerts to everyone; what does snooze mute? May an acknowledged incident still be escalated by hand, and before the due time? Limits: range 731 days, 20 levels, 20 repeats, 100 members Also: forbid makes the reserve level nobody (its delay is lost), a swap is refused when the recipient is the reserve at any moment, restart pages level 1 again, limits 2000 overrides and vacations, 10 restrictions, 200 people, an event and a reminder per handoff",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-03 (recommended answers): one person is never primary and reserve at the same time (same_person_both_layers = false, refused by validation); a vacation cover does not shift the rotation; when nobody is on call the alert goes to the company admins; snooze mutes only the non-critical notifications of that person; an acknowledged incident may be escalated by hand at any time, also before the due time"
     },
     {
       "id": "Q-41",
@@ -357,8 +359,9 @@
     },
     {
       "id": "Q-62",
-      "status": "open",
-      "text": "Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then replaced in the audit? 5) does an acknowledgement from Telegram or an action of the worker count as a source of its own in the audit? 6) is the retention of results one value for all or per company (30/400), within which bounds? 7) language and time zone at sign-up when the form has neither? 8) environment key and name limits: core 2-16 and 40, contracts 1-40 and 120? 9) what may a company admin see of sign-ins; is there a team on an invite (A5 shows it)"
+      "status": "answered",
+      "text": "Data (T-022): 1) an environment or agent is deleted and a check is left without any: refuse the deletion, delete the check, or keep it shown as not running? 2) an invite names a deleted environment: accept with the rest, or invalid? 3) how long are kept: ended sessions and used or expired tokens, the audit log, a company after its 7 days? 4) may a person delete their account, is the name then replaced in the audit? 5) does an acknowledgement from Telegram or an action of the worker count as a source of its own in the audit? 6) is the retention of results one value for all or per company (30/400), within which bounds? 7) language and time zone at sign-up when the form has neither? 8) environment key and name limits: core 2-16 and 40, contracts 1-40 and 120? 9) what may a company admin see of sign-ins; is there a team on an invite (A5 shows it)",
+      "answer": "Owner, 2026-12-03: 6) one retention for all companies, raw results 30 days, 1h and daily aggregates 400 days. The rest delegated to the orchestrator (same principle as Q-65): 1) a check left without environments or without its agent stays, shown as not running with the reason, no deletion; 2) an invite naming an archived environment is accepted with the remaining ones, and is invalid when none remain; 3) ended sessions and used or expired tokens kept 90 days, the audit log 365 days, a deleted company is erased 7 days after deletion; 4) a person may delete their account unless they are the last owner of a company; audit entries keep a pseudonym (deleted user #id) instead of the name; 5) the audit records the source: web, api, telegram, push, system (worker); 7) language from the browser (ru or en, default ru) and time zone from the browser at sign-up, both editable in the profile; 8) environment key 2..16 [a-z0-9-], name 1..40 characters: contracts follow core; 9) a company admin sees the last sign-in time and method of members, not IPs or devices; an invite may name teams (optional), as A5 shows"
     },
     {
       "id": "Q-63",

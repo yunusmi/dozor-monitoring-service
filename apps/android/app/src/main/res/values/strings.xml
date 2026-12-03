@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Russian is the default locale; English lives in values-en. Keys are English and identical in both files. -->
+<resources>
+    <string name="app_name">Dozor</string>
+    <string name="back">Назад</string>
+    <string name="cancel">Отмена</string>
+
+    <!-- Tabs and placeholders -->
+    <string name="tab_incidents">Инциденты</string>
+    <string name="tab_services">Сервисы</string>
+    <string name="tab_oncall">Дежурства</string>
+    <string name="tab_profile">Профиль</string>
+    <string name="placeholder_kicker">Скоро</string>
+    <string name="placeholder_body">Этот раздел появится в следующих версиях приложения.</string>
+
+    <!-- Profile -->
+    <string name="profile_signed_in_as">Вы вошли как</string>
+    <string name="profile_mfa_setup">Двухфакторная защита</string>
+    <string name="profile_signout">Выйти</string>
+    <string name="signout_title">Выйти из аккаунта?</string>
+    <string name="signout_body">Вход на этом устройстве будет закрыт. Чтобы вернуться, понадобится войти снова.</string>
+    <string name="signout_confirm">Выйти</string>
+
+    <!-- Sign in / sign up -->
+    <string name="signin_kicker">Вход</string>
+    <string name="signin_title">С возвращением</string>
+    <string name="signin_button">Войти</string>
+    <string name="signin_no_account">Нет аккаунта?</string>
+    <string name="signin_to_signup">Создать</string>
+    <string name="signup_kicker">Регистрация</string>
+    <string name="signup_title">Создать аккаунт</string>
+    <string name="signup_lead">Отправим код подтверждения на почту.</string>
+    <string name="signup_button">Продолжить</string>
+    <string name="signup_to_signin">У меня уже есть аккаунт</string>
+    <string name="email_label">Почта</string>
+    <string name="password_label">Пароль</string>
+    <string name="password_new_label">Пароль</string>
+    <string name="password_rule">Не короче 12 символов.</string>
+    <string name="password_show">Показать пароль</string>
+    <string name="password_hide">Скрыть пароль</string>
+    <string name="region_label">Регион данных</string>
+    <string name="region_ru">Россия</string>
+    <string name="region_eu">Европа</string>
+
+    <!-- Email code -->
+    <string name="verify_kicker">Подтверждение</string>
+    <string name="verify_title">Проверьте почту</string>
+    <string name="verify_lead">Мы отправили 6-значный код на %1$s.</string>
+    <string name="verify_code_label">Код из письма</string>
+    <string name="verify_button">Подтвердить</string>
+
+    <!-- Second factor -->
+    <string name="mfa_kicker">Двухфакторная защита</string>
+    <string name="mfa_title">Второй шаг входа</string>
+    <string name="mfa_lead_totp">Введите 6-значный код из приложения-аутентификатора.</string>
+    <string name="mfa_lead_backup">Введите один из резервных кодов. Каждый работает только один раз.</string>
+    <string name="mfa_code_label">Код из приложения</string>
+    <string name="mfa_backup_label">Резервный код</string>
+    <string name="mfa_button">Войти</string>
+    <string name="mfa_use_backup">Использовать резервный код</string>
+    <string name="mfa_use_totp">Использовать код из приложения</string>
+
+    <!-- 2FA setup (secret screens: FLAG_SECURE) -->
+    <string name="mfa_setup_title">Двухфакторная защита</string>
+    <string name="mfa_setup_intro">Для входа понадобится код из приложения-аутентификатора. Экраны с секретами защищены от снимков.</string>
+    <string name="mfa_setup_start">Начать настройку</string>
+    <string name="mfa_setup_secret_hint">Добавьте этот ключ в приложение-аутентификатор, затем введите код из него.</string>
+    <string name="mfa_setup_open_app">Открыть в аутентификаторе</string>
+    <string name="mfa_setup_no_app">Не нашли подходящего приложения. Введите ключ вручную.</string>
+    <string name="mfa_setup_confirm">Включить защиту</string>
+    <string name="mfa_codes_hint">Сохраните резервные коды в надёжном месте. Больше они показаны не будут.</string>
+    <string name="mfa_codes_done">Я сохранил коды</string>
+
+    <!-- Field issues -->
+    <string name="issue_required">Заполните поле</string>
+    <string name="issue_email_format">Похоже, в адресе ошибка</string>
+    <string name="issue_password_short">Не короче 12 символов</string>
+    <string name="issue_password_same_email">Пароль не должен совпадать с почтой</string>
+    <string name="issue_code_digits">Нужно 6 цифр</string>
+    <string name="issue_code_length">Код слишком короткий</string>
+    <string name="issue_too_long">Слишком длинное значение</string>
+    <string name="issue_invalid_chars">Недопустимые символы</string>
+
+    <!-- Server and network errors, by code -->
+    <string name="error_invalid_credentials">Неверная почта или пароль.</string>
+    <string name="error_account_locked">Вход временно заблокирован. Попробуйте позже.</string>
+    <string name="error_email_not_verified">Почта не подтверждена.</string>
+    <string name="error_email_taken">Этот адрес уже занят.</string>
+    <string name="error_password_weak">Пароль слишком простой.</string>
+    <string name="error_password_leaked">Этот пароль встречается в утечках. Выберите другой.</string>
+    <string name="error_invalid_code">Неверный код.</string>
+    <string name="error_code_expired">Срок действия кода истёк.</string>
+    <string name="error_session_expired">Сессия истекла. Войдите снова.</string>
+    <string name="error_rate_limited">Слишком много попыток. Подождите немного.</string>
+    <string name="error_network">Нет соединения с сервером.</string>
+    <string name="error_timeout">Сервер не ответил вовремя. Попробуйте ещё раз.</string>
+    <string name="error_unavailable">Сервис временно недоступен. Попробуйте позже.</string>
+    <string name="error_region_mismatch">Этот аккаунт находится в другом регионе.</string>
+    <string name="error_validation">Проверьте введённые данные.</string>
+    <string name="error_unknown">Что-то пошло не так. Попробуйте ещё раз.</string>
+</resources>

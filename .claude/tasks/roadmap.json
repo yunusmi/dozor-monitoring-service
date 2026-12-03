@@ -373,8 +373,9 @@
     },
     {
       "id": "Q-65",
-      "status": "open",
-      "text": "Deleting an environment (T-041 review): API.md has no DELETE and BUSINESS_LOGIC no rule. What happens to its check results, per-environment secret values, deploys, agents bound to it, and members or tokens whose env_scope names it (a member limited to it loses all access)? Allowed at all, only when empty, or archive instead?"
+      "status": "answered",
+      "text": "Deleting an environment (T-041 review): API.md has no DELETE and BUSINESS_LOGIC no rule. What happens to its check results, per-environment secret values, deploys, agents bound to it, and members or tokens whose env_scope names it (a member limited to it loses all access)? Allowed at all, only when empty, or archive instead?",
+      "answer": "Decided by the orchestrator on the owner request (\"предложи сам\"), 2026-12-03: (1) production cannot be deleted; (2) only an admin or owner with unrestricted scope deletes; (3) refused with 409 while an agent is bound only to this environment or a member, invite or API token has an env_scope that names only this environment: reassign first; for scopes that also name other environments the id is removed; (4) deletion is an archive: at once the environment leaves the switcher and all lists, its checks stop running for it, open incidents in it are resolved with reason environment_archived, notifications stop; (5) restore within 30 days brings it back as it was (checks resume, history kept); (6) after 30 days the janitor deletes its check results and aggregates, per-environment secret values, deploys and maintenance windows; audit entries stay; (7) the dialog says all of this, including the 30 days"
     }
   ],
   "tasks": [
@@ -1122,7 +1123,8 @@
         "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)",
         "databases migrated before 96467da keep the old 0001-03 address CHECK: reset the slots and the long-lived dev databases before T-023 migrations (T-022 review round 3)",
         "catalog test of the real privileges of dozor_app (has_table_privilege, including through PUBLIC) on every relation of every schema, chunks created later included; a pinned list of the Timescale catalog relations PUBLIC can read",
-        "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test"
+        "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test",
+        "environments.archived_at timestamptz null (Q-65), index for the janitor; checks and lists skip archived environments"
       ],
       "evidence": [],
       "review": null,
@@ -1474,7 +1476,8 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "the screens of T-076 (built against a fake) work against the real endpoints"
+        "the screens of T-076 (built against a fake) work against the real endpoints",
+        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused"
       ],
       "evidence": [],
       "review": null,
@@ -2071,7 +2074,8 @@
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",
-        "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)"
+        "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
+        "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay"
       ],
       "evidence": [],
       "review": null,
@@ -4135,7 +4139,8 @@
         "app/public offers a supported session refresh",
         "environments calls it after create, copy, rename and delete",
         "a deleted environment selected in the switcher falls back to another one and its cached queries are removed",
-        "tests"
+        "tests",
+        "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign"
       ],
       "evidence": [],
       "review": null,

@@ -3182,19 +3182,25 @@
         "apps/android/app/src/test/**",
         "apps/android/app/src/testDemo/**",
         "apps/android/gradle/**",
-        "apps/android/app/src/main/java/dev/dozor/*.kt"
+        "apps/android/app/src/main/java/dev/dozor/*.kt",
+        "apps/android/app/src/main/res/**",
+        "apps/android/app/src/demo/**",
+        "apps/android/app/src/live/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/**",
+        "apps/android/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "bottom sheet, system back",
-        "T-110 review round 2 follow-ups: logout goes to the session region (capture it with the refresh token); ResilientSecretBox resets again before rethrowing the second build failure (no unencrypted keyset left); the concurrent-refresh test uses a latency or gate so it can fail without the mutex; a one-off keyset failure signs the user out (record in DECISIONS); gradle-wrapper.properties gets distributionSha256Sum; OkHttpTransportTest moves to androidTest or is ignored if OkHttp Android platform detection fails in JVM tests"
+        "T-110 review round 2 follow-ups: logout goes to the session region (capture it with the refresh token); ResilientSecretBox resets again before rethrowing the second build failure (no unencrypted keyset left); the concurrent-refresh test uses a latency or gate so it can fail without the mutex; a one-off keyset failure signs the user out (record in DECISIONS); gradle-wrapper.properties gets distributionSha256Sum; OkHttpTransportTest moves to androidTest or is ignored if OkHttp Android platform detection fails in JVM tests",
+        "UI-first against packages/contracts (incidents) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac; apply the iOS T-101 review lessons: offline queue bound to the session owner, rejected actions reported, a 2xx with an undecodable body counts as sent, per-action attempt cap, FIFO per incident"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-03T15:23:06.360Z"
     },
     {
       "id": "T-112",
@@ -4107,7 +4113,7 @@
         "packages/core/src/oncall/zone.test.ts",
         "packages/core/src/checks/cron-dst.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins",
         "follow-ups of T-017, before the first caller: an incident requires its own list",
@@ -4122,8 +4128,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-03T15:23:04.847Z"
     },
     {
       "id": "T-109",

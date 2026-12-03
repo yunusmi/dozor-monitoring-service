@@ -6,7 +6,7 @@ import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.tes
 import { canMarkDeploy, DeploysView, spanText } from './DeploysPage';
 import { createFakeServiceOpsSource, FAKE_NOW, sampleMetrics } from './fake';
 import { P95_LIMIT_MS } from './LatencyChart';
-import { messages } from './messages';
+import type { messages } from './messages';
 import { MetricsView } from './MetricsPage';
 import { parseDeploy, parseMetrics, type ServiceOpsSource } from './source';
 

@@ -1707,7 +1707,7 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "groups, wizard with live address checks, tabs",
         "empty states",
@@ -1718,8 +1718,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:00:42.478Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-060, T-090 (owner: speed up)"
     },
     {
@@ -2048,7 +2048,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "prototype 1 behaviour",
         "countdown from escalate_at",
@@ -2060,8 +2060,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:00:43.769Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-055, T-056, T-051, T-090 (owner: speed up)"
     },
     {

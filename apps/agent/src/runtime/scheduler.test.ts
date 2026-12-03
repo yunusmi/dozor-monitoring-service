@@ -217,6 +217,8 @@ describe('scheduler', () => {
 
   it('gives each environment of a check its secrets', async () => {
     const OTHER = '33333333-3333-4333-8333-333333333333';
+    // fake clock just after the grid slot of the check: the scheduled run (next slot is ~10 s away) cannot join the manual one
+    vi.useFakeTimers({ now: 1_000_000 + jitterMs(id(1), 10) + 1 });
     const got: (string | undefined)[] = [];
     const { scheduler, secrets } = setup((context) => {
       got.push(context.secret('pg'));
@@ -226,7 +228,7 @@ describe('scheduler', () => {
     secrets.set({ name: 'pg', envId: null }, 'org-value');
     scheduler.apply([check(1, { env_ids: [ENV, OTHER], targets: [{ env_id: ENV, base_url: null }, { env_id: OTHER, base_url: null }] })]);
     scheduler.runNow(id(1));
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(10);
     expect(got).toEqual(['env-value', 'org-value']);
     await stopped(scheduler);
   });

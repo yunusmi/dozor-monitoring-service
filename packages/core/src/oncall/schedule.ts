@@ -377,6 +377,8 @@ export function onCallAt(s: Schedule, t: number, kind: LayerKind = 'primary'): O
 /**
  * The same answers for any number of instants of [from, to]: the schedule is prepared once (per layer, on first use) and
  * only with the vacations and overrides of that range. `zones` lets several schedules share what is known about a zone.
+ * It covers ONE computation only: the lookup holds the schedule as it was when it was made, so it must not be kept across
+ * requests or timer runs (an edited schedule, override or vacation would not reach it). Make a new one for the next question.
  */
 export function onCallLookup(s: Schedule, from: number, to: number, zones: ZoneCache = new Map()): (t: number, kind?: LayerKind) => OnCall {
   assertRange(from, to);

@@ -14,7 +14,7 @@ import { isForbidden } from './useServices';
 export type ProbeOutcome = { kind: 'ok'; ms: number | null } | { kind: 'down' } | { kind: 'unknown' } | { kind: 'forbidden' };
 
 /** `internal` is decided in the browser: such an address is never sent to the cloud probe. */
-export type ProbeState = { checking: boolean; outcome: ProbeOutcome | null; internal: boolean };
+export type ProbeState = { checking: boolean; outcome: ProbeOutcome | null; internal: boolean; agentOnly: boolean };
 
 /** A new address is probed after the typing pauses; a slower answer of an older address is never shown for the new one. */
 export const PROBE_DELAY_MS = 500;
@@ -54,7 +54,7 @@ export function useProbe(source: ServicesSource, envId: string, type: string, va
   }, [source, envId, target, key, again]);
 
   const fresh = target !== null && result !== null && result.key === key && result.again === again;
-  return { checking: target !== null && !fresh, outcome: fresh ? result.outcome : null, internal: plan.kind === 'internal' };
+  return { checking: target !== null && !fresh, outcome: fresh ? result.outcome : null, internal: plan.kind === 'internal', agentOnly: plan.kind === 'agentOnly' };
 }
 
 export interface AddressRowProps {
@@ -73,12 +73,13 @@ export interface AddressRowProps {
 export function AddressRow({ source, envId, envName, type, value, onChange, error, onBlur }: AddressRowProps) {
   const t = messages.useT();
   const [again, setAgain] = useState(0);
-  const { checking, outcome, internal } = useProbe(source, envId, type, value, again);
+  const { checking, outcome, internal, agentOnly } = useProbe(source, envId, type, value, again);
   const hasValue = value.trim() !== '';
 
   let status = null;
   if (hasValue && error === null) {
     if (internal) status = <span className="svc-probe">{t('probeInternal')}</span>;
+    else if (agentOnly) status = <span className="svc-probe">{t('probeAgentOnly')}</span>;
     else if (checking) status = <span className="svc-probe">{t('probeChecking')}</span>;
     else if (outcome?.kind === 'ok') status = <span className="svc-probe"><Check size={14} aria-hidden="true" /> {outcome.ms === null ? t('probeOkNoTime') : t('probeOk', { ms: outcome.ms })}</span>;
     else if (outcome?.kind === 'down') {

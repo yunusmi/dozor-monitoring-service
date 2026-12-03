@@ -4,8 +4,8 @@ Native app (Kotlin, Jetpack Compose, Material 3). This is the T-110 foundation: 
 (email + password, email code, TOTP and backup-code second factor, sign-out), the app shell with bottom navigation.
 Everything except auth is a placeholder.
 
-Demo code never ships in release: the  flavor contains no  (it exists only in ); 
-gets its source and token store from the flavor-specific .
+Demo code never ships in release: the `live` flavor contains no `FakeAuthSource` (it exists only in `src/demo`).
+`AppContainer` gets its source and token store from the flavor-specific `SourceFactory`.
 
 > **Never compiled.** This code was written on a machine with no JDK, so nothing here has been built, run or unit-tested
 > yet. Treat the first build as the first review. See "What was never compiled" below.

@@ -47,8 +47,8 @@ describe('N2: duplicate and broken channel rows never throw', () => {
       assert.deepEqual(matrix(list(...channels, { id, type: 'push', enabled: true }), 'c1').problems, [{ code: 'channel.malformed', channelId: null }]);
     }
     for (const ch of [null, undefined, 7, {}, 'x']) {
-      assert.deepEqual(matrix(ch as unknown as Channel[], 'c1').unknownChannelIds, ['c1']);
-      assert.equal(hasNoEnabledChannel(ch as unknown as Channel[]), true);
+      assert.deepEqual(matrix(ch as Channel[], 'c1').unknownChannelIds, ['c1']);
+      assert.equal(hasNoEnabledChannel(ch as Channel[]), true);
     }
   });
   it('every bad row is reported once, in the order of the rows', () => {
@@ -75,8 +75,8 @@ describe('N2: duplicate and broken channel rows never throw', () => {
     assert.deepEqual(people, { channels: [], disabledChannelIds: [], unknownChannelIds: [], problems: [] });
     assert.deepEqual(routeByMatrix('warning', [...routes('c1'), { event: 'warning', channelId: 'c3' }], channels).channels, [ref('push', 'c3')]);
     for (const v of [null, undefined, 7, {}]) {
-      assert.deepEqual(routeByMatrix('critical', v as unknown as RouteRow[], channels).channels, []);
-      assert.deepEqual(routeByPolicyStep(v as unknown as PolicyTarget[], channels).channels, []);
+      assert.deepEqual(routeByMatrix('critical', v as RouteRow[], channels).channels, []);
+      assert.deepEqual(routeByPolicyStep(v as PolicyTarget[], channels).channels, []);
     }
   });
   it('an unknown event selects nothing and is reported', () => {

@@ -3,6 +3,7 @@ import {
   MAX_LEVELS,
   MAX_MEMBERS,
   MAX_OVERRIDES,
+  MAX_REPEAT_PAUSE_MIN,
   MAX_REPEAT_TIMES,
   MAX_RESTRICTIONS,
   MAX_TARGETS_PER_LEVEL,
@@ -18,7 +19,9 @@ import {
   validOffsetDays,
   validRotationDays,
 } from './config.ts';
+import { isSnapshotId, snapshotPolicy } from './escalation.ts';
 import type { Policy, Target } from './escalation.ts';
+import { OnCallError } from './errors.ts';
 import { isIntIn } from './time.ts';
 import type { Schedule } from './types.ts';
 
@@ -45,6 +48,9 @@ export function validatePolicy(policy: Policy, ctx: ValidationContext): Issue[] 
   const add = (path: string, code: string): void => {
     issues.push({ path, code });
   };
+  // The same id rules and size bound as the copy an incident takes when it opens (see `snapshotPolicy`): a policy that passes
+  // here never fails there. If it does fail there anyway, T-050 refuses to open the incident and reports it.
+  if (!isSnapshotId(policy.id)) add('id', 'bad_id');
   if (!isIntIn(policy.version, 0, Number.MAX_SAFE_INTEGER)) add('version', 'bad_version');
   if (!isIntIn(policy.repeatTimes, 0, MAX_REPEAT_TIMES)) add('repeatTimes', 'repeat_times_invalid');
   if (policy.levels.length === 0) add('levels', 'no_levels');
@@ -67,18 +73,30 @@ export function validatePolicy(policy: Policy, ctx: ValidationContext): Issue[] 
       if (seen.has(key)) add(tp, 'duplicate_target');
       seen.add(key);
       if (t.type === 'user') {
+        if (!isSnapshotId(t.userId)) add(`${tp}.userId`, 'bad_id');
         if (!ctx.userIds.has(t.userId)) add(`${tp}.userId`, 'unknown_user');
       } else if (t.type === 'channel') {
+        if (!isSnapshotId(t.channelId)) add(`${tp}.channelId`, 'bad_id');
         if (!ctx.channelIds.has(t.channelId)) add(`${tp}.channelId`, 'unknown_channel');
       } else if (t.type !== 'schedule') {
         add(`${tp}.type`, 'bad_target_type');
       } else {
+        if (!isSnapshotId(t.scheduleId)) add(`${tp}.scheduleId`, 'bad_id');
         const kinds = ctx.schedules.get(t.scheduleId);
         if (!kinds) add(`${tp}.scheduleId`, 'unknown_schedule');
         else if (!kinds.has(t.layer)) add(`${tp}.layer`, 'unknown_layer');
       }
     });
   });
+  // Only the bound is left to check once the parts are sound; the largest pause makes the text longest.
+  if (issues.length === 0) {
+    try {
+      snapshotPolicy(policy, { repeatPauseMin: MAX_REPEAT_PAUSE_MIN });
+    } catch (e) {
+      if (!(e instanceof OnCallError) || e.field !== 'size') throw e;
+      add('levels', 'snapshot_too_large');
+    }
+  }
   return issues;
 }
 

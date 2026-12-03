@@ -4487,15 +4487,14 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
         "a public http:// address is labelled agent-only, not internal",
-        "the SSL boundary UI test uses the now prop",
-        "the service page links its tabs to /services/$serviceId/deploys (K5) and /metrics (K3) from T-081, and to the heartbeat page of T-076"
+        "the SSL boundary UI test uses the now prop"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; on main services tests and web tsc green",
+      "review": "orchestrator: three small items done, links item moved to T-131 (routes not on main yet)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
@@ -4582,6 +4581,24 @@
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
         "value_cut is not reported when a filter output replaces the raw value",
         "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
+      ]
+    },
+    {
+      "id": "T-131",
+      "title": "Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge)",
+      "agent": "frontend",
+      "deps": [
+        "T-081",
+        "T-076",
+        "T-126"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
+        "tests"
       ]
     }
   ]

@@ -3252,9 +3252,8 @@
       "model": "sonnet",
       "deps": [
         "T-110",
-        "T-032",
-        "T-060",
-        "T-061"
+        "T-111",
+        "T-024"
       ],
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/services/**",
@@ -3263,12 +3262,21 @@
         "apps/android/app/src/main/java/dev/dozor/widgets/**",
         "apps/android/app/src/main/java/dev/dozor/incidents/**",
         "apps/android/app/src/test/**",
-        "apps/android/app/src/testDemo/**"
+        "apps/android/app/src/testDemo/**",
+        "apps/android/app/src/main/java/dev/dozor/core/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/**",
+        "apps/android/app/src/main/java/dev/dozor/*.kt",
+        "apps/android/app/src/main/res/**",
+        "apps/android/app/src/demo/**",
+        "apps/android/app/src/live/**",
+        "apps/android/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match the mockups",
-        "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import"
+        "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import",
+        "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
+        "widgets only if they need no new dependency (Glance is not approved: plain RemoteViews AppWidgetProvider or leave widgets as a follow-up)"
       ],
       "evidence": [],
       "review": null,

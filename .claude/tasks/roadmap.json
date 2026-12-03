@@ -747,7 +747,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -769,9 +769,10 @@
         "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered",
         "step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012",
         "S1 33a620e on the branch, not merged: 831 core tests, gate GREEN in the branch (agent's report); step 2 not started, waits for Q-56",
-        "S1 accepted by the reviewer (12,906 old/new comparisons, 0 differences) and merged; core tests exit 0 on main after the merge"
+        "S1 accepted by the reviewer (12,906 old/new comparisons, 0 differences) and merged; core tests exit 0 on main after the merge",
+        "merged 2266083; on main core 1107 tests green, typecheck clean"
       ],
-      "review": "round 3: step 1 accepted; S1 (simulate can block the process) and step 2 (escalation contract of T-012) remain",
+      "review": "step 2 accepted in round 2; minors and the incidents restart in T-116",
       "blockers": [
         "a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
         "step 2 (escalation contract) waits for the owner: Q-56, an edited policy and open incidents"
@@ -1489,7 +1490,8 @@
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused"
+        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
+        "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web"
       ],
       "evidence": [],
       "review": null,
@@ -2235,7 +2237,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "dirty state",
         "save blocked on invalid thresholds",
@@ -2247,8 +2249,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:44:06.258Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-061, T-032, T-031, T-080 (owner: speed up)"
     },
     {
@@ -2297,7 +2299,7 @@
       "owns": [
         "apps/web/src/features/profile/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "QR pairing",
         "notifications only on shift",
@@ -2308,8 +2310,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:44:05.234Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-030, T-061, T-053 (owner: speed up)"
     },
     {
@@ -2982,15 +2984,17 @@
         "apps/ios/Tests/**",
         "apps/ios/.gitignore"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "keychain",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "the project builds on macOS (owner): exact build and run steps in apps/ios/README.md",
         "RU and EN strings, light and dark themes, iPhone sizes from SE to Pro Max"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build"
+      ],
+      "review": "accepted in round 3; follow-ups in T-101",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
@@ -3008,19 +3012,25 @@
         "T-100"
       ],
       "owns": [
-        "apps/ios/Features/Incidents/**"
+        "apps/ios/Features/Incidents/**",
+        "apps/ios/Core/**",
+        "apps/ios/Tests/**",
+        "apps/ios/project.yml",
+        "apps/ios/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "slider ack",
-        "queued actions are idempotent"
+        "queued actions are idempotent",
+        "T-100 review round 3 follow-ups: the install marker is set only when the Keychain read was not unavailable (fix the test name and assert the marker); re-read the session on protectedDataDidBecomeAvailable or scene activation after an unavailable read; check the real 302 refusal on the Mac; SessionVault.ReadResult.none spelled out in the test",
+        "UI-first against packages/contracts (incidents) with the fake source of T-100; RU and EN; light and dark; never compiled here, the owner builds on the Mac"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-03T14:44:05.959Z"
     },
     {
       "id": "T-102",
@@ -3156,11 +3166,18 @@
         "T-110"
       ],
       "owns": [
-        "apps/android/app/src/main/java/dev/dozor/incidents/**"
+        "apps/android/app/src/main/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/java/dev/dozor/core/**",
+        "apps/android/app/src/main/java/dev/dozor/auth/**",
+        "apps/android/app/src/test/**",
+        "apps/android/app/src/testDemo/**",
+        "apps/android/gradle/**",
+        "apps/android/app/src/main/java/dev/dozor/*.kt"
       ],
       "status": "TODO",
       "acceptance": [
-        "bottom sheet, system back"
+        "bottom sheet, system back",
+        "T-110 review round 2 follow-ups: logout goes to the session region (capture it with the refresh token); ResilientSecretBox resets again before rethrowing the second build failure (no unencrypted keyset left); the concurrent-refresh test uses a latency or gate so it can fail without the mutex; a one-off keyset failure signs the user out (record in DECISIONS); gradle-wrapper.properties gets distributionSha256Sum; OkHttpTransportTest moves to androidTest or is ignored if OkHttp Android platform detection fails in JVM tests"
       ],
       "evidence": [],
       "review": null,
@@ -4020,14 +4037,16 @@
       "owns": [
         "apps/agent/src/runtime/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "find the cause of the doubled values in scheduler.test.ts:230 (a test race or a real double run)",
         "fix it",
         "the file passes 20 runs in a row under parallel load"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 0eed5e3; on main 103 agent tests green; 20 runs under load green (implementer)"
+      ],
+      "review": "orchestrator: test-only fix (+3/-1), cause explained (real-clock race with the grid slot), fake timers",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -4177,7 +4196,9 @@
         "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign",
         "Referrer-Policy no-referrer (meta in index.html, and the header in T-122 production images): tokens in reset and invite links never reach a Referer (T-036 review)",
         "T-041 review round 2 minors: 409 idempotency_in_progress maps to unknown; after an unknown delete outcome the dialog closes or a 404 counts as done; ruleToNeedsService text only blames the zero case",
-        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)"
+        "the API task records: to of a copy rule must contain at least one {service} (the web requires exactly one, server rule decides)",
+        "the demo session fake (app/session/fake.ts) uses UUIDs for companies and environments, so feature code can run the contract request schemas in demo mode (T-039 review)",
+        "the shell nav badge accepts a capped count and shows N+ (T-057: open incidents above 400)"
       ],
       "evidence": [],
       "review": null,
@@ -4202,7 +4223,7 @@
         "packages/core/src/oncall/config.ts",
         "packages/core/src/oncall/snapshot.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "planBase in Incident, IncidentPatch and the compare-and-set Expect",
         "a manual trigger after the plan ended (lookup null) sets planBase = escalationLevel + 1 and takes lookupStep(snapshot, escalationLevel + 1, {planBase})",
@@ -4215,8 +4236,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-03T14:44:05.590Z"
     },
     {
       "id": "T-117",
@@ -4266,6 +4287,32 @@
         "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
         "ScopeDialog compares scopes as sets"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-119",
+      "phase": 1,
+      "priority": "P2",
+      "title": "UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-026"
+      ],
+      "owns": [
+        "packages/ui/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
+        "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
+        "kit tests and visual checks green"
       ],
       "evidence": [],
       "review": null,

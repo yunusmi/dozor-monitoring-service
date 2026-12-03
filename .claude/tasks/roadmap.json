@@ -4140,7 +4140,7 @@
         "T-015: typed error for out-of-range dates verified or added",
         "T-019 review round 2 test nits: oncall/zone.test.ts:12 expects OnCallError; the last LRU loop in time.test.ts compares against a value computed before the evictions; the Kelvin sign written as K in the four tests"
       ],
-      "evidence": "branch: 1121 core tests, lint, typecheck (reviewer); merge and main check by the orchestrator",
+      "evidence": "merged 7f94654; on main 1121 core tests, core and web typecheck clean; full web suite re-run after the merge",
       "review": "accepted (Kelvin escapes verified, no weakened assertions); minors in T-129 and T-130",
       "blockers": [],
       "retries": 0,

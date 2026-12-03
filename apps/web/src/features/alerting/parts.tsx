@@ -8,19 +8,17 @@ import { messages } from './messages';
 import type { SaveProblem } from './problems';
 import './alerting.css';
 
-type Blocker = ReturnType<typeof useBlocker<never, true>>;
-
 /**
  * Dirty state: leaving the screen (a link, back, a reload or closing the tab) with unsaved changes asks first. The reload and the tab are
  * the browser's own question (`beforeunload`); in-app navigation is the dialog below. `dirty` is read at the moment of leaving.
  */
-export function useLeaveGuard(dirty: boolean): Blocker {
+export function useLeaveGuard(dirty: boolean) {
   const now = useRef(dirty);
   now.current = dirty;
-  return useBlocker({ shouldBlockFn: () => now.current, enableBeforeUnload: () => now.current, withResolver: true }) as unknown as Blocker;
+  return useBlocker({ shouldBlockFn: () => now.current, enableBeforeUnload: () => now.current, withResolver: true });
 }
 
-export function LeaveDialog({ blocker }: { blocker: Blocker }) {
+export function LeaveDialog({ blocker }: { blocker: ReturnType<typeof useLeaveGuard> }) {
   const t = messages.useT();
   const stay = useRef<HTMLButtonElement>(null);
   const blocked = blocker.status === 'blocked';

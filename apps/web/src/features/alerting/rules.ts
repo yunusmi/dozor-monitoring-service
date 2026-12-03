@@ -1,9 +1,9 @@
 // G2 pure logic: the draft of the alert rules (strings, as typed), its checks and the request body. The numbers come from
 // @dozor/core (validateThresholds) and the contract; nothing is mirrored here except the table of metrics and the shape of the form.
 import { THRESHOLD_METRICS, thresholdDirection, validateThresholds, type ThresholdMetric } from '@dozor/core/checks';
-import { rulesBodyIsValid, type RuleSet, type RulesRecord } from './contract';
+import { isKnownKind, rulesBodyIsValid, type RuleSet, type RulesRecord } from './contract';
 
-export type MetricUnit = 'percent' | 'days' | 'count' | 'seconds';
+export type MetricUnit = 'percent' | 'days' | 'count' | 'ms';
 
 /**
  * ASSUMPTION (Q-25 is open): which check kind carries which metric in `thresholds[kind][metric]` of the contract. The mockup lists the
@@ -16,7 +16,7 @@ export const METRICS: readonly { readonly metric: ThresholdMetric; readonly kind
   { metric: 'cpu', kind: 'node', unit: 'percent' },
   { metric: 'ssl_days', kind: 'ssl', unit: 'days' },
   { metric: 'queue', kind: 'rabbitmq', unit: 'count' },
-  { metric: 'p95', kind: 'http', unit: 'seconds' },
+  { metric: 'p95', kind: 'http', unit: 'ms' },
   { metric: 'errors_5xx', kind: 'http', unit: 'percent' },
   { metric: 'lag', kind: 'kafka', unit: 'count' },
 ];
@@ -67,7 +67,13 @@ export interface RulesErrors {
   readonly count: number;
 }
 
-const str = (n: number | null | undefined): string => (n === null || n === undefined ? '' : String(n));
+/** A number as typed text without loss: no exponent (`1e-7` would not be read back), no grouping. */
+export function formatNumber(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '';
+  const plain = String(n);
+  return /e/i.test(plain) ? n.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 }) : plain;
+}
+const str = formatNumber;
 
 export function draftFromRules(rules: RuleSet): RulesDraft {
   const thresholds = {} as Record<ThresholdMetric, ThresholdDraft>;
@@ -94,7 +100,9 @@ export function sameDraft(a: RulesDraft, b: RulesDraft): boolean {
   return METRICS.every(({ metric }) => norm(a.thresholds[metric].warning) === norm(b.thresholds[metric].warning) && norm(a.thresholds[metric].critical) === norm(b.thresholds[metric].critical));
 }
 
-const DECIMAL = /^\d{1,10}([.,]\d{1,4})?$/;
+const DECIMAL = /^(\d{1,10}([.,]\d{1,30})?|[.,]\d{1,30})$/;
+/** The contract's bound of a level (alerting/index.ts `Level`). */
+const LEVEL_MAX = 1_000_000_000;
 const INTEGER = /^\d{1,10}$/;
 
 /** A typed number: digits with an optional decimal part (a comma is read as a point). No sign, no exponent, no spaces inside. */
@@ -109,6 +117,7 @@ export function parseInteger(raw: string): number | null {
   return INTEGER.test(v) ? Number(v) : null;
 }
 
+const PERCENT: ReadonlySet<ThresholdMetric> = new Set<ThresholdMetric>(['disk', 'memory', 'cpu']);
 const NO_ERRORS: RulesErrors = { thresholds: {}, scalars: {}, count: 0 };
 
 /** `original` is the saved set: a metric that was never configured may stay empty; one that had a critical level may not lose it silently. */
@@ -120,17 +129,21 @@ export function checkDraft(draft: RulesDraft, original: RulesDraft): RulesErrors
   for (const { metric } of METRICS) {
     const row = draft.thresholds[metric];
     const was = original.thresholds[metric];
+    // a row the user did not touch is what the server holds: valid by definition, even a level the form would not ask for
+    if (norm(row.warning) === norm(was.warning) && norm(row.critical) === norm(was.critical)) continue;
+    const errors: { warning?: FieldError; critical?: FieldError } = {};
     const warnEmpty = norm(row.warning) === '';
     const critEmpty = norm(row.critical) === '';
-    if (warnEmpty && critEmpty && norm(was.warning) === '') continue; // never configured, still not
-    const errors: { warning?: FieldError; critical?: FieldError } = {};
     const warning = parseDecimal(row.warning);
     const critical = critEmpty ? null : parseDecimal(row.critical);
-    if (warnEmpty) errors.warning = { code: 'required' };
-    else if (warning === null) errors.warning = { code: 'notNumber' };
+    // the contract allows no warning level (null); a level that was saved may not be cleared by accident
+    if (warnEmpty ? norm(was.warning) !== '' : warning === null) errors.warning = { code: warnEmpty ? 'required' : 'notNumber' };
     if (!critEmpty && critical === null) errors.critical = { code: 'notNumber' };
-    if (warning !== null && (critEmpty || critical !== null)) {
-      // Q-08: a level may be missing for CPU (the mockup) and for a metric that has none saved; the rule itself is core's
+    for (const [field, v] of [['warning', warning], ['critical', critical]] as const) {
+      if (v !== null && v > LEVEL_MAX) errors[field] = { code: 'outOfRange', min: 0, max: LEVEL_MAX };
+    }
+    if (errors.warning === undefined && errors.critical === undefined && warning !== null && (critEmpty || critical !== null)) {
+      // Q-08 (assumption): a missing critical level is allowed for CPU (the mockup) and for a metric that has none saved; the rule is core's
       const optional = metric === 'cpu' || norm(was.critical) === '';
       const v = validateThresholds(metric, { warning, critical }, { criticalOptional: optional });
       if (!v.ok) {
@@ -143,6 +156,8 @@ export function checkDraft(draft: RulesDraft, original: RulesDraft): RulesErrors
           else if (issue.key === 'checks.thresholds.critical_required') errors.critical = { code: 'criticalRequired' };
         }
       }
+    } else if (errors.critical === undefined && critical !== null && warning === null && PERCENT.has(metric) && critical > 100) {
+      errors.critical = { code: 'outOfRange', min: 0, max: 100 };
     }
     if (errors.warning !== undefined || errors.critical !== undefined) {
       thresholds[metric] = errors;
@@ -171,17 +186,34 @@ export function checkDraft(draft: RulesDraft, original: RulesDraft): RulesErrors
 }
 
 /** The new rule set for the PUT: the saved one with the form's fields replaced; kinds and metrics the form does not show are kept. */
-export function buildRuleSet(saved: RuleSet, draft: RulesDraft): RuleSet {
+type Thresholds = RuleSet['thresholds'];
+
+/**
+ * Unknown check kinds (a newer server) are NOT sent back: the strict request of the contract would refuse the whole document, and a
+ * form that can never be saved is worse. The screen says how many were left out (`unknownKindCount`).
+ */
+function knownOnly(thresholds: Thresholds): Thresholds {
+  return Object.fromEntries(Object.entries(thresholds).filter(([kind]) => isKnownKind(kind)));
+}
+
+export function unknownKindCount(saved: RulesRecord): number {
+  const kinds = new Set<string>();
+  for (const k of Object.keys(saved.defaults.thresholds)) if (!isKnownKind(k)) kinds.add(k);
+  for (const o of saved.overrides) for (const k of Object.keys(o.rules.thresholds ?? {})) if (!isKnownKind(k)) kinds.add(k);
+  return kinds.size;
+}
+
+export function buildRuleSet(saved: RuleSet, draft: RulesDraft, original: RulesDraft = draftFromRules(saved)): RuleSet {
   const thresholds: Record<string, Record<string, { warning: number | null; critical: number | null }>> = {};
-  for (const [kind, byMetric] of Object.entries(saved.thresholds)) {
+  for (const [kind, byMetric] of Object.entries(knownOnly(saved.thresholds))) {
     if (byMetric !== undefined) thresholds[kind] = { ...byMetric };
   }
   for (const { metric, kind } of METRICS) {
     const row = draft.thresholds[metric];
+    const was = original.thresholds[metric];
+    if (norm(row.warning) === norm(was.warning) && norm(row.critical) === norm(was.critical)) continue; // what the server holds stays as it is
     if (norm(row.warning) === '' && norm(row.critical) === '') continue;
-    const warning = parseDecimal(row.warning);
-    if (warning === null) continue;
-    (thresholds[kind] ??= {})[metric] = { warning, critical: norm(row.critical) === '' ? null : parseDecimal(row.critical) };
+    (thresholds[kind] ??= {})[metric] = { warning: parseDecimal(row.warning), critical: parseDecimal(row.critical) };
   }
   const int = (v: string): number => parseInteger(v) ?? 0;
   return {
@@ -193,13 +225,14 @@ export function buildRuleSet(saved: RuleSet, draft: RulesDraft): RuleSet {
     cooldown_critical_min: int(draft.cooldownCritical),
     orphan_close_days: int(draft.orphanDays),
     max_open_days: norm(draft.maxOpenDays) === '' ? null : int(draft.maxOpenDays),
-    thresholds: thresholds,
+    thresholds,
   };
 }
 
 export function buildRequest(saved: RulesRecord, draft: RulesDraft): { defaults: RuleSet; overrides: RulesRecord['overrides'] } {
-  // the per-environment overrides are not edited here (G4 / environments); they are sent back as they were read
-  return { defaults: buildRuleSet(saved.defaults, draft), overrides: saved.overrides };
+  // the per-environment overrides are not edited here (features/environments); they go back as they were read, minus unknown kinds
+  const overrides = saved.overrides.map((o) => (o.rules.thresholds === undefined ? o : { ...o, rules: { ...o.rules, thresholds: knownOnly(o.rules.thresholds) } }));
+  return { defaults: buildRuleSet(saved.defaults, draft, draftFromRules(saved.defaults)), overrides };
 }
 
 /** Final gate: no errors in the fields AND the body passes the contract. */

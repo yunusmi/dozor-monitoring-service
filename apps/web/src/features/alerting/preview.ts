@@ -67,3 +67,86 @@ export function insertVariable(body: string, name: string, start: number, end: n
   const tag = `{{${name}}}`;
   return { body: body.slice(0, s) + tag + body.slice(e), caret: s + tag.length };
 }
+
+// ---- what the recipient sees ----
+// The renderer answers markup (telegram, email): tags of core's whitelist and entities, values escaped. The screen turns that into
+// React elements through a small tokenizer: only the tags below are ever created, no attribute is read (a link is a styled span, it
+// goes nowhere), an entity is decoded to text and a tag it does not know stays text. Nothing is parsed as HTML by the browser.
+
+export type PreviewTag = 'strong' | 'em' | 'u' | 's' | 'code' | 'pre' | 'blockquote' | 'p' | 'br' | 'ul' | 'ol' | 'li' | 'h1' | 'h2' | 'h3' | 'link' | 'spoiler';
+export type PreviewNode = string | { readonly tag: PreviewTag; readonly children: PreviewNode[] };
+
+const TAGS: Readonly<Record<string, PreviewTag>> = {
+  b: 'strong', strong: 'strong', i: 'em', em: 'em', u: 'u', ins: 'u', s: 's', strike: 's', del: 's', code: 'code', pre: 'pre',
+  blockquote: 'blockquote', p: 'p', br: 'br', ul: 'ul', ol: 'ol', li: 'li', h1: 'h1', h2: 'h2', h3: 'h3', a: 'link', 'tg-spoiler': 'spoiler', span: 'spoiler',
+};
+const MAX_DEPTH = 20;
+const MAX_NODES = 5000;
+
+const ENTITY = /^&(?:(amp|lt|gt|quot)|#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6}));/;
+const NAMED: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+
+function decodeAt(text: string, at: number): { value: string; length: number } | null {
+  const m = ENTITY.exec(text.slice(at, at + 12));
+  if (m === null) return null;
+  if (m[1] !== undefined) return { value: NAMED[m[1]] ?? '', length: m[0].length };
+  const cp = m[2] !== undefined ? Number(m[2]) : parseInt(m[3] ?? '', 16);
+  return cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? { value: String.fromCodePoint(cp), length: m[0].length } : null;
+}
+
+export function toPreviewNodes(markup: string): PreviewNode[] {
+  const root: PreviewNode[] = [];
+  const stack: { tag: string; children: PreviewNode[] }[] = [];
+  let current = root;
+  let text = '';
+  let count = 0;
+  const flush = (): void => {
+    if (text !== '') { current.push(text); text = ''; count++; }
+  };
+  for (let i = 0; i < markup.length && count < MAX_NODES; i++) {
+    const ch = markup[i];
+    if (ch === '&') {
+      const e = decodeAt(markup, i);
+      if (e !== null) { text += e.value; i += e.length - 1; } else text += ch;
+      continue;
+    }
+    if (ch === '<') {
+      const end = markup.indexOf('>', i);
+      const m = end === -1 ? null : /^<(\/)?([a-z][a-z0-9-]*)(?:\s[^<>]*)?\/?>$/.exec(markup.slice(i, end + 1));
+      const tag = m === null ? undefined : TAGS[m[2] ?? ''];
+      if (m !== null && tag !== undefined && end !== -1) {
+        flush();
+        if (m[1] !== undefined) {
+          const top = stack[stack.length - 1];
+          if (top !== undefined && top.tag === m[2]) { stack.pop(); current = stack[stack.length - 1]?.children ?? root; }
+        } else if (tag === 'br') {
+          current.push({ tag, children: [] });
+          count++;
+        } else if (stack.length < MAX_DEPTH) {
+          const node = { tag, children: [] as PreviewNode[] };
+          current.push(node);
+          count++;
+          stack.push({ tag: m[2] ?? '', children: node.children });
+          current = node.children;
+        }
+        i = end;
+        continue;
+      }
+    }
+    text += ch ?? '';
+  }
+  flush();
+  return root;
+}
+
+/** The text of a result as plain characters (what a screen reader and the tests read). */
+export function nodesText(nodes: readonly PreviewNode[]): string {
+  return nodes.map((n) => (typeof n === 'string' ? n : n.tag === 'br' ? '\n' : nodesText(n.children))).join('');
+}
+
+/** 1-based line and column of an offset of the source (the editor is a textarea: people look for a line, not an offset). */
+export function lineColumn(source: string, index: number): { line: number; column: number } {
+  const upto = source.slice(0, Math.max(0, Math.min(index, source.length)));
+  const line = upto.split('\n').length;
+  return { line, column: upto.length - (upto.lastIndexOf('\n') + 1) + 1 };
+}

@@ -26,7 +26,7 @@ export function fakeRules(): RulesRecord {
         node: { disk: { warning: 80, critical: 95 }, memory: { warning: 85, critical: 95 }, cpu: { warning: 90, critical: null } },
         ssl: { ssl_days: { warning: 14, critical: 3 } },
         rabbitmq: { queue: { warning: 1000, critical: 10000 } },
-        http: { p95: { warning: 2, critical: 5 }, errors_5xx: { warning: 2, critical: 10 } },
+        http: { p95: { warning: 2000, critical: 5000 }, errors_5xx: { warning: 2, critical: 10 } },
         kafka: { lag: { warning: 5000, critical: 50000 } },
       },
     },

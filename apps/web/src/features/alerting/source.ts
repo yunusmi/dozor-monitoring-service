@@ -21,8 +21,13 @@ import {
  *      design, but the client API wants a key on a POST: a fresh one per click.
  *   4. Integrations (G4 has no contract): `GET|PUT /integrations` with `{items: [{id, enabled}], alert_history_days}`. `id` is one of
  *      prometheus | grafana | opentelemetry | github; an id this client does not know is kept and sent back as it came.
- *   5. Thresholds: which check kind carries which metric is `METRICS` of rules.ts (Q-25 is open). Per-environment overrides are not
- *      edited here (they are sent back unchanged); G4 sends the user to features/environments.
+ *   5. Thresholds (Q-25 is open): which check kind carries which metric is `METRICS` of rules.ts. The HTTP check reports latency in
+ *      MILLISECONDS, so p95 is shown and saved in ms; it has no share of 5xx, so `errors_5xx` is marked in the screen as a Prometheus
+ *      metric pending Q-25 (it is stored under kind `http` meanwhile). Per-environment overrides are not edited here (they are sent back
+ *      unchanged); G4 sends the user to features/environments. Check kinds of a NEWER server are not sent back (the strict request would
+ *      refuse the whole document); the screen says how many were left out. Event rows this client does not know, and rows of channels it
+ *      does not list, ARE sent back as read. A level may be null; a saved `{warning: null, critical: 5}` stays valid until it is edited.
+ *   5a. Q-08 (assumption): a missing critical level is allowed for CPU and for a metric that has none saved (`criticalOptional`).
  *   6. "Reliable delivery" has no setting in the contract: its numbers are shown from core (SPEC_OUTBOX_POLICY), read-only.
  *   7. A PUT is idempotent (replaces the whole document), so it carries no Idempotency-Key.
  *   8. Roles follow the endpoints: rules - engineer; routes, digest, templates, channels - admin (provisional, Q-54). The server decides again.
@@ -32,7 +37,7 @@ export interface ChannelView {
   readonly name: string;
   readonly type: string;
   readonly enabled: boolean;
-  /** One short line for the list: chat id, number of addresses, or the host of a webhook. Never a secret, never a full URL. */
+  /** One short line for the list: chat id, the e-mail addresses, or the host of a webhook. Never a secret, never a full URL. */
   readonly detail: string;
 }
 

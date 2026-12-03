@@ -18,6 +18,7 @@ import {
   checkDraft,
   draftFromRules,
   sameDraft,
+  unknownKindCount,
   type FieldError,
   type MetricUnit,
   type RulesDraft,
@@ -40,11 +41,11 @@ function errorText(t: T, e: FieldError): string {
   }
 }
 
-const UNIT: Record<MetricUnit, 'unitPercent' | 'unitDays' | 'unitCount' | 'unitSeconds'> = {
+const UNIT: Record<MetricUnit, 'unitPercent' | 'unitDays' | 'unitCount' | 'unitMs'> = {
   percent: 'unitPercent',
   days: 'unitDays',
   count: 'unitCount',
-  seconds: 'unitSeconds',
+  ms: 'unitMs',
 };
 
 const SCALAR_LABEL: Record<ScalarField, 'lFlapN' | 'lFlapM' | 'lMinLocations' | 'lCooldownWarning' | 'lCooldownCritical' | 'lOrphan' | 'lMaxOpen'> = {
@@ -141,6 +142,7 @@ export function RulesView({ source }: { source: AlertingSource }) {
   const disabled = !rights.canEdit || mutation.isPending;
   const reason = errors.count > 0 ? t('blockedInvalid', { count: errors.count }) : !saveable ? t('blockedContract') : null;
   const overrides = saved.overrides.length;
+  const unknownKinds = unknownKindCount(saved);
 
   const scalarRow = (f: ScalarField) => (
     <div className="al-row" key={f}>
@@ -186,6 +188,7 @@ export function RulesView({ source }: { source: AlertingSource }) {
         </Card>
       </div>
 
+      {unknownKinds > 0 && <Banner tone="notice" title={t('unknownKinds', { count: unknownKinds })}>{t('unknownKindsText')}</Banner>}
       <Banner tone="notice" title={overrides === 0 ? t('overridesNone') : t('overridesSome', { count: overrides })}>
           <Button variant="ghost" onClick={() => { void navigate({ to: '/settings/environments' }); }}>{t('toEnvironments')}</Button>
       </Banner>

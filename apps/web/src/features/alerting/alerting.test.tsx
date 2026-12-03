@@ -244,20 +244,23 @@ describe('N5 templates', () => {
     await open('templates');
     const body = await screen.findByRole('textbox', { name: 'Текст шаблона' });
     expect((body as HTMLTextAreaElement).value).toContain('{{service.name}}');
-    const preview = await screen.findByLabelText('Результат шаблона на примере данных');
-    expect(preview.tagName).toBe('PRE');
-    expect(preview.textContent).toContain('gateway');
-    expect(preview.textContent).toContain('&lt;upstream timeout&gt;');
+    const preview = await screen.findByRole('group', { name: 'Результат шаблона на примере данных' });
+    // the message as the recipient sees it: the characters, not the escaped source; the Telegram bubble has its buttons
+    expect(preview.querySelector('.al-msg')?.textContent).toContain('gateway: /push-api/health - HTTP 503 <upstream timeout>');
+    expect(preview.textContent).not.toContain('&lt;');
+    expect(within(preview).getByText('Беру')).toBeTruthy();
   });
 
   it('the preview is text: injected markup never becomes an element', async () => {
     const { container } = (await open('templates')).app;
     const body = await screen.findByRole('textbox', { name: 'Текст шаблона' });
     type(body, '<b>{{check.error}}</b> {{service.name}}');
-    const preview = await screen.findByLabelText('Результат шаблона на примере данных');
-    await waitFor(() => { expect(preview.textContent).toContain('<b>HTTP 503 &lt;upstream timeout&gt;</b> gateway'); });
-    expect(preview.children).toHaveLength(0);
-    expect(container.querySelector('script, img, iframe')).toBeNull();
+    const preview = await screen.findByRole('group', { name: 'Результат шаблона на примере данных' });
+    await waitFor(() => { expect(preview.querySelector('.al-msg strong')?.textContent).toBe('HTTP 503 <upstream timeout>'); });
+    expect(preview.querySelector('.al-msg')?.textContent).toBe('HTTP 503 <upstream timeout> gateway');
+    // the value is text inside the bold element, never an element of its own
+    expect(preview.querySelector('.al-msg strong')?.children).toHaveLength(0);
+    expect(container.querySelector('script, img, iframe, .al-msg a')).toBeNull();
   });
 
   it('an injection-looking template is refused: no preview, errors in words, saving blocked', async () => {
@@ -266,9 +269,10 @@ describe('N5 templates', () => {
     const body = await screen.findByRole('textbox', { name: 'Текст шаблона' });
     type(body, '<script>alert(1)</script>{{check.title}}');
     await screen.findByText('Шаблон нельзя показать');
-    expect(screen.queryByLabelText('Результат шаблона на примере данных')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Результат шаблона на примере данных' })).toBeNull();
     expect(body.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByText(/Исправьте \d+ ошиб/)).toBeTruthy();
+    expect(screen.getAllByText(/строка 1, столбец 1/).length).toBeGreaterThan(0);
     const save = screen.getByRole('button', { name: 'Сохранить' });
     expect(save.hasAttribute('disabled')).toBe(true);
     fireEvent.click(save);
@@ -351,5 +355,151 @@ describe('G4 environments and integrations', () => {
     await waitFor(() => { expect(put).toHaveBeenCalledTimes(1); });
     expect(put.mock.calls[0]?.[0].alertHistoryDays).toBe(60);
     expect(put.mock.calls[0]?.[0].items.find((i) => i.id === 'opentelemetry')?.enabled).toBe(true);
+  });
+});
+
+
+const deferred = <T,>() => {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+};
+const saveButton = (): HTMLElement => screen.getAllByRole('button', { name: /^Сохран/ })[0] as HTMLElement;
+
+describe('a save that is still running when the user moves on', () => {
+  it('N5: it lands on its own pair; the draft of another pair and text typed meanwhile are kept', async () => {
+    const { source } = await open('templates');
+    const gate = deferred<Awaited<ReturnType<AlertingSource['putTemplate']>>>();
+    const put = vi.spyOn(source, 'putTemplate').mockReturnValueOnce(gate.promise);
+    const body = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' });
+    type(body, 'first {{cause}}');
+    fireEvent.click(saveButton());
+    await waitFor(() => { expect(put).toHaveBeenCalledWith('warning', 'telegram', 'first {{cause}}'); });
+    // while it is pending: type more in the same pair, then switch to Email and type there
+    type(screen.getByRole('textbox', { name: 'Текст шаблона' }), 'first {{cause}} more');
+    fireEvent.click(screen.getByRole('radio', { name: 'Email' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toContain('{{service.name}}'); });
+    type(screen.getByRole('textbox', { name: 'Текст шаблона' }), 'email draft');
+    gate.resolve({ event: 'warning', channel: 'telegram', body: 'first {{cause}}', updated_at: '2026-12-03T00:00:00Z' });
+    await screen.findByText('Сохранено.');
+    // Email is untouched by the answer
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toBe('email draft');
+    // Telegram keeps the text typed after the send (still a draft), not the sent one
+    fireEvent.click(screen.getByRole('radio', { name: 'Telegram' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' }).value).toBe('first {{cause}} more'); });
+  });
+
+  it('N5: the unknown-outcome banner stays on its own pair', async () => {
+    const { source } = await open('templates');
+    const gate = deferred<never>();
+    vi.spyOn(source, 'putTemplate').mockReturnValueOnce(gate.promise);
+    type(await screen.findByRole('textbox', { name: 'Текст шаблона' }), 'x {{cause}}');
+    fireEvent.click(saveButton());
+    fireEvent.click(screen.getByRole('radio', { name: 'Push' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Push' }).checked).toBe(true); });
+    gate.reject(new Error('network'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText('Возможно, уже сохранено')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Telegram' }));
+    await screen.findByText('Возможно, уже сохранено');
+  });
+});
+
+describe('G3 partial failure and unknown outcomes', () => {
+  it('routes refused while the digest saves: each says its own, the routes stay a draft', async () => {
+    const { source, app } = await open('notifications');
+    vi.spyOn(source, 'putRoutes').mockRejectedValue(new ApiError({ code: 'unknown_code', status: 422, message: 'no' }));
+    const put = vi.spyOn(source, 'putDigest');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Warning в канал Push' }));
+    type(screen.getByRole('textbox', { name: 'Время (ЧЧ:ММ)' }), '08:30');
+    for (const b of screen.getAllByRole('button', { name: 'Сохранить' }).filter((x) => !x.hasAttribute('disabled'))) fireEvent.click(b);
+    await screen.findByText('Не удалось сохранить');
+    await waitFor(() => { expect(put).toHaveBeenCalledTimes(1); });
+    await screen.findByText('Сохранено.');
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Warning в канал Push' }).checked).toBe(true);
+    void app.app.router.navigate({ to: '/elsewhere' });
+    await screen.findByRole('alertdialog', { name: 'Уйти без сохранения?' });
+  });
+
+  it.each([
+    ['routes', 'putRoutes', async () => { fireEvent.click(await screen.findByRole('checkbox', { name: 'Warning в канал Push' })); }, 'getRoutes'],
+    ['digest', 'putDigest', async () => { type(await screen.findByRole('textbox', { name: 'Время (ЧЧ:ММ)' }), '08:30'); }, 'getDigest'],
+  ] as const)('%s: no answer says it may be saved, keeps the edit and reads again', async (_n, putName, edit, getName) => {
+    const { source } = await open('notifications');
+    const get = vi.spyOn(source, getName);
+    vi.spyOn(source, putName).mockRejectedValue(new Error('network'));
+    await edit();
+    const before = get.mock.calls.length;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Сохранить' }).filter((x) => !x.hasAttribute('disabled'))[0] as HTMLElement);
+    await screen.findByText('Возможно, уже сохранено');
+    await waitFor(() => { expect(get.mock.calls.length).toBeGreaterThan(before); });
+    expect(screen.getAllByRole('button', { name: 'Сохранить' }).some((x) => !x.hasAttribute('disabled'))).toBe(true);
+  });
+
+  it('integrations: no answer says it may be saved and keeps the edit', async () => {
+    const { source } = await open('integrations');
+    const get = vi.spyOn(source, 'getIntegrations');
+    vi.spyOn(source, 'putIntegrations').mockRejectedValue(new Error('network'));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Включить: GitHub' }));
+    const before = get.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await screen.findByText('Возможно, уже сохранено');
+    await waitFor(() => { expect(get.mock.calls.length).toBeGreaterThan(before); });
+    expect(screen.getByRole('switch', { name: 'Включить: GitHub' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('routes keep the rows of an event this client does not know', async () => {
+    const { source } = await open('notifications', ADMIN, (s) => ({
+      ...s,
+      getRoutes: (sig) => s.getRoutes(sig).then((r) => [...r, { event: 'newevent', channelId: r[0]?.channelId ?? '' }]),
+    }));
+    const put = vi.spyOn(source, 'putRoutes');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Warning в канал Push' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Сохранить' }).filter((x) => !x.hasAttribute('disabled'))[0] as HTMLElement);
+    await waitFor(() => { expect(put).toHaveBeenCalledTimes(1); });
+    expect(put.mock.calls[0]?.[0].some((r) => r.event === 'newevent')).toBe(true);
+  });
+
+  it('a test alert refused with 403 or 4xx is not reported as unknown', async () => {
+    const { source } = await open('notifications');
+    const test = vi.spyOn(source, 'testChannel').mockRejectedValueOnce(new ApiError({ code: 'forbidden', status: 403, message: 'no' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Отправить тестовый алерт в канал Email' }));
+    await screen.findByText('Нет права отправлять тестовый алерт: Email.');
+    test.mockRejectedValueOnce(new ApiError({ code: 'unknown_code', status: 422, message: 'no' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить тестовый алерт в канал Email' }));
+    await screen.findByText('Сервер отклонил тестовый алерт: Email.');
+  });
+});
+
+describe('G2 newer server', () => {
+  it('unknown check kinds are not sent, the screen says so, and saving still works', async () => {
+    const { parseRules } = await import('./contract');
+    const { fakeRules } = await import('./fake');
+    const base = fakeRules();
+    const withKind = parseRules({ ...base, defaults: { ...base.defaults, thresholds: { ...base.defaults.thresholds, quantum: { qubits: { warning: 1, critical: 2 } } } } });
+    if (withKind === null) throw new Error('fixture');
+    const { source } = await open('rules', ADMIN, (s) => ({ ...s, getRules: () => Promise.resolve(withKind) }));
+    const put = vi.spyOn(source, 'putRules').mockResolvedValue(withKind);
+    await screen.findByText(/1 тип проверки неизвестен/);
+    type(screen.getByRole('textbox', { name: 'Диск: Warning' }), '75');
+    expect(screen.getByRole('button', { name: 'Сохранить' }).hasAttribute('disabled')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(put).toHaveBeenCalledTimes(1); });
+    expect(Object.keys(put.mock.calls[0]?.[0].defaults.thresholds ?? {}).sort()).toEqual(['http', 'kafka', 'node', 'rabbitmq', 'ssl']);
+  });
+
+  it('a saved level without a warning (null) does not force "required"', async () => {
+    const { parseRules } = await import('./contract');
+    const { fakeRules } = await import('./fake');
+    const base = fakeRules();
+    const odd = parseRules({ ...base, defaults: { ...base.defaults, thresholds: { ...base.defaults.thresholds, node: { ...base.defaults.thresholds.node, cpu: { warning: null, critical: 5 } } } } });
+    if (odd === null) throw new Error('fixture');
+    await open('rules', ADMIN, (s) => ({ ...s, getRules: () => Promise.resolve(odd) }));
+    const cpu = await screen.findByRole('textbox', { name: 'CPU: Warning' });
+    expect((cpu as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText('Укажите значение')).toBeNull();
+    type(screen.getByRole('textbox', { name: 'Диск: Warning' }), '75');
+    expect(screen.getByRole('button', { name: 'Сохранить' }).hasAttribute('disabled')).toBe(false);
   });
 });

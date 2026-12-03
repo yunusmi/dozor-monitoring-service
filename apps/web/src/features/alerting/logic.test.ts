@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseRules, rulesBodyIsValid } from './contract';
 import { fakeRules } from './fake';
-import { buildPreview, checkBody, insertVariable, MAX_TEMPLATE_LENGTH, PREVIEW_LIMIT, PREVIEW_MAX_VALUE, SAMPLE_CONTEXT } from './preview';
-import { buildRequest, buildRuleSet, canSave, checkDraft, draftFromRules, parseDecimal, parseInteger, sameDraft, type RulesDraft } from './rules';
+import { buildPreview, checkBody, insertVariable, lineColumn, nodesText, toPreviewNodes, MAX_TEMPLATE_LENGTH, PREVIEW_LIMIT, PREVIEW_MAX_VALUE, SAMPLE_CONTEXT } from './preview';
+import { buildRequest, buildRuleSet, formatNumber, unknownKindCount, canSave, checkDraft, draftFromRules, parseDecimal, parseInteger, sameDraft, type RulesDraft } from './rules';
 import { hostOf, parseChannelList, parseIntegrations } from './source';
 
 const rules = fakeRules();
@@ -37,7 +37,9 @@ describe('G2 draft and thresholds (rules of @dozor/core, checked on the client)'
     expect(checkDraft(edit({}, { queue: { warning: 'abc', critical: '10000' } }), base).thresholds.queue?.warning?.code).toBe('notNumber');
     expect(checkDraft(edit({}, { queue: { warning: '', critical: '10000' } }), base).thresholds.queue?.warning?.code).toBe('required');
     expect(parseDecimal('1,5')).toBe(1.5);
-    for (const bad of ['1e3', '-1', '+1', '1 000', '', ' ', '1.', '.5', 'Infinity', '0x10']) expect(parseDecimal(bad)).toBeNull();
+    expect(parseDecimal('.5')).toBe(0.5);
+    expect(parseDecimal('0.123456789')).toBe(0.123456789);
+    for (const bad of ['1e3', '-1', '+1', '1 000', '', ' ', '1.', '.', 'Infinity', '0x10']) expect(parseDecimal(bad)).toBeNull();
     expect(parseInteger('007')).toBe(7);
     expect(parseInteger('1.5')).toBeNull();
   });
@@ -209,5 +211,65 @@ describe('HTTP source', () => {
       { method: 'GET', path: '/templates/digest/email', body: undefined },
       { method: 'PUT', path: '/digest', body: { enabled: true, time: '09:00', timezone: 'UTC', sections: ['ssl'] } },
     ]);
+  });
+});
+
+describe('G2 numbers and newer servers', () => {
+  it('every value of the contract is accepted and shown without loss', () => {
+    expect(formatNumber(1e-7)).toBe('0.0000001');
+    expect(formatNumber(1e9)).toBe('1000000000');
+    expect(formatNumber(null)).toBe('');
+    expect(parseDecimal(formatNumber(1e-7))).toBe(1e-7);
+    const d = edit({}, { queue: { warning: '0', critical: '1000000000' } });
+    expect(checkDraft(d, base).count).toBe(0);
+    expect(checkDraft(edit({}, { queue: { warning: '0.5', critical: '1000000001' } }), base).thresholds.queue?.critical?.code).toBe('outOfRange');
+  });
+
+  it('a saved {warning: null, critical: 5} is valid until it is edited; clearing a saved warning is not', () => {
+    const odd = parseRules({ ...rules, defaults: { ...rules.defaults, thresholds: { ...rules.defaults.thresholds, node: { ...rules.defaults.thresholds.node, cpu: { warning: null, critical: 5 } } } } });
+    if (odd === null) throw new Error('fixture');
+    const o = draftFromRules(odd.defaults);
+    expect(o.thresholds.cpu).toEqual({ warning: '', critical: '5' });
+    expect(checkDraft(o, o).count).toBe(0);
+    expect(canSave(odd, o, checkDraft(o, o))).toBe(true);
+    expect(checkDraft({ ...o, thresholds: { ...o.thresholds, cpu: { warning: '', critical: '7' } } }, o).count).toBe(0);
+    expect(checkDraft({ ...base, thresholds: { ...base.thresholds, disk: { warning: '', critical: '95' } } }, base).thresholds.disk?.warning?.code).toBe('required');
+  });
+
+  it('unknown check kinds are left out of the request (also in overrides) and counted', () => {
+    const newer = parseRules({
+      defaults: { ...rules.defaults, thresholds: { ...rules.defaults.thresholds, quantum: { q: { warning: 1, critical: 2 } } } },
+      overrides: [{ env_id: '00000000-0000-4000-8000-0000000000aa', rules: { thresholds: { quantum: { q: { warning: 1, critical: 2 } }, http: { p95: { warning: 1, critical: 2 } } } } }],
+    });
+    if (newer === null) throw new Error('fixture');
+    expect(rulesBodyIsValid({ defaults: newer.defaults, overrides: newer.overrides })).toBe(false);
+    expect(unknownKindCount(newer)).toBe(1);
+    const body = buildRequest(newer, draftFromRules(newer.defaults));
+    expect(rulesBodyIsValid(body)).toBe(true);
+    expect(Object.keys(body.overrides[0]?.rules.thresholds ?? {})).toEqual(['http']);
+  });
+});
+
+describe('N5 what the recipient sees', () => {
+  it('tags of the whitelist become elements, entities become characters, links go nowhere', () => {
+    const nodes = toPreviewNodes('<b>a &lt;x&gt; &amp;amp; &#128512;</b> <a href="https://e.example/x">go</a><br><tg-spoiler>s</tg-spoiler>');
+    expect(nodesText(nodes)).toBe('a <x> &amp; \u{1F600} go\ns');
+    expect(nodes[0]).toMatchObject({ tag: 'strong' });
+    expect(JSON.stringify(nodes)).not.toContain('href');
+  });
+
+  it('a tag it does not know, a broken tag or a lone entity stays text; depth is bounded', () => {
+    expect(nodesText(toPreviewNodes('<script>x</script> <b'))).toBe('<script>x</script> <b');
+    expect(nodesText(toPreviewNodes('a & b &#99999999; &lt'))).toBe('a & b &#99999999; &lt');
+    const deep = toPreviewNodes('<b>'.repeat(500) + 'x');
+    let depth = 0;
+    for (let n: unknown = deep[0]; typeof n === 'object' && n !== null && 'children' in n; n = (n as { children: unknown[] }).children[0]) depth++;
+    expect(depth).toBeLessThanOrEqual(21);
+  });
+
+  it('line and column are 1-based', () => {
+    expect(lineColumn('ab\ncd{{', 6)).toEqual({ line: 2, column: 4 });
+    expect(lineColumn('x', 0)).toEqual({ line: 1, column: 1 });
+    expect(lineColumn('x', 99)).toEqual({ line: 1, column: 2 });
   });
 });

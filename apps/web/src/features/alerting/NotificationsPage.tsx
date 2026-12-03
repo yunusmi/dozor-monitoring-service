@@ -38,7 +38,10 @@ function ChannelsCard({ source, canTest, channels }: { source: AlertingSource; c
   const test = useMutation({
     mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
     onSuccess: ({ r, c }) => { setResult(r.ok ? t('testOk', { name: c.name }) : t('testFailed', { name: c.name })); },
-    onError: (_e, c) => { setResult(t('testUnknown', { name: c.name })); },
+    onError: (e, c) => {
+      const p = readSaveProblem(e);
+      setResult(p.kind === 'forbidden' ? t('testForbidden', { name: c.name }) : p.kind === 'other' ? t('testRejected', { name: c.name }) : t('testUnknown', { name: c.name }));
+    },
   });
   return (
     <Card kicker={t('kChannels')} className="al-card">
@@ -86,8 +89,8 @@ function RoutesCard({ source, rights, channels, report }: { source: AlertingSour
 
   const save = useMutation({
     mutationFn: (): Promise<readonly RouteEntry[]> => {
-      // rows of channels this screen does not list (another scope, a newer type) are not ours to drop
-      const kept = (query.data ?? []).filter((r) => !known.has(r.channelId));
+      // rows this screen cannot show (a channel it does not list, an event of a newer server) are not ours to drop
+      const kept = (query.data ?? []).filter((r) => !known.has(r.channelId) || !(NOTIFY_EVENTS as readonly string[]).includes(r.event));
       const mine: RouteEntry[] = [];
       for (const event of NOTIFY_EVENTS) for (const c of channels) if (current.has(pairKey(event, c.id))) mine.push({ event, channelId: c.id });
       return source.putRoutes([...mine, ...kept]);

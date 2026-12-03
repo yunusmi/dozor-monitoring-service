@@ -10,7 +10,7 @@ import { useDeferredValue, useId, useMemo, useRef, useState } from 'react';
 import { isAbort, queryKey, useSession } from '../../app/public';
 import { messages } from './messages';
 import { LeaveDialog, Loading, LoadError, PageHead, SaveBar, SaveFailure, useLeaveGuard } from './parts';
-import { buildPreview, checkBody, insertVariable, MAX_TEMPLATE_LENGTH, N5_VARIABLES, TEMPLATE_CHANNELS, type PreviewState } from './preview';
+import { buildPreview, checkBody, insertVariable, lineColumn, toPreviewNodes, type PreviewNode, MAX_TEMPLATE_LENGTH, N5_VARIABLES, TEMPLATE_CHANNELS, type PreviewState } from './preview';
 import { readSaveProblem, useRights, type SaveProblem } from './problems';
 import type { AlertingSource } from './source';
 import { useAlertingSource } from './useSource';
@@ -42,14 +42,14 @@ const ERROR_KEYS = {
   'template.render.bad_time_zone': 'tplNoteZone',
 } as const;
 
-export function templateErrorText(t: T, e: TemplateError): string {
+export function templateErrorText(t: T, e: TemplateError, source: string): string {
   const key = e.code in ERROR_KEYS ? ERROR_KEYS[e.code as keyof typeof ERROR_KEYS] : 'tplErrOther';
   const name = e.name === undefined ? '' : ` ${e.name}`;
-  return `${t(key)}${name} (${t('tplPosition', { index: e.index })})`;
+  return `${t(key)}${name} (${t('tplPosition', lineColumn(source, e.index))})`;
 }
 
 /** The drafts without one pair. */
-function without(drafts: Readonly<Record<string, string>>, pair: string): Record<string, string> {
+function without<V>(drafts: Readonly<Record<string, V>>, pair: string): Record<string, V> {
   return Object.fromEntries(Object.entries(drafts).filter(([k]) => k !== pair));
 }
 
@@ -59,22 +59,63 @@ function isTemplateChannel(v: string): v is TemplateChannel {
   return (TEMPLATE_CHANNELS as readonly string[]).includes(v);
 }
 
-/** The preview is text: `text` goes into a React text node (escaped by React), never as markup. */
-export function PreviewBox({ state, channel }: { state: PreviewState; channel: TemplateChannel }) {
+/** The elements of the tokenizer of preview.ts: a closed set of tags, no attributes, no links that go anywhere. */
+function Nodes({ nodes }: { nodes: readonly PreviewNode[] }) {
+  return (
+    <>
+      {nodes.map((n, i) => {
+        if (typeof n === 'string') return n;
+        const kids = <Nodes nodes={n.children} />;
+        switch (n.tag) {
+          case 'br': return <br key={i} />;
+          case 'link': return <span key={i} className="al-link">{kids}</span>;
+          case 'spoiler': return <span key={i} className="al-spoiler">{kids}</span>;
+          case 'strong': return <strong key={i}>{kids}</strong>;
+          case 'em': return <em key={i}>{kids}</em>;
+          case 'u': return <u key={i}>{kids}</u>;
+          case 's': return <s key={i}>{kids}</s>;
+          case 'code': return <code key={i}>{kids}</code>;
+          case 'pre': return <pre key={i}>{kids}</pre>;
+          case 'blockquote': return <blockquote key={i}>{kids}</blockquote>;
+          case 'p': return <p key={i}>{kids}</p>;
+          case 'ul': return <ul key={i}>{kids}</ul>;
+          case 'ol': return <ol key={i}>{kids}</ol>;
+          case 'li': return <li key={i}>{kids}</li>;
+          case 'h1': return <h4 key={i}>{kids}</h4>;
+          case 'h2': return <h4 key={i}>{kids}</h4>;
+          case 'h3': return <h4 key={i}>{kids}</h4>;
+        }
+      })}
+    </>
+  );
+}
+
+/**
+ * The message as the recipient sees it: a Telegram-like bubble with its buttons (mockup N5), a mail card, a push banner. The markup of
+ * core's output goes through the tokenizer to React elements; the text of a push, and of an email that was cut to text, stays text.
+ */
+export function PreviewBox({ state, channel, source }: { state: PreviewState; channel: TemplateChannel; source: string }) {
   const t = messages.useT();
   if (state.kind === 'empty') return <p className="al-quiet">{t('previewEmpty')}</p>;
   if (state.kind === 'invalid') {
     return (
       <Banner tone="notice" title={t('previewInvalid')}>
-        <ul className="al-errors">{state.errors.slice(0, 5).map((e, i) => <li key={`${e.code}-${i}`}>{templateErrorText(t, e)}</li>)}</ul>
+        <ul className="al-errors">{state.errors.slice(0, 5).map((e, i) => <li key={`${e.code}-${i}`}>{templateErrorText(t, e, source)}</li>)}</ul>
       </Banner>
     );
   }
+  const asText = channel === 'push' || (channel === 'email' && state.truncated);
+  const nodes: readonly PreviewNode[] = asText ? [state.text] : toPreviewNodes(state.text);
   return (
     <>
-      <pre className="al-preview" data-channel={channel} aria-label={t('previewLabel')}>{state.text}</pre>
+      <div className={`al-preview al-preview-${channel}`} role="group" aria-label={t('previewLabel')}>
+        <div className="al-msg"><Nodes nodes={nodes} /></div>
+        {channel === 'telegram' && (
+          <div className="al-bubble-buttons" aria-hidden="true"><span>{t('btnTake')}</span><span>{t('btnOpen')}</span></div>
+        )}
+      </div>
       {state.truncated && <p className="al-quiet">{t('previewTruncated')}</p>}
-      {state.problems.length > 0 && <ul className="al-errors al-quiet">{state.problems.slice(0, 5).map((e, i) => <li key={`${e.code}-${i}`}>{templateErrorText(t, e)}</li>)}</ul>}
+      {state.problems.length > 0 && <ul className="al-errors al-quiet">{state.problems.slice(0, 5).map((e, i) => <li key={`${e.code}-${i}`}>{templateErrorText(t, e, source)}</li>)}</ul>}
     </>
   );
 }
@@ -89,7 +130,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
   const [event, setEvent] = useState<string>(NOTIFY_EVENTS[0] ?? 'warning');
   const [channel, setChannel] = useState<TemplateChannel>('telegram');
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
-  const [problem, setProblem] = useState<SaveProblem | null>(null);
+  const [problems, setProblems] = useState<Readonly<Record<string, SaveProblem>>>({});
   const [notice, setNotice] = useState('');
   const area = useRef<HTMLTextAreaElement>(null);
   const bodyId = useId();
@@ -107,25 +148,30 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
   const preview = useMemo(() => buildPreview(deferred, channel, timeZone), [deferred, channel, timeZone]);
 
   const setBody = (next: string): void => {
-    setProblem(null);
+    setProblems((p) => without(p, pair));
     setNotice('');
     setDrafts((d) => (next === saved ? without(d, pair) : { ...without(d, pair), [pair]: next }));
   };
 
+  // The pair is part of the variables: a save that finishes after the user moved to another pair still lands on its own pair.
   const mutation = useMutation({
-    mutationFn: (text: string) => source.putTemplate(event, channel, text),
-    onSuccess: (next) => {
-      client.setQueryData(key, next);
-      setDrafts((d) => without(d, pair));
-      setProblem(null);
+    mutationFn: (v: { event: string; channel: string; body: string }) => source.putTemplate(v.event, v.channel, v.body),
+    onSuccess: (next, v) => {
+      const at = pairKey(v.event, v.channel);
+      client.setQueryData(queryKey(scope, 'templates', v.event, v.channel), next);
+      // the draft goes only if it is still what was sent; text typed meanwhile stays
+      setDrafts((d) => (d[at] === v.body ? without(d, at) : d));
+      setProblems((p) => without(p, at));
       setNotice(t('saved'));
     },
-    onError: async (error) => {
+    onError: async (error, v) => {
+      const at = pairKey(v.event, v.channel);
       const next = readSaveProblem(error);
-      setProblem(next);
-      if (next.kind === 'unknown') await client.invalidateQueries({ queryKey: key });
+      setProblems((p) => ({ ...p, [at]: next }));
+      if (next.kind === 'unknown') await client.invalidateQueries({ queryKey: queryKey(scope, 'templates', v.event, v.channel) });
     },
   });
+  const problem = problems[pair] ?? null;
 
   const reason = body.trim() === '' ? t('blockedEmpty') : errors.length > 0 ? t('blockedTemplate', { count: errors.length }) : null;
   const sizeLeft = MAX_TEMPLATE_LENGTH - body.length;
@@ -134,7 +180,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
     <div className="al-page">
       <PageHead title={t('tplTitle')} lead={t('tplLead')}>
         {rights.canEdit && query.isSuccess && (
-          <SaveBar dirty={thisDirty} blockedReason={reason} saving={mutation.isPending} reasonId={`${bodyId}-reason`} onDiscard={() => { setDrafts((d) => without(d, pair)); setProblem(null); }} onSave={() => { mutation.mutate(body); }} />
+          <SaveBar dirty={thisDirty} blockedReason={reason} saving={mutation.isPending && mutation.variables.event === event && mutation.variables.channel === channel} reasonId={`${bodyId}-reason`} onDiscard={() => { setDrafts((d) => without(d, pair)); setProblems((p) => without(p, pair)); }} onSave={() => { mutation.mutate({ event, channel, body }); }} />
         )}
       </PageHead>
       {!rights.canEdit && <p className="al-quiet">{t('readOnlyNote')}</p>}
@@ -181,7 +227,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
                 onChange={(e) => { setBody(e.target.value); }}
               />
               <p id={`${bodyId}-help`} className={sizeLeft < 0 ? 'al-err' : 'al-quiet'}>{sizeLeft < 0 ? t('tplOver', { over: -sizeLeft }) : t('tplSize', { left: sizeLeft, max: MAX_TEMPLATE_LENGTH })}</p>
-              {errors.length > 0 && <ul className="al-errors al-err" aria-label={t('tplErrors')}>{errors.slice(0, 5).map((e, i) => <li key={`${e.code}-${i}`}>{templateErrorText(t, e)}</li>)}</ul>}
+              {errors.length > 0 && <ul className="al-errors al-err" aria-label={t('tplErrors')}>{errors.slice(0, 5).map((e, i) => <li key={`${e.code}-${i}`}>{templateErrorText(t, e, body)}</li>)}</ul>}
               <div className="al-vars">
                 <span className="al-row-hint">{t('tplVariables')}</span>
                 <div className="al-tags">
@@ -200,7 +246,7 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
         </Card>
 
         <Card kicker={t('kPreview', { channel: t(`type_${channel}`) })} className="al-card">
-          {query.isSuccess ? <PreviewBox state={preview} channel={channel} /> : <p className="al-quiet">{t('previewWaiting')}</p>}
+          {query.isSuccess ? <PreviewBox state={preview} channel={channel} source={deferred} /> : <p className="al-quiet">{t('previewWaiting')}</p>}
           <p className="al-quiet">{t('previewNote')}</p>
           {saved !== null && thisDirty && (
             <Button variant="ghost" onClick={() => { setBody(saved); }}>{t('resetToSaved')}</Button>

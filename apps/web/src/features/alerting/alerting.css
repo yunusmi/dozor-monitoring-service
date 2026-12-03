@@ -55,7 +55,7 @@
 .al-chip { padding: 2px 8px; border: 1px solid var(--color-neutral-700); border-radius: var(--radius-md); background: transparent; color: var(--color-neutral-300); font-size: 12px; cursor: pointer; }
 .al-chip:hover { background: var(--color-neutral-800); }
 .al-chip:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.al-preview, .al-code { margin: 0; padding: 12px; max-height: 360px; overflow: auto; border-radius: var(--radius-md); background: var(--color-bg); color: var(--color-text); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.al-code { margin: 0; padding: 12px; max-height: 360px; overflow: auto; border-radius: var(--radius-md); background: var(--color-bg); color: var(--color-text); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .al-code:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 @media (max-width: 1099px) {
@@ -71,3 +71,15 @@
   .al-cell { max-width: none; }
   .al-savebar { width: 100%; justify-content: flex-start; }
 }
+
+.al-preview { display: flex; flex-direction: column; gap: 8px; padding: 12px; max-height: 360px; overflow: auto; border-radius: var(--radius-lg); background: var(--color-bg); color: var(--color-text); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.al-msg { white-space: pre-wrap; }
+.al-msg pre, .al-msg code { font-family: var(--font-mono); font-size: 13px; }
+.al-msg blockquote { margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--color-neutral-600); }
+.al-msg p, .al-msg ul, .al-msg ol, .al-msg h4 { margin: 4px 0; }
+.al-link { color: var(--color-accent-200); text-decoration: underline; }
+.al-spoiler { background: var(--color-neutral-700); border-radius: 3px; }
+.al-preview-telegram .al-msg { padding: 10px 12px; border-radius: var(--radius-lg); background: var(--color-surface); }
+.al-preview-push .al-msg { padding: 10px 12px; border-radius: var(--radius-lg); background: var(--color-surface); font-size: 13px; }
+.al-bubble-buttons { display: flex; gap: 6px; }
+.al-bubble-buttons span { flex: 1; padding: 6px 8px; border-radius: var(--radius-md); background: var(--color-neutral-800); color: var(--color-neutral-300); font-size: 13px; text-align: center; }

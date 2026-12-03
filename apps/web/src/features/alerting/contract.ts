@@ -1,5 +1,5 @@
 // The only file of this feature that imports @dozor/contracts. Everything else imports from here.
-import { ClockTime, IanaTimeZone, toClient } from '@dozor/contracts/common';
+import { CHECK_KINDS, ClockTime, IanaTimeZone, toClient } from '@dozor/contracts/common';
 import { AlertRulesRequest, AlertRulesResponse, MAX_METRICS_PER_KIND } from '@dozor/contracts/alerting';
 import { Channel } from '@dozor/contracts/channels';
 import { Digest } from '@dozor/contracts/digest';
@@ -47,3 +47,6 @@ export const rulesBodyIsValid = (body: unknown): boolean => AlertRulesRequest.sa
 
 export const clockTimeIsValid = (v: string): boolean => ClockTime.safeParse(v).success;
 export const timeZoneIsValid = (v: string): boolean => IanaTimeZone.safeParse(v).success;
+
+/** Check kinds this client knows (the contract's list). A kind of a newer server is not one of them. */
+export const isKnownKind = (kind: string): boolean => (CHECK_KINDS as readonly string[]).includes(kind);

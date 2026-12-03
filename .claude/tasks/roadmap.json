@@ -742,7 +742,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -4109,6 +4109,35 @@
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
         "a lint rule (or test) enforces the chosen boundary"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-115",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: session and environment switcher refresh after an environment is created, copied, renamed or deleted (found during the T-041 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-041"
+      ],
+      "owns": [
+        "apps/web/src/app/session/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "app/public offers a supported session refresh",
+        "environments calls it after create, copy, rename and delete",
+        "a deleted environment selected in the switcher falls back to another one and its cached queries are removed",
+        "tests"
       ],
       "evidence": [],
       "review": null,

@@ -84,7 +84,7 @@
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051 | ⬜ TODO |  |  |
 | T-056 | WebSocket gateway | backend | T-025 | ⬜ TODO |  |  |
-| T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
 
 ## Phase 4 — On-call and settings

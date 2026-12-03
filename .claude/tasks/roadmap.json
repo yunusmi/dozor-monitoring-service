@@ -2056,7 +2056,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "prototype 1 behaviour",
         "countdown from escalate_at",
@@ -2064,8 +2064,10 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; on main 28 web files, 628 tests, tsc clean, production build ok"
+      ],
+      "review": "accepted in round 2; nits in T-123",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

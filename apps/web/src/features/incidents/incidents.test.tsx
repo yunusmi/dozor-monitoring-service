@@ -37,18 +37,23 @@ async function openList(source: IncidentsSource = fakeOf(), who: Who = OWNER) {
 }
 
 describe('what the screen offers (mirror of core)', () => {
-  it('ack and escalate only before the acknowledgement, resolve until resolved, never for a viewer or an unknown role or status', () => {
-    expect(allowedActions('triggered', 'engineer')).toEqual({ ack: true, escalate: true, resolve: true, note: true, statusPage: true });
-    expect(allowedActions('acknowledged', 'admin')).toEqual({ ack: false, escalate: false, resolve: true, note: true, statusPage: true });
-    expect(allowedActions('resolved', 'owner')).toEqual({ ack: false, escalate: false, resolve: false, note: true, statusPage: false });
+  it('ack only before the acknowledgement, escalate and resolve until resolved, never for a viewer or an unknown role or status', () => {
+    const open = { unrestrictedScope: true, envInScope: true };
+    expect(allowedActions('triggered', 'engineer', open)).toEqual({ ack: true, escalate: true, resolve: true, note: true, statusPage: true });
+    expect(allowedActions('acknowledged', 'admin', open)).toEqual({ ack: false, escalate: true, resolve: true, note: true, statusPage: true });
+    expect(allowedActions('resolved', 'owner', open)).toEqual({ ack: false, escalate: false, resolve: false, note: true, statusPage: false });
     for (const status of ['triggered', 'acknowledged', 'resolved']) {
-      expect(Object.values(allowedActions(status, 'viewer')).some(Boolean)).toBe(false);
-      expect(Object.values(allowedActions(status, 'superuser')).some(Boolean)).toBe(false);
-      expect(Object.values(allowedActions(status, undefined)).some(Boolean)).toBe(false);
+      for (const role of ['viewer', 'superuser', undefined]) expect(Object.values(allowedActions(status, role, open)).some(Boolean)).toBe(false);
     }
-    expect(Object.values(allowedActions('paused', 'owner')).some(Boolean)).toBe(false);
+    expect(Object.values(allowedActions('paused', 'owner', open)).some(Boolean)).toBe(false);
     expect(canWriteIncidents('engineer')).toBe(true);
     expect(canWriteIncidents('Owner')).toBe(false);
+  });
+  it('a limited member (Q-51): no status page, and writes only in their own environments; unknown scope is limited', () => {
+    expect(allowedActions('triggered', 'engineer', { unrestrictedScope: false, envInScope: true })).toEqual({ ack: true, escalate: true, resolve: true, note: true, statusPage: false });
+    expect(Object.values(allowedActions('triggered', 'owner', { unrestrictedScope: false, envInScope: false })).some(Boolean)).toBe(false);
+    expect(Object.values(allowedActions('triggered', 'owner', { unrestrictedScope: undefined, envInScope: false })).some(Boolean)).toBe(false);
+    expect(allowedActions('triggered', 'owner', { unrestrictedScope: undefined, envInScope: true }).statusPage).toBe(false);
   });
 });
 
@@ -101,6 +106,11 @@ describe('the HTTP source', () => {
     expect(calls.map((c) => c.query?.['status'])).toEqual(['triggered', 'acknowledged']);
     expect(calls[0]?.query).toMatchObject({ env: ENV_ID, assignee: 'me-id', limit: 200 });
     expect(calls[0]?.query).not.toHaveProperty('from');
+  });
+  it('the same incident in both open answers sorts without an error (equal ids compare as equal)', async () => {
+    const { source } = stub([{ items: [row(4)], next_cursor: null }, { items: [row(4)], next_cursor: null }]);
+    const page = await source.list({ view: 'open', envId: null, assignee: null, from: null, cursor: null, signal });
+    expect(page.items).toHaveLength(2);
   });
   it('resolved pages by cursor; a row that breaks the contract fails the whole page', async () => {
     const ok = stub([{ items: [row(5)], next_cursor: 'c2' }]);

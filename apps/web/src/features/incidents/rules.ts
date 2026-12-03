@@ -5,13 +5,17 @@ import { hasRole } from '../../app/public';
  * person); the web app does not import core (app/public does not re-export it). The server decides again and stays the authority.
  *
  *   ack       triggered only. acknowledged is "already applied", resolved is an illegal transition.
- *   escalate  triggered only. A person escalating an ACKNOWLEDGED incident is the open question Q-40 (params.manualWhenAcknowledged):
- *             until it is decided the screen does not offer it (prototype 1 offers it only before the acknowledgement). Resolved: illegal.
+ *   escalate  triggered or acknowledged, at any time, also before the due time (Q-40, answered by the owner: an acknowledged incident may be
+ *             escalated by hand). Resolved: illegal.
  *   resolve   triggered or acknowledged. Resolving a resolved incident is "no change".
  *   note      any known status (a note on a resolved incident feeds the postmortem).
  *   statusPage not for a resolved incident (prototype 1); the contract itself has no such rule.
  *
  * Every action needs the engineer role or above (BUSINESS_LOGIC 1). An unknown role or an unknown status offers nothing (deny by default).
+ *
+ * Scope (Q-39, Q-51). A member limited to some environments (`unrestrictedScope` not true) may act only on an incident whose environment is in their
+ * own list; publishing to the status page (a company-level object that covers the service's OTHER environments too) needs an unrestricted member.
+ * What the client cannot see (other environments of the service) is covered by the server's 403.
  */
 export type KnownStatus = 'triggered' | 'acknowledged' | 'resolved';
 
@@ -31,15 +35,23 @@ export const NOTHING: Allowed = { ack: false, escalate: false, resolve: false, n
 
 export const canWriteIncidents = (role: string | undefined): boolean => hasRole(role, 'engineer');
 
-export function allowedActions(status: string, role: string | undefined): Allowed {
+export interface ScopeFacts {
+  /** The server said `env_scope: null` (every environment). Anything else is limited. */
+  readonly unrestrictedScope: boolean | undefined;
+  /** The incident's environment is in the member's own list. */
+  readonly envInScope: boolean;
+}
+
+export function allowedActions(status: string, role: string | undefined, scope: ScopeFacts): Allowed {
   const known = knownStatus(status);
-  if (known === null || !canWriteIncidents(role)) return NOTHING;
+  const unrestricted = scope.unrestrictedScope === true;
+  if (known === null || !canWriteIncidents(role) || !(unrestricted || scope.envInScope)) return NOTHING;
   return {
     ack: known === 'triggered',
-    escalate: known === 'triggered',
+    escalate: known !== 'resolved',
     resolve: known !== 'resolved',
     note: true,
-    statusPage: known !== 'resolved',
+    statusPage: known !== 'resolved' && unrestricted,
   };
 }
 

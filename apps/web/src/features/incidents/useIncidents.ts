@@ -19,6 +19,13 @@ export function retryOnce(count: number, error: unknown): boolean {
   return count < 1;
 }
 
+/** An incident may be on two pages (moved while paging): keep the copy that is further along, then the one acknowledged later. */
+export function preferred(a: IncidentRecord, b: IncidentRecord): boolean {
+  const rank = (i: IncidentRecord): number => (i.status === 'resolved' ? 2 : i.status === 'acknowledged' ? 1 : 0);
+  if (rank(a) !== rank(b)) return rank(a) > rank(b);
+  return (Date.parse(a.acked_at ?? '') || 0) > (Date.parse(b.acked_at ?? '') || 0);
+}
+
 export interface ListFilters {
   readonly view: ListView;
   readonly mineOnly: boolean;
@@ -42,9 +49,13 @@ export function useIncidentList(source: IncidentsSource, filters: ListFilters) {
     retry: retryOnce,
   });
   const items = useMemo<readonly IncidentRecord[]>(() => {
-    const seen = new Set<string>();
+    const seen = new Map<string, number>();
     const out: IncidentRecord[] = [];
-    for (const page of result.data?.pages ?? []) for (const item of page.items) if (!seen.has(item.id)) { seen.add(item.id); out.push(item); }
+    for (const page of result.data?.pages ?? []) for (const item of page.items) {
+      const at = seen.get(item.id);
+      if (at === undefined) { seen.set(item.id, out.length); out.push(item); }
+      else if (preferred(item, out[at] as IncidentRecord)) out[at] = item;
+    }
     return out;
   }, [result.data]);
   const partial = result.data?.pages.some((p) => p.partial) ?? false;
@@ -117,7 +128,7 @@ const FORBIDDEN_CODES: readonly string[] = ['forbidden', 'env_scope_denied', 'in
 export function readServerProblem(error: unknown): ServerProblem {
   if (error instanceof ApiError) {
     if (FORBIDDEN_CODES.includes(error.code) || error.status === 403) return { kind: 'forbidden' };
-    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response') return { kind: 'unknown' };
+    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response' || error.code === 'idempotency_in_progress') return { kind: 'unknown' };
     if (error.status === 409) return { kind: 'stale' };
     if (error.status === 404) return { kind: 'missing' };
     return { kind: 'other' };

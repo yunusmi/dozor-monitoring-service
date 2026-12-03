@@ -44,11 +44,15 @@ export const advance = (clock: ManualClock, ms: number): void => { act(() => { c
 export interface Who {
   role: string;
   locale?: 'ru' | 'en';
+  /** false: a member limited to some environments (env_scope is a list). Default true. */
+  unrestricted?: boolean;
+  /** The member's own environments do NOT include the one of the incidents. */
+  otherEnv?: boolean;
 }
 
 export function mount(node: ReactNode, who: Who, clock: Clock, width = 1440) {
   probe.node = <ClockProvider clock={clock}>{node}</ClockProvider>;
-  const base = snapshotWithRole(who.role, { unrestrictedScope: true, environments: [{ id: ENV_ID, key: 'production', name: 'production' }] });
+  const base = snapshotWithRole(who.role, { unrestrictedScope: who.unrestricted ?? true, environments: [{ id: who.otherEnv === true ? uuid(901) : ENV_ID, key: 'production', name: 'production' }] });
   const snapshot = who.locale === undefined ? base : { ...base, user: { ...base.user, locale: who.locale } };
   return renderApp({ path: '/probe', width, fake: { snapshot }, boot: { loaders: probeLoaders } });
 }

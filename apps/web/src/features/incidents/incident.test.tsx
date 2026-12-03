@@ -6,7 +6,9 @@ import { createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, t
 import { IncidentView } from './IncidentPage';
 import type { IncidentsSource } from './source';
 import { advance, manualClock, mount, T0, type ManualClock, type Who } from './harness.test-utils';
-import type { IncidentDetailRecord } from './contract';
+import { preferred, readServerProblem } from './useIncidents';
+import { readBadgePage } from './badge';
+import type { IncidentDetailRecord, IncidentRecord } from './contract';
 
 const OWNER: Who = { role: 'owner' };
 const ENGINEER: Who = { role: 'engineer' };
@@ -107,11 +109,11 @@ describe('who sees which actions', () => {
     for (const name of ACTIONS) expect(await screen.findByRole('button', { name })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Добавить заметку' })).toBeTruthy();
   });
-  it('an acknowledged one offers resolve and the status page, not ack or escalate', async () => {
+  it('an acknowledged one offers escalate by hand, resolve and the status page, not ack', async () => {
     await openIncident(ACKED, ENGINEER);
     await screen.findByRole('button', { name: 'Решено' });
     expect(screen.queryByRole('button', { name: 'Беру' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Эскалировать' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Эскалировать' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Обновить статус-страницу' })).toBeTruthy();
     expect(screen.getByText('отменена')).toBeTruthy();
   });
@@ -322,5 +324,75 @@ describe('the fake stays out of production code', () => {
     const source = files['./useSource.ts'] ?? '';
     expect(source).toContain("import.meta.env.DEV && import.meta.env.MODE === 'demo'");
     expect(source).not.toMatch(/^import .* from '\.\/fake'/m);
+  });
+});
+
+describe('limited scope (Q-51)', () => {
+  it('a limited member in their own environment may act but not publish to the status page', async () => {
+    await openIncident(WAITING, { role: 'engineer', unrestricted: false });
+    await screen.findByRole('button', { name: 'Беру' });
+    expect(screen.getByRole('button', { name: 'Решено' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Обновить статус-страницу' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Текст для статус-страницы' })).toBeNull();
+  });
+  it('a limited member outside the incident environment gets no action at all', async () => {
+    await openIncident(WAITING, { role: 'owner', unrestricted: false, otherEnv: true });
+    await screen.findByRole('heading', { level: 1, name: TITLE });
+    for (const name of [...ACTIONS, 'Добавить заметку', 'Текст для статус-страницы']) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+});
+
+describe('edge cases of the countdown and the actions', () => {
+  it('an escalate_at already past at load says "escalating" at once and re-reads once', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, escalate_at: new Date(T0 - 60_000).toISOString() } : r));
+    const source = fakeOf({}, rows);
+    await openIncident(WAITING, OWNER, source);
+    expect(await screen.findByText('идёт эскалация')).toBeTruthy();
+    expect(screen.queryByRole('timer')).toBeNull();
+    await waitFor(() => { expect(source.calls.gets).toHaveLength(2); });
+  });
+  it('a double tap on the sticky Ack sends one request', async () => {
+    const source = fakeOf();
+    await openIncident(WAITING, ENGINEER, source, manualClock(), 390);
+    const bar = await screen.findByRole('group', { name: 'Действия с инцидентом' });
+    const ack = within(bar).getByRole('button', { name: 'Беру' });
+    fireEvent.click(ack);
+    fireEvent.click(ack);
+    await screen.findByText('Инцидент ваш, эскалация отменена');
+    expect(source.calls.writes.filter((w) => w.call === 'ack')).toHaveLength(1);
+  });
+  it('an acknowledged incident on a phone offers the manual escalation in its card and reads sensibly', async () => {
+    await openIncident(ACKED, ENGINEER, fakeOf(), manualClock(), 390);
+    expect(await screen.findByRole('button', { name: 'Эскалировать сейчас' })).toBeTruthy();
+    expect(screen.getByText('отменена')).toBeTruthy();
+    expect(screen.getByText(/Передать выше можно вручную/)).toBeTruthy();
+  });
+  it('the "time ran out" message goes away when the incident is acknowledged', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, escalate_at: new Date(T0 - 1000).toISOString() } : r));
+    await openIncident(WAITING, ENGINEER, fakeOf({}, rows));
+    await screen.findByText('Время подтверждения вышло, эскалация идёт.');
+    fireEvent.click(screen.getByRole('button', { name: 'Беру' }));
+    await waitFor(() => { expect(screen.queryByText('Время подтверждения вышло, эскалация идёт.')).toBeNull(); });
+  });
+});
+
+describe('small rules', () => {
+  const base = sampleIncidents(T0)[0] as IncidentRecord;
+  it('badge pages: counts items and notices a next cursor; garbage is an error', () => {
+    expect(readBadgePage({ items: [1, 2], next_cursor: null })).toEqual({ count: 2, more: false });
+    expect(readBadgePage({ items: [1], next_cursor: 'c' })).toEqual({ count: 1, more: true });
+    expect(() => readBadgePage({ nope: 1 })).toThrow(TypeError);
+  });
+  it('a duplicate across pages keeps the copy that is further along, then the later acked_at', () => {
+    const triggered = { ...base, status: 'triggered', acked_at: null };
+    const acked = { ...base, status: 'acknowledged', acked_at: '2026-12-03T03:00:00.000Z' };
+    const later = { ...acked, acked_at: '2026-12-03T03:10:00.000Z' };
+    expect(preferred(acked, triggered)).toBe(true);
+    expect(preferred(triggered, acked)).toBe(false);
+    expect(preferred(later, acked)).toBe(true);
+  });
+  it('idempotency_in_progress is an unknown outcome', () => {
+    expect(readServerProblem(new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' })).kind).toBe('unknown');
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: 'x' })).kind).toBe('stale');
   });
 });

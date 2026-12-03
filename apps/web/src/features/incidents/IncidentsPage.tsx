@@ -47,6 +47,7 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
   const now = useNow(30_000);
   const from = periodStart(Number(period), now);
   const { result, items, partial } = useIncidentList(source, { view, mineOnly, from });
+  // `envs` are the member's OWN environments (the session list), so a limited member can only create an incident in one of them
   const canWrite = canWriteIncidents(company?.role);
   const envs = (company?.environments ?? []).map((e) => ({ id: e.id, name: e.name }));
 
@@ -58,7 +59,15 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
   if (result.isError && isApiError(result.error) && (result.error.status === 403 || result.error.code === 'forbidden')) body = <ErrorScreen kind="forbidden" />;
   else if (result.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void result.refetch(); }} />;
   else if (result.isPending) body = <p role="status" aria-busy="true" className="inc-quiet inc-pad">{t('loading')}</p>;
-  else if (rows.length === 0) {
+  else if (rows.length === 0 && result.hasNextPage) {
+    // the filter hides everything loaded so far, but the next page may hold matches
+    body = (
+      <div className="inc-more">
+        <p className="inc-quiet">{t('emptyFilteredText')}</p>
+        <Button variant="secondary" loading={result.isFetchingNextPage} onClick={() => { void result.fetchNextPage(); }}>{t('loadMore')}</Button>
+      </div>
+    );
+  } else if (rows.length === 0) {
     body = (
       <EmptyState
         icon={<Siren size={30} />}

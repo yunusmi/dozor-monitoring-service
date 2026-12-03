@@ -7,7 +7,7 @@ const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 
 let demoSource: Promise<IncidentsSource> | null = null;
 function loadDemo(): Promise<IncidentsSource> {
-  // one fake for the whole demo session, so the page and the badge of the navigation see the same incidents
+  // one fake for the whole demo session, so the list and every incident page see the same data (the badge is off in demo mode)
   demoSource ??= import('./fake').then((m) => m.createFakeIncidentsSource());
   return demoSource;
 }

@@ -10,9 +10,16 @@ const POLL_MS = 30_000;
 /** Demo mode has no API; the demo page itself shows the fake list. */
 const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 
-function countItems(raw: unknown): number {
+export interface BadgePage {
+  readonly count: number;
+  /** A next cursor exists: there are more than `count`. */
+  readonly more: boolean;
+}
+
+export function readBadgePage(raw: unknown): BadgePage {
   if (typeof raw !== 'object' || raw === null || !('items' in raw) || !Array.isArray(raw.items)) throw new TypeError('incidents: the answer has no items');
-  return (raw.items as unknown[]).length;
+  const cursor = 'next_cursor' in raw ? raw.next_cursor : null;
+  return { count: (raw.items as unknown[]).length, more: typeof cursor === 'string' && cursor !== '' };
 }
 
 /** Number of open incidents of the current environment; undefined while unknown, on an error and at 0 (a quiet product shows nothing). */
@@ -26,9 +33,10 @@ export function useOpenBadge(): number | undefined {
     queryKey: queryKey(scope, 'incidents', 'badge'),
     queryFn: async ({ signal }) => {
       const counts = await Promise.all(
-        OPEN_STATUSES.map((status) => api.request({ path: '/incidents', query: { status, limit: LIMIT, ...(envId === null ? {} : { env: envId }) }, signal, parse: countItems })),
+        OPEN_STATUSES.map((status) => api.request({ path: '/incidents', query: { status, limit: LIMIT, ...(envId === null ? {} : { env: envId }) }, signal, parse: readBadgePage })),
       );
-      return counts.reduce((a, b) => a + b, 0);
+      // a lower bound when a page was full: the shell's badge takes a number only, so "200+" is shown as 200 (source.ts, item 11)
+      return counts.reduce((a, b) => a + b.count, 0);
     },
     enabled: !DEMO && orgId !== '',
     refetchInterval: POLL_MS,

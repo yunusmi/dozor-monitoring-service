@@ -56,7 +56,8 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
 
   const refetch = query.refetch;
   const onDue = useCallback(() => { void refetch(); }, [refetch]);
-  const allowed = useMemo(() => allowedActions(detail?.status ?? '', company?.role), [detail?.status, company?.role]);
+  const envInScope = detail !== undefined && (company?.environments ?? []).some((e) => e.id === detail.env_id);
+  const allowed = useMemo(() => allowedActions(detail?.status ?? '', company?.role, { unrestrictedScope: company?.unrestrictedScope, envInScope }), [detail?.status, company?.role, company?.unrestrictedScope, envInScope]);
 
   if (!valid) return <ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />;
   if (query.isError && detail === undefined) {

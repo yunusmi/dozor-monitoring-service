@@ -60,7 +60,7 @@ export function EscalationCard({ incident, onDue, escalate }: EscalationCardProp
         {tick ? <span role="timer" aria-labelledby={labelId} className="inc-esc-main">{main}</span> : <span className="inc-esc-main">{main}</span>}
         {absolute !== null && at !== null && <time dateTime={at} className="inc-quiet">{t('escAt', { time: absolute })}</time>}
         {hint !== '' && <span className="inc-quiet">{hint}</span>}
-        <span role="status" className="dz-sr-only">{announced === null ? '' : t('escDueStatus')}</span>
+        <span role="status" className="dz-sr-only">{due && at !== null && announced === at ? t('escDueStatus') : ''}</span>
         {escalate !== undefined && (
           <Button variant="secondary" icon={<ArrowFatLineUp size={16} aria-hidden="true" />} loading={escalate.busy} onClick={escalate.onClick}>{t('actEscalateNow')}</Button>
         )}

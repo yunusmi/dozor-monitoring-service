@@ -379,6 +379,11 @@
       "status": "answered",
       "text": "Deleting an environment (T-041 review): API.md has no DELETE and BUSINESS_LOGIC no rule. What happens to its check results, per-environment secret values, deploys, agents bound to it, and members or tokens whose env_scope names it (a member limited to it loses all access)? Allowed at all, only when empty, or archive instead?",
       "answer": "Decided by the orchestrator on the owner request (\"предложи сам\"), 2026-12-03: (1) production cannot be deleted; (2) only an admin or owner with unrestricted scope deletes; (3) refused with 409 while an agent is bound only to this environment or a member, invite or API token has an env_scope that names only this environment: reassign first; for scopes that also name other environments the id is removed; (4) deletion is an archive: at once the environment leaves the switcher and all lists, its checks stop running for it, open incidents in it are resolved with reason environment_archived, notifications stop; (5) restore within 30 days brings it back as it was (checks resume, history kept); (6) after 30 days the janitor deletes its check results and aggregates, per-environment secret values, deploys and maintenance windows; audit entries stay; (7) the dialog says all of this, including the 30 days"
+    },
+    {
+      "id": "Q-66",
+      "status": "open",
+      "text": "Mobile critical alert screen (B1, T-101): who gets the full-screen alert inside the app: only the person on call for the incident (and escalation targets), or every signed-in member who can see it? Should a dismissed alert stay dismissed across relaunches?"
     }
   ],
   "tasks": [
@@ -2127,7 +2132,8 @@
         "the screens of T-038 (built against a fake) work against the real endpoints",
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-062 (built against a fake) work against the real endpoints",
-        "the screens of T-063 (built against a fake) work against the real endpoints"
+        "the screens of T-063 (built against a fake) work against the real endpoints",
+        "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)"
       ],
       "evidence": [],
       "review": null,

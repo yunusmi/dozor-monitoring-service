@@ -1,0 +1,64 @@
+/* R1. Tokens only. Quiet by default: grey rows; the accent marks "now" (the line and the block on call) and problems. */
+.oncall-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.oncall-pad { padding: 8px; }
+.oncall-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.oncall-title { margin: 0; font-size: 24px; font-weight: 500; letter-spacing: normal; }
+.oncall-tab { padding: 6px 10px; border-radius: var(--radius-md); background: var(--color-neutral-800); font-size: 13px; }
+.oncall-add { margin-left: auto; }
+.oncall-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.oncall-name { font-size: 17px; font-weight: 500; }
+.oncall-pick { min-width: 200px; }
+.oncall-range { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 13px; color: var(--color-neutral-300); }
+.oncall-quiet { font-size: 12px; line-height: 1.45; color: var(--color-neutral-400); margin: 0; }
+.oncall-problem { margin: 0; font-size: 13px; line-height: 1.45; color: var(--color-accent-300); }
+
+.oncall-scroll { overflow-x: auto; padding-top: 28px; }
+.oncall-board { --label: 150px; position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 720px; }
+.oncall-row { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); align-items: center; }
+.oncall-days { font-size: 11px; color: var(--color-neutral-400); }
+.oncall-day-cells { display: grid; grid-template-columns: repeat(14, 1fr); }
+.oncall-day { padding: 0 0 6px 4px; white-space: nowrap; }
+.oncall-day.is-today { color: var(--color-accent-200); }
+.oncall-day sup { margin-left: 2px; color: var(--color-neutral-500); }
+.oncall-layer { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding-right: 8px; }
+.oncall-layer-name { font-size: 13px; }
+.oncall-track { position: relative; height: 44px; border-radius: var(--radius-md); background: var(--color-surface); }
+.oncall-cell { position: absolute; top: 4px; bottom: 4px; }
+.oncall-block { position: absolute; top: 4px; bottom: 4px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 10px; overflow: hidden; border-radius: 6px; border: 1px solid var(--color-neutral-700); background: var(--color-neutral-800); color: inherit; font: inherit; font-size: 12px; white-space: nowrap; text-align: left; }
+.oncall-cell > .oncall-block { inset: 0; width: 100%; cursor: pointer; }
+.oncall-cell > .oncall-block:hover { border-color: var(--color-accent-600); }
+.oncall-block:focus-visible, .oncall-chip :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.oncall-block.is-now { border-color: var(--color-accent-600); background: var(--color-accent-800); }
+.oncall-block.is-nobody { border-style: dashed; color: var(--color-neutral-400); background: transparent; }
+.oncall-block-name { overflow: hidden; text-overflow: ellipsis; }
+.oncall-avatar { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--color-neutral-700); font-size: 9px; }
+.oncall-now { position: absolute; top: -26px; bottom: 0; left: calc(var(--label) + (100% - var(--label)) * var(--now)); width: 2px; background: var(--color-accent); box-shadow: 0 0 10px var(--color-accent); pointer-events: none; }
+
+.oncall-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 6px; }
+.oncall-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px; border-radius: var(--radius-lg); background: var(--color-surface); }
+.oncall-kicker { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--color-neutral-400); }
+.oncall-restriction { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.oncall-restriction svg { flex: none; color: var(--color-neutral-400); }
+.oncall-rotation { display: flex; flex-direction: column; gap: 8px; }
+.oncall-rotation-title { font-size: 12px; color: var(--color-neutral-300); }
+.oncall-rotation-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.oncall-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.oncall-chip { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 16px; border: 1px solid transparent; background: var(--color-bg); font-size: 13px; }
+.oncall-chip[draggable="true"] { cursor: grab; }
+.oncall-chip.is-drag { opacity: .5; }
+.oncall-chip.is-over { border-color: var(--color-accent-600); }
+.oncall-chip .oncall-avatar { width: 22px; height: 22px; font-size: 10px; }
+.oncall-chip-tools { display: flex; align-items: center; gap: 2px; }
+.oncall-chip-btn { min-width: 28px; padding: 2px; }
+.oncall-grip { display: flex; color: var(--color-neutral-500); }
+.oncall-form { display: flex; flex-direction: column; gap: 14px; }
+.oncall-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+@media (max-width: 1023px) { .oncall-board { --label: 120px; } }
+@media (max-width: 767px) {
+  .oncall-add { margin-left: 0; }
+  .oncall-range { margin-left: 0; }
+  .oncall-cards { grid-template-columns: minmax(0, 1fr); }
+  .oncall-board { --label: 96px; }
+  .oncall-chip-btn { min-width: 36px; min-height: 36px; }
+}

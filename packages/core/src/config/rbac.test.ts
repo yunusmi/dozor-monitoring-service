@@ -242,7 +242,7 @@ test('Q-51: viewing opens no company-level data to a limited member, and the gen
 
 const service = (envIds: readonly string[], checkEnvIds: readonly string[] = []) => ({ kind: 'service' as const, envIds, checkEnvIds });
 const check = (envIds: ObjectEnvs, serviceEnvIds: readonly string[]) => ({ kind: 'check' as const, envIds, serviceEnvIds });
-const incidentOf = (envIds: ObjectEnvs, serviceEnvIds: readonly string[]) => ({ kind: 'incident' as const, envIds, serviceEnvIds });
+const incidentOf = (envIds: readonly string[], serviceEnvIds: readonly string[]) => ({ kind: 'incident' as const, envIds, serviceEnvIds });
 const deploy = (envIds: readonly string[], serviceEnvIds: readonly string[]) => ({ kind: 'deploy' as const, envIds, serviceEnvIds });
 // An incident without a service.
 const incident = (envIds: readonly string[]) => ({ kind: 'incident' as const, envIds, service: 'none' as const });
@@ -370,6 +370,19 @@ test('Q-51: seeing a part gives no right to change, and a change needs the envir
   }
 });
 
+// What an action does with the transitions of an object (T-108): `create` and `mark` need a new object, the others one on both sides.
+const FLOW: Record<string, 'any' | 'create' | 'update'> = {
+  'services.manage': 'any', 'checks.manage': 'any', 'checks.test': 'any', 'rules.manage': 'any', 'incidents.create': 'create',
+  'incidents.ack': 'update', 'incidents.escalate': 'update', 'incidents.resolve': 'update', 'incidents.note': 'update',
+  'postmortems.manage': 'update', 'deploys.mark': 'create',
+};
+const flowOk = (action: string, change: ObjectChange): boolean =>
+  FLOW[action] === 'any' || (change.after !== 'deleted' && (change.before === 'new') === (FLOW[action] === 'create'));
+// The environments decide `expected`, the transition may only take it away: a test of an environment rule does not need one case per action.
+function assertChange(subject: Subject, action: string, change: ObjectChange, expected: boolean, label?: string): void {
+  assert.equal(canChange(subject, action, change), expected && flowOk(action, change), label);
+}
+
 const KIND_OF: Record<string, ObjectKind> = {
   'services.manage': 'service', 'checks.manage': 'check', 'checks.test': 'check', 'rules.manage': 'rule', 'incidents.create': 'incident',
   'incidents.ack': 'incident', 'incidents.escalate': 'incident', 'incidents.resolve': 'incident', 'incidents.note': 'incident',
@@ -388,11 +401,11 @@ test('T4: every action is about one kind of object, on both sides', () => {
       for (const kind of KINDS) {
         const own = kind === KIND_OF[action];
         const object = IN_DEV[kind];
-        assert.equal(canChange(subject, action, { before: object, after: object }), own, `${action} ${kind}`);
-        assert.equal(canChange(subject, action, { before: 'new', after: object }), own, `${action} ${kind}`);
-        assert.equal(canChange(subject, action, { before: object, after: 'deleted' }), own, `${action} ${kind}`);
+        assertChange(subject, action, { before: object, after: object }, own, `${action} ${kind}`);
+        assertChange(subject, action, { before: 'new', after: object }, own, `${action} ${kind}`);
+        assertChange(subject, action, { before: object, after: 'deleted' }, own, `${action} ${kind}`);
         for (const other of KINDS.filter((k) => k !== kind)) {
-          assert.equal(canChange(subject, action, { before: object, after: IN_DEV[other] }), false, `${action} ${kind} ${other}`);
+          assertChange(subject, action, { before: object, after: IN_DEV[other] }, false, `${action} ${kind} ${other}`);
         }
       }
     }
@@ -412,15 +425,15 @@ test('canChange: no sides, malformed sides and actions of the other groups are d
       ['rules.manage', IN_DEV.rule, badLists.map((l) => rule(l))],
     ];
     for (const [action, fine, bad] of cases) {
-      assert.equal(canChange(subject, action, { before: fine, after: fine }), true, action);
+      assertChange(subject, action, { before: fine, after: fine }, true, action);
       for (const object of bad as ChangedObject[]) {
         for (const change of [{ before: object, after: fine }, { before: fine, after: object }, { before: 'new' as const, after: object }, { before: object, after: 'deleted' as const }, { before: object, after: object }]) {
-          assert.equal(canChange(subject, action, change), false, `${action} ${JSON.stringify(change)}`);
+          assertChange(subject, action, change, false, `${action} ${JSON.stringify(change)}`);
         }
       }
     }
     for (const action of [...COMPANY_WIDE, ...SHOWN, 'made.up', 'constructor', '']) {
-      for (const kind of KINDS) assert.equal(canChange(subject, action, { before: IN_DEV[kind], after: IN_DEV[kind] }), false, action);
+      for (const kind of KINDS) assertChange(subject, action, { before: IN_DEV[kind], after: IN_DEV[kind] }, false, action);
     }
   }
 });
@@ -440,7 +453,8 @@ test('canChange: unknown roles, corrupt owners, malformed scopes and the role it
 // ---- T1: an object never gets around the environments of its service ----
 
 const IN_SERVICE: [string, (envIds: ObjectEnvs, serviceEnvIds: readonly string[]) => ChangedObject][] = [
-  ['checks.manage', check], ['checks.test', check], ['incidents.create', incidentOf], ['incidents.ack', incidentOf],
+  ['checks.manage', check], ['checks.test', check], ['incidents.create', (envIds, serviceEnvIds) => incidentOf(envIds as readonly string[], serviceEnvIds)],
+  ['incidents.ack', (envIds, serviceEnvIds) => incidentOf(envIds as readonly string[], serviceEnvIds)],
   ['deploys.mark', (envIds, serviceEnvIds) => deploy(envIds as readonly string[], serviceEnvIds)],
 ];
 
@@ -452,22 +466,22 @@ test('T1: nobody puts a check, an incident or a deploy into an environment its s
       const label = `${action} ${JSON.stringify(subject)}`;
       const ok = make(['dev'], ['dev']);
       // create, move, narrow the service under it, no environment at all
-      assert.equal(canChange(subject, action, { before: 'new', after: make(['dev'], ['prod']) }), false, label);
-      assert.equal(canChange(subject, action, { before: 'new', after: make(['dev'], []) }), false, label);
-      assert.equal(canChange(subject, action, { before: 'new', after: make([], ['dev']) }), false, label);
-      assert.equal(canChange(subject, action, { before: 'new', after: make(['dev', 'prod'], ['dev']) }), false, label);
-      assert.equal(canChange(subject, action, { before: ok, after: make(['dev'], ['prod']) }), false, label);
-      assert.equal(canChange(subject, action, { before: ok, after: make([], ['dev']) }), false, label);
-      assert.equal(canChange(subject, action, { before: ok, after: make(['dev'], ['dev']) }), true, label);
-      assert.equal(canChange(subject, action, { before: 'new', after: ok }), true, label);
+      assertChange(subject, action, { before: 'new', after: make(['dev'], ['prod']) }, false, label);
+      assertChange(subject, action, { before: 'new', after: make(['dev'], []) }, false, label);
+      assertChange(subject, action, { before: 'new', after: make([], ['dev']) }, false, label);
+      assertChange(subject, action, { before: 'new', after: make(['dev', 'prod'], ['dev']) }, false, label);
+      assertChange(subject, action, { before: ok, after: make(['dev'], ['prod']) }, false, label);
+      assertChange(subject, action, { before: ok, after: make([], ['dev']) }, false, label);
+      assertChange(subject, action, { before: ok, after: make(['dev'], ['dev']) }, true, label);
+      assertChange(subject, action, { before: 'new', after: ok }, true, label);
     }
-    assert.equal(canChange(dev, action, { before: 'new', after: make(['dev'], COMPANY) }), true, action);
+    assertChange(dev, action, { before: 'new', after: make(['dev'], COMPANY) }, true, action);
     // A deploy has an environment of its own, it takes over none.
-    assert.equal(canChange(dev, action, { before: 'new', after: make(null, ['dev']) }), action !== 'deploys.mark', action);
-    assert.equal(canChange(dev, action, { before: 'new', after: make(null, ['prod']) }), false, action);
-    assert.equal(canChange(dev, action, { before: 'new', after: make(null, []) }), false, action);
+    assertChange(dev, action, { before: 'new', after: make(null, ['dev']) }, action.startsWith('checks.'), action);
+    assertChange(dev, action, { before: 'new', after: make(null, ['prod']) }, false, action);
+    assertChange(dev, action, { before: 'new', after: make(null, []) }, false, action);
     // Moving into a service the subject does not cover, by inheritance.
-    assert.equal(canChange(dev, action, { before: make(null, ['dev']), after: make(null, ['dev', 'prod']) }), false, action);
+    assertChange(dev, action, { before: make(null, ['dev']), after: make(null, ['dev', 'prod']) }, false, action);
   }
 });
 
@@ -476,20 +490,20 @@ test('T1: what is already out of step is closed to limited subjects, kept and re
     const stray = make(['dev'], ['prod']);
     const stray2 = make(['stage', 'dev'], ['prod', 'dev']);
     for (const subject of [limited('engineer', ['dev']), limited('engineer', ['dev', 'stage', 'prod'])]) {
-      for (const after of [stray, make(['prod'], ['prod']), 'deleted' as const]) assert.equal(canChange(subject, action, { before: stray, after }), false, action);
+      for (const after of [stray, make(['prod'], ['prod']), 'deleted' as const]) assertChange(subject, action, { before: stray, after }, false, action);
     }
     const admin = all('admin');
-    assert.equal(canChange(admin, action, { before: stray, after: stray }), true, `${action}: an incident can be closed`);
-    assert.equal(canChange(admin, action, { before: stray, after: 'deleted' }), true, action);
-    assert.equal(canChange(admin, action, { before: stray, after: make(['prod'], ['prod']) }), true, action);
-    assert.equal(canChange(admin, action, { before: stray2, after: make(['dev', 'stage'], ['dev', 'prod']) }), true, 'the same place in another order');
+    assertChange(admin, action, { before: stray, after: stray }, true, `${action}: an incident can be closed`);
+    assertChange(admin, action, { before: stray, after: 'deleted' }, true, action);
+    assertChange(admin, action, { before: stray, after: make(['prod'], ['prod']) }, true, action);
+    assertChange(admin, action, { before: stray2, after: make(['dev', 'stage'], ['dev', 'prod']) }, true, 'the same place in another order');
     // Not a way to another wrong place, nor from a good place to a list of nothing.
-    assert.equal(canChange(admin, action, { before: make(null, []), after: make([], []) }), false, action);
-    assert.equal(canChange(admin, action, { before: make(null, []), after: make(null, []) }), action !== 'deploys.mark', action);
-    assert.equal(canChange(admin, action, { before: stray, after: make(['dev'], ['prod', 'stage']) }), false, action);
-    assert.equal(canChange(admin, action, { before: stray, after: make(['dev', 'stage'], ['prod']) }), false, action);
-    assert.equal(canChange(admin, action, { before: stray, after: make(['dev'], ['stage']) }), false, action);
-    assert.equal(canChange(admin, action, { before: make(['dev', 'stage'], ['prod']), after: make(['dev'], ['prod']) }), false, action);
+    assertChange(admin, action, { before: make(null, []), after: make([], []) }, false, action);
+    assertChange(admin, action, { before: make(null, []), after: make(null, []) }, action.startsWith('checks.'), action);
+    assertChange(admin, action, { before: stray, after: make(['dev'], ['prod', 'stage']) }, false, action);
+    assertChange(admin, action, { before: stray, after: make(['dev', 'stage'], ['prod']) }, false, action);
+    assertChange(admin, action, { before: stray, after: make(['dev'], ['stage']) }, false, action);
+    assertChange(admin, action, { before: make(['dev', 'stage'], ['prod']), after: make(['dev'], ['prod']) }, false, action);
   }
 });
 
@@ -522,8 +536,10 @@ test('T1: the view is the intersection with the service', () => {
     assert.deepEqual(objectView(dev, make(['dev', 'prod'], ['prod']), COMPANY), HIDDEN);
     assert.deepEqual(objectView(dev, make(['dev', 'prod'], ['dev']), COMPANY), shown('dev'));
     assert.deepEqual(objectView(dev, make(['dev'], COMPANY), COMPANY), shown('dev'));
-    assert.deepEqual(objectView(dev, make(null, ['dev', 'prod']), COMPANY), shown('dev'));
-    assert.deepEqual(objectView(dev, make(null, ['prod']), COMPANY), HIDDEN);
+    // T-108: only a check takes the list of its service over; an incident without a list of its own is hidden
+    const inherits = make === check;
+    assert.deepEqual(objectView(dev, make(null as never, ['dev', 'prod']), COMPANY), inherits ? shown('dev') : HIDDEN);
+    assert.deepEqual(objectView(dev, make(null as never, ['prod']), COMPANY), HIDDEN);
     assert.deepEqual(objectView(dev, make(['dev'], []), COMPANY), HIDDEN);
     assert.deepEqual(objectView(all('viewer'), make(['dev', 'stage'], ['stage', 'prod']), COMPANY), shown('stage'));
     // Without a limit it is still found and can be repaired, with nothing to show.
@@ -549,13 +565,13 @@ const SOUND: [string, string, ChangedObject][] = [
   ['checks.manage', 'checks:write', check(['dev'], ['dev'])],
   ['checks.test', 'checks:write', check(null, ['dev'])],
   ['incidents.create', 'incidents:write', incidentOf(['dev'], ['dev'])],
-  ['incidents.ack', 'incidents:write', incidentOf(null, ['dev'])],
+  ['incidents.ack', 'incidents:write', incidentOf(['dev'], ['dev'])],
   ['incidents.resolve', 'incidents:write', incident(['dev'])],
   ['deploys.mark', 'deploys:write', deploy(['dev'], ['dev'])],
   ['rules.manage', 'rules:write', rule(['dev'])],
 ];
-// The only places where null means something: the own list of a check and an incident of a service, and of a rule.
-const NULL_IS_FINE = new Set(['check envIds null', 'incident envIds null', 'rule envIds null']);
+// The only places where null means something: the own list of a check and of a rule (an incident has its own list, T-108).
+const NULL_IS_FINE = new Set(['check envIds null', 'rule envIds null']);
 
 test('B1: a list that is not one is refused for create, move, delete and view, for every kind and everybody', () => {
   const token: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope: null, expiresAt: null };
@@ -572,7 +588,7 @@ test('B1: a list that is not one is refused for create, move, delete and view, f
             { before: 'new', after: bad }, { before: bad, after: 'deleted' }, { before: sound, after: bad }, { before: bad, after: sound }, { before: bad, after: bad },
           ];
           for (const change of changes) {
-            assert.equal(canChange(who, action, change), false, label);
+            assertChange(who, action, change, false, label);
             assert.equal(tokenCanChange(token, scope, 0, change, who), false, label);
             refused++;
           }
@@ -583,8 +599,8 @@ test('B1: a list that is not one is refused for create, move, delete and view, f
       }
     }
     for (const who of EVERYBODY) {
-      assert.equal(canChange(who, action, { before: sound, after: sound }), true, `${action} ${JSON.stringify(who)}`);
-      assert.equal(canChange(who, action, { before: 'new', after: sound }), true, `${action} ${JSON.stringify(who)}`);
+      assertChange(who, action, { before: sound, after: sound }, true, `${action} ${JSON.stringify(who)}`);
+      assertChange(who, action, { before: 'new', after: sound }, true, `${action} ${JSON.stringify(who)}`);
     }
   }
   assert.ok(refused > 2000, String(refused));
@@ -600,7 +616,7 @@ test('B1: a service without rows is in no environment: closed to limited subject
     assert.equal(canChange(dev, 'checks.manage', { before: 'new', after: object }), false);
     assert.equal(canChange(dev, 'checks.manage', { before: check(['dev'], ['dev']), after: object }), false);
   }
-  for (const object of [incidentOf(null, []), incidentOf(['dev'], [])]) assert.equal(canChange(dev, 'incidents.create', { before: 'new', after: object }), false);
+  for (const object of [incidentOf(['dev'], [])]) assert.equal(canChange(dev, 'incidents.create', { before: 'new', after: object }), false);
   assert.equal(canChange(dev, 'deploys.mark', { before: 'new', after: deploy(['dev'], []) }), false);
 });
 
@@ -629,6 +645,72 @@ test('B1: an incident without a service says so, and nothing else may', () => {
     }
     // An empty list of its own is a list of nothing, for everybody.
     assert.equal(canChange(who, 'incidents.create', { before: 'new', after: incident([]) }), false);
+  }
+});
+
+test('T-108: a transition table per action, exactly', () => {
+  const objects: Record<ObjectKind, ChangedObject> = IN_DEV;
+  const sides = (kind: ObjectKind): [string, ObjectChange][] => [
+    ['new -> object', { before: 'new', after: objects[kind] }],
+    ['object -> object', { before: objects[kind], after: objects[kind] }],
+    ['object -> deleted', { before: objects[kind], after: 'deleted' }],
+    ['new -> deleted', { before: 'new', after: 'deleted' }],
+  ];
+  const expected: Record<string, boolean[]> = {
+    'incidents.create': [true, false, false, false], 'deploys.mark': [true, false, false, false],
+    'incidents.ack': [false, true, false, false], 'incidents.escalate': [false, true, false, false], 'incidents.resolve': [false, true, false, false],
+    'incidents.note': [false, true, false, false], 'postmortems.manage': [false, true, false, false],
+    'services.manage': [true, true, true, false], 'checks.manage': [true, true, true, false], 'checks.test': [true, true, true, false], 'rules.manage': [true, true, true, false],
+  };
+  assert.deepEqual(Object.keys(expected).sort(), [...IN_ENVIRONMENTS].sort());
+  for (const subject of [all('owner'), all('engineer'), limited('engineer', ['dev'])]) {
+    for (const [action, row] of Object.entries(expected)) {
+      sides(KIND_OF[action] as ObjectKind).forEach(([name, change], i) => assert.equal(canChange(subject, action, change), row[i], `${action} ${name}`));
+    }
+  }
+});
+
+test('T-108: an incident has an environment list of its own, it does not take that of the service', () => {
+  const dev = limited('engineer', ['dev']);
+  for (const who of [dev, all('admin'), all('owner')]) {
+    const inherits = { kind: 'incident', envIds: null, serviceEnvIds: ['dev'] } as unknown as ChangedObject;
+    assert.equal(canChange(who, 'incidents.create', { before: 'new', after: inherits }), false);
+    assert.equal(canChange(who, 'incidents.ack', { before: incidentOf(['dev'], ['dev']), after: inherits }), false);
+    assert.equal(canChange(who, 'incidents.ack', { before: inherits, after: incidentOf(['dev'], ['dev']) }), false);
+    assert.deepEqual(objectView(who, inherits as ViewedObject, COMPANY), HIDDEN);
+    // a check still may
+    assert.equal(canChange(who, 'checks.manage', { before: 'new', after: check(null, ['dev']) }), true);
+  }
+});
+
+test('T-108: an incident keeps its service: it is not moved between "of a service" and "without a service"', () => {
+  for (const who of [limited('engineer', ['dev']), all('admin'), all('owner')]) {
+    for (const action of ['incidents.ack', 'incidents.escalate', 'incidents.resolve', 'incidents.note', 'postmortems.manage']) {
+      const withService = incidentOf(['dev'], ['dev']);
+      const without = incident(['dev']);
+      assert.equal(canChange(who, action, { before: withService, after: without }), false, `${action} loses it`);
+      assert.equal(canChange(who, action, { before: without, after: withService }), false, `${action} gains one`);
+      assert.equal(canChange(who, action, { before: withService, after: withService }), true, action);
+      assert.equal(canChange(who, action, { before: without, after: without }), true, action);
+    }
+  }
+});
+
+test('T-108: the list of an object is read once (a getter that answers differently the second time gains nothing)', () => {
+  const dev = limited('engineer', ['dev']);
+  for (const kind of ['check', 'rule'] as const) {
+    const reads: string[] = [];
+    let n = 0;
+    const object = {
+      kind,
+      // first read: null (taken over from the service); every later read: a list outside the scope
+      get envIds() { reads.push('envIds'); return n++ === 0 ? null : ['prod']; },
+      serviceEnvIds: ['dev'],
+    } as unknown as ChangedObject;
+    const allowed = canChange(dev, kind === 'check' ? 'checks.manage' : 'rules.manage', { before: 'new', after: object });
+    assert.equal(reads.length <= 1 || kind === 'rule', true, `${kind}: ${reads.length} reads`);
+    // the rule of every environment is closed to a limited subject; a check that takes over the list is a dev check
+    assert.equal(allowed, kind === 'check', kind);
   }
 });
 
@@ -723,6 +805,8 @@ const REFUSED: [
   Accepts<ViewedObject, { kind: 'incident'; envIds: null; service: 'none' }>,
   Accepts<ViewedObject, { kind: 'incident'; envIds: List; serviceEnvIds: null }>,
   Accepts<ViewedObject, { kind: 'incident'; envIds: List }>,
+  Accepts<ViewedObject, { kind: 'incident'; envIds: null; serviceEnvIds: List }>,
+  Accepts<ChangedObject, { kind: 'incident'; envIds: null; serviceEnvIds: List }>,
   Accepts<ChangedObject, { kind: 'service'; envIds: null; checkEnvIds: List }>,
   Accepts<ChangedObject, { kind: 'service'; envIds: List; checkEnvIds: null }>,
   Accepts<ChangedObject, { kind: 'service'; envIds: List }>,
@@ -777,13 +861,12 @@ const REFUSED: [
   false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
   false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
   false, false, false, false, false, false, false, false, false, false, false,
-  false, false, false, false, false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false, false, false, false, false, false, false,
 ];
 // And they accept what they should: otherwise everything above would be refused for some other reason.
 const ACCEPTED: [
   Accepts<ViewedObject, { kind: 'service'; envIds: List }>,
   Accepts<ViewedObject, { kind: 'check'; envIds: null; serviceEnvIds: List }>,
-  Accepts<ViewedObject, { kind: 'incident'; envIds: null; serviceEnvIds: List }>,
   Accepts<ViewedObject, { kind: 'incident'; envIds: List; service: 'none' }>,
   Accepts<ChangedObject, { kind: 'service'; envIds: List; checkEnvIds: List }>,
   Accepts<ChangedObject, { kind: 'check'; envIds: List; serviceEnvIds: List }>,
@@ -793,7 +876,7 @@ const ACCEPTED: [
   Accepts<ChangedObject, { kind: 'rule'; envIds: null }>,
   Accepts<ObjectChange['before'], 'new'>,
   Accepts<ObjectChange['after'], 'deleted'>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true, true];
 
 test('B1: the types refuse a missing list, checked by the compiler (tsc on the tests of this package)', () => {
   assert.ok(REFUSED.every((accepted) => !accepted) && ACCEPTED.every((accepted) => accepted));

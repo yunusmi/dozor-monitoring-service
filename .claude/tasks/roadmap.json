@@ -110,7 +110,8 @@
     {
       "id": "Q-15",
       "text": "iOS cannot be built or tested on this Windows machine (needs macOS and an Apple developer account with the Critical Alerts entitlement). Who builds it?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-03: both iOS and Android are written now; the owner builds and tests both on a MacBook. The Critical Alerts entitlement and the Apple developer account stay open until the first device test"
     },
     {
       "id": "Q-16",
@@ -325,8 +326,9 @@
     },
     {
       "id": "Q-56",
-      "status": "open",
-      "text": "Does an edit of an escalation policy reach incidents that are already open? A) no: the policy is copied into the incident when it opens (recommended by T-013: no restart edge cases); B) yes, the escalation restarts at level 1 of the edited policy: the incident stores policyVersion and planBase; C) yes, the index continues in the edited policy: a shorter policy ends the escalation silently (advised against). Also: after the plan has ended, may a manual step start it again; who stores the snooze of a person (with Q-40)"
+      "status": "answered",
+      "text": "Does an edit of an escalation policy reach incidents that are already open? A) no: the policy is copied into the incident when it opens (recommended by T-013: no restart edge cases); B) yes, the escalation restarts at level 1 of the edited policy: the incident stores policyVersion and planBase; C) yes, the index continues in the edited policy: a shorter policy ends the escalation silently (advised against). Also: after the plan has ended, may a manual step start it again; who stores the snooze of a person (with Q-40)",
+      "answer": "Owner, 2026-12-03: A: the escalation policy is copied into the incident when it opens; edits apply to new incidents only. The rest of the question (manual restart after the plan ended, snooze storage) follows A: a manual step may start the copied plan again; snooze stays with Q-40"
     },
     {
       "id": "Q-57",
@@ -362,6 +364,18 @@
       "id": "Q-63",
       "status": "open",
       "text": "Agent delivery (T-075): is a .cjs file that needs Node.js 22.12+ on the host enough as the binary, or a standalone executable (Node SEA)? Self-update wanted (T-068)? Agent endpoint on bare dozor.dev or only ru./eu.dozor.dev? Registry name, where the public signing key is published, who holds and where is stored the release signing key"
+    },
+    {
+      "id": "Q-64",
+      "status": "answered",
+      "text": "Secret value fields (T-042): keep type=password with autocomplete=new-password and password-manager opt-outs (browsers may still offer to save the value), or use a masked text field without type=password (no save prompt, but Firefox shows the text unmasked)?",
+      "answer": "Owner, 2026-12-03: keep type=password (with autocomplete=new-password and the password-manager opt-outs)"
+    },
+    {
+      "id": "Q-65",
+      "status": "answered",
+      "text": "Deleting an environment (T-041 review): API.md has no DELETE and BUSINESS_LOGIC no rule. What happens to its check results, per-environment secret values, deploys, agents bound to it, and members or tokens whose env_scope names it (a member limited to it loses all access)? Allowed at all, only when empty, or archive instead?",
+      "answer": "Decided by the orchestrator on the owner request (\"предложи сам\"), 2026-12-03: (1) production cannot be deleted; (2) only an admin or owner with unrestricted scope deletes; (3) refused with 409 while an agent is bound only to this environment or a member, invite or API token has an env_scope that names only this environment: reassign first; for scopes that also name other environments the id is removed; (4) deletion is an archive: at once the environment leaves the switcher and all lists, its checks stop running for it, open incidents in it are resolved with reason environment_archived, notifications stop; (5) restore within 30 days brings it back as it was (checks resume, history kept); (6) after 30 days the janitor deletes its check results and aggregates, per-environment secret values, deploys and maintenance windows; audit entries stay; (7) the dialog says all of this, including the 30 days"
     }
   ],
   "tasks": [
@@ -730,7 +744,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -1109,7 +1123,8 @@
         "incidents.last_step_at (timestamptz null) and escalation_waits (text null: label, window, deleted_check, no_data, grouped) (T-012 round 5)",
         "databases migrated before 96467da keep the old 0001-03 address CHECK: reset the slots and the long-lived dev databases before T-023 migrations (T-022 review round 3)",
         "catalog test of the real privileges of dozor_app (has_table_privilege, including through PUBLIC) on every relation of every schema, chunks created later included; a pinned list of the Timescale catalog relations PUBLIC can read",
-        "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test"
+        "the SQL filter refuses the Timescale metadata functions (approximate_row_count, hypertable_size, show_chunks, hypertable_compression_stats, ...) and the _timescaledb_* names, with a test",
+        "environments.archived_at timestamptz null (Q-65), index for the janitor; checks and lists skip archived environments"
       ],
       "evidence": [],
       "review": null,
@@ -1377,7 +1392,10 @@
         "backup-code regeneration is serialised per user (SELECT ... FOR UPDATE on user_credentials) so concurrent regenerations cannot leave more than 20 unused rows (T-009 review m3)",
         "the password hasher gets a small maxQueued (a few times maxConcurrent) or a wait limit, so abandoned requests do not keep argon2 busy (T-009 review m2)",
         "TOTP step stored by compare-and-set; backup code used_at by compare-and-set (contracts in packages/crypto headers)",
-        "the web auth screens of T-036 (built against a fake) work against the real endpoints"
+        "the web auth screens of T-036 (built against a fake) work against the real endpoints",
+        "the screens of T-066 (built against a fake) work against the real endpoints",
+        "the screens of T-100 (built against a fake) work against the real endpoints",
+        "the screens of T-110 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1411,7 +1429,8 @@
         "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
         "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
         "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
-        "the web screens of T-065 (built against a fake) work against the real endpoints"
+        "the web screens of T-065 (built against a fake) work against the real endpoints",
+        "the screens of T-064 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1452,7 +1471,13 @@
         "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)",
         "the approval hook of the checkers: refused by the policy and a name that does not resolve look the same to users (T-073)",
         "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
-        "the web environments screens of T-041 (built against a fake) work against the real endpoints"
+        "the web environments screens of T-041 (built against a fake) work against the real endpoints",
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "the screens of T-039 (built against a fake) work against the real endpoints",
+        "the screens of T-040 (built against a fake) work against the real endpoints",
+        "the screens of T-064 (built against a fake) work against the real endpoints",
+        "the screens of T-076 (built against a fake) work against the real endpoints",
+        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused"
       ],
       "evidence": [],
       "review": null,
@@ -1483,7 +1508,8 @@
         "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)",
         "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
         "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
-        "the web screens of T-042 (built against a fake) work against the real endpoints"
+        "the web screens of T-042 (built against a fake) work against the real endpoints",
+        "the screens of T-040 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1562,7 +1588,8 @@
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
         "a message redelivered or delivered twice does not run a check or write a result twice",
         "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
-        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072"
+        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
+        "the screens of T-038 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1639,11 +1666,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032",
-        "T-055",
-        "T-056",
-        "T-060",
-        "T-035"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/overview/**"
@@ -1652,14 +1675,17 @@
       "acceptance": [
         "KPI, incident banner, service table with strips",
         "empty and error states X7, X8",
-        "live updates"
+        "live updates",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-056, T-060, T-035 (owner: speed up)"
     },
     {
       "id": "T-039",
@@ -1670,10 +1696,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032",
-        "T-055",
-        "T-060",
-        "T-090"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/services/**"
@@ -1681,14 +1704,17 @@
       "status": "TODO",
       "acceptance": [
         "groups, wizard with live address checks, tabs",
-        "empty states"
+        "empty states",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-060, T-090 (owner: speed up)"
     },
     {
       "id": "T-040",
@@ -1699,9 +1725,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032",
-        "T-033",
-        "T-070"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/checks/**"
@@ -1710,14 +1734,17 @@
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
-        "all check kinds"
+        "all check kinds",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-033, T-070 (owner: speed up)"
     },
     {
       "id": "T-041",
@@ -1829,7 +1856,8 @@
         "escalated is set before sending",
         "restart-safe",
         "race tests",
-        "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction"
+        "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction",
+        "the screens of T-057 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1895,7 +1923,8 @@
       "acceptance": [
         "ack from a button",
         "webhook secret verified",
-        "\"bot removed\" becomes a banner"
+        "\"bot removed\" becomes a banner",
+        "the screens of T-066 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1953,7 +1982,12 @@
         "API.md section",
         "state-changing calls idempotent",
         "env_scope",
-        "reads are filtered by the visible environments (Q-51)"
+        "reads are filtered by the visible environments (Q-51)",
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "the screens of T-039 (built against a fake) work against the real endpoints",
+        "the screens of T-057 (built against a fake) work against the real endpoints",
+        "the screens of T-100 (built against a fake) work against the real endpoints",
+        "the screens of T-110 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1979,7 +2013,9 @@
       "acceptance": [
         "all events of API.md",
         "org and env isolation tests",
-        "Nest WebSocket gateway on the ws adapter"
+        "Nest WebSocket gateway on the ws adapter",
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "the screens of T-057 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1997,10 +2033,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-055",
-        "T-056",
-        "T-051",
-        "T-090"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/incidents/**"
@@ -2009,14 +2042,17 @@
       "acceptance": [
         "prototype 1 behaviour",
         "countdown from escalate_at",
-        "sticky actions on phones"
+        "sticky actions on phones",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-055, T-056, T-051, T-090 (owner: speed up)"
     },
     {
       "id": "T-058",
@@ -2038,7 +2074,8 @@
       "acceptance": [
         "orphans closed after 7 days",
         "digest at configured time and timezone",
-        "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)"
+        "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
+        "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay"
       ],
       "evidence": [],
       "review": null,
@@ -2066,7 +2103,11 @@
       "acceptance": [
         "API.md section",
         "both sides notified of a swap",
-        "the ignored_entries warning of core/oncall is logged and shown"
+        "the ignored_entries warning of core/oncall is logged and shown",
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "the screens of T-039 (built against a fake) work against the real endpoints",
+        "the screens of T-062 (built against a fake) work against the real endpoints",
+        "the screens of T-063 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2097,7 +2138,9 @@
         "threshold validation",
         "per-environment override",
         "channel test",
-        "the same limits are validated when personal rules are saved (Q-52)"
+        "the same limits are validated when personal rules are saved (Q-52)",
+        "the screens of T-064 (built against a fake) work against the real endpoints",
+        "the screens of T-066 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2115,21 +2158,24 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-060"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "14-day layers, now line, drag-and-drop with a keyboard alternative"
+        "14-day layers, now line, drag-and-drop with a keyboard alternative",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)"
     },
     {
       "id": "T-063",
@@ -2140,21 +2186,24 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-060"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/policies/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "live simulation equals the server"
+        "live simulation equals the server",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)"
     },
     {
       "id": "T-064",
@@ -2165,10 +2214,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-061",
-        "T-032",
-        "T-031",
-        "T-080"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/alerting/**"
@@ -2177,14 +2223,17 @@
       "acceptance": [
         "dirty state",
         "save blocked on invalid thresholds",
-        "template preview is safe"
+        "template preview is safe",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-061, T-032, T-031, T-080 (owner: speed up)"
     },
     {
       "id": "T-065",
@@ -2225,9 +2274,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-030",
-        "T-061",
-        "T-053"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/profile/**"
@@ -2235,14 +2282,17 @@
       "status": "TODO",
       "acceptance": [
         "QR pairing",
-        "notifications only on shift"
+        "notifications only on shift",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-030, T-061, T-053 (owner: speed up)"
     },
     {
       "id": "T-067",
@@ -2299,7 +2349,9 @@
         "decide secrets.deliver (today every agent check with a secret ends secret_missing) (T-071 review C)",
         "outgoing HTTPS proxy for the agent: decide (T-071 review D)",
         "contract invariant: agent protocol messages have only identifier keys (the agent bounded parser refuses others), pinned by a test in packages/contracts (T-071 review 9)",
-        "agent name resolution: getaddrinfo for data checks vs c-ares for http/ssl/tcp differ (hosts file, search domains) and getaddrinfo cannot be cancelled; document or unify (T-071 review 8)"
+        "agent name resolution: getaddrinfo for data checks vs c-ares for http/ssl/tcp differ (hosts file, search domains) and getaddrinfo cannot be cancelled; document or unify (T-071 review 8)",
+        "the screens of T-040 (built against a fake) work against the real endpoints",
+        "the screens of T-076 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2445,7 +2497,8 @@
         "start, finish, fail",
         "constant-time token lookup",
         "rate limit",
-        "X5 shows the URL again from the encrypted token; only roles that may see it, audited (Q-42)"
+        "X5 shows the URL again from the encrypted token; only roles that may see it, audited (Q-42)",
+        "the screens of T-076 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2493,9 +2546,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-070",
-        "T-074",
-        "T-032"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/agents/**",
@@ -2505,14 +2556,17 @@
       "status": "TODO",
       "acceptance": [
         "graph has a list alternative for screen readers",
-        "unconfirmed traffic edges are dashed and can be confirmed"
+        "unconfirmed traffic edges are dashed and can be confirmed",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-070, T-074, T-032 (owner: speed up)"
     },
     {
       "id": "T-080",
@@ -2534,7 +2588,9 @@
       "status": "TODO",
       "acceptance": [
         "burn-rate numbers equal core/slo",
-        "deploy linked to incidents within 30 min"
+        "deploy linked to incidents within 30 min",
+        "the screens of T-064 (built against a fake) work against the real endpoints",
+        "the screens of T-081 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2552,7 +2608,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-080"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/slo/**",
@@ -2562,14 +2618,17 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "charts readable in both themes with text alternatives"
+        "charts readable in both themes with text alternatives",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-080 (owner: speed up)"
     },
     {
       "id": "T-082",
@@ -2590,7 +2649,8 @@
         "only data of this incident",
         "untrusted content isolated",
         "company switch",
-        "blocked by Q-13"
+        "blocked by Q-13",
+        "the screens of T-083 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2608,7 +2668,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-082"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/postmortem/**"
@@ -2616,14 +2676,17 @@
       "status": "TODO",
       "acceptance": [
         "draft, review, published",
-        "export"
+        "export",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-082 (owner: speed up)"
     },
     {
       "id": "T-084",
@@ -2755,7 +2818,10 @@
         "double opt-in",
         "RSS",
         "unsubscribe",
-        "no internal data leaks"
+        "no internal data leaks",
+        "the screens of T-039 (built against a fake) work against the real endpoints",
+        "the screens of T-057 (built against a fake) work against the real endpoints",
+        "the screens of T-092 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2801,7 +2867,7 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-090"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/status/**"
@@ -2809,14 +2875,17 @@
       "status": "TODO",
       "acceptance": [
         "live preview",
-        "CNAME state"
+        "CNAME state",
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-090 (owner: speed up)"
     },
     {
       "id": "T-093",
@@ -2885,26 +2954,27 @@
       "agent": "mobile",
       "model": "sonnet",
       "deps": [
-        "T-030",
-        "T-055"
+        "T-024"
       ],
       "owns": [
         "apps/ios/Core/**",
         "apps/ios/Features/Auth/**",
         "apps/ios/project.yml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "builds on macOS CI",
         "keychain",
-        "blocked by Q-15"
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "the project builds on macOS (owner): exact build and run steps in apps/ios/README.md",
+        "RU and EN strings, light and dark themes, iPhone sizes from SE to Pro Max"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-03T13:46:35.151Z",
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-030, T-055 (owner: speed up) The owner builds and tests on a MacBook (Xcode for iOS, Android Studio for Android); nothing is built on the Windows machine"
     },
     {
       "id": "T-101",
@@ -3020,25 +3090,27 @@
       "agent": "mobile",
       "model": "sonnet",
       "deps": [
-        "T-030",
-        "T-055"
+        "T-024"
       ],
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/core/**",
         "apps/android/app/src/main/java/dev/dozor/auth/**",
         "apps/android/*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "debug build talks only to the local backend",
-        "needs a JDK on this machine"
+        "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
+        "the project builds on macOS (owner): exact build and run steps in apps/android/README.md",
+        "RU and EN strings, light and dark themes, phone sizes from compact to large"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-03T13:46:36.385Z",
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-030, T-055 (owner: speed up) The owner builds and tests on a MacBook (Xcode for iOS, Android Studio for Android); nothing is built on the Windows machine"
     },
     {
       "id": "T-111",
@@ -3251,7 +3323,7 @@
         "packages/core/tsconfig.json",
         "packages/core/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "core has lint and typecheck scripts and both are green",
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
@@ -3261,8 +3333,10 @@
         "toReversed() and other ES2023 in core against the browser target",
         "README of packages/core: no node: built-ins in product code, in tests they are allowed (T-017)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 493b2ba; on main core 1087 tests, lint and typecheck green; orchestrator confirmed the Kelvin fix with a run"
+      ],
+      "review": "accepted in round 2; test nits in T-108; root lint items in T-109",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -3966,7 +4040,10 @@
       "owns": [
         "packages/core/src/notify/**",
         "packages/core/src/incidents/**",
-        "packages/core/src/config/**"
+        "packages/core/src/config/**",
+        "packages/core/src/time/**",
+        "packages/core/src/oncall/zone.test.ts",
+        "packages/core/src/checks/cron-dst.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -3976,7 +4053,8 @@
         "an incident does not lose its service",
         "no second read of object.envIds (rbac.ts:320)",
         "a typecheck script for core so that the type test counts in the gate",
-        "T-015: typed error for out-of-range dates verified or added"
+        "T-015: typed error for out-of-range dates verified or added",
+        "T-019 review round 2 test nits: oncall/zone.test.ts:12 expects OnCallError; the last LRU loop in time.test.ts compares against a value computed before the evictions; the Kelvin sign written as K in the four tests"
       ],
       "evidence": [],
       "review": null,
@@ -4005,6 +4083,64 @@
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
         "no-restricted-properties (or a lib setting) forbids toReversed/toSorted/toSpliced/findLast/findLastIndex/with in core product code",
         "the core lint script runs eslint once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-114",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-042"
+      ],
+      "owns": [
+        "apps/web/src/app/api/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
+        "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
+        "a lint rule (or test) enforces the chosen boundary"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-115",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: session and environment switcher refresh after an environment is created, copied, renamed or deleted (found during the T-041 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-041"
+      ],
+      "owns": [
+        "apps/web/src/app/session/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "app/public offers a supported session refresh",
+        "environments calls it after create, copy, rename and delete",
+        "a deleted environment selected in the switcher falls back to another one and its cached queries are removed",
+        "tests",
+        "the delete dialog and the screen follow Q-65: \"archive\" wording with a 30-day restore, a restore action for archived environments, the 409 reasons (agents or scopes that name only this environment) shown with what to reassign"
       ],
       "evidence": [],
       "review": null,

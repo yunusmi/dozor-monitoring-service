@@ -62,7 +62,7 @@ describe('templates: strict on save', () => {
   it('a source that is not text is an error, not an exception', () => {
     for (const v of [null, undefined, 7, {}, [], true]) {
       assert.deepEqual(codes(v), ['template.not_text']);
-      const r = renderTemplate(v as unknown as string, {}, opts('push'));
+      const r = renderTemplate(v as string, {}, opts('push'));
       assert.deepEqual(r, { ok: false, errors: [{ code: 'template.not_text', index: 0 }] });
     }
     assert.deepEqual(codes('x'.repeat(10_000)), []);

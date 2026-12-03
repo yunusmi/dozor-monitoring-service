@@ -18,7 +18,7 @@ function counted<T>(budget: number, run: () => T): { value: T; steps: number } {
   const proto = Intl.DateTimeFormat.prototype;
   const { floor, max, min } = Math;
   const { UTC } = Date;
-  const parts = proto.formatToParts;
+  const parts = (proto as { formatToParts: (this: Intl.DateTimeFormat, date?: Date | number) => Intl.DateTimeFormatPart[] }).formatToParts;
   let steps = 0;
   const tick = (): void => {
     steps++;
@@ -465,7 +465,7 @@ test('elements of JSON columns may be anything: a target or a restriction that i
 // S1: the work of one call, which is the same on every machine, counted as zone lookups and as reads of the stored overrides, vacations and restrictions.
 function work<T>(limits: { zones: number; reads: number }, run: (watch: <O extends object>(o: O) => O) => T): { value: T; zones: number; reads: number } {
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = (proto as { formatToParts: (this: Intl.DateTimeFormat, date?: Date | number) => Intl.DateTimeFormatPart[] }).formatToParts;
   let zones = 0;
   let reads = 0;
   const watch = <O extends object>(o: O): O =>

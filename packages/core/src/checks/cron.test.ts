@@ -57,7 +57,7 @@ test('parse errors carry a key and parameters', () => {
   assert.equal(parseCron(`${'0,'.repeat(251)}00 * * * *`).ok, true); // exactly 512 characters
   assert.equal(bad(`${'0,'.repeat(252)}0 * * * *`), 'checks.cron.too_long'); // 513
   for (const v of [undefined, null, 5, {}, []]) {
-    const p = parseCron(v as unknown as string);
+    const p = parseCron(v as string);
     assert.equal(!p.ok && p.error.key, 'checks.cron.not_a_string');
   }
   const long = parseCron(`${'x'.repeat(400)} * * * *`);

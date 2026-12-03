@@ -10,11 +10,11 @@ import { Tag } from '@dozor/ui/tag';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMemo, useState, type FormEvent } from 'react';
 import { useActionKey } from '../../app/public';
-import { copyRequestIsValid, hostPatternIsValid, type CopyFlags, type CopyPreviewRecord, type CopyRequest, type EnvironmentRecord } from './contract';
+import { copyRequestIsValid, type CopyFlags, type CopyPreviewRecord, type CopyRequest, type EnvironmentRecord } from './contract';
 import { messages } from './messages';
-import { cleanName, keyProblem, nameProblem, suggestKey, type Named } from './names';
+import { cleanName, keyProblem, nameProblem, rulePatternProblem, suggestKey, type Named, type RuleProblem } from './names';
 import type { EnvironmentsSource } from './source';
-import { readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
+import { failureText, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
 
 export interface CopyDialogProps {
   source: EnvironmentsSource;
@@ -64,15 +64,17 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
   const [preview, setPreview] = useState<Preview | null>(null);
   const [asked, setAsked] = useState(false);
   const [server, setServer] = useState<ServerProblem | null>(null);
-  const [previewFailed, setPreviewFailed] = useState(false);
+  const [previewProblem, setPreviewProblem] = useState<ServerProblem | null>(null);
 
   const request = useMemo<CopyRequest>(() => ({ name: cleanName(name), key: key.trim(), rewrite: { from: from.trim(), to: to.trim() }, copy: flags }), [name, key, from, to, flags]);
   const fingerprint = selectionFingerprint(sourceId, request);
 
   const nameError = nameProblem(name, existing);
   const keyError = keyProblem(key, existing);
-  const fromOk = hostPatternIsValid(request.rewrite.from);
-  const toOk = hostPatternIsValid(request.rewrite.to);
+  const fromProblem = rulePatternProblem(request.rewrite.from);
+  const toProblem = rulePatternProblem(request.rewrite.to);
+  const fromOk = fromProblem === null;
+  const toOk = toProblem === null;
   const valid = nameError === null && keyError === null && fromOk && toOk && copyRequestIsValid(request);
 
   const current = preview !== null && preview.fingerprint === fingerprint ? preview.data : null;
@@ -80,12 +82,12 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
 
   const previewMutation = useMutation({
     mutationFn: (ask: { fingerprint: string; request: CopyRequest; sourceId: string }) => source.previewCopy(ask.sourceId, ask.request).then((data): Preview => ({ fingerprint: ask.fingerprint, data })),
-    onSuccess: (result) => { setPreview(result); setPreviewFailed(false); },
+    onSuccess: (result) => { setPreview(result); setPreviewProblem(null); },
     onError: (error) => {
       const problem = readServerProblem(error);
       // a taken name or key is a field error, not a failed preview
       if (problem.kind === 'conflict') setServer(problem);
-      else setPreviewFailed(true);
+      else setPreviewProblem(problem);
     },
   });
 
@@ -96,9 +98,12 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
       await refresh();
       onDone(env);
     },
-    onError: (error) => {
+    onError: async (error) => {
       action.settle(error);
-      setServer(readServerProblem(error));
+      const problem = readServerProblem(error);
+      setServer(problem);
+      // an unknown outcome: the copy may exist already, so look at the server's list instead of guessing
+      if (problem.kind === 'unknown') await refresh();
     },
   });
 
@@ -109,7 +114,7 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
     setAsked(true);
     if (!valid || busy) return;
     setServer(null);
-    setPreviewFailed(false);
+    setPreviewProblem(null);
     previewMutation.mutate({ fingerprint, request, sourceId });
   };
   const runApply = (): void => {
@@ -127,8 +132,14 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
 
   const nameText = server?.kind === 'conflict' && server.field === 'name' ? t('nameTaken') : nameError === null || (!asked && nameError === 'required') ? null : t(NAME_ERRORS[nameError]);
   const keyText = server?.kind === 'conflict' && server.field === 'key' ? t('keyTaken') : keyError === null || (!asked && keyError === 'required') ? null : t(KEY_ERRORS[keyError]);
-  const fromText = !fromOk && (asked || from !== '') ? t('ruleInvalid', { service: SERVICE }) : null;
-  const toText = !toOk && (asked || to !== '') ? t('ruleInvalid', { service: SERVICE }) : null;
+  const ruleText = (problem: RuleProblem | null, value: string, side: 'from' | 'to'): string | null => {
+    if (problem === null || (!asked && value === '')) return null;
+    if (problem === 'invalid') return t('ruleInvalid', { service: SERVICE });
+    if (problem === 'braces') return t('ruleBraces', { service: SERVICE });
+    return t(side === 'from' ? 'ruleNeedsService' : 'ruleToNeedsService', { service: SERVICE });
+  };
+  const fromText = ruleText(fromProblem, from, 'from');
+  const toText = ruleText(toProblem, to, 'to');
   const failure = applyMutation.isError && server !== null && server.kind !== 'conflict' ? server : null;
 
   const items = current?.items ?? [];
@@ -158,8 +169,8 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
       <form className="env-form" onSubmit={onSubmit} noValidate>
         <DialogText>{t('copyLead')}</DialogText>
         {failure !== null && (
-          <Banner tone="notice" icon={<Warning size={20} />} title={t('saveFailedTitle')} announce="assertive">
-            {failure.kind === 'forbidden' ? t('forbiddenText') : t('saveFailedText')}
+          <Banner tone="notice" icon={<Warning size={20} />} title={failureText(failure, t).title} announce="assertive">
+            {failureText(failure, t).text}
           </Banner>
         )}
         <Field label={t('sourceLabel')}>
@@ -221,9 +232,15 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
           {previewMutation.isPending && t('previewing')}
           {!previewMutation.isPending && stale && t('previewStale')}
         </div>
-        {previewFailed && !previewMutation.isPending && (
-          <Banner tone="notice" icon={<Warning size={20} />} title={t('previewFailedTitle')} announce="assertive" action={<Button variant="ghost" onClick={runPreview}>{t('retry')}</Button>}>
-            {t('previewFailedText')}
+        {previewProblem !== null && !previewMutation.isPending && (
+          <Banner
+            tone="notice"
+            icon={<Warning size={20} />}
+            title={t('previewFailedTitle')}
+            announce="assertive"
+            {...(previewProblem.kind === 'forbidden' ? {} : { action: <Button variant="ghost" onClick={runPreview}>{t('retry')}</Button> })}
+          >
+            {previewProblem.kind === 'forbidden' ? t('previewForbidden') : t('previewFailedText')}
           </Banner>
         )}
         {current !== null && (
@@ -236,7 +253,7 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
                 {manual.length > 0 && (
                   <Banner tone="notice" icon={<Warning size={20} />} title={t('previewManualTitle')}>{t('previewManualText')}</Banner>
                 )}
-                <ul className="env-preview-list" aria-label={t('previewListLabel')}>
+                <ul className="env-preview-list" tabIndex={0} aria-label={t('previewListLabel')}>
                   {shown.map((item) => (
                     <li key={item.service_id} className="env-preview-row" data-matched={item.matched ? 'true' : 'false'}>
                       <span className="env-preview-name">{item.service_name}</span>

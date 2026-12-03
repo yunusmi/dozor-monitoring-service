@@ -5,7 +5,8 @@ import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { PREVIEW_ROWS, selectionFingerprint } from './CopyDialog';
 import { createFakeEnvironmentsSource, SAMPLE_ENVIRONMENTS, type FakeOptions } from './fake';
 import { renderEnvironments, type Member } from './harness.test-utils';
-import { cleanName, keyProblem, nameProblem, normalizeName, rightsOf, suggestKey } from './names';
+import { cleanName, keyProblem, nameProblem, normalizeName, rightsOf, rulePatternProblem, suggestKey } from './names';
+import { readServerProblem } from './useEnvironments';
 import { createHttpEnvironmentsSource, parseEnvironmentList } from './source';
 
 afterEach(() => {
@@ -230,7 +231,7 @@ describe('unique names', () => {
   });
 
   it('a failed save (not a conflict) shows an alert and keeps the form', async () => {
-    await open(OWNER, { fail: (c) => (c === 'create' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) });
+    await open(OWNER, { fail: (c) => (c === 'create' ? new ApiError({ code: 'validation_failed', status: 400, message: 'x' }) : null) });
     fireEvent.click(screen.getByRole('button', { name: 'Новое окружение' }));
     const dialog = await screen.findByRole('dialog');
     type(field('Название'), 'Sandbox');
@@ -249,11 +250,17 @@ describe('delete confirmation', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Удалить окружение «staging»?' });
     expect(source.calls.removes).toEqual([]);
     const text = dialog.textContent ?? '';
-    expect(text).toContain('адреса сервисов в этом окружении: 11');
-    expect(text).toContain('проверки и вся история их результатов: 30');
-    expect(text).toContain('инциденты и их хронология');
-    expect(text).toContain('настройки дежурств');
-    expect(text).toContain('Отменить удаление нельзя');
+    expect(text).toContain('результаты и история проверок');
+    expect(text).toContain('значения секретов');
+    expect(text).toContain('записи о деплоях');
+    expect(text).toContain('агенты, привязанные к нему');
+    expect(text).toContain('участник, ограниченный только им, потеряет доступ');
+    // checks belong to the service: the dialog must not say they are destroyed (the spec does not define it, Q-65)
+    expect(text).not.toContain('проверки и вся история');
+    expect(text).not.toContain('Сами сервисы');
+    expect(text).toContain('Удаление нельзя отменить');
+    // the safe choice has the focus first
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Отмена' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     expect(source.calls.removes).toEqual([]);
@@ -268,17 +275,8 @@ describe('delete confirmation', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
   });
 
-  it('an open incident is named as lost, in the problem tone', async () => {
-    const rows = SAMPLE_ENVIRONMENTS.map((r) => (r.id === DEV.id ? { ...r, summary: { services: 4, checks: 6, openIncidents: 2 } } : r));
-    await setup(OWNER, {}, rows).ready;
-    fireEvent.click(await screen.findByRole('button', { name: 'Удалить окружение development' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('В окружении 2 открытых инцидента. Они пропадут вместе с ним.')).toBeTruthy();
-    expect(dialog.querySelector('.dz-banner-problem')).not.toBeNull();
-  });
-
   it('a failed delete keeps the dialog with an alert', async () => {
-    await open(OWNER, { fail: (c) => (c === 'remove' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) });
+    await open(OWNER, { fail: (c) => (c === 'remove' ? new ApiError({ code: 'validation_failed', status: 400, message: 'x' }) : null) });
     fireEvent.click(screen.getByRole('button', { name: 'Удалить окружение staging' }));
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить окружение' }));
@@ -516,11 +514,146 @@ describe('dialog focus and keyboard', () => {
   });
 });
 
+describe('the address rule', () => {
+  it('rulePatternProblem: braces only as one {service}; the same-host rule needs it on both sides', () => {
+    expect(rulePatternProblem('{service}.padelapp.club')).toBeNull();
+    expect(rulePatternProblem('eu.{service}.padelapp.club')).toBeNull();
+    expect(rulePatternProblem('padelapp.club')).toBe('needsService');
+    expect(rulePatternProblem('{service}.{service}.club')).toBe('needsService');
+    expect(rulePatternProblem('{service}.{env}.club')).toBe('braces');
+    expect(rulePatternProblem('{{service}}.club')).toBe('braces');
+    expect(rulePatternProblem('{service.club')).toBe('braces');
+    expect(rulePatternProblem('Bad Host!')).toBe('invalid');
+  });
+
+  it('a "to" without {service} would give every service one host: refused with its own message and no preview', async () => {
+    const { source } = await open();
+    const dialog = await openCopy();
+    fillCopy('Preview EU', '{service}.padelapp.club', 'one-host.padelapp.club');
+    expect(await within(dialog).findByText(/нужен ровно один \{service\}, иначе все сервисы получат один адрес/)).toBeTruthy();
+    expect(field('Станет').getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(previewButton());
+    expect(source.calls.previews).toEqual([]);
+  });
+
+  it('a "from" without {service} and stray braces are refused too', async () => {
+    const { source } = await open();
+    const dialog = await openCopy();
+    fillCopy('Preview EU', 'padelapp.club', 'eu.{service}.padelapp.club');
+    expect(await within(dialog).findByText(/В шаблоне «Было» нужен ровно один/)).toBeTruthy();
+    type(field('Было'), '{service}.{env}.club');
+    expect(await within(dialog).findByText(/другие фигурные скобки нельзя/)).toBeTruthy();
+    fireEvent.click(previewButton());
+    expect(source.calls.previews).toEqual([]);
+  });
+});
+
+describe('an unknown outcome is not a refusal', () => {
+  it('create: a lost answer says the change may be saved, refreshes the list, and never says "not accepted"', async () => {
+    const { source } = await open(OWNER, { fail: (c) => (c === 'create' ? new Error('network') : null) });
+    const before = source.calls.list;
+    fireEvent.click(screen.getByRole('button', { name: 'Новое окружение' }));
+    const dialog = await screen.findByRole('dialog');
+    type(field('Название'), 'Sandbox');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Создать окружение' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('Изменение могло уже сохраниться');
+    expect(alert.textContent).not.toContain('не принял');
+    await waitFor(() => { expect(source.calls.list).toBeGreaterThan(before); });
+  });
+
+  it('copy: a 5xx on apply says the copy may exist, refreshes the list, and the retry keeps the same Idempotency-Key', async () => {
+    let failing = true;
+    const { source } = await open(OWNER, { fail: (c) => (c === 'copy' && failing ? new ApiError({ code: 'internal', status: 503, message: 'x' }) : null) });
+    const dialog = await openCopy();
+    fillCopy();
+    fireEvent.click(previewButton());
+    await within(dialog).findByRole('list', { name: PREVIEW_LIST });
+    const before = source.calls.list;
+    fireEvent.click(applyButton());
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('Изменение могло уже сохраниться');
+    await waitFor(() => { expect(source.calls.list).toBeGreaterThan(before); });
+    failing = false;
+    fireEvent.click(applyButton());
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.calls.copies).toHaveLength(2);
+    expect(source.calls.copies[1]?.key).toBe(source.calls.copies[0]?.key);
+  });
+
+  it('delete: a lost answer says it may be deleted already', async () => {
+    await open(OWNER, { fail: (c) => (c === 'remove' ? new Error('network') : null) });
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить окружение staging' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить окружение' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('Изменение могло уже сохраниться');
+  });
+
+  it('a preview that fails with 403 says "no right", with no retry', async () => {
+    await open(OWNER, { fail: (c) => (c === 'preview' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    const dialog = await openCopy();
+    fillCopy();
+    fireEvent.click(previewButton());
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('У вас нет права строить превью копии.');
+    expect(within(alert).queryByRole('button', { name: 'Повторить' })).toBeNull();
+    expect(applyButton().disabled).toBe(true);
+  });
+
+  it('readServerProblem classifies by code and status', () => {
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'key' }))).toEqual({ kind: 'conflict', field: 'key' });
+    expect(readServerProblem(new ApiError({ code: 'env_scope_denied', status: 403, message: 'x' }))).toEqual({ kind: 'forbidden' });
+    expect(readServerProblem(new ApiError({ code: 'validation_failed', status: 400, message: 'x' }))).toEqual({ kind: 'other' });
+    expect(readServerProblem(new ApiError({ code: 'internal', status: 500, message: 'x' }))).toEqual({ kind: 'unknown' });
+    expect(readServerProblem(new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true }))).toEqual({ kind: 'unknown' });
+    expect(readServerProblem(new Error('network'))).toEqual({ kind: 'unknown' });
+  });
+});
+
+describe('races in the copy dialog', () => {
+  it('a preview still in flight when the selection changes never unlocks Apply', async () => {
+    const { source } = await open(OWNER, { delayMs: 60 });
+    const dialog = await openCopy();
+    fillCopy();
+    fireEvent.click(previewButton());
+    await waitFor(() => { expect(source.calls.previews).toHaveLength(1); });
+    // the selection changes while the answer is on its way
+    type(field('Станет'), 'other.{service}.padelapp.club');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(applyButton().disabled).toBe(true);
+    expect(within(dialog).queryByRole('list', { name: PREVIEW_LIST })).toBeNull();
+    fireEvent.click(applyButton());
+    expect(source.calls.copies).toEqual([]);
+  });
+
+  it('a double click on Apply sends one request, or the same Idempotency-Key', async () => {
+    const { source } = await open(OWNER, { delayMs: 30 });
+    const dialog = await openCopy();
+    fillCopy();
+    fireEvent.click(previewButton());
+    await within(dialog).findByRole('list', { name: PREVIEW_LIST });
+    fireEvent.click(applyButton());
+    fireEvent.click(applyButton());
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(new Set(source.calls.copies.map((c) => c.key)).size).toBe(1);
+    expect(source.calls.copies.length).toBeLessThanOrEqual(2);
+  });
+
+  it('the preview list is a keyboard stop with a name', async () => {
+    await open();
+    const dialog = await openCopy();
+    fillCopy();
+    fireEvent.click(previewButton());
+    const list = await within(dialog).findByRole('list', { name: PREVIEW_LIST });
+    expect(list.tabIndex).toBe(0);
+  });
+});
+
 describe('the HTTP source (assumed paths, one place to change)', () => {
   const envJson = { id: PROD.id, name: 'n', key: 'n', oncall_enabled: false, copied_from: null, created_at: '2026-11-01T10:00:00.000Z' };
   const body = { name: 'Preview', key: 'preview', rewrite: { from: '{service}.a.b', to: 'x.{service}.a.b' }, copy: { checks: true, rules: true, secrets: false, oncall: false } };
 
   it('list, create, rename, delete, preview (dry_run=true, own key) and copy (the action key)', async () => {
+    let keys = 0;
     const calls: Record<string, unknown>[] = [];
     const answers: unknown[] = [
       [{ ...envJson, summary: { services: 1, checks: 2, open_incidents: 0 } }],
@@ -529,9 +662,10 @@ describe('the HTTP source (assumed paths, one place to change)', () => {
       undefined,
       { items: [{ service_id: PROD.id, service_name: 'gw', from_url: 'https://gw.a.b', to_url: 'https://x.gw.a.b', matched: true }] },
       envJson,
+      { items: [] },
     ];
     const api = {
-      newIdempotencyKey: () => 'preview-key-12345',
+      newIdempotencyKey: () => `preview-key-${String((keys += 1))}-12345`,
       request: (o: { method?: string; path: string; query?: unknown; body?: unknown; idempotencyKey?: string; parse: (raw: unknown) => unknown }) => {
         calls.push({ method: o.method ?? 'GET', path: o.path, ...(o.query === undefined ? {} : { query: o.query }), ...(o.body === undefined ? {} : { body: o.body }), ...(o.idempotencyKey === undefined ? {} : { key: o.idempotencyKey }) });
         return Promise.resolve(o.parse(answers.shift()));
@@ -545,13 +679,15 @@ describe('the HTTP source (assumed paths, one place to change)', () => {
     await http.remove('a b');
     expect((await http.previewCopy(PROD.id, body)).items[0]?.matched).toBe(true);
     await http.copy(PROD.id, body, 'copy-key-123456');
+    await http.previewCopy(PROD.id, body);
     expect(calls).toEqual([
       { method: 'GET', path: '/environments' },
       { method: 'POST', path: '/environments', body: { name: 'n', key: 'n' }, key: 'create-key-12345' },
       { method: 'PATCH', path: '/environments/a%2Fb', body: { name: 'x' } },
       { method: 'DELETE', path: '/environments/a%20b' },
-      { method: 'POST', path: `/environments/${PROD.id}/copy`, query: { dry_run: true }, body, key: 'preview-key-12345' },
+      { method: 'POST', path: `/environments/${PROD.id}/copy`, query: { dry_run: true }, body, key: 'preview-key-1-12345' },
       { method: 'POST', path: `/environments/${PROD.id}/copy`, body, key: 'copy-key-123456' },
+      { method: 'POST', path: `/environments/${PROD.id}/copy`, query: { dry_run: true }, body, key: 'preview-key-2-12345' },
     ]);
   });
 

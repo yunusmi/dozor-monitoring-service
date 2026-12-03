@@ -35,13 +35,31 @@ export function useRefreshEnvironments(): () => Promise<void> {
   return useCallback(() => client.invalidateQueries({ queryKey: queryKey(scope, 'environments') }), [client, scope]);
 }
 
-export type ServerProblem = { kind: 'conflict'; field: 'name' | 'key' } | { kind: 'forbidden' } | { kind: 'other' };
+export type ServerProblem =
+  | { kind: 'conflict'; field: 'name' | 'key' }
+  | { kind: 'forbidden' }
+  /** The outcome is not known (no answer, 5xx, 408, an unreadable 2xx): the change may already be saved. Never say "not accepted". */
+  | { kind: 'unknown' }
+  | { kind: 'other' };
+
+const FORBIDDEN_CODES: readonly string[] = ['forbidden', 'env_scope_denied', 'insufficient_scope'];
 
 /** What a failed write means for the form. The code decides, never the message text. */
 export function readServerProblem(error: unknown): ServerProblem {
   if (error instanceof ApiError) {
     if (error.code === 'conflict') return { kind: 'conflict', field: error.field === 'key' ? 'key' : 'name' };
-    if (error.code === 'forbidden' || error.status === 403) return { kind: 'forbidden' };
+    if (FORBIDDEN_CODES.includes(error.code) || error.status === 403) return { kind: 'forbidden' };
+    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408) return { kind: 'unknown' };
+    return { kind: 'other' };
   }
-  return { kind: 'other' };
+  // a network error, a timeout, a thrown parse error: no definite answer from the server
+  return { kind: 'unknown' };
+}
+
+type Translate = (key: 'saveFailedTitle' | 'saveFailedText' | 'forbiddenText' | 'maybeSavedTitle' | 'maybeSavedText') => string;
+
+/** The banner for a problem that is not a field error: a refusal, no right, or an outcome nobody knows. */
+export function failureText(problem: ServerProblem, t: Translate): { title: string; text: string } {
+  if (problem.kind === 'unknown') return { title: t('maybeSavedTitle'), text: t('maybeSavedText') };
+  return { title: t('saveFailedTitle'), text: problem.kind === 'forbidden' ? t('forbiddenText') : t('saveFailedText') };
 }

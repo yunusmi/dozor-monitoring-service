@@ -1,5 +1,5 @@
 import { hasRole } from '../../app/public';
-import { keyIsValid, nameIsValid } from './contract';
+import { hostPatternIsValid, keyIsValid, nameIsValid } from './contract';
 
 /**
  * The rule for "the same name" (BUSINESS_LOGIC 6 only says "имя уникально"; the case and whitespace rules are an ASSUMPTION, kept in one place):
@@ -56,4 +56,21 @@ export interface Rights {
  */
 export function rightsOf(member: { readonly role: string | null | undefined; readonly unrestrictedScope: boolean } | null | undefined): Rights {
   return { canManage: member != null && member.unrestrictedScope && hasRole(member.role, 'admin') };
+}
+
+export type RuleProblem = 'invalid' | 'braces' | 'needsService';
+
+const SERVICE = '{service}';
+const countService = (s: string): number => s.split(SERVICE).length - 1;
+
+/**
+ * One side of the address rule. The contract only checks characters (`[a-z0-9.{}-]`); the meaning is stricter (BUSINESS_LOGIC 2):
+ * braces only as `{service}`, and exactly one of them. On the `to` side it is needed because without it every service maps to the same host.
+ * (A `from` without {service} would match one literal host, never a family of services, so it is refused too.)
+ */
+export function rulePatternProblem(raw: string): RuleProblem | null {
+  const v = raw.trim();
+  if (!hostPatternIsValid(v)) return 'invalid';
+  if (v.split(SERVICE).join('').match(/[{}]/) !== null) return 'braces';
+  return countService(v) === 1 ? null : 'needsService';
 }

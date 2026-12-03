@@ -6,7 +6,7 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useState } from 'react';
 import { messages } from './messages';
 import type { EnvironmentRow, EnvironmentsSource } from './source';
-import { readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
+import { failureText, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
 
 export interface DeleteDialogProps {
   source: EnvironmentsSource;
@@ -20,7 +20,6 @@ export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogPr
   const t = messages.useT();
   const refresh = useRefreshEnvironments();
   const [problem, setProblem] = useState<ServerProblem | null>(null);
-  const summary = target.summary;
 
   const mutation = useMutation({
     mutationFn: () => source.remove(target.id),
@@ -28,7 +27,12 @@ export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogPr
       await refresh();
       onDone();
     },
-    onError: (error) => { setProblem(readServerProblem(error)); },
+    onError: async (error) => {
+      const next = readServerProblem(error);
+      setProblem(next);
+      // an unknown outcome: it may be deleted already, so refresh the list instead of guessing
+      if (next.kind === 'unknown') await refresh();
+    },
   });
 
   return (
@@ -48,18 +52,16 @@ export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogPr
     >
       <DialogText>{t('deleteLead')}</DialogText>
       <ul className="env-lost">
-        <li>{summary === null ? t('lostUrls') : t('lostUrlsCount', { count: summary.services })}</li>
-        <li>{summary === null ? t('lostChecks') : t('lostChecksCount', { count: summary.checks })}</li>
-        <li>{t('lostIncidents')}</li>
-        <li>{t('lostOncall')}</li>
+        <li>{t('lostResults')}</li>
+        <li>{t('lostSecrets')}</li>
+        <li>{t('lostDeploys')}</li>
+        <li>{t('lostAgents')}</li>
+        <li>{t('lostScope')}</li>
       </ul>
-      <DialogText>{t('deleteKeeps')}</DialogText>
-      {summary !== null && summary.openIncidents > 0 && (
-        <Banner tone="problem" icon={<Warning size={20} />} title={t('deleteOpenIncidents', { count: summary.openIncidents })} />
-      )}
+      <DialogText>{t('deleteIrreversible')}</DialogText>
       {problem !== null && (
-        <Banner tone="notice" icon={<Warning size={20} />} title={t('saveFailedTitle')} announce="assertive">
-          {problem.kind === 'forbidden' ? t('forbiddenText') : t('saveFailedText')}
+        <Banner tone="notice" icon={<Warning size={20} />} title={failureText(problem, t).title} announce="assertive">
+          {failureText(problem, t).text}
         </Banner>
       )}
     </Dialog>

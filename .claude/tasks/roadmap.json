@@ -3956,7 +3956,8 @@
       ],
       "owns": [
         "packages/core/src/notify/**",
-        "packages/core/src/incidents/**"
+        "packages/core/src/incidents/**",
+        "packages/core/src/config/**"
       ],
       "status": "TODO",
       "acceptance": [

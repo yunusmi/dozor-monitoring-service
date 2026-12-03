@@ -74,7 +74,7 @@
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
 | T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
-| T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⬜ TODO |  |  |
 | T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | ⚙️ CONFIGURED | merged 390035f; on main 23 web files, 518 tests green, tsc clean |  |
@@ -104,7 +104,7 @@
 |---|---|---|---|---|---|---|
 | T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⬜ TODO |  |  |
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
-| T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-065 | Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117) | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 904a6b0; on main 26 web files, 579 tests, tsc clean, production build ok |  |

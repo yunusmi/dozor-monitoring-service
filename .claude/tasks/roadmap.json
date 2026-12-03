@@ -1691,7 +1691,7 @@
       "owns": [
         "apps/web/src/features/overview/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "KPI, incident banner, service table with strips",
         "empty and error states X7, X8",
@@ -1699,13 +1699,14 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged dc97565; on main 33 web files, 789 tests, tsc, lint, build, dist grep 0",
+      "review": "accepted in round 2; minors in T-127",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-03T14:30:18.482Z",
-      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-056, T-060, T-035 (owner: speed up)"
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-056, T-060, T-035 (owner: speed up)",
+      "updated": "2026-12-03T15:51:06.678Z"
     },
     {
       "id": "T-039",
@@ -2192,19 +2193,20 @@
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "14-day layers, now line, drag-and-drop with a keyboard alternative",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged bbdf617; orchestrator in the worktree: lint, tsc, 41 oncall tests; on main 33 web files, 789 tests, tsc, lint, build, dist grep 0",
+      "review": "accepted in round 2; vacation endpoints in T-060",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-03T14:30:16.612Z",
-      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)"
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)",
+      "updated": "2026-12-03T15:51:06.678Z"
     },
     {
       "id": "T-063",

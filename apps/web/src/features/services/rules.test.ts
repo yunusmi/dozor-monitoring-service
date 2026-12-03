@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
 import { FAKE_ENVS, sampleServices } from './fake';
-import { canChange, canCreate, certLevel, daysLeft, dotOf, groupOf, groupServices, matchesQuery, probeTarget, rowsOfEnv } from './logic';
+import { evaluateSsl, sslDaysLeft } from '@dozor/core/checks';
+import { belongsTo, canChange, canCreate, dotOf, groupOf, groupServices, heatCells, matchesQuery, probePlan, probeTarget, rowsOfEnv } from './logic';
 import { cleanName, nameProblem, normalizeName } from './nameRules';
 import { createHttpServicesSource, parseCheckRows, parseHistory, parseServiceRows } from './source';
 import { readServerProblem } from './useServices';
@@ -50,27 +51,54 @@ describe('pure rules', () => {
     expect(canChange(m('admin', false, ['e-prod', 'e-stage']), two)).toBe(true);
     expect(canChange(m('admin', true), two)).toBe(true);
     expect(canChange(m('viewer', true), two)).toBe(false);
+    // a limited member needs a service that lives somewhere, whatever the role
+    expect(canChange(m('owner', false, ['e-prod']), { envs: [] })).toBe(false);
   });
 
-  it('probeTarget: ports of the scheme and of the type, IPv6, and nothing for what the contract refuses', () => {
-    expect(probeTarget('http', 'https://a.example/x')).toEqual({ host: 'a.example', port: 443 });
-    expect(probeTarget('http', 'http://a.example')).toEqual({ host: 'a.example', port: 80 });
-    expect(probeTarget('http', 'http://a.example:8080/p')).toEqual({ host: 'a.example', port: 8080 });
-    expect(probeTarget('postgres', 'pg.example')).toEqual({ host: 'pg.example', port: 5432 });
-    expect(probeTarget('redis', 'r.example:6380')).toEqual({ host: 'r.example', port: 6380 });
-    expect(probeTarget('redis', '[::1]:6380')).toEqual({ host: '::1', port: 6380 });
-    expect(probeTarget('http', 'https://u:p@a.example')).toBeNull();
-    expect(probeTarget('http', 'ftp://a.example')).toBeNull();
-    expect(probeTarget('http', 'a.example:99999')).toBeNull();
-    expect(probeTarget('http', '   ')).toBeNull();
+  it('probePlan: ports of the scheme and of the type; invalid for what the contract refuses', () => {
+    const cloud = (host: string, port: number) => ({ kind: 'cloud', target: { host, port } });
+    expect(probePlan('http', 'https://a.example/x')).toEqual(cloud('a.example', 443));
+    expect(probePlan('http', 'https://a.example:8443/p')).toEqual(cloud('a.example', 8443));
+    expect(probePlan('postgres', 'pg.example')).toEqual(cloud('pg.example', 5432));
+    expect(probePlan('redis', 'r.example:6380')).toEqual(cloud('r.example', 6380));
+    expect(probeTarget('http', 'https://a.example')).toEqual({ host: 'a.example', port: 443 });
+    for (const bad of ['https://u:p@a.example', 'ftp://a.example', 'a.example:99999', '   ', '']) expect(probePlan('http', bad)).toEqual({ kind: 'invalid' });
   });
 
-  it('certificates: expired is critical, thresholds are "less than or equal"', () => {
-    expect(certLevel(75, 14, 3)).toBe('ok');
-    expect(certLevel(14, 14, 3)).toBe('warn');
-    expect(certLevel(3, 14, 3)).toBe('crit');
-    expect(certLevel(-1, 14, 3)).toBe('crit');
-    expect(daysLeft('2026-12-10T00:00:00Z', new Date('2026-12-03T00:00:00Z'))).toBe(7);
+  it('probePlan: IP literals, http, hosts with _, localhost and private suffixes are internal (agent only)', () => {
+    const internal = { kind: 'internal' };
+    for (const a of ['http://a.example', '10.0.0.5', '10.0.0.5:5432', 'https://192.168.1.1', '[::1]', '[::1]:6380', '::1', '2001:db8::1', 'localhost', 'localhost:3000', 'a_b.example', 'db.internal', 'printer.local', 'x.localhost', 'redis']) {
+      expect(probePlan('redis', a), a).toEqual(internal);
+      expect(probeTarget('redis', a), a).toBeNull();
+    }
+  });
+
+  it('certificates: core decides; the threshold is strict "less than", expired is critical', () => {
+    const now = Date.parse('2026-12-03T00:00:00Z');
+    const at = (days: number) => evaluateSsl(now + days * 86_400_000, now, { warning: 14, critical: 3 });
+    expect(at(75).level).toBe('ok');
+    expect(at(14).level).toBe('ok');
+    expect(at(13).level).toBe('warning');
+    expect(at(3).level).toBe('warning');
+    expect(at(2).level).toBe('critical');
+    expect(at(-1).level).toBe('critical');
+    expect(sslDaysLeft(now + 7 * 86_400_000, now)).toBe(7);
+  });
+
+  it('checks without environments are "not running" but listed; other environments are not shown here', () => {
+    expect(belongsTo({ envIds: null }, ENV)).toBe(true);
+    expect(belongsTo({ envIds: [] }, ENV)).toBe(true);
+    expect(belongsTo({ envIds: [ENV] }, ENV)).toBe(true);
+    expect(belongsTo({ envIds: ['other'] }, ENV)).toBe(false);
+  });
+
+  it('heat cells: padded to Monday, a missing date is "none", the weekday of every cell is its row', () => {
+    const cells = heatCells([{ date: '2026-09-04', state: 'up' }, { date: '2026-09-07', state: 'down' }]);
+    expect(cells.slice(0, 4).every((c) => c.date === null)).toBe(true);
+    expect(cells.map((c) => c.date).slice(4)).toEqual(['2026-09-04', '2026-09-05', '2026-09-06', '2026-09-07']);
+    expect(cells[5]?.state).toBe('none');
+    expect(cells.length % 7).toBe(1);
+    expect(heatCells([])).toEqual([]);
   });
 
   it('names: the same-name rule is trimmed and case-insensitive', () => {
@@ -83,7 +111,11 @@ describe('pure rules', () => {
   });
 
   it('server problems: the code decides; an unknown outcome is not a refusal', () => {
-    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '' }))).toEqual({ kind: 'conflict', field: 'name' });
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '', field: 'name' }))).toEqual({ kind: 'conflict', field: 'name' });
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '' })).kind).toBe('other');
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '', field: 'key' })).kind).toBe('other');
+    expect(readServerProblem(new ApiError({ code: 'idempotency_conflict', status: 409, message: '' })).kind).toBe('unknown');
+    expect(readServerProblem(new ApiError({ code: 'idempotency_in_progress', status: 409, message: '' })).kind).toBe('unknown');
     expect(readServerProblem(new ApiError({ code: 'forbidden', status: 403, message: '' })).kind).toBe('forbidden');
     expect(readServerProblem(new ApiError({ code: 'internal', status: 502, message: '' })).kind).toBe('unknown');
     expect(readServerProblem(new ApiError({ code: 'internal', status: 408, message: '' })).kind).toBe('unknown');
@@ -136,11 +168,17 @@ describe('the HTTP source and its parsers', () => {
     expect(() => parseCheckRows([{ id: 'x' }])).toThrow(TypeError);
   });
 
-  it('history: an unreadable day is an error; more than 91 days keep the newest 91', () => {
-    const day = (i: number) => ({ date: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`, state: 'up', uptime: 100 });
-    const h = parseHistory({ uptime_90d: 99.9, days: Array.from({ length: 120 }, (_, i) => day(i)), incidents: [] });
-    expect(h.days).toHaveLength(91);
-    expect(() => parseHistory({ uptime_90d: 1, days: [{ date: 'x', state: 'weird' }], incidents: [] })).toThrow(TypeError);
+  it('history: only YYYY-MM-DD real dates, no repeats; more than 90 days keep the newest 90, sorted', () => {
+    const day = (date: string) => ({ date, state: 'up', uptime: 100 });
+    const many = Array.from({ length: 120 }, (_, i) => day(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10)));
+    const h = parseHistory({ uptime_90d: 99.9, days: [...many].reverse(), incidents: [] });
+    expect(h.days).toHaveLength(90);
+    expect((h.days[0]?.date ?? '') < (h.days[89]?.date ?? '')).toBe(true);
+    for (const bad of ['x', '2026-13-01', '2026-02-30', '2026-1-1', '2026-01-01T00:00:00Z', '01/02/2026', ' 2026-01-01']) {
+      expect(() => parseHistory({ uptime_90d: 1, days: [day(bad)], incidents: [] }), bad).toThrow(TypeError);
+    }
+    expect(() => parseHistory({ uptime_90d: 1, days: [day('2026-01-01'), day('2026-01-01')], incidents: [] })).toThrow(TypeError);
+    expect(() => parseHistory({ uptime_90d: 1, days: [{ date: '2026-01-01', state: 'weird' }], incidents: [] })).toThrow(TypeError);
     expect(parseHistory({ uptime_90d: 120, days: [], incidents: [] }).uptime90d).toBeNull();
   });
 

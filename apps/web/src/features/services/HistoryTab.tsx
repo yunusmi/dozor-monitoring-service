@@ -2,7 +2,7 @@ import { EmptyState } from '@dozor/ui/empty-state';
 import { Tag } from '@dozor/ui/tag';
 import { ClockCounterClockwise } from '@phosphor-icons/react/dist/ssr/ClockCounterClockwise';
 import { useFormat } from '../../app/public';
-import { splitDuration } from './logic';
+import { heatCells, splitDuration } from './logic';
 import { messages } from './messages';
 import { TabState } from './states';
 import type { HistoryEvent, HistoryState, ServicesSource } from './source';
@@ -21,6 +21,7 @@ export function HistoryTab({ source, serviceId, envId }: { source: ServicesSourc
   if (days.length === 0 && incidents.length === 0) {
     return <EmptyState className="svc-empty" icon={<ClockCounterClockwise size={30} />} titleLevel={3} title={t('historyEmptyTitle')} description={t('historyEmptyText')} />;
   }
+  const cells = heatCells(days);
   const count = (s: HistoryState): number => days.filter((d) => d.state === s).length;
   const duration = (e: HistoryEvent): string => {
     if (e.durationS === null) return t('durationNone');
@@ -30,17 +31,22 @@ export function HistoryTab({ source, serviceId, envId }: { source: ServicesSourc
   return (
     <div className="svc-history">
       <p className="svc-uptime">
-        {uptime90d === null ? t('historyUptimeNone') : t('historyUptime', { value: `${format.number(uptime90d, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%` })}
+        {uptime90d === null || days.length === 0 ? t('historyUptimeNone') : t('historyUptime', { value: `${format.number(uptime90d, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`, count: days.length })}
       </p>
-      <div role="img" aria-label={t('historyMapLabel', { count: days.length, down: count('down'), degraded: count('degraded') })} className="svc-heat">
-        {days.map((d) => (
-          <span key={d.date} className={`svc-heat-cell svc-heat-${d.state}`} title={t(DAY_KEY[d.state], { date: format.date(`${d.date}T12:00:00Z`, { day: 'numeric', month: 'short', timeZone: 'UTC' }) })} />
-        ))}
-      </div>
+      {cells.length > 0 && (
+        <div role="group" aria-label={t('historyMapLabel', { count: days.length, down: count('down'), degraded: count('degraded') })} className="svc-heat">
+          {cells.map((c, i) => {
+            if (c.date === null) return <span key={`pad-${i}`} className="svc-heat-pad" aria-hidden="true" />;
+            const label = t(DAY_KEY[c.state], { date: format.date(`${c.date}T12:00:00Z`, { day: 'numeric', month: 'short', timeZone: 'UTC' }) });
+            return <span key={c.date} role="img" aria-label={label} title={label} className={`svc-heat-cell svc-heat-${c.state}`} />;
+          })}
+        </div>
+      )}
       <p className="svc-legend svc-quiet">
         <span className="svc-legend-item"><span className="svc-heat-cell svc-heat-up" aria-hidden="true" />{t('historyLegendUp')}</span>
         <span className="svc-legend-item"><span className="svc-heat-cell svc-heat-degraded" aria-hidden="true" />{t('historyLegendDegraded')}</span>
         <span className="svc-legend-item"><span className="svc-heat-cell svc-heat-down" aria-hidden="true" />{t('historyLegendDown')}</span>
+        <span className="svc-legend-item"><span className="svc-heat-cell svc-heat-none" aria-hidden="true" />{t('historyLegendNone')}</span>
       </p>
       {incidents.length === 0 ? (
         <p className="svc-quiet">{t('historyNoEvents')}</p>

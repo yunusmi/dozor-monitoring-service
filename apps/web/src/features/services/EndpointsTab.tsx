@@ -4,6 +4,7 @@ import { Tag } from '@dozor/ui/tag';
 import { UptimeBars } from '@dozor/ui/uptime-bars';
 import { Pulse } from '@phosphor-icons/react/dist/ssr/Pulse';
 import { useMemo } from 'react';
+import { belongsTo, isNotRunning } from './logic';
 import { messages } from './messages';
 import { kindLabelKey } from './present';
 import { TabState } from './states';
@@ -31,7 +32,7 @@ function expectText(t: T, row: CheckRow): string {
 
 /** Endpoints are the checks that are not SSL (K4 has the certificates). A check limited to other environments is not shown here. */
 export const endpointsOf = (checks: readonly CheckRow[], envId: string | null): CheckRow[] =>
-  checks.filter((c) => c.kind !== 'ssl' && (c.envIds === null || envId === null || c.envIds.includes(envId)));
+  checks.filter((c) => c.kind !== 'ssl' && belongsTo(c, envId));
 
 export function EndpointsTab({ source, serviceId, envId }: { source: ServicesSource; serviceId: string; envId: string | null }) {
   const t = messages.useT();
@@ -71,7 +72,9 @@ export function EndpointsTab({ source, serviceId, envId }: { source: ServicesSou
                   )}
                 </Td>
                 <Td>
-                  {row.stats === null || recent.length === 0 ? (
+                  {isNotRunning(row) ? (
+                    <Tag variant="outline" title={t('notRunningHint')}>{t('notRunning')}</Tag>
+                  ) : row.stats === null || recent.length === 0 ? (
                     <span className="svc-quiet">{t('recentNone')}</span>
                   ) : (
                     <UptimeBars days={recent.map((r) => ({ state: r }))} label={t('recentLabel', { count: recent.length, down })} />

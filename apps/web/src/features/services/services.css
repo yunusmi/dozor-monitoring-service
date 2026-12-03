@@ -49,6 +49,7 @@
 .svc-uptime { margin: 0; font-size: 15px; font-weight: 500; }
 .svc-heat { display: grid; grid-template-rows: repeat(7, 12px); grid-auto-flow: column; grid-auto-columns: 12px; gap: 3px; overflow-x: auto; padding-bottom: 4px; }
 .svc-heat-cell { display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: var(--color-neutral-700); }
+.svc-heat-pad { display: inline-block; width: 12px; height: 12px; }
 .svc-heat-none { background: transparent; box-shadow: inset 0 0 0 1px var(--color-neutral-800); }
 .svc-heat-degraded { background: var(--color-accent-700); }
 .svc-heat-down { background: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent-200); }

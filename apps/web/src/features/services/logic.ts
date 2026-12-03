@@ -1,3 +1,4 @@
+import { isHostName, isIpLiteral, parseBaseUrl } from '@dozor/core/config';
 import { hasRole } from '../../app/public';
 import { baseUrlIsValid } from './contract';
 import type { ServiceRow, ServiceSummary } from './source';
@@ -86,6 +87,8 @@ export const canCreate = (member: Member | null | undefined): boolean => member 
 export function canChange(member: Member | null | undefined, row: Pick<ServiceRow, 'envs'>): boolean {
   if (!canCreate(member) || member == null) return false;
   if (member.unrestrictedScope) return true;
+  // a limited member: the service must live somewhere, and every one of its environments must be in their own list (Q-51 item 6)
+  if (row.envs.length === 0) return false;
   const own = new Set(member.environments.map((e) => e.id));
   return row.envs.every((e) => own.has(e.env_id));
 }
@@ -101,16 +104,17 @@ export interface ProbeTarget {
   readonly port: number;
 }
 
-/**
- * The host and port to knock on for a base address: `host[:port]` or an http(s) URL. A missing port is the port of the scheme, or the
- * usual port of the type. null when the text is not a valid address (the contract decides: nothing is probed that the server would refuse).
- */
-export function probeTarget(type: string, raw: string): ProbeTarget | null {
-  const value = raw.trim();
-  if (value === '' || !baseUrlIsValid(value)) return null;
-  let host: string;
-  let port: number | null = null;
-  let fallback = DEFAULT_PORT[type] ?? 443;
+/** `invalid`: not an address the contract accepts. `internal`: the cloud must not be asked to knock on it (an agent checks it). `cloud`: may be probed. */
+export type ProbePlan = { readonly kind: 'invalid' } | { readonly kind: 'internal' } | { readonly kind: 'cloud'; readonly target: ProbeTarget };
+
+interface Split {
+  readonly scheme: 'http' | 'https' | null;
+  readonly host: string;
+  readonly port: number | null;
+}
+
+/** host and port of `host[:port]`, `[v6]:port`, a bare IPv6 or an http(s) URL; null when the text cannot be split. */
+function split(value: string): Split | null {
   if (value.includes('://')) {
     let url: URL;
     try {
@@ -118,41 +122,57 @@ export function probeTarget(type: string, raw: string): ProbeTarget | null {
     } catch {
       return null;
     }
-    host = url.hostname.replace(/^\[|\]$/g, '');
-    port = url.port === '' ? null : Number(url.port);
-    fallback = url.protocol === 'http:' ? 80 : 443;
-  } else if (value.startsWith('[')) {
-    const end = value.indexOf(']');
-    host = value.slice(1, end);
-    const rest = value.slice(end + 2);
-    port = rest === '' ? null : Number(rest);
-  } else {
-    const i = value.lastIndexOf(':');
-    host = i >= 0 ? value.slice(0, i) : value;
-    port = i >= 0 ? Number(value.slice(i + 1)) : null;
+    const scheme = url.protocol === 'http:' ? 'http' : url.protocol === 'https:' ? 'https' : null;
+    return scheme === null ? null : { scheme, host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port === '' ? null : Number(url.port) };
   }
-  const finalPort = port ?? fallback;
-  return host === '' || !Number.isInteger(finalPort) ? null : { host, port: finalPort };
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']');
+    if (end < 0) return null;
+    const rest = value.slice(end + 1);
+    if (rest !== '' && !rest.startsWith(':')) return null;
+    return { scheme: null, host: value.slice(1, end), port: rest === '' ? null : Number(rest.slice(1)) };
+  }
+  const colons = value.split(':').length - 1;
+  // more than one colon without brackets is a bare IPv6 address: no port
+  if (colons > 1) return { scheme: null, host: value, port: null };
+  const i = value.lastIndexOf(':');
+  return i >= 0 ? { scheme: null, host: value.slice(0, i), port: Number(value.slice(i + 1)) } : { scheme: null, host: value, port: null };
+}
+
+const INTERNAL_SUFFIXES: readonly string[] = ['.local', '.internal', '.localhost', '.lan', '.intranet', '.corp', '.home'];
+
+/**
+ * Where a base address may be probed from. The form rules are those of core (`parseBaseUrl` with `via: 'cloud'`): an IP literal, a host
+ * with `_` and any http:// address are for agents only. On top of that, `localhost` and the private suffixes are never asked of the cloud.
+ * The server decides again (private ranges and SSRF are the checker's job).
+ */
+export function probePlan(type: string, raw: string): ProbePlan {
+  const value = raw.trim();
+  if (value === '' || !baseUrlIsValid(value)) return { kind: 'invalid' };
+  const parts = split(value);
+  if (parts === null || parts.host === '') return { kind: 'invalid' };
+  const fallback = parts.scheme === 'http' ? 80 : parts.scheme === 'https' ? 443 : (DEFAULT_PORT[type] ?? 443);
+  const port = parts.port ?? fallback;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { kind: 'invalid' };
+  const host = parts.host.toLowerCase();
+  if (parts.scheme === 'http') return { kind: 'internal' };
+  const bare = host.replace(/\.$/, '');
+  if (isIpLiteral(host) || host.includes(':') || isIpLiteral(`[${host}]`)) return { kind: 'internal' };
+  if (bare === 'localhost' || INTERNAL_SUFFIXES.some((s) => bare.endsWith(s)) || !bare.includes('.')) return { kind: 'internal' };
+  if (!isHostName(bare, false)) return { kind: 'internal' };
+  // the last word on the form: what core would not accept for a cloud check is not sent to the cloud
+  const core = parseBaseUrl(`https://${host}`, { via: 'cloud', onboarding: false });
+  return core.ok ? { kind: 'cloud', target: { host: bare, port } } : { kind: 'internal' };
 }
 
 /** The same address in a stable key (one probe per address). */
 export const targetKey = (t: ProbeTarget | null): string => (t === null ? '' : `${t.host}:${t.port}`);
 
-// ---- certificates (K4) ----
-
-const DAY_MS = 86_400_000;
-
-/** Whole days left (negative: expired). */
-export const daysLeft = (expiresAt: string, now: Date): number => Math.floor((Date.parse(expiresAt) - now.getTime()) / DAY_MS);
-
-export type CertLevel = 'ok' | 'warn' | 'crit';
-
-/** BUSINESS_LOGIC 3: for SSL the threshold is "less than". Expired is always critical. */
-export function certLevel(days: number, warnDays: number, critDays: number): CertLevel {
-  if (days <= critDays) return 'crit';
-  if (days <= warnDays) return 'warn';
-  return 'ok';
-}
+/** The host and port of an address that may be probed from the cloud, else null. */
+export const probeTarget = (type: string, raw: string): ProbeTarget | null => {
+  const plan = probePlan(type, raw);
+  return plan.kind === 'cloud' ? plan.target : null;
+};
 
 // ---- history (K6) ----
 
@@ -161,3 +181,40 @@ export function splitDuration(seconds: number): { hours: number; minutes: number
   const total = Math.max(0, Math.round(seconds / 60));
   return { hours: Math.floor(total / 60), minutes: total % 60 };
 }
+
+export interface HeatCell {
+  /** null: padding (before the first day, to align the weeks). */
+  readonly date: string | null;
+  readonly state: 'up' | 'degraded' | 'down' | 'none';
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The cells of the heat map: weeks are columns, rows are Monday to Sunday (UTC, like `uptime_daily`, Q-62). A date the server did not send
+ * between the first and the last day is a "none" cell; before the first day the column is padded so every row is one weekday.
+ */
+export function heatCells(days: readonly { readonly date: string; readonly state: HeatCell['state'] }[]): HeatCell[] {
+  const first = days[0];
+  const last = days[days.length - 1];
+  if (first === undefined || last === undefined) return [];
+  const byDate = new Map(days.map((d) => [d.date, d.state]));
+  const start = Date.parse(`${first.date}T00:00:00Z`);
+  const end = Date.parse(`${last.date}T00:00:00Z`);
+  const cells: HeatCell[] = [];
+  const lead = (new Date(start).getUTCDay() + 6) % 7;
+  for (let i = 0; i < lead; i += 1) cells.push({ date: null, state: 'none' });
+  for (let t = start; t <= end; t += DAY_MS) {
+    const date = new Date(t).toISOString().slice(0, 10);
+    cells.push({ date, state: byDate.get(date) ?? 'none' });
+  }
+  return cells;
+}
+
+/**
+ * Q-62 item 1: a check without environments stays in the list as "not running"; a check of other environments only is not part of this one.
+ * `envIds: null` runs everywhere.
+ */
+export const isNotRunning = (check: { readonly envIds: readonly string[] | null }): boolean => check.envIds !== null && check.envIds.length === 0;
+export const belongsTo = (check: { readonly envIds: readonly string[] | null }, envId: string | null): boolean =>
+  check.envIds === null || envId === null || isNotRunning(check) || check.envIds.includes(envId);

@@ -9,7 +9,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ErrorScreen, useActionKey, useSession } from '../../app/public';
 import { AddressRow } from './AddressRow';
-import { baseUrlIsValid, type CreateEnvInput, type CreateRequest, type ServiceRecord } from './contract';
+import { baseUrlIsValid, createRequestIsValid, type CreateEnvInput, type CreateRequest, type ServiceRecord } from './contract';
 import { canCreate, needsAddress } from './logic';
 import { cleanName, nameProblem, ownerProblem } from './nameRules';
 import { messages } from './messages';
@@ -93,6 +93,11 @@ export function NewServiceView({ source }: { source: ServicesSource }) {
       : envs.filter((env) => chosen.has(env.id)).map((env) => ({ env_id: env.id, base_url: null, enabled: true }));
     const ownerClean = cleanName(owner);
     const request: CreateRequest = { name: cleanName(name), type, ...(ownerClean === '' ? {} : { owner_team: ownerClean }), envs: entries };
+    // the contract's own schema has the last word: a request it would refuse is a client error and nothing is sent
+    if (!createRequestIsValid(request)) {
+      setServer({ kind: 'other' });
+      return;
+    }
     setServer(null);
     mutation.mutate(request);
   };

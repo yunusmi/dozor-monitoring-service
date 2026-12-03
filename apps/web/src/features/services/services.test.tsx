@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { PROBE_DELAY_MS } from './AddressRow';
-import { createFakeServicesSource, sampleServices, type FakeOptions } from './fake';
+import { createFakeServicesSource, FAKE_ENVS, sampleServices, type FakeOptions } from './fake';
 import { renderServices, type Member } from './harness.test-utils';
 
 afterEach(() => {
@@ -16,6 +16,8 @@ beforeEach(() => {
   document.documentElement.removeAttribute('data-theme');
 });
 
+const PROD = FAKE_ENVS[0] ?? { id: '', key: '' };
+const STAGE = FAKE_ENVS[1] ?? { id: '', key: '' };
 const OWNER: Member = { role: 'owner' };
 const ROWS = sampleServices();
 const GATEWAY = ROWS.find((r) => r.name === 'gateway');
@@ -207,13 +209,17 @@ describe('S3 a service and its tabs', () => {
     expect(items[1]?.querySelector('.dz-tag')).toBeNull();
   });
 
-  it('history (K6): uptime, 91 cells, legend and the events', async () => {
+  it('history (K6): uptime, 90 cells, legend and the events', async () => {
     await openOne();
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText(/99,93\s?% за 90 дней/)).toBeTruthy();
-    const map = screen.getByRole('img', { name: 'Тепловая карта за 91 дней: 3 с простоем, 2 с деградацией' });
-    expect(map.querySelectorAll('.svc-heat-cell')).toHaveLength(91);
+    const map = screen.getByRole('group', { name: /Тепловая карта за 90 дней: 3 с простоем, 2 с деградацией/ });
+    expect(map.querySelectorAll('.svc-heat-cell')).toHaveLength(90);
     expect(map.querySelectorAll('.svc-heat-down')).toHaveLength(3);
+    // every day is read on its own, not only by a tooltip; the first day (Friday, 4 Sep) is padded to its weekday
+    expect(within(map).getAllByRole('img', { name: /простой/ })).toHaveLength(3);
+    expect(map.querySelectorAll('.svc-heat-pad')).toHaveLength(4);
+    expect(screen.getByText('нет данных', { selector: '.svc-legend-item' })).toBeTruthy();
     const events = screen.getByRole('list', { name: 'События сервиса' });
     expect(within(events).getAllByRole('listitem')).toHaveLength(4);
     expect(events.textContent).toContain('14 мин');
@@ -277,10 +283,10 @@ describe('S3 a service and its tabs', () => {
     await openOne({ role: 'viewer' });
     expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
     cleanup();
-    await openOne({ role: 'engineer', unrestrictedScope: false, environments: [{ id: 'e-prod', key: 'production', name: 'production' }] });
+    await openOne({ role: 'engineer', unrestrictedScope: false, environments: [{ id: PROD.id, key: 'production', name: 'production' }] });
     expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
     cleanup();
-    await openOne({ role: 'engineer', unrestrictedScope: false, environments: [{ id: 'e-prod', key: 'production', name: 'production' }, { id: 'e-stage', key: 'staging', name: 'staging' }] });
+    await openOne({ role: 'engineer', unrestrictedScope: false, environments: [{ id: PROD.id, key: 'production', name: 'production' }, { id: STAGE.id, key: 'staging', name: 'staging' }] });
     expect(await screen.findByRole('button', { name: 'Изменить' })).toBeTruthy();
   });
 });
@@ -340,8 +346,8 @@ describe('S5 the wizard', () => {
     type(addr('production'), 'https://push.padelapp.club/api');
     expect(await screen.findByText('проверяем…')).toBeTruthy();
     await screen.findByText('доступен · 24 мс', {}, SLOW);
-    expect(source.calls.probes).toEqual([{ kind: 'tcp', config: { host: 'push.padelapp.club', port: 443 }, env_id: 'e-prod', run_from: 'fra' }]);
-    type(addr('staging'), 'push-down.internal:5432');
+    expect(source.calls.probes).toEqual([{ kind: 'tcp', config: { host: 'push.padelapp.club', port: 443 }, env_id: PROD.id, run_from: 'fra' }]);
+    type(addr('staging'), 'push-down.example:5432');
     expect(await screen.findByText('не отвечает', {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/проверять будет агент/)).toBeTruthy();
     type(nameBox(), 'push');
@@ -381,7 +387,7 @@ describe('S5 the wizard', () => {
       name: 'push notifications',
       type: 'postgres',
       owner_team: 'Backend',
-      envs: [{ env_id: 'e-prod', base_url: 'pg.example:6432', enabled: true }],
+      envs: [{ env_id: PROD.id, base_url: 'pg.example:6432', enabled: true }],
     });
     expect((source.calls.creates[0]?.key ?? '').length).toBeGreaterThanOrEqual(8);
     await waitFor(() => { expect(app.app.router.state.location.pathname).toMatch(/^\/services\/00000000-/); });
@@ -397,7 +403,7 @@ describe('S5 the wizard', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'staging' }));
     submit();
     await waitFor(() => { expect(source.calls.creates).toHaveLength(1); });
-    expect(source.calls.creates[0]?.request.envs).toEqual([{ env_id: 'e-stage', base_url: null, enabled: true }]);
+    expect(source.calls.creates[0]?.request.envs).toEqual([{ env_id: STAGE.id, base_url: null, enabled: true }]);
   });
 
   it('an unknown outcome says it may be saved, refreshes, and the retry keeps the Idempotency-Key', async () => {
@@ -443,7 +449,7 @@ describe('S5 the wizard', () => {
   });
 
   it('a limited member is offered only their own environments', async () => {
-    await renderServices(make(), { role: 'engineer', unrestrictedScope: false, environments: [{ id: 'e-stage', key: 'staging', name: 'staging' }] }, '/probe/new');
+    await renderServices(make(), { role: 'engineer', unrestrictedScope: false, environments: [{ id: STAGE.id, key: 'staging', name: 'staging' }] }, '/probe/new');
     await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
     expect(screen.queryByRole('textbox', { name: 'Адрес в окружении production' })).toBeNull();
     expect(addr('staging')).toBeTruthy();
@@ -454,5 +460,83 @@ describe('S5 the wizard', () => {
     await screen.findByRole('heading', { name: 'What kind of service is it?', level: 1 });
     expect(screen.getByRole('button', { name: 'Next: endpoints' })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Address in production' })).toBeTruthy();
+  });
+});
+
+describe('review fixes', () => {
+  async function openOne(options: FakeOptions = {}) {
+    await renderServices(make(options), OWNER, `/probe/${GATEWAY?.id ?? ''}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+  }
+  const base = { severity: 'critical', intervalS: 30, http: null, stats: null, cert: null, ssl: null } as const;
+
+  it('Q-62: a check without environments stays in the list, tagged "not running", in endpoints and in SSL', async () => {
+    const checks = {
+      [GATEWAY?.id ?? '']: [
+        { ...base, id: 'h1', kind: 'http', envIds: [], http: { method: 'GET', path: '/old', status: '200', jsonPath: null, equals: null, maxMs: null } },
+        { ...base, id: 'h2', kind: 'http', envIds: [STAGE.id], http: { method: 'GET', path: '/stage-only', status: '200', jsonPath: null, equals: null, maxMs: null } },
+        { ...base, id: 's1', kind: 'ssl', envIds: [], ssl: { host: 'old.example', port: 443, warnDays: 14, critDays: 3 } },
+      ],
+    };
+    await openOne({ checks });
+    const table = await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(table.textContent).toContain('/old');
+    expect(table.textContent).toContain('не запускается');
+    expect(table.textContent).not.toContain('/stage-only');
+    fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
+    const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
+    expect(list.textContent).toContain('old.example');
+    expect(list.textContent).toContain('не запускается');
+  });
+
+  it('SSL: the threshold is strict "less than": exactly the warning days left is still fine', async () => {
+    const at = (days: number) => ({ ...base, intervalS: 21600, envIds: null, kind: 'ssl', ssl: { host: 'a.example', port: 443, warnDays: 14, critDays: 3 }, cert: { issuer: null, expiresAt: new Date(Date.now() + days * 86_400_000 + 3_600_000).toISOString() } });
+    await openOne({ checks: { [GATEWAY?.id ?? '']: [{ ...at(14), id: 'a' }, { ...at(13), id: 'b' }, { ...at(3), id: 'c' }, { ...at(2), id: 'd' }] } });
+    fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
+    const items = within(await screen.findByRole('list', { name: 'Сертификаты сервиса' })).getAllByRole('listitem');
+    expect(items.map((i) => i.querySelector('.dz-tag')?.textContent)).toEqual(['в порядке', 'скоро истечёт', 'скоро истечёт', 'критично']);
+  });
+
+  it('the wizard never sends an internal address to the cloud probe', async () => {
+    const source = make();
+    await renderServices(source, OWNER, '/probe/new');
+    await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
+    const box = screen.getByRole<HTMLInputElement>('textbox', { name: 'Адрес в окружении production' });
+    for (const internal of ['http://a.example', 'localhost:5432', 'db.internal', 'a_b.example', '10.0.0.5', '[::1]:80', '2001:db8::1', 'printer.local', 'redis']) {
+      type(box, internal);
+      expect(await screen.findByText('адрес внутренний — его проверит агент')).toBeTruthy();
+    }
+    await new Promise((resolve) => setTimeout(resolve, PROBE_DELAY_MS + 300));
+    expect(source.calls.probes).toHaveLength(0);
+    // an internal address may still be saved: an agent checks it
+    type(screen.getByRole('textbox', { name: /Название/ }), 'internal-db');
+    type(box, 'db.internal:5432');
+    fireEvent.click(screen.getByRole('button', { name: 'Дальше: эндпоинты' }));
+    await waitFor(() => { expect(source.calls.creates).toHaveLength(1); });
+  });
+
+  it('a stale probe answer is never shown for the address that replaced it', async () => {
+    const source = make({ probeDelayMs: (host) => (host === 'slow.example' ? 900 : 0) });
+    await renderServices(source, OWNER, '/probe/new');
+    await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
+    const box = screen.getByRole<HTMLInputElement>('textbox', { name: 'Адрес в окружении production' });
+    type(box, 'slow.example');
+    await waitFor(() => { expect(source.calls.probes).toHaveLength(1); }, SLOW);
+    type(box, 'b-down.example');
+    expect(await screen.findByText('не отвечает', {}, SLOW)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(screen.queryByText(/доступен/)).toBeNull();
+    expect(screen.getByText('не отвечает')).toBeTruthy();
+  });
+
+  it('the wizard sends nothing when the contract would refuse the request', async () => {
+    const source = make();
+    await renderServices(source, { role: 'engineer', environments: [{ id: 'not-a-uuid', key: 'production', name: 'production' }] }, '/probe/new');
+    await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
+    type(screen.getByRole('textbox', { name: /Название/ }), 'push');
+    type(screen.getByRole('textbox', { name: 'Адрес в окружении production' }), 'push.example');
+    fireEvent.click(screen.getByRole('button', { name: 'Дальше: эндпоинты' }));
+    expect(await screen.findByText('Не получилось сохранить')).toBeTruthy();
+    expect(source.calls.creates).toHaveLength(0);
   });
 });

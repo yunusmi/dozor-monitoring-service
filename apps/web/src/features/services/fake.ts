@@ -25,6 +25,8 @@ export interface FakeOptions {
   history?: Readonly<Record<string, HistoryRecord>>;
   /** Decides a probe; default: a host ending in `.internal` or containing `down` does not answer. */
   reachable?: (host: string, port: number) => boolean;
+  /** Milliseconds a probe takes, by host (to make an answer arrive late). */
+  probeDelayMs?: (host: string) => number;
   /** Fixed "now" so that the certificate days are the same in every run. */
   now?: Date;
 }
@@ -32,8 +34,8 @@ export interface FakeOptions {
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const STAMP = '2026-11-01T10:00:00.000Z';
 export const FAKE_ENVS: readonly { id: string; key: string }[] = [
-  { id: 'e-prod', key: 'production' },
-  { id: 'e-stage', key: 'staging' },
+  { id: '00000000-0000-4000-8000-0000000000e1', key: 'production' },
+  { id: '00000000-0000-4000-8000-0000000000e2', key: 'staging' },
 ];
 
 const HOST: Readonly<Record<string, string>> = { production: '', staging: 'stage.', development: 'dev.' };
@@ -90,12 +92,12 @@ export function sampleChecks(now: Date = new Date()): Record<string, CheckRow[]>
 }
 
 export function sampleHistory(): HistoryRecord {
-  const down = [88, 82, 70];
+  const down = [87, 81, 69];
   const degraded = [60, 45];
-  const start = Date.parse('2026-09-03T00:00:00Z');
+  const start = Date.parse('2026-09-04T00:00:00Z');
   return {
     uptime90d: 99.93,
-    days: Array.from({ length: 91 }, (_, i) => ({
+    days: Array.from({ length: 90 }, (_, i) => ({
       date: new Date(start + i * 86_400_000).toISOString().slice(0, 10),
       state: down.includes(i) ? 'down' : degraded.includes(i) ? 'degraded' : 'up',
       uptime: down.includes(i) ? 97.1 : degraded.includes(i) ? 99.4 : 100,
@@ -192,6 +194,8 @@ export function createFakeServicesSource(initial?: readonly ServiceRow[], option
     async probe(request): Promise<ProbeAnswer> {
       calls.probes.push(request);
       await gate('probe');
+      const late = options.probeDelayMs?.(request.config.host) ?? 0;
+      if (late > 0) await new Promise((resolve) => setTimeout(resolve, late));
       const ok = reachable(request.config.host, request.config.port);
       return {
         ok,

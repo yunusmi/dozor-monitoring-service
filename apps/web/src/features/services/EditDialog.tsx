@@ -8,7 +8,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { cleanName, nameProblem, ownerProblem } from './nameRules';
 import { messages } from './messages';
-import type { ServiceRecord } from './contract';
+import { updateRequestIsValid, type ServiceRecord } from './contract';
 import type { ServiceRow, ServicesSource } from './source';
 import { failureText, readServerProblem, useRefreshServices, type ServerProblem } from './useServices';
 
@@ -53,6 +53,10 @@ export function EditDialog({ source, target, existing, onClose, onDone }: EditDi
     e.preventDefault();
     setSubmitted(true);
     if (mutation.isPending || nameError !== null || ownerError !== null || unchanged) return;
+    if (!updateRequestIsValid({ name: cleanName(name), owner_team: ownerClean === '' ? null : ownerClean })) {
+      setServer({ kind: 'other' });
+      return;
+    }
     setServer(null);
     mutation.mutate();
   };

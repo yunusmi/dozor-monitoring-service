@@ -83,12 +83,16 @@ export type ServerProblem =
   | { kind: 'unknown' }
   | { kind: 'other' };
 
+const UNKNOWN_CODES: readonly string[] = ['idempotency_conflict', 'idempotency_in_progress'];
 const FORBIDDEN_CODES: readonly string[] = ['forbidden', 'env_scope_denied', 'insufficient_scope'];
 
 /** What a failed write means for the form. The code decides, never the message text. */
 export function readServerProblem(error: unknown): ServerProblem {
   if (error instanceof ApiError) {
-    if (error.code === 'conflict') return { kind: 'conflict', field: 'name' };
+    // a conflict is a field error only when the server names the field
+    if (error.code === 'conflict') return error.field === 'name' ? { kind: 'conflict', field: 'name' } : { kind: 'other' };
+    // the same key was used for another body, or the first attempt is still running: an earlier attempt may already be saved
+    if (UNKNOWN_CODES.includes(error.code)) return { kind: 'unknown' };
     if (FORBIDDEN_CODES.includes(error.code) || error.status === 403) return { kind: 'forbidden' };
     if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408) return { kind: 'unknown' };
     return { kind: 'other' };

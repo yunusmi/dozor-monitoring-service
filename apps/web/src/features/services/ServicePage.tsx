@@ -21,12 +21,13 @@ import './services.css';
 type TabId = 'endpoints' | 'deps' | 'ssl' | 'history';
 
 /** S3 with its tabs (K4 SSL, K6 history). `serviceId` and `source` are explicit parameters of the API: tests bring both. */
-export function ServiceView({ source, serviceId }: { source: ServicesSource; serviceId: string }) {
+export function ServiceView({ source, serviceId, now }: { source: ServicesSource; serviceId: string; now?: Date }) {
   const t = messages.useT();
   const { company, environment } = useSession();
   const envId = environment?.id ?? null;
   const query = useService(source, serviceId, envId);
   const all = useAllServices(source, query.isSuccess);
+  const [clock] = useState(() => now ?? new Date());
   const [tab, setTab] = useState<TabId>('endpoints');
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState('');
@@ -79,7 +80,7 @@ export function ServiceView({ source, serviceId }: { source: ServicesSource; ser
         items={[
           { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} /> },
           { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
-          { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} /> },
+          { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} now={clock} /> },
           { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} envId={envId} /> },
         ]}
       />

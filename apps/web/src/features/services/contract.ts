@@ -1,7 +1,7 @@
 // The only file of this feature that imports @dozor/contracts (services, checks, common). Everything else imports from here.
 import { Page, SERVICE_TYPES, list, toClient } from '@dozor/contracts/common';
-import { Check, TestCheckResponse } from '@dozor/contracts/checks';
-import { BaseUrl, CreateServiceRequest, Service } from '@dozor/contracts/services';
+import { Check, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
+import { BaseUrl, CreateServiceRequest, Service, UpdateServiceRequest } from '@dozor/contracts/services';
 
 const CLIENT_SERVICE = toClient(Service);
 const CLIENT_SERVICE_PAGE = toClient(Page(Service));
@@ -129,6 +129,11 @@ export const nameIsValid = (v: string): boolean => CreateServiceRequest.shape.na
 /** An owner team as the contract wants it (1-80 characters). */
 export const ownerIsValid = (v: string): boolean => CreateServiceRequest.shape.owner_team.safeParse(v).success;
 export const baseUrlIsValid = (v: string): boolean => BaseUrl.safeParse(v).success;
+
+/** The last word before sending: the contract's own schemas. A failure is a client error and nothing is sent. */
+export const createRequestIsValid = (r: unknown): boolean => CreateServiceRequest.safeParse(r).success;
+export const updateRequestIsValid = (r: unknown): boolean => UpdateServiceRequest.safeParse(r).success;
+export const probeRequestIsValid = (r: unknown): boolean => TestCheckRequest.safeParse(r).success;
 
 export interface CreateEnvInput {
   readonly env_id: string;

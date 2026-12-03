@@ -26,7 +26,7 @@ import {
  *   4. An SSL check row may carry `cert: {issuer, expires_at}` (the certificate last seen by the check) for K4. The days left are
  *      computed in the browser from `expires_at`. A missing `cert` is "no reading yet", never "valid".
  *   5. `GET /services/{id}/history?env=<id>` -> `{uptime_90d, days[{date, state, uptime}], incidents[{id, title, started_at, duration_s, kind}]}`
- *      for K6: `state` is "up", "degraded", "down" or "none" (no data), at most 91 days, newest last; `kind` is "incident", "degradation" or
+ *      for K6: `date` is a UTC calendar day `YYYY-MM-DD` (uptime_daily is UTC, Q-62), each date at most once; `state` is "up", "degraded", "down" or "none" (no data), at most 90 days kept (the newest), a missing day is drawn as "no data"; `kind` is "incident", "degradation" or
  *      "maintenance". `uptime_90d` is a percentage or null.
  *   6. A service that exists in an environment has an entry in `envs`; an environment without an entry means "not used there". The wizard
  *      sends an entry only for an environment whose address was typed (types without an address: every chosen environment with
@@ -167,17 +167,28 @@ export function parseCheckRows(raw: unknown): CheckRow[] {
   });
 }
 
-const MAX_HISTORY_DAYS = 91;
+/** The window of K6 is the one of `uptime_90d`: the newest 90 days. */
+const MAX_HISTORY_DAYS = 90;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** `YYYY-MM-DD` that is a real calendar date. */
+function isCalendarDate(v: string): boolean {
+  if (!DATE_ONLY.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
 const STATES: readonly string[] = ['up', 'degraded', 'down', 'none'];
 const KINDS: readonly string[] = ['incident', 'degradation', 'maintenance'];
 
 export function parseHistory(raw: unknown): HistoryRecord {
   if (!isRecord(raw) || !Array.isArray(raw['days']) || !Array.isArray(raw['incidents'])) throw new TypeError('history: the answer is not readable');
   const days: HistoryDay[] = (raw['days'] as unknown[]).map((d) => {
-    if (!isRecord(d) || typeof d['date'] !== 'string' || typeof d['state'] !== 'string' || !STATES.includes(d['state'])) throw new TypeError('history: a day is not readable');
+    if (!isRecord(d) || typeof d['date'] !== 'string' || !isCalendarDate(d['date']) || typeof d['state'] !== 'string' || !STATES.includes(d['state'])) throw new TypeError('history: a day is not readable');
     const uptime = d['uptime'];
     return { date: d['date'], state: d['state'] as HistoryState, uptime: typeof uptime === 'number' && uptime >= 0 && uptime <= 100 ? uptime : null };
   });
+  if (new Set(days.map((d) => d.date)).size !== days.length) throw new TypeError('history: a date repeats');
+  days.sort((a, b) => (a.date < b.date ? -1 : 1));
   const incidents: HistoryEvent[] = (raw['incidents'] as unknown[]).map((e) => {
     if (!isRecord(e) || typeof e['id'] !== 'string' || typeof e['title'] !== 'string' || typeof e['started_at'] !== 'string' || Number.isNaN(Date.parse(e['started_at']))) {
       throw new TypeError('history: an event is not readable');

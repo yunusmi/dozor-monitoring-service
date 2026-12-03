@@ -2310,15 +2310,17 @@
       "owns": [
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "QR pairing",
         "notifications only on shift",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; orchestrator in the worktree: lint and tsc clean, 33 profile tests green; implementer: 661 web tests, build ok, dist grep 0"
+      ],
+      "review": "accepted in round 2; dirty-field overwrite in T-125",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -4425,7 +4427,8 @@
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
         "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
-        "tests"
+        "tests",
+        "profile form: a changed refetch overwrites only fields that are not dirty (compare with the previous stored value), with a test (T-066 review round 2)"
       ],
       "evidence": [],
       "review": null,
@@ -4452,6 +4455,34 @@
         "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
         "a public http:// address is labelled agent-only, not internal",
         "the SSL boundary UI test uses the now prop"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-127",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web overview: review round 2 minors (found during the T-038 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-038"
+      ],
+      "owns": [
+        "apps/web/src/features/overview/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
+        "the unknown-role and CTA tests assert exact names",
+        "useOnline exported through app/public replaces the local copy (needs app/public in owns or a T-115 item)",
+        "EN durations compact like MTTA",
+        "the search test name fixed"
       ],
       "evidence": [],
       "review": null,

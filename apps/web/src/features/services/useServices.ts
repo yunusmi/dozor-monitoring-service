@@ -1,0 +1,110 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
+import { ApiError, isAbort, isApiError, queryKey, useSession } from '../../app/public';
+import type { CheckRow, HistoryRecord, ServiceRow, ServicesSource } from './source';
+
+/** A refusal (4xx) is final; only a flaky network or a 5xx is worth one more try. An abort is not a failure. */
+export const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
+
+export const isForbidden = (error: unknown): boolean => isApiError(error) && (error.status === 403 || error.code === 'forbidden');
+
+/** The scope of services: `['dozor', org, env | 'all', 'services', ...]`. A list of one environment carries its id, so a switch of the environment refetches. */
+export function useServicesScope(envId: string | null) {
+  const { company } = useSession();
+  const orgId = company?.id ?? '';
+  return useMemo(() => ({ orgId, envId }), [orgId, envId]);
+}
+
+export function useServiceList(source: ServicesSource, envId: string | null, enabled = true) {
+  const scope = useServicesScope(envId);
+  return useQuery({
+    queryKey: queryKey(scope, 'services', 'list'),
+    queryFn: ({ signal }): Promise<readonly ServiceRow[]> => source.list(envId, signal),
+    enabled,
+    retry: retryOnce,
+  });
+}
+
+/** Every service the member may see, in no environment filter (names for dependencies and the uniqueness check). */
+export function useAllServices(source: ServicesSource, enabled = true) {
+  const scope = useServicesScope(null);
+  return useQuery({
+    queryKey: queryKey(scope, 'services', 'list'),
+    queryFn: ({ signal }): Promise<readonly ServiceRow[]> => source.list(null, signal),
+    enabled,
+    retry: retryOnce,
+  });
+}
+
+export function useService(source: ServicesSource, id: string, envId: string | null) {
+  const scope = useServicesScope(envId);
+  return useQuery({
+    queryKey: queryKey(scope, 'services', 'one', id),
+    queryFn: ({ signal }): Promise<ServiceRow> => source.get(id, signal),
+    retry: retryOnce,
+  });
+}
+
+export function useCheckList(source: ServicesSource, id: string, envId: string | null, enabled: boolean) {
+  const scope = useServicesScope(envId);
+  return useQuery({
+    queryKey: queryKey(scope, 'checks', 'list', id),
+    queryFn: ({ signal }): Promise<readonly CheckRow[]> => source.checks(id, envId, signal),
+    enabled,
+    retry: retryOnce,
+  });
+}
+
+export function useHistory(source: ServicesSource, id: string, envId: string | null, enabled: boolean) {
+  const scope = useServicesScope(envId);
+  return useQuery({
+    queryKey: queryKey(scope, 'services', 'history', id),
+    queryFn: ({ signal }): Promise<HistoryRecord> => source.history(id, envId, signal),
+    enabled,
+    retry: retryOnce,
+  });
+}
+
+/** Refreshes every services query of the company (all environments): a change to one service shows in every list that holds it. */
+export function useRefreshServices(): () => Promise<void> {
+  const client = useQueryClient();
+  const { company } = useSession();
+  const orgId = company?.id ?? '';
+  return useCallback(
+    () => client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'services' || q.queryKey[3] === 'checks') }),
+    [client, orgId],
+  );
+}
+
+export type ServerProblem =
+  | { kind: 'conflict'; field: 'name' }
+  | { kind: 'forbidden' }
+  /** The outcome is not known (no answer, 5xx, 408, an unreadable 2xx): the change may already be saved. Never say "not accepted". */
+  | { kind: 'unknown' }
+  | { kind: 'other' };
+
+const UNKNOWN_CODES: readonly string[] = ['idempotency_conflict', 'idempotency_in_progress'];
+const FORBIDDEN_CODES: readonly string[] = ['forbidden', 'env_scope_denied', 'insufficient_scope'];
+
+/** What a failed write means for the form. The code decides, never the message text. */
+export function readServerProblem(error: unknown): ServerProblem {
+  if (error instanceof ApiError) {
+    // a conflict is a field error only when the server names the field
+    if (error.code === 'conflict') return error.field === 'name' ? { kind: 'conflict', field: 'name' } : { kind: 'other' };
+    // the same key was used for another body, or the first attempt is still running: an earlier attempt may already be saved
+    if (UNKNOWN_CODES.includes(error.code)) return { kind: 'unknown' };
+    if (FORBIDDEN_CODES.includes(error.code) || error.status === 403) return { kind: 'forbidden' };
+    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408) return { kind: 'unknown' };
+    return { kind: 'other' };
+  }
+  // a network error, a timeout, a thrown parse error: no definite answer from the server
+  return { kind: 'unknown' };
+}
+
+type Translate = (key: 'saveFailedTitle' | 'saveFailedText' | 'forbiddenText' | 'maybeSavedTitle' | 'maybeSavedText') => string;
+
+/** The banner for a problem that is not a field error: a refusal, no right, or an outcome nobody knows. */
+export function failureText(problem: ServerProblem, t: Translate): { title: string; text: string } {
+  if (problem.kind === 'unknown') return { title: t('maybeSavedTitle'), text: t('maybeSavedText') };
+  return { title: t('saveFailedTitle'), text: problem.kind === 'forbidden' ? t('forbiddenText') : t('saveFailedText') };
+}

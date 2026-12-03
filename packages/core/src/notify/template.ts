@@ -1,4 +1,4 @@
-import { capCodePoints, firstUnsafe, isBlank, stripUnsafe } from './sanitize.ts';
+import { capCodePoints, firstUnsafe, isBlank, stripLeadingBlank, stripUnsafe } from './sanitize.ts';
 import { isValidInstant, isValidTimeZone, localParts } from './tz.ts';
 
 // Safe message templates (mockup N5): `{{path}}`, `{{path | filter}}`, sections `{{#path}}...{{/path}}`.
@@ -66,7 +66,8 @@ export type TemplateErrorCode =
   | 'template.html.bad_entity'
   | 'template.render.bad_time_zone'
   | 'template.render.telegram_limit'
-  | 'template.render.filter_input';
+  | 'template.render.filter_input'
+  | 'template.render.value_cut';
 
 export interface TemplateError {
   readonly code: TemplateErrorCode;
@@ -326,7 +327,11 @@ export interface RenderOptions extends ValidateOptions {
    * At least MIN_RENDER_LIMIT.
    */
   readonly limit: number;
-  /** Longest value of one variable in code points; longer values are cut with an ellipsis. */
+  /**
+   * Longest value of one variable in code points; longer values are cut with an ellipsis and reported as `template.render.value_cut`.
+   * The read cap wins: of one value never more than MAX_VALUE_SOURCE_LENGTH (50,000) UTF-16 units are read, so a larger
+   * maxValueLength does not give a longer value.
+   */
   readonly maxValueLength: number;
 }
 
@@ -361,15 +366,23 @@ export interface RenderWork {
   escaped: number;
 }
 
-function valueText(raw: TemplateValue, maxValueLength: number, work: RenderWork): string {
+interface ValueText {
+  readonly text: string;
+  readonly cut: boolean;
+}
+
+function valueText(raw: TemplateValue, maxValueLength: number, work: RenderWork): ValueText {
   if (typeof raw === 'string') {
     const read = raw.slice(0, Math.min(MAX_VALUE_SOURCE_LENGTH, maxValueLength * VALUE_SOURCE_FACTOR));
     work.sanitized += read.length;
-    const text = stripUnsafe(read, true);
-    return capCodePoints(raw.length > read.length ? `${text}…` : text, maxValueLength);
+    // invisible leading characters go before the cap: they must not use up the room of the visible text
+    const clean = stripLeadingBlank(stripUnsafe(read, true));
+    const unread = raw.length > read.length;
+    const text = capCodePoints(unread ? `${clean}…` : clean, maxValueLength);
+    return { text, cut: unread || text !== clean };
   }
-  if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
-  return '';
+  if (typeof raw === 'number' || typeof raw === 'boolean') return { text: String(raw), cut: false };
+  return { text: '', cut: false };
 }
 
 interface PreparedValue {
@@ -385,6 +398,8 @@ interface RenderState {
   readonly work: RenderWork;
   /** Values by path, so that a variable costs its size once however often the template repeats it. */
   readonly prepared: Map<string, PreparedValue>;
+  /** Variables already reported (one problem per variable and kind, however often the template repeats it). */
+  readonly reported: Set<string>;
   out: string;
   /** The size bound was reached: the rest of the template was not rendered. */
   full: boolean;
@@ -396,6 +411,13 @@ const MAX_ESCAPED = 6;
 function prepare(text: string, s: RenderState): PreparedValue {
   s.work.escaped += text.length;
   return { text, escaped: s.escape(text) };
+}
+
+function report(s: RenderState, code: 'template.render.filter_input' | 'template.render.value_cut', n: { path: string; index: number }, name: string): void {
+  const key = `${code}:${n.path}`;
+  if (s.reported.has(key)) return;
+  s.reported.add(key);
+  s.problems.push({ code, index: n.index, name });
 }
 
 function renderNodes(nodes: readonly Node[], ctx: TemplateContext, s: RenderState): void {
@@ -412,17 +434,20 @@ function renderNodes(nodes: readonly Node[], ctx: TemplateContext, s: RenderStat
       const raw = Object.hasOwn(ctx, n.path) ? ctx[n.path] : undefined;
       let value = s.prepared.get(n.path);
       if (!value) {
-        value = prepare(valueText(raw, s.maxValueLength, s.work), s);
+        const v = valueText(raw, s.maxValueLength, s.work);
+        value = prepare(v.text, s);
         s.prepared.set(n.path, value);
+        if (v.cut) report(s, 'template.render.value_cut', n, n.path);
       }
       const filter = n.filters[0];
       if (filter !== undefined && raw !== undefined && raw !== null) {
         const f = applyFilter(filter, raw, s.timeZone);
-        if (f === null) s.problems.push({ code: 'template.render.filter_input', index: n.index, name: filter });
+        if (f === null) report(s, 'template.render.filter_input', n, filter);
         if (f !== null) value = prepare(f, s);
       }
       if (value.escaped.length > room) {
         s.full = true;
+        report(s, 'template.render.value_cut', n, n.path);
         value = prepare(capCodePoints(value.text, Math.floor(room / MAX_ESCAPED)), s);
       }
       s.out += value.escaped;
@@ -605,6 +630,7 @@ export function renderTemplate(
     problems,
     work,
     prepared: new Map(),
+    reported: new Set(),
     out: '',
     full: false,
   };

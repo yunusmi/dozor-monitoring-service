@@ -3916,6 +3916,33 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-077",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: css-order unlinked check matches only real kit rules (found during the T-107 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-107"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
+        ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
+        "tests for decodeSource with a Uint8Array source and for a base-prefixed href",
+        "the comment says any linked stylesheet outside the bundle fails the build on purpose"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

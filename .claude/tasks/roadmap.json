@@ -1502,7 +1502,8 @@
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
-        "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web"
+        "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web",
+        "service deps: PATCH /services/{id}/deps/{to} (or If-Match/ETag on PUT deps) to confirm one edge without a lost update; the server never filters deps by the reader scope (Q-58), so a read-modify-write cannot delete unseen deps (T-076 review); GET /checks/not-running (checks without an agent or environment, Q-62) as the web assumed"
       ],
       "evidence": [],
       "review": null,
@@ -3392,7 +3393,8 @@
         "two independent regional contours",
         "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)",
         "helm lint, helm template (allowCidrs empty and set; region and url both or none; token.value; networkPolicy.enabled; ca.existingSecret) and kubeconform of infra/agent/helm in CI; openssl verify of a real release (T-075 review)",
-        "infra/agent/README: bash fences for read -s and <(...); the Linux run command uses DOZOR_REGION; values.yaml notes NodeLocal DNSCache, OpenShift DNS (port 5353), and that empty dns labels widen the rule (T-075 review round 2)"
+        "infra/agent/README: bash fences for read -s and <(...); the Linux run command uses DOZOR_REGION; values.yaml notes NodeLocal DNSCache, OpenShift DNS (port 5353), and that empty dns labels widen the rule (T-075 review round 2)",
+        "infra/agent/README: the token step is a separate command that works in bash and zsh (no single pasted block starting with read -s; T-076 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4458,7 +4460,8 @@
         "the tab title counter and the icon from M13",
         "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
         "tests",
-        "profile form: a changed refetch overwrites only fields that are not dirty (compare with the previous stored value), with a test (T-066 review round 2)"
+        "profile form: a changed refetch overwrites only fields that are not dirty (compare with the previous stored value), with a test (T-066 review round 2)",
+        "move the helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, the list error state) into app/public or a shared feature helper (T-076 review)"
       ],
       "evidence": [],
       "review": null,

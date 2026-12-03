@@ -1,0 +1,35 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useApi, useSession } from '../../app/public';
+import { createHttpServicesSource, type ServicesSource } from './source';
+
+/** Demo mode (`vite --mode demo`) has no API: it brings the fake source. A production build never reaches that branch (the constant is false, the import is dropped). */
+const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+
+// one fake per set of environments, shared by the three screens, so that a service created in the wizard shows in the list
+const demoSources = new Map<string, Promise<ServicesSource>>();
+
+function demoSource(envs: readonly { readonly id: string; readonly key: string }[]): Promise<ServicesSource> {
+  const key = envs.map((e) => e.id).join(',');
+  let found = demoSources.get(key);
+  if (found === undefined) {
+    found = import('./fake').then((m) => m.createFakeServicesSource(undefined, { envs }));
+    demoSources.set(key, found);
+  }
+  return found;
+}
+
+/** The source of the screens: HTTP in the app, the fake in demo mode (null for a moment while it loads). */
+export function useServicesSource(): ServicesSource | null {
+  const api = useApi();
+  const { company } = useSession();
+  const http = useMemo(() => createHttpServicesSource(api), [api]);
+  const [demo, setDemo] = useState<ServicesSource | null>(null);
+  const envs = company?.environments;
+  useEffect(() => {
+    if (!DEMO) return undefined;
+    let alive = true;
+    void demoSource(envs ?? []).then((s) => { if (alive) setDemo(s); });
+    return () => { alive = false; };
+  }, [envs]);
+  return DEMO ? demo : http;
+}

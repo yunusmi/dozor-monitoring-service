@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- demo flavor only -->
+<resources>
+    <string name="demo_title">Demo mode</string>
+    <string name="demo_hint">The data is fake. Sign in with %1$s or %2$s (code 654321), password: %3$s. Email code: 123456.</string>
+</resources>

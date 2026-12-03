@@ -4394,15 +4394,15 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "source.ts item 11 says the badge shows the lower bound, items in order",
         "escCancelledHint neutral when escalate is not allowed",
         "a test of the badge hook",
         "switch the badge to a count endpoint when Q-46 adds one"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; on main incidents tests and web tsc green",
+      "review": "orchestrator: small nit task, diff read (doc comment of the escalate prop shifted above canEscalate: cosmetic)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,

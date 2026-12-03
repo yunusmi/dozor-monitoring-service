@@ -53,7 +53,7 @@ struct APIClient: Sendable {
     }
 
     /// Builds the request without sending it (also used by tests to check headers).
-    func makeRequest(_ method: HTTPMethod, path: String, body: Data?, authorized: Bool, idempotencyKey: String?, token: String? = nil) throws -> URLRequest {
+    func makeRequest(_ method: HTTPMethod, path: String, body: Data?, authorized: Bool, idempotencyKey: String?, token knownToken: String? = nil) throws -> URLRequest {
         var base: String = baseURL.absoluteString
         while base.hasSuffix("/") { base.removeLast() }
         guard path.hasPrefix("/"), let url: URL = URL(string: base + path) else { throw APIError.invalidURL }
@@ -72,7 +72,7 @@ struct APIClient: Sendable {
             request.setValue(idempotencyKey ?? makeIdempotencyKey(), forHTTPHeaderField: "Idempotency-Key")
         }
         if authorized {
-            guard let token: String = token ?? accessToken(), !token.isEmpty else { throw APIError.unauthenticated }
+            guard let token: String = knownToken ?? accessToken(), !token.isEmpty else { throw APIError.unauthenticated }
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         }
         return request

@@ -1,0 +1,45 @@
+/* S1 and the copy dialog. Kit tokens only. Healthy is grey and quiet; the accent marks what needs attention (open incidents, addresses to edit). */
+.env-page { display: flex; flex-direction: column; gap: 16px; max-width: 880px; }
+.env-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.env-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.env-heading { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: normal; }
+.env-heading:focus-visible { outline-offset: 4px; }
+.env-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.env-quiet { margin: 0; font-size: 13px; color: var(--color-neutral-400); }
+.env-notice { min-height: 1.4em; margin: 0; font-size: 13px; color: var(--color-neutral-300); }
+.env-mono { font-family: var(--font-mono); }
+.env-empty { max-width: 560px; }
+
+.env-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: var(--radius-lg); background: var(--color-surface); }
+.env-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 14px 18px; border-bottom: 1px solid var(--color-neutral-800); }
+.env-row:last-child { border-bottom: 0; }
+.env-row-main { display: flex; flex: 1 1 220px; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
+.env-row-name { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.env-row-key { font-size: 12px; color: var(--color-neutral-400); }
+.env-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13px; color: var(--color-neutral-300); }
+.env-row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+
+.env-form { display: flex; flex-direction: column; gap: 14px; }
+.env-group { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.env-group legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
+.env-rule { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.env-flag-hint { margin: -4px 0 0 28px; font-size: 12px; }
+.env-lost { margin: 0 0 12px; padding-left: 20px; font-size: 14px; color: var(--color-neutral-300); }
+.env-lost li + li { margin-top: 4px; }
+
+.env-copy-dialog { width: min(720px, calc(100vw - 32px)); }
+.env-preview { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-neutral-800); }
+.env-preview-title { margin: 0; font-size: 14px; font-weight: 500; }
+.env-preview-status { min-height: 1.3em; font-size: 12px; color: var(--color-neutral-400); }
+.env-preview-summary { margin: 0; font-size: 13px; color: var(--color-neutral-300); }
+.env-preview-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; max-height: 240px; overflow-y: auto; }
+.env-preview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--color-neutral-800); font-size: 13px; }
+.env-preview-row:last-child { border-bottom: 0; }
+.env-preview-name { flex: 0 0 120px; font-weight: 500; overflow-wrap: anywhere; }
+.env-preview-urls { flex: 1 1 260px; min-width: 0; font-size: 12px; color: var(--color-neutral-300); overflow-wrap: anywhere; }
+
+@media (max-width: 767px) {
+  .env-row-actions { margin-left: 0; width: 100%; }
+  .env-rule { grid-template-columns: 1fr; }
+  .env-preview-name { flex-basis: 100%; }
+}

@@ -164,7 +164,7 @@ test('a step is a compare-and-set: it applies once, and not after an ack, a reso
   assert.deepEqual(n.patch.expect, { sentCount: 0, acked: false, resolved: false });
   const applied = applyStepPatch(state, n.patch);
   assert.equal(applied?.sentCount, 1);
-  assert.equal(applyStepPatch(applied as EscalationState, n.patch), null); // a second worker with the same decision loses
+  assert.equal(applyStepPatch(applied, n.patch), null); // a second worker with the same decision loses
   assert.equal(applyStepPatch(acknowledge(state, t0), n.patch), null); // an ack that won the race
   assert.equal(applyStepPatch(markResolved(state, t0), n.patch), null);
 });
@@ -225,7 +225,7 @@ test('nextStep does arithmetic, it does not build the plan: reads stay constant 
     {
       get(target, key, receiver) {
         if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
-        return Reflect.get(target, key, receiver);
+        return Reflect.get(target, key, receiver) as unknown;
       },
     },
   );

@@ -1,3 +1,5 @@
+import { DAY, MINUTE, isValidTimeZone, zoneFormatter, zoneOffsetMs } from '../time/index.ts';
+
 // Time zone helpers on top of Intl (no Date.now, no Temporal). All instants are epoch milliseconds.
 
 export interface LocalParts {
@@ -22,49 +24,13 @@ export function isValidInstant(ms: unknown): ms is number {
   return typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) <= MAX_INSTANT_MS;
 }
 
-const CACHE_LIMIT = 64;
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatter(timeZone: string): Intl.DateTimeFormat {
-  // Intl falls back to the host zone for undefined: never allow that.
-  if (typeof timeZone !== 'string' || timeZone === '') throw new RangeError('time zone must be a non-empty string');
-  let f = formatters.get(timeZone);
-  if (!f) {
-    // throws RangeError for an unknown zone
-    f = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric',
-    });
-    if (formatters.size >= CACHE_LIMIT) {
-      const oldest = formatters.keys().next();
-      if (!oldest.done) formatters.delete(oldest.value);
-    }
-    formatters.set(timeZone, f);
-  }
-  return f;
-}
-
-export function isValidTimeZone(timeZone: unknown): timeZone is string {
-  if (typeof timeZone !== 'string' || timeZone === '') return false;
-  try {
-    formatter(timeZone);
-    return true;
-  } catch {
-    return false;
-  }
-}
+export { isValidTimeZone };
 
 /** Throws RangeError for an unknown zone or an instant outside the Date range. */
 export function localParts(ms: number, timeZone: string): LocalParts {
   if (!isValidInstant(ms)) throw new RangeError('instant out of range');
   const out: Record<string, number> = {};
-  for (const p of formatter(timeZone).formatToParts(ms)) {
+  for (const p of zoneFormatter(timeZone).formatToParts(ms)) {
     if (p.type !== 'literal') out[p.type] = Number(p.value);
   }
   return {
@@ -79,12 +45,9 @@ export function localParts(ms: number, timeZone: string): LocalParts {
 
 /** Offset of the zone from UTC at the instant, in ms (local - utc). */
 export function offsetMs(ms: number, timeZone: string): number {
-  const p = localParts(ms, timeZone);
-  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  if (!isValidInstant(ms)) throw new RangeError('instant out of range');
+  return zoneOffsetMs(ms, timeZone);
 }
-
-const DAY = 86_400_000;
-const MINUTE = 60_000;
 
 /**
  * Every instant at which the wall clock of the zone shows the date and time, ascending.

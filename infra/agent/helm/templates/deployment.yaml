@@ -1,0 +1,123 @@
+{{- include "dozor-agent.validate" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "dozor-agent.fullname" . }}
+  labels:
+    {{- include "dozor-agent.labels" . | nindent 4 }}
+spec:
+  # one agent per name: two replicas would connect twice with the same token
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "dozor-agent.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dozor-agent.labels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: {{ if .Values.image.digest }}{{ printf "%s@%s" .Values.image.repository .Values.image.digest }}{{ else }}{{ printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}{{ end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop: ["ALL"]
+          env:
+            {{- if .Values.region }}
+            - name: DOZOR_REGION
+              value: {{ .Values.region | quote }}
+            {{- end }}
+            {{- if .Values.url }}
+            - name: DOZOR_URL
+              value: {{ .Values.url | quote }}
+            {{- end }}
+            # the token is a file, never an env value
+            - name: DOZOR_TOKEN_FILE
+              value: {{ printf "/var/run/dozor/token/%s" .Values.token.key | quote }}
+            - name: DOZOR_ALLOW_CIDRS
+              value: {{ join "," .Values.allowCidrs | quote }}
+            {{- if .Values.denyCidrs }}
+            - name: DOZOR_DENY_CIDRS
+              value: {{ join "," .Values.denyCidrs | quote }}
+            {{- end }}
+            - name: AGENT_NAME
+              # the pod name changes on every rollout: the default is the stable release name
+              value: {{ .Values.agentName | default (include "dozor-agent.fullname" .) | quote }}
+            {{- if .Values.discovery.consent }}
+            - name: DOZOR_DISCOVERY
+              value: consent
+            - name: DOZOR_DISCOVERY_CIDRS
+              value: {{ join "," .Values.discovery.cidrs | quote }}
+            {{- end }}
+            {{- if or .Values.ca.existingConfigMap .Values.ca.existingSecret }}
+            - name: DOZOR_CA_FILE
+              value: {{ printf "/var/run/dozor/ca/%s" .Values.ca.key | quote }}
+            {{- end }}
+            - name: DOZOR_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            {{- if .Values.memoryMb }}
+            - name: DOZOR_MEMORY_MB
+              value: {{ .Values.memoryMb | quote }}
+            {{- end }}
+          # no ports and no probes: the agent listens on nothing; a lost connection is retried inside, a fatal error ends the process
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: token
+              mountPath: /var/run/dozor/token
+              readOnly: true
+            {{- if or .Values.ca.existingConfigMap .Values.ca.existingSecret }}
+            - name: ca
+              mountPath: /var/run/dozor/ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: token
+          secret:
+            secretName: {{ include "dozor-agent.tokenSecret" . }}
+            defaultMode: 0440
+        {{- if .Values.ca.existingConfigMap }}
+        - name: ca
+          configMap:
+            name: {{ .Values.ca.existingConfigMap }}
+        {{- else if .Values.ca.existingSecret }}
+        - name: ca
+          secret:
+            secretName: {{ .Values.ca.existingSecret }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -2461,7 +2461,8 @@
       ],
       "owns": [
         "apps/agent/build/**",
-        "infra/agent/**"
+        "infra/agent/**",
+        "apps/agent/tsconfig.json"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -3209,7 +3210,8 @@
         "no secrets in images",
         "backup and restore rehearsed locally",
         "rollback plan",
-        "two independent regional contours"
+        "two independent regional contours",
+        "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)"
       ],
       "evidence": [],
       "review": null,
@@ -3857,6 +3859,63 @@
       "retries": 0,
       "claimedBy": "gemini",
       "claimedAt": "2026-12-02T14:07:30.640Z"
+    },
+    {
+      "id": "T-068",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent self-update: signed release manifest, no downgrade, real version in version.ts (found during T-075)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-075",
+        "T-070"
+      ],
+      "owns": [
+        "apps/agent/src/update/**",
+        "apps/agent/src/version.ts",
+        "apps/agent/build/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "release manifest {name, version, sha256} signed with Ed25519 (the signature covers name and version, so a renamed older release fails)",
+        "the agent refuses versions older than its own",
+        "atomic replace for the binary form, a new image for the container form",
+        "the release version injected into version.ts at build time",
+        "owner decides: is self-update wanted (T-075 open question)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-069",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-071"
+      ],
+      "owns": [
+        "apps/agent/src/runtime/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "find the cause of the doubled values in scheduler.test.ts:230 (a test race or a real double run)",
+        "fix it",
+        "the file passes 20 runs in a row under parallel load"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

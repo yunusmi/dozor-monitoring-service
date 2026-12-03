@@ -4233,7 +4233,7 @@
         "packages/core/src/oncall/config.ts",
         "packages/core/src/oncall/snapshot.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "planBase in Incident, IncidentPatch and the compare-and-set Expect",
         "a manual trigger after the plan ended (lookup null) sets planBase = escalationLevel + 1 and takes lookupStep(snapshot, escalationLevel + 1, {planBase})",
@@ -4242,8 +4242,10 @@
         "tests",
         "T-013 step 2 review round 2 minors (packages/core/src/oncall, add to owns when taken): validatePolicy turns any invalid_policy from the copy into an issue at e.field (sparse in-memory arrays); the zones test title says 3 zones or the range covers Lord Howe; config.ts says the CHECK lives in T-023 (octet_length(col::text) <= 65536); snapshot ids [A-Za-z0-9_-]{1,64}: note in the API contracts (zod) that ids stay in that alphabet"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; on main core 1112 tests green, typecheck clean"
+      ],
+      "review": "accepted in round 2",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

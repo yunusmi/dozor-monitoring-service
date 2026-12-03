@@ -1,0 +1,166 @@
+package dev.dozor.core.api
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.SerializationStrategy
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import java.util.UUID
+
+/**
+ * Typed JSON client over [HttpTransport].
+ *  - errors: every failure is an [ApiException] with a code (see [ErrorMapper]); nothing else escapes except cancellation;
+ *  - mutations (POST, PUT, PATCH, DELETE) carry an `Idempotency-Key`, the same one across the single automatic re-send
+ *    after a refreshed token, and across user retries when the caller passes the key back;
+ *  - a 401 on an authenticated call asks [onUnauthorized] once (token refresh) and re-sends the request if it says yes;
+ *  - the response size is bounded by the transport; timeouts live in the OkHttp client.
+ * Never logs: bodies and headers hold passwords and tokens.
+ */
+class ApiClient(
+    private val config: () -> ApiConfig,
+    private val transport: HttpTransport,
+    private val json: Json = ApiJson.instance,
+    private val clientHeader: String = "android",
+    private val language: () -> String = { "ru" },
+    private val newIdempotencyKey: () -> String = { UUID.randomUUID().toString() },
+    private val accessToken: suspend () -> String? = { null },
+    /** Called with the token that was rejected; true means "the session now has a newer token, re-send". */
+    private val onUnauthorized: suspend (rejectedToken: String?) -> Boolean = { false },
+) {
+
+    suspend fun <T> get(
+        path: String,
+        response: DeserializationStrategy<T>,
+        query: Map<String, String> = emptyMap(),
+        authenticated: Boolean = true,
+    ): T = decode(send("GET", path, null, query, authenticated, null), response)
+
+    suspend fun <B, T> post(
+        path: String,
+        body: B,
+        bodySerializer: SerializationStrategy<B>,
+        response: DeserializationStrategy<T>,
+        authenticated: Boolean = true,
+        idempotencyKey: String? = null,
+    ): T = decode(
+        send("POST", path, json.encodeToString(bodySerializer, body), emptyMap(), authenticated, idempotencyKey),
+        response,
+    )
+
+    /** POST without a body, JSON answer. */
+    suspend fun <T> postEmpty(
+        path: String,
+        response: DeserializationStrategy<T>,
+        authenticated: Boolean = true,
+        idempotencyKey: String? = null,
+    ): T = decode(send("POST", path, null, emptyMap(), authenticated, idempotencyKey), response)
+
+    /** POST whose answer is a free-form JSON value (a union such as the login answer). */
+    suspend fun <B> postForJson(
+        path: String,
+        body: B,
+        bodySerializer: SerializationStrategy<B>,
+        authenticated: Boolean = false,
+        idempotencyKey: String? = null,
+    ): JsonObject {
+        val answer = send("POST", path, json.encodeToString(bodySerializer, body), emptyMap(), authenticated, idempotencyKey)
+        return try {
+            json.parseToJsonElement(answer.body).asObject()
+        } catch (e: SerializationException) {
+            throw ApiException(ApiErrorCode.MALFORMED_RESPONSE, answer.status, cause = e)
+        } catch (e: IllegalArgumentException) {
+            throw ApiException(ApiErrorCode.MALFORMED_RESPONSE, answer.status, cause = e)
+        }
+    }
+
+    /** POST, answer ignored (204 or a body we do not need). */
+    suspend fun <B> postUnit(
+        path: String,
+        body: B,
+        bodySerializer: SerializationStrategy<B>,
+        authenticated: Boolean = true,
+        idempotencyKey: String? = null,
+    ) {
+        send("POST", path, json.encodeToString(bodySerializer, body), emptyMap(), authenticated, idempotencyKey)
+    }
+
+    fun <T> decodeElement(element: JsonElement, strategy: DeserializationStrategy<T>): T =
+        try {
+            json.decodeFromJsonElement(strategy, element)
+        } catch (e: SerializationException) {
+            throw ApiException(ApiErrorCode.MALFORMED_RESPONSE, cause = e)
+        } catch (e: IllegalArgumentException) {
+            throw ApiException(ApiErrorCode.MALFORMED_RESPONSE, cause = e)
+        }
+
+    private fun JsonElement.asObject(): JsonObject =
+        this as? JsonObject ?: throw IllegalArgumentException("not an object")
+
+    private fun <T> decode(answer: HttpResponse, strategy: DeserializationStrategy<T>): T =
+        try {
+            json.decodeFromString(strategy, answer.body)
+        } catch (e: SerializationException) {
+            throw ApiException(ApiErrorCode.MALFORMED_RESPONSE, answer.status, cause = e)
+        } catch (e: IllegalArgumentException) {
+            throw ApiException(ApiErrorCode.MALFORMED_RESPONSE, answer.status, cause = e)
+        }
+
+    private suspend fun send(
+        method: String,
+        path: String,
+        body: String?,
+        query: Map<String, String>,
+        authenticated: Boolean,
+        idempotencyKey: String?,
+    ): HttpResponse {
+        val url = try {
+            config().url(path, query)
+        } catch (e: IllegalArgumentException) {
+            throw ApiException(ApiErrorCode.UNKNOWN, cause = e)
+        }
+        val mutation = method != "GET"
+        val key = if (mutation) idempotencyKey ?: newIdempotencyKey() else null
+
+        var token = if (authenticated) accessToken() else null
+        var refreshed = false
+        while (true) {
+            val answer = execute(HttpRequest(method, url, headers(token, key, body != null), body))
+            if (answer.status in 200..299) return answer
+            if (answer.status == 401 && authenticated && !refreshed) {
+                refreshed = true
+                if (onUnauthorized(token)) {
+                    token = accessToken()
+                    continue
+                }
+            }
+            throw ErrorMapper.map(answer.status, answer.body, answer.headers["retry-after"])
+        }
+    }
+
+    private suspend fun execute(request: HttpRequest): HttpResponse =
+        try {
+            transport.execute(request)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TransportException) {
+            val code = when (e.kind) {
+                TransportException.Kind.TIMEOUT -> ApiErrorCode.TIMEOUT
+                TransportException.Kind.TOO_LARGE -> ApiErrorCode.RESPONSE_TOO_LARGE
+                TransportException.Kind.NETWORK -> ApiErrorCode.NETWORK
+            }
+            throw ApiException(code, cause = e)
+        }
+
+    private fun headers(token: String?, key: String?, hasBody: Boolean): Map<String, String> {
+        val h = LinkedHashMap<String, String>()
+        h["Accept"] = "application/json"
+        h["Accept-Language"] = language()
+        h["X-Dozor-Client"] = clientHeader
+        if (hasBody) h["Content-Type"] = "application/json; charset=utf-8"
+        if (token != null) h["Authorization"] = "Bearer $token"
+        if (key != null) h["Idempotency-Key"] = key
+        return h
+    }
+}

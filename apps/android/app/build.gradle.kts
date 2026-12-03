@@ -1,0 +1,117 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+// Debug builds talk ONLY to the local backend. 10.0.2.2 is the emulator's alias of the host machine, and the debug
+// network_security_config allows cleartext for exactly that host. Override the port in gradle.properties if needed.
+val debugApiBaseUrl: String = (project.findProperty("dozor.debugApiBaseUrl") as String?) ?: "http://10.0.2.2:3000"
+check(Regex("""^https?://10\.0\.2\.2(:\d{1,5})?/?$""").matches(debugApiBaseUrl)) {
+    "dozor.debugApiBaseUrl must be http://10.0.2.2[:port] (the local backend as seen from the emulator), got: $debugApiBaseUrl"
+}
+
+android {
+    namespace = "dev.dozor"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "dev.dozor.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    // "live" talks to the backend, "demo" runs on FakeAuthSource: no network, no Keystore (previews, screenshots, QA).
+    // Demo-only code lives in src/demo and src/live holds the real wiring (SourceFactory): the live flavor ships no fake.
+    flavorDimensions += "mode"
+    productFlavors {
+        create("live") {
+            dimension = "mode"
+        }
+        create("demo") {
+            dimension = "mode"
+            applicationIdSuffix = ".demo"
+            versionNameSuffix = "-demo"
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
+            buildConfigField("boolean", "LOCAL_BACKEND", "true")
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // No URL here on purpose: the release origin is https://<region host> from ApiConfig, never configurable.
+            buildConfigField("String", "API_BASE_URL", "\"\"")
+            buildConfigField("boolean", "LOCAL_BACKEND", "false")
+            // No signing config: signing keys never live in the repository.
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+// The demo flavor (fake backend) must never be built as release.
+androidComponents {
+    beforeVariants { variant ->
+        if (variant.buildType == "release" && variant.productFlavors.any { it.second == "demo" }) {
+            variant.enable = false
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.text)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.tink.android)
+
+    testImplementation(libs.junit)
+}

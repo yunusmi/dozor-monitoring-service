@@ -241,26 +241,9 @@ successful load (`WidgetStore`, app-private preferences, no secrets). The store 
 sign-out wipes it and redraws the widgets, a late write for anybody else is refused, an older answer never replaces a newer one.
 `updatePeriodMillis` is 30 minutes so relative times ("in 2 days") are redrawn without the app. Light and dark follow the system.
 
-**The three receivers are not registered yet**: `AndroidManifest.xml` is not in the T-113 `owns`. Add this inside `<application>`
-(the classes, layouts, `res/xml/widget_*_info.xml` and strings exist; until then nothing can be placed, and `DozorWidgets.updateAll`
-is a no-op):
-
-```xml
-<receiver android:name=".widgets.StatusWidgetProvider" android:exported="false" android:label="@string/widget_status_desc">
-    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-    <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_status_info" />
-</receiver>
-<receiver android:name=".widgets.OnCallWidgetProvider" android:exported="false" android:label="@string/widget_oncall_desc">
-    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-    <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_oncall_info" />
-</receiver>
-<receiver android:name=".widgets.TakeWidgetProvider" android:exported="false" android:label="@string/widget_take_desc">
-    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-    <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_take_info" />
-</receiver>
-```
-
-(`exported="false"` works for widget providers: the system delivers the update broadcast to them through the app widget service.)
+The three receivers are registered in `AndroidManifest.xml` with `android:exported="true"` (the system sends `APPWIDGET_UPDATE`
+to a provider from outside the app, so `false` would block updates), an intent filter with that one action only, and the
+`android.appwidget.provider` meta-data pointing at `res/xml/widget_*_info.xml`. No permission was added.
 
 ### Session-owned state
 

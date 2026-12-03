@@ -73,6 +73,7 @@ fun IncidentDetailScreen(
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = !sheetOpen, onBack = onBack)
     LaunchedEffect(Unit) {
+        vm.ensureLoaded()
         while (true) {
             delay(AUTO_REFRESH_MILLIS)
             vm.load(silent = true)

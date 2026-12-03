@@ -59,6 +59,7 @@ fun DozorApp(container: AppContainer) {
                 MainShell(
                     user = s.user,
                     incidents = container.incidents,
+                    deps = container.shellDeps,
                     clock = container.clock,
                     onOpenMfaSetup = { mfaSetupRun += 1 },
                     onSignOut = { scope.launch { container.session.signOut() } },

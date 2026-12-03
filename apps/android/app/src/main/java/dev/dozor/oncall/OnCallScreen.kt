@@ -1,0 +1,385 @@
+package dev.dozor.oncall
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.dozor.R
+import dev.dozor.core.api.ApiErrorCode
+import dev.dozor.core.design.Dozor
+import dev.dozor.core.design.DozorButton
+import dev.dozor.core.design.DozorSpacing
+import dev.dozor.core.design.DozorTextButton
+import dev.dozor.core.design.ErrorNotice
+import dev.dozor.core.design.Kicker
+import dev.dozor.incidents.rememberNow
+import dev.dozor.shell.generalMessageRes
+import kotlinx.coroutines.delay
+
+private const val AUTO_REFRESH_MILLIS = 60_000L
+private const val UPCOMING_LIMIT = 6
+private const val SWAP_CHOICES = 5
+
+/** Display name of a person: the viewer is "You", others come from the directory, else a short id. */
+@Composable
+internal fun personName(userId: String?, me: String, names: Map<String, String>): String = when {
+    userId == null -> stringResource(R.string.oncall_nobody)
+    userId == me -> stringResource(R.string.oncall_you)
+    else -> names[userId] ?: stringResource(R.string.oncall_member, userId.take(4))
+}
+
+/** Who is on call now, my shift, what comes next. Times in the zone of the schedule, and in the viewer's zone when that differs. */
+@Composable
+fun OnCallScreen(vm: OnCallViewModel, me: String, viewerZoneId: String, clock: () -> Long) {
+    val state by vm.state.collectAsState()
+    val now = rememberNow(clock)
+    LaunchedEffect(Unit) { vm.refresh(silent = vm.state.value.loaded) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(AUTO_REFRESH_MILLIS)
+            vm.refresh(silent = true)
+        }
+    }
+    var swapOpen by rememberSaveable { mutableStateOf(false) }
+
+    val schedule = state.schedule
+    when {
+        state.loading && !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Dozor.colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+        }
+        state.error != null && schedule == null -> Column(
+            Modifier.fillMaxWidth().padding(top = DozorSpacing.s6),
+            verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4),
+        ) {
+            ErrorNotice(stringResource((state.error ?: ApiErrorCode.UNKNOWN).generalMessageRes()))
+            DozorButton(stringResource(R.string.incidents_retry), onClick = { vm.refresh() })
+        }
+        schedule == null -> Text(
+            stringResource(R.string.oncall_empty),
+            style = Dozor.type.body,
+            color = Dozor.colors.textSecondary,
+            modifier = Modifier.padding(top = DozorSpacing.s6, start = DozorSpacing.s3),
+        )
+        else -> OnCallBody(vm, state, schedule, me, viewerZoneId, now) { swapOpen = true }
+    }
+
+    if (swapOpen && schedule != null) {
+        SwapSheet(
+            schedule = schedule,
+            shifts = OnCallLogic.mineUpcoming(state.shifts, me, now, SWAP_CHOICES).filter { OnCallLogic.canSwap(it, now) },
+            me = me,
+            names = state.names,
+            viewerZoneId = viewerZoneId,
+            busy = state.swapBusy,
+            notice = state.swapNotice,
+            onSend = vm::requestSwap,
+            onDismiss = {
+                swapOpen = false
+                vm.dismissSwapNotice()
+            },
+        )
+    }
+}
+
+@Composable
+private fun OnCallBody(
+    vm: OnCallViewModel,
+    state: OnCallState,
+    schedule: Schedule,
+    me: String,
+    viewerZoneId: String,
+    now: Long,
+    onSwap: () -> Unit,
+) {
+    val c = Dozor.colors
+    val lang = stringResource(R.string.lang_code)
+    val scheduleZone = OnCallTime.zone(schedule.zoneId)
+    val viewerZone = OnCallTime.zone(viewerZoneId)
+    val primary = OnCallLogic.current(state.shifts, LayerKind.PRIMARY, now)
+    val secondary = OnCallLogic.currentSecondary(state.shifts, now)
+    val mine = OnCallLogic.mineCurrentOrNext(state.shifts, me, now)
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = DozorSpacing.s4, bottom = DozorSpacing.s8),
+        verticalArrangement = Arrangement.spacedBy(DozorSpacing.s6),
+    ) {
+        if (state.schedules.size > 1) SchedulePills(state.schedules, state.scheduleId, vm::selectSchedule)
+        if (state.error != null) {
+            Text(stringResource(R.string.oncall_refresh_failed), style = Dozor.type.caption, color = c.onProblem)
+        }
+
+        Card {
+            Kicker(stringResource(R.string.oncall_now))
+            Text(schedule.name, style = Dozor.type.section, color = c.text)
+            ShiftLine(R.string.oncall_primary, primary, me, state.names, scheduleZone, viewerZone, lang)
+            if (secondary != null) ShiftLine(R.string.oncall_secondary, secondary, me, state.names, scheduleZone, viewerZone, lang)
+            // Q-40: when nobody is on call the company administrators are alerted; say so instead of leaving a blank.
+            if (primary == null || primary.userId == null) {
+                Text(
+                    stringResource(if (primary?.nobody == NobodyReason.ALL_ON_VACATION) R.string.oncall_nobody_vacation else R.string.oncall_nobody_admins),
+                    style = Dozor.type.caption,
+                    color = c.onProblem,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+
+        Card {
+            Kicker(stringResource(R.string.oncall_mine))
+            when {
+                mine == null -> Text(stringResource(R.string.oncall_mine_none), style = Dozor.type.body, color = c.textSecondary)
+                mine.contains(now) -> {
+                    Text(stringResource(R.string.oncall_mine_now), style = Dozor.type.bodyMedium, color = c.text)
+                    TimeLines(R.string.oncall_until, mine.endMillis, scheduleZone, viewerZone, lang)
+                }
+                else -> {
+                    Text(stringResource(R.string.oncall_mine_next), style = Dozor.type.bodyMedium, color = c.text)
+                    TimeLines(R.string.oncall_from, mine.startMillis, scheduleZone, viewerZone, lang)
+                    TimeLines(R.string.oncall_until, mine.endMillis, scheduleZone, viewerZone, lang)
+                }
+            }
+            if (mine != null) DozorTextButton(stringResource(R.string.oncall_swap), onClick = onSwap)
+        }
+
+        for (layer in LayerKind.entries) {
+            val next = OnCallLogic.upcoming(state.shifts, layer, now, UPCOMING_LIMIT)
+            if (next.isEmpty()) continue
+            Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s1)) {
+                Kicker(stringResource(if (layer == LayerKind.PRIMARY) R.string.oncall_next_primary else R.string.oncall_next_secondary))
+                next.forEach { shift -> UpcomingRow(shift, me, state.names, scheduleZone, viewerZone, lang) }
+            }
+        }
+
+        Text(
+            stringResource(R.string.oncall_zones, schedule.zoneId, viewerZoneId),
+            style = Dozor.type.caption,
+            color = c.textMuted,
+        )
+    }
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, Dozor.colors.outline, Dozor.shapes.md).padding(DozorSpacing.s6),
+        verticalArrangement = Arrangement.spacedBy(DozorSpacing.s2),
+    ) { content() }
+}
+
+@Composable
+private fun SchedulePills(schedules: List<Schedule>, selected: String?, onSelect: (String) -> Unit) {
+    val c = Dozor.colors
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s3),
+    ) {
+        schedules.forEach { s ->
+            val on = s.id == selected
+            Box(
+                Modifier
+                    .heightIn(min = DozorSpacing.minTouch)
+                    .clip(Dozor.shapes.md)
+                    .background(if (on) c.navPill else Color.Transparent)
+                    .border(1.dp, if (on) c.accent else c.outline, Dozor.shapes.md)
+                    .selectable(selected = on, onClick = { onSelect(s.id) }, role = Role.RadioButton)
+                    .padding(horizontal = DozorSpacing.s6),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(s.name, style = Dozor.type.bodyMedium, color = if (on) c.onProblem else c.textSecondary, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShiftLine(
+    label: Int,
+    shift: Shift?,
+    me: String,
+    names: Map<String, String>,
+    scheduleZone: java.time.ZoneId,
+    viewerZone: java.time.ZoneId,
+    lang: String,
+) {
+    val c = Dozor.colors
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(stringResource(label), style = Dozor.type.caption, color = c.textMuted)
+        Text(personName(shift?.userId, me, names), style = Dozor.type.title, color = if (shift?.userId == null) c.textSecondary else c.text)
+        if (shift != null) TimeLines(R.string.oncall_until, shift.endMillis, scheduleZone, viewerZone, lang)
+    }
+}
+
+/** "until Fri 5 Dec, 10:00 (UTC+3)" and, when the viewer reads it differently, a second line in the viewer's zone. */
+@Composable
+private fun TimeLines(
+    label: Int,
+    millis: Long,
+    scheduleZone: java.time.ZoneId,
+    viewerZone: java.time.ZoneId,
+    lang: String,
+) {
+    val c = Dozor.colors
+    val d = OnCallTime.dual(millis, scheduleZone, viewerZone, lang)
+    Column {
+        Text(stringResource(label, d.schedule), style = Dozor.type.body, color = c.textSecondary)
+        if (d.viewer != null) Text(stringResource(R.string.oncall_in_your_zone, d.viewer), style = Dozor.type.caption, color = c.textMuted)
+    }
+}
+
+@Composable
+private fun UpcomingRow(
+    shift: Shift,
+    me: String,
+    names: Map<String, String>,
+    scheduleZone: java.time.ZoneId,
+    viewerZone: java.time.ZoneId,
+    lang: String,
+) {
+    val c = Dozor.colors
+    val start = OnCallTime.dual(shift.startMillis, scheduleZone, viewerZone, lang)
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = DozorSpacing.s3),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(personName(shift.userId, me, names), style = Dozor.type.bodyMedium, color = if (shift.userId == me) c.onProblem else c.text)
+        Text(stringResource(R.string.oncall_from, start.schedule), style = Dozor.type.caption, color = c.textSecondary)
+        if (start.viewer != null) Text(stringResource(R.string.oncall_in_your_zone, start.viewer), style = Dozor.type.caption, color = c.textMuted)
+    }
+}
+
+/** M6: pick one of my shifts and a colleague, send the request. Nothing is typed, so there is no draft to lose. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwapSheet(
+    schedule: Schedule,
+    shifts: List<Shift>,
+    me: String,
+    names: Map<String, String>,
+    viewerZoneId: String,
+    busy: Boolean,
+    notice: SwapNotice?,
+    onSend: (Shift, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Dozor.colors
+    val lang = stringResource(R.string.lang_code)
+    val scheduleZone = OnCallTime.zone(schedule.zoneId)
+    val viewerZone = OnCallTime.zone(viewerZoneId)
+    val candidates = remember(schedule.memberIds, me) { OnCallLogic.swapCandidates(schedule.memberIds, me) }
+    var shiftIndex by rememberSaveable { mutableStateOf(0) }
+    var toUser by rememberSaveable { mutableStateOf<String?>(null) }
+    val chosen = shifts.getOrNull(shiftIndex)
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.text, shape = Dozor.shapes.lg) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(horizontal = DozorSpacing.s8, vertical = DozorSpacing.s6),
+            verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4),
+        ) {
+            Text(stringResource(R.string.swap_title), style = Dozor.type.section, color = c.text)
+            if (notice is SwapNotice.Sent) {
+                Text(
+                    stringResource(R.string.swap_sent),
+                    style = Dozor.type.body,
+                    color = c.text,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                DozorButton(stringResource(R.string.swap_done), onClick = onDismiss)
+                return@Column
+            }
+            if (shifts.isEmpty() || candidates.isEmpty()) {
+                Text(stringResource(if (shifts.isEmpty()) R.string.swap_no_shift else R.string.swap_no_colleague), style = Dozor.type.body, color = c.textSecondary)
+                DozorTextButton(stringResource(R.string.cancel), onClick = onDismiss)
+                return@Column
+            }
+            Kicker(stringResource(R.string.swap_which))
+            Column(Modifier.selectableGroup()) {
+                shifts.forEachIndexed { i, s ->
+                    val from = OnCallTime.dual(s.startMillis, scheduleZone, viewerZone, lang)
+                    val to = OnCallTime.dual(s.endMillis, scheduleZone, viewerZone, lang)
+                    ChoiceRow(
+                        title = from.schedule + " \u2014 " + to.schedule,
+                        sub = if (from.viewer != null && to.viewer != null) stringResource(R.string.oncall_in_your_zone, from.viewer + " \u2014 " + to.viewer) else null,
+                        selected = i == shiftIndex,
+                        onClick = { shiftIndex = i },
+                    )
+                }
+            }
+            Kicker(stringResource(R.string.swap_to))
+            Column(Modifier.selectableGroup()) {
+                candidates.forEach { id ->
+                    ChoiceRow(title = personName(id, me, names), sub = null, selected = toUser == id, onClick = { toUser = id })
+                }
+            }
+            if (notice is SwapNotice.Failed) ErrorNotice(stringResource(notice.code.generalMessageRes()))
+            val target = toUser
+            DozorButton(
+                stringResource(R.string.swap_send),
+                onClick = { if (chosen != null && target != null) onSend(chosen, target) },
+                enabled = !busy && chosen != null && target != null,
+            )
+            DozorTextButton(stringResource(R.string.cancel), onClick = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun ChoiceRow(title: String, sub: String?, selected: Boolean, onClick: () -> Unit) {
+    val c = Dozor.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = DozorSpacing.minTouch)
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+            .padding(vertical = DozorSpacing.s2),
+        horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .border(1.dp, if (selected) c.accent else c.outline, androidx.compose.foundation.shape.CircleShape)
+                .padding(4.dp)
+                .background(if (selected) c.accent else Color.Transparent, androidx.compose.foundation.shape.CircleShape),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Dozor.type.body, color = c.text)
+            if (sub != null) Text(sub, style = Dozor.type.caption, color = c.textMuted)
+        }
+    }
+}

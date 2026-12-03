@@ -3,7 +3,8 @@
 Native app (Kotlin, Jetpack Compose, Material 3). T-110 is the foundation: design tokens, API client, auth
 (email + password, email code, TOTP and backup-code second factor, sign-out), the app shell with bottom navigation.
 T-111 adds the incidents tab: the list (D3), one incident with its bottom sheet of actions (D4), the escalation
-countdown and the offline action queue. Services and On call are still placeholders.
+countdown and the offline action queue. T-113 adds the Services, On call and Profile tabs and the D6 home-screen widgets (see
+"Services, on call, profile, widgets (T-113)" below).
 
 Demo code never ships in release: the `live` flavor contains no `FakeAuthSource` (it exists only in `src/demo`).
 `AppContainer` gets its source and token store from the flavor-specific `SourceFactory`.
@@ -98,16 +99,21 @@ app/src/main/java/dev/dozor/
   core/storage   TokenStore, SecretBox, SessionCodec, EncryptedTokenStore (DataStore + Tink + Keystore)
   core/log       Redactor, DozorLog
   auth           AuthSource (+ HttpAuthSource, FakeAuthSource), SessionManager, validation, view models, screens
+  services       M3/M4: ServicesSource (+ Http), view model, list and detail screens, health states
+  oncall         schedules, the pure rules (OnCallLogic), java.time formatting (OnCallTime), view model, screen, swap sheet
+  profile        /me: ProfileSource (+ Http), validation (name, language, time zone), ViewerProfile, view model, screen
+  widgets        D6: WidgetStore (data per session owner), WidgetSink, RemoteViews renderers and AppWidgetProviders
+  core/session   CompositeSessionObserver (queue + viewer + widgets follow one session)
   incidents      D3/D4 screens and view models, IncidentsRepository (send or queue), HttpIncidentsSource, Countdown,
                  QueueSessionObserver; incidents/queue: OfflineQueue, QueuedAction, FileQueueStorage
   shell          DozorApp (root), MainShell (top bar, bottom navigation, incidents tab, placeholders, profile)
   AppContainer, DozorApplication, MainActivity
 app/src/main/res        strings (values = Russian, values-en = English), Phosphor icons, Inter font
 app/src/debug/res/xml   debug-only network security config
-app/src/demo            demo flavor only: FakeAuthSource, FakeIncidentsSource, DemoHint, SourceFactory (fakes + in-memory tokens), demo strings
+app/src/demo            demo flavor only: FakeAuthSource, FakeIncidentsSource, FakeServicesSource, FakeOnCallSource, FakeProfileSource, DemoHint, SourceFactory (fakes + in-memory tokens), demo strings
 app/src/live            live flavor only: SourceFactory (HTTP source + Keystore tokens), empty DemoHint
 app/src/test            shared unit tests
-app/src/testDemo        unit tests that need the fakes (FakeAuthSourceTest, SessionManagerTest, IncidentsRepositoryTest)
+app/src/testDemo        unit tests that need the fakes (FakeAuthSourceTest, SessionManagerTest, IncidentsRepositoryTest, FakeOnCallSourceTest, FakeServicesSourceTest, FakeProfileSourceTest)
 ```
 
 ## Design notes
@@ -194,6 +200,83 @@ that is not `[A-Za-z0-9-]{1,64}`. Assumptions (each is a guess to check against 
   generation moves (sign-out), so nothing of the old user stays in memory.
 - No connectivity callback: it needs `ACCESS_NETWORK_STATE`, and the manifest belongs to another task. The retry timer stands in.
 
+## Services, on call, profile, widgets (T-113)
+
+Contracts: `packages/contracts/src/{services,environments,oncall,me}`. Read models are tolerant (every field but the id has a
+default, enums are strings mapped with a safe fallback, unknown keys ignored); a segment whose times cannot be read is dropped.
+Assumptions, each a guess to check against the real API:
+
+1. Services tab: `GET /environments` for the pills, then `GET /services?env=<id>&limit=200` (up to 5 pages by `next_cursor`) and
+   `GET /services/graph?env=<id>` for the state of each service (`ServiceState` lives on graph nodes only). If only the graph call
+   fails the list still shows, every state "no data". An unknown state is "no data", never healthy. The service screen (M4) is
+   reduced to what the contracts give: addresses per environment and dependencies (unconfirmed edges marked, Q-39). The endpoints
+   list, "check now" and "silence 1 h" of the mockup need check and silence endpoints that are not part of T-113.
+2. On call tab: `GET /schedules`, then `GET /schedules/{id}/timeline?from=now-1h&to=now+28d` (ISO UTC, whole seconds). The server
+   decides who is on call (Q-32 `anchor_date` plus the ISO `handoff_dow`; Q-40 never both layers, a vacation does not shift the
+   rotation, nobody on call alerts the company admins; Q-44 newer override wins). The app only presents it: neighbours of one layer
+   with the same person are merged, the same person in both layers is shown once (defensive), and "nobody" shows the reason and
+   says that the administrators are alerted.
+3. Times are shown in the schedule zone with its UTC offset and, when it reads differently, a second line in the viewer's zone
+   (`OnCallTime`, java.time, the offset is taken at the instant, so a clock change is right; unknown zone names fall back to UTC).
+   The viewer's zone is the profile zone (`ViewerProfile`, so an edit applies at once), else the one stored at sign-in.
+4. Names: the contracts list members only under `GET /orgs/{org}/members` and the app does not know the company reference, so the
+   live source returns no names: the viewer is "You", others "Member abcd" (short id). `OnCallSource.names()` is the one place to
+   change when the session carries the company. The demo fake has names.
+5. Swap (M6): `POST /schedules/{id}/swap-requests` with `{to_user_id, starts_at, ends_at}` (exactly the contract); the sheet offers
+   my next five shifts and the other members of the layers; the answer is ignored (a 2xx is success). Accepting a request is for
+   the other person's device; there is no list of swap requests in the contracts.
+6. Profile (Q-62): `GET /me` (knows `mfa_enabled`), `PATCH /me` with only the changed keys (`name`, `timezone`, `locale`; never a
+   null, the contract rejects one). Language is the account's (emails, notifications, and the `Accept-Language` header once known);
+   the app itself follows the device language. Time zone is picked from the JDK's region zones (searchable). The form keeps what was
+   typed until a save succeeds. The session store (`StoredSession`) is not updated by a profile edit (the auth package belongs to
+   another task): after a restart the profile screen reads `GET /me` again and `ViewerProfile` is refilled from it.
+7. Not here: sessions list and revoke, notification rules (`/me/notification-rules`), device registration, the pairing code.
+
+### Widgets (D6) and the manifest
+
+Plain `RemoteViews` and `AppWidgetProvider`, no Glance, no new dependency. Three widgets: status ("15 of 16 healthy", 16 bars, the
+worst open incident), on call ("in 2 days", the next shift), and a "take the open incident" tile (it opens the app; an action from
+a widget would need a session outside the app). A widget never calls the API: it draws what the app stored after its last
+successful load (`WidgetStore`, app-private preferences, no secrets). The store belongs to the session: sign-in adopts the user,
+sign-out wipes it and redraws the widgets, a late write for anybody else is refused, an older answer never replaces a newer one.
+`updatePeriodMillis` is 30 minutes so relative times ("in 2 days") are redrawn without the app. Light and dark follow the system.
+
+**The three receivers are not registered yet**: `AndroidManifest.xml` is not in the T-113 `owns`. Add this inside `<application>`
+(the classes, layouts, `res/xml/widget_*_info.xml` and strings exist; until then nothing can be placed, and `DozorWidgets.updateAll`
+is a no-op):
+
+```xml
+<receiver android:name=".widgets.StatusWidgetProvider" android:exported="false" android:label="@string/widget_status_desc">
+    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+    <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_status_info" />
+</receiver>
+<receiver android:name=".widgets.OnCallWidgetProvider" android:exported="false" android:label="@string/widget_oncall_desc">
+    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+    <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_oncall_info" />
+</receiver>
+<receiver android:name=".widgets.TakeWidgetProvider" android:exported="false" android:label="@string/widget_take_desc">
+    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+    <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_take_info" />
+</receiver>
+```
+
+(`exported="false"` works for widget providers: the system delivers the update broadcast to them through the app widget service.)
+
+### Session-owned state
+
+`ServicesViewModel`, `OnCallViewModel` and `ProfileViewModel` listen to `IncidentsRepository.sessionGeneration` (the queue's
+generation, bumped on every sign-in and sign-out) and reset when it moves; a load that was in flight publishes nothing to the
+widgets when the generation moved. `ViewerProfile` and `WidgetStore` are `SessionObserver`s next to the offline queue
+(`CompositeSessionObserver`: one failing observer never stops the others).
+
+### T-111 round-2 minors (done in T-113)
+
+`IncidentDetailViewModel.ensureLoaded()` reloads a view model that a sign-out wiped when its screen opens again;
+`OfflineQueue.session()` reads the generation before the owner; `IncidentsRepository.kick` launches with `CoroutineStart.ATOMIC`, so
+its `finally` always resets the flag; actions dropped when the file is loaded (empty key or id, duplicate key, over the cap) are
+reported once like the unreadable ones; the per-incident order test now gates the first send (`aGatedFirstSendLetsNothingOvertakeIt`);
+the unused `Job` import of the repository is gone.
+
 ## Token encryption: fail closed (Tink 1.18)
 
 - `AndroidKeysetManager` stores the keyset in the clear only when no master key URI is set or the device is below API 23. The app sets the URI and its minSdk is 26, so this should not happen. This is from memory of the Tink source, not checked here: verify on the Mac.
@@ -233,7 +316,10 @@ Everything. The riskiest spots, in the order they are likely to break:
    (`ApiIncident...`, `QueuedAction`, `QueueSnapshot`) are read by kotlinx.serialization: check them on a release build too.
 8. `incidents/queue/OfflineQueue.kt`: nested `withLock` lambdas with labelled returns (`return@withLock`), non-local `return` from
    `lock.withLock` in `open`.
-9. New icons `ph_check`, `ph_warning`, `ph_check_circle`, `ph_arrow_up`, `ph_clock`, `ph_chat_text`, `ph_list` are stroke outlines drawn on
+9. `widgets/` (RemoteViews, `AppWidgetManager`, the `layout/widget_*.xml` files, the vector tint through `setInt("setColorFilter")`),
+   `profile/ProfileScreen.kt` (zone dialog, `Settings.ACTION_APP_NOTIFICATION_SETTINGS`), `oncall/OnCallScreen.kt` (`return@Column`
+   inside the sheet's column), `services/ServicesScreen.kt`.
+10. New icons `ph_check`, `ph_warning`, `ph_check_circle`, `ph_arrow_up`, `ph_clock`, `ph_chat_text`, `ph_list` are stroke outlines drawn on
    the Phosphor grid, not the exact Phosphor exports; swap them for the real files when convenient.
 
 ## What the owner must check first on the Mac

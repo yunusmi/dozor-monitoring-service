@@ -1,0 +1,106 @@
+package dev.dozor.services
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.dozor.core.api.ApiErrorCode
+import dev.dozor.core.api.ApiException
+import dev.dozor.widgets.ServicesWidgetData
+import dev.dozor.widgets.WidgetSink
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ServicesState(
+    val environments: List<ServiceEnvironment> = emptyList(),
+    val envId: String? = null,
+    val items: List<ServiceItem> = emptyList(),
+    /** True once a load has finished in this session (so "no services" is not shown before the first answer). */
+    val loaded: Boolean = false,
+    val loading: Boolean = true,
+    /** The last load failed. With items on screen it is only a small notice; without, the full error. */
+    val error: ApiErrorCode? = null,
+) {
+    val summary: ServicesSummary get() = ServicesSummary.of(items)
+}
+
+/** M3: the services of one environment, problems first. */
+class ServicesViewModel(
+    private val source: ServicesSource,
+    private val sessionGeneration: StateFlow<Long>,
+    private val userId: String,
+    private val sink: WidgetSink = WidgetSink.None,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(ServicesState())
+    val state: StateFlow<ServicesState> = _state.asStateFlow()
+
+    private var requestId = 0
+    private var job: Job? = null
+
+    init {
+        // Sign-out or another account: what this view model shows belongs to the old session, drop it at once.
+        viewModelScope.launch {
+            var seen = sessionGeneration.value
+            sessionGeneration.collect { g ->
+                if (g != seen) {
+                    seen = g
+                    requestId += 1
+                    job?.cancel()
+                    _state.value = ServicesState()
+                }
+            }
+        }
+    }
+
+    fun selectEnvironment(id: String) {
+        if (id == _state.value.envId) return
+        _state.update { it.copy(envId = id, items = emptyList(), loaded = false, error = null) }
+        refresh()
+    }
+
+    /** [silent]: the periodic refresh; it keeps what is on screen and shows no spinner. */
+    fun refresh(silent: Boolean = false) {
+        val id = ++requestId
+        job?.cancel()
+        val generation = sessionGeneration.value
+        if (!silent) _state.update { it.copy(loading = true, error = null) }
+        job = viewModelScope.launch {
+            try {
+                var envs = _state.value.environments
+                if (envs.isEmpty() || !silent) envs = source.environments()
+                val chosen = ServicesOrder.pickEnvironment(envs, _state.value.envId)
+                val items = if (chosen == null) emptyList() else ServicesOrder.forDisplay(source.services(chosen))
+                if (id != requestId) return@launch
+                _state.update { it.copy(environments = envs, envId = chosen, items = items, loaded = true, loading = false, error = null) }
+                if (generation == sessionGeneration.value) publish(envs.firstOrNull { it.id == chosen }, items)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (id == requestId) _state.update { it.copy(loading = false, error = e.code) }
+            }
+        }
+    }
+
+    private fun publish(env: ServiceEnvironment?, items: List<ServiceItem>) {
+        if (env == null) {
+            sink.publishServices(userId, null)
+            return
+        }
+        val summary = ServicesSummary.of(items)
+        sink.publishServices(
+            userId,
+            ServicesWidgetData(
+                envName = env.name,
+                ok = summary.ok,
+                total = summary.total,
+                bars = items.take(ServicesWidgetData.MAX_BARS).map { it.health == ServiceHealth.OK },
+                updatedAtMillis = clock(),
+            ),
+        )
+    }
+}

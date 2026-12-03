@@ -747,7 +747,7 @@
       "owns": [
         "packages/core/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "overrides beat layers",
         "offsets, handoff time and DST",
@@ -769,9 +769,10 @@
         "owner, 2026-12-01: block lifted; Q-42 and Q-44 answered",
         "step 1 on the branch (65127ef): 597 core tests; no green gate; step 2 (escalation contract) follows T-012",
         "S1 33a620e on the branch, not merged: 831 core tests, gate GREEN in the branch (agent's report); step 2 not started, waits for Q-56",
-        "S1 accepted by the reviewer (12,906 old/new comparisons, 0 differences) and merged; core tests exit 0 on main after the merge"
+        "S1 accepted by the reviewer (12,906 old/new comparisons, 0 differences) and merged; core tests exit 0 on main after the merge",
+        "merged 2266083; on main core 1107 tests green, typecheck clean"
       ],
-      "review": "round 3: step 1 accepted; S1 (simulate can block the process) and step 2 (escalation contract of T-012) remain",
+      "review": "step 2 accepted in round 2; minors and the incidents restart in T-116",
       "blockers": [
         "a critical finding after round 2 (review budget): the owner decides whether to continue, proposal: one more round by a stronger model (opus)",
         "step 2 (escalation contract) waits for the owner: Q-56, an edited policy and open incidents"
@@ -3013,7 +3014,8 @@
       "status": "TODO",
       "acceptance": [
         "slider ack",
-        "queued actions are idempotent"
+        "queued actions are idempotent",
+        "T-100 review round 3 follow-ups: the install marker is set only when the Keychain read was not unavailable (fix the test name and assert the marker); re-read the session on protectedDataDidBecomeAvailable or scene activation after an unavailable read; check the real 302 refusal on the Mac; SessionVault.ReadResult.none spelled out in the test"
       ],
       "evidence": [],
       "review": null,
@@ -4020,14 +4022,16 @@
       "owns": [
         "apps/agent/src/runtime/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "find the cause of the doubled values in scheduler.test.ts:230 (a test race or a real double run)",
         "fix it",
         "the file passes 20 runs in a row under parallel load"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 0eed5e3; on main 103 agent tests green; 20 runs under load green (implementer)"
+      ],
+      "review": "orchestrator: test-only fix (+3/-1), cause explained (real-clock race with the grid slot), fake timers",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

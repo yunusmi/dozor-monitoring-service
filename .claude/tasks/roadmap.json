@@ -1490,7 +1490,8 @@
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused"
+        "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
+        "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web"
       ],
       "evidence": [],
       "review": null,

@@ -8,7 +8,7 @@ import type { Schedule } from '@dozor/core/oncall';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, useActionKey, useI18n } from '../../app/public';
 import { messages, type MessageKey } from './messages';
-import { checkOverride, zonedInstant, zonedParts, type OverrideProblem } from './model';
+import { checkOverride, nextLocalHour, zonedInstant, zonedParts, type OverrideProblem } from './model';
 import { formatInstant } from './present';
 import type { OnCallSource, OverrideRow, PersonRow } from './source';
 
@@ -47,6 +47,8 @@ export interface OverrideDialogProps {
   /** The schedule as the screen computes it, with the current overrides and vacations. */
   readonly schedule: Schedule;
   readonly people: readonly PersonRow[];
+  /** false (HTTP source): vacations and the list of overrides are unknown here, the checks that need them are advisory. */
+  readonly complete: boolean;
   /** Wall-clock instants to start from (a clicked shift); null = from the next full hour for a day. */
   readonly initial: { readonly startsAt: number; readonly endsAt: number } | null;
   readonly now: number;
@@ -56,7 +58,7 @@ export interface OverrideDialogProps {
   readonly onDone: (row: OverrideRow, name: string) => void;
 }
 
-export function OverrideDialog({ source, scheduleId, timeZone, viewerZone, schedule, people, initial, now, onClose, onStale, onDone }: OverrideDialogProps) {
+export function OverrideDialog({ source, scheduleId, timeZone, viewerZone, schedule, people, complete, initial, now, onClose, onStale, onDone }: OverrideDialogProps) {
   const t = messages.useT();
   const { locale } = useI18n();
   const formId = useId();
@@ -67,7 +69,7 @@ export function OverrideDialog({ source, scheduleId, timeZone, viewerZone, sched
     return () => { mounted.current = false; };
   }, []);
 
-  const start = initial?.startsAt ?? Math.ceil(now / 3_600_000) * 3_600_000;
+  const start = initial?.startsAt ?? nextLocalHour(now, timeZone);
   const end = initial?.endsAt ?? start + 86_400_000;
   const [userId, setUserId] = useState('');
   const [from, setFrom] = useState(() => zonedParts(start, timeZone));
@@ -80,13 +82,22 @@ export function OverrideDialog({ source, scheduleId, timeZone, viewerZone, sched
   const endsAt = zonedInstant(to.date, to.time, timeZone);
   const known = useMemo(() => new Set(people.map((p) => p.id)), [people]);
   const check = useMemo(
-    () => checkOverride(schedule, startsAt === null || endsAt === null ? null : { userId, startsAt, endsAt }, now, known),
-    [schedule, startsAt, endsAt, userId, now, known],
+    () => checkOverride(schedule, startsAt === null || endsAt === null ? null : { userId, startsAt, endsAt }, now, known, complete),
+    [schedule, startsAt, endsAt, userId, now, known, complete],
   );
   // the range itself is checked even before a person is chosen; the person only after a try
   const rangeBad = startsAt === null || endsAt === null || endsAt <= startsAt;
   const problem = !check.ok ? check.problem : null;
   const shown = problem !== null && (attempted || (userId !== '' && problem !== 'person') || (rangeBad && problem === 'range'));
+  // a wall time inside a DST gap does not exist: the engine takes the time after the gap, and the user is told
+  const shiftNotes = [
+    { entered: from.time, at: startsAt, date: from.date },
+    { entered: to.time, at: endsAt, date: to.date },
+  ].flatMap((x) => {
+    if (x.at === null) return [];
+    const real = zonedParts(x.at, timeZone);
+    return real.time === x.entered && real.date === x.date ? [] : [{ entered: `${x.date} ${x.entered}`, actual: `${real.date} ${real.time}` }];
+  });
   const name = people.find((p) => p.id === userId)?.name ?? '';
   const mine = viewerZone !== timeZone;
 
@@ -153,7 +164,9 @@ export function OverrideDialog({ source, scheduleId, timeZone, viewerZone, sched
             {mine && <p>{t('summaryMine', { zone: viewerZone, from: formatInstant(locale, viewerZone, startsAt), to: formatInstant(locale, viewerZone, endsAt) })}</p>}
           </div>
         )}
-        {check.ok && check.replaces > 0 && <p className="oncall-quiet">{t('replaces', { count: check.replaces })}</p>}
+        {shiftNotes.map((n) => <p key={n.entered} className="oncall-quiet">{t('clockShifted', n)}</p>)}
+        {!complete && <p className="oncall-quiet">{t('caveatHttp')}</p>}
+        {complete && check.ok && check.replaces > 0 && <p className="oncall-quiet">{t('replaces', { count: check.replaces })}</p>}
         {shown && problem !== null && <p role="alert" className="oncall-problem">{t(PROBLEM_KEYS[problem])}</p>}
       </form>
     </Dialog>

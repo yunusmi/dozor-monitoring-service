@@ -15,8 +15,8 @@ import {
   sameInBothLayers,
   scheduleConfigProblems,
 } from '@dozor/core/oncall';
-import type { LayerKind, NobodyReason, Override, Schedule, Segment, Vacation } from '@dozor/core/oncall';
-import type { OverrideRow, ScheduleRow, VacationRow } from './source';
+import type { LayerKind, NobodyReason, Override, Schedule, Vacation } from '@dozor/core/oncall';
+import type { OverrideRow, ScheduleRow, ServerSegment, VacationRow } from './source';
 
 export const DAYS_SHOWN = 14;
 
@@ -115,7 +115,23 @@ export interface Rows {
   readonly final: readonly Block[];
 }
 
-function blocks(g: Grid, row: string, segments: readonly Segment[]): Block[] {
+type Piece = { readonly start: number; readonly end: number; readonly userId: string | null; readonly nobody?: NobodyReason | undefined };
+
+/** Pieces clipped to [from, to), gapless neighbours of the same person merged. */
+function clipped(pieces: readonly ServerSegment[], from: number, to: number): Piece[] {
+  const out: Piece[] = [];
+  for (const p of [...pieces].sort((a, b) => a.start - b.start)) {
+    const start = Math.max(p.start, from);
+    const end = Math.min(p.end, to);
+    if (end <= start || !Number.isFinite(start) || !Number.isFinite(end)) continue;
+    const last = out[out.length - 1];
+    if (last && last.end === start && last.userId === p.userId && last.nobody === p.nobody) out[out.length - 1] = { ...last, end };
+    else out.push({ start, end, userId: p.userId, nobody: p.nobody });
+  }
+  return out;
+}
+
+function blocks(g: Grid, row: string, segments: readonly Piece[]): Block[] {
   return segments.map((s, i) => {
     const a = (positionOf(g, s.start) / DAYS_SHOWN) * 100;
     const b = (positionOf(g, s.end) / DAYS_SHOWN) * 100;
@@ -123,17 +139,41 @@ function blocks(g: Grid, row: string, segments: readonly Segment[]): Block[] {
   });
 }
 
-/** Rows of R1 over the grid. Throws OnCallError only for a window the engine refuses; the caller checks `problemsOf` first. */
-export function computeRows(schedule: Schedule, g: Grid): Rows {
+/**
+ * Rows of R1 over the grid. Throws OnCallError only for a window the engine refuses; the caller checks `problemsOf` first.
+ * With `server` (HTTP source: vacations unknown to the client) the Result and Reserve rows are the server's resolved segments;
+ * only the planned Primary row and the Overrides row are computed here.
+ */
+export function computeRows(schedule: Schedule, g: Grid, server?: { readonly primary: readonly ServerSegment[]; readonly reserve: readonly ServerSegment[] | null }): Rows {
   const from = gridFrom(g);
   const to = gridTo(g);
   const hasReserve = schedule.layers.some((l) => l.kind === 'secondary');
+  const reserve = server === undefined ? (hasReserve ? blocks(g, 'reserve', effectiveTimeline(schedule, 'secondary', from, to)) : null) : server.reserve === null ? null : blocks(g, 'reserve', clipped(server.reserve, from, to));
   return {
     primary: blocks(g, 'primary', layerTimeline(schedule, 'primary', from, to)),
-    reserve: hasReserve ? blocks(g, 'reserve', effectiveTimeline(schedule, 'secondary', from, to)) : null,
+    reserve,
     overrides: blocks(g, 'overrides', overrideTimeline(schedule, from, to)),
-    final: blocks(g, 'final', finalTimeline(schedule, from, to)),
+    final: blocks(g, 'final', server === undefined ? finalTimeline(schedule, from, to) : clipped(server.primary, from, to)),
   };
+}
+
+/** The whole shift a block belongs to (the block may be cut by the grid edges): [start, end) of the person's uninterrupted time. */
+export function shiftSpan(schedule: Schedule, block: { readonly start: number; readonly end: number; readonly userId: string | null }): { readonly start: number; readonly end: number } {
+  const SPAN = 60 * DAY;
+  try {
+    const segs = finalTimeline(schedule, Math.max(0, block.start - SPAN), block.end + SPAN);
+    const found = segs.find((s) => s.start <= block.start && block.start < s.end && s.userId === block.userId);
+    return found === undefined ? { start: block.start, end: block.end } : { start: found.start, end: found.end };
+  } catch {
+    return { start: block.start, end: block.end };
+  }
+}
+
+/** The next full hour of the local clock of a zone (zones with :30 / :45 offsets included). */
+export function nextLocalHour(ms: number, timeZone: string): number {
+  const minutes = Number(zonedParts(ms, timeZone).time.slice(3, 5));
+  const floored = Math.floor(ms / 60_000) * 60_000 - minutes * 60_000;
+  return floored + HOUR;
 }
 
 /** Codes of core `scheduleConfigProblems`; non-empty means the schedule cannot be computed (show a message, not a grid). */
@@ -162,20 +202,22 @@ export type OverrideCheck = { readonly ok: true; readonly replaces: number } | {
  * May this override be saved? The same rules the server applies (core): the schedule must be computable, the person must not be on
  * vacation, the override must change who is on call, and (Q-40) it must not put one person on both layers at once.
  * A newer override wins over an older one (Q-44), so overlapping existing ones are not a problem; `replaces` counts them.
+ * With `complete = false` (HTTP: the list of overrides and the vacations are unknown) the too-many check is skipped and `replaces` is 0;
+ * the vacation, no-effect and same-person checks then only see what the screen knows, and the server decides.
  */
-export function checkOverride(schedule: Schedule, draft: OverrideDraft | null, now: number, knownPeople: ReadonlySet<string>): OverrideCheck {
+export function checkOverride(schedule: Schedule, draft: OverrideDraft | null, now: number, knownPeople: ReadonlySet<string>, complete = true): OverrideCheck {
   if (draft === null || draft.userId === '' || !knownPeople.has(draft.userId)) return { ok: false, problem: 'person' };
   if (!Number.isSafeInteger(draft.startsAt) || !Number.isSafeInteger(draft.endsAt) || draft.endsAt <= draft.startsAt) return { ok: false, problem: 'range' };
   if (draft.endsAt <= now) return { ok: false, problem: 'past' };
   if (draft.endsAt - draft.startsAt > MAX_RANGE_MS) return { ok: false, problem: 'tooLong' };
-  if (schedule.overrides.length >= MAX_OVERRIDES) return { ok: false, problem: 'tooMany' };
+  if (complete && schedule.overrides.length >= MAX_OVERRIDES) return { ok: false, problem: 'tooMany' };
   if (scheduleConfigProblems(schedule).length > 0) return { ok: false, problem: 'invalidSchedule' };
   if (schedule.vacations.some((v) => v.userId === draft.userId && v.startsAt < draft.endsAt && draft.startsAt < v.endsAt)) return { ok: false, problem: 'onVacation' };
   const candidate: Override = { id: 'draft', kind: 'manual', createdAt: Math.max(now, ...schedule.overrides.map((o) => o.createdAt + 1)), userId: draft.userId, startsAt: draft.startsAt, endsAt: draft.endsAt };
   const after: Schedule = { ...schedule, overrides: [...schedule.overrides, candidate] };
   if (finalTimeline(schedule, draft.startsAt, draft.endsAt).every((s) => s.userId === draft.userId)) return { ok: false, problem: 'noEffect' };
   if (sameInBothLayers(after, draft.startsAt, draft.endsAt).length > 0) return { ok: false, problem: 'samePerson' };
-  const replaces = schedule.overrides.filter((o) => o.startsAt < draft.endsAt && draft.startsAt < o.endsAt).length;
+  const replaces = !complete ? 0 : schedule.overrides.filter((o) => o.startsAt < draft.endsAt && draft.startsAt < o.endsAt).length;
   return { ok: true, replaces };
 }
 

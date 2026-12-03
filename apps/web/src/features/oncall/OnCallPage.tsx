@@ -1,3 +1,4 @@
+import { can } from '@dozor/core/config';
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Select } from '@dozor/ui/select';
@@ -11,18 +12,19 @@ import { Bell } from '@phosphor-icons/react/dist/ssr/Bell';
 import { UserSwitch } from '@phosphor-icons/react/dist/ssr/UserSwitch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useState } from 'react';
-import { ErrorScreen, ListEmpty, hasRole, isAbort, isApiError, queryKey, useActionKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
+import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
 import { OverrideDialog, failureKey, mayHaveBeenApplied } from './OverrideDialog';
 import { Rotation } from './Rotation';
 import { messages, type MessageKey } from './messages';
-import { DAYS_SHOWN, blockAt, computeRows, dayHours, initials, makeGrid, orderProblem, positionOf, problemsOf, toCoreSchedule, weekStart, gridFrom, gridTo, type Block, type Grid } from './model';
+import { DAYS_SHOWN, blockAt, computeRows, shiftSpan, dayHours, initials, makeGrid, orderProblem, positionOf, problemsOf, toCoreSchedule, weekStart, gridFrom, gridTo, type Block, type Grid } from './model';
 import { clockShort, criticalWindow, formatDay, formatDayHead, formatInstant, weekdayName } from './present';
 import { createHttpOnCallSource, type LayerRow, type OnCallSource, type ScheduleRow } from './source';
 import './oncall.css';
 
 /** BUSINESS_LOGIC 1: schedules are edited by engineers and above; a member limited to some environments edits no company-level setting (Q-39, Q-51). */
 export function canEditSchedules(role: string | undefined, unrestrictedScope: boolean | undefined): boolean {
-  return hasRole(role, 'engineer') && unrestrictedScope === true;
+  // the rule lives in core (`schedules.manage`): an unknown or missing role gets nothing, a limited scope gets nothing company-level
+  return can({ role: role ?? '', envScope: unrestrictedScope === true ? null : [] }, 'schedules.manage');
 }
 
 const NOBODY_KEYS: Readonly<Record<string, MessageKey>> = { same_as_primary: 'nobodyReserve', all_on_vacation: 'nobodyAll_on_vacation' };
@@ -59,7 +61,6 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const scope = { orgId, envId: null } as const;
   const clock = useNow(now);
   const switcherId = useId();
-  const action = useActionKey();
 
   const schedules = useQuery({ queryKey: queryKey(scope, 'oncall', 'schedules'), queryFn: ({ signal }) => source.list(signal), retry: retryable });
   const people = useQuery({ queryKey: queryKey(scope, 'oncall', 'people'), queryFn: ({ signal }) => source.people(signal), retry: retryable });
@@ -104,24 +105,23 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const rows = useMemo(() => {
     if (core === null || grid === null || invalid) return null;
     try {
-      return computeRows(core, grid);
+      return computeRows(core, grid, win.data?.server);
     } catch {
       return null;
     }
-  }, [core, grid, invalid]);
+  }, [core, grid, invalid, win.data?.server]);
 
-  const reorder = async (kind: LayerRow['kind'], members: readonly string[]): Promise<void> => {
-    if (row === undefined) return;
+  const reorder = async (kind: LayerRow['kind'], members: readonly string[]): Promise<boolean> => {
+    if (row === undefined) return false;
     setReorderBusy(kind);
     setReorderFailure(null);
     try {
-      await source.reorderMembers(row.id, kind, members, action.key());
-      action.settle();
+      await source.reorderMembers(row.id, kind, members);
       setNotice(t('orderSaved'));
       setDrafts((d) => ({ ...d, [kind]: undefined }));
       refresh();
+      return true;
     } catch (error) {
-      action.settle(error);
       if (!isAbort(error)) {
         if (mayHaveBeenApplied(error)) refresh();
         setReorderFailure(failureKey(error));
@@ -129,6 +129,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     } finally {
       setReorderBusy(null);
     }
+    return false;
   };
 
   if (schedules.isError) return isApiError(schedules.error, 'forbidden') ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
@@ -193,13 +194,14 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
         return p === null ? null : t(p === 'samePerson' ? 'orderSamePerson' : 'orderInvalid');
       })()}
       onDraft={(members) => { setDrafts((d) => ({ ...d, [layer.kind]: members ?? undefined })); }}
-      onSave={(members) => { void reorder(layer.kind, members); }}
+      onSave={(members) => reorder(layer.kind, members)}
     />
   );
 
   let board;
   if (win.isError) board = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void win.refetch(); }} />;
-  else if (win.isPending || grid === null) board = <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
+  else if (grid === null) board = <Banner tone="problem" title={t('invalidTitle')}>{t('invalidText')}</Banner>;
+  else if (win.isPending) board = <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
   else if (invalid) board = <Banner tone="problem" title={t('invalidTitle')}>{t('invalidText')}</Banner>;
   else if (rows === null) board = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void win.refetch(); }} />;
   else {
@@ -236,9 +238,10 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
                       <span className="oncall-block-name">{name}</span>
                     </>
                   );
-                  return layer.pick === true && canEdit && b.userId !== null ? (
+                  return layer.pick === true && canEdit && b.userId !== null && b.end > clock ? (
                     <div role="listitem" key={b.key} className="oncall-cell" style={style}>
-                      <button type="button" className={cls} aria-label={t('pickBlock', { name, from: formatInstant(locale, zone, b.start), to: formatInstant(locale, zone, b.end) })} onClick={() => { setDialog({ startsAt: Math.max(b.start, clock), endsAt: b.end }); }}>{body}</button>
+                      <button type="button" className={cls} aria-label={t('pickBlock', { name, from: formatInstant(locale, zone, b.start), to: formatInstant(locale, zone, b.end) })} onClick={() => { const whole = core === null ? b : shiftSpan(core, b);
+                        setDialog({ startsAt: Math.max(whole.start, clock), endsAt: whole.end }); }}>{body}</button>
                     </div>
                   ) : (
                     <div role="listitem" key={b.key} className={cls} style={style} aria-label={label(b)} title={label(b)}>{body}</div>
@@ -319,6 +322,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
           viewerZone={viewerZone}
           schedule={core}
           people={peopleList.filter((p) => peopleIds.has(p.id))}
+          complete={win.data?.complete ?? false}
           initial={dialog === 'blank' ? null : dialog}
           now={clock}
           onClose={() => { setDialog(null); }}

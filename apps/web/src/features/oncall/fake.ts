@@ -43,7 +43,7 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
     },
     async window(_id, from, to) {
       await enter('window');
-      return { overrides: overrides.filter((o) => o.startsAt < to && from < o.endsAt), vacations: (options.vacations ?? []).filter((v) => v.startsAt < to && from < v.endsAt) };
+      return { overrides: overrides.filter((o) => o.startsAt < to && from < o.endsAt), vacations: (options.vacations ?? []).filter((v) => v.startsAt < to && from < v.endsAt), complete: true };
     },
     async createOverride(scheduleId: string, input: OverrideInput) {
       await enter('override');

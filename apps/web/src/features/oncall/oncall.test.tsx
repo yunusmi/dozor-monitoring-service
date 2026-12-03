@@ -5,7 +5,8 @@ import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { createFakeOnCallSource, SAMPLE_PEOPLE, SAMPLE_SCHEDULES, type FakeOptions } from './fake';
 import { renderOnCall, type Member } from './harness.test-utils';
-import { checkOverride, makeGrid, move, positionOf, toCoreSchedule, weekStart, zonedInstant, dayHours, DAYS_SHOWN } from './model';
+import { checkOverride, computeRows, makeGrid, move, nextLocalHour, positionOf, shiftSpan, toCoreSchedule, weekStart, zonedInstant, zonedParts, dayHours, DAYS_SHOWN } from './model';
+import { canEditSchedules } from './OnCallPage';
 import { parseWindow, parseSchedule } from './source';
 
 afterEach(() => {
@@ -150,7 +151,7 @@ describe('R1 screen', () => {
 
   it('English locale', async () => {
     await open({ role: 'owner', locale: 'en' });
-    expect(screen.getByText(/Anna|Аня Ковалёва is on call now/)).toBeTruthy();
+    expect(screen.getByText('Аня Ковалёва is on call now.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Override' })).toBeTruthy();
     expect(screen.getByText('Restrictions')).toBeTruthy();
   });
@@ -331,5 +332,143 @@ describe('rotation: drag and drop with a keyboard alternative', () => {
     await waitFor(() => expect(source.calls).toContain('reorder'));
     expect(source.state().schedules[0]?.layers[0]?.members.slice(0, 2)).toEqual(['u-you', 'u-anna']);
     await screen.findByText('Порядок ротации сохранён.', { selector: 'p' });
+  });
+});
+
+describe('HTTP mode: the server decides who is on call (vacations are unknown to the client)', () => {
+  const grid = () => makeGrid('Europe/Moscow', weekStart(NOW, 'Europe/Moscow'));
+  const IGOR = 'u-igor';
+
+  it('the Result and Reserve rows come from the server segments, the planned Primary row from core', () => {
+    const g = grid();
+    const from = g.bounds[0] ?? 0;
+    const to = g.bounds[DAYS_SHOWN] ?? 0;
+    const server = { primary: [{ start: from, end: to, userId: IGOR }], reserve: [{ start: from, end: to, userId: null, nobody: 'same_as_primary' as const }] };
+    const rows = computeRows(toCoreSchedule(SCHEDULE, [], []), g, server);
+    expect(rows.final.map((b) => b.userId)).toEqual([IGOR]); // a vacation cover is named, not the planned person
+    expect(rows.reserve?.map((b) => b.nobody)).toEqual(['same_as_primary']);
+    expect(rows.primary.length).toBeGreaterThan(1); // planned rotation
+  });
+
+  it('the screen says who the server says is on call now, and the dialog admits what it cannot check', async () => {
+    const inner = createFakeOnCallSource(SAMPLE_SCHEDULES, SAMPLE_PEOPLE, { now: clock });
+    const g = grid();
+    const source = {
+      ...inner,
+      window: (): ReturnType<typeof inner.window> => Promise.resolve({
+        overrides: [], vacations: [], complete: false,
+        server: { primary: [{ start: g.bounds[0] ?? 0, end: g.bounds[DAYS_SHOWN] ?? 0, userId: IGOR }], reserve: null },
+      }),
+    };
+    await renderOnCall(source, OWNER, clock);
+    await screen.findByText('Сейчас дежурит Игорь Савин.');
+    fireEvent.click(screen.getByRole('button', { name: 'Подмена' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Подмена' });
+    expect(within(dialog).getByText(/Отпуска и список подмен на этом экране неизвестны/)).toBeTruthy();
+    expect(within(dialog).queryByText(/Заменит/)).toBeNull();
+  });
+});
+
+describe('rights come from core (schedules.manage)', () => {
+  it('engineer and above without a restriction; unknown role, viewer and a limited scope get nothing', () => {
+    expect(canEditSchedules('engineer', true)).toBe(true);
+    expect(canEditSchedules('owner', true)).toBe(true);
+    expect(canEditSchedules('viewer', true)).toBe(false);
+    expect(canEditSchedules('admin', false)).toBe(false);
+    expect(canEditSchedules('admin', undefined)).toBe(false);
+    expect(canEditSchedules('superuser', true)).toBe(false);
+    expect(canEditSchedules(undefined, true)).toBe(false);
+  });
+});
+
+describe('dialog defaults and the real shift', () => {
+  it('a blank dialog starts at the next full LOCAL hour, also in :30 and :45 zones', () => {
+    for (const zone of ['Asia/Kolkata', 'Asia/Kathmandu', 'Europe/Moscow']) {
+      const start = nextLocalHour(NOW + 17 * 60_000, zone);
+      expect(zonedParts(start, zone).time.endsWith(':00')).toBe(true);
+      expect(start).toBeGreaterThan(NOW);
+      expect(start - NOW).toBeLessThanOrEqual(3_600_000 + 17 * 60_000);
+    }
+  });
+
+  it('shiftSpan returns the whole shift even when the block is cut by the grid edge', () => {
+    const cut = { start: Date.parse('2026-12-08T00:00:00Z'), end: Date.parse('2026-12-09T00:00:00Z'), userId: 'u-you' };
+    const whole = shiftSpan(toCoreSchedule(SCHEDULE, [], []), { ...cut, userId: 'u-you' });
+    expect(whole.start).toBe(Date.parse('2026-12-04T07:00:00Z'));
+    expect(whole.end).toBe(Date.parse('2026-12-11T07:00:00Z'));
+  });
+
+  it('shifts that are entirely in the past are not offered for an override', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Предыдущие 14 дней' }));
+    await waitFor(() => expect(document.querySelector('.oncall-now')).toBeNull());
+    expect(within(await screen.findByRole('list', { name: 'Итог' })).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('an unusable zone shows the invalid-schedule banner instead of loading forever', async () => {
+    const source = createFakeOnCallSource([{ ...SCHEDULE, timezone: 'Nope/Zone' }], SAMPLE_PEOPLE, { now: clock });
+    await renderOnCall(source, OWNER, clock);
+    await screen.findByText('Расписание нельзя посчитать');
+    expect(screen.queryByText('Загружаем расписание…')).toBeNull();
+  });
+});
+
+describe('DST in the dialog (Europe/Berlin)', () => {
+  it('says that a time inside the clock-change gap was moved', async () => {
+    const berlin = { ...SCHEDULE, timezone: 'Europe/Berlin', anchorDate: '2026-03-20' };
+    const early = () => Date.parse('2026-03-27T09:00:00Z');
+    const source = createFakeOnCallSource([berlin], SAMPLE_PEOPLE, { now: early });
+    await renderOnCall(source, { role: 'owner', timezone: 'Europe/Berlin' }, early);
+    await screen.findByRole('list', { name: 'Итог' });
+    fireEvent.click(screen.getByRole('button', { name: 'Подмена' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Подмена' });
+    fireEvent.change(within(dialog).getByLabelText('Начало, дата'), { target: { value: '2026-03-29' } });
+    fireEvent.change(within(dialog).getByLabelText('Начало, время'), { target: { value: '02:30' } });
+    fireEvent.change(within(dialog).getByLabelText('Конец, дата'), { target: { value: '2026-03-29' } });
+    fireEvent.change(within(dialog).getByLabelText('Конец, время'), { target: { value: '12:00' } });
+    expect(await within(dialog).findByText(/Времени 2026-03-29 02:30 в этот день нет из-за перевода часов, взято 2026-03-29 03:30/)).toBeTruthy();
+  });
+});
+
+describe('rotation: focus', () => {
+  it('when the pressed arrow becomes disabled, focus moves to the other arrow of the same person', async () => {
+    const only = { ...SCHEDULE, layers: SCHEDULE.layers.filter((l) => l.kind === 'primary') };
+    await renderOnCall(createFakeOnCallSource([only], SAMPLE_PEOPLE, { now: clock }), OWNER, clock);
+    await screen.findByRole('list', { name: 'Итог' });
+    const mark = 'Марк Лебедев';
+    // Mark is last: "later" is disabled. Move him earlier twice to the front, then the focus must stay on a live button.
+    const earlier = () => screen.getByRole<HTMLButtonElement>('button', { name: `Сдвинуть ${mark} раньше` });
+    earlier().focus();
+    fireEvent.click(earlier());
+    fireEvent.click(earlier());
+    fireEvent.click(earlier());
+    await waitFor(() => expect(earlier().disabled).toBe(true));
+    const active = document.activeElement as HTMLElement;
+    expect(active.getAttribute('aria-label')).toBe(`Сдвинуть ${mark} позже`);
+    expect(active).toHaveProperty('disabled', false);
+  });
+
+  it('after a save, focus goes to the heading of the list (the Save button is gone)', async () => {
+    const only = { ...SCHEDULE, layers: SCHEDULE.layers.filter((l) => l.kind === 'primary') };
+    await renderOnCall(createFakeOnCallSource([only], SAMPLE_PEOPLE, { now: clock }), OWNER, clock);
+    await screen.findByRole('list', { name: 'Итог' });
+    fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
+    expect(screen.getByText(/Новый порядок меняет и текущую смену/)).toBeTruthy();
+    const save = await screen.findByRole('button', { name: 'Сохранить порядок' });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить порядок' })).toBeNull());
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Ротация'));
+  });
+
+  it('cancel also returns focus to the heading', async () => {
+    const only = { ...SCHEDULE, layers: SCHEDULE.layers.filter((l) => l.kind === 'primary') };
+    await renderOnCall(createFakeOnCallSource([only], SAMPLE_PEOPLE, { now: clock }), OWNER, clock);
+    await screen.findByRole('list', { name: 'Итог' });
+    fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
+    const cancel = await screen.findByRole('button', { name: 'Отменить' });
+    cancel.focus();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Ротация'));
   });
 });

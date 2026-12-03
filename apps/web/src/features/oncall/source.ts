@@ -1,18 +1,21 @@
 import { toClient } from '@dozor/contracts/common';
 import { Override as OverrideContract, Schedule as ScheduleContract, Timeline } from '@dozor/contracts/oncall';
 import { Member } from '@dozor/contracts/orgs';
-import type { LayerKind, Restriction } from '@dozor/core/oncall';
+import type { LayerKind, NobodyReason, Restriction } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
 
 /**
  * API of R1 = `packages/contracts/src/oncall` (GET /schedules, GET /schedules/{id}/timeline, POST /schedules/{id}/overrides) and
  * `orgs` (GET /orgs/{org}/members); paths are relative to the api base.
  * ASSUMPTIONS and CONTRACT GAPS, one place to change:
- *  - The screen computes the rows itself with @dozor/core/oncall (rotation, overrides, vacations), so it needs the overrides and
- *    vacations of the window. The contract has no list of them. The HTTP source rebuilds the overrides from the timeline of the
- *    primary layer (segments with `source: "override"`, already resolved by the server, newer wins - Q-44) and has NO vacations
- *    (gap: `GET /schedules/{id}/vacations` is missing). The primary row of a person on vacation therefore shows the planned
- *    rotation until the contract has it; the "final" row is right either way because overrides are taken from the server.
+ *  - The screen computes the rows itself with @dozor/core/oncall (rotation, overrides, vacations), which needs the overrides and
+ *    vacations of the window. The contract has no list of them (gap: `GET /schedules/{id}/vacations` and a list of overrides).
+ *    The HTTP source therefore returns `server`: the resolved segments of the timeline endpoint (overrides, vacations and the
+ *    same-person rule already applied by the server; a vacation cover has `source: "layer"`). The screen draws the Result row,
+ *    the Reserve row and "who is on call now" FROM THOSE, never from its own recomputation. Its own computation (core) serves
+ *    the planned "Primary" row, the fake source, and the checks of the override dialog / new order, which in HTTP mode cannot see
+ *    vacations or the full list of overrides (`complete: false`; the dialog says so and the server decides on save).
+ *    The overrides of an HTTP window are rebuilt from override segments of the primary layer (newer wins already - Q-44).
  *  - Reordering the members of a layer has no endpoint (gap). Assumed: `PATCH /schedules/{id}/layers/{kind}` {members: uuid[]}
  *    answering the Schedule.
  *  - Removing an override has no endpoint (gap): the screen does not offer it.
@@ -63,9 +66,21 @@ export interface PersonRow {
   readonly name: string;
 }
 
+/** A resolved piece of time of the server timeline: half-open [start, end), epoch ms. */
+export interface ServerSegment {
+  readonly start: number;
+  readonly end: number;
+  readonly userId: string | null;
+  readonly nobody?: NobodyReason;
+}
+
 export interface WindowData {
   readonly overrides: readonly OverrideRow[];
   readonly vacations: readonly VacationRow[];
+  /** false: `overrides` and `vacations` are not the full truth (HTTP source); checks that need them are advisory. */
+  readonly complete: boolean;
+  /** Resolved rows from the server (HTTP source); absent for a source whose data is complete (the fake). */
+  readonly server?: { readonly primary: readonly ServerSegment[]; readonly reserve: readonly ServerSegment[] | null };
 }
 
 export interface OverrideInput {
@@ -81,14 +96,18 @@ export interface OnCallSource {
   window(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<WindowData>;
   /** The Idempotency-Key belongs to the user action (kept across retries of it). */
   createOverride(scheduleId: string, input: OverrideInput, idempotencyKey: string): Promise<OverrideRow>;
-  /** Replaces the order of the members of one layer. */
-  reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[], idempotencyKey: string): Promise<void>;
+  /** Replaces the order of the members of one layer. A PATCH that sets a state: repeating it is harmless, so it needs no key. */
+  reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[]): Promise<void>;
 }
 
 const CLIENT_SCHEDULE = toClient(ScheduleContract);
 const CLIENT_TIMELINE = toClient(Timeline);
 const CLIENT_OVERRIDE = toClient(OverrideContract);
 const CLIENT_MEMBER = toClient(Member);
+
+const NOBODY: readonly string[] = ['no_layer', 'invalid_layer', 'invalid_schedule', 'all_on_vacation', 'same_as_primary'];
+/** A reason of a newer server is drawn as the generic "nobody on call". */
+const nobodyOf = (raw: string): NobodyReason => (NOBODY.includes(raw) ? (raw as NobodyReason) : 'invalid_layer');
 
 function restrictionOf(raw: unknown): Restriction | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -134,12 +153,15 @@ export function parseWindow(raw: unknown): WindowData {
   const parsed = CLIENT_TIMELINE.safeParse(raw);
   if (!parsed.success) throw new TypeError('timeline: unreadable answer');
   const primary = parsed.data.layers.find((l) => l.kind === 'primary');
+  const secondary = parsed.data.layers.find((l) => l.kind === 'secondary');
+  const seg = (l: typeof primary): ServerSegment[] =>
+    (l?.segments ?? []).map((x) => ({ start: Date.parse(x.starts_at), end: Date.parse(x.ends_at), userId: x.user_id, ...(x.nobody === undefined ? {} : { nobody: nobodyOf(x.nobody) }) }));
   const overrides: OverrideRow[] = [];
   for (const s of primary?.segments ?? []) {
     if (s.source !== 'override' || s.user_id === null) continue;
     overrides.push({ id: `seg:${String(overrides.length)}`, kind: 'manual', createdAt: overrides.length, userId: s.user_id, startsAt: Date.parse(s.starts_at), endsAt: Date.parse(s.ends_at) });
   }
-  return { overrides, vacations: [] };
+  return { overrides, vacations: [], complete: false, server: { primary: seg(primary), reserve: secondary === undefined ? null : seg(secondary) } };
 }
 
 function parseOverride(raw: unknown): OverrideRow {

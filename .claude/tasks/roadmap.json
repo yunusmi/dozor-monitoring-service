@@ -224,7 +224,7 @@
     },
     {
       "id": "Q-37",
-      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted? Minimum coverage for a forecast?",
+      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted? Minimum coverage for a forecast? [T-081 assumed for the web until answered: MIN_BURN_EVENTS = 10; analytics night 22:00-08:00, noisy = 3 or more alerts, maintenance incidents excluded]",
       "status": "open"
     },
     {
@@ -2257,7 +2257,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "dirty state",
         "save blocked on invalid thresholds",
@@ -2265,8 +2265,8 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged 2f84fcc; on main 35 web files, 856 tests, tsc, lint, build green",
+      "review": "accepted after round 3 (orchestrator checked the warning-level fix)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

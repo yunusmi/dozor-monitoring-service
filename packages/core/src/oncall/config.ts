@@ -21,9 +21,10 @@ export const MIN_DELAY_MIN = 1;
 export const MAX_DELAY_MIN = 1440;
 export const MAX_REPEAT_PAUSE_MIN = 1440;
 export const MAX_SNOOZE_MIN = 1440;
-/** Longest id kept in the policy copy of an incident; ids are [A-Za-z0-9_-] only (uuids are 36). */
+/** Longest id kept in the policy copy of an incident; ids are [A-Za-z0-9_-] only (uuids are 36).
+ * API contracts (zod) that carry these ids (policy, schedule, user ids in targets) must stay in that alphabet and length. */
 export const MAX_SNAPSHOT_ID_LENGTH = 64;
-/** Bytes of the policy copy as `jsonb::text` (UTF-8): enforced when the copy is made, mirrored by the CHECK of the column. */
+/** Bytes of the policy copy as `jsonb::text` (UTF-8): enforced when the copy is made, mirrored by the CHECK of the column (T-023: `octet_length(col::text) <= 65536`). */
 export const MAX_SNAPSHOT_JSON_BYTES = 65_536;
 /** Shift reminders: the spec's lead is 24 h. */
 export const MIN_REMINDER_LEAD_MS = MINUTE;

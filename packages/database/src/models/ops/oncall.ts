@@ -3,9 +3,9 @@ import {
   clock,
   date,
   filled,
+  flag,
   id,
   integer,
-  integerOrNull,
   json,
   type Json,
   jsonOrNull,
@@ -20,7 +20,7 @@ import {
 } from './columns.ts';
 import type { Override, SwapRequest as CoreSwapRequest } from '@dozor/core/oncall';
 import type { CHECK_KINDS, SEVERITIES } from '../core/values.ts';
-import type { LAYER_KINDS, OVERRIDE_KINDS, SAME_PERSON_RULES, SWAP_STATUSES } from './values.ts';
+import type { LAYER_KINDS, OVERRIDE_KINDS, SWAP_STATUSES } from './values.ts';
 
 export function defineSchedule(sequelize: Sequelize) {
   class Schedule extends Model<InferAttributes<Schedule>, InferCreationAttributes<Schedule>> {
@@ -35,8 +35,8 @@ export function defineSchedule(sequelize: Sequelize) {
     declare handoffTime: string;
     /** "YYYY-MM-DD" local, the first day of the first shift; its weekday is handoffDow (Q-32). */
     declare anchorDate: string;
-    /** Q-40 is open: null until the owner decides, and core/oncall treats null as an invalid schedule. */
-    declare samePersonBothLayers: CreationOptional<(typeof SAME_PERSON_RULES)[number] | null>;
+    /** Q-40: one person is never in both layers at once (false). For core/oncall ScheduleRules: false = 'forbid', true = 'allow'. */
+    declare samePersonBothLayers: CreationOptional<boolean>;
     declare createdAt: CreationOptional<Date>;
     declare updatedAt: CreationOptional<Date>;
   }
@@ -50,7 +50,7 @@ export function defineSchedule(sequelize: Sequelize) {
       handoffDow: requiredInteger('handoff_dow'),
       handoffTime: clock('handoff_time'),
       anchorDate: date('anchor_date'),
-      samePersonBothLayers: textOrNull('same_person_both_layers'),
+      samePersonBothLayers: flag('same_person_both_layers', false),
       createdAt: filled('created_at'),
       updatedAt: filled('updated_at'),
     },
@@ -157,8 +157,8 @@ export function defineEscalationPolicy(sequelize: Sequelize) {
     declare id: CreationOptional<string>;
     declare name: string;
     declare repeatTimes: CreationOptional<number>;
-    /** Q-19 is open: null until the owner decides. */
-    declare repeatPauseMin: CreationOptional<number | null>;
+    /** The pause between two cycles in minutes, 0 to 1440 (Q-19). */
+    declare repeatPauseMin: CreationOptional<number>;
     /** core/oncall Policy.version: raised by the API with every edit of the policy or its steps, in the same transaction. */
     declare version: CreationOptional<number>;
     declare createdAt: CreationOptional<Date>;
@@ -170,7 +170,7 @@ export function defineEscalationPolicy(sequelize: Sequelize) {
       id: id(),
       name: text('name'),
       repeatTimes: integer('repeat_times', 0),
-      repeatPauseMin: integerOrNull('repeat_pause_min'),
+      repeatPauseMin: integer('repeat_pause_min', 15),
       version: integer('version', 1),
       createdAt: filled('created_at'),
       updatedAt: filled('updated_at'),

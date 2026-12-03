@@ -11,8 +11,8 @@ const CHECK_KINDS = ['http', 'ssl', 'dns', 'tcp', 'postgres', 'redis', 'rabbitmq
 
 module.exports = migration(__filename, {
   up: [
-    // Q-32: anchor_date is the local date of the first shift and falls on handoff_dow (ISO, 1 = Monday). Q-40 is open: which rule a schedule
-    // has for one person in both layers stays NULL until the owner decides, and core/oncall treats NULL as an invalid schedule.
+    // Q-32: anchor_date is the local date of the first shift and falls on handoff_dow (ISO, 1 = Monday). Q-40: one person is never in both
+    // layers at once, so same_person_both_layers is false unless a later decision allows it (core/oncall: false = 'forbid', true = 'allow').
     `CREATE TABLE public.schedules (
        ${orgId('schedules')},
        id uuid NOT NULL,
@@ -22,7 +22,7 @@ module.exports = migration(__filename, {
        handoff_dow integer NOT NULL CONSTRAINT schedules_handoff_dow_check CHECK (handoff_dow BETWEEN 1 AND 7),
        handoff_time time NOT NULL,
        anchor_date date NOT NULL,
-       same_person_both_layers text CONSTRAINT schedules_same_person_check CHECK (same_person_both_layers IN ('allow', 'forbid')),
+       same_person_both_layers boolean NOT NULL DEFAULT false,
        created_at ${NOW},
        updated_at ${NOW},
        ${pkey('schedules')},
@@ -134,13 +134,13 @@ module.exports = migration(__filename, {
        ON public.swap_requests TO dozor_app;`,
 
     // version grows with every edit of the policy or of its steps (core/oncall Policy.version); the API raises it in the same transaction.
-    // repeat_pause_min is Q-19 and has no default: NULL until the owner decides.
+    // repeat_pause_min: the pause between two cycles of the policy (Q-19: per policy, 0 to 1440 minutes, 15 by default).
     `CREATE TABLE public.escalation_policies (
        ${orgId('escalation_policies')},
        id uuid NOT NULL,
        name text NOT NULL CONSTRAINT escalation_policies_name_check CHECK (${label('name', 120)}),
        repeat_times integer NOT NULL DEFAULT 0 CONSTRAINT escalation_policies_repeat_check CHECK (repeat_times BETWEEN 0 AND 20),
-       repeat_pause_min integer CONSTRAINT escalation_policies_pause_check CHECK (repeat_pause_min BETWEEN 0 AND 1440),
+       repeat_pause_min integer NOT NULL DEFAULT 15 CONSTRAINT escalation_policies_pause_check CHECK (repeat_pause_min BETWEEN 0 AND 1440),
        version integer NOT NULL DEFAULT 1 CONSTRAINT escalation_policies_version_check CHECK (version >= 1),
        created_at ${NOW},
        updated_at ${NOW},

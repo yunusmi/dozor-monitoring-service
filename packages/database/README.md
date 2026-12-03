@@ -323,7 +323,9 @@ database: the API takes the next one, a collision fails on `incidents_number_key
 - p95 of latency is approximate: `latency_histogram` of the 1h and daily aggregates has 100 buckets of 100 ms up to 10 s.
 - Late results are not materialised: a result older than the refresh window (2 hours for 1m, 3 days for 1h, 7 days for daily) is never added to
   an aggregate whose watermark has passed it. A long backlog of an agent is lost from the aggregates.
-- Retention is one value for all companies (raw 30 days, Q-62): a company with a longer raw retention still loses its rows at 30 days.
+- Retention is one value for all companies (Q-62, owner 2026-12-03): raw results 30 days, the 1h and daily aggregates 400 days. The
+  retention columns of `org_settings` do not change it. Ended sessions and used or expired tokens (90 days, also `ack_tokens`) are deleted by
+  the janitor (T-058) along the indexes on `expires_at`.
 - Lists of ids are checked by triggers for NEW elements only, like those of core: `service_ids` (windows, components, SLOs) against services,
   `schedule_layers.members` against memberships, `subscribers.component_ids` against the components of the page. jsonb references (policy
   targets, SLI checks) are not checked.
@@ -333,7 +335,8 @@ database: the API takes the next one, a collision fails on `incidents_number_key
 - `at` of `incident_events`, `status_updates`, `deploys` and `heartbeat_runs` is the time of the database, not the time of the engine.
 - A status page domain is unique only once verified (`status_pages_custom_domain_key` is partial): an unverified claim blocks nobody.
 - The database allows a swap request from a person to themselves; core/oncall refuses it (the fixture needs one member only).
-- Q-40 (`schedules.same_person_both_layers`) and Q-19 (`escalation_policies.repeat_pause_min`) are open: nullable, no default.
+- Q-40: one person is never in both layers at once: `schedules.same_person_both_layers` is a boolean, false by default (core/oncall
+  `samePersonBothLayers`: false = 'forbid'). Q-19: `escalation_policies.repeat_pause_min` is per policy, 0 to 1440 minutes, 15 by default.
 
 ## Deviations from DATA_MODEL
 
@@ -372,9 +375,9 @@ database: the API takes the next one, a collision fails on `incidents_number_key
 | check_results with RLS by org_id | no RLS, no right of the app, views by app.org_id | Q-49 variant a |
 | aggregates kept 400 days | 1m 30 days, 1h and daily 400 days | size |
 | incidents | kind, agent_id, escalation_level, last_step_at, last_alert_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at, escalation_policy_snapshot, escalation_plan_base | core/incidents, Q-56 A |
-| schedules | anchor_date (its weekday is handoff_dow, ISO 1..7), same_person_both_layers (Q-40, null) | Q-32 |
+| schedules | anchor_date (its weekday is handoff_dow, ISO 1..7), same_person_both_layers (false by default) | Q-32, Q-40 |
 | schedule_overrides | kind, swap_id (text), created_at; created_by NULL when the person leaves | core/oncall, Q-44 |
-| escalation_policies | version, repeat_pause_min (Q-19, null) | core/oncall |
+| escalation_policies | version, repeat_pause_min (0 to 1440, 15 by default) | core/oncall, Q-19 |
 | outbox | due_at, last_attempt_at, retry_delay_ms | core/notify |
 | incident_alerts | wake | Q-28 |
 | user_rules | primary key (org_id, user_id, severity), a member of the company | the notifier works per company |

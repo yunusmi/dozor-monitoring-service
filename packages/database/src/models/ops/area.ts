@@ -34,7 +34,7 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
   const policyId = uuidv7();
   await run(
     `INSERT INTO schedules (org_id, id, name, team, timezone, handoff_dow, handoff_time, anchor_date, same_person_both_layers)
-     VALUES ($1, $2, 'Primary', 'core', 'Europe/Berlin', 1, '10:00', '2026-01-05', 'forbid')`,
+     VALUES ($1, $2, 'Primary', 'core', 'Europe/Berlin', 1, '10:00', '2026-01-05', false)`,
     [orgId, scheduleId],
   );
   await run(

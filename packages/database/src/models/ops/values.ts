@@ -6,7 +6,6 @@ export const RUN_OUTCOMES = ['ok', 'fail', 'no_data'] as const;
 export const ROUND_VERDICTS = ['fail', 'unconfirmed', 'ok', 'blind'] as const;
 export const HEARTBEAT_EVENTS = ['ping', 'start', 'finish', 'fail'] as const;
 export const LAYER_KINDS = ['primary', 'secondary'] as const;
-export const SAME_PERSON_RULES = ['allow', 'forbid'] as const;
 export const OVERRIDE_KINDS = ['manual', 'swap'] as const;
 export const SWAP_STATUSES = ['pending', 'accepted', 'declined', 'cancelled', 'expired'] as const;
 export const INCIDENT_KINDS = ['check', 'agent_offline'] as const;
@@ -31,7 +30,6 @@ export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
   'check_rounds.verdict': ROUND_VERDICTS,
   'heartbeat_runs.event': HEARTBEAT_EVENTS,
   'check_results.outcome': RUN_OUTCOMES,
-  'schedules.same_person_both_layers': SAME_PERSON_RULES,
   'schedule_layers.kind': LAYER_KINDS,
   'schedule_overrides.kind': OVERRIDE_KINDS,
   'swap_requests.status': SWAP_STATUSES,

@@ -441,7 +441,14 @@ describe('incidents', () => {
     // Q-56, owner: A. The copy of the policy is part of every incident, bounded, and the plan base starts at 0.
     const resolved = { env_id: c.otherEnvId, status: 'resolved', resolved_at: new Date() };
     expect(await open(c, 37, resolved)).toBeNull();
-    const [made] = await db.tenant(c.orgId, ({ query }) => query('SELECT escalation_plan_base, escalation_policy_snapshot FROM incidents WHERE number = 37'));
+    // open() rolls back: this one is committed, without a plan base, to read what the database made of it.
+    await commit(
+      c.orgId,
+      `INSERT INTO incidents (org_id, id, number, kind, env_id, severity, title, started_at, status, resolved_at, escalation_policy_snapshot)
+       VALUES ($1, $2, 42, 'check', $3, 'warning', 'manual', now(), 'resolved', now(), $4)`,
+      [c.orgId, uuidv7(), c.otherEnvId, JSON.stringify({ id: uuidv7(), version: 3, repeatTimes: 0, levels: [] })],
+    );
+    const [made] = await db.tenant(c.orgId, ({ query }) => query('SELECT escalation_plan_base, escalation_policy_snapshot FROM incidents WHERE number = 42'));
     expect(made).toMatchObject({ escalation_plan_base: 0, escalation_policy_snapshot: { version: 3, levels: [] } });
     expect(await open(c, 38, { ...resolved, escalation_policy_snapshot: null })).toBe('23502');
     expect(await open(c, 39, { ...resolved, escalation_policy_snapshot: JSON.stringify({ levels: ['x'.repeat(65_536)] }) })).toBe('23514');
@@ -467,14 +474,39 @@ describe('on-call', () => {
     return inOrg(c.orgId, () => stateOf(() => app.query(`INSERT INTO public.schedules (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(row))));
   };
 
-  it('the anchor date falls on the handoff day, ISO 1..7 (Q-32), and the rule of Q-40 may be missing', async () => {
+  it('the anchor date falls on the handoff day, ISO 1..7 (Q-32); one person in both layers is refused by default (Q-40)', async () => {
     expect(await schedule(a, {})).toBeNull();
     expect(await schedule(a, { handoff_dow: 7, anchor_date: '2026-01-11' })).toBeNull();
     expect(await schedule(a, { anchor_date: '2026-01-06' })).toBe('23514');
     expect(await schedule(a, { handoff_dow: 0, anchor_date: '2026-01-04' })).toBe('23514');
     expect(await schedule(a, { handoff_dow: 8 })).toBe('23514');
     expect(await schedule(a, { anchor_date: null })).toBe('23502');
-    expect(await schedule(a, { same_person_both_layers: 'sometimes' })).toBe('23514');
+    expect(await schedule(a, { same_person_both_layers: 'sometimes' })).toBe('22P02');
+    expect(await schedule(a, { same_person_both_layers: null })).toBe('23502');
+    const id = uuidv7();
+    await commit(a.orgId, `INSERT INTO schedules (org_id, id, name, timezone, handoff_dow, handoff_time, anchor_date) VALUES ($1, $2, 'D', 'UTC', 1, '09:00', '2026-01-05')`, [
+      a.orgId,
+      id,
+    ]);
+    const [made] = await db.tenant(a.orgId, ({ query }) => query('SELECT same_person_both_layers FROM schedules WHERE id = $1', [id]));
+    expect(made).toEqual({ same_person_both_layers: false });
+  });
+
+  it('the pause between two cycles of a policy is 0 to 1440 minutes, 15 by default (Q-19)', async () => {
+    const policy = (extra: Record<string, unknown>): Promise<string | null> => {
+      const row = { org_id: a.orgId, id: uuidv7(), name: 'P', ...extra };
+      const columns = Object.keys(row);
+      return tryIn(a.orgId, `INSERT INTO public.escalation_policies (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(row));
+    };
+    expect(await policy({ repeat_pause_min: 0 })).toBeNull();
+    expect(await policy({ repeat_pause_min: 1440 })).toBeNull();
+    expect(await policy({ repeat_pause_min: 1441 })).toBe('23514');
+    expect(await policy({ repeat_pause_min: -1 })).toBe('23514');
+    expect(await policy({ repeat_pause_min: null })).toBe('23502');
+    const id = uuidv7();
+    await commit(a.orgId, `INSERT INTO escalation_policies (org_id, id, name) VALUES ($1, $2, 'Q')`, [a.orgId, id]);
+    const [made] = await db.tenant(a.orgId, ({ query }) => query('SELECT repeat_pause_min, repeat_times, version FROM escalation_policies WHERE id = $1', [id]));
+    expect(made).toEqual({ repeat_pause_min: 15, repeat_times: 0, version: 1 });
   });
 
   it('members of a layer, the person of an override and of a swap are members of the company', async () => {

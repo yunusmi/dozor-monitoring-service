@@ -2647,7 +2647,7 @@
         "apps/web/src/features/deploys/**",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "charts readable in both themes with text alternatives",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
@@ -2657,8 +2657,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T15:37:10.401Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-080 (owner: speed up)"
     },
     {
@@ -2903,7 +2903,7 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "live preview",
         "CNAME state",
@@ -2914,8 +2914,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T15:37:12.521Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-090 (owner: speed up)"
     },
     {

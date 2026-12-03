@@ -3,6 +3,7 @@ package dev.dozor
 import android.content.Context
 import dev.dozor.auth.AuthSource
 import dev.dozor.auth.SessionManager
+import dev.dozor.auth.SessionState
 import dev.dozor.core.api.ApiClient
 import dev.dozor.core.api.ApiConfig
 import dev.dozor.core.api.OkHttpTransport
@@ -60,7 +61,10 @@ class AppContainer(context: Context) {
     private val incidentsSource: IncidentsSource by lazy { SourceFactory.incidentsSource(api) }
 
     /** Actions taken offline, in the app-private files directory; bound to the session owner by [QueueSessionObserver]. */
-    private val actionQueue: OfflineQueue by lazy { OfflineQueue(FileQueueStorage(File(app.filesDir, "dozor_action_queue.json"))) }
+    private val actionQueue: OfflineQueue by lazy { OfflineQueue(
+            FileQueueStorage(File(app.filesDir, "dozor_action_queue.json")),
+            sessionActive = { session.state.value is SessionState.SignedIn },
+        ) }
 
     val incidents: IncidentsRepository by lazy { IncidentsRepository(incidentsSource, actionQueue) }
 

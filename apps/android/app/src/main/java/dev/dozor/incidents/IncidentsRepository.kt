@@ -15,7 +15,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** What happened to an action the user asked for. */
 sealed interface ActionOutcome {
@@ -51,8 +55,15 @@ class IncidentsRepository(
     private val retryStartMillis: Long = 15_000,
     private val retryMaxMillis: Long = 120_000,
 ) {
+    private val running = AtomicBoolean(false)
+    private val incidentLocks = ConcurrentHashMap<String, Mutex>()
+
     @Volatile
-    private var retryJob: Job? = null
+    private var backoffMillis = retryStartMillis
+
+    /** Earliest time a "connection is back" hint may flush again (backoff after a pass that sent nothing). */
+    @Volatile
+    private var nextAttemptAt = 0L
 
     suspend fun list(filter: IncidentFilter, userId: String, cursor: String?): IncidentPage = source.list(filter, userId, cursor)
 
@@ -64,15 +75,24 @@ class IncidentsRepository(
     /** What the queue gave up on and the user has not seen yet. */
     val rejections get() = queue.rejections
 
+    /** Moves when the session owner changes (sign-out, another account): view models drop what they show. */
+    val sessionGeneration get() = queue.generationFlow
+
     fun consumeRejections(keys: Set<String>) = queue.consumeRejections(keys)
 
-    /** A request just succeeded, so the connection is there: send what is waiting without waiting for the next retry. */
+    /** A request just succeeded, so the connection is there: flush, but not before the backoff of the last failed pass is over. */
     fun connectionRestored() {
-        if (queue.actions.value.isNotEmpty()) scope.launch { flushNow() }
+        if (queue.actions.value.isNotEmpty() && clock() >= nextAttemptAt) scope.launch { flushNow() }
     }
 
+    /**
+     * Actions of one incident run one at a time, so the "does it have queued actions" check and the send or enqueue that follows
+     * cannot interleave with another action of the same incident (online FIFO).
+     */
     suspend fun perform(kind: IncidentAction, incidentId: String, minutes: Int? = null, text: String? = null): ActionOutcome =
-        scope.async { performNow(kind, incidentId, minutes, text) }.await()
+        scope.async {
+            incidentLocks.getOrPut(incidentId) { Mutex() }.withLock { performNow(kind, incidentId, minutes, text) }
+        }.await()
 
     private suspend fun performNow(kind: IncidentAction, incidentId: String, minutes: Int?, text: String?): ActionOutcome {
         val note = text?.trim()
@@ -90,9 +110,11 @@ class IncidentsRepository(
             text = if (kind == IncidentAction.NOTE) note else null,
             createdAtMillis = clock(),
         )
-        if (!queue.isOpen) return ActionOutcome.SessionEnded
+        // The session this action belongs to. If the user signs out (or another account signs in) while it is on the wire, a
+        // later enqueue is refused instead of landing in the next user's queue.
+        val gen = queue.session() ?: return ActionOutcome.SessionEnded
         // Something for this incident is already waiting: stay behind it.
-        if (queue.hasPending(incidentId)) return enqueue(action)
+        if (queue.hasPending(incidentId)) return enqueue(action, gen)
         return try {
             source.send(action)
             ActionOutcome.Sent
@@ -105,15 +127,17 @@ class IncidentsRepository(
                 SendOutcome.Sent -> ActionOutcome.Sent
                 is SendOutcome.Rejected -> ActionOutcome.Rejected(outcome.code)
                 SendOutcome.Invalid -> ActionOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
-                is SendOutcome.Transient -> enqueue(action)
-                SendOutcome.AuthEnded -> ActionOutcome.SessionEnded
+                is SendOutcome.Transient -> enqueue(action, gen)
+                // Only "session ended" when it really did; a 401-type refusal of one action while signed in is just a refusal.
+                SendOutcome.AuthEnded -> if (queue.sessionStillActive()) ActionOutcome.Rejected(e.code) else ActionOutcome.SessionEnded
             }
         }
     }
 
-    private suspend fun enqueue(action: QueuedAction): ActionOutcome =
-        when (queue.enqueue(action)) {
+    private suspend fun enqueue(action: QueuedAction, gen: Long): ActionOutcome =
+        when (queue.enqueue(action, gen)) {
             EnqueueResult.Queued -> {
+                nextAttemptAt = maxOf(nextAttemptAt, clock() + backoffMillis)
                 kick()
                 ActionOutcome.Queued
             }
@@ -121,28 +145,45 @@ class IncidentsRepository(
             EnqueueResult.Closed -> ActionOutcome.SessionEnded
         }
 
-    /** Tries the queue now (a request just succeeded, so the connection is there). Returns when done. */
-    suspend fun flushNow(): FlushResult = queue.flush { source.send(it) }
+    /** Tries the queue now. A pass that sends nothing doubles the backoff; any progress resets it. */
+    suspend fun flushNow(): FlushResult {
+        val result = queue.flush { source.send(it) }
+        if (result is FlushResult.Done && result.remaining > 0 && result.sent == 0) {
+            backoffMillis = (backoffMillis * 2).coerceAtMost(retryMaxMillis)
+            nextAttemptAt = clock() + backoffMillis
+        } else {
+            backoffMillis = retryStartMillis
+            nextAttemptAt = 0L
+        }
+        return result
+    }
 
     /**
-     * Starts the background retry (a no-op when it already runs): wait, flush, wait longer, until the queue is empty or the
-     * session ends. [immediately] flushes first (a session just started with actions left from the last run); after a fresh
-     * failure the first wait is the point, so the default waits.
+     * Starts the background retry: wait, flush, wait longer, until the queue is empty or the session ends. Only one loop runs
+     * (an atomic flag); when a loop ends because the queue looked empty, it checks once more AFTER releasing the flag, so an
+     * action enqueued in that gap starts a new loop instead of waiting for the next kick. [immediately] flushes first (a session
+     * just started with actions left from the last run).
      */
     fun kick(immediately: Boolean = false) {
-        if (retryJob?.isActive == true) return
-        retryJob = scope.launch {
-            var wait = retryStartMillis
-            var first = immediately
-            while (queue.actions.value.isNotEmpty()) {
-                if (!first) {
-                    delay(wait)
-                    wait = (wait * 2).coerceAtMost(retryMaxMillis)
+        if (!running.compareAndSet(false, true)) return
+        scope.launch {
+            var emptied = false
+            try {
+                var first = immediately
+                while (true) {
+                    if (queue.actions.value.isEmpty()) {
+                        emptied = true
+                        break
+                    }
+                    if (!first) delay(backoffMillis)
+                    first = false
+                    val result = flushNow()
+                    if (result == FlushResult.AuthEnded || result == FlushResult.Closed) break
                 }
-                first = false
-                val result = flushNow()
-                if (result == FlushResult.AuthEnded || result == FlushResult.Closed) break
+            } finally {
+                running.set(false)
             }
+            if (emptied && queue.actions.value.isNotEmpty()) kick()
         }
     }
 }

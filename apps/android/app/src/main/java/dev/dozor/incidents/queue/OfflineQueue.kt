@@ -2,15 +2,23 @@ package dev.dozor.incidents.queue
 
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
+import dev.dozor.incidents.IncidentAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 /**
  * Actions taken without a connection, sent later. Rules (from the iOS T-101 review):
@@ -34,12 +42,29 @@ class OfflineQueue(
     private val maxActions: Int = MAX_ACTIONS,
     private val maxAttempts: Int = MAX_ATTEMPTS,
     private val maxAgeMillis: Long = MAX_AGE_MILLIS,
+    /** True while the app still has a signed-in session. A 401-type answer ends the queue only when this is false. */
+    private val sessionActive: () -> Boolean = { false },
 ) {
     private val lock = Mutex()
     private val flushLock = Mutex()
     @Volatile
     private var owner: QueueOwner? = null
+    @Volatile
     private var generation = 0L
+
+    /** Bumped whenever the owner changes (open, close): view models drop what they show when it moves. */
+    private val _generationFlow = MutableStateFlow(0L)
+    val generationFlow: StateFlow<Long> = _generationFlow.asStateFlow()
+
+    private fun bump() {
+        generation += 1
+        _generationFlow.value = generation
+    }
+
+    /** The current owner's generation, or null when closed. Capture it before work that may enqueue later. */
+    fun session(): Long? = if (owner != null) generation else null
+
+    fun sessionStillActive(): Boolean = sessionActive()
 
     private val _actions = MutableStateFlow<List<QueuedAction>>(emptyList())
     val actions: StateFlow<List<QueuedAction>> = _actions.asStateFlow()
@@ -60,13 +85,14 @@ class OfflineQueue(
     suspend fun open(newOwner: QueueOwner) {
         lock.withLock {
             if (owner == newOwner) return
-            generation += 1
+            bump()
             owner = null
             _actions.value = emptyList()
             _rejections.value = emptyList()
             val loaded = load(newOwner)
             owner = newOwner
-            _actions.value = loaded
+            _actions.value = loaded.actions
+            _rejections.value = loaded.skipped
         }
     }
 
@@ -74,22 +100,35 @@ class OfflineQueue(
     suspend fun close() {
         withContext(NonCancellable) {
             lock.withLock {
-                generation += 1
+                val old = owner
+                bump()
                 owner = null
                 _actions.value = emptyList()
                 _rejections.value = emptyList()
                 try {
                     storage.clear()
                 } catch (e: Exception) {
-                    // A file that cannot be deleted still belongs to the old owner and is discarded on the next open of another owner.
+                    // The file could not be deleted: overwrite it with an empty snapshot so the old actions are gone anyway.
+                    if (old != null) {
+                        try {
+                            persist(old, emptyList())
+                        } catch (e2: Exception) {
+                            // Still there: it belongs to the old owner and is discarded when another owner opens.
+                        }
+                    }
                 }
             }
         }
     }
 
-    /** Saves a new action behind everything already queued. [action.attempts] is reset. */
-    suspend fun enqueue(action: QueuedAction): EnqueueResult = lock.withLock {
+    /**
+     * Saves a new action behind everything already queued. [action.attempts] is reset.
+     * [expectedGeneration] is [session] as it was when the caller started: if the owner changed meanwhile (sign-out, another
+     * account) the action belongs to the old session and is refused with [EnqueueResult.Closed].
+     */
+    suspend fun enqueue(action: QueuedAction, expectedGeneration: Long): EnqueueResult = lock.withLock {
         val current = owner ?: return@withLock EnqueueResult.Closed
+        if (generation != expectedGeneration) return@withLock EnqueueResult.Closed
         if (_actions.value.any { it.key == action.key }) return@withLock EnqueueResult.Queued // same key: already saved
         if (_actions.value.size >= maxActions) return@withLock EnqueueResult.Full
         val next = _actions.value + action.copy(attempts = 0)
@@ -106,7 +145,7 @@ class OfflineQueue(
 
     /** The user saw these: they are not shown again. */
     fun consumeRejections(keys: Set<String>) {
-        _rejections.value = _rejections.value.filterNot { it.key in keys }
+        _rejections.update { list -> list.filterNot { it.key in keys } }
     }
 
     /**
@@ -148,7 +187,12 @@ class OfflineQueue(
                     held += next.incidentId
                     if (outcome.countsAsAttempt && !countAttempt(gen, next)) return@withLock FlushResult.Closed
                 }
-                SendOutcome.AuthEnded -> return@withLock FlushResult.AuthEnded
+                SendOutcome.AuthEnded -> {
+                    if (!sessionActive()) return@withLock FlushResult.AuthEnded
+                    // Still signed in: this one action is refused with a 401-type answer. It must not block the queue.
+                    held += next.incidentId
+                    if (!countAttempt(gen, next)) return@withLock FlushResult.Closed
+                }
             }
         }
         if (lock.withLock { generation != gen }) FlushResult.Closed else FlushResult.Done(sent, _actions.value.size)
@@ -165,7 +209,7 @@ class OfflineQueue(
             persistQuietly(current, next)
             _actions.value = next
             if (reason != null) {
-                _rejections.value = _rejections.value + QueueRejection(action.key, action.incidentId, action.kind, reason, code, action.text)
+                _rejections.update { it + QueueRejection(action.key, action.incidentId, action.kind, reason, code, action.text) }
             }
             true
         }
@@ -180,7 +224,7 @@ class OfflineQueue(
                 val next = _actions.value.filterNot { it.key == action.key }
                 persistQuietly(current, next)
                 _actions.value = next
-                _rejections.value = _rejections.value + QueueRejection(action.key, action.incidentId, action.kind, RejectReason.TOO_MANY_ATTEMPTS, null, action.text)
+                _rejections.update { it + QueueRejection(action.key, action.incidentId, action.kind, RejectReason.TOO_MANY_ATTEMPTS, null, action.text) }
             } else {
                 val next = _actions.value.map { if (it.key == action.key) it.copy(attempts = attempts) else it }
                 persistQuietly(current, next)
@@ -204,22 +248,36 @@ class OfflineQueue(
         }
     }
 
-    /** Reads the file; a file of another owner, a damaged one or a future version is deleted and gives an empty queue. */
-    private suspend fun load(forOwner: QueueOwner): List<QueuedAction> {
+    private class Loaded(val actions: List<QueuedAction>, val skipped: List<QueueRejection>)
+
+    /**
+     * Reads the file. A file of another owner, a future version or one that is not even an object is deleted and gives an empty
+     * queue. Inside a good file each action is decoded on its own: one that cannot be read is skipped and reported once (with its
+     * note text when that can be found), the others are kept.
+     */
+    private suspend fun load(forOwner: QueueOwner): Loaded {
+        val none = Loaded(emptyList(), emptyList())
         val raw: String? = try {
             storage.read()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return emptyList()
+            return none
         }
-        if (raw == null) return emptyList()
-        val snapshot = try {
-            CODEC.decodeFromString(QueueSnapshot.serializer(), raw)
+        if (raw == null) return none
+        val root = try {
+            CODEC.parseToJsonElement(raw) as? JsonObject
         } catch (e: Exception) {
             null
         }
-        if (snapshot == null || snapshot.owner != forOwner || snapshot.v != 1) {
+        val fileOwner = try {
+            if (root == null) null else CODEC.decodeFromJsonElement(QueueOwner.serializer(), root["owner"] ?: JsonNull)
+        } catch (e: Exception) {
+            null
+        }
+        val version = (root?.get("v") as? JsonPrimitive)?.intOrNull ?: 1
+        val list = root?.get("actions") as? JsonArray
+        if (root == null || fileOwner != forOwner || version != 1 || list == null) {
             try {
                 storage.clear()
             } catch (e: CancellationException) {
@@ -227,12 +285,28 @@ class OfflineQueue(
             } catch (e: Exception) {
                 // discarded in memory anyway
             }
-            return emptyList()
+            return none
         }
-        return snapshot.actions
-            .filter { it.key.isNotEmpty() && it.incidentId.isNotEmpty() }
-            .distinctBy { it.key }
-            .take(maxActions)
+        val good = ArrayList<QueuedAction>()
+        val skipped = ArrayList<QueueRejection>()
+        for ((index, element) in list.withIndex()) {
+            val a = try {
+                CODEC.decodeFromJsonElement(QueuedAction.serializer(), element)
+            } catch (e: Exception) {
+                null
+            }
+            if (a != null && a.key.isNotEmpty() && a.incidentId.isNotEmpty() && good.none { it.key == a.key } && good.size < maxActions) {
+                good += a
+            } else if (a == null) {
+                val obj = element as? JsonObject
+                val kind = IncidentAction.entries.firstOrNull { it.name == (obj?.get("kind") as? JsonPrimitive)?.contentOrNull }
+                val text = (obj?.get("text") as? JsonPrimitive)?.contentOrNull
+                val key = (obj?.get("key") as? JsonPrimitive)?.contentOrNull ?: "unreadable-$index"
+                skipped += QueueRejection(key, (obj?.get("incidentId") as? JsonPrimitive)?.contentOrNull.orEmpty(), kind, RejectReason.INVALID, ApiErrorCode.VALIDATION_FAILED, text)
+            }
+        }
+        if (skipped.isNotEmpty() || good.size != list.size) persistQuietly(forOwner, good)
+        return Loaded(good, skipped)
     }
 
     companion object {
@@ -264,7 +338,7 @@ class OfflineQueue(
                 e.code == ApiErrorCode.INTERNAL ||
                 e.code == ApiErrorCode.IDEMPOTENCY_IN_PROGRESS ||
                 e.code == ApiErrorCode.RESPONSE_TOO_LARGE -> SendOutcome.Transient(countsAsAttempt = true)
-            e.code == ApiErrorCode.UNKNOWN && e.httpStatus >= 500 -> SendOutcome.Transient(countsAsAttempt = true)
+            e.code == ApiErrorCode.UNKNOWN && (e.httpStatus >= 500 || e.httpStatus == 408) -> SendOutcome.Transient(countsAsAttempt = true)
             else -> SendOutcome.Rejected(e.code)
         }
     }

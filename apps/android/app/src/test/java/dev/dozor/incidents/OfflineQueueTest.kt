@@ -28,7 +28,8 @@ class OfflineQueueTest {
         attempts: Int = 8,
         age: Long = 24L * 3600 * 1000,
         store: InMemoryQueueStorage = storage,
-    ) = OfflineQueue(store, { now }, max, attempts, age)
+        sessionActive: Boolean = false,
+    ) = OfflineQueue(store, { now }, max, attempts, age, { sessionActive })
 
     private fun opened(q: OfflineQueue = queue()) = q.also { runBlocking { it.open(owner) } }
 
@@ -51,8 +52,8 @@ class OfflineQueueTest {
     @Test
     fun queuedActionsSurviveARestartForTheSameOwner() = runBlocking {
         val q = opened()
-        assertEquals(EnqueueResult.Queued, q.enqueue(action("k1", text = null)))
-        assertEquals(EnqueueResult.Queued, q.enqueue(action("k2", "inc-2", IncidentAction.NOTE, text = "hello")))
+        assertEquals(EnqueueResult.Queued, q.add(action("k1", text = null)))
+        assertEquals(EnqueueResult.Queued, q.add(action("k2", "inc-2", IncidentAction.NOTE, text = "hello")))
         val again = queue()
         again.open(owner)
         assertEquals(listOf("k1", "k2"), again.actions.value.map { it.key })
@@ -61,7 +62,7 @@ class OfflineQueueTest {
 
     @Test
     fun aFileOfAnotherUserIsDiscardedOnLoad() = runBlocking {
-        opened().enqueue(action("k1"))
+        opened().add(action("k1"))
         val other = queue()
         other.open(QueueOwner("ru", "u-2"))
         assertTrue(other.actions.value.isEmpty())
@@ -70,7 +71,7 @@ class OfflineQueueTest {
 
     @Test
     fun aFileOfAnotherRegionIsDiscardedOnLoad() = runBlocking {
-        opened().enqueue(action("k1"))
+        opened().add(action("k1"))
         val other = queue()
         other.open(QueueOwner("eu", "u-1"))
         assertTrue(other.actions.value.isEmpty())
@@ -88,20 +89,20 @@ class OfflineQueueTest {
     @Test
     fun closeClearsMemoryAndFileAndNothingCanBeEnqueuedAfterIt() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         q.close()
         assertTrue(q.actions.value.isEmpty())
         assertNull(storage.content)
         assertFalse(q.isOpen)
-        assertEquals(EnqueueResult.Closed, q.enqueue(action("k2")))
+        assertEquals(EnqueueResult.Closed, q.add(action("k2")))
         assertNull(storage.content)
     }
 
     @Test
     fun aLateWriteFromAFlushThatWasInFlightNeverRevivesTheQueue() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
-        q.enqueue(action("k2", "inc-2"))
+        q.add(action("k1"))
+        q.add(action("k2", "inc-2"))
         val gate = CompletableDeferred<Unit>()
         val entered = CompletableDeferred<Unit>()
         val flush = async(start = CoroutineStart.UNDISPATCHED) {
@@ -122,7 +123,7 @@ class OfflineQueueTest {
     @Test
     fun aFlushThatStartsAfterCloseDoesNothing() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         q.close()
         val s = Sender()
         assertEquals(FlushResult.Closed, q.flush(s::send))
@@ -132,11 +133,11 @@ class OfflineQueueTest {
     @Test
     fun closeThenOpenForTheNextUserStartsEmpty() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         q.close()
         q.open(QueueOwner("ru", "u-2"))
         assertTrue(q.actions.value.isEmpty())
-        assertEquals(EnqueueResult.Queued, q.enqueue(action("k9")))
+        assertEquals(EnqueueResult.Queued, q.add(action("k9")))
     }
 
     // ---- idempotency ----
@@ -144,7 +145,7 @@ class OfflineQueueTest {
     @Test
     fun theKeyNeverChangesAcrossRetriesAndRestarts() = runBlocking {
         val q = opened()
-        q.enqueue(action("k-fixed"))
+        q.add(action("k-fixed"))
         val s = Sender(mutableMapOf("k-fixed" to net()))
         q.flush(s::send)
         val restarted = queue()
@@ -158,8 +159,8 @@ class OfflineQueueTest {
     @Test
     fun theSameKeyIsNotQueuedTwice() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
-        assertEquals(EnqueueResult.Queued, q.enqueue(action("k1")))
+        q.add(action("k1"))
+        assertEquals(EnqueueResult.Queued, q.add(action("k1")))
         assertEquals(1, q.actions.value.size)
     }
 
@@ -168,15 +169,15 @@ class OfflineQueueTest {
     @Test
     fun theQueueIsBounded() = runBlocking {
         val q = opened(queue(max = 3))
-        repeat(3) { assertEquals(EnqueueResult.Queued, q.enqueue(action("k$it"))) }
-        assertEquals(EnqueueResult.Full, q.enqueue(action("k3")))
+        repeat(3) { assertEquals(EnqueueResult.Queued, q.add(action("k$it"))) }
+        assertEquals(EnqueueResult.Full, q.add(action("k3")))
         assertEquals(3, q.actions.value.size)
     }
 
     @Test
     fun aFileLargerThanTheBoundIsCutOnLoad() = runBlocking {
         val big = opened(queue(max = 5))
-        repeat(5) { big.enqueue(action("k$it")) }
+        repeat(5) { big.add(action("k$it")) }
         val small = queue(max = 2)
         small.open(owner)
         assertEquals(2, small.actions.value.size)
@@ -186,7 +187,7 @@ class OfflineQueueTest {
     fun anActionThatCannotBeWrittenIsNotQueued() = runBlocking {
         val q = opened()
         storage.failWrites = true
-        assertEquals(EnqueueResult.StorageFailed, q.enqueue(action("k1")))
+        assertEquals(EnqueueResult.StorageFailed, q.add(action("k1")))
         assertTrue(q.actions.value.isEmpty())
     }
 
@@ -195,7 +196,7 @@ class OfflineQueueTest {
     @Test
     fun aRefusedActionIsDroppedAndReportedOnceWithTheNoteText() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1", kind = IncidentAction.NOTE, text = "long note the user wrote"))
+        q.add(action("k1", kind = IncidentAction.NOTE, text = "long note the user wrote"))
         val s = Sender(mutableMapOf("k1" to ApiException(ApiErrorCode.FORBIDDEN, 403)))
         q.flush(s::send)
         assertTrue(q.actions.value.isEmpty())
@@ -215,8 +216,8 @@ class OfflineQueueTest {
     @Test
     fun aRefusalDoesNotBlockTheNextActionOfTheSameIncident() = runBlocking {
         val q = opened()
-        q.enqueue(action("a1", "inc-1", IncidentAction.ACK))
-        q.enqueue(action("a2", "inc-1", IncidentAction.NOTE, text = "n"))
+        q.add(action("a1", "inc-1", IncidentAction.ACK))
+        q.add(action("a2", "inc-1", IncidentAction.NOTE, text = "n"))
         val s = Sender(mutableMapOf("a1" to ApiException(ApiErrorCode.INVALID_STATE, 409)))
         q.flush(s::send)
         assertEquals(listOf("a2"), s.sent)
@@ -226,8 +227,8 @@ class OfflineQueueTest {
     @Test
     fun consumingOnlyRemovesTheShownOnes() = runBlocking {
         val q = opened()
-        q.enqueue(action("a1"))
-        q.enqueue(action("a2", "inc-2"))
+        q.add(action("a1"))
+        q.add(action("a2", "inc-2"))
         val s = Sender(mutableMapOf("a1" to ApiException(ApiErrorCode.NOT_FOUND, 404), "a2" to ApiException(ApiErrorCode.NOT_FOUND, 404)))
         q.flush(s::send)
         q.consumeRejections(setOf("a1"))
@@ -237,7 +238,7 @@ class OfflineQueueTest {
     @Test
     fun aTwoXxWithAnUnreadableBodyCountsAsSent() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         val s = Sender(mutableMapOf("k1" to ApiException(ApiErrorCode.MALFORMED_RESPONSE, 200)))
         val r = q.flush(s::send)
         assertEquals(FlushResult.Done(sent = 1, remaining = 0), r)
@@ -256,7 +257,7 @@ class OfflineQueueTest {
     @Test
     fun anActionTheServerKeepsFailingIsDroppedAtTheAttemptCap() = runBlocking {
         val q = opened(queue(attempts = 3))
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         val s = Sender(mutableMapOf("k1" to busy()))
         q.flush(s::send)
         q.flush(s::send)
@@ -271,7 +272,7 @@ class OfflineQueueTest {
     @Test
     fun attemptsArePersistedAcrossARestart() = runBlocking {
         val q = opened(queue(attempts = 3))
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         q.flush(Sender(mutableMapOf("k1" to busy()))::send)
         val again = queue(attempts = 3)
         again.open(owner)
@@ -281,7 +282,7 @@ class OfflineQueueTest {
     @Test
     fun beingOfflineNeverUsesUpAttempts() = runBlocking {
         val q = opened(queue(attempts = 2))
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         val s = Sender(mutableMapOf("k1" to net()))
         repeat(10) { q.flush(s::send) }
         assertEquals(1, q.actions.value.size)
@@ -292,7 +293,7 @@ class OfflineQueueTest {
     @Test
     fun anActionOlderThanTheMaximumAgeIsDroppedAndReported() = runBlocking {
         val q = opened(queue(age = 1000))
-        q.enqueue(action("k1", at = now))
+        q.add(action("k1", at = now))
         now += 1001
         val s = Sender()
         q.flush(s::send)
@@ -305,9 +306,9 @@ class OfflineQueueTest {
     @Test
     fun actionsOfOneIncidentGoOutInTheOrderTheyWereTaken() = runBlocking {
         val q = opened()
-        q.enqueue(action("a1", "inc-1", IncidentAction.ACK))
-        q.enqueue(action("a2", "inc-1", IncidentAction.NOTE, text = "n"))
-        q.enqueue(action("a3", "inc-1", IncidentAction.RESOLVE))
+        q.add(action("a1", "inc-1", IncidentAction.ACK))
+        q.add(action("a2", "inc-1", IncidentAction.NOTE, text = "n"))
+        q.add(action("a3", "inc-1", IncidentAction.RESOLVE))
         val s = Sender()
         q.flush(s::send)
         assertEquals(listOf("a1", "a2", "a3"), s.sent)
@@ -316,9 +317,9 @@ class OfflineQueueTest {
     @Test
     fun aTransientFailureHoldsBackOnlyItsOwnIncident() = runBlocking {
         val q = opened()
-        q.enqueue(action("a1", "inc-a", IncidentAction.ACK))
-        q.enqueue(action("a2", "inc-a", IncidentAction.RESOLVE))
-        q.enqueue(action("b1", "inc-b", IncidentAction.ACK))
+        q.add(action("a1", "inc-a", IncidentAction.ACK))
+        q.add(action("a2", "inc-a", IncidentAction.RESOLVE))
+        q.add(action("b1", "inc-b", IncidentAction.ACK))
         val s = Sender(mutableMapOf("a1" to busy()))
         val r = q.flush(s::send)
         assertEquals(listOf("a1", "b1"), s.tried) // a2 was never tried: it must not overtake a1
@@ -334,8 +335,8 @@ class OfflineQueueTest {
     @Test
     fun anEndedSessionStopsTheFlushAndKeepsTheQueue() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
-        q.enqueue(action("k2", "inc-2"))
+        q.add(action("k1"))
+        q.add(action("k2", "inc-2"))
         val s = Sender(mutableMapOf("k1" to ApiException(ApiErrorCode.UNAUTHENTICATED, 401)))
         assertEquals(FlushResult.AuthEnded, q.flush(s::send))
         assertEquals(listOf("k1"), s.tried) // nothing else was sent with a dead session
@@ -346,7 +347,7 @@ class OfflineQueueTest {
     @Test
     fun aDamagedStoredActionIsDroppedAsInvalid() = runBlocking {
         val q = opened()
-        q.enqueue(action("k1"))
+        q.add(action("k1"))
         val r = q.flush { throw IllegalArgumentException("bad incident id") }
         assertEquals(FlushResult.Done(0, 0), r)
         assertEquals(RejectReason.INVALID, q.rejections.value.single().reason)
@@ -369,5 +370,95 @@ class OfflineQueueTest {
         assertEquals(SendOutcome.Rejected(ApiErrorCode.INVALID_STATE), c(ApiErrorCode.INVALID_STATE, 409))
         assertEquals(SendOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED), c(ApiErrorCode.VALIDATION_FAILED, 422))
         assertEquals(SendOutcome.Rejected(ApiErrorCode.UNKNOWN), c(ApiErrorCode.UNKNOWN, 418))
+    }
+
+    // ---- review round: generation, 408, auth, close, tolerant load ----
+
+    @Test
+    fun anEnqueueFromAnOlderSessionIsRefused() = runBlocking {
+        val q = opened()
+        val gen = q.session()!!
+        q.close()
+        q.open(QueueOwner("ru", "u-2"))
+        assertEquals(EnqueueResult.Closed, q.enqueue(action("late"), gen))
+        assertTrue(q.actions.value.isEmpty())
+        assertNull(storage.content)
+        assertEquals(EnqueueResult.Queued, q.enqueue(action("fresh"), q.session()!!))
+    }
+
+    @Test
+    fun sessionIsNullWhileClosed() = runBlocking {
+        val q = queue()
+        assertNull(q.session())
+        q.open(owner)
+        assertTrue(q.session() != null)
+        q.close()
+        assertNull(q.session())
+    }
+
+    @Test
+    fun aRequestTimeoutIsTransientAndCounts() {
+        assertEquals(SendOutcome.Transient(true), OfflineQueue.classify(ApiException(ApiErrorCode.UNKNOWN, 408)))
+    }
+
+    @Test
+    fun a401WhileStillSignedInCountsAsAnAttemptAndDoesNotBlockOtherIncidents() = runBlocking {
+        val q = opened(queue(attempts = 2, sessionActive = true))
+        q.add(action("a1", "inc-a"))
+        q.add(action("b1", "inc-b"))
+        val s = Sender(mutableMapOf("a1" to ApiException(ApiErrorCode.UNAUTHENTICATED, 401)))
+        val r = q.flush(s::send)
+        assertEquals(listOf("b1"), s.sent)
+        assertEquals(FlushResult.Done(sent = 1, remaining = 1), r)
+        assertEquals(1, q.actions.value.single().attempts)
+        q.flush(s::send) // second attempt reaches the cap and the action is dropped and reported
+        assertTrue(q.actions.value.isEmpty())
+        assertEquals(RejectReason.TOO_MANY_ATTEMPTS, q.rejections.value.single().reason)
+    }
+
+    @Test
+    fun ifTheFileCannotBeDeletedOnCloseItIsOverwrittenEmpty() = runBlocking {
+        val failing = object : dev.dozor.incidents.queue.QueueStorage {
+            var content: String? = null
+            override suspend fun read() = content
+            override suspend fun write(text: String) { content = text }
+            override suspend fun clear() { throw java.io.IOException("locked") }
+        }
+        val q = OfflineQueue(failing, { now })
+        q.open(owner)
+        q.add(action("k1"))
+        q.close()
+        val again = OfflineQueue(failing, { now })
+        again.open(owner)
+        assertTrue(again.actions.value.isEmpty())
+    }
+
+    @Test
+    fun aMinimalHandWrittenV1FileLoads() = runBlocking {
+        storage.content = """{"owner":{"region":"ru","userId":"u-1"},"actions":[{"key":"k1","incidentId":"inc-1","kind":"ACK","createdAtMillis":5}]}"""
+        val q = opened()
+        val a = q.actions.value.single()
+        assertEquals("k1", a.key)
+        assertEquals(0, a.attempts)
+        assertNull(a.minutes)
+        assertNull(a.text)
+        assertTrue(q.rejections.value.isEmpty())
+    }
+
+    @Test
+    fun oneUndecodableActionIsSkippedAndReportedOnceTheRestStay() = runBlocking {
+        storage.content = """{"v":1,"owner":{"region":"ru","userId":"u-1"},"actions":[
+            {"key":"k1","incidentId":"inc-1","kind":"ACK","createdAtMillis":5},
+            {"key":"k2","incidentId":"inc-1","kind":"FUTURE_KIND","text":"my long note","createdAtMillis":6},
+            {"key":"k3","incidentId":"inc-2","kind":"RESOLVE","createdAtMillis":7}]}"""
+        val q = opened()
+        assertEquals(listOf("k1", "k3"), q.actions.value.map { it.key })
+        val r = q.rejections.value.single()
+        assertEquals("my long note", r.noteText)
+        assertEquals(RejectReason.INVALID, r.reason)
+        assertTrue(storage.content!!.contains("k3") && !storage.content!!.contains("FUTURE_KIND")) // file rewritten without it
+        val again = queue()
+        again.open(owner)
+        assertTrue(again.rejections.value.isEmpty()) // reported once
     }
 }

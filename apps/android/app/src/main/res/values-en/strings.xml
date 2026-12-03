@@ -151,7 +151,9 @@
     <string name="resolve_body">The incident will be closed for everyone.</string>
     <string name="resolve_confirm">Resolved</string>
     <string name="notice_sent">Done: %1$s.</string>
-    <string name="notice_queued">No connection. “%1$s” will be sent automatically when the connection is back.</string>
+    <string name="notice_queued">Not sent right away. “%1$s” will be sent automatically as soon as it works.</string>
+    <string name="kind_unknown">Action</string>
+    <string name="notice_note_kept">Your note is kept. Copy it if you need it:</string>
     <string name="notice_not_saved">“%1$s” was not saved: the queue is full or there is no space. Try again later.</string>
     <string name="notice_rejected">Not done: %1$s</string>
     <string name="queued_banner">Waiting to be sent: %1$d</string>

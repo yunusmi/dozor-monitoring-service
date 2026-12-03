@@ -42,7 +42,8 @@ enum class RejectReason { SERVER_REFUSED, TOO_MANY_ATTEMPTS, EXPIRED, INVALID }
 data class QueueRejection(
     val key: String,
     val incidentId: String,
-    val kind: IncidentAction,
+    /** Null when the stored action was too damaged to tell. */
+    val kind: IncidentAction?,
     val reason: RejectReason,
     val code: ApiErrorCode?,
     val noteText: String?,

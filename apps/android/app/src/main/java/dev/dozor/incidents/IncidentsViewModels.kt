@@ -35,6 +35,22 @@ class IncidentsListViewModel(
     private var job: Job? = null
     private var pages = 0
 
+    init {
+        // Sign-out or another account: what this view model shows belongs to the old session, drop it at once.
+        viewModelScope.launch {
+            var seen = repo.sessionGeneration.value
+            repo.sessionGeneration.collect { g ->
+                if (g != seen) {
+                    seen = g
+                    requestId += 1
+                    job?.cancel()
+                    pages = 0
+                    _state.value = IncidentsListState()
+                }
+            }
+        }
+    }
+
     fun setFilter(filter: IncidentFilter) {
         if (filter == _state.value.filter) return
         _state.value = IncidentsListState(filter = filter)
@@ -102,6 +118,8 @@ data class IncidentDetailState(
     /** An action is on its way (buttons are disabled). */
     val busy: Boolean = false,
     val notice: ActionNotice? = null,
+    /** The note being written. Lives here, not in the sheet: it is cleared only when the note was sent or queued, never on a failure. */
+    val noteDraft: String = "",
 )
 
 /** D4: one incident with its timeline and the actions of the bottom sheet. */
@@ -120,6 +138,20 @@ class IncidentDetailViewModel(
 
     init {
         load(silent = false)
+        viewModelScope.launch {
+            var seen = repo.sessionGeneration.value
+            repo.sessionGeneration.collect { g ->
+                if (g != seen) {
+                    seen = g
+                    job?.cancel()
+                    _state.value = IncidentDetailState(loading = false) // nothing of the old session stays, the screen is going away
+                }
+            }
+        }
+    }
+
+    fun setNoteDraft(text: String) {
+        _state.update { it.copy(noteDraft = text.take(4000)) }
     }
 
     fun load(silent: Boolean) {
@@ -149,7 +181,14 @@ class IncidentDetailViewModel(
                 ActionOutcome.NotSaved -> ActionNotice.NotSaved(kind)
                 ActionOutcome.SessionEnded -> ActionNotice.Rejected(kind, ApiErrorCode.UNAUTHENTICATED)
             }
-            _state.update { it.copy(busy = false, notice = notice) }
+            val delivered = notice is ActionNotice.Sent || notice is ActionNotice.Queued
+            _state.update {
+                it.copy(
+                    busy = false,
+                    notice = notice,
+                    noteDraft = if (kind == IncidentAction.NOTE && delivered) "" else it.noteDraft,
+                )
+            }
             if (notice is ActionNotice.Sent || notice is ActionNotice.Rejected) load(silent = true) // show what the server says now
         }
     }

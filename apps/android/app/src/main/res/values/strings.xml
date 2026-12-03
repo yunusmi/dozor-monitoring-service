@@ -160,7 +160,9 @@
     <string name="resolve_body">Инцидент закроется для всех.</string>
     <string name="resolve_confirm">Решено</string>
     <string name="notice_sent">Готово: %1$s.</string>
-    <string name="notice_queued">Нет связи. «%1$s» отправится автоматически, как только появится соединение.</string>
+    <string name="notice_queued">Не отправлено сразу. «%1$s» отправится автоматически, как только получится.</string>
+    <string name="kind_unknown">Действие</string>
+    <string name="notice_note_kept">Текст заметки сохранён. Скопируйте его, если он нужен:</string>
     <string name="notice_not_saved">«%1$s» не сохранено: очередь заполнена или нет места. Повторите позже.</string>
     <string name="notice_rejected">Не выполнено: %1$s</string>
     <string name="queued_banner">Ждут отправки: %1$d</string>

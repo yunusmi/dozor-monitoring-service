@@ -184,6 +184,14 @@ that is not `[A-Za-z0-9-]{1,64}`. Assumptions (each is a guess to check against 
 - Caps: 50 actions (a full queue refuses and the screen says so); 8 failed sends with a server answer per action; no-answer failures (offline)
   do not count but an action older than 24 h is dropped as stale.
 - Dropped actions (refused, too many attempts, stale) are listed once in a dialog with the note text, so a lost note can be copied.
+- Review round: an action remembers the session generation it started in (`OfflineQueue.session()`); `enqueue(action, expectedGeneration)`
+  refuses it after a sign-out or an account change, so a late send never lands in the next user's queue. Actions of one incident run
+  one at a time (per-incident mutex). A 408 is transient. A 401-type answer ends the queue only when the session is really over
+  (`sessionActive`); otherwise it counts as an attempt for that action. `kick()` runs one loop (atomic flag) and re-checks after it
+  releases the flag; "connection is back" hints respect the backoff. On close the file is deleted, or overwritten with an empty
+  snapshot if deleting fails. The file is decoded action by action: an unreadable one is skipped and reported once. The note draft
+  lives in the view model and is cleared only when the note was sent or queued. View models drop their data when the session
+  generation moves (sign-out), so nothing of the old user stays in memory.
 - No connectivity callback: it needs `ACCESS_NETWORK_STATE`, and the manifest belongs to another task. The retry timer stands in.
 
 ## Token encryption: fail closed (Tink 1.18)

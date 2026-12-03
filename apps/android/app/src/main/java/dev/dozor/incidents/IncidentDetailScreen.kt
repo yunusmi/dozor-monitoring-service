@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -108,6 +109,8 @@ fun IncidentDetailScreen(
         ActionsSheet(
             incident = shown.incident,
             busy = state.busy,
+            noteDraft = state.noteDraft,
+            onNoteDraftChange = vm::setNoteDraft,
             onDismiss = { sheetOpen = false },
             onAct = { kind, minutes, text ->
                 sheetOpen = false
@@ -162,7 +165,7 @@ private fun DetailBody(
             Text(stringResource(R.string.detail_escalated), style = Dozor.type.body, color = c.textSecondary)
         }
 
-        state.notice?.let { NoticeBlock(it, onDismissNotice) }
+        state.notice?.let { NoticeBlock(it, state.noteDraft, onDismissNotice) }
         waiting.forEach {
             Text(
                 stringResource(R.string.queued_for_incident, stringResource(it.kind.labelRes())),
@@ -218,7 +221,7 @@ private fun CountdownCard(escalateAtMillis: Long, clock: () -> Long) {
 }
 
 @Composable
-private fun NoticeBlock(notice: ActionNotice, onDismiss: () -> Unit) {
+private fun NoticeBlock(notice: ActionNotice, noteDraft: String, onDismiss: () -> Unit) {
     val c = Dozor.colors
     val kindLabel = stringResource(notice.kind.labelRes())
     if (notice is ActionNotice.Sent) {
@@ -242,6 +245,13 @@ private fun NoticeBlock(notice: ActionNotice, onDismiss: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(DozorSpacing.s1),
     ) {
         Text(text, style = Dozor.type.body, color = if (notice is ActionNotice.Sent) c.textSecondary else c.onProblem)
+        // A note that did not go out (refused, not saved, session over) is shown so it can be copied; it is also still in the sheet.
+        if (notice.kind == IncidentAction.NOTE && notice !is ActionNotice.Sent && notice !is ActionNotice.Queued && noteDraft.isNotBlank()) {
+            Text(stringResource(R.string.notice_note_kept), style = Dozor.type.caption, color = c.textMuted)
+            SelectionContainer {
+                Text(noteDraft, style = Dozor.type.body, color = c.text)
+            }
+        }
         DozorTextButton(stringResource(R.string.rejected_ok), onClick = onDismiss)
     }
 }
@@ -265,6 +275,8 @@ private fun TimelineRow(entry: TimelineEntry) {
 private fun ActionsSheet(
     incident: Incident,
     busy: Boolean,
+    noteDraft: String,
+    onNoteDraftChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onAct: (IncidentAction, Int?, String?) -> Unit,
 ) {
@@ -318,11 +330,11 @@ private fun ActionsSheet(
                     }
                 }
                 SheetPage.NOTE -> {
-                    var text by rememberSaveable { mutableStateOf("") }
+                    val text = noteDraft
                     Text(stringResource(R.string.note_title), style = Dozor.type.section, color = c.text, modifier = Modifier.padding(vertical = DozorSpacing.s3))
                     DozorTextField(
                         value = text,
-                        onValueChange = { if (it.length <= NOTE_MAX) text = it },
+                        onValueChange = { if (it.length <= NOTE_MAX) onNoteDraftChange(it) },
                         label = stringResource(R.string.note_label),
                         singleLine = false,
                     )

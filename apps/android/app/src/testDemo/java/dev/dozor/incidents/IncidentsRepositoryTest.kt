@@ -8,6 +8,7 @@ import dev.dozor.incidents.queue.QueueOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -157,5 +158,54 @@ class IncidentsRepositoryTest {
         server.offline = true
         repo.perform(IncidentAction.NOTE, "inc-147", text = "  hello  ")
         assertEquals("hello", queue.actions.value.single().text)
+    }
+
+    @Test
+    fun aSendThatFailsAfterSignOutAndSignInOfAnotherUserNeverLandsInTheNewQueue() = runBlocking {
+        open()
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gated = object : IncidentsSource by server {
+            override suspend fun send(action: dev.dozor.incidents.queue.QueuedAction) {
+                entered.complete(Unit)
+                gate.await()
+                throw ApiException(ApiErrorCode.NETWORK)
+            }
+        }
+        val gatedRepo = IncidentsRepository(gated, queue, scope, { now }, { "late-key" }, 3_600_000)
+        val outcome = async(Dispatchers.Default) { gatedRepo.perform(IncidentAction.NOTE, "inc-147", text = "user A note") }
+        entered.await()
+        queue.close() // user A signs out
+        queue.open(QueueOwner("ru", "u-2")) // user B signs in
+        gate.complete(Unit)
+        assertEquals(ActionOutcome.SessionEnded, outcome.await())
+        assertTrue(queue.actions.value.isEmpty())
+        assertEquals(null, storage.content)
+    }
+
+    @Test
+    fun aServerErrorNoticeDoesNotClaimNoConnection() = runBlocking {
+        open()
+        server.failNextWith = ApiException(ApiErrorCode.INTERNAL, 500)
+        assertEquals(ActionOutcome.Queued, repo.perform(IncidentAction.ACK, "inc-147"))
+    }
+
+    @Test
+    fun aRefusal401WhileSignedInIsARefusalNotSessionEnded() = runBlocking {
+        val q = OfflineQueue(InMemoryQueueStorage(), { now }, sessionActive = { true })
+        q.open(QueueOwner("ru", "u-1"))
+        val r = IncidentsRepository(server, q, scope, { now }, { "k1" }, 3_600_000)
+        server.failNextWith = ApiException(ApiErrorCode.UNAUTHENTICATED, 401)
+        assertEquals(ActionOutcome.Rejected(ApiErrorCode.UNAUTHENTICATED), r.perform(IncidentAction.ACK, "inc-147"))
+    }
+
+    @Test
+    fun twoActionsOfOneIncidentOnTheOnlinePathStayInOrder() = runBlocking {
+        open()
+        val a = async(Dispatchers.Default) { repo.perform(IncidentAction.NOTE, "inc-147", text = "one") }
+        val b = async(Dispatchers.Default) { repo.perform(IncidentAction.NOTE, "inc-147", text = "two") }
+        a.await(); b.await()
+        assertEquals(2, server.applied.size)
+        assertTrue(queue.actions.value.isEmpty())
     }
 }

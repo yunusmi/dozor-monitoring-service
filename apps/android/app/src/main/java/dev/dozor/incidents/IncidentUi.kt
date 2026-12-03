@@ -124,11 +124,11 @@ fun RejectionsDialog(items: List<QueueRejection>, onDismiss: () -> Unit) {
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s1)) {
                         Text(
-                            stringResource(R.string.rejected_item, stringResource(r.kind.labelRes()), reason),
+                            stringResource(R.string.rejected_item, r.kind?.let { stringResource(it.labelRes()) } ?: stringResource(R.string.kind_unknown), reason),
                             style = Dozor.type.body,
                             color = c.text,
                         )
-                        if (r.kind == IncidentAction.NOTE && !r.noteText.isNullOrEmpty()) {
+                        if (!r.noteText.isNullOrEmpty()) {
                             Text(stringResource(R.string.rejected_note_copy), style = Dozor.type.caption, color = c.textMuted)
                             SelectionContainer {
                                 Text(r.noteText, style = Dozor.type.body, color = c.text, modifier = Modifier.padding(top = DozorSpacing.s1))

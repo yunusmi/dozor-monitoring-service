@@ -2236,7 +2236,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "dirty state",
         "save blocked on invalid thresholds",
@@ -2248,8 +2248,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:44:06.258Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-061, T-032, T-031, T-080 (owner: speed up)"
     },
     {
@@ -2298,7 +2298,7 @@
       "owns": [
         "apps/web/src/features/profile/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "QR pairing",
         "notifications only on shift",
@@ -2309,8 +2309,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-03T14:44:05.234Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-030, T-061, T-053 (owner: speed up)"
     },
     {
@@ -3011,20 +3011,25 @@
         "T-100"
       ],
       "owns": [
-        "apps/ios/Features/Incidents/**"
+        "apps/ios/Features/Incidents/**",
+        "apps/ios/Core/**",
+        "apps/ios/Tests/**",
+        "apps/ios/project.yml",
+        "apps/ios/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "slider ack",
         "queued actions are idempotent",
-        "T-100 review round 3 follow-ups: the install marker is set only when the Keychain read was not unavailable (fix the test name and assert the marker); re-read the session on protectedDataDidBecomeAvailable or scene activation after an unavailable read; check the real 302 refusal on the Mac; SessionVault.ReadResult.none spelled out in the test"
+        "T-100 review round 3 follow-ups: the install marker is set only when the Keychain read was not unavailable (fix the test name and assert the marker); re-read the session on protectedDataDidBecomeAvailable or scene activation after an unavailable read; check the real 302 refusal on the Mac; SessionVault.ReadResult.none spelled out in the test",
+        "UI-first against packages/contracts (incidents) with the fake source of T-100; RU and EN; light and dark; never compiled here, the owner builds on the Mac"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-03T14:44:05.959Z"
     },
     {
       "id": "T-102",
@@ -4208,7 +4213,7 @@
         "packages/core/src/oncall/config.ts",
         "packages/core/src/oncall/snapshot.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "planBase in Incident, IncidentPatch and the compare-and-set Expect",
         "a manual trigger after the plan ended (lookup null) sets planBase = escalationLevel + 1 and takes lookupStep(snapshot, escalationLevel + 1, {planBase})",
@@ -4221,8 +4226,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-03T14:44:05.590Z"
     },
     {
       "id": "T-117",

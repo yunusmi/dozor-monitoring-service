@@ -30,7 +30,7 @@
 | T-109 | Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review) | backend | T-019 | ⬜ TODO |  |  |
 | T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | ⬜ TODO |  |  |
 | T-115 | Web: session and environment switcher refresh after an environment is created, copied, renamed or deleted (found during the T-041 review) | frontend | T-041 | ⬜ TODO |  |  |
-| T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | ⬜ TODO |  |  |
+| T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | 🟡 IN_PROGRESS |  |  |
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
 | T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
 
@@ -93,9 +93,9 @@
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
-| T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | ⬜ TODO |  |  |
+| T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-065 | Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117) | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 904a6b0; on main 26 web files, 579 tests, tsc clean, production build ok |  |
-| T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-024 | ⬜ TODO |  |  |
+| T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | ⚙️ CONFIGURED | merged e84e915; on main 402 web tests green; branch tsc and lint clean; implementer gate GREEN at 7a317d1 |  |
 
 ## Phase 5 — Agent and checks
@@ -139,7 +139,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build |  |
-| T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⬜ TODO |  |  |
+| T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | 🟡 IN_PROGRESS |  |  |
 | T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-032, T-060, T-061 | ⬜ TODO |  |  |
 | T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⬜ TODO |  |  |
 | T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | ⬜ TODO |  |  |

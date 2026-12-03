@@ -27,6 +27,7 @@
 | T-069 | Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review) | backend | T-071 | ⬜ TODO |  |  |
 | T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | ⬜ TODO |  |  |
 | T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | ⬜ TODO |  |  |
+| T-109 | Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review) | backend | T-019 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -3984,6 +3984,34 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-109",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-019"
+      ],
+      "owns": [
+        "eslint.config.mjs",
+        "packages/core/package.json"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
+        "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
+        "no-restricted-properties (or a lib setting) forbids toReversed/toSorted/toSpliced/findLast/findLastIndex/with in core product code",
+        "the core lint script runs eslint once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

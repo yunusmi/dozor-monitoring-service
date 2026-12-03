@@ -1371,7 +1371,8 @@
         "the address is checked with the rule of the mailer before an account is created (Q-61)",
         "backup-code regeneration is serialised per user (SELECT ... FOR UPDATE on user_credentials) so concurrent regenerations cannot leave more than 20 unused rows (T-009 review m3)",
         "the password hasher gets a small maxQueued (a few times maxConcurrent) or a wait limit, so abandoned requests do not keep argon2 busy (T-009 review m2)",
-        "TOTP step stored by compare-and-set; backup code used_at by compare-and-set (contracts in packages/crypto headers)"
+        "TOTP step stored by compare-and-set; backup code used_at by compare-and-set (contracts in packages/crypto headers)",
+        "the web auth screens of T-036 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1404,7 +1405,8 @@
         "audit filters and CSV",
         "role matrix incl. Q-34; token rights are the intersection with the current rights of the creator (Q-39); leaving a company",
         "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
-        "an invite is checked against the current rights of the inviter at acceptance (Q-51)"
+        "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
+        "the web screens of T-065 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1444,7 +1446,8 @@
         "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)",
         "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)",
         "the approval hook of the checkers: refused by the policy and a name that does not resolve look the same to users (T-073)",
-        "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)"
+        "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
+        "the web environments screens of T-041 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1474,7 +1477,8 @@
         "plaintextProblem before writing a secret; webhookSecretProblem when a reference is saved and when the value is replaced",
         "PATCH of a secret checks the values against the STORED type (a login secret is username:password, parseLoginSecret), also when the body does not repeat the type (T-024 round 4)",
         "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
-        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)"
+        "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
+        "the web screens of T-042 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -1567,29 +1571,31 @@
       "phase": 2,
       "priority": "P0",
       "title": "Web auth: O1, A1-A6",
-      "agent": "frontend",
+      "agent": "gemini",
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-030",
-        "T-031"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
         "loading and error states",
-        "a11y"
+        "a11y",
+        "data goes through a source interface: HTTP source typed by packages/contracts auth schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-02T13:47:40.694Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-030, T-031; the API task checks the HTTP source against the real endpoints"
     },
     {
       "id": "T-037",
@@ -1713,26 +1719,29 @@
       "phase": 2,
       "priority": "P1",
       "title": "Web environments S1 and copy dialog",
-      "agent": "frontend",
+      "agent": "gemini",
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-032"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "preview with matched flag from dry_run",
-        "unique name"
+        "unique name",
+        "data goes through a source interface: HTTP source typed by packages/contracts environments schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-02T13:47:40.813Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-032; the API task checks the HTTP source against the real endpoints"
     },
     {
       "id": "T-042",
@@ -1743,21 +1752,24 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-033"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "values never shown after saving"
+        "values never shown after saving",
+        "data goes through a source interface: HTTP source typed by packages/contracts secrets schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:28.405Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-033"
     },
     {
       "id": "T-050",
@@ -2178,23 +2190,26 @@
       "model": "sonnet",
       "deps": [
         "T-027",
-        "T-031"
+        "T-024"
       ],
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "role-aware UI",
         "token shown once",
-        "warning before demoting or removing a member who created tokens that are in use"
+        "warning before demoting or removing a member who created tokens that are in use",
+        "data goes through a source interface: HTTP source typed by packages/contracts orgs schemas, a fake source for tests and demo mode (as features/search)",
+        "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:29.443Z",
+      "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-031"
     },
     {
       "id": "T-066",
@@ -3213,7 +3228,6 @@
       "deps": [
         "T-011",
         "T-012",
-        "T-013",
         "T-014",
         "T-015",
         "T-016",
@@ -3226,7 +3240,7 @@
         "packages/core/tsconfig.json",
         "packages/core/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "core has lint and typecheck scripts and both are green",
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
@@ -3242,8 +3256,9 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-02T12:12:00.253Z",
+      "notes": "2026-12-02: dependency on T-013 removed (T-013 step 2 waits for Q-56 and blocked the whole API chain); T-013 step 2 merges main after T-019"
     },
     {
       "id": "T-029",
@@ -3762,7 +3777,7 @@
         "apps/web/src/features/search/**",
         "apps/web/vite.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "ErrorScreen replaces or reuses app NotFoundPage/ForbiddenPage (no duplicate pages)",
         "ListEmpty, OfflineBanner, NoticeBanner reachable by other features through app/public (or packages/ui) and the shell has a banner slot",
@@ -3774,8 +3789,10 @@
         "T-067 assumptions to confirm with the owner: empty-state step roles (add service: engineer; schedules: engineer with unrestricted scope (Q-51); agents: admin; channels and incident history: everyone); Q-60 whether to show a live-updates-off banner when only the WebSocket is down",
         "X6 deviations: no G E shortcut / switch environment action in search; offline banner says changes are not saved (the web app does not queue actions)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; production build ok on the merged branch (index 83.96 kB gzip, Shell 83.88 kB, budget passed); on main web tests green, tsc clean"
+      ],
+      "review": "accepted in round 2; minors in T-107; owner confirmations (empty-state roles, Q-60 banner, X6 deviations) stay in T-105 acceptance for the owner",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -3811,6 +3828,35 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-02T10:41:53.075Z"
+    },
+    {
+      "id": "T-107",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-105"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**",
+        "apps/web/src/app/shell/**",
+        "apps/web/src/features/search/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "css-order plugin throws when ctx.bundle is undefined, when a linked href is missing from the bundle, and when no linked stylesheet contains .app-skip",
+        "no stylesheet outside the page links holds a kit marker rule",
+        "palette group heading ids and option ids in separate id spaces",
+        "palette.test.tsx:30 name matches the new order"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "gemini",
+      "claimedAt": "2026-12-02T14:07:30.640Z"
     }
   ]
 }

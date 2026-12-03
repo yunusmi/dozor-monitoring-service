@@ -167,8 +167,18 @@ function run(args: string[], env: Record<string, string> = {}, timeoutMs = 600_0
   return { status: result.status, output: `${result.stdout}${result.stderr}${timedOut}` };
 }
 const VITEST = 'node_modules/vitest/vitest.mjs';
-const integration = (...files: string[]) =>
-  run([VITEST, 'run', '--config', 'config/vitest.integration.mjs', ...files], { DOZOR_IT_DATABASES: DATABASES.join(','), DOZOR_IT_DISKS: process.env.DOZOR_IT_DISKS ?? '' }, 840_000);
+/**
+ * The migration tests alone take about 20 minutes with the migrations of T-023 on a busy machine; a child killed in the middle of
+ * sequelize-cli leaves a migration applied but not listed in the slot. So the limit of a child run is generous, and that of the test above it.
+ */
+const INTEGRATION_TIMEOUT_MS = 2_400_000;
+/** Test files of the package by name, as exact paths: a bare name such as "models" would also select src/models/<area>/*.integration.ts. */
+const integration = (...names: string[]) =>
+  run(
+    [VITEST, 'run', '--config', 'config/vitest.integration.mjs', ...names.map((name) => `src/client/integration/${name}.integration.ts`)],
+    { DOZOR_IT_DATABASES: DATABASES.join(','), DOZOR_IT_DISKS: process.env.DOZOR_IT_DISKS ?? '' },
+    INTEGRATION_TIMEOUT_MS,
+  );
 const sequelize = (name: string, command: string) =>
   run(
     ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '../../vitest.workspace.ts', 'sequelize', command],
@@ -195,9 +205,10 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  // The migration 9000 is known only to the copy.
+  // The migration 9000 is known only to the copy, and it is the last one: take it back there, the package does the rest.
+  const extraApplied = new RegExp(`^up ${EXTRA_MIGRATION.replace('.', '[.]')}`, 'm');
   for (const name of DATABASES) {
-    for (let step = 0; step < 10 && /^up /m.test(sequelize(name, 'db:migrate:status').output); step += 1) sequelize(name, 'db:migrate:undo');
+    for (let step = 0; step < 2 && extraApplied.test(sequelize(name, 'db:migrate:status').output); step += 1) sequelize(name, 'db:migrate:undo');
   }
   // The links first, so that nothing behind them can be deleted.
   for (const link of links()) if (existsSync(link)) rmdirSync(link);
@@ -206,7 +217,7 @@ afterAll(() => {
     undoAll(name);
     cliOk(name, 'db:migrate');
   }
-});
+}, 1_200_000);
 
 describe('an area of another task', () => {
   it('is recorded with the tool of the package', { timeout: 900_000 }, () => {
@@ -228,7 +239,7 @@ describe('an area of another task', () => {
     expect(unit.status, unit.output.slice(-3_000)).toBe(0);
   });
 
-  it('passes the catalog, isolation, model and migration tests of the package, unchanged, up-down-up included', { timeout: 900_000 }, () => {
+  it('passes the catalog, isolation, model and migration tests of the package, unchanged, up-down-up included', { timeout: INTEGRATION_TIMEOUT_MS + 60_000 }, () => {
     const result = integration('catalog', 'rls', 'models', 'migrations');
     expect(result.status, result.output.slice(-4_000)).toBe(0);
     expect(result.output).toMatch(/Test Files {2}4 passed/);

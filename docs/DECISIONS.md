@@ -43,5 +43,6 @@
 | 2026-12-03 | Android dependencies (T-110): AGP 8.13, Kotlin 2.2, Jetpack Compose BOM, AndroidX (core, activity, lifecycle, DataStore), kotlinx-coroutines, kotlinx-serialization, OkHttp 5, Tink, JUnit 4; assets: Inter font (OFL) and Phosphor icons (MIT), as the spec names them | owner in chat: "Да, разрешаю весь список" | owner |
 | 2026-12-03 | limits.maxConcurrentAgents 8 -> 12; simple UI tasks run on Sonnet, reviews stay on the strong model; Gemini paused, all work by Claude agents | owner in chat: "давай все что ты предложил, а gemini давай пока не трогать ... давай увеличим лимит" | owner |
 | 2026-12-03 | gate.manualChecks: apps/ios/** and apps/android/** are manual checks (owner builds and tests on a Mac) until CI on macOS exists | owner in chat: "Да, пометить" | owner |
+| 2026-12-03 | Work goes on overnight until the owner is back: parallel agents (limit 12), reviews, local merges, statuses. Not covered, waits for the owner: push, deploy, deleting data or files, new dependencies, open product questions (they go to the tracker), lifting BLOCKED | owner in chat: "продолжай работу ... доделаешь все задачи и до завтра. если вопросы будут завтра отвечу ... несколько параллельных агентов" | owner |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-62).

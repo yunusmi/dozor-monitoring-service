@@ -96,7 +96,7 @@ test('the horizon is required, inclusive and does not change an earlier answer',
   assert.equal(inMs(run(outage, { rate: 0.9, horizonMs: 8 * HOUR })), 8 * HOUR);
   assert.equal(inMs(run(outage, { rate: 0.9, horizonMs: 8 * HOUR - 1 })), null);
   assert.equal(inMs(run(outage, { rate: 0.9, horizonMs: 1000 * DAY })), 8 * HOUR);
-  assert.throws(() => run(outage, JSON.parse('{"horizonMs":null}')), SloError);
+  assert.throws(() => run(outage, JSON.parse('{"horizonMs":null}') as never), SloError);
   assert.throws(() => run(outage, { horizonMs: undefined as never }), SloError);
 });
 
@@ -256,6 +256,7 @@ test('bad input is a typed error', () => {
   for (const k of ['startMs', 'endMs', 'downMs', 'observedMs']) {
     for (const v of [undefined, null, Number.NaN, '0']) bad({ buckets: [{ ...b, [k]: v }] });
     const { [k]: _, ...without } = { ...b } as Record<string, unknown>;
+    void _;
     bad({ buckets: [without] });
   }
 });

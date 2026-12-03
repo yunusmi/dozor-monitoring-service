@@ -650,12 +650,12 @@ test('B1: an object that was not loaded does not pass for a new or a deleted one
   for (const who of EVERYBODY) {
     const ask = (change: unknown) => [canChange(who, 'checks.manage', change as ObjectChange), tokenCanChange(token, 'checks:write', 0, change as ObjectChange, who)];
     for (const value of odd) {
-      assert.deepEqual(ask({ before: value, after: sound }), [false, false], String(value));
-      assert.deepEqual(ask({ before: value, after: 'deleted' }), [false, false], String(value));
+      assert.deepEqual(ask({ before: value, after: sound }), [false, false], JSON.stringify(value));
+      assert.deepEqual(ask({ before: value, after: 'deleted' }), [false, false], JSON.stringify(value));
     }
     for (const value of [...odd.filter((x) => x !== 'deleted'), 'new']) {
-      assert.deepEqual(ask({ before: sound, after: value }), [false, false], String(value));
-      assert.deepEqual(ask({ before: 'new', after: value }), [false, false], String(value));
+      assert.deepEqual(ask({ before: sound, after: value }), [false, false], JSON.stringify(value));
+      assert.deepEqual(ask({ before: 'new', after: value }), [false, false], JSON.stringify(value));
     }
     for (const change of [{}, { before: sound }, { after: sound }, { before: 'new', after: 'deleted' }]) assert.deepEqual(ask(change), [false, false], JSON.stringify(change));
     assert.deepEqual(ask({ before: 'new', after: sound }), [true, true]);
@@ -952,7 +952,7 @@ test('token env_scope follows the same all-environments rule', () => {
 test('a malformed env_scope of a token is denied', () => {
   for (const envScope of [undefined, 'prod', [1], {}, new Array<string>(1)] as unknown as EnvScope[]) {
     const t: TokenSubject = { scopes: ['deploys:write'], envScope, expiresAt: null };
-    for (const creator of [creatorOk, limited('admin', ['prod'])]) {
+    for (const creator of [creatorOk, limited('admin', ['prod'])] as Creator[]) {
       assert.equal(tokenCan(t, 'deploys:write', 0, envs('prod'), creator), false, JSON.stringify(envScope));
     }
   }

@@ -107,7 +107,7 @@ describe('outbox: spec', () => {
     assert.equal(f(HOUR).status, 'pending');
     for (const v of [undefined, null, 0]) assert.deepEqual([f(v).retryDelayMs, f(v).problems], [30_000, []], String(v));
     for (const v of [Number.NaN, -5, Number.POSITIVE_INFINITY, '60000', {}]) {
-      assert.deepEqual([f(v).status, f(v).retryDelayMs, f(v).problems], ['pending', 30_000, ['outbox.invalid_retry_after']], String(v));
+      assert.deepEqual([f(v).status, f(v).retryDelayMs, f(v).problems], ['pending', 30_000, ['outbox.invalid_retry_after']], JSON.stringify(v));
     }
   });
 });
@@ -158,6 +158,7 @@ function run(first: OutboxMessage, startReal: number, jumps: readonly Jump[], ou
       attemptsAt.push(real);
       tick();
       const { reason: _r, problems: found, ...fields } = applyAttempt(row, outcome(attemptsAt.length), real + offset, policy);
+      void _r;
       found.forEach((p) => problems.add(p));
       row = { ...row, ...fields };
     } else return done(d.action === 'skip' && d.reason === 'final' ? row.status : d.action);
@@ -415,6 +416,8 @@ describe('outbox: bad data never throws and never loses a message', () => {
       assert.deepEqual([f.status, f.attempts, f.nextRetryAtMs, f.retryDelayMs, f.problems], ['pending', 1, null, 30_000, ['outbox.invalid_now']]);
       // the wait is not lost: it starts at the first look with a working clock
       const { reason: _r, problems: _p, ...fields } = f;
+      void _r;
+      void _p;
       assert.equal(run({ ...msg(), ...fields }, T, [], () => ({ kind: 'success' })).realMs, 30_000);
       const all = applyAttempt(msg({ attempts: v === 9e15 ? -1 : bad(v), createdAtMs: bad(v), nextRetryAtMs: bad(v), lastAttemptAtMs: bad(v), retryDelayMs: bad(v), dueAtMs: bad(v) }), FAIL, bad(v), P);
       assert.deepEqual([all.status, all.attempts], ['pending', 1]);

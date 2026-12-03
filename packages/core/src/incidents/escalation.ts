@@ -24,10 +24,14 @@
 //    "unknown": the incident opens (or is lifted) anyway and its timer is armed for "now", so the timer path asks again; once
 //    the lookup works it waits until last_step_at + afterMs (item 4), so level 2 is never paged together with level 1. A
 //    broken gap is armed the same way and reported as a warning by the decision that read it.
-//    Q-56 (what an edited policy does to open incidents) is open: this domain stores nothing about policy versions. It works
-//    unchanged with "the snapshot taken at the opening until the end" and with "the live policy at the same index" (a
-//    shorter plan ends with "stop"); "restart from level 1" would need the start index of the current plan stored in the
-//    same update, which is not built.
+//    Q-56 = A: the policy is copied into the incident at its opening (oncall snapshotPolicy), so an edit of the live policy
+//    never reaches an open incident; the caller looks the step up in that copy (oncall lookupStep).
+//    EVERY lookup passes Incident.planBase (oncall requires it; a missing one is never taken for 0), so the index asked for
+//    is escalationLevel + 1 and the position in the plan is index - planBase.
+//    A manual restart of a finished plan: a manual trigger finds the plan ended (the lookup gives null). The caller then asks
+//    again with lookupStep(snapshot, escalationLevel + 1, { planBase: escalationLevel + 1 }) and passes that step with
+//    `restart: true`. The decision writes planBase = escalationLevel + 1 in the same update as the step (Expect holds
+//    planBase, so a competing restart is a conflict). The timer never restarts a plan: it stops at its end.
 // 7. Who fires timers: a sweep over `escalate_at <= now` (oldest first, in batches) is the only thing that must run; queued
 //    jobs (TimerCommand) are an optimisation. A job consumed by an error or a crash is fired again by the sweep, so "the timer
 //    stays due" holds.
@@ -130,6 +134,9 @@ export interface EscalateInput {
   readonly trigger: EscalationTrigger;
   // The step of the plan to take, normally escalationLevel + 1; null = the index is past the end of the plan (item 6).
   readonly step: EscalationStep | null;
+  // Manual only: `step` was looked up after the plan ended, with planBase = escalationLevel + 1 (item 6). The decision then
+  // also writes planBase. Absent = false.
+  readonly restart?: boolean;
   readonly mute: MuteScope;
   // The incident that groupedInto points to, as loaded; null when it is not absorbed or that row does not exist.
   readonly root: Incident | null;
@@ -169,6 +176,7 @@ function invalidField(incident: Incident, input: EscalateInput): string | null {
       ['at', isFiniteNumber(input.at)],
       ['trigger.kind', oneOf(trigger.kind, 'timer', 'manual')],
       ['trigger.actorId', trigger.kind !== 'manual' || isId(trigger.actorId)],
+      ['restart', input.restart === undefined || (isBool(input.restart) && (!input.restart || trigger.kind === 'manual'))],
       ['step.index', step === null || isCount(step?.index, 1)],
       ['step.gapMs', step === null || isNullOr(step?.gapMs, isGapMs)],
       ['step.afterMs', step === null || isGapMs(step?.afterMs)],
@@ -191,6 +199,7 @@ const expectation = (i: Incident): Expect =>
     i,
     'status',
     'escalationLevel',
+    'planBase',
     'escalateAt',
     'escalationWaits',
     'lastStepAt',
@@ -220,7 +229,7 @@ function moveTimer(incident: Incident, escalateAt: number | null, waits?: Escala
 }
 
 // The flag, the index and the notification time are set in this decision, i.e. before anything is sent (BUSINESS_LOGIC 4).
-function take(incident: Incident, input: EscalateInput, step: EscalationStep, release: boolean): Decided {
+function take(incident: Incident, input: EscalateInput, step: EscalationStep, release: boolean, restart = false): Decided {
   const { at, trigger } = input;
   // An acknowledged or labelled incident has no running timer: its ack or its lift is in charge.
   const arms = incident.status === 'triggered' && !incident.maintenance;
@@ -233,6 +242,7 @@ function take(incident: Incident, input: EscalateInput, step: EscalationStep, re
     lastNotifiedAt: at,
     lastStepAt: at,
   };
+  if (restart) patch.planBase = step.index;
   const events: IncidentEventDraft[] = [];
   if (release) {
     patch.groupedInto = null;
@@ -243,7 +253,7 @@ function take(incident: Incident, input: EscalateInput, step: EscalationStep, re
       type: 'escalated',
       at,
       actorId: trigger.kind === 'manual' ? trigger.actorId : null,
-      data: { index: step.index, trigger: trigger.kind },
+      data: restart ? { index: step.index, trigger: trigger.kind, restart: true } : { index: step.index, trigger: trigger.kind },
     },
     { type: 'notified', at, actorId: null, data: { reason: 'escalation', index: step.index } },
   );
@@ -283,7 +293,7 @@ function byPerson(incident: Incident, input: EscalateInput): Decided {
     return unchanged(incident, 'acknowledged');
   const inWindow = params.muteExistingDuringWindow && mutedUntil(input.mute, input.at) !== null;
   if ((incident.maintenance || inWindow) && params.manualWhileMuted === 'refuse') return unchanged(incident, 'muted');
-  return step === null ? unchanged(incident, 'exhausted') : take(incident, input, step, false);
+  return step === null ? unchanged(incident, 'exhausted') : take(incident, input, step, false, input.restart === true);
 }
 
 function byTimer(incident: Incident, input: EscalateInput): Decided {

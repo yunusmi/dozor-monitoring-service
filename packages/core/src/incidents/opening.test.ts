@@ -66,6 +66,7 @@ test('a tripped failed run opens a new incident: every field, events, timer, ale
       resolvedAt: null,
       escalated: false,
       escalationLevel: 0,
+      planBase: 0,
       lastNotifiedAt: NOW,
       lastStepAt: NOW,
       lastAlertAt: NOW,

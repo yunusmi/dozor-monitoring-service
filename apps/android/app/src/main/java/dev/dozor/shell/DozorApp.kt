@@ -44,7 +44,6 @@ fun DozorApp(container: AppContainer) {
                     showRegionPicker = container.localBackendUrl == null && !container.isDemo,
                     region = region,
                     onRegionChange = { region = it; container.region = it },
-                    demoHint = container.isDemo,
                 ),
             )
         }

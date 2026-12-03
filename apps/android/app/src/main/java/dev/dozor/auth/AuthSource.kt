@@ -25,7 +25,7 @@ class MfaSetup(val otpauthUrl: String, val secret: String) {
 
 /**
  * The auth API as the app sees it. Implementations: [HttpAuthSource] (the backend), [FakeAuthSource] (previews, unit
- * tests, the `demo` flavor). Every failure is a [dev.dozor.core.api.ApiException].
+ * tests; compiled only into the `demo` flavor). Every failure is a [dev.dozor.core.api.ApiException].
  */
 interface AuthSource {
     /** `POST /auth/signup`: a confirmation code goes to the email. */

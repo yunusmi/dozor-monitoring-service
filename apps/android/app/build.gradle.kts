@@ -27,17 +27,16 @@ android {
     }
 
     // "live" talks to the backend, "demo" runs on FakeAuthSource: no network, no Keystore (previews, screenshots, QA).
+    // Demo-only code lives in src/demo and src/live holds the real wiring (SourceFactory): the live flavor ships no fake.
     flavorDimensions += "mode"
     productFlavors {
         create("live") {
             dimension = "mode"
-            buildConfigField("boolean", "DEMO", "false")
         }
         create("demo") {
             dimension = "mode"
             applicationIdSuffix = ".demo"
             versionNameSuffix = "-demo"
-            buildConfigField("boolean", "DEMO", "true")
         }
     }
 

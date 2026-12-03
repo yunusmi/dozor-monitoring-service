@@ -4,6 +4,9 @@ Native app (Kotlin, Jetpack Compose, Material 3). This is the T-110 foundation: 
 (email + password, email code, TOTP and backup-code second factor, sign-out), the app shell with bottom navigation.
 Everything except auth is a placeholder.
 
+Demo code never ships in release: the  flavor contains no  (it exists only in ); 
+gets its source and token store from the flavor-specific .
+
 > **Never compiled.** This code was written on a machine with no JDK, so nothing here has been built, run or unit-tested
 > yet. Treat the first build as the first review. See "What was never compiled" below.
 
@@ -69,7 +72,8 @@ Cleartext HTTP is allowed only for `10.0.2.2`, by `app/src/debug/res/xml/network
 ```sh
 cd apps/android
 ./gradlew test                            # all variants
-./gradlew :app:testLiveDebugUnitTest      # one variant, faster
+./gradlew :app:testLiveDebugUnitTest      # shared tests only (the fake is not compiled in live)
+./gradlew :app:testDemoDebugUnitTest      # shared tests + the fake source and session manager tests (src/testDemo)
 ```
 
 JUnit 4 only (no Android runtime needed). What they cover: API error mapping (`ErrorMapperTest`), the API client
@@ -92,7 +96,10 @@ app/src/main/java/dev/dozor/
   AppContainer, DozorApplication, MainActivity
 app/src/main/res        strings (values = Russian, values-en = English), Phosphor icons, Inter font
 app/src/debug/res/xml   debug-only network security config
-app/src/test            unit tests
+app/src/demo            demo flavor only: FakeAuthSource, DemoHint, SourceFactory (fake + in-memory tokens), demo strings
+app/src/live            live flavor only: SourceFactory (HTTP source + Keystore tokens), empty DemoHint
+app/src/test            shared unit tests
+app/src/testDemo        unit tests that need the fake (FakeAuthSourceTest, SessionManagerTest)
 ```
 
 ## Design notes

@@ -64,9 +64,6 @@
     <string name="mfa_codes_hint">Keep the backup codes somewhere safe. They will not be shown again.</string>
     <string name="mfa_codes_done">I saved the codes</string>
 
-    <string name="demo_title">Demo mode</string>
-    <string name="demo_hint">The data is fake. Sign in with %1$s or %2$s (code 654321), password: %3$s. Email code: 123456.</string>
-
     <string name="issue_required">Fill in this field</string>
     <string name="issue_email_format">The address looks wrong</string>
     <string name="issue_password_short">At least 12 characters</string>

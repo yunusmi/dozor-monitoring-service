@@ -48,8 +48,6 @@ class AuthFlowConfig(
     val showRegionPicker: Boolean,
     val region: Region,
     val onRegionChange: (Region) -> Unit,
-    /** The `demo` flavor: show which fake accounts exist. */
-    val demoHint: Boolean,
 )
 
 @Composable
@@ -121,7 +119,7 @@ private fun SignInScreen(
 ) {
     var password by remember { mutableStateOf("") }
     Heading(stringResource(R.string.signin_kicker), stringResource(R.string.signin_title))
-    if (config.demoHint) DemoHint()
+    DemoHint() // flavor-specific: empty in live
     if (config.showRegionPicker) RegionPicker(config.region, config.onRegionChange, enabled = !state.busy)
     state.error?.let { ErrorNotice(stringResource(it.messageRes())) }
     DozorTextField(
@@ -208,18 +206,6 @@ private fun MfaScreen(state: AuthUiState, vm: AuthViewModel) {
         onClick = { useBackup = !useBackup }, enabled = !state.busy,
     )
     DozorTextButton(stringResource(R.string.cancel), onClick = { vm.goTo(AuthStep.SignIn) }, enabled = !state.busy)
-}
-
-@Composable
-private fun DemoHint() {
-    val c = Dozor.colors
-    Column(
-        Modifier.fillMaxWidth().border(1.dp, c.outline, Dozor.shapes.md).padding(DozorSpacing.s4),
-        verticalArrangement = Arrangement.spacedBy(DozorSpacing.s2),
-    ) {
-        Text(stringResource(R.string.demo_title), style = Dozor.type.bodyMedium, color = c.text)
-        Text(stringResource(R.string.demo_hint, FakeAuthSource.DEMO_EMAIL, FakeAuthSource.MFA_EMAIL, FakeAuthSource.DEMO_PASSWORD), style = Dozor.type.caption, color = c.textSecondary)
-    }
 }
 
 @Composable

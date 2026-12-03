@@ -71,10 +71,6 @@
     <string name="mfa_codes_hint">Сохраните резервные коды в надёжном месте. Больше они показаны не будут.</string>
     <string name="mfa_codes_done">Я сохранил коды</string>
 
-    <!-- Demo flavor -->
-    <string name="demo_title">Демо-режим</string>
-    <string name="demo_hint">Данные ненастоящие. Вход: %1$s или %2$s (с кодом 654321), пароль: %3$s. Код из письма: 123456.</string>
-
     <!-- Field issues -->
     <string name="issue_required">Заполните поле</string>
     <string name="issue_email_format">Похоже, в адресе ошибка</string>

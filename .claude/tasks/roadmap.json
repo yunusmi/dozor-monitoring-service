@@ -1454,7 +1454,8 @@
         "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
         "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
         "the web screens of T-065 (built against a fake) work against the real endpoints",
-        "the screens of T-064 (built against a fake) work against the real endpoints"
+        "the screens of T-064 (built against a fake) work against the real endpoints",
+        "AuditSource in packages/contracts matches Q-62 (web, api, telegram, push, system, and ios/android if kept); GET /orgs/{org}/usage for the company page; the audit CSV and the data export downloads; company deletion: endpoint or not, owner decision (T-117)"
       ],
       "evidence": [],
       "review": null,

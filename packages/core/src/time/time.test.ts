@@ -26,9 +26,52 @@ test('zone names: valid, canonical, invalid are never the host zone', () => {
   assert.throws(() => zoneFormatter(''), RangeError);
 });
 
-test('zoneFormatter: spellings of one zone share an entry, the cache stays bounded', () => {
+test('zoneFormatter: spellings of one zone share an entry', () => {
   assert.equal(zoneFormatter('ASIA/tokyo'), zoneFormatter('asia/TOKYO'));
-  for (let i = 0; i < 200; i++) assert.ok(isValidTimeZone(`${i % 2 ? 'ASIA' : 'asia'}/tokyo`));
+});
+
+test('zoneFormatter: only ASCII names, the Kelvin sign is not a k even when the real zone is cached', () => {
+  const kelvin = 'Asia/ToKyo';
+  assert.equal(isValidTimeZone(kelvin), false);
+  assert.ok(isValidTimeZone('Asia/Tokyo'));
+  assert.equal(isValidTimeZone(kelvin), false);
+  assert.equal(canonicalTimeZone(kelvin), null);
+  assert.throws(() => zoneFormatter(kelvin), RangeError);
+  assert.equal(isValidTimeZone('Asia/Tokyo '), false);
+});
+
+test('zoneFormatter: the cache is bounded (LRU, 128) and results stay correct across evictions', () => {
+  const zones = Intl.supportedValuesOf('timeZone');
+  assert.ok(zones.length > 200);
+  const Original = Intl.DateTimeFormat;
+  let created = 0;
+  const Counting = new Proxy(Original, {
+    construct(target, args: ConstructorParameters<typeof Intl.DateTimeFormat>) {
+      created++;
+      return new target(...args);
+    },
+  });
+  Object.defineProperty(Intl, 'DateTimeFormat', { value: Counting, configurable: true, writable: true });
+  try {
+    for (const z of zones.slice(0, 129)) zoneFormatter(z);
+    assert.equal(created, 129);
+    created = 0;
+    for (const z of zones.slice(1, 129)) zoneFormatter(z);
+    assert.equal(created, 0, 'the 128 newest are cached');
+    zoneFormatter(zones[0] as string);
+    assert.equal(created, 1, 'the oldest was evicted');
+    // a hit refreshes: the entry touched last survives one more insertion
+    created = 0;
+    zoneFormatter(zones[2] as string);
+    zoneFormatter(zones[200] as string);
+    zoneFormatter(zones[2] as string);
+    assert.equal(created, 1);
+  } finally {
+    Object.defineProperty(Intl, 'DateTimeFormat', { value: Original, configurable: true, writable: true });
+  }
+  const summer = Date.UTC(2025, 6, 15, 12);
+  for (const z of zones.slice(0, 300)) assert.equal(zoneOffsetMs(summer, z), zoneOffsetMs(summer, z));
+  assert.equal(zoneOffsetMs(summer, 'Europe/Berlin'), 7_200_000);
 });
 
 test('integer and modular helpers', () => {

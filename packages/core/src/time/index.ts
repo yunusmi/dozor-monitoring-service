@@ -7,21 +7,28 @@ export const DAY = 86_400_000;
 
 /** Longest zone name accepted; the longest IANA name is about 30 characters. */
 const MAX_ZONE_NAME = 64;
-const CACHE_LIMIT = 32;
+const CACHE_LIMIT = 128;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
+/** Intl ignores the case of ASCII letters only; anything else (U+212A KELVIN SIGN lowercases to `k`) must not share a cache entry. */
+const ZONE_NAME = /^[!-~]+$/;
+
 /**
- * One Intl formatter per zone, bounded. Zone names are case-insensitive, so the cache is keyed by the lower-cased name:
+ * One Intl formatter per zone, bounded (LRU). Zone names are case-insensitive, so the cache is keyed by the lower-cased name:
  * the number of spellings must not let a caller fill it.
- * Throws RangeError for a non-string, an empty or an unknown zone (Intl would silently take the zone of the host for undefined).
+ * Throws RangeError for a non-string, an empty, a non-printable-ASCII or an unknown zone
+ * (Intl would silently take the zone of the host for undefined).
  */
 export function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
-  if (typeof timeZone !== 'string' || timeZone.length === 0 || timeZone.length > MAX_ZONE_NAME) {
+  if (typeof timeZone !== 'string' || timeZone.length === 0 || timeZone.length > MAX_ZONE_NAME || !ZONE_NAME.test(timeZone)) {
     throw new RangeError('time zone must be a non-empty name');
   }
   const key = timeZone.toLowerCase();
   let f = formatters.get(key);
-  if (f === undefined) {
+  if (f !== undefined) {
+    formatters.delete(key); // a hit becomes the newest entry
+    formatters.set(key, f);
+  } else {
     f = new Intl.DateTimeFormat('en-US', {
       timeZone,
       hourCycle: 'h23',

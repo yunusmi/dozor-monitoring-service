@@ -35,6 +35,20 @@ final class AuthViewModel: ObservableObject {
     /// Set after a submit attempt so field hints appear only once the user has tried.
     @Published private(set) var showValidation: Bool = false
 
+    /// One Idempotency-Key per logical action: reused for a retry with the same input, dropped on success or when the input changes.
+    private var pendingKeys: [String: (fingerprint: String, key: String)] = [:]
+
+    private func key(for action: String, fingerprint: String) -> String {
+        if let pending = pendingKeys[action], pending.fingerprint == fingerprint { return pending.key }
+        let fresh: String = UUID().uuidString
+        pendingKeys[action] = (fingerprint: fingerprint, key: fresh)
+        return fresh
+    }
+
+    private func succeeded(_ action: String) {
+        pendingKeys[action] = nil
+    }
+
     init(session: SessionManager) {
         self.session = session
         switch session.target {
@@ -72,6 +86,16 @@ final class AuthViewModel: ObservableObject {
 
     var isMfaValid: Bool {
         return useBackupCode ? Validators.isValidBackupCode(backupCode) : Validators.isValidSixDigitCode(code)
+    }
+
+    var codeError: String? {
+        guard showValidation, !useBackupCode, !Validators.isValidSixDigitCode(code) else { return nil }
+        return L10n.string("validation.code.invalid")
+    }
+
+    var backupCodeError: String? {
+        guard showValidation, useBackupCode, !Validators.isValidBackupCode(backupCode) else { return nil }
+        return L10n.string("validation.backup.invalid")
     }
 
     var emailError: String? {
@@ -130,7 +154,12 @@ final class AuthViewModel: ObservableObject {
         showValidation = true
         guard isSignInValid, !isBusy else { return }
         await run {
-            let outcome: LoginOutcome = try await self.session.source.login(email: self.trimmedEmail, password: self.password)
+            let outcome: LoginOutcome = try await self.session.source.login(
+                email: self.trimmedEmail, password: self.password,
+                idempotencyKey: self.key(for: "login", fingerprint: self.trimmedEmail + "
+" + self.password)
+            )
+            self.succeeded("login")
             switch outcome {
             case .mfaRequired(let ticket):
                 self.code = ""
@@ -153,27 +182,44 @@ final class AuthViewModel: ObservableObject {
         showValidation = true
         guard isSignUpValid, !isBusy else { return }
         await run {
-            try await self.session.source.signup(email: self.trimmedEmail, password: self.password)
+            try await self.session.source.signup(
+                email: self.trimmedEmail, password: self.password,
+                idempotencyKey: self.key(for: "signup", fingerprint: self.trimmedEmail + "
+" + self.password)
+            )
+            self.succeeded("signup")
             self.code = ""
             self.go(.verifyEmail(email: self.trimmedEmail))
         }
     }
 
     func verifyEmail() async {
+        showValidation = true
         guard case .verifyEmail(let target) = step, isCodeValid, !isBusy else { return }
         await run {
-            let response: SessionResponse = try await self.session.source.verifyEmail(email: target, code: self.code)
+            let response: SessionResponse = try await self.session.source.verifyEmail(
+                email: target, code: self.code,
+                idempotencyKey: self.key(for: "verifyEmail", fingerprint: target + "
+" + self.code)
+            )
+            self.succeeded("verifyEmail")
             try self.finish(response)
         }
     }
 
     func submitMfa() async {
+        showValidation = true
         guard case .mfa(let ticket) = step, isMfaValid, !isBusy else { return }
         let factor: MfaFactor = useBackupCode
             ? .backup(backupCode.trimmingCharacters(in: .whitespacesAndNewlines))
             : .totp(code)
         await run {
-            let response: SessionResponse = try await self.session.source.submitMfa(ticket: ticket, factor: factor)
+            let fingerprint: String = ticket + "
+" + (self.useBackupCode ? "b:" + self.backupCode : "t:" + self.code)
+            let response: SessionResponse = try await self.session.source.submitMfa(
+                ticket: ticket, factor: factor, idempotencyKey: self.key(for: "mfa", fingerprint: fingerprint)
+            )
+            self.succeeded("mfa")
             try self.finish(response)
         }
     }
@@ -182,7 +228,10 @@ final class AuthViewModel: ObservableObject {
         showValidation = true
         guard Validators.isValidEmail(email), !isBusy else { return }
         await run {
-            try await self.session.source.requestPasswordReset(email: self.trimmedEmail)
+            try await self.session.source.requestPasswordReset(
+                email: self.trimmedEmail, idempotencyKey: self.key(for: "forgot", fingerprint: self.trimmedEmail)
+            )
+            self.succeeded("forgot")
             self.go(.forgotSent)
         }
     }

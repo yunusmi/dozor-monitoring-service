@@ -22,6 +22,10 @@ final class SessionManager: ObservableObject {
 
     static let targetDefaultsKey: String = "dozor.server.target"
 
+    /// Set once the app has run after an install. Keychain items survive an app reinstall, UserDefaults do not:
+    /// a missing flag means a fresh install, so any leftover session is dropped.
+    static let installMarkerKey: String = "dozor.installed"
+
     @Published private(set) var state: State
     @Published private(set) var target: ServerTarget
     private(set) var source: DozorSource
@@ -29,6 +33,7 @@ final class SessionManager: ObservableObject {
     private let vault: SessionVault
     private let defaults: UserDefaults
     private let makeSource: (ServerTarget) -> DozorSource
+    private var expiryObserver: NSObjectProtocol?
 
     init(
         vault: SessionVault,
@@ -39,19 +44,33 @@ final class SessionManager: ObservableObject {
         self.vault = vault
         self.defaults = defaults
         self.makeSource = makeSource
+        if !defaults.bool(forKey: SessionManager.installMarkerKey) {
+            vault.clear()
+            defaults.set(true, forKey: SessionManager.installMarkerKey)
+        }
         let stored: ServerTarget? = defaults.string(forKey: SessionManager.targetDefaultsKey).flatMap { ServerTarget(storageValue: $0) }
-        let resolved: ServerTarget = initialTarget ?? stored ?? BuildConfig.defaultTarget
-        self.target = resolved
-        self.source = makeSource(resolved)
-        if let saved: StoredSession = vault.load() {
+        var resolved: ServerTarget = initialTarget ?? stored ?? BuildConfig.defaultTarget
+        if let saved: StoredSession = vault.load(), let sessionTarget: ServerTarget = ServerTarget(storageValue: saved.serverTarget) {
+            // The session's own server wins: its tokens must never go to another host.
+            resolved = sessionTarget
             self.state = .signedIn(saved.user)
         } else {
+            vault.clear()
             self.state = .signedOut
         }
-        NotificationCenter.default.addObserver(forName: .dozorSessionExpired, object: nil, queue: .main) { [weak self] (_: Notification) in
+        self.target = resolved
+        self.source = makeSource(resolved)
+        self.expiryObserver = NotificationCenter.default.addObserver(forName: .dozorSessionExpired, object: nil, queue: .main) { [weak self] (note: Notification) in
+            let hash: Int? = note.userInfo?[dozorTokenHashKey] as? Int
             Task { @MainActor [weak self] in
-                self?.expireSession()
+                self?.expireSession(rejectedTokenHash: hash)
             }
+        }
+    }
+
+    deinit {
+        if let observer: NSObjectProtocol = expiryObserver {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -66,7 +85,7 @@ final class SessionManager: ObservableObject {
     /// Stores the tokens and enters the app. Throws if the server sent no tokens or the Keychain refused them.
     func complete(_ response: SessionResponse) throws {
         guard let tokens: MobileTokens = response.tokens else { throw APIError.invalidResponse }
-        try vault.save(StoredSession(user: response.user, tokens: tokens, savedAt: Date()))
+        try vault.save(StoredSession(user: response.user, tokens: tokens, savedAt: Date(), serverTarget: target.storageValue))
         state = .signedIn(response.user)
     }
 
@@ -79,8 +98,11 @@ final class SessionManager: ObservableObject {
         state = .signedOut
     }
 
-    private func expireSession() {
-        guard state != .signedOut else { return }
+    /// Expires the session only if the rejected token is the current one: a late 401 of an old token
+    /// (for example a request started before a new sign-in) must not sign the user out again.
+    func expireSession(rejectedTokenHash: Int?) {
+        guard state != .signedOut, let hash: Int = rejectedTokenHash else { return }
+        guard vault.accessToken()?.hashValue == hash else { return }
         vault.clear()
         state = .signedOut
     }

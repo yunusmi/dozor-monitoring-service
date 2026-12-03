@@ -54,6 +54,8 @@
 "validation.email.invalid" = "Enter a valid email";
 "validation.password.required" = "Enter your password";
 "validation.password.short" = "Password must be at least 12 characters";
+"validation.code.invalid" = "The code is 6 digits";
+"validation.backup.invalid" = "The backup code is 6 to 32 characters";
 "validation.server.invalid" = "Enter an address like https://monitoring.example.com";
 
 "error.generic" = "Something went wrong. Please try again.";

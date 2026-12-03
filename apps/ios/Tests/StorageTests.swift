@@ -36,7 +36,7 @@ final class StorageTests: XCTestCase {
     func testVaultSaveLoadClear() throws {
         let vault: SessionVault = SessionVault(keychain: InMemoryKeychain())
         XCTAssertNil(vault.load())
-        try vault.save(StoredSession(user: user, tokens: tokens, savedAt: Date(timeIntervalSince1970: 1)))
+        try vault.save(StoredSession(user: user, tokens: tokens, savedAt: Date(timeIntervalSince1970: 1), serverTarget: "cloud:ru"))
         XCTAssertEqual(vault.load()?.user, user)
         XCTAssertEqual(vault.accessToken(), "acc")
         vault.clear()
@@ -62,7 +62,7 @@ final class StorageTests: XCTestCase {
         let keychain: InMemoryKeychain = InMemoryKeychain()
         keychain.failure = .unexpectedStatus(-25308)
         let vault: SessionVault = SessionVault(keychain: keychain)
-        XCTAssertThrowsError(try vault.save(StoredSession(user: user, tokens: tokens, savedAt: Date())))
+        XCTAssertThrowsError(try vault.save(StoredSession(user: user, tokens: tokens, savedAt: Date(), serverTarget: "cloud:ru")))
     }
 
     // MARK: server target persistence

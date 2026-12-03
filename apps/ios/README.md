@@ -74,6 +74,22 @@ validators, `FakeDozorSource`, `SessionManager`, and RU/EN key parity.
 
 `apps/ios/.gitignore` ignores the generated project, `Core/Resources/Info.plist`, `build/`, `DerivedData/` and Xcode user state.
 
+## Security notes
+
+- Tokens live only in the Keychain (`SessionVault`), together with the `ServerTarget` that issued them; a restored session always talks to that server.
+  Keychain items survive an app reinstall, UserDefaults do not: when the install marker is missing (first launch after install) the stored session is deleted.
+- A 401 on an authorized call signs out only if the rejected token is still the current one (the notification carries a hash of the token).
+- Redirects are refused (`NoRedirectDelegate`), so the Authorization header never follows a Location header.
+- `Idempotency-Key` is sent on POST only; the view model keeps one key per logical action until it succeeds or the input changes.
+- Forms validate on submit and keep buttons enabled (docs/DECISIONS.md, web decision). Moving focus to the first invalid field is not done yet.
+- `SWIFT_VERSION` is "5.0" (language mode) on purpose; the toolchain is Swift 5.9+/Xcode 15+. Do not set 6.0.
+
+## Open questions (recorded for T-030)
+
+- How the server knows a client is mobile and returns `tokens` (the app sends `X-Dozor-Client: ios` as a placeholder).
+- A token refresh endpoint (none yet; a 401 means local sign-out).
+- A resend-code endpoint for the email code (none yet; no resend button).
+
 ## Follow-ups (not in T-100)
 
 - Phosphor icons (SF Symbols are used now) and bundling the Inter font (`Font.custom("Inter")` falls back to the system font).

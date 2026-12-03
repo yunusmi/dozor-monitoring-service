@@ -87,8 +87,12 @@ final class FakeSourceTests: XCTestCase {
 
 @MainActor
 final class SessionManagerTests: XCTestCase {
-    private func makeManager(_ vault: SessionVault, fake: FakeDozorSource = FakeDozorSource()) -> SessionManager {
-        let defaults: UserDefaults = UserDefaults(suiteName: "dev.dozor.tests." + UUID().uuidString)!
+    private func freshDefaults() -> UserDefaults {
+        return UserDefaults(suiteName: "dev.dozor.tests." + UUID().uuidString)!
+    }
+
+    private func makeManager(_ vault: SessionVault, fake: FakeDozorSource = FakeDozorSource(), defaults: UserDefaults? = nil) -> SessionManager {
+        let defaults: UserDefaults = defaults ?? freshDefaults()
         return SessionManager(vault: vault, defaults: defaults, initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
     }
 
@@ -107,11 +111,12 @@ final class SessionManagerTests: XCTestCase {
     func testCompleteStoresTokensAndRestoresOnNextLaunch() async throws {
         let keychain: InMemoryKeychain = InMemoryKeychain()
         let fake: FakeDozorSource = FakeDozorSource()
-        let manager: SessionManager = makeManager(SessionVault(keychain: keychain), fake: fake)
+        let defaults: UserDefaults = freshDefaults()
+        let manager: SessionManager = makeManager(SessionVault(keychain: keychain), fake: fake, defaults: defaults)
         let response: SessionResponse = try await signInResponse(fake)
         try manager.complete(response)
         XCTAssertEqual(manager.state, .signedIn(response.user))
-        let relaunched: SessionManager = makeManager(SessionVault(keychain: keychain), fake: fake)
+        let relaunched: SessionManager = makeManager(SessionVault(keychain: keychain), fake: fake, defaults: defaults)
         XCTAssertEqual(relaunched.state, .signedIn(response.user))
     }
 
@@ -146,12 +151,111 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertNil(vault.load())
     }
 
+    func testFreshInstallDropsLeftoverKeychainSession() throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        let user: SessionUser = SessionUser(id: "u", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
+        try vault.save(StoredSession(user: user, tokens: MobileTokens(accessToken: "old", refreshToken: "r", expiresIn: 1), savedAt: Date(), serverTarget: "cloud:ru"))
+        // UserDefaults is empty (as after a reinstall) while the Keychain item survived.
+        let defaults: UserDefaults = freshDefaults()
+        let manager: SessionManager = makeManager(vault, defaults: defaults)
+        XCTAssertEqual(manager.state, .signedOut)
+        XCTAssertNil(vault.load())
+        XCTAssertTrue(defaults.bool(forKey: SessionManager.installMarkerKey))
+    }
+
+    func testRestoredSessionKeepsItsOwnServerEvenIfDefaultsChanged() async throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let defaults: UserDefaults = freshDefaults()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let first: SessionManager = makeManager(SessionVault(keychain: keychain), fake: fake, defaults: defaults)
+        first.select(target: .cloud(.eu))
+        try first.complete(try await signInResponse(fake))
+        defaults.set(ServerTarget.cloud(.ru).storageValue, forKey: SessionManager.targetDefaultsKey)
+        let relaunched: SessionManager = SessionManager(vault: SessionVault(keychain: keychain), defaults: defaults, initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
+        XCTAssertEqual(relaunched.target, .cloud(.eu))
+    }
+
+    func testExpiryOnlyForTheCurrentToken() async throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        let manager: SessionManager = makeManager(vault, fake: fake)
+        let response: SessionResponse = try await signInResponse(fake)
+        try manager.complete(response)
+        manager.expireSession(rejectedTokenHash: "some-old-token".hashValue)
+        XCTAssertEqual(manager.state, .signedIn(response.user))
+        manager.expireSession(rejectedTokenHash: nil)
+        XCTAssertEqual(manager.state, .signedIn(response.user))
+        let current: String = try XCTUnwrap(vault.accessToken())
+        manager.expireSession(rejectedTokenHash: current.hashValue)
+        XCTAssertEqual(manager.state, .signedOut)
+        XCTAssertNil(vault.load())
+    }
+
+    func testNotificationWithCurrentTokenHashSignsOut() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let vault: SessionVault = SessionVault(keychain: InMemoryKeychain())
+        let manager: SessionManager = makeManager(vault, fake: fake)
+        try manager.complete(try await signInResponse(fake))
+        let current: String = try XCTUnwrap(vault.accessToken())
+        NotificationCenter.default.post(name: .dozorSessionExpired, object: nil, userInfo: [dozorTokenHashKey: current.hashValue])
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(manager.state, .signedOut)
+    }
+
     func testServerCannotBeChangedWhileSignedIn() async throws {
         let fake: FakeDozorSource = FakeDozorSource()
         let manager: SessionManager = makeManager(SessionVault(keychain: InMemoryKeychain()), fake: fake)
         try manager.complete(try await signInResponse(fake))
         manager.select(target: .cloud(.eu))
         XCTAssertEqual(manager.target, .cloud(.ru))
+    }
+}
+
+@MainActor
+final class AuthViewModelTests: XCTestCase {
+    private func makeVM(_ fake: FakeDozorSource) -> AuthViewModel {
+        let defaults: UserDefaults = UserDefaults(suiteName: "dev.dozor.tests." + UUID().uuidString)!
+        let session: SessionManager = SessionManager(vault: SessionVault(keychain: InMemoryKeychain()), defaults: defaults, initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
+        return AuthViewModel(session: session)
+    }
+
+    func testRetryOfTheSameInputReusesKeyAndChangedInputGetsNewOne() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        await fake.setNextError(.offline)
+        let vm: AuthViewModel = makeVM(fake)
+        vm.email = "demo@dozor.dev"
+        vm.password = "wrong-password-1"
+        await vm.signIn()
+        await vm.signIn()
+        vm.password = "other-password-22"
+        await vm.signIn()
+        let keys: [String] = await fake.keys
+        XCTAssertEqual(keys.count, 3)
+        XCTAssertEqual(keys[0], keys[1])
+        XCTAssertNotEqual(keys[1], keys[2])
+    }
+
+    func testKeyIsDroppedAfterSuccess() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let vm: AuthViewModel = makeVM(fake)
+        vm.email = "demo@dozor.dev"
+        vm.password = FakeDozorSource.demoPassword
+        await vm.signIn()
+        let keys: [String] = await fake.keys
+        XCTAssertEqual(keys.count, 1)
+    }
+
+    func testSubmitWithInvalidInputShowsValidationAndSendsNothing() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let vm: AuthViewModel = makeVM(fake)
+        vm.go(.signIn)
+        await vm.signIn()
+        XCTAssertNotNil(vm.emailError)
+        XCTAssertNotNil(vm.passwordError)
+        let calls: [String] = await fake.calls
+        XCTAssertTrue(calls.isEmpty)
     }
 }
 

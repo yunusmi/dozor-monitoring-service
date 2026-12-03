@@ -4,6 +4,7 @@ import SwiftUI
 struct AuthFlowView: View {
     @StateObject private var vm: AuthViewModel
 
+    @MainActor
     init(session: SessionManager) {
         _vm = StateObject(wrappedValue: AuthViewModel(session: session))
     }
@@ -172,8 +173,7 @@ struct ServerStepView: View {
                 Text("auth.server.continue")
             }
             .buttonStyle(DZButtonStyle(kind: .primary))
-            .disabled(!vm.isServerValid)
-            .padding(.horizontal, DZSpace.screen)
+                        .padding(.horizontal, DZSpace.screen)
             .padding(.vertical, DZSpace.s4)
             .frame(maxWidth: DZLayout.maxContentWidth)
             .frame(maxWidth: .infinity)
@@ -205,7 +205,7 @@ struct SignInStepView: View {
                 BusyLabel(titleKey: "auth.signin.submit", isBusy: vm.isBusy)
             }
             .buttonStyle(DZButtonStyle(kind: .primary))
-            .disabled(vm.isBusy || !vm.isSignInValid)
+            .disabled(vm.isBusy)
             Button(action: { vm.go(.signUp) }) { Text("auth.signin.signup") }
                 .buttonStyle(DZButtonStyle(kind: .ghost))
         })
@@ -236,7 +236,7 @@ struct SignUpStepView: View {
                 BusyLabel(titleKey: "auth.signup.submit", isBusy: vm.isBusy)
             }
             .buttonStyle(DZButtonStyle(kind: .primary))
-            .disabled(vm.isBusy || !vm.isSignUpValid)
+            .disabled(vm.isBusy)
         })
     }
 }
@@ -272,7 +272,7 @@ struct VerifyEmailStepView: View {
                 VStack(alignment: .leading, spacing: DZSpace.s6) {
                     DZTextField(
                         label: "auth.field.code", text: $vm.code, keyboard: .numberPad, contentType: .oneTimeCode,
-                        submitLabel: .go, onSubmit: { Task { await vm.verifyEmail() } }
+                        submitLabel: .go, errorText: vm.codeError, onSubmit: { Task { await vm.verifyEmail() } }
                     )
                     .onChange(of: vm.code) { (_: String, newValue: String) in
                         let cleaned: String = Validators.sanitizedCode(newValue)
@@ -286,7 +286,7 @@ struct VerifyEmailStepView: View {
                     BusyLabel(titleKey: "auth.verify.submit", isBusy: vm.isBusy)
                 }
                 .buttonStyle(DZButtonStyle(kind: .primary))
-                .disabled(vm.isBusy || !vm.isCodeValid)
+                .disabled(vm.isBusy)
             }
         )
     }
@@ -306,13 +306,13 @@ struct MfaStepView: View {
                 VStack(alignment: .leading, spacing: DZSpace.s6) {
                     if vm.useBackupCode {
                         DZTextField(
-                            label: "auth.field.backupCode", text: $vm.backupCode, submitLabel: .go,
+                            label: "auth.field.backupCode", text: $vm.backupCode, submitLabel: .go, errorText: vm.backupCodeError,
                             onSubmit: { Task { await vm.submitMfa() } }
                         )
                     } else {
                         DZTextField(
                             label: "auth.field.code", text: $vm.code, keyboard: .numberPad, contentType: .oneTimeCode,
-                            submitLabel: .go, onSubmit: { Task { await vm.submitMfa() } }
+                            submitLabel: .go, errorText: vm.codeError, onSubmit: { Task { await vm.submitMfa() } }
                         )
                         .onChange(of: vm.code) { (_: String, newValue: String) in
                             let cleaned: String = Validators.sanitizedCode(newValue)
@@ -331,7 +331,7 @@ struct MfaStepView: View {
                     BusyLabel(titleKey: "auth.mfa.submit", isBusy: vm.isBusy)
                 }
                 .buttonStyle(DZButtonStyle(kind: .primary))
-                .disabled(vm.isBusy || !vm.isMfaValid)
+                .disabled(vm.isBusy)
             }
         )
     }
@@ -365,7 +365,7 @@ struct ForgotStepView: View {
                         BusyLabel(titleKey: "auth.forgot.submit", isBusy: vm.isBusy)
                     }
                     .buttonStyle(DZButtonStyle(kind: .primary))
-                    .disabled(vm.isBusy || !Validators.isValidEmail(vm.email))
+                    .disabled(vm.isBusy)
                 }
             }
         )

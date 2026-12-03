@@ -4,6 +4,8 @@ struct StoredSession: Codable, Equatable, Sendable {
     let user: SessionUser
     let tokens: MobileTokens
     let savedAt: Date
+    /// `ServerTarget.storageValue` of the server that issued the tokens: they are only ever sent back to that server.
+    let serverTarget: String
 }
 
 /// Persists the signed-in session (user + tokens) as one Keychain item. Tokens never go to UserDefaults or logs.

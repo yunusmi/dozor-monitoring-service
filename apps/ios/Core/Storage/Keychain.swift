@@ -37,7 +37,7 @@ struct SystemKeychain: KeychainStoring {
         if updateStatus == errSecSuccess { return }
         guard updateStatus == errSecItemNotFound else { throw KeychainError.unexpectedStatus(updateStatus) }
         var addQuery: [String: Any] = baseQuery(key)
-        addQuery.merge(attributes) { (_, new: Any) -> Any in new }
+        addQuery.merge(attributes) { _, new in new }
         let addStatus: OSStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else { throw KeychainError.unexpectedStatus(addStatus) }
     }
@@ -63,26 +63,30 @@ struct SystemKeychain: KeychainStoring {
 final class InMemoryKeychain: KeychainStoring, @unchecked Sendable {
     private let lock: NSLock = NSLock()
     private var items: [String: Data] = [:]
-    /// Tests can force a failure.
-    var failure: KeychainError?
+    private var forcedFailure: KeychainError?
+    /// Tests can force a failure. Read and written under the lock.
+    var failure: KeychainError? {
+        get { lock.lock(); defer { lock.unlock() }; return forcedFailure }
+        set { lock.lock(); defer { lock.unlock() }; forcedFailure = newValue }
+    }
 
     init() {}
 
     func set(_ data: Data, forKey key: String) throws {
         lock.lock(); defer { lock.unlock() }
-        if let failure: KeychainError = failure { throw failure }
+        if let failure: KeychainError = forcedFailure { throw failure }
         items[key] = data
     }
 
     func data(forKey key: String) throws -> Data? {
         lock.lock(); defer { lock.unlock() }
-        if let failure: KeychainError = failure { throw failure }
+        if let failure: KeychainError = forcedFailure { throw failure }
         return items[key]
     }
 
     func remove(forKey key: String) throws {
         lock.lock(); defer { lock.unlock() }
-        if let failure: KeychainError = failure { throw failure }
+        if let failure: KeychainError = forcedFailure { throw failure }
         items[key] = nil
     }
 }

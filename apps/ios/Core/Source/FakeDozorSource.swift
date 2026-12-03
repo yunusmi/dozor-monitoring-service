@@ -18,6 +18,8 @@ actor FakeDozorSource: DozorSource {
 
     private(set) var accounts: [String: Account]
     private(set) var calls: [String] = []
+    /// Keys received per call, in order (tests check that a retry reuses the key).
+    private(set) var keys: [String] = []
     private(set) var revokeCount: Int = 0
     /// Delay before every answer, so the demo shows busy states (tests keep 0).
     private let latency: UInt64
@@ -60,7 +62,8 @@ actor FakeDozorSource: DozorSource {
         return email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    func login(email: String, password: String) async throws -> LoginOutcome {
+    func login(email: String, password: String, idempotencyKey: String) async throws -> LoginOutcome {
+        keys.append(idempotencyKey)
         try await begin("login")
         let key: String = normalized(email)
         guard let account: Account = accounts[key], account.password == password else { throw fail(401, "invalid_credentials") }
@@ -69,7 +72,8 @@ actor FakeDozorSource: DozorSource {
         return .session(session(for: key))
     }
 
-    func signup(email: String, password: String) async throws {
+    func signup(email: String, password: String, idempotencyKey: String) async throws {
+        keys.append(idempotencyKey)
         try await begin("signup")
         let key: String = normalized(email)
         guard accounts[key] == nil else { throw fail(409, "email_taken") }
@@ -77,7 +81,8 @@ actor FakeDozorSource: DozorSource {
         accounts[key] = Account(password: password, verified: false, mfaEnabled: false, backupCodes: [])
     }
 
-    func verifyEmail(email: String, code: String) async throws -> SessionResponse {
+    func verifyEmail(email: String, code: String, idempotencyKey: String) async throws -> SessionResponse {
+        keys.append(idempotencyKey)
         try await begin("verifyEmail")
         let key: String = normalized(email)
         guard var account: Account = accounts[key] else { throw fail(422, "invalid_code") }
@@ -87,7 +92,8 @@ actor FakeDozorSource: DozorSource {
         return session(for: key)
     }
 
-    func submitMfa(ticket: String, factor: MfaFactor) async throws -> SessionResponse {
+    func submitMfa(ticket: String, factor: MfaFactor, idempotencyKey: String) async throws -> SessionResponse {
+        keys.append(idempotencyKey)
         try await begin("submitMfa")
         let prefix: String = "fake-ticket:"
         guard ticket.hasPrefix(prefix) else { throw fail(401, "token_invalid") }
@@ -104,7 +110,8 @@ actor FakeDozorSource: DozorSource {
         return session(for: key)
     }
 
-    func requestPasswordReset(email: String) async throws {
+    func requestPasswordReset(email: String, idempotencyKey: String) async throws {
+        keys.append(idempotencyKey)
         try await begin("requestPasswordReset")
         // always accepted: no account enumeration (API: always 202)
     }

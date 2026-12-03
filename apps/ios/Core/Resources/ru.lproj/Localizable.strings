@@ -54,6 +54,8 @@
 "validation.email.invalid" = "Введите корректный email";
 "validation.password.required" = "Введите пароль";
 "validation.password.short" = "Пароль — не меньше 12 символов";
+"validation.code.invalid" = "Код — 6 цифр";
+"validation.backup.invalid" = "Резервный код — от 6 до 32 символов";
 "validation.server.invalid" = "Введите адрес вида https://monitoring.example.com";
 
 "error.generic" = "Что-то пошло не так. Попробуйте ещё раз.";

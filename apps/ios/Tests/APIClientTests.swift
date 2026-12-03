@@ -92,6 +92,8 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(post.value(forHTTPHeaderField: "Idempotency-Key"), "generated-key-0001")
         let explicit: URLRequest = try c.makeRequest(.post, path: "/api/v1/auth/login", body: Data(), authorized: false, idempotencyKey: "retry-key-42")
         XCTAssertEqual(explicit.value(forHTTPHeaderField: "Idempotency-Key"), "retry-key-42")
+        let delete: URLRequest = try c.makeRequest(.delete, path: "/api/v1/me/sessions/x", body: nil, authorized: true, idempotencyKey: nil, token: "tok")
+        XCTAssertNil(delete.value(forHTTPHeaderField: "Idempotency-Key"), "only POST carries the key")
         let get: URLRequest = try c.makeRequest(.get, path: "/api/v1/me/sessions", body: nil, authorized: true, idempotencyKey: nil)
         XCTAssertNil(get.value(forHTTPHeaderField: "Idempotency-Key"))
         XCTAssertEqual(get.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
@@ -207,6 +209,67 @@ final class APIClientTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? APIError, .timeout)
         }
+    }
+
+    func testAnyAuthorized401IsUnauthenticatedAndNotifiesWithTokenHash() async {
+        let stub: StubTransport = StubTransport()
+        stub.status = 401
+        stub.body = json(#"{"error":{"code":"token_invalid","message":"x"}}"#)
+        let c: APIClient = client(stub, token: "tok-1")
+        let exp: XCTestExpectation = expectation(description: "expired notification")
+        var received: Int?
+        let observer: NSObjectProtocol = NotificationCenter.default.addObserver(forName: .dozorSessionExpired, object: nil, queue: nil) { (note: Notification) in
+            received = note.userInfo?[dozorTokenHashKey] as? Int
+            exp.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        do {
+            _ = try await c.perform(.get, path: "/api/v1/me/sessions", authorized: true)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? APIError, .unauthenticated)
+        }
+        await fulfillment(of: [exp], timeout: 2)
+        XCTAssertEqual(received, "tok-1".hashValue)
+    }
+
+    func testUnauthorized401OnPublicCallKeepsServerCode() async {
+        let stub: StubTransport = StubTransport()
+        stub.status = 401
+        stub.body = json(#"{"error":{"code":"invalid_credentials","message":"x"}}"#)
+        do {
+            _ = try await client(stub).perform(.post, path: "/api/v1/auth/login", body: Data())
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, "invalid_credentials")
+        }
+    }
+
+    func testRedirectAnswerIsAnErrorNotASuccess() async {
+        let stub: StubTransport = StubTransport()
+        stub.status = 302
+        stub.headers = ["Location": "https://evil.example/"]
+        do {
+            _ = try await client(stub, token: "t").perform(.get, path: "/api/v1/me/sessions", authorized: true)
+            XCTFail("a 3xx must not count as success")
+        } catch {
+            XCTAssertNotNil((error as? APIError)?.code)
+        }
+    }
+
+    func testNoRedirectDelegateRefusesRedirects() {
+        let delegate: NoRedirectDelegate = NoRedirectDelegate()
+        let url: URL = URL(string: "https://ru.dozor.dev/x")!
+        let task: URLSessionTask = URLSession.shared.dataTask(with: url)
+        let response: HTTPURLResponse = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: ["Location": "https://evil.example/"])!
+        var called: Bool = false
+        var next: URLRequest? = URLRequest(url: url)
+        delegate.urlSession(URLSession.shared, task: task, willPerformHTTPRedirection: response, newRequest: URLRequest(url: URL(string: "https://evil.example/")!)) { (r: URLRequest?) in
+            called = true
+            next = r
+        }
+        XCTAssertTrue(called)
+        XCTAssertNil(next)
     }
 
     func testTokensAreRedactedInDescriptions() {

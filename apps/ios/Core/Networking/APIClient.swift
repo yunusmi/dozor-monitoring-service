@@ -7,11 +7,15 @@ enum HTTPMethod: String, Sendable {
     case patch = "PATCH"
     case delete = "DELETE"
 
-    var isMutation: Bool { return self != .get }
+    /// Only POST carries an Idempotency-Key (API.md: "для POST").
+    var carriesIdempotencyKey: Bool { return self == .post }
 }
 
+let dozorTokenHashKey: String = "tokenHash"
+
 extension Notification.Name {
-    /// Posted (from any thread) when an authorized call got 401: the stored session is no longer valid.
+    /// Posted (from any thread) when an authorized call got 401. userInfo[dozorTokenHashKey] is the hash of the access token
+    /// that was rejected: the session manager expires the session only if that is still its current token.
     static let dozorSessionExpired = Notification.Name("dev.dozor.sessionExpired")
 }
 
@@ -30,7 +34,7 @@ struct APIClient: Sendable {
 
     init(
         baseURL: URL,
-        transport: HTTPTransport = URLSessionTransport(),
+        transport: HTTPTransport = URLSessionTransport.shared,
         accessToken: @escaping @Sendable () -> String? = { nil },
         makeIdempotencyKey: @escaping @Sendable () -> String = { UUID().uuidString },
         allowInsecureHTTP: Bool = BuildConfig.isDebug,
@@ -49,7 +53,7 @@ struct APIClient: Sendable {
     }
 
     /// Builds the request without sending it (also used by tests to check headers).
-    func makeRequest(_ method: HTTPMethod, path: String, body: Data?, authorized: Bool, idempotencyKey: String?) throws -> URLRequest {
+    func makeRequest(_ method: HTTPMethod, path: String, body: Data?, authorized: Bool, idempotencyKey: String?, token: String? = nil) throws -> URLRequest {
         var base: String = baseURL.absoluteString
         while base.hasSuffix("/") { base.removeLast() }
         guard path.hasPrefix("/"), let url: URL = URL(string: base + path) else { throw APIError.invalidURL }
@@ -64,11 +68,11 @@ struct APIClient: Sendable {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        if method.isMutation {
+        if method.carriesIdempotencyKey {
             request.setValue(idempotencyKey ?? makeIdempotencyKey(), forHTTPHeaderField: "Idempotency-Key")
         }
         if authorized {
-            guard let token: String = accessToken(), !token.isEmpty else { throw APIError.unauthenticated }
+            guard let token: String = token ?? accessToken(), !token.isEmpty else { throw APIError.unauthenticated }
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         }
         return request
@@ -76,7 +80,8 @@ struct APIClient: Sendable {
 
     /// Sends a call and returns the raw body of a 2xx answer. Any other outcome throws an `APIError`.
     func perform(_ method: HTTPMethod, path: String, body: Data? = nil, authorized: Bool = false, idempotencyKey: String? = nil) async throws -> Data {
-        let request: URLRequest = try makeRequest(method, path: path, body: body, authorized: authorized, idempotencyKey: idempotencyKey)
+        let token: String? = authorized ? accessToken() : nil
+        let request: URLRequest = try makeRequest(method, path: path, body: body, authorized: authorized, idempotencyKey: idempotencyKey, token: token)
         let result: (Data, HTTPURLResponse)
         do {
             result = try await transport.send(request, maxBytes: maxResponseBytes)
@@ -89,11 +94,12 @@ struct APIClient: Sendable {
             if data.count > maxResponseBytes { throw APIError.responseTooLarge }
             return data
         }
-        let mapped: APIError = APIError.from(status: http.statusCode, data: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
-        if mapped == .unauthenticated && authorized {
-            NotificationCenter.default.post(name: .dozorSessionExpired, object: nil)
+        // On an authorized call any 401 means the token is no longer good, whatever the error code says.
+        if http.statusCode == 401 && authorized {
+            NotificationCenter.default.post(name: .dozorSessionExpired, object: nil, userInfo: [dozorTokenHashKey: (token ?? "").hashValue])
+            throw APIError.unauthenticated
         }
-        throw mapped
+        throw APIError.from(status: http.statusCode, data: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
     }
 
     func send<Body: Encodable, Response: Decodable>(

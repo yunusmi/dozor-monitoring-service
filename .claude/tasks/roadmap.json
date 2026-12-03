@@ -4217,7 +4217,8 @@
         "apps/web/src/app/session/**",
         "apps/web/src/app/public.ts",
         "apps/web/src/features/environments/**",
-        "apps/web/index.html"
+        "apps/web/index.html",
+        "apps/web/src/app/shell/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dozor</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="tab_incidents">Incidents</string>
+    <string name="tab_services">Services</string>
+    <string name="tab_oncall">On-call</string>
+    <string name="tab_profile">Profile</string>
+    <string name="placeholder_kicker">Coming soon</string>
+    <string name="placeholder_body">This section arrives in a later version of the app.</string>
+
+    <string name="profile_signed_in_as">Signed in as</string>
+    <string name="profile_mfa_setup">Two-factor authentication</string>
+    <string name="profile_signout">Sign out</string>
+    <string name="signout_title">Sign out?</string>
+    <string name="signout_body">This device will be signed out. You will need to sign in again to come back.</string>
+    <string name="signout_confirm">Sign out</string>
+
+    <string name="signin_kicker">Sign in</string>
+    <string name="signin_title">Welcome back</string>
+    <string name="signin_button">Sign in</string>
+    <string name="signin_no_account">No account?</string>
+    <string name="signin_to_signup">Create one</string>
+    <string name="signup_kicker">Sign up</string>
+    <string name="signup_title">Create an account</string>
+    <string name="signup_lead">We will send a confirmation code to your email.</string>
+    <string name="signup_button">Continue</string>
+    <string name="signup_to_signin">I already have an account</string>
+    <string name="email_label">Email</string>
+    <string name="password_label">Password</string>
+    <string name="password_new_label">Password</string>
+    <string name="password_rule">At least 12 characters.</string>
+    <string name="password_show">Show password</string>
+    <string name="password_hide">Hide password</string>
+    <string name="region_label">Data region</string>
+    <string name="region_ru">Russia</string>
+    <string name="region_eu">Europe</string>
+
+    <string name="verify_kicker">Confirmation</string>
+    <string name="verify_title">Check your email</string>
+    <string name="verify_lead">We sent a 6-digit code to %1$s.</string>
+    <string name="verify_code_label">Code from the email</string>
+    <string name="verify_button">Confirm</string>
+
+    <string name="mfa_kicker">Two-factor authentication</string>
+    <string name="mfa_title">Second sign-in step</string>
+    <string name="mfa_lead_totp">Enter the 6-digit code from your authenticator app.</string>
+    <string name="mfa_lead_backup">Enter one of your backup codes. Each works only once.</string>
+    <string name="mfa_code_label">Code from the app</string>
+    <string name="mfa_backup_label">Backup code</string>
+    <string name="mfa_button">Sign in</string>
+    <string name="mfa_use_backup">Use a backup code</string>
+    <string name="mfa_use_totp">Use the code from the app</string>
+
+    <string name="mfa_setup_title">Two-factor authentication</string>
+    <string name="mfa_setup_intro">Signing in will need a code from an authenticator app. Screens with secrets are protected from screenshots.</string>
+    <string name="mfa_setup_start">Start setup</string>
+    <string name="mfa_setup_secret_hint">Add this key to your authenticator app, then enter the code it shows.</string>
+    <string name="mfa_setup_open_app">Open in authenticator</string>
+    <string name="mfa_setup_no_app">No suitable app found. Enter the key by hand.</string>
+    <string name="mfa_setup_confirm">Turn on protection</string>
+    <string name="mfa_codes_hint">Keep the backup codes somewhere safe. They will not be shown again.</string>
+    <string name="mfa_codes_done">I saved the codes</string>
+
+    <string name="demo_title">Demo mode</string>
+    <string name="demo_hint">The data is fake. Sign in with %1$s or %2$s (code 654321), password: %3$s. Email code: 123456.</string>
+
+    <string name="issue_required">Fill in this field</string>
+    <string name="issue_email_format">The address looks wrong</string>
+    <string name="issue_password_short">At least 12 characters</string>
+    <string name="issue_password_same_email">The password must not be the email</string>
+    <string name="issue_code_digits">6 digits needed</string>
+    <string name="issue_code_length">The code is too short</string>
+    <string name="issue_too_long">The value is too long</string>
+    <string name="issue_invalid_chars">Characters not allowed</string>
+
+    <string name="error_invalid_credentials">Wrong email or password.</string>
+    <string name="error_account_locked">Sign-in is temporarily locked. Try again later.</string>
+    <string name="error_email_not_verified">The email is not confirmed.</string>
+    <string name="error_email_taken">This address is already taken.</string>
+    <string name="error_password_weak">The password is too weak.</string>
+    <string name="error_password_leaked">This password appears in known leaks. Choose another.</string>
+    <string name="error_invalid_code">Wrong code.</string>
+    <string name="error_code_expired">The code has expired.</string>
+    <string name="error_session_expired">Your session has expired. Sign in again.</string>
+    <string name="error_rate_limited">Too many attempts. Wait a moment.</string>
+    <string name="error_network">No connection to the server.</string>
+    <string name="error_timeout">The server did not answer in time. Try again.</string>
+    <string name="error_unavailable">The service is temporarily unavailable. Try again later.</string>
+    <string name="error_region_mismatch">This account lives in another region.</string>
+    <string name="error_validation">Check the entered data.</string>
+    <string name="error_unknown">Something went wrong. Try again.</string>
+</resources>

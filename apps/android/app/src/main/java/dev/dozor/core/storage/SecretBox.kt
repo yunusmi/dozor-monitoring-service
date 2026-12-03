@@ -1,0 +1,41 @@
+package dev.dozor.core.storage
+
+import java.util.Base64
+
+/** Authenticated encryption of small blobs. The production implementation is Tink AES-256-GCM under an Android Keystore key. */
+interface SecretBox {
+    /** [aad] binds the ciphertext to its purpose: it is not secret but must be the same at decrypt. */
+    fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray
+
+    /** Throws on a wrong key, wrong [aad] or tampering. */
+    fun decrypt(cipher: ByteArray, aad: ByteArray): ByteArray
+}
+
+/**
+ * Session <-> opaque string for DataStore. Pure over a [SecretBox], so it is unit-tested with a fake box.
+ * A blob that cannot be decrypted (key lost after a restore or a lock-screen reset, tampering) decodes to null:
+ * the user simply signs in again.
+ */
+class SessionCodec(
+    private val box: SecretBox,
+    private val json: kotlinx.serialization.json.Json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true },
+) {
+    fun encode(session: StoredSession): String {
+        val plain = json.encodeToString(StoredSession.serializer(), session).toByteArray(Charsets.UTF_8)
+        return Base64.getEncoder().encodeToString(box.encrypt(plain, AAD))
+    }
+
+    fun decode(text: String?): StoredSession? {
+        if (text.isNullOrEmpty()) return null
+        return try {
+            val plain = box.decrypt(Base64.getDecoder().decode(text), AAD)
+            json.decodeFromString(StoredSession.serializer(), String(plain, Charsets.UTF_8))
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private companion object {
+        val AAD = "dozor.session.v1".toByteArray(Charsets.UTF_8)
+    }
+}

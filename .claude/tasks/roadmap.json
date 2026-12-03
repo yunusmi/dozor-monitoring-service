@@ -4351,6 +4351,37 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-124",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-063",
+        "T-013"
+      ],
+      "owns": [
+        "packages/contracts/src/policies/**",
+        "packages/contracts/src/oncall/**",
+        "packages/core/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
+        "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
+        "core oncall onNobody gains notify_admins (Q-40: nobody on call -> company admins) and simulate shows it",
+        "contract and core tests",
+        "the web policies source drops its assumption"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

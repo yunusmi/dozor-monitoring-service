@@ -3029,15 +3029,17 @@
         "apps/ios/project.yml",
         "apps/ios/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "slider ack",
         "queued actions are idempotent",
         "T-100 review round 3 follow-ups: the install marker is set only when the Keychain read was not unavailable (fix the test name and assert the marker); re-read the session on protectedDataDidBecomeAvailable or scene activation after an unavailable read; check the real 302 refusal on the Mac; SessionVault.ReadResult.none spelled out in the test",
         "UI-first against packages/contracts (incidents) with the fake source of T-100; RU and EN; light and dark; never compiled here, the owner builds on the Mac"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; never compiled (no Xcode here): the owner's Mac build and tests are PENDING"
+      ],
+      "review": "accepted after round 3 (orchestrator verified R1-R3: three tests restored, timeout cap 20 when online, close label)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",

@@ -3140,15 +3140,17 @@
         "apps/android/app/src/live/**",
         "apps/android/app/src/testDemo/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "debug build talks only to the local backend",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "the project builds on macOS (owner): exact build and run steps in apps/android/README.md",
         "RU and EN strings, light and dark themes, phone sizes from compact to large"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; never compiled (no JDK here): Gradle sync, unit tests and assembleLiveRelease are PENDING the owner's Mac build"
+      ],
+      "review": "accepted in round 2; follow-ups in T-111",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",

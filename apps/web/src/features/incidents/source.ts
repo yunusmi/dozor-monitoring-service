@@ -41,9 +41,9 @@ import {
  *   9. LIVE UPDATES over WebSocket are out of scope. The app foundation invalidates the `incidents` resource on incident.* events when
  *      the channel is up; this feature adds polling (POLL_MS) of an open incident and of the open list as the fallback, and
  *      re-reads on window focus (react-query default).
- *  11. COUNT. The navigation badge has no count endpoint: it reads the first page (limit 200) of each open status and shows "200+" when a
- *      next cursor exists. A `GET /incidents/count?status=` (or a `total` in the page) would make it exact.
- *  10. No endpoint for "was this summary useful" (thumbs of N2), snooze from the web (a push action), or the service of a manual
+ *  10. COUNT. The navigation badge has no count endpoint: it reads the first page (limit 200) of each open status and shows the lower bound (at most
+ *      400; the shell's badge takes a number only) when a next cursor exists. A `GET /incidents/count?status=` (or a `total` in the page) would make it exact.
+ *  11. No endpoint for "was this summary useful" (thumbs of N2), snooze from the web (a push action), or the service of a manual
  *      incident (the form offers none: service_id = null). Members list for the "assignee" filter: only "me" is offered.
  */
 export const INCIDENTS_PATH = '/incidents';

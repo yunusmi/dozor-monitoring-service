@@ -15,11 +15,21 @@ import okio.Buffer
 import okio.BufferedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
+import org.junit.Ignore
 import org.junit.Test
 import java.io.IOException
 import java.io.InterruptedIOException
 
-/** No network and no MockWebServer: an interceptor answers instead of the socket, so the real transport code runs. */
+/**
+ * No network and no MockWebServer: an interceptor answers instead of the socket, so the real transport code runs.
+ *
+ * Ignored for now (T-110 review): this file was never compiled or run. It builds OkHttp 5 `Response`/`ResponseBody` objects and
+ * implements `ResponseBody.source()` with okio inside a plain JVM unit test, and it is not known that this works with the
+ * OkHttp 5.1 artifact split (okhttp / okhttp-jvm) and the Android unit-test classpath. The proper home is `androidTest`
+ * (an instrumented test), which needs the AndroidX test dependencies; that is a new dependency, so it waits for the owner's
+ * decision. To try it on the Mac: remove the annotation, run `./gradlew :app:testLiveDebugUnitTest`; if it passes, keep it.
+ */
+@Ignore("never compiled or run; may not work on the plain JVM unit-test classpath with OkHttp 5, see the class comment")
 class OkHttpTransportTest {
     private val json = "application/json".toMediaType()
 

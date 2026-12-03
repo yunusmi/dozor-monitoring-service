@@ -46,8 +46,8 @@ interface AuthSource {
     /** Exchanges the refresh token for new tokens (assumed endpoint, see README). Never needs a Bearer token. */
     suspend fun refresh(refreshToken: String): MobileTokens
 
-    /** Revokes the session on the server (assumed endpoint; the refresh token is the credential, no Bearer). The caller has already cleared local state. */
-    suspend fun logout(refreshToken: String)
+    /** Revokes the session on the server (assumed endpoint; the refresh token is the credential, no Bearer). The caller has already cleared local state, so [region] (wire name) is the region of the session that ended: the revoke goes there, not to the sign-in picker's region. */
+    suspend fun logout(refreshToken: String, region: String? = null)
 
     /** `POST /me/mfa/setup`: a new TOTP secret. Needs a signed-in session. */
     suspend fun mfaSetup(): MfaSetup

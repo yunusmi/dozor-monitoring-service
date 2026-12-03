@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Dozor agent image: packages the bundle that was built and signed on the host (apps/agent/build/package.ts). Nothing is fetched
 # or compiled during this build, so the image carries exactly the signed bits.
 #

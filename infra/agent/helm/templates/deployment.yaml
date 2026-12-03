@@ -65,13 +65,8 @@ spec:
               value: {{ join "," .Values.denyCidrs | quote }}
             {{- end }}
             - name: AGENT_NAME
-              {{- if .Values.agentName }}
-              value: {{ .Values.agentName | quote }}
-              {{- else }}
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-              {{- end }}
+              # the pod name changes on every rollout: the default is the stable release name
+              value: {{ .Values.agentName | default (include "dozor-agent.fullname" .) | quote }}
             {{- if .Values.discovery.consent }}
             - name: DOZOR_DISCOVERY
               value: consent

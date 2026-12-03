@@ -1,5 +1,5 @@
-// Packs the built agent (dist/agent.cjs) into a release: dozor-agent-<version>.cjs, .sha256 and a detached .sig.
-//   node --experimental-strip-types apps/agent/build/package.ts --version 1.2.3 [--input dist/agent.cjs] [--out release]
+// Packs the built agent (apps/agent/dist/agent.cjs by default) into a release: dozor-agent-<version>.cjs, .sha256 and a detached .sig.
+//   node --experimental-strip-types apps/agent/build/package.ts --version 1.2.3 [--input <bundle>] [--out release]
 // The private key (PKCS#8 PEM, Ed25519) is read from the file named by DOZOR_SIGNING_KEY_FILE; without it nothing is written.
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -40,11 +40,11 @@ export function run(argv: readonly string[], env: Record<string, string | undefi
   const version = option(argv, '--version');
   const keyFile = env.DOZOR_SIGNING_KEY_FILE;
   if (version === undefined || keyFile === undefined || keyFile === '') {
-    out('usage: DOZOR_SIGNING_KEY_FILE=<ed25519 private key PEM> package.ts --version X.Y.Z [--input dist/agent.cjs] [--out release]');
+    out('usage: DOZOR_SIGNING_KEY_FILE=<ed25519 private key PEM> package.ts --version X.Y.Z [--input <bundle>] [--out release]');
     return 2;
   }
   const release = buildRelease({
-    bundle: readFileSync(resolve(option(argv, '--input') ?? 'dist/agent.cjs')),
+    bundle: readFileSync(resolve(option(argv, '--input') ?? join(import.meta.dirname, '..', 'dist', 'agent.cjs'))),
     version,
     privateKeyPem: readFileSync(keyFile, 'utf8'),
   });

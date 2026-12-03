@@ -15,7 +15,14 @@ spec:
     - Egress
   ingress: []
   egress:
-    - ports:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dns.namespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dns.podLabels | nindent 14 }}
+      ports:
         - port: {{ .Values.networkPolicy.dnsPort }}
           protocol: UDP
         - port: {{ .Values.networkPolicy.dnsPort }}

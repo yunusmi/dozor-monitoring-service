@@ -71,6 +71,21 @@ describe('release signing', () => {
     expect(verifyRelease(release, pub, { name: 'other.cjs' })).toEqual({ ok: false, reason: 'sha256-name' });
   });
 
+  it('accepts the binary marker of sha256sum, rejects several lines and uppercase hex', () => {
+    const release = buildRelease({ bundle: BUNDLE, version: '1.2.3', privateKeyPem: priv });
+    const [hash = '', name = ''] = release.sha256.trim().split('  ');
+    expect(verifyRelease(release, pub, { sha256Text: `${hash} *${name}\n` })).toEqual({ ok: true });
+    expect(verifyRelease(release, pub, { sha256Text: `${release.sha256}${release.sha256}` })).toEqual({ ok: false, reason: 'sha256-format' });
+    expect(verifyRelease(release, pub, { sha256Text: `${hash.toUpperCase()}  ${name}\n` })).toEqual({ ok: false, reason: 'sha256-format' });
+  });
+
+  it('a signature of the right characters but the wrong length fails', () => {
+    const release = buildRelease({ bundle: BUNDLE, version: '1.2.3', privateKeyPem: priv });
+    const body = release.signature.trim().slice(0, -2);
+    expect(verifyRelease(release, pub, { signatureText: `${body}AAAA==\n` })).toEqual({ ok: false, reason: 'signature-format' });
+    expect(verifyRelease(release, pub, { signatureText: `${body.slice(4)}==` })).toEqual({ ok: false, reason: 'signature-format' });
+  });
+
   it('refuses a non-Ed25519 signing key and a bad version', () => {
     expect(() => buildRelease({ bundle: BUNDLE, version: '1.2.3', privateKeyPem: keys('ed448').priv })).toThrow('Ed25519');
     expect(() => buildRelease({ bundle: BUNDLE, version: 'latest', privateKeyPem: priv })).toThrow('--version');

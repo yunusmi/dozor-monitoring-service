@@ -10,7 +10,7 @@ image:
 region: ""
 url: ""
 
-# Name of the agent in Dozor (default: the pod name).
+# Name of the agent in Dozor (default: the release name).
 agentName: ""
 
 # REQUIRED. Networks the checks may reach, for example ["10.0.0.0/8", "192.168.1.0/24"]. No default: the render fails when empty.
@@ -53,6 +53,12 @@ networkPolicy:
   # CIDRs of the Dozor server and of anything else the agent connects to
   egressCidrs: []
   dnsPort: 53
+  # where DNS lives (port 53 is open only to these pods); the defaults fit kube-dns and CoreDNS
+  dns:
+    namespaceLabels:
+      kubernetes.io/metadata.name: kube-system
+    podLabels:
+      k8s-app: kube-dns
 
 nameOverride: ""
 nodeSelector: {}

@@ -23,13 +23,15 @@ The agent accepts `DOZOR_TOKEN` only for quick trials. The Helm chart never uses
 ## Docker
 
 ```sh
-# the token goes into a file readable by uid 65532 (the user of the image), not into the command line
-umask 077 && printf '%s' 'dz_agent_...' > dozor-agent.token && sudo chown 65532:65532 dozor-agent.token
+# the token goes into a file, never into the command line or the shell history: `read -s` does not echo or record it
+( umask 077; read -rsp 'Agent token: ' token && printf '%s' "$token" > dozor-agent.token; unset token )
+sudo chown 65532:65532 dozor-agent.token   # readable by uid 65532, the user of the image; last, after the file is complete
 
+# DOZOR_URL is for self-hosted installations; with the hosted service use -e DOZOR_REGION=ru (or eu) instead of DOZOR_URL
 docker run -d --name dozor-agent --restart=always \
   --read-only --cap-drop=ALL --security-opt no-new-privileges \
   -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro" \
-  -e DOZOR_URL=https://dozor.dev \
+  -e DOZOR_REGION=ru \
   -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token \
   -e DOZOR_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24 \
   -e AGENT_NAME=acme-dc-1 \
@@ -49,11 +51,13 @@ with `--read-only`), has no `EXPOSE` and no `HEALTHCHECK` (nothing listens; the 
 ## Kubernetes (Helm)
 
 ```sh
-kubectl create secret generic dozor-agent-token --from-file=token=./dozor-agent.token
+# the token is read without echo and goes to the Secret through stdin: no file, no shell history
+read -rsp 'Agent token: ' token && printf '%s' "$token" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin; unset token
 
+# region: ru or eu for the hosted service; use --set url=https://<your-host> instead for a self-hosted installation
 helm install dozor-agent ./infra/agent/helm \
   --set image.repository=<registry>/agent --set image.tag=<version> \
-  --set url=https://dozor.dev \
+  --set region=ru \
   --set token.existingSecret=dozor-agent-token \
   --set 'allowCidrs={10.0.0.0/8,192.168.1.0/24}' \
   --set agentName=acme-dc-1
@@ -98,8 +102,11 @@ docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/a
 
 ## Not done here (follow-ups)
 
-- **Self-update inside the agent.** The API contract has `update.available {version, url, sha256}` and the agent only logs it. A
-  safe update must download the file, check the sha256 and the Ed25519 signature against a public key built into the agent, and
-  replace itself atomically; with a read-only image the update is a new image instead. Needs its own task in `apps/agent`.
-- The version reported in `hello` is a constant (`apps/agent/src/version.ts`); the release should inject it.
-- Registry name, image publishing, SBOM and image signing (cosign) belong to the delivery pipeline.
+- **Task T-068**: self-update inside the agent (the API has `update.available {version, url, sha256}`; the agent only logs it),
+  the signed release manifest, and injecting the real version into `hello` (`apps/agent/src/version.ts` is a constant today).
+- **Task T-122**: image signing (cosign) and SBOM. The registry name and image publishing belong to the delivery pipeline.
+
+**Known limit.** The signature covers the bytes of the file, not its name or version. Someone who can replace downloads can
+offer an older, genuinely signed release under a newer name (a downgrade by renaming), and `verify` will accept it. The signed
+manifest of T-068 (name, version, hash) closes this; until then compare the version in the file name with the one
+you meant to install (the agent still reports a constant version until T-068).

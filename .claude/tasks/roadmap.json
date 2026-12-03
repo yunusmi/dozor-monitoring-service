@@ -4490,6 +4490,37 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-128",
+      "title": "core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108)",
+      "agent": "backend",
+      "deps": [
+        "T-108"
+      ],
+      "owns": [
+        "packages/core/src/checks/cron.ts",
+        "packages/core/src/checks/cron-dst.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
+      ]
+    },
+    {
+      "id": "T-129",
+      "title": "core rbac: API tokens follow the action transition table (found during T-108)",
+      "agent": "backend",
+      "deps": [
+        "T-108"
+      ],
+      "owns": [
+        "packages/core/src/config/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action"
+      ]
     }
   ]
 }

@@ -5,6 +5,13 @@
 
 **Status legend:** ⬜ TODO · 🟡 IN_PROGRESS · 🔍 IN_REVIEW · ♻️ CHANGES_REQUESTED · ✅ VERIFIED · ⚙️ CONFIGURED · ⛔ BLOCKED · ❌ FAILED · ➖ NOT_APPLICABLE
 
+## Phase -
+
+| ID | Task | Agent | Depends on | Status | Evidence | Blocker |
+|---|---|---|---|---|---|---|
+| T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | ⬜ TODO |  |  |
+| T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | ⬜ TODO |  |  |
+
 ## Phase 1 — Harness and preparation
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |

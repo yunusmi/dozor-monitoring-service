@@ -1766,15 +1766,17 @@
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "preview with matched flag from dry_run",
         "unique name",
         "data goes through a source interface: HTTP source typed by packages/contracts environments schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 390035f; on main 23 web files, 518 tests green, tsc clean"
+      ],
+      "review": "accepted in round 2; minors and Q-65 wording in T-115",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
@@ -1795,14 +1797,16 @@
       "owns": [
         "apps/web/src/features/secrets/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "values never shown after saving",
         "data goes through a source interface: HTTP source typed by packages/contracts secrets schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer)"
+      ],
+      "review": "accepted after round 3 (value never kept; draft.ts text and LF; rotate scopes); Q-64 owner: keep type=password; follow-up T-114",
       "blockers": [],
       "retries": 0,
       "claimedBy": "gemini",

@@ -62,8 +62,8 @@
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⬜ TODO |  |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⬜ TODO |  |  |
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⬜ TODO |  |  |
-| T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
-| T-042 | Web secrets S6 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | ⚙️ CONFIGURED | merged 390035f; on main 23 web files, 518 tests green, tsc clean |  |
+| T-042 | Web secrets S6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer) |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-014, T-015, T-016, T-020, T-017 | ⚙️ CONFIGURED | merged 493b2ba; on main core 1087 tests, lint and typecheck green; orchestrator confirmed the Kelvin fix with a run |  |
 | T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⚙️ CONFIGURED | the gate of the branch was red only on a T-020 tooling test timing out under load, outside T-029 | retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner |
 | T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⚙️ CONFIGURED | merged 415e419; branch gate GREEN (implementer); on main 1425 crypto tests green; parameters await Q-48 |  |

@@ -153,7 +153,6 @@ export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: 
                     size="md"
                     length={CODE_LENGTH}
                     value={code}
-                    disabled={submitting}
                     getDigitLabel={(index, total) => t('codeDigitLabel', { index: index + 1, total })}
                     getValueLabel={(val, total) => t('codeValueLabel', { length: val.length, total })}
                     onChange={(next) => {
@@ -175,7 +174,6 @@ export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: 
                   autoComplete="off"
                   placeholder={t('backupCodePlaceholder')}
                   value={backupCode}
-                  disabled={submitting}
                   onChange={(e) => {
                     setBackupCode(e.target.value);
                     if (fieldError !== null) setFieldError(null);

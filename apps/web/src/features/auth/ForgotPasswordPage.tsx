@@ -91,7 +91,6 @@ export function ForgotPasswordView({ source }: { readonly source: AuthSource }) 
                     autoFocus
                     placeholder={t('emailPlaceholder')}
                     value={email}
-                    disabled={submitting}
                     onChange={(e) => {
                       setEmail(e.target.value);
                       if (emailError !== null) setEmailError(null);

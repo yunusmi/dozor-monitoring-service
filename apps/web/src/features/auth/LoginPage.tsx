@@ -253,7 +253,6 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                   autoFocus={isSignupPath}
                   placeholder={t('emailPlaceholder')}
                   value={signupEmail}
-                  disabled={signupLoading}
                   onChange={(e) => {
                     setSignupEmail(e.target.value);
                     if (signupEmailError !== null) setSignupEmailError(null);
@@ -270,7 +269,6 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                   type="password"
                   autoComplete="new-password"
                   value={signupPassword}
-                  disabled={signupLoading}
                   onChange={(e) => {
                     setSignupPassword(e.target.value);
                     if (signupPasswordError !== null) setSignupPasswordError(null);
@@ -322,7 +320,6 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                     autoFocus={!isSignupPath}
                     placeholder={t('emailPlaceholder')}
                     value={loginEmail}
-                    disabled={loginLoading}
                     onChange={(e) => {
                       setLoginEmail(e.target.value);
                       if (loginEmailError !== null) setLoginEmailError(null);
@@ -339,7 +336,6 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                     type="password"
                     autoComplete="current-password"
                     value={loginPassword}
-                    disabled={loginLoading}
                     onChange={(e) => {
                       setLoginPassword(e.target.value);
                       if (loginPasswordError !== null) setLoginPasswordError(null);

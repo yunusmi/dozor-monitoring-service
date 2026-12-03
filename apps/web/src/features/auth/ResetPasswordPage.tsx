@@ -149,7 +149,6 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
                 autoComplete="new-password"
                 autoFocus
                 value={password}
-                disabled={submitting}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   if (passwordError !== null) setPasswordError(null);
@@ -169,7 +168,6 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
                 type="password"
                 autoComplete="new-password"
                 value={confirm}
-                disabled={submitting}
                 onChange={(e) => {
                   setConfirm(e.target.value);
                   if (confirmError !== null) setConfirmError(null);

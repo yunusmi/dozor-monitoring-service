@@ -67,7 +67,8 @@ export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
     setCodeError(cErr === null ? null : t(cErr));
     setFormError(null);
     if (eErr !== null) {
-      emailRef.current?.focus();
+      // the code field moves the focus to its last cell right after onComplete returns: ours must come after that
+      queueMicrotask(() => { emailRef.current?.focus(); });
       return;
     }
     if (cErr !== null) {
@@ -163,7 +164,6 @@ export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
                   autoComplete="email"
                   placeholder={t('emailPlaceholder')}
                   value={email}
-                  disabled={submitting}
                   onChange={(e) => {
                     setEmail(e.target.value);
                     if (emailError !== null) setEmailError(null);
@@ -182,7 +182,6 @@ export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
                   size="lg"
                   length={CODE_LENGTH}
                   value={code}
-                  disabled={submitting}
                   getDigitLabel={(index, total) => t('codeDigitLabel', { index: index + 1, total })}
                   getValueLabel={(val, total) => t('codeValueLabel', { length: val.length, total })}
                   onChange={(next) => {

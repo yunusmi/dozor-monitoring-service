@@ -38,7 +38,7 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
 
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(token !== null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<AuthMessageKey | null>(null);
   const [retryTick, setRetryTick] = useState(0);
 
   const [name, setName] = useState('');
@@ -67,13 +67,13 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
       })
       .catch((error: unknown) => {
         if (isAbort(error) || controller.signal.aborted) return;
-        setPreviewError(t(mapAuthError(error, 'invite')));
+        setPreviewError(mapAuthError(error, 'invite'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingPreview(false);
       });
     return () => { controller.abort(); };
-  }, [token, source, retryTick, t]);
+  }, [token, source, retryTick]);
 
   if (token === null) {
     return (
@@ -109,7 +109,7 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
         <section className="auth-card-shell" aria-labelledby="invite-heading">
           <div className="auth-header">
             <h1 id="invite-heading" className="auth-title">{t('inviteInvalidTitle')}</h1>
-            <p className="auth-subtitle">{previewError ?? t('inviteInvalidText')}</p>
+            <p className="auth-subtitle">{previewError === null ? t('inviteInvalidText') : t(previewError)}</p>
           </div>
           <div className="auth-actions">
             <Button variant="secondary" onClick={() => { setRetryTick((n) => n + 1); }}>
@@ -201,7 +201,6 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
                 autoFocus
                 placeholder={t('inviteNamePlaceholder')}
                 value={name}
-                disabled={submitting}
                 onChange={(e) => {
                   setName(e.target.value);
                   if (nameError !== null) setNameError(null);
@@ -230,7 +229,6 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
                 type="password"
                 autoComplete="new-password"
                 value={password}
-                disabled={submitting}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   if (passwordError !== null) setPasswordError(null);

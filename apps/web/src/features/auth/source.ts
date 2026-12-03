@@ -4,17 +4,19 @@ import {
   MfaRequiredResponse,
   type LoginRequest,
   type MfaRequest,
+  type OAUTH_PROVIDERS,
   type OAuthCallbackRequest,
-  type OAuthProvider,
   type ResetPasswordRequest,
   type SignupRequest,
   type VerifyEmailRequest,
 } from '@dozor/contracts/auth';
-import { AssignableRole, Email, EnvKey, Role, SessionResponse, Uuid, list, text, toClient } from '@dozor/contracts/common';
+import { SessionResponse, list, toClient } from '@dozor/contracts/common';
 import { Me, MfaEnableResponse, MfaSetupResponse, SessionInfo } from '@dozor/contracts/me';
 import { type AcceptInviteRequest } from '@dozor/contracts/orgs';
-import { z } from 'zod';
 import type { useApi } from '../../app/public';
+
+/** The output type of a contract schema (zod is not a dependency of the web app: `_output` is the same as `z.infer`). */
+type Out<S extends { readonly _output: unknown }> = S['_output'];
 
 /**
  * Contract assumptions where packages/contracts currently lacks an endpoint or field needed by O1 / A1-A6:
@@ -45,20 +47,29 @@ import type { useApi } from '../../app/public';
  *    to sign in instead of silently creating a session.
  */
 
-export type AuthProvider = OAuthProvider;
-export type SignupPayload = z.infer<typeof SignupRequest>;
-export type VerifyEmailPayload = z.infer<typeof VerifyEmailRequest>;
-export type LoginPayload = z.infer<typeof LoginRequest>;
-export type MfaPayload = z.infer<typeof MfaRequest>;
-export type ResetPasswordPayload = z.infer<typeof ResetPasswordRequest>;
-export type OAuthCallbackPayload = z.infer<typeof OAuthCallbackRequest>;
-export type AcceptInvitePayload = z.infer<typeof AcceptInviteRequest>;
+export type AuthProvider = (typeof OAUTH_PROVIDERS)[number];
+const CLIENT_ACCEPTED = toClient(Accepted);
+const CLIENT_LOGIN = toClient(LoginResponse);
+const CLIENT_MFA_REQUIRED = toClient(MfaRequiredResponse);
+const CLIENT_SESSION = toClient(SessionResponse);
+const CLIENT_ME = toClient(Me);
+const CLIENT_MFA_SETUP = toClient(MfaSetupResponse);
+const CLIENT_MFA_ENABLE = toClient(MfaEnableResponse);
+const CLIENT_SESSIONS = toClient(list(SessionInfo, 200));
 
-export type AuthUser = z.infer<typeof SessionResponse>['user'];
-export type MeProfile = z.infer<typeof Me>;
-export type MfaSetupData = z.infer<typeof MfaSetupResponse>;
-export type MfaEnableData = z.infer<typeof MfaEnableResponse>;
-export type AuthSessionDevice = z.infer<typeof SessionInfo>;
+export type SignupPayload = Out<typeof SignupRequest>;
+export type VerifyEmailPayload = Out<typeof VerifyEmailRequest>;
+export type LoginPayload = Out<typeof LoginRequest>;
+export type MfaPayload = Out<typeof MfaRequest>;
+export type ResetPasswordPayload = Out<typeof ResetPasswordRequest>;
+export type OAuthCallbackPayload = Out<typeof OAuthCallbackRequest>;
+export type AcceptInvitePayload = Out<typeof AcceptInviteRequest>;
+
+export type AuthUser = ReturnType<typeof CLIENT_SESSION.parse>['user'];
+export type MeProfile = ReturnType<typeof CLIENT_ME.parse>;
+export type MfaSetupData = ReturnType<typeof CLIENT_MFA_SETUP.parse>;
+export type MfaEnableData = ReturnType<typeof CLIENT_MFA_ENABLE.parse>;
+export type AuthSessionDevice = ReturnType<typeof CLIENT_SESSIONS.parse>[number];
 
 export type LoginOutcome =
   | { readonly kind: 'session'; readonly user: AuthUser }
@@ -67,7 +78,7 @@ export type LoginOutcome =
 export interface InvitePreview {
   readonly orgName: string;
   readonly email: string;
-  readonly role: z.infer<typeof Role> | z.infer<typeof AssignableRole>;
+  readonly role: 'owner' | 'admin' | 'engineer' | 'viewer';
   readonly envScope: readonly string[] | null;
   readonly teams: readonly string[];
   readonly memberCount: number | null;
@@ -95,28 +106,6 @@ export interface AuthSource {
   logout(idempotencyKey: string, signal?: AbortSignal): Promise<void>;
 }
 
-const CLIENT_ACCEPTED = toClient(Accepted);
-const CLIENT_LOGIN = toClient(LoginResponse);
-const CLIENT_MFA_REQUIRED = toClient(MfaRequiredResponse);
-const CLIENT_SESSION = toClient(SessionResponse);
-const CLIENT_ME = toClient(Me);
-const CLIENT_MFA_SETUP = toClient(MfaSetupResponse);
-const CLIENT_MFA_ENABLE = toClient(MfaEnableResponse);
-const CLIENT_SESSIONS = toClient(list(SessionInfo, 200));
-
-const AssumedInvitePreviewSchema = toClient(
-  z.object({
-    org_name: text(120, 1),
-    email: Email,
-    role: Role,
-    env_scope: z.array(z.union([Uuid, EnvKey])).max(100).nullable().optional(),
-    teams: z.array(text(80, 1)).max(20).optional(),
-    member_count: z.int().min(0).max(100_000).nullable().optional(),
-    service_count: z.int().min(0).max(100_000).nullable().optional(),
-    expires_at: text(64, 1),
-  }),
-);
-
 function parseLoginOutcome(raw: unknown): LoginOutcome {
   const parsed = CLIENT_LOGIN.parse(raw);
   const mfa = CLIENT_MFA_REQUIRED.safeParse(parsed);
@@ -135,17 +124,36 @@ function parseAccepted(raw: unknown): void {
   CLIENT_ACCEPTED.parse(raw);
 }
 
+const INVITE_ROLES = ['owner', 'admin', 'engineer', 'viewer'] as const;
+
+function rec(v: unknown): Record<string, unknown> {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new TypeError('invite: the answer is not an object');
+  return v as Record<string, unknown>;
+}
+function str(v: unknown, max: number): string {
+  if (typeof v !== 'string' || v === '' || v.length > max) throw new TypeError('invite: bad string field');
+  return v;
+}
+function count(v: unknown): number | null {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100_000 ? v : null;
+}
+
+/** The invite preview is an ASSUMED endpoint (see 3 above), so it is read by hand: zod is not a dependency of the web app. */
 function parseInvitePreview(raw: unknown): InvitePreview {
-  const data = AssumedInvitePreviewSchema.parse(raw);
+  const data = rec(raw);
+  const role = INVITE_ROLES.find((r) => r === data['role']);
+  if (role === undefined) throw new TypeError('invite: unknown role');
+  const scope = data['env_scope'];
+  const teams = data['teams'];
   return {
-    orgName: data.org_name,
-    email: data.email,
-    role: data.role,
-    envScope: data.env_scope ?? null,
-    teams: data.teams ?? [],
-    memberCount: data.member_count ?? null,
-    serviceCount: data.service_count ?? null,
-    expiresAt: data.expires_at,
+    orgName: str(data['org_name'], 120),
+    email: str(data['email'], 254),
+    role,
+    envScope: Array.isArray(scope) ? (scope as unknown[]).slice(0, 100).filter((e): e is string => typeof e === 'string') : null,
+    teams: Array.isArray(teams) ? (teams as unknown[]).slice(0, 20).filter((e): e is string => typeof e === 'string') : [],
+    memberCount: count(data['member_count']),
+    serviceCount: count(data['service_count']),
+    expiresAt: str(data['expires_at'], 64),
   };
 }
 

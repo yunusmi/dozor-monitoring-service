@@ -11,7 +11,7 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
-import { ErrorScreen, queryKey, useActionKey, useFormat, useSession, useSessionActions, type QueryScope } from '../../app/public';
+import { ErrorScreen, queryKey, useActionKey, useFormat, useSessionState, useSessionActions, type QueryScope } from '../../app/public';
 import { messages } from './messages';
 import type { AuthSessionDevice, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
@@ -33,7 +33,9 @@ export function SessionsView({ source }: { readonly source: AuthSource }) {
   const t = messages.useT();
   const format = useFormat();
   const navigate = useNavigate();
-  const { company } = useSession();
+  // not useSession(): after a sign-out the state turns signed-out for one render before the route changes, and useSession throws then
+  const sessionState = useSessionState();
+  const company = sessionState.status === 'authenticated' ? sessionState.company : null;
   const sessionActions = useSessionActions();
   const queryClient = useQueryClient();
   const logoutKey = useActionKey();

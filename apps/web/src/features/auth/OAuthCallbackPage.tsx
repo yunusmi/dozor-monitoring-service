@@ -6,7 +6,7 @@ import { useNavigate, useParams, useRouterState } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isAbort, safeNextPath, useActionKey, useSessionActions } from '../../app/public';
 import { MfaChallengeCard } from './MfaChallengeCard';
-import { messages } from './messages';
+import { messages, type AuthMessageKey } from './messages';
 import type { AuthProvider, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
 import { mapAuthError } from './validation';
@@ -16,45 +16,62 @@ function parseProvider(raw: string | undefined): AuthProvider | null {
   return raw === 'github' || raw === 'google' ? raw : null;
 }
 
-export function OAuthCallbackView({ source }: { readonly source: AuthSource }) {
+export interface OAuthCallbackViewProps {
+  readonly source: AuthSource;
+  /** The `$provider` segment of the route; the route component passes nothing and it is read from the address. */
+  readonly provider?: string;
+}
+
+export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallbackViewProps) {
   const t = messages.useT();
   const navigate = useNavigate();
   const sessionActions = useSessionActions();
-  const actionKey = useActionKey();
-  const params = useParams({ strict: false }) as { readonly provider?: string };
+  const { key: nextKey, settle } = useActionKey();
+  const params: { readonly provider?: string } = useParams({ strict: false });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
-  const provider = parseProvider(params.provider);
+  const provider = parseProvider(providerProp ?? params.provider);
   const query = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
   const code = query.get('code');
   const state = query.get('state');
   const safeNext = useMemo(() => safeNextPath(query.get('next')), [query]);
 
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<AuthMessageKey | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const completeRef = useRef<() => Promise<void>>(async () => undefined);
+  const completeRef = useRef<() => Promise<void>>(() => Promise.resolve());
   completeRef.current = async () => {
     await sessionActions.signedIn();
     void navigate({ href: safeNext ?? '/' });
   };
 
+  // The one-time code of the provider can be used once: the exchange is sent once per (code, state, attempt), never again because the
+  // effect ran twice (StrictMode) or the component re-rendered, and it is not aborted by the cleanup of that first run.
+  const startedRef = useRef<string | null>(null);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   useEffect(() => {
     if (provider === null) {
-      setErrorMsg(t('oauthUnsupportedProvider'));
-      return undefined;
+      setErrorKey('oauthUnsupportedProvider');
+      return;
     }
     if (code === null || code === '' || state === null || state === '') {
-      setErrorMsg(t('oauthMissingParams'));
-      return undefined;
+      setErrorKey('oauthMissingParams');
+      return;
     }
-    const controller = new AbortController();
-    setErrorMsg(null);
-    void source
-      .oauthCallback(provider, { code, state }, actionKey.key(), controller.signal)
+    const id = `${provider}:${code}:${state}:${attempt}`;
+    if (startedRef.current === id) return;
+    startedRef.current = id;
+    setErrorKey(null);
+    source
+      .oauthCallback(provider, { code, state }, nextKey())
       .then(async (outcome) => {
-        actionKey.settle();
-        if (controller.signal.aborted) return;
+        settle();
+        if (!mountedRef.current) return;
         if (outcome.kind === 'mfa') {
           setMfaTicket(outcome.mfaTicket);
           return;
@@ -62,12 +79,11 @@ export function OAuthCallbackView({ source }: { readonly source: AuthSource }) {
         await completeRef.current();
       })
       .catch((error: unknown) => {
-        if (isAbort(error) || controller.signal.aborted) return;
-        actionKey.settle(error);
-        setErrorMsg(t(mapAuthError(error, 'login')));
+        if (isAbort(error)) return;
+        settle(error);
+        if (mountedRef.current) setErrorKey(mapAuthError(error, 'login'));
       });
-    return () => { controller.abort(); };
-  }, [provider, code, state, source, actionKey, attempt, t]);
+  }, [provider, code, state, source, nextKey, settle, attempt]);
 
   if (mfaTicket !== null) {
     return (
@@ -87,9 +103,9 @@ export function OAuthCallbackView({ source }: { readonly source: AuthSource }) {
     <div className="auth-bare-wrap">
       <section className="auth-card-shell" aria-labelledby="oauth-heading">
         <h1 id="oauth-heading" className="auth-title">{t('oauthTitle')}</h1>
-        {errorMsg !== null ? (
+        {errorKey !== null ? (
           <>
-            <Banner tone="problem" announce="assertive" icon={<Warning size={18} />} title={errorMsg} />
+            <Banner tone="problem" announce="assertive" icon={<Warning size={18} />} title={t(errorKey)} />
             <div className="auth-actions">
               {provider !== null && code !== null && state !== null && (
                 <Button variant="secondary" onClick={() => { setAttempt((a) => a + 1); }}>

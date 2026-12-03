@@ -14,7 +14,7 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent } from 'react';
-import { ErrorScreen, isApiError, queryKey, useActionKey, useSession, type QueryScope } from '../../app/public';
+import { ErrorScreen, isApiError, queryKey, useActionKey, useSessionState, type QueryScope } from '../../app/public';
 import { QrCodeSvg } from './QrCodeSvg';
 import { messages } from './messages';
 import type { AuthSource, MfaSetupData } from './source';
@@ -28,7 +28,9 @@ function formatSecretGroups(secret: string): string {
 
 export function SecurityView({ source }: { readonly source: AuthSource }) {
   const t = messages.useT();
-  const { company } = useSession();
+  // not useSession(): after a sign-out the state turns signed-out for one render before the route changes, and useSession throws then
+  const sessionState = useSessionState();
+  const company = sessionState.status === 'authenticated' ? sessionState.company : null;
   const queryClient = useQueryClient();
   const setupKey = useActionKey();
   const enableKey = useActionKey();
@@ -119,8 +121,10 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
   };
 
   const copyText = async (value: string, kind: 'secret' | 'backup'): Promise<void> => {
-    if (typeof navigator.clipboard?.writeText === 'function') {
+    try {
       await navigator.clipboard.writeText(value);
+    } catch {
+      return; // no clipboard permission: the text stays on screen to be copied by hand, no "copied" mark
     }
     if (kind === 'secret') {
       setCopiedSecret(true);
@@ -262,7 +266,6 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
                         size="md"
                         length={CODE_LENGTH}
                         value={code}
-                        disabled={enabling}
                         getDigitLabel={(index, total) => t('codeDigitLabel', { index: index + 1, total })}
                         getValueLabel={(val, total) => t('codeValueLabel', { length: val.length, total })}
                         onChange={(next) => {

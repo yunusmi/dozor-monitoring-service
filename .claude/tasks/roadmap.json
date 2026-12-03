@@ -3256,7 +3256,7 @@
         "packages/core/tsconfig.json",
         "packages/core/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "core has lint and typecheck scripts and both are green",
         "duplicated timezone code of checks and oncall is merged into src/time, the only domain others may import; README says so",
@@ -3266,8 +3266,10 @@
         "toReversed() and other ES2023 in core against the browser target",
         "README of packages/core: no node: built-ins in product code, in tests they are allowed (T-017)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 493b2ba; on main core 1087 tests, lint and typecheck green; orchestrator confirmed the Kelvin fix with a run"
+      ],
+      "review": "accepted in round 2; test nits in T-108; root lint items in T-109",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

@@ -1,7 +1,7 @@
 import { toClient } from '@dozor/contracts/common';
 import { ServiceGraph, Service } from '@dozor/contracts/services';
 import type { DepEdge } from '@dozor/core/config';
-import type { useApi } from '../../app/public';
+import { ApiError, type useApi } from '../../app/public';
 
 /**
  * K2 (dependency graph of an environment) reads and changes data through this interface. The HTTP source is typed by the `services`
@@ -60,6 +60,8 @@ export function createHttpGraphSource(api: ReturnType<typeof useApi>): GraphSour
     load: (envId, signal) => api.request({ path: '/services/graph', query: { env: envId }, signal, parse: parseGraph }),
     async confirmEdge(from, to) {
       const service = await api.request({ path: `/services/${id(from)}`, parse: (raw) => SERVICE.parse(raw) });
+      // a dependency that was removed meanwhile is NOT confirmed: say so instead of sending a list without it
+      if (!service.deps.some((d) => d.depends_on_id === to)) throw new ApiError({ code: 'not_found', status: 404, message: 'the dependency is gone' });
       const body = service.deps.map((d) => ({ depends_on_id: d.depends_on_id, confirmed: d.depends_on_id === to ? true : d.confirmed }));
       await api.request({ method: 'PUT', path: `/services/${id(from)}/deps`, body, parse: () => undefined });
     },

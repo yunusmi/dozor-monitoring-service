@@ -5,7 +5,7 @@ import type { AgentsSource } from './source';
 
 export function useActor(): Actor {
   const { company } = useSession();
-  return { role: company?.role ?? '', unrestrictedScope: company?.unrestrictedScope === true, environmentIds: (company?.environments ?? []).map((e) => e.id) };
+  return { role: company?.role ?? '', unrestrictedScope: company?.unrestrictedScope === true, environmentIds: (company?.environments ?? []).map((e) => e.id), companyEnvironmentIds: (company?.environments ?? []).map((e) => e.id) };
 }
 
 export function useAgentsScope(): QueryScope {

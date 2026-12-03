@@ -17,6 +17,7 @@ import { useActor, useAgentsScope } from '../agents/data';
 import { ActionError, QueryState } from '../agents/shared';
 import { messages, type HeartbeatT } from './messages';
 import { CRON_MAX, GRACE_MAX, canEditHeartbeat, hasProblem, scheduleProblems } from './rules';
+import { shellWord } from '../agents/install';
 import { maskedPingUrl, pingUrl, type HeartbeatCheck, type HeartbeatRun, type HeartbeatSource } from './source';
 import { useHeartbeatSource } from './useHeartbeatSource';
 import './heartbeat.css';
@@ -65,7 +66,7 @@ function PingUrl({ source, check }: { source: HeartbeatSource; check: HeartbeatC
 
   if (!check.hasToken) return <p className="hb-note dz-text-muted">{t('urlHidden')}</p>;
   const url = reveal.state === 'shown' ? pingUrl(origin, reveal.token) : maskedPingUrl(origin);
-  const command = `curl -fsS -m 10 ${url}`;
+  const command = `curl -fsS -m 10 ${shellWord(url)}`;
   return (
     <div className="hb-url">
       {reveal.state === 'shown' ? (
@@ -182,10 +183,10 @@ function ScheduleForm({ source, check, editable }: { source: HeartbeatSource; ch
   );
 }
 
-function CheckCard({ source, check, name }: { source: HeartbeatSource; check: HeartbeatCheck; name: string }) {
+function CheckCard({ source, check, name, serviceEnvIds }: { source: HeartbeatSource; check: HeartbeatCheck; name: string; serviceEnvIds: readonly string[] }) {
   const t = messages.useT();
   const actor = useActor();
-  const editable = canEditHeartbeat(actor, check);
+  const editable = canEditHeartbeat(actor, check, serviceEnvIds);
   return (
     <article className="hb-card" aria-label={t('titleFor', { name })}>
       <section className="hb-section">
@@ -216,7 +217,7 @@ export function HeartbeatView({ source, serviceId }: { source: HeartbeatSource; 
         {page !== undefined && page.checks.length === 0 ? (
           <EmptyState icon={<Heartbeat size={30} />} title={t('noChecksTitle')} description={t('noChecksText')} />
         ) : (
-          page?.checks.map((c) => <CheckCard key={c.id} source={source} check={c} name={page.serviceName} />)
+          page?.checks.map((c) => <CheckCard key={c.id} source={source} check={c} name={page.serviceName} serviceEnvIds={page.serviceEnvIds} />)
         )}
       </QueryState>
     </div>
@@ -225,9 +226,10 @@ export function HeartbeatView({ source, serviceId }: { source: HeartbeatSource; 
 
 export default function HeartbeatPage() {
   const source = useHeartbeatSource();
+  const t = messages.useT();
   const params: Record<string, unknown> = useParams({ strict: false });
   const serviceId = typeof params['serviceId'] === 'string' ? params['serviceId'] : '';
   if (source === null) return null;
-  if (serviceId === '') return <Banner tone="problem" title={messages.useT()('loadErrorTitle')} />;
+  if (serviceId === '') return <Banner tone="problem" title={t('loadErrorTitle')} />;
   return <HeartbeatView source={source} serviceId={serviceId} />;
 }

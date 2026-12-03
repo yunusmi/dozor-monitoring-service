@@ -9,7 +9,7 @@ import { Tag } from '@dozor/ui/tag';
 import { Graph } from '@phosphor-icons/react/dist/ssr/Graph';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { isApiError, queryKey, useSession } from '../../app/public';
+import { isApiError, queryKey, useI18n, useSession } from '../../app/public';
 import { useActor, useAgentsScope } from '../agents/data';
 import { ActionError, QueryState } from '../agents/shared';
 import { MAX_DRAWN_NODES, NODE_H, NODE_W, edgePath, layoutGraph, neighbour, type Layout } from './layout';
@@ -36,29 +36,63 @@ const edgeKey = (e: { from: string; to: string }): string => `${e.from}\u0000${e
 const shortName = (name: string): string => (name.length > NAME_SHOWN ? `${name.slice(0, NAME_SHOWN - 1)}…` : name);
 
 interface Model {
+  readonly nodes: readonly GraphNode[];
+  /** Nodes by name in the order of the active language. */
+  readonly sortedNodes: readonly GraphNode[];
+  readonly sortedEdges: readonly DepEdge[];
   readonly byId: ReadonlyMap<string, GraphNode>;
   readonly name: (id: string) => string;
   readonly edges: readonly DepEdge[];
+  /** id -> the edges it depends through / the edges that depend on it. */
+  readonly depsOf: ReadonlyMap<string, readonly DepEdge[]>;
+  readonly dependentsOf: ReadonlyMap<string, readonly DepEdge[]>;
+  /** The cycle a confirmation of the edge would close, or null; computed once per edge. */
+  readonly cycleOf: (edge: DepEdge) => readonly string[] | null;
   readonly layout: Layout;
   readonly failed: ReadonlySet<string>;
   readonly roots: ReadonlySet<string>;
 }
 
+function group(edges: readonly DepEdge[], key: 'from' | 'to'): ReadonlyMap<string, readonly DepEdge[]> {
+  const map = new Map<string, DepEdge[]>();
+  for (const e of edges) {
+    const list = map.get(e[key]);
+    if (list === undefined) map.set(e[key], [e]);
+    else list.push(e);
+  }
+  return map;
+}
+
+/** Everything derived from the graph is computed here, once per answer (and language), never per render. */
 function useModel(data: GraphData): Model {
+  const { locale } = useI18n();
   return useMemo(() => {
+    const collator = new Intl.Collator(locale);
     const byId = new Map(data.nodes.map((n) => [n.id, n] as const));
     // an edge to a service the graph does not list (another environment) cannot be drawn or followed
     const edges = data.edges.filter((e) => byId.has(e.from) && byId.has(e.to));
     const failed = new Set(data.nodes.filter((n) => isFailed(n.state)).map((n) => n.id));
+    const name = (id: string): string => byId.get(id)?.name ?? id;
+    const cycles = new Map<string, readonly string[] | null>();
     return {
+      nodes: data.nodes,
+      sortedNodes: [...data.nodes].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1)),
+      sortedEdges: [...edges].sort((a, b) => collator.compare(name(a.from), name(b.from)) || collator.compare(name(a.to), name(b.to))),
       byId,
-      name: (id: string) => byId.get(id)?.name ?? id,
+      name,
       edges,
+      depsOf: group(edges, 'from'),
+      dependentsOf: group(edges, 'to'),
+      cycleOf: (edge: DepEdge) => {
+        const key = edgeKey(edge);
+        if (!cycles.has(key)) cycles.set(key, wouldCreateCycle(edges, edge));
+        return cycles.get(key) ?? null;
+      },
       layout: layoutGraph(data.nodes, edges),
       failed,
       roots: new Set(rootCauses(edges, failed).roots),
     };
-  }, [data]);
+  }, [data, locale]);
 }
 
 // ---- the map -------------------------------------------------------------------------------------------------------------------
@@ -75,10 +109,11 @@ function DependencyMap({ model, selected, active, onSelect, onActive, failureEdg
   const marker = useId();
   const refs = useRef(new Map<string, SVGGElement>());
   const { layout } = model;
-  const stop = active ?? layout.rows[0]?.[0] ?? null;
+  // the active box may be gone (a refreshed graph): the first one takes the tab stop then
+  const stop = active !== null && layout.placed.has(active) ? active : (layout.rows[0]?.[0] ?? null);
   const labelOf = (n: GraphNode): string => {
-    const deps = model.edges.filter((e) => e.from === n.id).map((e) => model.name(e.to));
-    const by = model.edges.filter((e) => e.to === n.id).map((e) => model.name(e.from));
+    const deps = (model.depsOf.get(n.id) ?? []).map((e) => model.name(e.to));
+    const by = (model.dependentsOf.get(n.id) ?? []).map((e) => model.name(e.from));
     return t('nodeLabel', { name: n.name, state: stateText(t, n.state), deps: deps.length === 0 ? t('nodeNone') : deps.join(', '), dependents: by.length === 0 ? t('nodeNone') : by.join(', ') });
   };
   const onKey = (e: KeyboardEvent<SVGGElement>, id: string): void => {
@@ -162,7 +197,7 @@ function Detail({ model, id, canEdit, onConfirm, confirming }: { model: Model; i
       dependents: transitiveDependents(model.edges, id),
       unconfirmed: unconfirmedDependents(model.edges, id),
       path: failurePath(model.edges, model.failed, id),
-      deps: model.edges.filter((e) => e.from === id),
+      deps: model.depsOf.get(id) ?? [],
     };
   }, [model, id, node]);
   if (node === undefined || view === null) return <aside className="graph-detail" aria-label={t('selected')}><p className="graph-note dz-text-muted">{t('selectHint')}</p></aside>;
@@ -213,7 +248,7 @@ function Detail({ model, id, canEdit, onConfirm, confirming }: { model: Model; i
 function EdgeState({ edge, model, canEdit, confirming, onConfirm, compact = false }: { edge: DepEdge; model: Model; canEdit: boolean; confirming: boolean; onConfirm: (e: DepEdge) => void; compact?: boolean }) {
   const t = messages.useT();
   const pending = edge.source === 'traffic' && !edge.confirmed;
-  const cycle = pending && canEdit ? wouldCreateCycle(model.edges, edge) : null;
+  const cycle = pending && canEdit ? model.cycleOf(edge) : null;
   const source = <span className="dz-text-muted">{edge.source === 'manual' ? t('sourceManual') : t('sourceTraffic')}</span>;
   if (!pending) return <span className="graph-edge-state">{source}{!compact && <span className="dz-text-muted"> · {t('edgeConfirmed')}</span>}</span>;
   return (
@@ -239,8 +274,8 @@ function Lists({ model, selected, onSelect, canEdit, onConfirm, confirming }: { 
   const t = messages.useT();
   const [nodeRows, setNodeRows] = useState(PAGE_ROWS);
   const [edgeRows, setEdgeRows] = useState(PAGE_ROWS);
-  const nodes = [...model.byId.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const edges = [...model.edges].sort((a, b) => model.name(a.from).localeCompare(model.name(b.from)) || model.name(a.to).localeCompare(model.name(b.to)));
+  const nodes = model.sortedNodes;
+  const edges = model.sortedEdges;
   return (
     <section className="graph-lists" aria-labelledby="graph-list-h">
       <h2 id="graph-list-h" className="graph-h2">{t('listTitle')}</h2>
@@ -249,7 +284,7 @@ function Lists({ model, selected, onSelect, canEdit, onConfirm, confirming }: { 
           <thead><tr><Th>{t('colService')}</Th><Th>{t('colState')}</Th><Th>{t('colDepends')}</Th></tr></thead>
           <tbody>
             {nodes.slice(0, nodeRows).map((n) => {
-              const deps = model.edges.filter((e) => e.from === n.id).map((e) => model.name(e.to));
+              const deps = (model.depsOf.get(n.id) ?? []).map((e) => model.name(e.to));
               return (
                 <tr key={n.id}>
                   <Td><Button variant="ghost" aria-pressed={selected === n.id} aria-label={t('selectFor', { name: n.name })} onClick={() => { onSelect(n.id); }}>{n.name}</Button></Td>

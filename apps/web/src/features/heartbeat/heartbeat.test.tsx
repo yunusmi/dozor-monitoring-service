@@ -51,11 +51,14 @@ describe('source', () => {
 
 describe('rules', () => {
   const check = { id: 'c', serviceId: 's', cron: '', tz: '', graceMin: 1, envIds: null, hasToken: true };
-  it('a check of every environment is never for a limited member; an engineer without limits may', () => {
-    expect(canEditHeartbeat({ role: 'engineer', unrestrictedScope: true, environmentIds: [] }, check)).toBe(true);
-    expect(canEditHeartbeat({ role: 'engineer', unrestrictedScope: false, environmentIds: ['e1'] }, check)).toBe(false);
-    expect(canEditHeartbeat({ role: 'engineer', unrestrictedScope: false, environmentIds: ['e1'] }, { ...check, envIds: ['e1'] })).toBe(true);
-    expect(canEditHeartbeat({ role: 'viewer', unrestrictedScope: true, environmentIds: [] }, check)).toBe(false);
+  it('env_ids null means the environments of the service, not all: a limited member must cover them', () => {
+    const limited = { role: 'engineer', unrestrictedScope: false, environmentIds: ['e1'], companyEnvironmentIds: ['e1', 'e2'] };
+    expect(canEditHeartbeat({ role: 'engineer', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1', 'e2'] }, check, ['e1', 'e2'])).toBe(true);
+    expect(canEditHeartbeat(limited, check, ['e1'])).toBe(true);
+    expect(canEditHeartbeat(limited, check, ['e1', 'e2'])).toBe(false);
+    expect(canEditHeartbeat(limited, { ...check, envIds: ['e1'] }, ['e1', 'e2'])).toBe(true);
+    expect(canEditHeartbeat(limited, { ...check, envIds: ['e2'] }, ['e1', 'e2'])).toBe(false);
+    expect(canEditHeartbeat({ role: 'viewer', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: [] }, check, ['e1'])).toBe(false);
   });
   it('validates the schedule with the core cron parser', () => {
     expect(scheduleProblems({ cron: '0 2 * * *', tz: 'Europe/Moscow', grace: '15' })).toEqual({ cron: null, tz: false, grace: false });
@@ -78,6 +81,31 @@ describe('X5 heartbeat', () => {
     act(() => { vi.advanceTimersByTime(REVEAL_MS + 1); });
     expect(document.body.textContent).not.toContain(SECRET);
     expect(screen.getByRole('button', { name: 'Показать адрес' })).toBeTruthy();
+  });
+
+  it('the secret is nowhere but the screen while shown, and nowhere at all after it hides', async () => {
+    const app = await mount(<HeartbeatView source={createFakeHeartbeatSource()} serviceId={SERVICE_ID} />, ENG);
+    await screen.findByRole('heading', { level: 1, name: 'Heartbeat · billing-nightly' });
+    const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(console, 'debug')];
+    const everything = (): string =>
+      JSON.stringify({
+        queries: app.app.queryClient.getQueryCache().getAll().map((q) => ({ key: q.queryKey, data: q.state.data, error: q.state.error })),
+        mutations: app.app.queryClient.getMutationCache().getAll().map((m) => ({ vars: m.state.variables, data: m.state.data })),
+        local: { ...localStorage },
+        session: { ...sessionStorage },
+        url: window.location.href,
+        route: app.app.router.state.location.href,
+      });
+    expect(everything()).not.toContain(SECRET);
+    click(screen.getByRole('button', { name: 'Показать адрес' }));
+    await screen.findByRole('button', { name: 'Скрыть адрес' });
+    // quoted for the shell, and in no cache, storage or URL
+    expect(document.body.textContent).toContain(`curl -fsS -m 10 http`);
+    expect(everything()).not.toContain(SECRET);
+    click(screen.getByRole('button', { name: 'Скрыть адрес' }));
+    expect(document.body.innerHTML).not.toContain(SECRET);
+    expect(everything()).not.toContain(SECRET);
+    for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toContain(SECRET);
   });
 
   it('a role that may not see the URL gets no button, and the secret is never fetched', async () => {

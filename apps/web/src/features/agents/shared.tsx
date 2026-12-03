@@ -5,7 +5,7 @@ import { Button } from '@dozor/ui/button';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { isApiError } from '../../app/public';
+import { ErrorScreen, isApiError } from '../../app/public';
 
 /** The answer was lost or unreadable: the action may have happened. */
 export function mayHaveBeenApplied(error: unknown): boolean {
@@ -22,6 +22,7 @@ export interface QueryTexts {
 /** Loading and error of a list, with a retry. The loaded state is the caller's. */
 export function QueryState({ query, texts, children }: { query: UseQueryResult<unknown>; texts: QueryTexts; children: ReactNode }) {
   if (query.isPending) return <p role="status" aria-busy="true" className="dz-text-muted" style={{ margin: 0, fontSize: 13 }}>{texts.loading}</p>;
+  if (query.isError && isApiError(query.error) && (query.error.status === 403 || query.error.code === 'forbidden')) return <ErrorScreen kind="forbidden" headingLevel={2} />;
   if (query.isError) {
     return (
       <Banner

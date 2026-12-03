@@ -67,11 +67,12 @@ function helmValue(value: string): string {
   return shellWord(helmEscape(value));
 }
 
-const READ_FILE = [
-  '# the token goes into a file, never into the command line or the shell history: `read -s` does not echo or record it',
-  "( umask 077; read -rsp 'Agent token: ' token && printf '%s' \"$token\" > dozor-agent.token; unset token )",
-  'sudo chown 65532:65532 dozor-agent.token   # readable by uid 65532, the user of the image',
-];
+// Step 1 is its own block and is run ALONE: a prompt inside a pasted block would swallow the next lines as the "token" (no bracketed
+// paste, zsh). `bash -c` makes `read -s -p` the same everywhere (zsh's read has other flags); the secret never reaches the history.
+/** Docker, step 1: the token goes into a file readable by the owner only. */
+export const DOCKER_TOKEN_STEP = `bash -c 'umask 077; read -rs -p "Agent token: " t; printf %s "$t" > dozor-agent.token'`;
+/** Helm, step 1: the token goes into a Secret through stdin, no file. */
+export const HELM_TOKEN_STEP = `bash -c 'read -rs -p "Agent token: " t; printf %s "$t" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin'`;
 
 export function dockerCommand(input: InstallInput): string {
   const env = [
@@ -82,8 +83,7 @@ export function dockerCommand(input: InstallInput): string {
     `-e AGENT_NAME=${shellWord(input.name)}`,
   ];
   return [
-    ...READ_FILE,
-    '',
+    'sudo chown 65532:65532 dozor-agent.token   # readable by uid 65532, the user of the image',
     `docker run -d --name dozor-agent --restart=always${CONT}`,
     `  --read-only --cap-drop=ALL --security-opt no-new-privileges${CONT}`,
     `  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro"${CONT}`,
@@ -104,9 +104,6 @@ export function helmCommand(input: InstallInput): string {
     `--set agentName=${helmValue(input.name)}`,
   ];
   return [
-    '# the token is read without echo and goes to the Secret through stdin: no file, no shell history',
-    "read -rsp 'Agent token: ' token && printf '%s' \"$token\" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin; unset token",
-    '',
     `helm install dozor-agent ./infra/agent/helm${CONT}`,
     ...sets.map((line, i) => `  ${line}${i === sets.length - 1 ? '' : CONT}`),
   ].join('\n');

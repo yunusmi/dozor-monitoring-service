@@ -1,5 +1,5 @@
 import { canEverFire, isValidTimeZone, parseCron } from '@dozor/core/checks';
-import { can } from '@dozor/core/config';
+import { canChange } from '@dozor/core/config';
 import { subjectOf, type Actor } from '../agents/rules';
 import type { HeartbeatCheck } from './source';
 
@@ -7,11 +7,14 @@ export const GRACE_MAX = 1440;
 export const CRON_MAX = 100;
 
 /**
- * Whether the actor may change the schedule of the check (rbac.ts `checks.manage`: engineer, reach `environments`). A limited member
- * must cover ALL environments of the check; a check of every environment (`env_ids: null`) is never theirs. Deny by default.
+ * Whether the actor may change the schedule of the check (rbac.ts `checks.manage`: engineer, reach `environments`), decided by core
+ * `canChange` on the check as it is stored: `env_ids: null` means "the environments of the service" (not "all"), so the service's own
+ * environments are what a limited member must cover. The same object before and after: the schedule does not move the check.
+ * Deny by default.
  */
-export function canEditHeartbeat(actor: Actor, check: HeartbeatCheck): boolean {
-  return can(subjectOf(actor), 'checks.manage', { envIds: check.envIds === null ? 'all' : check.envIds });
+export function canEditHeartbeat(actor: Actor, check: HeartbeatCheck, serviceEnvIds: readonly string[]): boolean {
+  const object = { kind: 'check', envIds: check.envIds === null ? null : [...check.envIds], serviceEnvIds: [...serviceEnvIds] } as const;
+  return canChange(subjectOf(actor), 'checks.manage', { before: object, after: object }, actor.companyEnvironmentIds);
 }
 
 export type CronProblem = 'empty' | 'tooLong' | 'invalid' | 'never';

@@ -19,7 +19,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useActionKey, useFormat, useSession } from '../../app/public';
 import { useActor, useAgents, useEnvironmentChoices, useNotRunning, useRefreshAgents } from './data';
-import { AGENT_REGIONS, dockerCommand, helmCommand, parseCidrs, MAX_CIDRS, type AgentRegion, type InstallInput } from './install';
+import { AGENT_REGIONS, DOCKER_TOKEN_STEP, HELM_TOKEN_STEP, dockerCommand, helmCommand, parseCidrs, MAX_CIDRS, type AgentRegion, type InstallInput } from './install';
 import { messages, type AgentsT } from './messages';
 import { canManageAgents, canViewAgents } from './rules';
 import { ActionError, QueryState, type ActionTexts, type QueryTexts } from './shared';
@@ -141,13 +141,27 @@ function TokenReveal({ name, token, install, onClose }: { name: string; token: s
         value={tab}
         onChange={setTab}
         items={[
-          { id: 'docker', label: t('tabDocker'), panel: <CodeBlock code={dockerCommand(install)} label={t('commandDocker')} copyLabel={t('copy')} copiedLabel={t('copied')} onCopyError={failed} /> },
-          { id: 'helm', label: t('tabHelm'), panel: <CodeBlock code={helmCommand(install)} label={t('commandHelm')} copyLabel={t('copy')} copiedLabel={t('copied')} onCopyError={failed} /> },
+          { id: 'docker', label: t('tabDocker'), panel: <Steps token={DOCKER_TOKEN_STEP} run={dockerCommand(install)} tokenLabel={t('commandDockerToken')} runLabel={t('commandDocker')} onCopyError={failed} /> },
+          { id: 'helm', label: t('tabHelm'), panel: <Steps token={HELM_TOKEN_STEP} run={helmCommand(install)} tokenLabel={t('commandHelmToken')} runLabel={t('commandHelm')} onCopyError={failed} /> },
         ]}
       />
       {copyFailed && <p role="alert" className="agents-hint">{t('copyFailed')}</p>}
       {reminded && <p role="status" className="agents-hint">{t('revealEscape')}</p>}
     </Dialog>
+  );
+}
+
+/** Two blocks, never one: the first asks for the token on the terminal and must be run on its own. */
+function Steps({ token, run, tokenLabel, runLabel, onCopyError }: { token: string; run: string; tokenLabel: string; runLabel: string; onCopyError: () => void }) {
+  const t = messages.useT();
+  return (
+    <div className="agents-steps">
+      <h4 className="agents-h4">{t('step1')}</h4>
+      <p className="agents-hint">{t('step1Note')}</p>
+      <CodeBlock code={token} label={tokenLabel} copyLabel={t('copy')} copiedLabel={t('copied')} onCopyError={onCopyError} />
+      <h4 className="agents-h4">{t('step2')}</h4>
+      <CodeBlock code={run} label={runLabel} copyLabel={t('copy')} copiedLabel={t('copied')} onCopyError={onCopyError} />
+    </div>
   );
 }
 

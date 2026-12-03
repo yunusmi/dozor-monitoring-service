@@ -7,6 +7,7 @@ export const CHECK_ID = '6c2a7a4b-9e4f-4d74-8b63-1e4c7a2d3b22';
 export interface FakeHeartbeat extends HeartbeatSource {
   readonly calls: string[];
   check: HeartbeatCheck;
+  serviceEnvIds: string[];
 }
 
 export interface FakeHeartbeatOptions {
@@ -17,6 +18,7 @@ export interface FakeHeartbeatOptions {
   fail?: (call: string) => Error | null;
   delayMs?: number;
   checks?: 'none';
+  serviceEnvIds?: string[];
 }
 
 export function sampleRuns(now = Date.now()): HeartbeatRun[] {
@@ -34,10 +36,11 @@ export function createFakeHeartbeatSource(options: FakeHeartbeatOptions = {}): F
   const token = options.token === undefined ? 'k3f9a2c1SECRETtoken' : options.token;
   const fake: FakeHeartbeat = {
     calls,
+    serviceEnvIds: options.serviceEnvIds ?? ['e1'],
     check: { id: CHECK_ID, serviceId: SERVICE_ID, cron: '0 2 * * *', tz: 'Europe/Moscow', graceMin: 15, envIds: null, hasToken: token !== null, ...options.check },
     async load(): Promise<HeartbeatPage> {
       await enter('load');
-      return { serviceName: 'billing-nightly', checks: options.checks === 'none' ? [] : [{ ...fake.check }] };
+      return { serviceName: 'billing-nightly', serviceEnvIds: fake.serviceEnvIds, checks: options.checks === 'none' ? [] : [{ ...fake.check }] };
     },
     async runs() {
       await enter('runs');

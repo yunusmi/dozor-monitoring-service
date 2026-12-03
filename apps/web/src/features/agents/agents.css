@@ -31,3 +31,5 @@
 @media (forced-colors: active) {
   .agents-scroll:focus-visible { outline-color: Highlight; }
 }
+.agents-steps { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.agents-h4 { margin: 8px 0 0; font-size: 13px; font-weight: 500; letter-spacing: normal; }

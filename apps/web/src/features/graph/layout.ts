@@ -45,6 +45,8 @@ const byName = (names: ReadonlyMap<string, string>) => (a: string, b: string): n
 };
 
 export function layoutGraph(nodes: readonly LayoutNode[], edges: readonly DepEdge[]): Layout {
+  // too many to draw: no work is done for a picture that will not be shown
+  if (nodes.length > MAX_DRAWN_NODES) return { placed: new Map(), rows: [], width: 0, height: 0, cyclic: [], drawable: false };
   const names = new Map(nodes.map((n) => [n.id, n.name] as const));
   // an edge to a service that is not in the list (another environment) is not drawn
   const known = edges.filter((e) => names.has(e.from) && names.has(e.to));

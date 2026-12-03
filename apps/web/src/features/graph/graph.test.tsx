@@ -6,7 +6,7 @@ import { createFakeGraphSource, ID, sampleGraph } from './fake';
 import { GraphView } from './GraphPage';
 import { MAX_DRAWN_NODES, layoutGraph, neighbour } from './layout';
 import { canEditDependencies } from './rules';
-import { parseGraph } from './source';
+import { createHttpGraphSource, parseGraph } from './source';
 
 afterEach(() => {
   cleanup();
@@ -46,6 +46,12 @@ describe('layout', () => {
     const many = Array.from({ length: MAX_DRAWN_NODES + 1 }, (_, i) => ({ id: `n${i}`, name: `n${i}` }));
     expect(layoutGraph(many, []).drawable).toBe(false);
   });
+  it('does not depend on the order of the input', () => {
+    const forward = [...layout.placed.values()].map((p) => [p.id, p.row, p.col]).sort();
+    const shuffled = layoutGraph([...g.nodes].reverse().map((n) => ({ id: n.id, name: n.name })), [...g.edges].reverse());
+    expect([...shuffled.placed.values()].map((p) => [p.id, p.row, p.col]).sort()).toEqual(forward);
+    expect(shuffled.rows).toEqual(layout.rows);
+  });
   it('arrow keys move along a row and between rows', () => {
     const id = layout.rows[0]?.[0] as string;
     expect(neighbour(layout, id, 'ArrowLeft')).toBeNull();
@@ -62,11 +68,36 @@ describe('source and rules', () => {
     expect(data.edges[0]?.source).toBe('traffic');
   });
   it('confirming needs an engineer who covers the environment', () => {
-    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: true, environmentIds: [] }, 'e1')).toBe(true);
-    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: false, environmentIds: ['e1'] }, 'e1')).toBe(true);
-    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: false, environmentIds: ['e2'] }, 'e1')).toBe(false);
-    expect(canEditDependencies({ role: 'viewer', unrestrictedScope: true, environmentIds: [] }, 'e1')).toBe(false);
-    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: true, environmentIds: [] }, '')).toBe(false);
+    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1', 'e2'] }, 'e1')).toBe(true);
+    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: false, environmentIds: ['e1'], companyEnvironmentIds: ['e1', 'e2'] }, 'e1')).toBe(true);
+    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: false, environmentIds: ['e2'], companyEnvironmentIds: ['e1', 'e2'] }, 'e1')).toBe(false);
+    expect(canEditDependencies({ role: 'viewer', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1', 'e2'] }, 'e1')).toBe(false);
+    expect(canEditDependencies({ role: 'engineer', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1', 'e2'] }, '')).toBe(false);
+  });
+});
+
+describe('confirming through the HTTP source', () => {
+  const dep = (to: string, source: 'manual' | 'traffic', confirmed: boolean) => ({ depends_on_id: to, source, confirmed });
+  const service = { id: ID.ext, name: 'external', type: 'http', owner_team: null, managed_by: null, envs: [], deps: [dep(ID.gc, 'traffic', true), dep(ID.pg, 'traffic', false), dep(ID.mail, 'manual', true)], created_at: '2026-01-01T00:00:00Z' };
+  function http(found: object) {
+    const calls: { method?: string; path: string; body?: unknown }[] = [];
+    const api = { request: (o: { method?: string; path: string; body?: unknown; parse: (raw: unknown) => unknown }) => { calls.push(o); return Promise.resolve(o.method === 'PUT' ? undefined : o.parse(found)); } };
+    return { source: createHttpGraphSource(api as never), calls };
+  }
+  it('sends back every other dependency as it is and confirms only the one edge', async () => {
+    const { source, calls } = http(service);
+    await source.confirmEdge(ID.ext, ID.pg);
+    expect(calls[1]).toMatchObject({ method: 'PUT', path: `/services/${ID.ext}/deps` });
+    expect(calls[1]?.body).toEqual([
+      { depends_on_id: ID.gc, confirmed: true },
+      { depends_on_id: ID.pg, confirmed: true },
+      { depends_on_id: ID.mail, confirmed: true },
+    ]);
+  });
+  it('a dependency that is gone is an error, never "confirmed"', async () => {
+    const { source, calls } = http({ ...service, deps: [dep(ID.gc, 'traffic', true)] });
+    await expect(source.confirmEdge(ID.ext, ID.pg)).rejects.toMatchObject({ code: 'not_found' });
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 });
 

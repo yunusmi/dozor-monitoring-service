@@ -43,6 +43,8 @@ export interface HeartbeatCheck {
 }
 export interface HeartbeatPage {
   readonly serviceName: string;
+  /** The environments the service is in: a check without `env_ids` of its own lives in all of them. */
+  readonly serviceEnvIds: readonly string[];
   readonly checks: readonly HeartbeatCheck[];
 }
 export interface HeartbeatRun {
@@ -145,7 +147,7 @@ export function createHttpHeartbeatSource(api: ReturnType<typeof useApi>): Heart
         api.request({ path: `/services/${id(serviceId)}`, signal, parse: (raw) => SERVICE.parse(raw) }),
         api.request({ path: `/services/${id(serviceId)}/checks`, signal, parse: parseChecks }),
       ]);
-      return { serviceName: service.name, checks };
+      return { serviceName: service.name, serviceEnvIds: service.envs.map((e) => e.env_id), checks };
     },
     runs: (checkId, signal) => api.request({ path: `/checks/${id(checkId)}/results`, query: { limit: RUNS_SHOWN }, signal, parse: parseRuns }),
     revealToken: (serviceId, checkId) => api.request({ path: `/services/${id(serviceId)}/checks`, parse: (raw) => tokenOf(raw, checkId) }),

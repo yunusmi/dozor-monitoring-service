@@ -5,7 +5,7 @@ import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { createFakeAgentsSource } from './fake';
 import { mount, type Who } from './harness.test-utils';
 import { AgentsView } from './AgentsPage';
-import { dockerCommand, helmCommand, isCidr, parseCidrs, shellWord } from './install';
+import { DOCKER_TOKEN_STEP, HELM_TOKEN_STEP, dockerCommand, helmCommand, isCidr, parseCidrs, shellWord } from './install';
 import { canManageAgents, canViewAgents } from './rules';
 import { parseAgents, parseCreatedAgent, parseNotRunning } from './source';
 
@@ -29,13 +29,13 @@ async function page(source = createFakeAgentsSource(), who: Who = OWNER) {
 
 describe('rules (Q-51: agents are company-level)', () => {
   it('writes need an administrator without an environment restriction', () => {
-    const a = { role: 'admin', unrestrictedScope: true, environmentIds: [] };
+    const a = { role: 'admin', unrestrictedScope: true, environmentIds: [], companyEnvironmentIds: ['e1', 'e2'] };
     expect(canManageAgents(a)).toBe(true);
-    expect(canManageAgents({ ...a, unrestrictedScope: false, environmentIds: ['e1'] })).toBe(false);
+    expect(canManageAgents({ ...a, unrestrictedScope: false, environmentIds: ['e1'], companyEnvironmentIds: ['e1', 'e2'] })).toBe(false);
     expect(canManageAgents({ ...a, role: 'engineer' })).toBe(false);
     expect(canManageAgents({ ...a, role: 'nobody' })).toBe(false);
     expect(canViewAgents({ ...a, role: 'viewer' })).toBe(true);
-    expect(canViewAgents({ role: 'viewer', unrestrictedScope: false, environmentIds: ['e1'] })).toBe(false);
+    expect(canViewAgents({ role: 'viewer', unrestrictedScope: false, environmentIds: ['e1'], companyEnvironmentIds: ['e1', 'e2'] })).toBe(false);
   });
 });
 
@@ -49,6 +49,20 @@ describe('install commands (infra/agent/README.md)', () => {
     expect(cmd).toContain('--read-only --cap-drop=ALL');
     expect(cmd).not.toContain('DOZOR_TOKEN=');
     expect(cmd).not.toContain('DISCOVERY');
+  });
+  it('the token step is its own one-liner that works in bash and zsh, and the run steps carry no prompt', () => {
+    for (const step of [DOCKER_TOKEN_STEP, HELM_TOKEN_STEP]) {
+      expect(step).not.toContain('\n');
+      expect(step.startsWith("bash -c '")).toBe(true);
+      expect(step).toContain('read -rs -p');
+      expect(step).not.toContain('docker run');
+      expect(step).not.toContain('helm install');
+    }
+    expect(DOCKER_TOKEN_STEP).toContain('umask 077');
+    expect(HELM_TOKEN_STEP).toContain('--from-file=token=/dev/stdin');
+    expect(dockerCommand(input)).not.toContain('read ');
+    expect(helmCommand(input)).not.toContain('read ');
+    expect(helmCommand(input)).not.toContain('kubectl');
   });
   it('discovery appears only with a consent and its networks', () => {
     expect(dockerCommand({ ...input, discoveryCidrs: ['10.0.4.0/24'] })).toContain('-e DOZOR_DISCOVERY=consent');
@@ -135,7 +149,8 @@ describe('T3 agents', () => {
 
   it('enrolment: the token is shown once with commands that keep it in a file, then it is gone', async () => {
     const source = createFakeAgentsSource({ tokenValue: 'dz_agent_ONLYONCE' });
-    await page(source);
+    const app = await mount(<AgentsView source={source} />, OWNER);
+    await screen.findByRole('heading', { level: 1, name: 'Агенты' });
     click(await screen.findByRole('button', { name: 'Подключить агента' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/Имя агента/), { target: { value: 'acme-dc-9' } });
@@ -147,11 +162,33 @@ describe('T3 agents', () => {
     expect(within(reveal).getByText('dz_agent_ONLYONCE')).toBeTruthy();
     expect(within(reveal).getByText(/DOZOR_ALLOW_CIDRS=10.0.0.0\/8/)).toBeTruthy();
     expect(reveal.textContent).not.toMatch(/DOZOR_TOKEN=/);
+    // two blocks: the token line alone (step 1), then the run command (step 2)
+    expect(within(reveal).getByText(/Шаг 1\. Сохраните токен: выполните ОТДЕЛЬНО/)).toBeTruthy();
+    const step1 = within(reveal).getByLabelText('Шаг 1: сохранить токен в файл');
+    expect(step1.textContent).toBe(DOCKER_TOKEN_STEP);
+    expect(step1.textContent).not.toContain('docker run');
+    expect(within(reveal).getByLabelText('Шаг 2: команда установки агента в Docker').textContent).not.toContain('read ');
+    // while it is open, nothing but the dialog holds it
+    const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(console, 'debug')];
+    const everything = (): string =>
+      JSON.stringify({
+        queries: app.app.queryClient.getQueryCache().getAll().map((q) => ({ key: q.queryKey, data: q.state.data, error: q.state.error })),
+        mutations: app.app.queryClient.getMutationCache().getAll().map((m) => ({ vars: m.state.variables, data: m.state.data })),
+        local: { ...localStorage },
+        session: { ...sessionStorage },
+        url: window.location.href,
+        route: app.app.router.state.location.href,
+      });
+    expect(everything()).not.toContain('dz_agent_ONLYONCE');
     // Escape does not lose the token: it reminds
     fireEvent.keyDown(reveal, { key: 'Escape' });
+    expect(await within(reveal).findByText(/Токен виден один раз/)).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Агент acme-dc-9 создан' })).toBeTruthy();
     click(within(reveal).getByRole('button', { name: 'Готово' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     expect(document.body.textContent).not.toContain('dz_agent_ONLYONCE');
+    expect(everything()).not.toContain('dz_agent_ONLYONCE');
+    for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toContain('dz_agent_ONLYONCE');
     expect(source.agents.map((a) => a.name)).toContain('acme-dc-9');
   });
 
@@ -180,6 +217,13 @@ describe('T3 agents', () => {
     expect(screen.queryByRole('button', { name: 'Подключить агента' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Удалить агента/ })).toBeNull();
     expect(viewer.calls).toContain('listAgents');
+  });
+
+  it('a 403 on the list shows the forbidden screen, not a retry', async () => {
+    const denied = new ApiError({ code: 'forbidden', status: 403, message: 'no' });
+    await mount(<AgentsView source={createFakeAgentsSource({ fail: (c) => (c === 'listAgents' ? denied : null) })} />, OWNER);
+    expect(await screen.findByRole('heading', { name: /доступ|Нет доступа|запрещ/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
   });
 
   it('empty and error states, English plurals', async () => {

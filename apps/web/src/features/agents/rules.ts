@@ -7,6 +7,8 @@ export interface Actor {
   readonly unrestrictedScope: boolean;
   /** The environments the member sees (the server applies env_scope to this list); only used when the scope is limited. */
   readonly environmentIds: readonly string[];
+  /** Every environment of the company the actor knows about (for a limited member the same list: what they see). */
+  readonly companyEnvironmentIds: readonly string[];
 }
 
 /** An unrestricted member is `null` (every environment); a limited one is the list of what they see, never "all". */

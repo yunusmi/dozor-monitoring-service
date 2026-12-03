@@ -24,7 +24,7 @@ struct RootView: View {
             case .signedOut:
                 AuthFlowView(session: session)
             case .signedIn(let user):
-                MainTabView(user: user)
+                MainTabView(user: user, session: session)
             }
         }
     }

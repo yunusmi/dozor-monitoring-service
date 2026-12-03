@@ -40,8 +40,38 @@ enum APIError: Error, Equatable, Sendable {
     static let knownCodes: Set<String> = [
         "validation_failed", "invalid_credentials", "invalid_code", "code_expired", "account_locked",
         "email_not_verified", "email_taken", "password_weak", "password_leaked", "token_invalid",
-        "token_expired", "unavailable", "forbidden", "region_mismatch"
+        "token_expired", "unavailable", "forbidden", "region_mismatch", "conflict", "not_found"
     ]
+
+    /// The call may succeed if repeated unchanged (same Idempotency-Key): no connection, timeout, 5xx, 408, 429.
+    /// An unreadable answer is not queued (the action may well have been applied). Everything else cannot be helped by repeating.
+    var isRetryable: Bool {
+        switch self {
+        case .offline, .timeout, .transport, .rateLimited:
+            return true
+        case .server(let status, _, _, _):
+            return status >= 500 || status == 408
+        case .unauthenticated, .invalidURL, .insecureTransport, .cancelled, .invalidResponse, .responseTooLarge:
+            return false
+        }
+    }
+
+    /// The server really answered with a failure that may pass (5xx, 408, 429). Only these count toward a queued action's attempt cap:
+    /// "no connection", a timeout or a cancelled request say nothing about the action and never use attempts up.
+    var isServerSideRetryable: Bool {
+        switch self {
+        case .rateLimited: return true
+        case .server(let status, _, _, _): return status >= 500 || status == 408
+        default: return false
+        }
+    }
+
+    /// A definite client error (4xx other than 408/429): the idempotency key of that action is dropped.
+    var isDefiniteClientError: Bool {
+        if case .server(let status, _, _, _) = self { return status >= 400 && status < 500 && status != 408 && status != 429 }
+        if case .unauthenticated = self { return true }
+        return false
+    }
 
     private struct Envelope: Decodable {
         struct Body: Decodable {

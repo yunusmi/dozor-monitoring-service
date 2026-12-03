@@ -26,16 +26,18 @@
 | T-068 | Agent self-update: signed release manifest, no downgrade, real version in version.ts (found during T-075) | backend | T-075, T-070 | ⬜ TODO |  |  |
 | T-069 | Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review) | backend | T-071 | ⚙️ CONFIGURED | merged 0eed5e3; on main 103 agent tests green; 20 runs under load green (implementer) |  |
 | T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | ⬜ TODO |  |  |
-| T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | ⬜ TODO |  |  |
+| T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | 🟡 IN_PROGRESS |  |  |
 | T-109 | Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review) | backend | T-019 | ⬜ TODO |  |  |
 | T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | ⬜ TODO |  |  |
 | T-115 | Web: session and environment switcher refresh after an environment is created, copied, renamed or deleted (found during the T-041 review) | frontend | T-041 | ⬜ TODO |  |  |
-| T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | 🟡 IN_PROGRESS |  |  |
+| T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | ⚙️ CONFIGURED | merged; on main core 1112 tests green, typecheck clean |  |
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
 | T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⬜ TODO |  |  |
 | T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | ⬜ TODO |  |  |
 | T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⬜ TODO |  |  |
 | T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | ⬜ TODO |  |  |
+| T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | ⬜ TODO |  |  |
+| T-126 | Web services: review round 2 minors (found during the T-039 review) | frontend | T-039 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -65,7 +67,7 @@
 | T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
-| T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⬜ TODO |  |  |
 | T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | ⚙️ CONFIGURED | merged 390035f; on main 23 web files, 518 tests green, tsc clean |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer) |  |
@@ -111,7 +113,7 @@
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⚙️ CONFIGURED | merged; orchestrator: docker run --read-only --cap-drop ALL --help exit 0, user 65532, no ports; on main agent tests green, tsc clean; main gate GREEN before the merge |  |
-| T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-024 | ⬜ TODO |  |  |
+| T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | ⚙️ CONFIGURED | merged 104fe19; lint, typecheck and 761 tests of @dozor/checkers green on main; VERIFIED waits for a full gate on main |  |
 
 ## Phase 6 — Reliability and platform
@@ -119,7 +121,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-080 | API SLO, deploys, analytics, maintenance | backend | T-025, T-015 | ⬜ TODO |  |  |
-| T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⬜ TODO |  |  |
+| T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⬜ TODO |  |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
@@ -133,7 +135,7 @@
 |---|---|---|---|---|---|---|
 | T-090 | Status pages API, public API, badge, subscriptions, domain verification | backend | T-025, T-055, T-015, T-052 | ⬜ TODO |  |  |
 | T-091 | Public status page C1, Q1, EN5 | frontend | T-090, T-026, T-020 | ⬜ TODO |  |  |
-| T-092 | Web status page editor P1 | frontend | T-027, T-024 | ⬜ TODO |  |  |
+| T-092 | Web status page editor P1 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-093 | Landing L1 and docs Q2 | frontend | T-026, T-020 | ⬜ TODO |  |  |
 | T-094 | Terraform provider and OpenAPI | implementer | T-032, T-055, T-060, T-061, T-080, T-090 | ⬜ TODO |  |  |
 
@@ -142,7 +144,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build |  |
-| T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | 🟡 IN_PROGRESS |  |  |
+| T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): the owner's Mac build and tests are PENDING |  |
 | T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-032, T-060, T-061 | ⬜ TODO |  |  |
 | T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⬜ TODO |  |  |
 | T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | ⬜ TODO |  |  |
@@ -152,7 +154,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no JDK here): Gradle sync, unit tests and assembleLiveRelease are PENDING the owner's Mac build |  |
-| T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | ⬜ TODO |  |  |
+| T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | 🟡 IN_PROGRESS |  |  |
 | T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | ⬜ TODO |  |  |
 | T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110, T-032, T-060, T-061 | ⬜ TODO |  |  |
 

@@ -164,7 +164,7 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: SessionManager.installMarkerKey))
     }
 
-    func testUnreadableKeychainDoesNotClearTheSessionOrSetTheMarker() throws {
+    func testUnreadableKeychainDoesNotClearTheSessionNorSetTheInstallMarker() throws {
         let keychain: InMemoryKeychain = InMemoryKeychain()
         let vault: SessionVault = SessionVault(keychain: keychain)
         let user: SessionUser = SessionUser(id: "u", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
@@ -174,8 +174,42 @@ final class SessionManagerTests: XCTestCase {
         let fake: FakeDozorSource = FakeDozorSource()
         let locked: SessionManager = SessionManager(vault: vault, defaults: defaults, initialTarget: .cloud(.ru), protectedDataAvailable: true) { (_: ServerTarget) -> DozorSource in fake }
         XCTAssertEqual(locked.state, .signedOut)
+        XCTAssertFalse(defaults.bool(forKey: SessionManager.installMarkerKey), "the marker is set only after a readable Keychain")
         keychain.failure = nil
         XCTAssertEqual(vault.accessToken(), "keep", "an unreadable Keychain must not delete the session")
+    }
+
+    func testSessionIsReadAgainWhenProtectedDataBecomesAvailable() throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        let user: SessionUser = SessionUser(id: "u", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
+        try vault.save(StoredSession(user: user, tokens: MobileTokens(accessToken: "keep", refreshToken: "r", expiresIn: 1), savedAt: Date(), serverTarget: "cloud:eu"))
+        keychain.failure = .unexpectedStatus(-25308)
+        let defaults: UserDefaults = freshDefaults()
+        let fake: FakeDozorSource = FakeDozorSource()
+        // An earlier launch already ran the install check; this launch happened before the first unlock.
+        defaults.set(true, forKey: SessionManager.installMarkerKey)
+        let manager: SessionManager = SessionManager(vault: vault, defaults: defaults, initialTarget: .cloud(.ru), protectedDataAvailable: true) { (_: ServerTarget) -> DozorSource in fake }
+        XCTAssertEqual(manager.state, .signedOut)
+        keychain.failure = nil
+        manager.protectedDataBecameAvailable()
+        XCTAssertEqual(manager.state, .signedIn(user))
+        XCTAssertEqual(manager.target, .cloud(.eu), "the session's own server wins")
+    }
+
+    func testInstallCheckRunsAfterUnlockAndDropsALeftoverSession() throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        let user: SessionUser = SessionUser(id: "u", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
+        try vault.save(StoredSession(user: user, tokens: MobileTokens(accessToken: "old", refreshToken: "r", expiresIn: 1), savedAt: Date(), serverTarget: "cloud:ru"))
+        let defaults: UserDefaults = freshDefaults()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let early: SessionManager = SessionManager(vault: vault, defaults: defaults, initialTarget: .cloud(.ru), protectedDataAvailable: false) { (_: ServerTarget) -> DozorSource in fake }
+        XCTAssertFalse(defaults.bool(forKey: SessionManager.installMarkerKey))
+        early.protectedDataBecameAvailable()
+        XCTAssertEqual(early.state, .signedOut)
+        XCTAssertNil(vault.load())
+        XCTAssertTrue(defaults.bool(forKey: SessionManager.installMarkerKey))
     }
 
     func testProtectedDataUnavailableSkipsTheInstallCheck() throws {
@@ -194,12 +228,12 @@ final class SessionManagerTests: XCTestCase {
     func testVaultReadDistinguishesNoneUnavailableAndCorrupt() throws {
         let keychain: InMemoryKeychain = InMemoryKeychain()
         let vault: SessionVault = SessionVault(keychain: keychain)
-        XCTAssertEqual(vault.read(), .none)
+        XCTAssertEqual(vault.read(), SessionVault.ReadResult.none)
         keychain.failure = .unexpectedStatus(-25308)
-        XCTAssertEqual(vault.read(), .unavailable)
+        XCTAssertEqual(vault.read(), SessionVault.ReadResult.unavailable)
         keychain.failure = nil
         try keychain.set(Data("garbage".utf8), forKey: SessionVault.itemKey)
-        XCTAssertEqual(vault.read(), .none)
+        XCTAssertEqual(vault.read(), SessionVault.ReadResult.none)
         XCTAssertNil(try keychain.data(forKey: SessionVault.itemKey))
     }
 

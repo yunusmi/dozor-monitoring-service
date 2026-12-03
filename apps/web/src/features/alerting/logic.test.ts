@@ -78,6 +78,11 @@ describe('N5 preview is safe (the renderer is the pure one of @dozor/core)', () 
     expect(text(r)).toBe('gateway: HTTP 503 &lt;upstream timeout&gt;');
   });
 
+  it('the sample data works with the time filters (no problems reported)', () => {
+    const r = buildPreview('{{incident.started_at | time}} {{incident.started_at | datetime}}', 'push', zone);
+    expect(r.kind === 'ok' && r.problems.length === 0 && r.text === '03:12 2026-12-03 03:12').toBe(true);
+  });
+
   it('an injection-looking template is refused, never rendered', () => {
     for (const body of ['<script>alert(1)</script>{{check.title}}', '<img src=x onerror=alert(1)>', '<a href="javascript:alert(1)">x</a>', '<b onclick="x()">{{service.name}}</b>', '<iframe src=//evil></iframe>']) {
       const r = buildPreview(body, 'telegram', zone);

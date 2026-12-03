@@ -29,7 +29,7 @@ export const SAMPLE_CONTEXT: TemplateContext = {
   'check.title': '/push-api/health',
   'check.error': 'HTTP 503 <upstream timeout>',
   'incident.id': 'INC-1042',
-  'incident.started_at': '2026-12-03T00:12:00Z',
+  'incident.started_at': Date.UTC(2026, 11, 3, 0, 12), // epoch ms: the time filters take a number
   'incident.regions': '3',
   cause: 'FCM quota',
   'oncall.telegram': '@anya_k',

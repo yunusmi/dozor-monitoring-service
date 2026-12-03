@@ -1,0 +1,267 @@
+import { Banner } from '@dozor/ui/banner';
+import { Button } from '@dozor/ui/button';
+import { Field } from '@dozor/ui/field';
+import { Input } from '@dozor/ui/input';
+import { Tag } from '@dozor/ui/tag';
+import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
+import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { isAbort, isApiError, useActionKey, useSessionActions } from '../../app/public';
+import { PasswordRequirements } from './PasswordRequirements';
+import { messages, type AuthMessageKey } from './messages';
+import type { AuthSource, InvitePreview } from './source';
+import { useAuthSource } from './useAuthSource';
+import { mapAuthError, validateName, validateNewPassword } from './validation';
+import './auth.css';
+
+function roleLabelKey(role: string): AuthMessageKey {
+  switch (role) {
+    case 'owner': return 'roleOwner';
+    case 'admin': return 'roleAdmin';
+    case 'engineer': return 'roleEngineer';
+    default: return 'roleViewer';
+  }
+}
+
+export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
+  const t = messages.useT();
+  const navigate = useNavigate();
+  const sessionActions = useSessionActions();
+  const actionKey = useActionKey();
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+
+  const token = useMemo(() => {
+    const raw = new URLSearchParams(searchStr).get('token');
+    return raw !== null && raw.trim() !== '' ? raw.trim() : null;
+  }, [searchStr]);
+
+  const [preview, setPreview] = useState<InvitePreview | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(token !== null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [serverLeaked, setServerLeaked] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const nameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (token === null) {
+      setLoadingPreview(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setLoadingPreview(true);
+    setPreviewError(null);
+    void source
+      .getInvitePreview(token, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setPreview(data);
+      })
+      .catch((error: unknown) => {
+        if (isAbort(error) || controller.signal.aborted) return;
+        setPreviewError(t(mapAuthError(error, 'invite')));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingPreview(false);
+      });
+    return () => { controller.abort(); };
+  }, [token, source, retryTick, t]);
+
+  if (token === null) {
+    return (
+      <div className="auth-bare-wrap">
+        <section className="auth-card-shell" aria-labelledby="invite-heading">
+          <div className="auth-header">
+            <h1 id="invite-heading" className="auth-title">{t('inviteInvalidTitle')}</h1>
+            <p className="auth-subtitle">{t('inviteInvalidText')}</p>
+          </div>
+          <Link to="/login" className="auth-link">{t('backToLogin')}</Link>
+        </section>
+      </div>
+    );
+  }
+
+  if (loadingPreview) {
+    return (
+      <div className="auth-bare-wrap">
+        <section className="auth-card-shell" aria-labelledby="invite-heading">
+          <h1 id="invite-heading" className="auth-title">{t('inviteTitle')}</h1>
+          <div className="auth-actions" role="status">
+            <CircleNotch size={18} className="auth-icon-accent" aria-hidden="true" />
+            <span>{t('inviteLoading')}</span>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (preview === null) {
+    return (
+      <div className="auth-bare-wrap">
+        <section className="auth-card-shell" aria-labelledby="invite-heading">
+          <div className="auth-header">
+            <h1 id="invite-heading" className="auth-title">{t('inviteInvalidTitle')}</h1>
+            <p className="auth-subtitle">{previewError ?? t('inviteInvalidText')}</p>
+          </div>
+          <div className="auth-actions">
+            <Button variant="secondary" onClick={() => { setRetryTick((n) => n + 1); }}>
+              {t('retryBtn')}
+            </Button>
+            <Link to="/login" className="auth-link">{t('backToLogin')}</Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const onSubmit = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (submitting) return;
+    const nErr = validateName(name);
+    const pErr = validateNewPassword(password, preview.email);
+    setNameError(nErr === null ? null : t(nErr));
+    setPasswordError(pErr === null ? null : t(pErr));
+    setFormError(null);
+    setServerLeaked(false);
+    if (nErr !== null) {
+      nameRef.current?.focus();
+      return;
+    }
+    if (pErr !== null) {
+      passwordRef.current?.focus();
+      return;
+    }
+    const cleanName = name.trim();
+    const pwd = password;
+    setSubmitting(true);
+    try {
+      await source.acceptInvite(token, { name: cleanName, password: pwd }, actionKey.key());
+      actionKey.settle();
+      setPassword('');
+      await sessionActions.signedIn();
+      void navigate({ to: '/' });
+    } catch (error) {
+      actionKey.settle(error);
+      setPassword('');
+      const msgKey = mapAuthError(error, 'invite');
+      if (isApiError(error, 'password_leaked')) {
+        setServerLeaked(true);
+        setPasswordError(t(msgKey));
+        passwordRef.current?.focus();
+      } else if (isApiError(error, 'password_weak')) {
+        setPasswordError(t(msgKey));
+        passwordRef.current?.focus();
+      } else {
+        setFormError(t(msgKey));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const initial = Array.from(preview.orgName.trim())[0]?.toUpperCase() ?? 'D';
+
+  return (
+    <div className="auth-bare-wrap">
+      <section className="auth-card-shell" aria-labelledby="invite-heading">
+        <div className="auth-org-head">
+          <span className="auth-org-badge" aria-hidden="true">{initial}</span>
+          <div className="auth-org-meta">
+            <span className="auth-org-name">{preview.orgName}</span>
+            {preview.serviceCount !== null && preview.memberCount !== null && (
+              <span className="auth-org-stats">
+                {t('inviteStats', { services: preview.serviceCount, members: preview.memberCount })}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <h1 id="invite-heading" className="auth-title">{t('inviteJoinHeading')}</h1>
+
+        {formError !== null && (
+          <Banner tone="problem" announce="assertive" icon={<Warning size={18} />} title={formError} />
+        )}
+
+        <form className="auth-form" onSubmit={(e) => { void onSubmit(e); }} noValidate>
+          <Field label={t('inviteNameLabel')} error={nameError} required>
+            {(control) => (
+              <Input
+                {...control}
+                ref={nameRef}
+                type="text"
+                autoComplete="name"
+                autoFocus
+                placeholder={t('inviteNamePlaceholder')}
+                value={name}
+                disabled={submitting}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError !== null) setNameError(null);
+                }}
+              />
+            )}
+          </Field>
+
+          <Field label={t('emailLabel')}>
+            {(control) => (
+              <Input
+                {...control}
+                type="email"
+                value={preview.email}
+                readOnly
+                aria-readonly="true"
+              />
+            )}
+          </Field>
+
+          <Field label={t('passwordLabel')} error={passwordError} required>
+            {(control) => (
+              <Input
+                {...control}
+                ref={passwordRef}
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                disabled={submitting}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (passwordError !== null) setPasswordError(null);
+                  if (serverLeaked) setServerLeaked(false);
+                }}
+              />
+            )}
+          </Field>
+
+          <PasswordRequirements password={password} email={preview.email} serverLeaked={serverLeaked} />
+
+          <div className="auth-tags">
+            <Tag variant="accent">{t(roleLabelKey(preview.role))}</Tag>
+            {preview.teams.map((team) => (
+              <Tag key={team} variant="neutral">{team}</Tag>
+            ))}
+            {preview.envScope !== null && preview.envScope.length > 0 && (
+              <Tag variant="neutral">{preview.envScope.join(', ')}</Tag>
+            )}
+          </div>
+
+          <Button type="submit" variant="primary" loading={submitting}>
+            {t('inviteJoinBtn')}
+          </Button>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+export default function InviteAcceptPage() {
+  const source = useAuthSource();
+  return <InviteAcceptView source={source} />;
+}

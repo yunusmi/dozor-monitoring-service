@@ -124,7 +124,7 @@ describe('a value is never shown after saving', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     expect(source.sentValueFor('sec-tg', null)).toBe(NEW_VALUE);
-    expect(notice()).toContain('Значение секрета «telegram-bot-token» заменено.');
+    expect(notice()).toContain('Значение секрета «telegram-bot-token» заменено');
     expectNoValue(app, VALUE, NEW_VALUE);
     // reopening starts from an empty field
     fireEvent.click(screen.getByRole('button', { name: 'Заменить значение секрета telegram-bot-token' }));
@@ -146,33 +146,52 @@ describe('a value is never shown after saving', () => {
     expectNoValue(app, VALUE);
   });
 
-  it('the list shows only metadata: no reveal control exists', async () => {
+  it('nothing can show a value: no reveal or toggle control in the list or in the dialogs, and every value field stays masked', async () => {
     await mount();
     await screen.findByText('pg-monitor-password');
-    expect(screen.queryByRole('button', { name: /показать|reveal|show/i })).toBeNull();
-    expect(document.querySelectorAll('input, textarea').length).toBeLessThanOrEqual(1);
+    const list = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent ?? '');
+    expect(list.filter((n) => /показ|reveal|show|copy|копир|eye|глаз/i.test(n))).toEqual([]);
+    expect(document.querySelectorAll('input, textarea')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Заменить значение секрета telegram-bot-token' }));
+    const dialog = await dialogOf('Заменить значение: telegram-bot-token');
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Отмена', 'Сохранить']);
+    expect(dialog.querySelector('[aria-pressed]')).toBeNull();
+    for (const el of dialog.querySelectorAll<HTMLInputElement>('input')) expect(el.type).toBe('password');
   });
 });
 
 describe('validation and the form', () => {
-  it('the value fields are masked, off for autofill and spellcheck; a certificate is a masked textarea', async () => {
+  it('the value fields are masked and hidden from password managers; no name or id says login or user', async () => {
     await mount();
     const dialog = await openCreate();
+    const managerOff = (el: Element) => {
+      expect(el.getAttribute('data-1p-ignore')).not.toBeNull();
+      expect(el.getAttribute('data-lpignore')).toBe('true');
+      expect(el.getAttribute('data-bwignore')).not.toBeNull();
+      expect(el.getAttribute('data-form-type')).toBe('other');
+      expect(el.getAttribute('spellcheck')).toBe('false');
+    };
     const field = within(dialog).getByLabelText<HTMLInputElement>(/^Значение/);
     expect(field.type).toBe('password');
-    expect(field.getAttribute('autocomplete')).toBe('off');
-    expect(field.getAttribute('spellcheck')).toBe('false');
+    expect(field.getAttribute('autocomplete')).toBe('new-password');
+    managerOff(field);
     expect(dialog.querySelector('form')?.getAttribute('autocomplete')).toBe('off');
     fireEvent.change(within(dialog).getByLabelText('Тип'), { target: { value: 'ca_cert' } });
     const cert = within(dialog).getByLabelText(/^Значение/);
     expect(cert.tagName).toBe('TEXTAREA');
     expect(cert.getAttribute('autocomplete')).toBe('off');
     expect(cert.className).toContain('secrets-masked');
+    managerOff(cert);
     fireEvent.change(within(dialog).getByLabelText('Тип'), { target: { value: 'login' } });
     const pass = within(dialog).getByLabelText<HTMLInputElement>(/^Пароль/);
     expect(pass.type).toBe('password');
-    expect(pass.getAttribute('autocomplete')).toBe('off');
-    expect(within(dialog).getByLabelText(/^Логин/).getAttribute('autocomplete')).toBe('off');
+    expect(pass.getAttribute('autocomplete')).toBe('new-password');
+    managerOff(pass);
+    managerOff(within(dialog).getByLabelText(/^Логин/));
+    for (const el of dialog.querySelectorAll('input, textarea, select')) {
+      expect(el.getAttribute('name') ?? '').not.toMatch(/login|user|pass/i);
+      expect(el.id).not.toMatch(/login|user/i);
+    }
   });
 
   it('an invalid name or an empty value is refused before any request, with a text and no value kept', async () => {
@@ -195,6 +214,116 @@ describe('validation and the form', () => {
     fireEvent.change(within(dialog).getByLabelText(/^Значение/), { target: { value: VALUE } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('уже есть');
+  });
+});
+
+describe('rotating a secret that has several values', () => {
+  const pick = (dialog: HTMLElement, value: string) => { fireEvent.change(within(dialog).getByLabelText(/^Окружение/), { target: { value } }); };
+  const open = async (source: SecretsSource) => {
+    const app = await mount(source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Заменить значение секрета pg-monitor-password' }));
+    return { app, dialog: await dialogOf('Заменить значение: pg-monitor-password') };
+  };
+
+  it('preselects nothing, offers only environments with a value, and refuses to save without a choice', async () => {
+    const source = createFakeSecretsSource(SAMPLE_SECRETS);
+    const { dialog } = await open(source);
+    const select = within(dialog).getByLabelText<HTMLSelectElement>(/^Окружение/);
+    expect(select.value).toBe('__none__');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Выберите, что заменить', 'Все существующие значения (2)', 'production', 'staging']);
+    expect([...select.options].some((o) => /по умолчанию/.test(o.textContent ?? ''))).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    expect(await within(dialog).findByText('Выберите окружение')).toBeTruthy();
+    expect(source.calls).not.toContain('replace');
+  });
+
+  it('"all existing values" writes one entry per existing environment and no default; the notice says what was replaced', async () => {
+    const source = createFakeSecretsSource(SAMPLE_SECRETS);
+    const { app, dialog } = await open(source);
+    pick(dialog, '__all__');
+    fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.sentValueFor('sec-pg', 'e-prod')).toBe(NEW_VALUE);
+    expect(source.sentValueFor('sec-pg', 'e-stage')).toBe(NEW_VALUE);
+    expect(source.sentValueFor('sec-pg', null)).toBeUndefined();
+    expect(notice()).toContain('заменены во всех окружениях с значением (2)');
+    expectNoValue(app, NEW_VALUE);
+  });
+
+  it('one environment writes only that one and names it', async () => {
+    const source = createFakeSecretsSource(SAMPLE_SECRETS);
+    const { dialog } = await open(source);
+    pick(dialog, 'e-stage');
+    fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.sentValueFor('sec-pg', 'e-stage')).toBe(NEW_VALUE);
+    expect(source.sentValueFor('sec-pg', 'e-prod')).toBeUndefined();
+    expect(source.sentValueFor('sec-pg', null)).toBeUndefined();
+    expect(notice()).toBe('Значение секрета «pg-monitor-password» заменено: staging.');
+  });
+
+  it('a secret with a default and own values offers the default among the single choices, and the list shows both', async () => {
+    const mixed: SecretRow = { id: 'sec-mix', name: 'mixed', type: 'token', usedBy: [], valueEnvIds: [null, 'e-prod'], updatedAt: '2026-12-01T10:00:00Z' };
+    await mount(createFakeSecretsSource([mixed]));
+    expect(await screen.findByText('все + production')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Заменить значение секрета mixed' }));
+    const dialog = await dialogOf('Заменить значение: mixed');
+    expect([...within(dialog).getByLabelText<HTMLSelectElement>(/^Окружение/).options].map((o) => o.textContent)).toEqual(['Выберите, что заменить', 'Все существующие значения (2)', 'Все окружения (по умолчанию)', 'production']);
+  });
+});
+
+describe('an unknown outcome', () => {
+  const timeout = () => Object.assign(new Error('timeout'), { name: 'TimeoutError', mayHaveBeenApplied: true });
+
+  it('create: says it MAY be saved (not "not saved") and reads the list again', async () => {
+    const base = createFakeSecretsSource(SAMPLE_SECRETS);
+    const source: SecretsSource = { ...base, create: () => Promise.reject(timeout()) };
+    await mount(source);
+    const dialog = await openCreate();
+    fireEvent.change(within(dialog).getByLabelText(/^Имя/), { target: { value: 'maybe' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Значение/), { target: { value: VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('возможно, изменение уже сохранено');
+    expect(alert.textContent).not.toContain('не сохранено');
+    await waitFor(() => { expect(base.calls.filter((c) => c === 'list').length).toBeGreaterThanOrEqual(2); });
+  });
+
+  it('a 5xx on rotate and on delete is also unknown; a plain 4xx is a definite refusal', async () => {
+    const base = createFakeSecretsSource(SAMPLE_SECRETS);
+    const server = () => new ApiError({ code: 'internal', status: 500, message: 'x' } as never);
+    await mount({ ...base, replaceValues: () => Promise.reject(server()), remove: () => Promise.reject(server()) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Заменить значение секрета telegram-bot-token' }));
+    const dialog = await dialogOf('Заменить значение: telegram-bot-token');
+    fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: VALUE } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('возможно');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить секрет telegram-bot-token' }));
+    const del = await screen.findByRole('alertdialog');
+    fireEvent.click(within(del).getByRole('button', { name: 'Удалить секрет' }));
+    expect(await within(del).findByText(/возможно, секрет уже удалён/)).toBeTruthy();
+  });
+});
+
+describe('login user name', () => {
+  it('refuses a colon and control characters before any request', async () => {
+    const source = createFakeSecretsSource(SAMPLE_SECRETS);
+    await mount(source);
+    const dialog = await openCreate();
+    fireEvent.change(within(dialog).getByLabelText(/^Имя/), { target: { value: 'rmq2' } });
+    fireEvent.change(within(dialog).getByLabelText('Тип'), { target: { value: 'login' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Пароль/), { target: { value: VALUE } });
+    fireEvent.change(within(dialog).getByLabelText(/^Логин/), { target: { value: 'ad\u0007min' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    expect(await within(dialog).findByText('В логине не должно быть управляющих знаков')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText(/^Логин/), { target: { value: 'a:b' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    expect(await within(dialog).findByText('В логине не должно быть двоеточия')).toBeTruthy();
+    expect(source.calls).not.toContain('create');
   });
 });
 
@@ -293,6 +422,14 @@ describe('loading, empty and error', () => {
     expect(await screen.findByRole('heading', { name: 'Секретов пока нет' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Добавить секрет' }));
     expect(await dialogOf('Новый секрет')).toBeTruthy();
+  });
+
+  it('a 403 on the list is the forbidden screen, not a server error, and is not retried', async () => {
+    const source = createFakeSecretsSource(SAMPLE_SECRETS, { fail: () => new ApiError({ code: 'forbidden', status: 403, message: 'no' }) });
+    await mount(source);
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+    expect(source.calls).toEqual(['list']);
   });
 
   it('error: a screen with a retry that loads the list', async () => {

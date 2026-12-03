@@ -9,7 +9,7 @@ import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { ErrorScreen, hasRole, isAbort, queryKey, useApi, useFormat, useSession } from '../../app/public';
+import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useFormat, useSession } from '../../app/public';
 import { CreateDialog, DeleteDialog, RotateDialog, type EnvOption } from './Dialogs';
 import { messages } from './messages';
 import { typeIcon, typeLabelKey } from './present';
@@ -42,8 +42,11 @@ export function SecretsView({ source }: { source: SecretsSource }) {
     queryKey: key,
     queryFn: ({ signal }) => source.list(signal),
     enabled: allowed,
-    retry: (count, error) => !isAbort(error) && count < 1,
+    // a refusal (4xx) is final; only a flaky network or a 5xx is worth one more try
+    retry: (count, error) => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1,
   });
+
+  const stale = (): void => { void client.invalidateQueries({ queryKey: key }); };
 
   const finish = (text: string): void => {
     setDialog(null);
@@ -56,15 +59,18 @@ export function SecretsView({ source }: { source: SecretsSource }) {
   const rows = list.data ?? [];
   const envsText = (row: SecretRow): string => {
     if (row.valueEnvIds.length === 0) return t('envNone');
-    if (row.valueEnvIds.includes(null)) return t('envDefault');
     const known = row.valueEnvIds.flatMap((id) => (id === null ? [] : [envName.get(id)]));
     const names = known.filter((n): n is string => n !== undefined);
     const hidden = known.length - names.length;
-    return [...names, ...(hidden > 0 ? [t('envUnknown', { count: hidden })] : [])].join(' · ');
+    const own = [...names, ...(hidden > 0 ? [t('envUnknown', { count: hidden })] : [])].join(' · ');
+    // a default value AND own values per environment: say both
+    if (row.valueEnvIds.includes(null)) return own === '' ? t('envDefault') : `${t('envDefault')} + ${own}`;
+    return own;
   };
 
   let body;
-  if (list.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void list.refetch(); }} />;
+  if (list.isError && isApiError(list.error, 'forbidden')) body = <ErrorScreen kind="forbidden" />;
+  else if (list.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void list.refetch(); }} />;
   else if (list.isPending) body = <p role="status" className="secrets-quiet dz-text-muted">{t('loading')}</p>;
   else if (rows.length === 0) {
     body = (
@@ -135,13 +141,13 @@ export function SecretsView({ source }: { source: SecretsSource }) {
         <span>{t('note')}</span>
       </p>
       {dialog?.kind === 'create' && (
-        <CreateDialog source={source} envs={envs} onClose={() => { setDialog(null); }} onDone={(row) => { finish(t('saved', { name: row.name })); }} />
+        <CreateDialog onStale={stale} source={source} envs={envs} onClose={() => { setDialog(null); }} onDone={(row) => { finish(t('saved', { name: row.name })); }} />
       )}
       {dialog?.kind === 'rotate' && (
-        <RotateDialog source={source} secret={dialog.secret} envs={envs} onClose={() => { setDialog(null); }} onDone={() => { finish(t('rotated', { name: dialog.secret.name })); }} />
+        <RotateDialog onStale={stale} source={source} secret={dialog.secret} envs={envs} onClose={() => { setDialog(null); }} onDone={finish} />
       )}
       {dialog?.kind === 'delete' && (
-        <DeleteDialog source={source} secret={dialog.secret} onClose={() => { setDialog(null); }} onDone={() => { finish(t('removed', { name: dialog.secret.name })); }} />
+        <DeleteDialog onStale={stale} source={source} secret={dialog.secret} onClose={() => { setDialog(null); }} onDone={() => { finish(t('removed', { name: dialog.secret.name })); }} />
       )}
     </div>
   );

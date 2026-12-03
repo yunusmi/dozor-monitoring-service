@@ -2983,15 +2983,17 @@
         "apps/ios/Tests/**",
         "apps/ios/.gitignore"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "keychain",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "the project builds on macOS (owner): exact build and run steps in apps/ios/README.md",
         "RU and EN strings, light and dark themes, iPhone sizes from SE to Pro Max"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build"
+      ],
+      "review": "accepted in round 3; follow-ups in T-101",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",

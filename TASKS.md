@@ -22,7 +22,7 @@
 | T-078 | Checker tests: a closed port can be taken by another process on a busy machine (found by the gate of T-095) | backend | T-073 | ⚙️ CONFIGURED | merged; on main src/node 448 tests green; implementer ran 3 times green, lint and typecheck clean |  |
 | T-105 | Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067) | frontend | T-067 | ⚙️ CONFIGURED | merged; production build ok on the merged branch (index 83.96 kB gzip, Shell 83.88 kB, budget passed); on main web tests green, tsc clean |  |
 | T-106 | Crypto: T-009 review minors (zeroing wording, Cf in TOTP labels, TOTP input normalisation) | backend | T-009 | ⚙️ CONFIGURED | merged; on main 1430 crypto tests green, tsc clean |  |
-| T-107 | Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name) | frontend | T-105 | ⬜ TODO |  |  |
+| T-107 | Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name) | frontend | T-105 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -49,13 +49,13 @@
 | T-033 | API secrets | backend | T-025, T-028 | ⬜ TODO |  |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
-| T-036 | Web auth: O1, A1-A6 | frontend | T-027, T-030, T-031 | ⬜ TODO |  |  |
+| T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-032, T-055, T-056, T-060, T-035 | ⬜ TODO |  |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-032, T-055, T-060, T-090 | ⬜ TODO |  |  |
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-032, T-033, T-070 | ⬜ TODO |  |  |
-| T-041 | Web environments S1 and copy dialog | frontend | T-027, T-032 | ⬜ TODO |  |  |
-| T-042 | Web secrets S6 | frontend | T-027, T-033 | ⬜ TODO |  |  |
+| T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-042 | Web secrets S6 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-014, T-015, T-016, T-020, T-017 | 🟡 IN_PROGRESS |  |  |
 | T-029 | packages/mailer: SMTP sender used by auth, invites and the notifier | backend | T-020, T-021 | ⚙️ CONFIGURED | the gate of the branch was red only on a T-020 tooling test timing out under load, outside T-029 | retry budget 2 of 2 is used; three lines in test servers remain (B1); product code accepted; not merged; waits for the owner |
 | T-009 | packages/crypto for auth: argon2id wrapper, TOTP, backup codes (found during the review of T-028) | backend | T-028 | ⚙️ CONFIGURED | merged 415e419; branch gate GREEN (implementer); on main 1425 crypto tests green; parameters await Q-48 |  |
@@ -84,7 +84,7 @@
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-060 | ⬜ TODO |  |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-060 | ⬜ TODO |  |  |
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-061, T-032, T-031, T-080 | ⬜ TODO |  |  |
-| T-065 | Web team: T1, T2, X2, X3 | frontend | T-027, T-031 | ⬜ TODO |  |  |
+| T-065 | Web team: T1, T2, X2, X3 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-030, T-061, T-053 | ⬜ TODO |  |  |
 | T-067 | Web search X6, empty states X7, errors X8 | frontend | T-027 | ⚙️ CONFIGURED | merged e84e915; on main 402 web tests green; branch tsc and lint clean; implementer gate GREEN at 7a317d1 |  |
 

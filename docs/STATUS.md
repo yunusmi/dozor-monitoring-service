@@ -19,8 +19,9 @@
 ## In progress
 | Task | State |
 |---|---|
-| T-023 database ops (results hypertable, incidents, on-call, notifications, ...) | Q-49 proof done, owner chose variant a (2026-12-02); tables and migrations in work |
-| T-075 agent packaging | Dockerfile packs the signed bundle, Helm chart, Ed25519 signing; waits for the final report and a review |
+| T-023 database ops (results hypertable, incidents, on-call, notifications, ...) | PAUSED by the owner: Q-49 proof done, variant a; migrations 0002-01..05 and models/ops started, UNCOMMITTED in the worktree, not checked |
+| T-019 core toolchain (dependency on T-013 removed, it held the API chain) | PAUSED by the owner: started, time helpers moved, UNCOMMITTED in the worktree, not checked |
+| T-075 agent packaging | PAUSED by the owner: committed 68ab2d8, 3c442ff (image packs the signed bundle); docker run check and review not done; local test image `dozor-agent-t075:test` (206 MB) still exists |
 | T-013 on-call step 2 | waits for Q-56 |
 
 ## Waits for the owner

@@ -21,9 +21,9 @@ export const MIN_DELAY_MIN = 1;
 export const MAX_DELAY_MIN = 1440;
 export const MAX_REPEAT_PAUSE_MIN = 1440;
 export const MAX_SNOOZE_MIN = 1440;
-/** Longest id kept in the policy copy of an incident. Ids are uuids (36); the bound keeps the stored size known. */
+/** Longest id kept in the policy copy of an incident; ids are [A-Za-z0-9_-] only (uuids are 36). */
 export const MAX_SNAPSHOT_ID_LENGTH = 64;
-/** The policy copy as JSON is always below this (the largest legal one is about a third of it, see snapshot.test.ts). */
+/** Bytes of the policy copy as `jsonb::text` (UTF-8): enforced when the copy is made, mirrored by the CHECK of the column. */
 export const MAX_SNAPSHOT_JSON_BYTES = 65_536;
 /** Shift reminders: the spec's lead is 24 h. */
 export const MIN_REMINDER_LEAD_MS = MINUTE;

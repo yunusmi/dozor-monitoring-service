@@ -12,7 +12,7 @@ test('a Kelvin-sign spelling of a zone stays invalid, cold or cached', () => {
   assert.throws(() => localToUtc(0, 0, kelvin));
 });
 
-// A zone view at every change of clocks, one millisecond either side, cold and warm.
+// Coverage, not a regression test of a known bug: the zone view at every change of clocks, one millisecond either side, cold and warm.
 test('a zone view agrees with the zone one millisecond before, at and after each transition', () => {
   const HOUR_MS = 3_600_000;
   const cases: [string, number, number][] = [

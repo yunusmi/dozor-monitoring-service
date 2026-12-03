@@ -14,10 +14,14 @@ import {
   applyStepPatch,
   buildPlan,
   lookupStep,
+  snapshotBytes,
+  snapshotText,
+  validatePolicy,
   nextStep,
+  onCallAt,
+  pagesAllowed,
   pendingSteps,
   readSnapshot,
-  resolveTargets,
   restartPlan,
   simulate,
   snapshotPlan,
@@ -26,11 +30,13 @@ import {
   markResolved,
   acknowledge,
 } from './index.ts';
+import { zoneOffsetMs } from './time.ts';
 import type { EscalationState, Policy, ResolveContext, Schedule, Target } from './index.ts';
 
 const t0 = Date.UTC(2026, 3, 10, 12, 0);
 const at = (min: number): number => t0 + min * MINUTE;
 const pause = { repeatPauseMin: 20 };
+const base0 = { planBase: 0 };
 const same = { repeatPauseMin: 20, onPolicyChange: 'report' } as const;
 
 const policy: Policy = {
@@ -54,7 +60,7 @@ test('the copy is independent of the live policy and survives a JSON round trip 
   assert.deepEqual(copy, snapshotPolicy(policy, pause));
   assert.deepEqual(readSnapshot(JSON.parse(JSON.stringify(copy))), copy);
   // lookups answer from the copy, whatever the live policy became
-  assert.deepEqual(lookupStep(copy, 0)?.targets, [{ type: 'user', userId: 'u1' }]);
+  assert.deepEqual(lookupStep(copy, 0, base0)?.targets, [{ type: 'user', userId: 'u1' }]);
   assert.equal(copy.repeatPauseMin, 20);
 });
 
@@ -66,23 +72,23 @@ test('the delay of the last level is normalised, unknown fields are dropped', ()
 
 test('lookupStep gives the wait before and after each step, and null only past the end', () => {
   const copy = snapshotPolicy(policy, pause);
-  const rows = [0, 1, 2, 3, 4, 5].map((i) => lookupStep(copy, i));
+  const rows = [0, 1, 2, 3, 4, 5].map((i) => lookupStep(copy, i, base0));
   assert.deepEqual(
     rows.map((r) => [r?.index, r?.cycle, r?.level, (r?.afterMs ?? 0) / MINUTE, r?.gapMs === null ? null : (r?.gapMs ?? 0) / MINUTE]),
     [[0, 0, 1, 0, 5], [1, 0, 2, 5, 10], [2, 0, 3, 10, 20], [3, 1, 1, 20, 5], [4, 1, 2, 5, 10], [5, 1, 3, 10, null]],
   );
-  assert.equal(lookupStep(copy, 6), null);
-  assert.equal(lookupStep(copy, 600), null);
+  assert.equal(lookupStep(copy, 6, base0), null);
+  assert.equal(lookupStep(copy, 600, base0), null);
   // the same times as the nominal plan
   const plan = buildPlan(policy, t0, pause);
   let due = t0;
   for (const [i, p] of plan.entries()) {
-    due += i === 0 ? 0 : lookupStep(copy, i)?.afterMs ?? NaN;
+    due += i === 0 ? 0 : lookupStep(copy, i, base0)?.afterMs ?? NaN;
     assert.equal(due, p.at);
-    assert.deepEqual(lookupStep(copy, i)?.targets, p.targets);
+    assert.deepEqual(lookupStep(copy, i, base0)?.targets, p.targets);
   }
   // a single level that does not repeat is the last step at once
-  assert.equal(lookupStep(snapshotPolicy({ ...policy, repeatTimes: 0, levels: [{ delayMin: 0, targets: [] }] }, pause), 0)?.gapMs, null);
+  assert.equal(lookupStep(snapshotPolicy({ ...policy, repeatTimes: 0, levels: [{ delayMin: 0, targets: [] }] }, pause), 0, base0)?.gapMs, null);
 });
 
 test('a damaged, stale or misused copy is a typed error, never the end of the escalation', () => {
@@ -111,28 +117,73 @@ test('a damaged, stale or misused copy is a typed error, never the end of the es
     { ...good, levels: [{ delayMin: 1, targets: [{ type: 'phone', number: '1' }] }, good.levels[2]] },
   ];
   for (const d of damaged) {
-    assert.throws(() => lookupStep(d, 0), code('invalid_policy'));
-    assert.throws(() => lookupStep(d, 600), code('invalid_policy'), 'also past the end');
+    assert.throws(() => lookupStep(d, 0, base0), code('invalid_policy'));
+    assert.throws(() => lookupStep(d, 600, base0), code('invalid_policy'), 'also past the end');
     assert.throws(() => readSnapshot(d), code('invalid_policy'));
   }
   assert.throws(() => snapshotPolicy({ ...policy, levels: [] }, pause), code('invalid_policy', 'levels'));
   assert.throws(() => snapshotPolicy(policy, { repeatPauseMin: -1 }), code('invalid_policy', 'repeatPauseMin'));
   // stale: the incident expects another version
-  assert.throws(() => lookupStep(good, 0, { expect: { policyId: 'p1', version: 2 } }), code('stale_policy'));
-  assert.throws(() => lookupStep(good, 600, { expect: { policyId: 'other', version: 3 } }), code('stale_policy'));
-  assert.ok(lookupStep(good, 0, { expect: { policyId: 'p1', version: 3 } }));
-  for (const i of [-1, 1.5, Number.NaN, 2 ** 53]) assert.throws(() => lookupStep(good, i), code('bad_option', 'index'));
+  assert.throws(() => lookupStep(good, 0, { planBase: 0, expect: { policyId: 'p1', version: 2 } }), code('stale_policy'));
+  assert.throws(() => lookupStep(good, 600, { planBase: 0, expect: { policyId: 'other', version: 3 } }), code('stale_policy'));
+  assert.ok(lookupStep(good, 0, { planBase: 0, expect: { policyId: 'p1', version: 3 } }));
+  for (const i of [-1, 1.5, Number.NaN, 2 ** 53]) assert.throws(() => lookupStep(good, i, base0), code('bad_option', 'index'));
   assert.throws(() => lookupStep(good, 2, { planBase: 3 }), code('bad_state', 'planBase'));
   assert.throws(() => lookupStep(good, 2, { planBase: -1 }), code('bad_state', 'planBase'));
 });
 
-test('the largest legal copy stays under the stored size bound', () => {
+test('the largest legal copy stays under the stored bound, measured as jsonb text in UTF-8 bytes', () => {
   const id = 'x'.repeat(MAX_SNAPSHOT_ID_LENGTH);
   const targets: Target[] = Array.from({ length: MAX_TARGETS_PER_LEVEL }, () => ({ type: 'schedule', scheduleId: id, layer: 'secondary' }));
   const biggest: Policy = { id, version: Number.MAX_SAFE_INTEGER, repeatTimes: MAX_REPEAT_TIMES, levels: Array.from({ length: MAX_LEVELS }, () => ({ delayMin: 1440, targets })) };
-  const json = JSON.stringify(snapshotPolicy(biggest, { repeatPauseMin: MAX_REPEAT_PAUSE_MIN }));
-  assert.ok(json.length < MAX_SNAPSHOT_JSON_BYTES, String(json.length));
-  assert.ok(json.length > MAX_SNAPSHOT_JSON_BYTES / 4, 'the bound is not absurdly loose');
+  const copy = snapshotPolicy(biggest, { repeatPauseMin: MAX_REPEAT_PAUSE_MIN });
+  // what Postgres prints for jsonb: a space after ':' and ',' (more than JSON.stringify)
+  const jsonb = JSON.stringify(copy).replace(/([:,])/g, '$1 ');
+  const bytes = new TextEncoder().encode(jsonb).length;
+  assert.equal(snapshotBytes(copy), bytes);
+  assert.equal(snapshotText(copy), jsonb);
+  assert.ok(bytes > JSON.stringify(copy).length);
+  assert.ok(bytes <= MAX_SNAPSHOT_JSON_BYTES, String(bytes));
+  assert.ok(bytes > MAX_SNAPSHOT_JSON_BYTES / 2, 'the bound is not absurdly loose');
+});
+
+test('ids are ASCII [A-Za-z0-9_-]: no multi-byte text gets into a copy, and the editor check agrees', () => {
+  const ok = ['a', 'A-z_9', '3f2b8c1e-5d4a-4b7e-9c10-0a1b2c3d4e5f', 'x'.repeat(MAX_SNAPSHOT_ID_LENGTH)];
+  const notOk = ['', 'x'.repeat(MAX_SNAPSHOT_ID_LENGTH + 1), 'é', '\u{1F600}', 'a b', 'a:b', 'a,b', 'a"b', 'a\\b', '\u0000', 'ǅ'.repeat(40)];
+  for (const id of ok) assert.ok(snapshotPolicy({ ...policy, id }, pause));
+  const base = { userIds: new Set(['u1', 'u3']), schedules: new Map([['s1', new Set(['primary' as const])]]), channelIds: new Set(['ch1']) };
+  assert.deepEqual(validatePolicy(policy, base), []);
+  for (const id of notOk) {
+    assert.throws(() => snapshotPolicy({ ...policy, id }, pause), code('invalid_policy', 'policyId'), id);
+    assert.ok(validatePolicy({ ...policy, id }, base).some((i) => i.path === 'id' && i.code === 'bad_id'));
+    const user: Policy = { ...policy, levels: [{ delayMin: 0, targets: [{ type: 'user', userId: id }] }] };
+    assert.throws(() => snapshotPolicy(user, pause), code('invalid_policy'));
+    assert.deepEqual(validatePolicy(user, { ...base, userIds: new Set([id]) }), [{ path: 'levels[0].targets[0].userId', code: 'bad_id' }]);
+  }
+});
+
+test('a missing planBase is never taken for 0, and a stored copy needs policyId (the id of a live policy is not a stored field)', () => {
+  const copy = snapshotPolicy(policy, pause);
+  for (const o of [undefined, null, {}, { planBase: undefined }, { planBase: null }, { planBase: '0' }]) {
+    assert.throws(() => lookupStep(copy, 0, o as never), code('bad_state', 'planBase'));
+  }
+  const { policyId, ...rest } = copy;
+  assert.throws(() => readSnapshot({ ...rest, id: policyId }), code('invalid_policy', 'policyId'));
+  assert.throws(() => lookupStep({ ...rest, id: policyId }, 0, base0), code('invalid_policy', 'policyId'));
+  assert.equal(snapshotPolicy(policy, pause).policyId, 'p1'); // the live policy has `id`
+});
+
+test('sparse arrays are refused, in levels and in targets', () => {
+  const copy = snapshotPolicy(policy, pause);
+  const holeyLevels: unknown[] = [copy.levels[0], copy.levels[1], copy.levels[2]];
+  Reflect.deleteProperty(holeyLevels, 1);
+  assert.throws(() => readSnapshot({ ...copy, levels: holeyLevels }), code('invalid_policy', 'levels.1'));
+  const holeyTargets: unknown[] = [{ type: 'user', userId: 'u1' }, { type: 'user', userId: 'u1' }, { type: 'user', userId: 'u2' }];
+  Reflect.deleteProperty(holeyTargets, 1);
+  const lv = [{ delayMin: 0, targets: holeyTargets }];
+  assert.throws(() => readSnapshot({ ...copy, levels: lv }), code('invalid_policy', 'levels.0.targets.1'));
+  assert.throws(() => snapshotPolicy({ ...policy, levels: lv as never }, pause), code('invalid_policy'));
+  assert.throws(() => readSnapshot({ ...copy, levels: new Array<unknown>(3) }), code('invalid_policy'));
 });
 
 function runToEnd(state0: EscalationState, p: Policy, start: number): { state: EscalationState; now: number; sent: number[] } {
@@ -158,7 +209,7 @@ test('a manual restart runs the copied plan again from its first level, with ind
   const first = runToEnd(startEscalation(p, t0), p, t0);
   assert.deepEqual(first.sent, [0, 1, 2, 3, 4, 5]);
   assert.equal(nextStep(p, first.state, first.now + DAY, same).kind, 'done');
-  assert.equal(lookupStep(snapshotPolicy(policy, pause), 6), null, 'past the end for the incident as it is');
+  assert.equal(lookupStep(snapshotPolicy(policy, pause), 6, base0), null, 'past the end for the incident as it is');
 
   const again = restartPlan(first.state);
   assert.deepEqual([again.planBase, again.finished, again.sentCount], [6, false, 6]);
@@ -205,50 +256,65 @@ test('a plan marked finished while its own policy has steps left is invalid_stat
   assert.deepEqual(nextStep({ ...p, version: 4 }, torn, at(600), { ...same, onPolicyChange: 'restart' }), { kind: 'done' });
 });
 
-// ---- simulate against resolveTargets, row by row, in several zones ----
+// ---- simulate across zones that really change their clocks ----
 
-const zones = ['Europe/Berlin', 'Australia/Lord_Howe', 'America/Sao_Paulo', 'Asia/Kolkata', 'Pacific/Apia', 'America/St_Johns'];
+const zones = ['Europe/Berlin', 'Australia/Lord_Howe', 'America/St_Johns', 'America/New_York', 'Asia/Kolkata'];
 function dailySchedule(id: string, timezone: string): Schedule {
+  const members = ['a', 'b', 'c'].map((m) => `${id}${m}`); // unique per schedule: one recipient per target
   return {
     id,
     timezone,
     handoffDow: 7,
-    handoffTime: '02:30',
-    anchorDate: '2026-03-22',
+    handoffTime: '02:30', // inside the gap of a spring change in most of these zones
+    anchorDate: '2026-03-01',
     rules: { samePersonBothLayers: 'allow' },
     layers: [
-      { kind: 'primary', rotationDays: 1, members: ['a', 'b', 'c'], offsetDays: 0, restrictions: [{ type: 'critical_only', from: '22:00', to: '06:00' }] },
-      { kind: 'secondary', rotationDays: 1, members: ['a', 'b', 'c'], offsetDays: 1 },
+      { kind: 'primary', rotationDays: 1, members, offsetDays: 0, restrictions: [{ type: 'critical_only', from: '22:00', to: '06:00' }] },
+      { kind: 'secondary', rotationDays: 1, members, offsetDays: 1 },
     ],
     overrides: [],
     vacations: [],
   };
 }
 
-test('simulate rows equal resolveTargets of the same row, schedule by schedule, in different zones across their changes of clocks', () => {
+test('simulate rows give the people onCallAt gives at that instant, over a range with real changes of clocks in 4 zones', () => {
   const schedules = Object.fromEntries(zones.map((z, i) => [`s${i}`, dailySchedule(`s${i}`, z)]));
   const targets: Target[] = zones.flatMap((_, i): Target[] => [
     { type: 'schedule', scheduleId: `s${i}`, layer: 'primary' },
     { type: 'schedule', scheduleId: `s${i}`, layer: 'secondary' },
   ]);
-  const p: Policy = { id: 'z', version: 1, repeatTimes: 5, levels: Array.from({ length: 6 }, (_, i) => ({ delayMin: i === 5 ? 0 : 331 + 7 * i, targets })) };
-  const start = Date.UTC(2026, 2, 26, 3, 11);
+  const p: Policy = { id: 'z', version: 1, repeatTimes: 5, levels: Array.from({ length: 8 }, (_, i) => ({ delayMin: i === 7 ? 0 : 811 + 13 * i, targets })) };
+  const start = Date.UTC(2026, 2, 5, 3, 11); // before the changes of New York and St. John's (8 March), Berlin (29 March), Lord Howe (5 April)
+  const plan = buildPlan(p, start, { repeatPauseMin: 777 });
+  const end = plan[plan.length - 1]?.at ?? start;
+  // the range really contains a change of clocks in at least 3 zones (offsets measured, not assumed)
+  const changing = zones.filter((z) => zoneOffsetMs(start, z) !== zoneOffsetMs(end, z));
+  assert.ok(changing.length >= 3, changing.join());
   for (const severity of ['warning', 'critical'] as const) {
     const ctx: ResolveContext = { schedules, severity, onNobody: 'skip' };
     const sim = simulate(p, start, { repeatPauseMin: 777 }, ctx);
-    const plan = buildPlan(p, start, { repeatPauseMin: 777 });
     assert.equal(sim.rows.length, plan.length);
     const seen = new Set<string>();
+    const muted = new Set<boolean>();
     for (const [i, row] of sim.rows.entries()) {
       const step = plan[i];
       assert.ok(step);
       assert.equal(row.at, step.at);
-      const direct = resolveTargets(step.targets, step.at, ctx);
-      assert.deepEqual({ recipients: row.recipients, warnings: row.warnings }, direct, `row ${i}`);
-      // and each zone separately, as a one-target question
-      for (const t of step.targets) assert.deepEqual(resolveTargets([t], step.at, ctx).recipients, resolveTargets([t], step.at, { ...ctx, schedules: { [t.type === 'schedule' ? t.scheduleId : '']: schedules[t.type === 'schedule' ? t.scheduleId : ''] as Schedule } }).recipients);
+      // independent route: one onCallAt per target and instant (a range of one), not the lookup that simulate shares over the plan
+      const expected = step.targets.map((t) => {
+        assert.equal(t.type, 'schedule');
+        if (t.type !== 'schedule') throw new Error('unreachable');
+        const s = schedules[t.scheduleId] as Schedule;
+        const who = onCallAt(s, step.at, t.layer);
+        assert.notEqual(who.userId, null);
+        return { type: 'user', userId: who.userId, via: { scheduleId: t.scheduleId, layer: t.layer }, muted: !pagesAllowed(who, severity) };
+      });
+      assert.deepEqual(row.recipients, expected, `row ${i}`);
+      assert.deepEqual(row.warnings, []);
       seen.add(JSON.stringify(row.recipients));
+      for (const r of row.recipients) if (r.type === 'user') muted.add(r.muted);
     }
-    assert.ok(seen.size > 10, 'the rows differ: the test looks at real changes of people');
+    assert.ok(seen.size > 10, 'the rows differ: the people really change');
+    if (severity === 'warning') assert.deepEqual([...muted].sort(), [false, true], 'restrictions are met on both sides');
   }
 });

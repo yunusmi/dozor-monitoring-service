@@ -135,7 +135,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | ⬜ TODO |  |  |
+| T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | 🟡 IN_PROGRESS |  |  |
 | T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⬜ TODO |  |  |
 | T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-032, T-060, T-061 | ⬜ TODO |  |  |
 | T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⬜ TODO |  |  |
@@ -145,7 +145,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | ⬜ TODO |  |  |
+| T-110 | Android foundation: Gradle, tokens, API client, auth | mobile | T-024 | 🟡 IN_PROGRESS |  |  |
 | T-111 | Android incidents D3, D4, offline queue | mobile | T-110 | ⬜ TODO |  |  |
 | T-112 | Android critical alert D1, D2, channels D5 | mobile | T-110, T-054 | ⬜ TODO |  |  |
 | T-113 | Android services, on-call, profile, widgets D6 | mobile | T-110, T-032, T-060, T-061 | ⬜ TODO |  |  |
@@ -174,7 +174,6 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-12** Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region
 - **Q-13** AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)
 - **Q-14** X2 "Sign-in only via" (SSO enforcement) is drawn, but SSO is planned for later. Hide in v1?
-- **Q-15** iOS cannot be built or tested on this Windows machine (needs macOS and an Apple developer account with the Critical Alerts entitlement). Who builds it?
 - **Q-16** Severity raise Warning -> Critical on an open incident (I1 INC-144): not described in BUSINESS_LOGIC. Same incident, immediate notification?
 - **Q-17** Domain dozor.dev and store names are not verified (CONTEXT.md). Email provider, APNs and FCM accounts: which?
 - **Q-18** Should design_handoffs/ (16 MB with screenshots) be committed? Not committed and ignored by git for now

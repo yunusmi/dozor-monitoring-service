@@ -93,8 +93,10 @@ export function validatePolicy(policy: Policy, ctx: ValidationContext): Issue[] 
     try {
       snapshotPolicy(policy, { repeatPauseMin: MAX_REPEAT_PAUSE_MIN });
     } catch (e) {
-      if (!(e instanceof OnCallError) || e.field !== 'size') throw e;
-      add('levels', 'snapshot_too_large');
+      if (!(e instanceof OnCallError) || e.code !== 'invalid_policy') throw e;
+      // Whatever the copy refuses (sparse in-memory arrays included) is an issue at the field it names, never a throw.
+      if (e.field === 'size') add('levels', 'snapshot_too_large');
+      else add(e.field, 'invalid_policy');
     }
   }
   return issues;

@@ -26,6 +26,9 @@ export interface Incident {
   readonly escalated: boolean;
   // 0-based index of the last escalation step sent in the whole plan; 0 = only the opening notification (see escalation.ts).
   readonly escalationLevel: number;
+  // Global index at which the current escalation plan began: 0, or the one a manual restart of a finished plan stored
+  // (escalationLevel + 1 at that moment). It goes to oncall's lookupStep as `planBase` with EVERY lookup (escalation.ts item 6).
+  readonly planBase: number;
   readonly lastNotifiedAt: number | null;
   // When the step `escalationLevel` was really sent (step 0: the opening or lift notification); null = step 0 is not sent
   // yet (a labelled incident). The next step is due at lastStepAt + the wait after that step, whatever escalateAt says.
@@ -75,6 +78,7 @@ export type PatchKey =
   | 'resolvedAt'
   | 'escalated'
   | 'escalationLevel'
+  | 'planBase'
   | 'escalateAt'
   | 'escalationWaits'
   | 'lastNotifiedAt'
@@ -95,9 +99,9 @@ export type IncidentPatch = { -readonly [K in PatchKey]?: Incident[K] };
 // A database deadlock or serialization error is a conflict too.
 //   ack, resolve           status
 //   repeat                 status, severity, maintenance, groupedInto, lastNotifiedAt, escalateAt, lastStepAt
-//   escalate, rearm, stop  status, escalationLevel, escalateAt, escalationWaits, lastStepAt, maintenance, groupedInto,
+//   escalate, rearm, stop  status, escalationLevel, planBase, escalateAt, escalationWaits, lastStepAt, maintenance, groupedInto,
 //                          lastNotifiedAt
-//   lift                   the same as escalate
+//   lift                   the same as escalate, without planBase (a lift does not read or write it)
 //   update, group (root)   status, severity, maintenance, groupedInto, escalateAt, escalationWaits;
 //                          with a notification also escalationLevel, lastNotifiedAt, lastStepAt
 //   absorb, release (own)  status, severity, groupedInto (release of a never notified incident: as with a notification)
@@ -105,6 +109,7 @@ export type ExpectKey =
   | 'status'
   | 'severity'
   | 'escalationLevel'
+  | 'planBase'
   | 'escalateAt'
   | 'escalationWaits'
   | 'lastNotifiedAt'
@@ -162,6 +167,7 @@ const COLUMN: { readonly [K in keyof Incident]?: (v: unknown) => boolean } = {
   escalationWaits: (v) => v === null || oneOf(v, 'label', 'window', 'deleted_check', 'no_data', 'grouped'),
   openedRoundAt: (v) => isNullOr(v, isFiniteNumber),
   escalationLevel: (v) => isCount(v, 0),
+  planBase: (v) => isCount(v, 0),
   maintenance: isBool,
   groupedInto: (v) => isNullOr(v, isId),
 };
@@ -179,6 +185,7 @@ export function brokenColumn(i: Incident, ...columns: readonly (keyof Incident)[
 export const SPEAKING: readonly (keyof Incident)[] = [
   'severity',
   'escalationLevel',
+  'planBase',
   'escalateAt',
   'escalationWaits',
   'lastNotifiedAt',

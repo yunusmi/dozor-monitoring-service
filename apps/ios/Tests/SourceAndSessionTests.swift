@@ -1,0 +1,179 @@
+import XCTest
+@testable import Dozor
+
+final class FakeSourceTests: XCTestCase {
+    private let pw: String = FakeDozorSource.demoPassword
+
+    func testPlainLoginGivesSessionWithTokens() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let outcome: LoginOutcome = try await fake.login(email: "Demo@Dozor.dev ", password: pw)
+        guard case .session(let response) = outcome else { return XCTFail("expected a session") }
+        XCTAssertEqual(response.user.email, "demo@dozor.dev")
+        XCTAssertNotNil(response.tokens)
+    }
+
+    func testWrongPasswordIsInvalidCredentials() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        do {
+            _ = try await fake.login(email: "demo@dozor.dev", password: "nope")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, "invalid_credentials")
+        }
+    }
+
+    func testMfaFlowWithTotpAndSingleUseBackupCode() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        guard case .mfaRequired(let ticket) = try await fake.login(email: "mfa@dozor.dev", password: pw) else { return XCTFail("expected mfa") }
+        do {
+            _ = try await fake.submitMfa(ticket: ticket, factor: .totp("000000"))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, "invalid_code")
+        }
+        _ = try await fake.submitMfa(ticket: ticket, factor: .totp("123456"))
+        _ = try await fake.submitMfa(ticket: ticket, factor: .backup("backup-0001"))
+        do {
+            _ = try await fake.submitMfa(ticket: ticket, factor: .backup("backup-0001"))
+            XCTFail("a backup code works once")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, "invalid_code")
+        }
+    }
+
+    func testSignupThenVerifyEmail() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        try await fake.signup(email: "fresh@dozor.dev", password: "a-long-enough-password")
+        do {
+            _ = try await fake.login(email: "fresh@dozor.dev", password: "a-long-enough-password")
+            XCTFail("unverified account must not log in")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, "email_not_verified")
+        }
+        let response: SessionResponse = try await fake.verifyEmail(email: "fresh@dozor.dev", code: "123456")
+        XCTAssertEqual(response.user.email, "fresh@dozor.dev")
+    }
+
+    func testSignupRejectsTakenEmailAndWeakPassword() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        do {
+            try await fake.signup(email: "demo@dozor.dev", password: "a-long-enough-password")
+            XCTFail("expected email_taken")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, "email_taken")
+        }
+        do {
+            try await fake.signup(email: "x@dozor.dev", password: "short")
+            XCTFail("expected password_weak")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, "password_weak")
+        }
+    }
+
+    func testScriptedErrorFiresOnce() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        await fake.setNextError(.offline)
+        do {
+            try await fake.requestPasswordReset(email: "a@b.co")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? APIError, .offline)
+        }
+        try await fake.requestPasswordReset(email: "a@b.co")
+        let calls: [String] = await fake.calls
+        XCTAssertEqual(calls, ["requestPasswordReset", "requestPasswordReset"])
+    }
+}
+
+@MainActor
+final class SessionManagerTests: XCTestCase {
+    private func makeManager(_ vault: SessionVault, fake: FakeDozorSource = FakeDozorSource()) -> SessionManager {
+        let defaults: UserDefaults = UserDefaults(suiteName: "dev.dozor.tests." + UUID().uuidString)!
+        return SessionManager(vault: vault, defaults: defaults, initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
+    }
+
+    private func signInResponse(_ fake: FakeDozorSource) async throws -> SessionResponse {
+        guard case .session(let response) = try await fake.login(email: "demo@dozor.dev", password: FakeDozorSource.demoPassword) else {
+            throw APIError.invalidResponse
+        }
+        return response
+    }
+
+    func testStartsSignedOutWithoutStoredSession() {
+        let manager: SessionManager = makeManager(SessionVault(keychain: InMemoryKeychain()))
+        XCTAssertEqual(manager.state, .signedOut)
+    }
+
+    func testCompleteStoresTokensAndRestoresOnNextLaunch() async throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let manager: SessionManager = makeManager(SessionVault(keychain: keychain), fake: fake)
+        let response: SessionResponse = try await signInResponse(fake)
+        try manager.complete(response)
+        XCTAssertEqual(manager.state, .signedIn(response.user))
+        let relaunched: SessionManager = makeManager(SessionVault(keychain: keychain), fake: fake)
+        XCTAssertEqual(relaunched.state, .signedIn(response.user))
+    }
+
+    func testCompleteWithoutTokensFails() {
+        let manager: SessionManager = makeManager(SessionVault(keychain: InMemoryKeychain()))
+        let user: SessionUser = SessionUser(id: "u", email: "a@b.co", name: nil, locale: "ru", timezone: "UTC")
+        XCTAssertThrowsError(try manager.complete(SessionResponse(user: user, tokens: nil)))
+        XCTAssertEqual(manager.state, .signedOut)
+    }
+
+    func testSignOutClearsTokensAndRevokesOnServer() async throws {
+        let keychain: InMemoryKeychain = InMemoryKeychain()
+        let fake: FakeDozorSource = FakeDozorSource()
+        let vault: SessionVault = SessionVault(keychain: keychain)
+        let manager: SessionManager = makeManager(vault, fake: fake)
+        try manager.complete(try await signInResponse(fake))
+        await manager.signOut()
+        XCTAssertEqual(manager.state, .signedOut)
+        XCTAssertNil(vault.load())
+        let revoked: Int = await fake.revokeCount
+        XCTAssertEqual(revoked, 1)
+    }
+
+    func testSignOutStillClearsLocallyWhenServerFails() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let vault: SessionVault = SessionVault(keychain: InMemoryKeychain())
+        let manager: SessionManager = makeManager(vault, fake: fake)
+        try manager.complete(try await signInResponse(fake))
+        await fake.setNextError(.offline)
+        await manager.signOut()
+        XCTAssertEqual(manager.state, .signedOut)
+        XCTAssertNil(vault.load())
+    }
+
+    func testServerCannotBeChangedWhileSignedIn() async throws {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let manager: SessionManager = makeManager(SessionVault(keychain: InMemoryKeychain()), fake: fake)
+        try manager.complete(try await signInResponse(fake))
+        manager.select(target: .cloud(.eu))
+        XCTAssertEqual(manager.target, .cloud(.ru))
+    }
+}
+
+final class LocalizationTests: XCTestCase {
+    private func keys(_ lang: String) throws -> Set<String> {
+        let bundle: Bundle = Bundle(for: SessionManager.self)
+        let path: String = try XCTUnwrap(bundle.path(forResource: "Localizable", ofType: "strings", inDirectory: nil, forLocalization: lang))
+        let dict: NSDictionary = try XCTUnwrap(NSDictionary(contentsOfFile: path))
+        return Set(dict.allKeys.compactMap { $0 as? String })
+    }
+
+    func testRussianAndEnglishHaveTheSameKeys() throws {
+        let ru: Set<String> = try keys("ru")
+        let en: Set<String> = try keys("en")
+        XCTAssertFalse(ru.isEmpty)
+        XCTAssertEqual(ru, en)
+    }
+
+    func testEveryKnownErrorCodeHasAMessage() throws {
+        let ru: Set<String> = try keys("ru")
+        for code in APIError.knownCodes {
+            XCTAssertTrue(ru.contains("error." + code), "missing error." + code)
+        }
+    }
+}

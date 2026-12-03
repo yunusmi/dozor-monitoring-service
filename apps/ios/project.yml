@@ -1,0 +1,78 @@
+# XcodeGen spec for the Dozor iOS app. Generate with: cd apps/ios && xcodegen generate
+# The generated Dozor.xcodeproj and Core/Resources/Info.plist are build products: do not commit them.
+name: Dozor
+options:
+  bundleIdPrefix: dev.dozor
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: ru
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    # Set your own team in Xcode (Signing & Capabilities) to run on a device; the simulator needs none.
+    DEVELOPMENT_TEAM: ""
+targets:
+  Dozor:
+    type: application
+    platform: iOS
+    sources:
+      - path: Core
+        excludes:
+          - "Resources/Info.plist"
+      - path: Features
+    info:
+      path: Core/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Dozor
+        CFBundleDevelopmentRegion: ru
+        CFBundleLocalizations: [ru, en]
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        # Debug-only local backend host:port (plain http). Ignored by release builds, which require https.
+        DozorDebugHost: $(DOZOR_DEBUG_HOST)
+        # http is allowed only for localhost and local-network names; everything else must be https.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: Core/Resources/Info.plist
+        ENABLE_PREVIEWS: YES
+        DOZOR_DEBUG_HOST: "localhost:3000"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+  DozorTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Dozor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Dozor.app/Dozor"
+schemes:
+  Dozor:
+    build:
+      targets:
+        Dozor: all
+        DozorTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - DozorTests

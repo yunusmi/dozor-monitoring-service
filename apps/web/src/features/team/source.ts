@@ -3,7 +3,7 @@ import { ApiToken, CreatedApiToken, Invite, Member, orgsApiTokensList, orgsMembe
 import type { useApi } from '../../app/public';
 
 /**
- * The screens of the team (T1 members, T2 invites, API tokens) read and change data through this interface. The HTTP source is typed by
+ * The screens of the team (T1 members with their invites, T2 API tokens) read and change data through this interface. The HTTP source is typed by
  * the `orgs` schemas of packages/contracts (read tolerantly: `toClient` turns an enum value a newer server added into a plain string, so
  * an unknown role is shown as unknown and denied, never a crash). The fake source of fake.ts serves tests and the demo mode.
  *
@@ -21,10 +21,11 @@ import type { useApi } from '../../app/public';
  *                          `{items: Invite[]}` like the other lists of the contract.
  *   2. Resending:         POST   /orgs/{org}/invites/{id}/resend      -> Invite     (admin). New 7-day link, new expires_at.
  *   3. Revoking:          DELETE /orgs/{org}/invites/{id}             -> 204        (admin).
- *   4. Tokens of a removed or demoted member. The contract only says `created_by` becomes null when the creator has left. It does NOT
- *      say whether tokens of a demoted creator keep working. The UI assumes they are NOT revoked automatically and says so in the warning.
- *   5. Teams of a member are editable on the API (`teams`) but T1 only shows them; no UI for editing them here.
- *   6. `Invite.role` may be `owner` in the schema; the UI shows it but never offers it (AssignableRole).
+ *   4. Teams of a member are editable on the API (`teams`) but T1 only shows them; no UI for editing them here.
+ *   5. `Invite.role` may be `owner` in the schema; the UI shows it but never offers it (AssignableRole).
+ *
+ * Who may see the members at all is Q-57 (open): the members route is company-level for now, like `view` in @dozor/core rbac.
+ * What a token may do is at most what its creator may do (Q-39 item 12, tokenRights of @dozor/core); rules.ts warns from it.
  *
  * The company is chosen like every other call: the id of the current company of the session builds the path.
  */

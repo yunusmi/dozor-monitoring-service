@@ -11,13 +11,13 @@ import { Tag } from '@dozor/ui/tag';
 import { Key } from '@phosphor-icons/react/dist/ssr/Key';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
-import { useMemo, useState } from 'react';
-import { queryKey, useActionKey, useApi, useFormat, useSession } from '../../app/public';
+import { useState } from 'react';
+import { queryKey, useActionKey, useFormat } from '../../app/public';
 import { useActor, useMembers, useNow, useTeamAction, useTokens, useTeamScope } from './data';
-import { createDefaultSource } from './defaultSource';
+import { useTeamSource } from './useTeamSource';
 import { messages, type TeamT } from './messages';
-import { ActionError, ConfirmDialog, QueryState, ScopePicker, useDefaultScope, useScopeText } from './parts';
-import { canManageTeam, mayGrantAllEnvironments, tokenIsActive } from './rules';
+import { ActionError, ConfirmDialog, QueryState, ScopePicker, mayHaveBeenApplied, useScopeText } from './parts';
+import { canManageTeam, tokenIsActive } from './rules';
 import { API_TOKEN_SCOPES, type ApiTokenScope, type EnvScope, type TeamSource, type TeamToken } from './source';
 import { useQueryClient } from '@tanstack/react-query';
 import './team.css';
@@ -48,10 +48,13 @@ type ExpiryId = (typeof EXPIRIES)[number]['id'];
  */
 function TokenReveal({ value, onClose }: { value: string; onClose: () => void }) {
   const t = messages.useT();
+  // a stray Escape must not lose the token: it only reminds; the "Done" button is the one way out
+  const [reminded, setReminded] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={() => { setReminded(true); }}
       dismissOnBackdrop={false}
       title={t('revealTitle')}
       actions={<Button variant="primary" onClick={onClose}>{t('revealDone')}</Button>}
@@ -59,7 +62,9 @@ function TokenReveal({ value, onClose }: { value: string; onClose: () => void })
       <p className="team-reveal-warning" role="alert">
         <Warning size={16} aria-hidden="true" /> {t('revealWarning')}
       </p>
-      <CodeBlock code={value} label={t('revealLabel')} copyLabel={t('copy')} copiedLabel={t('copied')} />
+      <CodeBlock code={value} label={t('revealLabel')} copyLabel={t('copy')} copiedLabel={t('copied')} onCopyError={() => { setCopyFailed(true); }} />
+      {copyFailed && <p role="alert" className="team-hint">{t('copyFailed')}</p>}
+      {reminded && <p role="status" className="team-hint">{t('revealEscape')}</p>}
     </Dialog>
   );
 }
@@ -67,13 +72,12 @@ function TokenReveal({ value, onClose }: { value: string; onClose: () => void })
 /** Form, then (after the server answered) the reveal. The answer never leaves this component. */
 function CreateTokenFlow({ source, onClose }: { source: TeamSource; onClose: () => void }) {
   const t = messages.useT();
-  const actor = useActor();
   const client = useQueryClient();
   const teamScope = useTeamScope();
   const { key, settle } = useActionKey();
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<readonly ApiTokenScope[]>([]);
-  const [envScope, setEnvScope] = useState<EnvScope>(useDefaultScope(mayGrantAllEnvironments(actor)));
+  const [envScope, setEnvScope] = useState<EnvScope>(null);
   const [expiry, setExpiry] = useState<ExpiryId>('365');
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -106,6 +110,8 @@ function CreateTokenFlow({ source, onClose }: { source: TeamSource; onClose: () 
           settle(e);
           setBusy(false);
           setError(e);
+          // the answer may have been lost after the token was made: the list tells
+          void client.invalidateQueries({ queryKey: queryKey(teamScope, 'api-tokens') });
         },
       );
   };
@@ -139,7 +145,7 @@ function CreateTokenFlow({ source, onClose }: { source: TeamSource; onClose: () 
           ))}
           {touched && scopesEmpty && <div id="team-scopes-error" className="dz-field-error" role="alert"><span>{t('scopesError')}</span></div>}
         </fieldset>
-        <ScopePicker value={envScope} onChange={setEnvScope} allowAll={mayGrantAllEnvironments(actor)} error={touched && envEmpty ? t('scopeError') : undefined} />
+        <ScopePicker value={envScope} onChange={setEnvScope} error={touched && envEmpty ? t('scopeError') : undefined} />
         <Field label={t('fieldExpiry')} hint={expiry === 'never' ? t('expiryNeverHint') : undefined}>
           {(control) => (
             <Select {...control} value={expiry} onChange={(e) => { setExpiry(e.target.value as ExpiryId); }}>
@@ -147,7 +153,7 @@ function CreateTokenFlow({ source, onClose }: { source: TeamSource; onClose: () 
             </Select>
           )}
         </Field>
-        <ActionError error={error} />
+        <ActionError error={error} maybe={mayHaveBeenApplied(error) ? t('tokenMaybeCreated') : undefined} />
       </form>
     </Dialog>
   );
@@ -162,8 +168,8 @@ function TokenRow({ token, creator, now, onRevoke }: { token: TeamToken; creator
     <tr>
       <Td>
         <span className="team-name">{token.name}</span>
-        <span className="team-sub team-mono dz-text-muted">{token.prefix}••••••••</span>
-        <span className="team-sub dz-text-muted">{creator === null ? t('creatorLeft') : t('createdBy', { name: creator })}</span>
+        <span className="team-sub team-mono dz-text-muted">{t('tokenMask', { prefix: token.prefix })}</span>
+        {creator === null ? <span className="team-sub"><Tag variant="outline">{t('notWorking')}</Tag> {t('creatorLeft')}</span> : <span className="team-sub dz-text-muted">{t('createdBy', { name: creator })}</span>}
       </Td>
       <Td>
         <span className="team-tags">{token.scopes.map((s) => <Tag key={s} variant="neutral" className="team-scope-tag">{s}</Tag>)}</span>
@@ -174,7 +180,7 @@ function TokenRow({ token, creator, now, onRevoke }: { token: TeamToken; creator
         {token.expires_at === null ? <span className="dz-text-muted">{t('noExpiry')}</span> : active ? <span className="dz-text-muted">{t('expiresOn', { date: format.date(token.expires_at) })}</span> : <Tag variant="outline">{t('expiredBadge')}</Tag>}
       </Td>
       <Td className="team-actions">
-        <Button variant="ghost" aria-label={`${t('tokenRevoke')}: ${token.name}`} onClick={() => { onRevoke(token); }}>{t('tokenRevoke')}</Button>
+        <Button variant="ghost" aria-label={t('tokenRevokeFor', { name: token.name })} onClick={() => { onRevoke(token); }}>{t('tokenRevoke')}</Button>
       </Td>
     </tr>
   );
@@ -203,7 +209,7 @@ export function TokensView({ source }: { source: TeamSource }) {
   const actor = useActor();
   const allowed = canManageTeam(actor);
   const tokens = useTokens(source, allowed);
-  const members = useMembers(source);
+  const members = useMembers(source, allowed);
   const now = useNow();
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<TeamToken | null>(null);
@@ -246,7 +252,7 @@ export function TokensView({ source }: { source: TeamSource }) {
                 </thead>
                 <tbody>
                   {list.map((tok) => (
-                    <TokenRow key={tok.id} token={tok} now={now} creator={tok.created_by === null ? null : (names.get(tok.created_by) ?? '—')} onRevoke={setRevoking} />
+                    <TokenRow key={tok.id} token={tok} now={now} creator={tok.created_by === null ? null : (names.get(tok.created_by) ?? t('creatorUnknown'))} onRevoke={setRevoking} />
                   ))}
                 </tbody>
               </Table>
@@ -261,9 +267,6 @@ export function TokensView({ source }: { source: TeamSource }) {
 }
 
 export default function TokensPage() {
-  const api = useApi();
-  const { company } = useSession();
-  const orgId = company?.id ?? '';
-  const source = useMemo(() => createDefaultSource(api, orgId), [api, orgId]);
-  return <TokensView source={source} />;
+  const source = useTeamSource();
+  return source === null ? null : <TokensView source={source} />;
 }

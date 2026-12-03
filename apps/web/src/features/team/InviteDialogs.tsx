@@ -2,10 +2,10 @@ import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
 import { Select } from '@dozor/ui/select';
 import { useState } from 'react';
-import { useActor, useNow, useTeamAction } from './data';
+import { useNow, useTeamAction } from './data';
 import { messages, type TeamT } from './messages';
-import { ConfirmDialog, FormDialog, ScopePicker, roleLabel, useDefaultScope } from './parts';
-import { EMAIL_MAX, emailProblem, mayGrantAllEnvironments, type EmailProblem } from './rules';
+import { ConfirmDialog, FormDialog, ScopePicker, roleLabel } from './parts';
+import { EMAIL_MAX, emailProblem, type EmailProblem } from './rules';
 import { ASSIGNABLE_ROLES, type AssignableRole, type EnvScope, type TeamInvite, type TeamMember, type TeamSource } from './source';
 
 const EMAIL_ERROR = {
@@ -23,15 +23,13 @@ export interface InviteDialogProps {
   onDone: (message: string) => void;
 }
 
-/** T2: invite by email with a role and an environment scope. Validated here (shape, duplicates); the server validates again. */
+/** Invite by email with a role and an environment scope. Validated here (shape, duplicates); the server validates again. */
 export function InviteDialog({ source, members, invites, onClose, onDone }: InviteDialogProps) {
   const t = messages.useT();
-  const actor = useActor();
   const now = useNow();
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<AssignableRole>('engineer');
-  const initial = useDefaultScope(mayGrantAllEnvironments(actor));
-  const [scope, setScope] = useState<EnvScope>(initial);
+  const [scope, setScope] = useState<EnvScope>(null);
   const [touched, setTouched] = useState(false);
   const action = useTeamAction((input: { email: string; role: AssignableRole; envScope: EnvScope }, key) => source.createInvite(input, key), ['invites']);
 
@@ -57,7 +55,7 @@ export function InviteDialog({ source, members, invites, onClose, onDone }: Invi
           </Select>
         )}
       </Field>
-      <ScopePicker value={scope} onChange={setScope} allowAll={mayGrantAllEnvironments(actor)} error={touched && scopeEmpty ? t('scopeError') : undefined} />
+      <ScopePicker value={scope} onChange={setScope} error={touched && scopeEmpty ? t('scopeError') : undefined} />
     </FormDialog>
   );
 }

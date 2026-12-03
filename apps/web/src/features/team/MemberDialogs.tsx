@@ -4,24 +4,29 @@ import { Select } from '@dozor/ui/select';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useState } from 'react';
 import { useFormat } from '../../app/public';
-import { useActor, useNow, useTeamAction, useTokens } from './data';
+import { useNow, useTeamAction, useTokens } from './data';
 import { messages } from './messages';
 import { ConfirmDialog, FormDialog, PageLink, ScopePicker, roleLabel } from './parts';
 import { ASSIGNABLE_ROLES, type AssignableRole, type EnvScope, type TeamMember, type TeamSource, type TeamToken } from './source';
 import { TOKENS_PATH } from './paths';
-import { TOKEN_NAMES_SHOWN, demotionNeedsTokenCheck, mayGrantAllEnvironments, tokensOf } from './rules';
+import type { MemberRecord } from '@dozor/core/config';
+import { TOKEN_NAMES_SHOWN, recordOf, tokensAffected } from './rules';
 
 
 type TokenCheck = { readonly state: 'off' } | { readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'ready'; readonly tokens: readonly TeamToken[] };
 
-/** The tokens `member` created that still work, read from the token list the tokens page shows (same query, so one request). */
-function useTokenCheck(source: TeamSource, member: TeamMember, enabled: boolean): TokenCheck {
+/**
+ * The tokens `member` created that would lose rights if the member became `after` (null: removed). Read from the token list the tokens
+ * page shows (same query, so one request). `after === undefined`: nothing to check yet.
+ */
+function useTokenCheck(source: TeamSource, member: TeamMember, after: MemberRecord | null | undefined): TokenCheck {
+  const enabled = after !== undefined;
   const query = useTokens(source, enabled);
   const now = useNow();
   if (!enabled) return { state: 'off' };
   if (query.isError) return { state: 'failed' };
   if (query.data === undefined) return { state: 'loading' };
-  return { state: 'ready', tokens: tokensOf(member.user_id, query.data, now) };
+  return { state: 'ready', tokens: tokensAffected(member.user_id, query.data, recordOf(member), after, now) };
 }
 
 /** Before a step that leaves the member's tokens behind: how many there are and which (acceptance 3). Names only, never any secret. */
@@ -64,13 +69,15 @@ function displayName(member: TeamMember): string {
 
 export function RoleDialog({ source, member, onClose }: { source: TeamSource; member: TeamMember; onClose: () => void }) {
   const t = messages.useT();
-  const current = (ASSIGNABLE_ROLES as readonly string[]).includes(member.role) ? (member.role as AssignableRole) : 'viewer';
-  const [role, setRole] = useState<AssignableRole>(current);
+  // an owner is never offered a role change (the menu says so); a role this form cannot hold is never preselected as another one
+  const assignable = (ASSIGNABLE_ROLES as readonly string[]).includes(member.role);
+  const [role, setRole] = useState<AssignableRole>(assignable ? (member.role as AssignableRole) : 'viewer');
   const action = useTeamAction((next: AssignableRole) => source.updateMember(member.user_id, { role: next }), ['members']);
   const changed = role !== member.role;
-  const check = useTokenCheck(source, member, changed && demotionNeedsTokenCheck(member.role, role));
+  const check = useTokenCheck(source, member, changed ? { role, envScope: member.env_scope } : undefined);
   const warned = check.state === 'ready' && check.tokens.length > 0;
   const submit = (): void => {
+    if (!assignable) { onClose(); return; }
     if (!changed) { onClose(); return; }
     // a lookup that has not finished must not let the demotion through unseen
     if (check.state === 'loading') return;
@@ -92,19 +99,22 @@ export function RoleDialog({ source, member, onClose }: { source: TeamSource; me
 
 export function ScopeDialog({ source, member, onClose }: { source: TeamSource; member: TeamMember; onClose: () => void }) {
   const t = messages.useT();
-  const actor = useActor();
   const [scope, setScope] = useState<EnvScope>(member.env_scope);
   const [tried, setTried] = useState(false);
   const action = useTeamAction((next: EnvScope) => source.updateMember(member.user_id, { envScope: next }), ['members']);
   const empty = scope !== null && scope.length === 0;
+  const changed = JSON.stringify(scope) !== JSON.stringify(member.env_scope);
+  const check = useTokenCheck(source, member, changed && !empty ? { role: member.role, envScope: scope } : undefined);
+  const warned = check.state === 'ready' && check.tokens.length > 0;
   const submit = (): void => {
     setTried(true);
-    if (empty) return;
+    if (empty || check.state === 'loading') return;
     action.run(scope).then(onClose, () => undefined);
   };
   return (
-    <FormDialog title={t('editScopeTitle', { name: displayName(member) })} submitLabel={t('save')} onSubmit={submit} onClose={onClose} busy={action.pending} error={action.error}>
-      <ScopePicker value={scope} onChange={setScope} allowAll={mayGrantAllEnvironments(actor)} error={tried && empty ? t('scopeError') : undefined} />
+    <FormDialog title={t('editScopeTitle', { name: displayName(member) })} submitLabel={warned ? t('narrowConfirm') : t('save')} onSubmit={submit} onClose={onClose} busy={action.pending} error={action.error}>
+      <ScopePicker value={scope} onChange={setScope} error={tried && empty ? t('scopeError') : undefined} />
+      <TokenWarning check={check} />
     </FormDialog>
   );
 }
@@ -112,7 +122,7 @@ export function ScopeDialog({ source, member, onClose }: { source: TeamSource; m
 export function RemoveDialog({ source, member, onClose }: { source: TeamSource; member: TeamMember; onClose: () => void }) {
   const t = messages.useT();
   const action = useTeamAction((id: string) => source.removeMember(id), ['members', 'invites', 'api-tokens']);
-  const check = useTokenCheck(source, member, true);
+  const check = useTokenCheck(source, member, null);
   const warned = check.state === 'ready' && check.tokens.length > 0;
   return (
     <ConfirmDialog

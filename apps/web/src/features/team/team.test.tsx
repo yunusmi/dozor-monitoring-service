@@ -36,6 +36,14 @@ async function openMenu(name: string) {
   click(trigger);
   return trigger;
 }
+/** Save once the tokens of the member are known: a step that may cost tokens rights is held back until the check is in. */
+async function saveWhenChecked(dialog: HTMLElement, name: string): Promise<void> {
+  await waitFor(() => {
+    const save = within(dialog).queryByRole('button', { name });
+    if (save !== null) click(save);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+}
 function rowOf(text: string): HTMLElement {
   const row = screen.getByText(text).closest('tr');
   if (row === null) throw new Error(`no row for ${text}`);
@@ -73,15 +81,11 @@ describe('T1 members: roles and the list', () => {
     expect(source.calls).toEqual(['listMembers']);
   });
 
-  it('gives the owner no menu on their own row and an admin only disabled actions on the owner', async () => {
-    await team(createFakeTeamSource(), { role: 'owner' });
-    expect(screen.queryByRole('button', { name: 'Действия: Вы' })).toBeNull();
-    cleanup();
-    const admin = createFakeTeamSource();
-    await mount(<TeamView source={admin} />, { role: 'admin' });
+  it('gives nobody a menu on their own row', async () => {
+    await team(createFakeTeamSource(), OWNER);
     await screen.findByText('Игорь Савин');
-    // the session user of the harness is u-1 (the owner in the sample); as an admin that user sees the owner row as themselves
-    expect(admin.calls).toContain('listInvites');
+    expect(screen.queryByRole('button', { name: 'Действия: Вы' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Действия: Игорь Савин' })).toBeTruthy();
   });
 
   it('disables the actions on the owner for an admin, with the reason', async () => {
@@ -93,17 +97,33 @@ describe('T1 members: roles and the list', () => {
     expect(role.textContent).toContain('только владелец');
   });
 
-  it('keeps the last owner: the actions are disabled with the reason', async () => {
-    const owners = [
-      { user_id: 'u-boss', name: 'Босс', email: 'boss@x.ru', role: 'owner', env_scope: null, teams: [] },
-      { user_id: ME, name: 'Вы', email: 'you@x.ru', role: 'admin', env_scope: null, teams: [] },
-    ];
-    // the viewer of the screen is an owner (session) while the only owner of the list is somebody else: exactly the last-owner rule
-    await team(createFakeTeamSource({ members: owners }), OWNER);
+  const boss = { user_id: 'u-boss', name: 'Босс', email: 'boss@x.ru', role: 'owner', env_scope: null, teams: [] };
+
+  it('keeps the last owner: no removal, no role change, with the reasons', async () => {
+    const members = [boss, { user_id: ME, name: 'Вы', email: 'you@x.ru', role: 'admin', env_scope: null, teams: [] }];
+    // the screen's viewer is an owner by the session while the only owner of the list is somebody else: exactly the last-owner rule
+    await team(createFakeTeamSource({ members }), OWNER);
     await openMenu('Действия: Босс');
     const remove = await screen.findByRole('menuitem', { name: /Удалить из компании/ });
     expect(remove.textContent).toContain('единственный владелец');
     expect(remove.getAttribute('aria-disabled') === 'true' || (remove as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('does not offer a co-owner a role change (it would demote them) or a limited scope; removing is still possible', async () => {
+    const members = [boss, { ...boss, user_id: ME, name: 'Вы', email: 'you@x.ru' }];
+    const source = createFakeTeamSource({ members });
+    await team(source, OWNER);
+    await openMenu('Действия: Босс');
+    const role = await screen.findByRole('menuitem', { name: /Изменить роль/ });
+    expect(role.textContent).toContain('владение передаётся отдельно');
+    expect(role.getAttribute('aria-disabled') === 'true' || (role as HTMLButtonElement).disabled).toBe(true);
+    click(role);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const scope = screen.getByRole('menuitem', { name: /Изменить окружения/ });
+    expect(scope.textContent).toContain('владельца нельзя ограничить');
+    const remove = screen.getByRole('menuitem', { name: /Удалить из компании/ });
+    expect(remove.getAttribute('aria-disabled')).not.toBe('true');
+    expect(source.calls).not.toContain('updateMember');
   });
 
   it('changes a role and refreshes the list; focus returns to the menu button', async () => {
@@ -113,8 +133,7 @@ describe('T1 members: roles and the list', () => {
     click(await screen.findByRole('menuitem', { name: 'Изменить роль' }));
     const dialog = await screen.findByRole('dialog', { name: 'Роль: Игорь Савин' });
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Роль' }), { target: { value: 'viewer' } });
-    click(within(dialog).getByRole('button', { name: 'Сохранить' }));
-    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    await saveWhenChecked(dialog, 'Сохранить');
     await waitFor(() => { expect(within(rowOf('Игорь Савин')).getByText('Наблюдатель')).toBeTruthy(); });
     expect(source.members.find((m) => m.user_id === 'u-igor')?.role).toBe('viewer');
     expect(document.activeElement).toBe(trigger);
@@ -127,8 +146,10 @@ describe('T1 members: roles and the list', () => {
     click(await screen.findByRole('menuitem', { name: 'Изменить роль' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Роль' }), { target: { value: 'viewer' } });
-    click(within(dialog).getByRole('button', { name: 'Сохранить' }));
-    expect(await within(dialog).findByText('У вас нет прав на это действие.')).toBeTruthy();
+    await waitFor(() => {
+      click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+      expect(within(dialog).getByText('У вас нет прав на это действие.')).toBeTruthy();
+    });
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
@@ -141,19 +162,19 @@ describe('T1 members: roles and the list', () => {
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
   });
 
-  it('does not let a limited admin hand out "all environments"', async () => {
+  it('gives a limited admin nothing: no invite, no menus, no invite or token requests (Q-39 item 11)', async () => {
     const source = createFakeTeamSource();
     await team(source, { role: 'admin', unrestrictedScope: false });
-    click(await screen.findByRole('button', { name: 'Пригласить' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Пригласить в команду' });
-    expect(within(dialog).queryByRole('checkbox', { name: 'Все окружения' })).toBeNull();
-    expect(within(dialog).getByRole('checkbox', { name: 'production' })).toBeTruthy();
-    // and the scope of a member is not editable
+    await screen.findByText('Игорь Савин');
+    expect(screen.queryByRole('button', { name: 'Пригласить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Действия:/ })).toBeNull();
+    expect(screen.queryByText('Приглашения')).toBeNull();
+    expect(source.calls).toEqual(['listMembers']);
     cleanup();
-    await team(createFakeTeamSource(), { role: 'admin', unrestrictedScope: false });
-    await openMenu('Действия: Игорь Савин');
-    const item = await screen.findByRole('menuitem', { name: /Изменить окружения/ });
-    expect(item.textContent).toContain('нужен доступ ко всем окружениям');
+    const tokens = createFakeTeamSource();
+    await tokensPage(tokens, { role: 'admin', unrestrictedScope: false });
+    expect(screen.queryByRole('button', { name: 'Новый токен' })).toBeNull();
+    expect(tokens.calls).toEqual([]);
   });
 
   it('shows loading, then an error with a retry that works', async () => {
@@ -169,32 +190,52 @@ describe('T1 members: roles and the list', () => {
 });
 
 describe('a member who created tokens (acceptance 3)', () => {
-  it('warns by name before demoting an admin below admin, and the confirm says so', async () => {
+  it('warns by name before a role drop that loses scopes, and the confirm says so', async () => {
     const source = createFakeTeamSource();
     await team(source);
     await openMenu('Действия: Аня Ковалёва');
     click(await screen.findByRole('menuitem', { name: 'Изменить роль' }));
     const dialog = await screen.findByRole('dialog', { name: 'Роль: Аня Ковалёва' });
     // no change yet: no warning
-    expect(within(dialog).queryByText(/Участник создал/)).toBeNull();
-    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Роль' }), { target: { value: 'engineer' } });
-    expect(await within(dialog).findByText('Участник создал 2 действующих токена')).toBeTruthy();
+    expect(within(dialog).queryByText(/Потеряют права/)).toBeNull();
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Роль' }), { target: { value: 'viewer' } });
+    expect(await within(dialog).findByText('Потеряют права 2 токена участника')).toBeTruthy();
     expect(within(dialog).getByText('GitLab CI · деплои')).toBeTruthy();
     expect(within(dialog).getByText('Terraform')).toBeTruthy();
     click(within(dialog).getByRole('button', { name: 'Понизить всё равно' }));
-    await waitFor(() => { expect(source.members.find((m) => m.user_id === 'u-anya')?.role).toBe('engineer'); });
+    await waitFor(() => { expect(source.members.find((m) => m.user_id === 'u-anya')?.role).toBe('viewer'); });
   });
 
-  it('does not warn for a step that keeps the member an admin, or for a member without tokens', async () => {
+  it('does not warn when the step loses nothing: admin to engineer keeps every write scope; a member without tokens', async () => {
     const source = createFakeTeamSource();
     await team(source);
+    await openMenu('Действия: Аня Ковалёва');
+    click(await screen.findByRole('menuitem', { name: 'Изменить роль' }));
+    let dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Роль' }), { target: { value: 'engineer' } });
+    await waitFor(() => { expect(source.calls).toContain('listTokens'); });
+    expect(within(dialog).queryByText(/Потеряют права/)).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Сохранить' })).toBeTruthy();
+    click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     await openMenu('Действия: Марк Лебедев');
     click(await screen.findByRole('menuitem', { name: 'Изменить роль' }));
-    const dialog = await screen.findByRole('dialog');
+    dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Роль' }), { target: { value: 'viewer' } });
-    expect(within(dialog).queryByText(/Участник создал/)).toBeNull();
-    // nothing of the tokens was even asked for
-    expect(source.calls).not.toContain('listTokens');
+    expect(within(dialog).queryByText(/Потеряют права/)).toBeNull();
+  });
+
+  it('warns before narrowing the environments of a member whose tokens would lose them', async () => {
+    const source = createFakeTeamSource();
+    await team(source);
+    await openMenu('Действия: Аня Ковалёва');
+    click(await screen.findByRole('menuitem', { name: 'Изменить окружения' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Окружения: Аня Ковалёва' });
+    click(within(dialog).getByRole('checkbox', { name: 'Все окружения' }));
+    click(within(dialog).getByRole('checkbox', { name: 'staging' }));
+    expect(await within(dialog).findByText('Потеряют права 2 токена участника')).toBeTruthy();
+    click(within(dialog).getByRole('button', { name: 'Сузить всё равно' }));
+    await waitFor(() => { expect(source.members.find((m) => m.user_id === 'u-anya')?.env_scope).toEqual(['e-prod']); });
   });
 
   it('warns before removing and says how many when the list is long', async () => {
@@ -205,7 +246,7 @@ describe('a member who created tokens (acceptance 3)', () => {
     await openMenu('Действия: Аня Ковалёва');
     click(await screen.findByRole('menuitem', { name: 'Удалить из компании' }));
     const dialog = await screen.findByRole('alertdialog');
-    expect(await within(dialog).findByText('Участник создал 7 действующих токенов')).toBeTruthy();
+    expect(await within(dialog).findByText('Потеряют права 7 токенов участника')).toBeTruthy();
     expect(within(dialog).getByText('и ещё 2')).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Удалить всё равно' })).toBeTruthy();
   });
@@ -222,7 +263,7 @@ describe('a member who created tokens (acceptance 3)', () => {
     click(await screen.findByRole('menuitem', { name: 'Удалить из компании' }));
     const plain = await screen.findByRole('alertdialog');
     await waitFor(() => { expect(within(plain).getByRole('button', { name: 'Удалить' })).toBeTruthy(); });
-    expect(within(plain).queryByText(/Участник создал/)).toBeNull();
+    expect(within(plain).queryByText(/Потеряют права/)).toBeNull();
   });
 });
 
@@ -426,6 +467,55 @@ describe('API tokens', () => {
     click(within(form).getByRole('button', { name: 'Создать токен' }));
     expect(await within(form).findByText('Не удалось выполнить действие. Попробуйте ещё раз.')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Токен создан' })).toBeNull();
+  });
+});
+
+describe('API tokens: the edges', () => {
+  async function fillAndCreate(): Promise<void> {
+    click(await screen.findByRole('button', { name: 'Новый токен' }));
+    const form = await screen.findByRole('dialog', { name: 'Новый токен' });
+    fireEvent.change(within(form).getByLabelText(/Название/), { target: { value: 'X' } });
+    click(within(form).getByRole('checkbox', { name: /deploys:write/ }));
+    click(within(form).getByRole('button', { name: 'Создать токен' }));
+  }
+
+  it('does not lose the token to a stray Escape: it only reminds, "Готово" closes', async () => {
+    await tokensPage(createFakeTeamSource({ tokenValue: 'dz_esc_value_123456' }));
+    await fillAndCreate();
+    const reveal = await screen.findByRole('dialog', { name: 'Токен создан' });
+    fireEvent.keyDown(document.activeElement ?? reveal, { key: 'Escape' });
+    expect(await within(reveal).findByText(/Окно закрывается кнопкой/)).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Токен создан' }).textContent).toContain('dz_esc_value_123456');
+    click(within(reveal).getByRole('button', { name: 'Готово, токен сохранён' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  });
+
+  it('says so when the clipboard refuses', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });
+    await tokensPage(createFakeTeamSource({ tokenValue: 'dz_clip_value_123456' }));
+    await fillAndCreate();
+    const reveal = await screen.findByRole('dialog', { name: 'Токен создан' });
+    click(within(reveal).getByRole('button', { name: 'Копировать' }));
+    expect(await within(reveal).findByText(/Не удалось скопировать/)).toBeTruthy();
+  });
+
+  it('when the answer is lost, refreshes the list and says a token may have been created', async () => {
+    const lost = new ApiError({ code: 'invalid_response', status: 200, message: 'unreadable', mayHaveBeenApplied: true });
+    const source = createFakeTeamSource({ fail: (c) => (c === 'createToken' ? lost : null) });
+    await tokensPage(source);
+    await screen.findByText('Terraform');
+    const before = source.calls.filter((c) => c === 'listTokens').length;
+    await fillAndCreate();
+    expect(await screen.findByText(/токен мог быть создан/)).toBeTruthy();
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'listTokens').length).toBeGreaterThan(before); });
+  });
+
+  it('marks a token whose author left as not working', async () => {
+    const tokens = sampleTokens(Date.now()).map((t, i) => (i === 1 ? { ...t, created_by: null } : t));
+    await tokensPage(createFakeTeamSource({ tokens }));
+    const row = await screen.findByText('Terraform').then((el) => el.closest('tr')!);
+    expect(within(row).getByText('не работает')).toBeTruthy();
+    expect(within(row).getByText(/автор покинул компанию/)).toBeTruthy();
   });
 });
 

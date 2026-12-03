@@ -7,17 +7,16 @@ import { Tag } from '@dozor/ui/tag';
 import { DotsThree } from '@phosphor-icons/react/dist/ssr/DotsThree';
 import { UserPlus } from '@phosphor-icons/react/dist/ssr/UserPlus';
 import { Users } from '@phosphor-icons/react/dist/ssr/Users';
-import { useMemo, useState } from 'react';
-import { useFormat, useSession } from '../../app/public';
+import { useState } from 'react';
+import { useFormat } from '../../app/public';
 import { useActor, useInvites, useMembers, useNow } from './data';
-import { createDefaultSource } from './defaultSource';
+import { useTeamSource } from './useTeamSource';
 import { InviteDialog, ResendDialog, RevokeInviteDialog } from './InviteDialogs';
 import { RemoveDialog, RoleDialog, ScopeDialog } from './MemberDialogs';
 import { messages, type TeamT } from './messages';
 import { QueryState, RoleTag, denialText, useScopeText } from './parts';
 import { canManageTeam, hasMenu, inviteState, memberVerdicts, type MemberVerdicts, type Verdict } from './rules';
 import type { TeamInvite, TeamMember, TeamSource } from './source';
-import { useApi } from '../../app/public';
 import './team.css';
 
 type Dialog =
@@ -36,7 +35,7 @@ function menuEntries(t: TeamT, v: MemberVerdicts, open: (kind: 'role' | 'scope' 
   const item = (id: string, label: string, verdict: Verdict, kind: 'role' | 'scope' | 'remove', danger = false): MenuEntry => ({
     id,
     // an action that is not allowed stays visible with the reason (BUSINESS_LOGIC 1: "disabled with a reason")
-    label: verdict.allowed ? label : `${label} · ${denialText(t, verdict.reason)}`,
+    label: verdict.allowed ? label : t('withReason', { label, reason: denialText(t, verdict.reason) }),
     disabled: !verdict.allowed,
     danger,
     onSelect: () => { open(kind); },
@@ -127,8 +126,8 @@ function InviteRow({ invite, now, onOpen }: { invite: TeamInvite; now: number; o
         <span className="team-sub dz-text-muted"> {expired ? t('inviteExpiredOn', { date: format.date(invite.expires_at) }) : t('inviteExpiresOn', { date: format.date(invite.expires_at) })}</span>
       </Td>
       <Td className="team-actions team-actions-row">
-        <Button variant="ghost" aria-label={`${t('inviteResend')}: ${invite.email}`} onClick={() => { onOpen({ kind: 'resend', invite }); }}>{t('inviteResend')}</Button>
-        <Button variant="ghost" aria-label={`${t('inviteRevoke')}: ${invite.email}`} onClick={() => { onOpen({ kind: 'revoke', invite }); }}>{t('inviteRevoke')}</Button>
+        <Button variant="ghost" aria-label={t('inviteResendFor', { email: invite.email })} onClick={() => { onOpen({ kind: 'resend', invite }); }}>{t('inviteResend')}</Button>
+        <Button variant="ghost" aria-label={t('inviteRevokeFor', { email: invite.email })} onClick={() => { onOpen({ kind: 'revoke', invite }); }}>{t('inviteRevoke')}</Button>
       </Td>
     </tr>
   );
@@ -171,7 +170,7 @@ function InvitesSection({ source, onOpen }: { source: TeamSource; onOpen: (dialo
   );
 }
 
-/** T1 and T2. `source` is the explicit parameter of the data (a test or the demo brings a fake, the app brings the HTTP source). */
+/** T1 members and their invites. `source` is the explicit parameter of the data (a test or the demo brings a fake, the app brings the HTTP source). */
 export function TeamView({ source }: { source: TeamSource }) {
   const t = messages.useT();
   const actor = useActor();
@@ -223,9 +222,6 @@ export function TeamView({ source }: { source: TeamSource }) {
 }
 
 export default function TeamPage() {
-  const api = useApi();
-  const { company } = useSession();
-  const orgId = company?.id ?? '';
-  const source = useMemo(() => createDefaultSource(api, orgId), [api, orgId]);
-  return <TeamView source={source} />;
+  const source = useTeamSource();
+  return source === null ? null : <TeamView source={source} />;
 }

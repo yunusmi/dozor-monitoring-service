@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { validateBundle } from '../../app/i18n/messages';
 import { SAMPLE_MEMBERS, sampleInvites, sampleTokens, ME } from './fake';
 import { messages } from './messages';
-import { ROLE_ORDER, canManageTeam, demotionNeedsTokenCheck, emailProblem, hasMenu, inviteState, mayGrantAllEnvironments, memberVerdicts, tokensOf, type Actor } from './rules';
+import { ROLE_ORDER, canManageTeam, emailProblem, hasMenu, inviteState, memberVerdicts, recordOf, tokensAffected, type Actor } from './rules';
 import { API_TOKEN_SCOPES as UI_SCOPES } from './source';
 
 const NOW = Date.parse('2026-12-03T10:00:00Z');
@@ -29,10 +29,13 @@ describe('who may manage the team (BUSINESS_LOGIC 1, deny by default)', () => {
     expect(canManageTeam(actor(role))).toBe(ok);
   });
 
-  it('gives a limited admin no right to grant every environment', () => {
-    expect(mayGrantAllEnvironments(actor('admin', { unrestrictedScope: false }))).toBe(false);
-    expect(mayGrantAllEnvironments(actor('admin'))).toBe(true);
-    expect(mayGrantAllEnvironments(actor('viewer'))).toBe(false);
+  it('gives a limited admin nothing: members, roles and tokens are company-level (Q-39 item 11)', () => {
+    const limited = actor('admin', { userId: 'u-anya', unrestrictedScope: false });
+    expect(canManageTeam(limited)).toBe(false);
+    expect(canManageTeam(actor('owner', { unrestrictedScope: false }))).toBe(false);
+    const v = memberVerdicts(limited, byId('u-igor'), SAMPLE_MEMBERS);
+    expect(v.changeRole.allowed || v.changeScope.allowed || v.remove.allowed).toBe(false);
+    expect(hasMenu(v)).toBe(false);
   });
 
   it('offers a viewer, an engineer and an unknown role nothing', () => {
@@ -59,15 +62,19 @@ describe('who may manage the team (BUSINESS_LOGIC 1, deny by default)', () => {
     expect(hasMenu(v)).toBe(false);
   });
 
-  it('keeps the last owner: no demotion, no removal; with two owners the other may go', () => {
+  it('never offers a role change or a limited scope on an owner (ownership is a transfer)', () => {
     const second = { ...byId('u-anya'), role: 'owner' };
     const two = SAMPLE_MEMBERS.map((m) => (m.user_id === 'u-anya' ? second : m));
-    const asSecond = actor('owner', { userId: 'u-anya' });
-    expect(memberVerdicts(asSecond, byId(ME), two).remove.allowed).toBe(true);
-    const lastOwnerList = SAMPLE_MEMBERS;
-    // an owner looking at the only owner is themselves; a second actor of the owner role cannot exist, so test the rule by role
-    const v = memberVerdicts(actor('owner', { userId: 'someone' }), byId(ME), lastOwnerList);
-    expect(v.changeRole).toEqual({ allowed: false, reason: 'lastOwner' });
+    const v = memberVerdicts(actor('owner'), second, two);
+    expect(v.changeRole).toEqual({ allowed: false, reason: 'ownerRole' });
+    expect(v.changeScope).toEqual({ allowed: false, reason: 'ownerScope' });
+    // with two owners the other may still be removed
+    expect(v.remove.allowed).toBe(true);
+    expect(hasMenu(v)).toBe(true);
+  });
+
+  it('keeps the last owner from removal', () => {
+    const v = memberVerdicts(actor('owner', { userId: 'someone' }), byId(ME), SAMPLE_MEMBERS);
     expect(v.remove).toEqual({ allowed: false, reason: 'lastOwner' });
   });
 
@@ -76,11 +83,6 @@ describe('who may manage the team (BUSINESS_LOGIC 1, deny by default)', () => {
     expect(memberVerdicts(actor('owner', { userId: 'x' }), odd, SAMPLE_MEMBERS).remove).toEqual({ allowed: false, reason: 'unknownRole' });
   });
 
-  it('keeps a limited admin from changing environment scope', () => {
-    const v = memberVerdicts(actor('admin', { userId: 'u-anya', unrestrictedScope: false }), byId('u-igor'), SAMPLE_MEMBERS);
-    expect(v.changeScope).toEqual({ allowed: false, reason: 'scope' });
-    expect(v.changeRole.allowed).toBe(true);
-  });
 });
 
 describe('invites', () => {
@@ -96,6 +98,7 @@ describe('invites', () => {
     expect(p('   ')).toBe('empty');
     expect(p('nobody')).toBe('invalid');
     expect(p('a@b')).toBe('invalid');
+    expect(p('a..b@c.de')).toBe('invalid');
     expect(p('a b@c.de')).toBe('invalid');
     expect(p(`${'x'.repeat(250)}@a.bc`)).toBe('invalid');
     expect(p('IGOR@padelapp.club')).toBe('duplicateMember');
@@ -106,18 +109,36 @@ describe('invites', () => {
   });
 });
 
-describe('tokens of a member', () => {
+describe('tokens of a member (tokenRights of @dozor/core)', () => {
   const tokens = sampleTokens(NOW);
-  it('lists the active tokens the member created', () => {
-    expect(tokensOf('u-anya', tokens, NOW).map((t) => t.id)).toEqual(['tok-ci', 'tok-tf']);
-    expect(tokensOf('nobody', tokens, NOW)).toEqual([]);
+  const ids = (list: { id: string }[]) => list.map((t) => t.id);
+  const anya = byId('u-anya');
+
+  it('warns when a removal leaves tokens with no creator and so no rights', () => {
+    expect(ids(tokensAffected('u-anya', tokens, recordOf(anya), null, NOW))).toEqual(['tok-ci', 'tok-tf']);
+    expect(tokensAffected('nobody', tokens, recordOf(anya), null, NOW)).toEqual([]);
     const expired = tokens.map((t) => ({ ...t, expires_at: '2026-01-01T00:00:00Z' }));
-    expect(tokensOf('u-anya', expired, NOW)).toEqual([]);
+    expect(tokensAffected('u-anya', expired, recordOf(anya), null, NOW)).toEqual([]);
   });
-  it('asks for the check when a member leaves the administrators', () => {
-    expect(demotionNeedsTokenCheck('admin', 'engineer')).toBe(true);
-    expect(demotionNeedsTokenCheck('owner', 'viewer')).toBe(true);
-    expect(demotionNeedsTokenCheck('admin', 'admin')).toBe(false);
-    expect(demotionNeedsTokenCheck('engineer', 'viewer')).toBe(false);
+
+  it('warns when a role drop loses scopes, not when it loses none', () => {
+    // an admin to an engineer keeps deploys/services/checks writes: nothing lost
+    expect(tokensAffected('u-anya', tokens, recordOf(anya), { role: 'engineer', envScope: null }, NOW)).toEqual([]);
+    // to a viewer every write scope goes
+    expect(ids(tokensAffected('u-anya', tokens, recordOf(anya), { role: 'viewer', envScope: null }, NOW))).toEqual(['tok-ci', 'tok-tf']);
+  });
+
+  it('warns when narrowing the environments cuts into a token', () => {
+    const before = { role: 'admin', envScope: null };
+    // tok-tf has no scope of its own: it follows the creator, so narrowing cuts it; tok-ci is limited to prod+staging
+    expect(ids(tokensAffected('u-anya', tokens, before, { role: 'admin', envScope: ['e-prod'] }, NOW))).toEqual(['tok-ci', 'tok-tf']);
+    expect(tokensAffected('u-anya', tokens, before, { role: 'admin', envScope: ['e-prod', 'e-stage'] }, NOW).map((t) => t.id)).toEqual(['tok-tf']);
+    // widening loses nothing
+    expect(tokensAffected('u-anya', tokens, { role: 'admin', envScope: ['e-prod'] }, before, NOW)).toEqual([]);
+  });
+
+  it('ignores a token that already has no rights', () => {
+    const dead = tokens.map((t) => ({ ...t, scopes: [] }));
+    expect(tokensAffected('u-anya', dead, recordOf(anya), null, NOW)).toEqual([]);
   });
 });

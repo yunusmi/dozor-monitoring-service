@@ -8,10 +8,12 @@ export default defineFeature({
   id: 'team',
   i18n: [messages],
   routes: [
-    // every member sees the list; changing it is offered to owner and admin only (the server decides again)
-    { id: 'team.members', path: MEMBERS_PATH, access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('membersTitle'), component: () => import('./TeamPage') },
-    // tokens are an administrator's tool: nobody else may open the screen
-    { id: 'team.tokens', path: TOKENS_PATH, access: { kind: 'role', minRole: 'admin' }, title: messages.ref('tokensTitle'), component: () => import('./TokensPage') },
+    // Members, roles and tokens are company-level (rbac.ts members.manage, roles.manage, tokens.manage): a member limited to some
+    // environments gets none of them. Q-57 (who may SEE the members) is open; until it is answered the list is company-level too,
+    // like everything else rbac.ts keeps under `view`. Deny by default.
+    { id: 'team.members', path: MEMBERS_PATH, access: { kind: 'role', minRole: 'viewer', unrestrictedScope: true }, title: messages.ref('membersTitle'), component: () => import('./TeamPage') },
+    // tokens are an administrator's tool, without an environment restriction: nobody else may open the screen
+    { id: 'team.tokens', path: TOKENS_PATH, access: { kind: 'role', minRole: 'admin', unrestrictedScope: true }, title: messages.ref('tokensTitle'), component: () => import('./TokensPage') },
   ],
   navigation: [
     { id: 'team.members', section: 'settings', label: messages.ref('navMembers'), icon: Users, to: MEMBERS_PATH, order: 40 },

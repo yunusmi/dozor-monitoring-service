@@ -30,7 +30,8 @@ export function denialText(t: TeamT, reason: Denial): string {
     case 'self': return t('denySelf');
     case 'ownerOnly': return t('denyOwnerOnly');
     case 'lastOwner': return t('denyLastOwner');
-    case 'scope': return t('denyScope');
+    case 'ownerRole': return t('denyOwnerRole');
+    case 'ownerScope': return t('denyOwnerScope');
     case 'role':
     case 'unknownRole': return t('denyRole');
   }
@@ -76,12 +77,17 @@ export function actionErrorText(t: TeamT, error: unknown): string {
   return isApiError(error, 'forbidden') ? t('actionForbidden') : t('actionFailed');
 }
 
-export function ActionError({ error }: { error: unknown }) {
+/** The answer was lost or unreadable: the action may have happened. */
+export function mayHaveBeenApplied(error: unknown): boolean {
+  return isApiError(error) && (error.mayHaveBeenApplied || error.code === 'invalid_response');
+}
+
+/** `maybe`: what to say when the outcome is unknown (the default asks to check the list). */
+export function ActionError({ error, maybe }: { error: unknown; maybe?: string | undefined }) {
   const t = messages.useT();
   if (error === null || error === undefined) return null;
-  return (
-    <Banner tone="problem" announce="assertive" icon={<WarningCircle size={18} />} title={actionErrorText(t, error)} className="team-dialog-banner" />
-  );
+  const text = mayHaveBeenApplied(error) ? (maybe ?? t('maybeApplied')) : actionErrorText(t, error);
+  return <Banner tone="problem" announce="assertive" icon={<WarningCircle size={18} />} title={text} className="team-dialog-banner" />;
 }
 
 // ---- dialogs ---------------------------------------------------------------------------------------------------------------
@@ -164,13 +170,11 @@ export function FormDialog({ title, children, submitLabel, onSubmit, onClose, bu
 export interface ScopePickerProps {
   value: EnvScope;
   onChange: (value: EnvScope) => void;
-  /** May the choice be "every environment"? Not for a member who does not have it themselves. */
-  allowAll: boolean;
   error?: string | undefined;
 }
 
 /** "Все окружения" or a chosen set. Groups of checkboxes in a fieldset: keyboard and screen readers get the native behaviour. */
-export function ScopePicker({ value, onChange, allowAll, error }: ScopePickerProps) {
+export function ScopePicker({ value, onChange, error }: ScopePickerProps) {
   const t = messages.useT();
   const { company } = useSession();
   const envs = company?.environments ?? [];
@@ -186,11 +190,7 @@ export function ScopePicker({ value, onChange, allowAll, error }: ScopePickerPro
   return (
     <fieldset className="team-fieldset" aria-describedby={error === undefined ? undefined : errorId}>
       <legend>{t('scopeLegend')}</legend>
-      {allowAll ? (
-        <Checkbox label={t('scopeAllLabel')} checked={all} onChange={(e) => { onChange(e.target.checked ? null : envs.map((x) => x.id)); }} />
-      ) : (
-        <p className="team-hint dz-text-muted">{t('scopeLimitedHint')}</p>
-      )}
+      <Checkbox label={t('scopeAllLabel')} checked={all} onChange={(e) => { onChange(e.target.checked ? null : envs.map((x) => x.id)); }} />
       {envs.map((env) => (
         <Checkbox key={env.id} label={env.name} checked={all || chosen.has(env.id)} disabled={all} onChange={(e) => { toggle(env.id, e.target.checked); }} />
       ))}
@@ -202,12 +202,6 @@ export function ScopePicker({ value, onChange, allowAll, error }: ScopePickerPro
       )}
     </fieldset>
   );
-}
-
-/** The scope a new invite or token starts with: everything for a member who has everything, else all they can see. */
-export function useDefaultScope(unrestricted: boolean): EnvScope {
-  const { company } = useSession();
-  return unrestricted ? null : (company?.environments ?? []).map((e) => e.id);
 }
 
 /** A link to another screen of the panel: a real anchor (open in a new tab works), the click goes through the router. */

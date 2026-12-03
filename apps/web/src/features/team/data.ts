@@ -27,9 +27,9 @@ export function useNow(): number {
 
 export type TeamResource = 'members' | 'invites' | 'api-tokens';
 
-export function useMembers(source: TeamSource) {
+export function useMembers(source: TeamSource, enabled = true) {
   const scope = useTeamScope();
-  return useQuery({ queryKey: queryKey(scope, 'members'), queryFn: ({ signal }) => source.listMembers(signal) });
+  return useQuery({ queryKey: queryKey(scope, 'members'), queryFn: ({ signal }) => source.listMembers(signal), enabled });
 }
 
 /** `enabled`: the invites and the tokens are for administrators; nobody else asks (the server would answer 403). */

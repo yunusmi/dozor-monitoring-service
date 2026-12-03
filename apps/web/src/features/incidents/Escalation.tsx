@@ -13,6 +13,8 @@ export interface EscalationCardProps {
   /** Called ONCE when the countdown reaches zero: the server escalates, the screen only re-reads (source.ts, item 8). */
   readonly onDue: () => void;
   /** The escalate button that lives in this card on a phone (the wide layout keeps it in the header). */
+  /** The viewer may escalate by hand; false (a viewer, a limited member out of scope) makes the hint of a cancelled escalation neutral. Default true. */
+  readonly canEscalate?: boolean;
   readonly escalate?: { readonly onClick: () => void; readonly busy: boolean } | undefined;
 }
 
@@ -21,7 +23,7 @@ export interface EscalationCardProps {
  * Accessibility: the number is a `role="timer"` (not live: it is never announced every second). What a screen reader gets is the
  * fixed time ("next level at 03:17") and ONE polite message when the time runs out.
  */
-export function EscalationCard({ incident, onDue, escalate }: EscalationCardProps) {
+export function EscalationCard({ incident, onDue, escalate, canEscalate = true }: EscalationCardProps) {
   const t = messages.useT();
   const f = useFormat();
   const labelId = useId();
@@ -45,7 +47,7 @@ export function EscalationCard({ incident, onDue, escalate }: EscalationCardProp
   let main: string;
   let hint: string;
   let tick = false;
-  if (incident.status === 'acknowledged') { main = t('escCancelled'); hint = t('escCancelledHint'); }
+  if (incident.status === 'acknowledged') { main = t('escCancelled'); hint = t(canEscalate ? 'escCancelledHint' : 'escCancelledHintPlain'); }
   else if (incident.status === 'resolved') { main = t('escStopped'); hint = t('escStoppedHint'); }
   else if (!triggered) { main = t('escUnknown'); hint = ''; }
   else if (remaining === null) { main = t('escNone'); hint = incident.escalated ? t('escEscalated') : t('escNoneHint'); }

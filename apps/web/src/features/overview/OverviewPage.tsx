@@ -1,0 +1,232 @@
+import { Banner } from '@dozor/ui/banner';
+import { Button, IconButton } from '@dozor/ui/button';
+import { KpiCard } from '@dozor/ui/kpi-card';
+import { StatusDot } from '@dozor/ui/status-dot';
+import { Table, Td, Th } from '@dozor/ui/table';
+import { Tag } from '@dozor/ui/tag';
+import { UptimeBars } from '@dozor/ui/uptime-bars';
+import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
+import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
+import { Link } from '@tanstack/react-router';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { ErrorScreen, hasRole, isApiError, ListEmpty, OfflineBanner, useApi, useFormat, useLayout, useOpenPalette, useSession } from '../../app/public';
+import { messages } from './messages';
+import { countDays, dotOf, floorPct, incidentPath, primaryIncident, sortServices, STATE_LABEL } from './present';
+import { createHttpOverviewSource, type OverviewIncident, type OverviewService, type OverviewSource } from './source';
+import { useOverview } from './useOverview';
+import './overview.css';
+
+function useBrowserOnline(): boolean {
+  return useSyncExternalStore(
+    (cb) => { window.addEventListener('online', cb); window.addEventListener('offline', cb); return () => { window.removeEventListener('online', cb); window.removeEventListener('offline', cb); }; },
+    () => navigator.onLine,
+    () => true,
+  );
+}
+
+type T = ReturnType<typeof messages.useT>;
+
+function duration(t: T, startedAt: string, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 60_000));
+  if (minutes < 1) return t('durLess');
+  if (minutes < 60) return t('durMin', { minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t('durHour', { hours, minutes: minutes % 60 });
+  return t('durDay', { days: Math.floor(hours / 24), hours: hours % 24 });
+}
+
+function mtta(t: T, seconds: number | null): string {
+  if (seconds === null) return t('openSubNone');
+  const s = Math.round(seconds);
+  const minutes = Math.floor(s / 60);
+  let value: string;
+  if (minutes >= 60) value = t('mttaHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+  else if (minutes === 0) value = t('mttaSec', { seconds: s });
+  else value = s % 60 === 0 ? t('mttaMin', { minutes }) : t('mttaMinSec', { minutes, seconds: s % 60 });
+  return t('openSub', { value });
+}
+
+function useUptimeText() {
+  const f = useFormat();
+  const t = messages.useT();
+  return (pct: number | null): string => {
+    if (pct === null) return t('noValue');
+    const v = floorPct(pct);
+    return `${f.number(v, { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}%`;
+  };
+}
+
+function IncidentBanner({ incidents, now, narrow }: { incidents: readonly OverviewIncident[]; now: number; narrow: boolean }) {
+  const t = messages.useT();
+  const main = primaryIncident(incidents);
+  if (main === null) return null;
+  const length = duration(t, main.startedAt, now);
+  const parts = [
+    narrow ? null : t('bannerMeta', { number: main.number, duration: length }),
+    main.cause === null ? null : t('bannerCause', { cause: main.cause }),
+    main.status === 'acknowledged' ? (main.ackedByName === null ? t('bannerAckedNoName') : t('bannerAcked', { name: main.ackedByName })) : t('bannerNotAcked'),
+  ].filter((p): p is string => p !== null);
+  const more = incidents.length - 1;
+  return (
+    <Banner
+      tone="problem"
+      icon={<StatusDot status="problem" pulse label={t('stateCritical')} />}
+      title={narrow ? <><span className="overview-kicker">{t('bannerKicker', { duration: length })}</span><span className="overview-banner-title">{main.title}</span></> : main.title}
+      action={<Link to={incidentPath(main)} className="dz-btn dz-btn-secondary overview-open">{narrow ? t('openIncidentNumber', { number: main.number }) : t('openIncident')}</Link>}
+    >
+      {parts.join(' · ')}
+      {more > 0 && <> · <Link to="/incidents" className="overview-more">{t('bannerMore', { count: more })}</Link></>}
+    </Banner>
+  );
+}
+
+function NameCell({ s, t }: { s: OverviewService; t: T }) {
+  const problem = s.state === 'critical' || s.state === 'warning';
+  return (
+    <span className="overview-service">
+      <StatusDot status={dotOf(s.state)} label={t(STATE_LABEL[s.state])} />
+      <span className="overview-service-text">
+        <Link to={`/services/${encodeURIComponent(s.id)}`} className={problem ? 'overview-name overview-name-problem' : 'overview-name'}>{s.name}</Link>
+        {s.where !== null && <span className="overview-where">{s.where}</span>}
+      </span>
+    </span>
+  );
+}
+
+function Bars({ s, t, size }: { s: OverviewService; t: T; size: 'md' | 'lg' }) {
+  const days = useMemo(() => s.days.map((state) => ({ state })), [s.days]);
+  return <UptimeBars days={days} size={size} label={t('daysLabel', { down: countDays(s.days, 'down'), degraded: countDays(s.days, 'degraded') })} />;
+}
+
+function ServiceList({ rows, layout, t }: { rows: readonly OverviewService[]; layout: 'wide' | 'rail' | 'narrow'; t: T }) {
+  const uptime = useUptimeText();
+  const format = useFormat();
+  if (layout === 'narrow') {
+    // W2: a table becomes cards
+    return (
+      <ul className="overview-cards" aria-label={t('servicesList')}>
+        {rows.map((s) => (
+          <li key={s.id} className="overview-card">
+            <div className="overview-card-head">
+              <NameCell s={s} t={t} />
+              <span className={s.state === 'critical' ? 'overview-uptime overview-name-problem' : 'overview-uptime'}>{uptime(s.uptimePct)}</span>
+            </div>
+            <div className="overview-card-bars"><Bars s={s} t={t} size="md" /></div>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const wide = layout === 'wide';
+  return (
+    <Table caption={t('servicesCaption')} className="overview-table">
+      <thead>
+        <tr>
+          <Th>{t('colService')}</Th>
+          {wide && <Th>{t('colChecks')}</Th>}
+          <Th>{t('colDays')}</Th>
+          {wide && <Th numeric>{t('colP95')}</Th>}
+          <Th numeric>{t('colUptime')}</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((s) => (
+          <tr key={s.id}>
+            <Td><NameCell s={s} t={t} /></Td>
+            {wide && <Td><span className="overview-kinds">{s.checkKinds.map((k) => <Tag key={k} variant="neutral">{k}</Tag>)}</span></Td>}
+            <Td className="overview-bars-cell"><Bars s={s} t={t} size="lg" /></Td>
+            {wide && <Td numeric>{s.p95Ms === null ? t('noValue') : t('ms', { value: format.number(Math.round(s.p95Ms)) })}</Td>}
+            <Td numeric className={s.state === 'critical' ? 'overview-name-problem' : undefined}>{uptime(s.uptimePct)}</Td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
+/** The screen A1 (W1 on a tablet, W2 on a phone). `source` is the explicit parameter of the API; `now` is injectable for tests. */
+export function OverviewView({ source, now }: { source: OverviewSource; now?: () => number }) {
+  const t = messages.useT();
+  const f = useFormat();
+  const layout = useLayout();
+  const { company } = useSession();
+  const openPalette = useOpenPalette();
+  const uptime = useUptimeText();
+  const query = useOverview(source);
+  const online = useBrowserOnline();
+  // the duration of the incident is recomputed on every refresh of the data, not every second (no live region reads it)
+  const clock = now ?? Date.now;
+
+  const canAdd = hasRole(company?.role, 'engineer');
+  const narrow = layout === 'narrow';
+  const data = query.data;
+  const rows = useMemo(() => (data === undefined ? [] : sortServices(data.services)), [data]);
+  const retry = (): void => { void query.refetch(); };
+
+  let body;
+  if (data === undefined && query.isError && isApiError(query.error, 'forbidden')) body = <ErrorScreen kind="forbidden" />;
+  else if (data === undefined && query.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={retry} />;
+  else if (data === undefined) body = <p role="status" className="overview-quiet dz-text-muted">{t('loading')}</p>;
+  else {
+    const k = data.kpis;
+    body = (
+      <>
+        {query.isError && online && (
+          <Banner tone="notice" announce="polite" title={t('staleTitle')} action={<Button variant="ghost" onClick={retry}>{t('staleRetry')}</Button>}>
+            {t('staleText', { time: f.time(data.asOf) })}
+          </Banner>
+        )}
+        <section className="overview-kpis" aria-label={t('kpiLabel')}>
+          <KpiCard label={t('okLabel')} value={t('okValue', { ok: k.servicesOk, total: k.servicesTotal })} sub={t('okSub', { count: k.checksTotal })} />
+          <KpiCard label={t('openLabel')} value={String(data.incidents.length)} sub={mtta(t, k.mttaSeconds)} tone={data.incidents.length > 0 ? 'problem' : 'neutral'} />
+          <KpiCard label={t('sslLabel')} value={String(k.sslExpiring)} sub={t('sslSub')} />
+          <KpiCard label={t('uptimeLabel')} value={uptime(k.uptime30dPct)} sub={k.sloTargetPct === null ? undefined : t('uptimeSub', { value: f.number(k.sloTargetPct, { maximumFractionDigits: 2 }) })} />
+        </section>
+        <IncidentBanner incidents={data.incidents} now={clock()} narrow={narrow} />
+        {rows.length === 0 ? <ListEmpty kind="services" /> : <ServiceList rows={rows} layout={layout} t={t} />}
+      </>
+    );
+  }
+
+  return (
+    <div className="overview-page">
+      <div className="overview-head">
+        <h1 className={narrow ? 'dz-sr-only' : 'overview-title'}>{t('title')}</h1>
+        {!narrow && (
+          <div className="overview-actions">
+            {layout === 'rail'
+              ? <IconButton variant="ghost" icon={<MagnifyingGlass size={18} aria-hidden="true" />} label={t('search')} onClick={openPalette} />
+              : <Button variant="ghost" icon={<MagnifyingGlass size={16} aria-hidden="true" />} onClick={openPalette}>{t('search')}</Button>}
+            {canAdd && (
+              <Link to={layout === 'wide' ? '/checks/new' : '/services/new'} className="dz-btn dz-btn-primary">
+                <Plus size={16} aria-hidden="true" />{layout === 'wide' ? t('addCheck') : t('addService')}
+              </Link>
+            )}
+          </div>
+        )}
+      </div>
+      <OfflineBanner dataAt={data?.asOf} onRetry={retry} />
+      {body}
+    </div>
+  );
+}
+
+/** In `vite --mode demo` (development only) the screen runs on the fake source: there is no server yet. */
+function useDemoSource(): OverviewSource | null {
+  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const [source, setSource] = useState<OverviewSource | null>(null);
+  useEffect(() => {
+    if (!demo) return;
+    void import('./fake').then((m) => { setSource(m.createFakeOverviewSource(m.SAMPLE_OVERVIEW)); });
+  }, [demo]);
+  return source;
+}
+
+export default function OverviewPage() {
+  const api = useApi();
+  const http = useMemo(() => createHttpOverviewSource(api), [api]);
+  const demo = useDemoSource();
+  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  if (demoMode && demo === null) return null;
+  return <OverviewView source={demo ?? http} />;
+}

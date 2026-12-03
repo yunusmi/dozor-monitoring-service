@@ -12,12 +12,12 @@ import { FAKE_ENVS } from './fake';
 import type { ServicesSource } from './source';
 
 const probeMessages = defineMessages('svc-probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
-const holder: { source: ServicesSource | null } = { source: null };
+const holder: { source: ServicesSource | null; now?: Date | undefined } = { source: null };
 
 function One() {
   const params: unknown = useParams({ strict: false });
   const serviceId = typeof params === 'object' && params !== null && 'serviceId' in params && typeof params.serviceId === 'string' ? params.serviceId : null;
-  return holder.source === null || serviceId === null ? null : <ServiceView source={holder.source} serviceId={serviceId} />;
+  return holder.source === null || serviceId === null ? null : <ServiceView source={holder.source} serviceId={serviceId} {...(holder.now === undefined ? {} : { now: holder.now })} />;
 }
 
 const loaders: ModuleLoaders = {
@@ -41,10 +41,13 @@ export interface Member {
   unrestrictedScope?: boolean;
   locale?: 'ru' | 'en';
   environments?: readonly SessionEnvironment[];
+  /** The clock of the service page (default: real time). */
+  now?: Date | undefined;
 }
 
 export function renderServices(source: ServicesSource, member: Member, path: string, options: TestAppOptions = {}) {
   holder.source = source;
+  holder.now = member.now;
   const extra = { unrestrictedScope: member.unrestrictedScope ?? true, environments: member.environments ?? FAKE_ENVS.map((e) => ({ id: e.id, key: e.key, name: e.key })) };
   const base = snapshotWithRole(member.role, extra);
   const snapshot = member.locale === undefined ? base : { ...base, user: { ...base.user, locale: member.locale } };

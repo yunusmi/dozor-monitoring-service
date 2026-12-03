@@ -78,6 +78,14 @@ object ApiPaths {
     /** ASSUMPTION: not in packages/contracts yet. Body `{refresh_token}`, answers like a session. */
     const val REFRESH = "/api/v1/auth/refresh"
 
+    const val INCIDENTS = "/api/v1/incidents"
+
+    /** `/api/v1/incidents/{id}[/suffix]`. The id comes from the server (or a stored queue file): anything but a plain id is refused. */
+    fun incident(id: String, suffix: String = ""): String {
+        require(Regex("^[A-Za-z0-9-]{1,64}$").matches(id)) { "bad incident id" }
+        return "$INCIDENTS/$id$suffix"
+    }
+
     /** ASSUMPTION: not in packages/contracts yet. Body `{refresh_token}` is the credential (no Bearer: the local tokens are gone when this is sent), answers 204. */
     const val LOGOUT = "/api/v1/auth/logout"
 }

@@ -1,0 +1,89 @@
+package dev.dozor.incidents
+
+import dev.dozor.core.api.ApiClient
+import dev.dozor.core.api.ApiErrorCode
+import dev.dozor.core.api.ApiException
+import dev.dozor.core.api.ApiPaths
+import dev.dozor.incidents.queue.QueuedAction
+
+/**
+ * The incidents API as the app sees it. Implementations: [HttpIncidentsSource] (the backend) and, in the `demo` flavor
+ * only, `FakeIncidentsSource`. Every failure is an [ApiException].
+ */
+interface IncidentsSource {
+    /** `GET /incidents`. [userId] is the signed-in user (the "mine" filter). */
+    suspend fun list(filter: IncidentFilter, userId: String, cursor: String?): IncidentPage
+
+    /** `GET /incidents/{id}`: the incident with its timeline. */
+    suspend fun get(id: String): IncidentDetail
+
+    /**
+     * Performs one action with the idempotency key of [action]. A 2xx is success whatever the body holds.
+     * Throws [ApiException] otherwise.
+     */
+    suspend fun send(action: QueuedAction)
+}
+
+class HttpIncidentsSource(private val api: ApiClient) : IncidentsSource {
+
+    override suspend fun list(filter: IncidentFilter, userId: String, cursor: String?): IncidentPage =
+        when (filter) {
+            IncidentFilter.OPEN -> {
+                // The contract takes one status per query, so "open" is two queries merged, newest first.
+                // ASSUMPTION: the first page (100 each) is enough for open incidents; there is no cursor for this view.
+                val triggered = page(mapOf("status" to IncidentStatus.TRIGGERED.wire, "limit" to "100"))
+                val acked = page(mapOf("status" to IncidentStatus.ACKNOWLEDGED.wire, "limit" to "100"))
+                IncidentPage(sortNewestFirst(triggered.items + acked.items), null)
+            }
+            IncidentFilter.MINE -> page(withCursor(mapOf("assignee" to userId, "limit" to PAGE_SIZE), cursor))
+            IncidentFilter.ALL -> page(withCursor(mapOf("limit" to PAGE_SIZE), cursor))
+        }
+
+    override suspend fun get(id: String): IncidentDetail =
+        api.get(ApiPaths.incident(id), ApiIncidentDetail.serializer()).toDomain()
+
+    override suspend fun send(action: QueuedAction) {
+        val path = ApiPaths.incident(action.incidentId, "/" + pathOf(action.kind))
+        val key = action.key
+        when (action.kind) {
+            IncidentAction.ACK -> api.postUnit(path, AckBody(ActionSource.ANDROID.wire), AckBody.serializer(), idempotencyKey = key)
+            IncidentAction.ESCALATE, IncidentAction.RESOLVE -> api.postEmptyUnit(path, idempotencyKey = key)
+            IncidentAction.SNOOZE -> {
+                val minutes = action.minutes
+                if (minutes == null || minutes !in 1..MAX_SNOOZE_MINUTES) throw ApiException(ApiErrorCode.VALIDATION_FAILED)
+                api.postUnit(path, SnoozeBody(minutes), SnoozeBody.serializer(), idempotencyKey = key)
+            }
+            IncidentAction.NOTE -> {
+                val text = action.text
+                if (text.isNullOrBlank() || text.length > MAX_NOTE_LENGTH) throw ApiException(ApiErrorCode.VALIDATION_FAILED)
+                api.postUnit(path, NoteBody(text), NoteBody.serializer(), idempotencyKey = key)
+            }
+        }
+    }
+
+    private suspend fun page(query: Map<String, String>): IncidentPage {
+        val answer = api.get(ApiPaths.INCIDENTS, ApiIncidentPage.serializer(), query)
+        return IncidentPage(answer.items.map { it.toDomain() }, answer.nextCursor)
+    }
+
+    private fun withCursor(query: Map<String, String>, cursor: String?): Map<String, String> =
+        if (cursor.isNullOrEmpty()) query else query + ("cursor" to cursor)
+
+    companion object {
+        private const val PAGE_SIZE = "50"
+        const val MAX_SNOOZE_MINUTES = 1440
+        const val MAX_NOTE_LENGTH = 4000
+
+        /** Path segment of each action (`POST /incidents/{id}/<segment>`); the note's is `notes` (plural), as in the contract. */
+        fun pathOf(kind: IncidentAction): String = when (kind) {
+            IncidentAction.ACK -> "ack"
+            IncidentAction.ESCALATE -> "escalate"
+            IncidentAction.SNOOZE -> "snooze"
+            IncidentAction.NOTE -> "notes"
+            IncidentAction.RESOLVE -> "resolve"
+        }
+
+        fun sortNewestFirst(items: List<Incident>): List<Incident> =
+            items.sortedWith(compareByDescending<Incident> { it.startedAtMillis ?: Long.MIN_VALUE }.thenByDescending { it.number })
+    }
+}

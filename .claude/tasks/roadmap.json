@@ -224,7 +224,7 @@
     },
     {
       "id": "Q-37",
-      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted? Minimum coverage for a forecast?",
+      "text": "SLO: rolling forecast horizon, minimum sample for a burn alert, maintenance incidents in MTTA/MTTR, 100% target, SLO of the kind 29 of 30 Also: are SLO targets allowed whose burn alert can never fire? How is downtime inside a partly observed bucket counted? Minimum coverage for a forecast? [T-081 assumed for the web until answered: MIN_BURN_EVENTS = 10; analytics night 22:00-08:00, noisy = 3 or more alerts, maintenance incidents excluded]",
       "status": "open"
     },
     {
@@ -384,6 +384,11 @@
       "id": "Q-66",
       "status": "open",
       "text": "Mobile critical alert screen (B1, T-101): who gets the full-screen alert inside the app: only the person on call for the incident (and escalation targets), or every signed-in member who can see it? Should a dismissed alert stay dismissed across relaunches?"
+    },
+    {
+      "id": "Q-67",
+      "status": "open",
+      "text": "Custom domains of status pages (T-092 review): only subdomains (status.example.com, CNAME to pages.dozor.dev), or also apex domains (example.com) through ALIAS/ANAME or A records? Should Cyrillic domains (.рф, punycode TLDs like xn--p1ai) be accepted (the contract DomainName refuses them today)?"
     }
   ],
   "tasks": [
@@ -1171,7 +1176,8 @@
         "N1 notification rules of a member need viewer, not user; N2 JsonPayload refuses an own __proto__ key at every level; N3 the client schema of a JsonPayload requires a plain object; the header of round2.test.ts corrected; a type guard for known variants",
         "from T-034: refuse Host, Content-Length, Transfer-Encoding and the other connection headers, header values outside latin-1 or with control characters; json_path at most 256 characters with the core grammar; the `..` rule of core for paths; a DNS name is not an IP address; expect_cidr is a real CIDR without host bits, of the family of the type, A and AAAA only",
         "contract gaps found by T-073: kafka tls, ca, minimum brokers, critical lag, format of auth; k8s api address, token, ca, ready percent, namespace without . and ..; node ca",
-        "T-072 reads the config samples from checks.test.ts with the TypeScript parser and pins the key lists: a change turns packages/checkers red on purpose; saved but never runnable: vhost empty, . or .., control characters in vhost and mask, mgmt_url with query, fragment or port 0, https RabbitMQ with a private CA, Redis ACL user name, the format of a login secret, NUL in a Postgres password, `:` in a RabbitMQ user name"
+        "T-072 reads the config samples from checks.test.ts with the TypeScript parser and pins the key lists: a change turns packages/checkers red on purpose; saved but never runnable: vhost empty, . or .., control characters in vhost and mask, mgmt_url with query, fragment or port 0, https RabbitMQ with a private CA, Redis ACL user name, the format of a login secret, NUL in a Postgres password, `:` in a RabbitMQ user name",
+        "contracts for the web read models assumed by T-081: GET /slos/{id}/series, GET /analytics/records, GET /services/{id}/deploys, GET /services/{id}/metrics; Environment.archived_at, restore and the archive 409 field (T-115)"
       ],
       "evidence": [
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
@@ -1414,7 +1420,8 @@
         "MFA challenge error carries attempts_left as a structured field (add it to packages/contracts), the web reads it instead of parsing the message (T-036 review)",
         "login request gets an optional remember flag (30 days) or the web hides the checkbox for good (T-036 review)",
         "mobile clients: a confirmed way to get tokens in the body (not cookies), a logout endpoint and a refresh endpoint for the iOS and Android clients (T-100 assumptions: X-Dozor-Client header, sign-out through DELETE /me/sessions/{current}, 401 clears the session)",
-        "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)"
+        "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)",
+        "the mobile session carries the company reference (or GET /orgs lists the member companies) so the iOS and Android apps can load /orgs/{org}/members and show colleague names on the on-call screens (T-102 review: today they show placeholders)"
       ],
       "evidence": [],
       "review": null,
@@ -1449,7 +1456,8 @@
         "ownerCount is read inside the transaction that writes the change; accepted_at is set by a conditional update",
         "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
         "the web screens of T-065 (built against a fake) work against the real endpoints",
-        "the screens of T-064 (built against a fake) work against the real endpoints"
+        "the screens of T-064 (built against a fake) work against the real endpoints",
+        "AuditSource in packages/contracts matches Q-62 (web, api, telegram, push, system, and ios/android if kept); GET /orgs/{org}/usage for the company page; the audit CSV and the data export downloads; company deletion: endpoint or not, owner decision (T-117)"
       ],
       "evidence": [],
       "review": null,
@@ -1497,7 +1505,8 @@
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
-        "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web"
+        "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web",
+        "service deps: PATCH /services/{id}/deps/{to} (or If-Match/ETag on PUT deps) to confirm one edge without a lost update; the server never filters deps by the reader scope (Q-58), so a read-modify-write cannot delete unseen deps (T-076 review); GET /checks/not-running (checks without an agent or environment, Q-62) as the web assumed"
       ],
       "evidence": [],
       "review": null,
@@ -1691,7 +1700,7 @@
       "owns": [
         "apps/web/src/features/overview/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "KPI, incident banner, service table with strips",
         "empty and error states X7, X8",
@@ -1699,13 +1708,14 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged dc97565; on main 33 web files, 789 tests, tsc, lint, build, dist grep 0",
+      "review": "accepted in round 2; minors in T-127",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-03T14:30:18.482Z",
-      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-056, T-060, T-035 (owner: speed up)"
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-055, T-056, T-060, T-035 (owner: speed up)",
+      "updated": "2026-12-03T15:51:06.678Z"
     },
     {
       "id": "T-039",
@@ -2192,19 +2202,20 @@
       "owns": [
         "apps/web/src/features/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "14-day layers, now line, drag-and-drop with a keyboard alternative",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged bbdf617; orchestrator in the worktree: lint, tsc, 41 oncall tests; on main 33 web files, 789 tests, tsc, lint, build, dist grep 0",
+      "review": "accepted in round 2; vacation endpoints in T-060",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-03T14:30:16.612Z",
-      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)"
+      "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-060 (owner: speed up)",
+      "updated": "2026-12-03T15:51:06.678Z"
     },
     {
       "id": "T-063",
@@ -2248,7 +2259,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "dirty state",
         "save blocked on invalid thresholds",
@@ -2256,8 +2267,8 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged 2f84fcc; on main 35 web files, 856 tests, tsc, lint, build green",
+      "review": "accepted after round 3 (orchestrator checked the warning-level fix)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -2310,15 +2321,17 @@
       "owns": [
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "QR pairing",
         "notifications only on shift",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; orchestrator in the worktree: lint and tsc clean, 33 profile tests green; implementer: 661 web tests, build ok, dist grep 0"
+      ],
+      "review": "accepted in round 2; dirty-field overwrite in T-125",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -2621,7 +2634,8 @@
         "burn-rate numbers equal core/slo",
         "deploy linked to incidents within 30 min",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "the screens of T-081 (built against a fake) work against the real endpoints"
+        "the screens of T-081 (built against a fake) work against the real endpoints",
+        "deploys: the server stamps deployed_by for user sessions, not a free-text field from the client (T-081 review)"
       ],
       "evidence": [],
       "review": null,
@@ -2852,7 +2866,8 @@
         "no internal data leaks",
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-057 (built against a fake) work against the real endpoints",
-        "the screens of T-092 (built against a fake) work against the real endpoints"
+        "the screens of T-092 (built against a fake) work against the real endpoints",
+        "the StatusPage answer carries the domain verification challenge (TXT name and value) so the web can show it before the first check (T-092 review); a shared leave guard (useLeaveGuard) moves from features/alerting to app/public once T-064 merges"
       ],
       "evidence": [],
       "review": null,
@@ -3054,25 +3069,32 @@
       "model": "sonnet",
       "deps": [
         "T-100",
-        "T-032",
-        "T-060",
-        "T-061"
+        "T-101",
+        "T-024"
       ],
       "owns": [
         "apps/ios/Features/Services/**",
         "apps/ios/Features/OnCall/**",
-        "apps/ios/Features/Profile/**"
+        "apps/ios/Features/Profile/**",
+        "apps/ios/Core/**",
+        "apps/ios/Tests/**",
+        "apps/ios/README.md",
+        "apps/ios/project.yml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "screens match the mockups"
+        "screens match the mockups",
+        "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
+        "the server-side API tasks (T-032, T-060, T-061) check these screens against the real endpoints"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "notes": "2026-12-03: started UI-first (owner: speed up)",
+      "updated": "2026-12-03T15:51:19.209Z"
     },
     {
       "id": "T-103",
@@ -3194,14 +3216,14 @@
         "apps/android/app/src/main/java/dev/dozor/shell/**",
         "apps/android/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "bottom sheet, system back",
         "T-110 review round 2 follow-ups: logout goes to the session region (capture it with the refresh token); ResilientSecretBox resets again before rethrowing the second build failure (no unencrypted keyset left); the concurrent-refresh test uses a latency or gate so it can fail without the mutex; a one-off keyset failure signs the user out (record in DECISIONS); gradle-wrapper.properties gets distributionSha256Sum; OkHttpTransportTest moves to androidTest or is ignored if OkHttp Android platform detection fails in JVM tests",
         "UI-first against packages/contracts (incidents) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac; apply the iOS T-101 review lessons: offline queue bound to the session owner, rejected actions reported, a 2xx with an undecodable body counts as sent, per-action attempt cap, FIFO per incident"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; never compiled (no JDK here): Gradle sync and unit tests PENDING the owner Mac build",
+      "review": "accepted in round 2; minors in T-113",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
@@ -3241,19 +3263,32 @@
       "model": "sonnet",
       "deps": [
         "T-110",
-        "T-032",
-        "T-060",
-        "T-061"
+        "T-111",
+        "T-024"
       ],
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/services/**",
         "apps/android/app/src/main/java/dev/dozor/oncall/**",
         "apps/android/app/src/main/java/dev/dozor/profile/**",
-        "apps/android/app/src/main/java/dev/dozor/widgets/**"
+        "apps/android/app/src/main/java/dev/dozor/widgets/**",
+        "apps/android/app/src/main/java/dev/dozor/incidents/**",
+        "apps/android/app/src/test/**",
+        "apps/android/app/src/testDemo/**",
+        "apps/android/app/src/main/java/dev/dozor/core/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/**",
+        "apps/android/app/src/main/java/dev/dozor/*.kt",
+        "apps/android/app/src/main/res/**",
+        "apps/android/app/src/demo/**",
+        "apps/android/app/src/live/**",
+        "apps/android/README.md",
+        "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "screens match the mockups"
+        "screens match the mockups",
+        "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import",
+        "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
+        "widgets only if they need no new dependency (Glance is not approved: plain RemoteViews AppWidgetProvider or leave widgets as a follow-up)"
       ],
       "evidence": [],
       "review": null,
@@ -3363,7 +3398,8 @@
         "two independent regional contours",
         "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)",
         "helm lint, helm template (allowCidrs empty and set; region and url both or none; token.value; networkPolicy.enabled; ca.existingSecret) and kubeconform of infra/agent/helm in CI; openssl verify of a real release (T-075 review)",
-        "infra/agent/README: bash fences for read -s and <(...); the Linux run command uses DOZOR_REGION; values.yaml notes NodeLocal DNSCache, OpenShift DNS (port 5353), and that empty dns labels widen the rule (T-075 review round 2)"
+        "infra/agent/README: bash fences for read -s and <(...); the Linux run command uses DOZOR_REGION; values.yaml notes NodeLocal DNSCache, OpenShift DNS (port 5353), and that empty dns labels widen the rule (T-075 review round 2)",
+        "infra/agent/README: the token step is a separate command that works in bash and zsh (no single pasted block starting with read -s; T-076 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4118,7 +4154,7 @@
         "packages/core/src/oncall/zone.test.ts",
         "packages/core/src/checks/cron-dst.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "follow-ups of the T-014 review: a test where values fill the size bound exactly (the surviving mutant > to >=), a template.render.value_cut problem instead of a silent cut, invisible leading characters removed before the cap, one filter_input problem per variable, the option comment says the 50,000-unit read cap wins",
         "follow-ups of T-017, before the first caller: an incident requires its own list",
@@ -4129,8 +4165,8 @@
         "T-015: typed error for out-of-range dates verified or added",
         "T-019 review round 2 test nits: oncall/zone.test.ts:12 expects OnCallError; the last LRU loop in time.test.ts compares against a value computed before the evictions; the Kelvin sign written as K in the four tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged 7f94654; on main 1121 core tests, core and web typecheck clean; full web suite re-run after the merge",
+      "review": "accepted (Kelvin escapes verified, no weakened assertions); minors in T-129 and T-130",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -4206,9 +4242,20 @@
         "apps/web/src/app/session/**",
         "apps/web/src/app/public.ts",
         "apps/web/src/features/environments/**",
-        "apps/web/index.html"
+        "apps/web/index.html",
+        "apps/web/src/app/shell/**",
+        "apps/web/src/app/features/contract.ts",
+        "apps/web/src/app/i18n/app-messages.ts",
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/team/fake.ts",
+        "apps/web/src/features/team/rules.test.ts",
+        "apps/web/src/features/team/team.test.tsx",
+        "apps/web/src/features/secrets/fake.ts",
+        "apps/web/src/features/secrets/secrets.test.tsx",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/search/search.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "app/public offers a supported session refresh",
         "environments calls it after create, copy, rename and delete",
@@ -4226,7 +4273,9 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "updated": "2026-12-03T15:51:19.209Z",
+      "notes": "2026-12-03: owns widened by the orchestrator for the demo UUID change (tests and fakes of other features) and the capped badge type"
     },
     {
       "id": "T-116",
@@ -4276,7 +4325,7 @@
         "apps/web/src/features/company/**",
         "apps/web/src/features/audit/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "X2 company and plan per the screen map",
         "X3 audit log with filters, the source column (web, api, telegram, push, system",
@@ -4290,7 +4339,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "updated": "2026-12-03T15:51:19.209Z"
     },
     {
       "id": "T-118",
@@ -4357,19 +4407,20 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "source.ts item 11 says the badge shows the lower bound, items in order",
         "escCancelledHint neutral when escalate is not allowed",
         "a test of the badge hook",
         "switch the badge to a count endpoint when Q-46 adds one"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; on main incidents tests and web tsc green",
+      "review": "orchestrator: small nit task, diff read (doc comment of the escalate prop shifted above canEscalate: cosmetic)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "updated": "2026-12-03T16:26:13.559Z"
     },
     {
       "id": "T-124",
@@ -4425,7 +4476,9 @@
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
         "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
-        "tests"
+        "tests",
+        "profile form: a changed refetch overwrites only fields that are not dirty (compare with the previous stored value), with a test (T-066 review round 2)",
+        "move the helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, the list error state) into app/public or a shared feature helper (T-076 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4447,11 +4500,40 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
         "a public http:// address is labelled agent-only, not internal",
         "the SSL boundary UI test uses the now prop"
+      ],
+      "evidence": "merged; on main services tests and web tsc green",
+      "review": "orchestrator: three small items done, links item moved to T-131 (routes not on main yet)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null,
+      "updated": "2026-12-03T16:26:13.559Z"
+    },
+    {
+      "id": "T-127",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web overview: review round 2 minors (found during the T-038 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-038"
+      ],
+      "owns": [
+        "apps/web/src/features/overview/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
+        "the unknown-role and CTA tests assert exact names",
+        "useOnline exported through app/public replaces the local copy (needs app/public in owns or a T-115 item)",
+        "EN durations compact like MTTA",
+        "the search test name fixed"
       ],
       "evidence": [],
       "review": null,
@@ -4459,6 +4541,78 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-128",
+      "title": "core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108)",
+      "agent": "backend",
+      "deps": [
+        "T-108"
+      ],
+      "owns": [
+        "packages/core/src/checks/cron.ts",
+        "packages/core/src/checks/cron-dst.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
+      ]
+    },
+    {
+      "id": "T-129",
+      "title": "core rbac: API tokens follow the action transition table (found during T-108)",
+      "agent": "backend",
+      "deps": [
+        "T-108"
+      ],
+      "owns": [
+        "packages/core/src/config/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
+        "checks.test flow is update (not any) (T-108 review)"
+      ]
+    },
+    {
+      "id": "T-130",
+      "title": "core notify: review minors of T-108 (sanitize and value_cut)",
+      "agent": "backend",
+      "deps": [
+        "T-108"
+      ],
+      "owns": [
+        "packages/core/src/notify/**",
+        "packages/core/src/config/rbac.test.ts",
+        "packages/core/src/checks/cron-dst.test.ts",
+        "packages/core/src/time/time.test.ts",
+        "packages/core/src/config/rbac.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "U+2800 written as ⠀ from one shared character-class constant for isBlank and stripLeadingBlank",
+        "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
+        "value_cut is not reported when a filter output replaces the raw value",
+        "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
+      ]
+    },
+    {
+      "id": "T-131",
+      "title": "Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge)",
+      "agent": "frontend",
+      "deps": [
+        "T-081",
+        "T-076",
+        "T-126"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
+        "tests"
+      ]
     }
   ]
 }

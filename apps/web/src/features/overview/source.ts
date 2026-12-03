@@ -1,3 +1,4 @@
+import { INCIDENT_STATUSES, SERVICE_STATES, type ServiceState } from '@dozor/contracts/common';
 import type { useApi } from '../../app/public';
 
 /**
@@ -11,10 +12,14 @@ import type { useApi } from '../../app/public';
  *  - `kpis.mtta_seconds`, `uptime_30d_pct`, `slo_target_pct` are null when there is nothing to compute.
  *  - Live updates: there is no WebSocket gateway yet, so the HTTP source POLLS (`pollMs`, default 30 s, paused in a hidden tab).
  *    The screen only knows `subscribe()`: a WebSocket source replaces the poller by calling `onChange` on events.
+ *  - The envelope parser is hand-written (states and statuses come from `@dozor/contracts/common`); it moves to a zod schema
+ *    when T-032 adds the overview contract. Lists and strings are capped like the contract (MAX_* below).
  *  - Unknown values of a newer server are read tolerantly (an unknown state = no data, an unknown day = none); a row without
  *    id or name is dropped, a body that is not an object is an invalid answer.
  */
-export type ServiceState = 'ok' | 'warning' | 'critical' | 'no_data' | 'maintenance';
+export type { ServiceState };
+/** An open incident is any status but resolved. */
+export type OpenIncidentStatus = Exclude<(typeof INCIDENT_STATUSES)[number], 'resolved'>;
 export type DayState = 'up' | 'degraded' | 'down' | 'none';
 
 export interface OverviewService {
@@ -34,7 +39,7 @@ export interface OverviewIncident {
   readonly number: number;
   readonly title: string;
   readonly startedAt: string;
-  readonly status: 'triggered' | 'acknowledged';
+  readonly status: OpenIncidentStatus;
   readonly ackedByName: string | null;
   /** Name of the probable root cause (a service), when the server found one. */
   readonly cause: string | null;
@@ -63,12 +68,16 @@ export interface OverviewSource {
   subscribe(onChange: () => void): () => void;
 }
 
-const SERVICE_STATES: readonly string[] = ['ok', 'warning', 'critical', 'no_data', 'maintenance'];
 const DAY_STATES: readonly string[] = ['up', 'degraded', 'down', 'none'];
 export const DAYS = 90;
+export const MAX_SERVICES = 1000;
+export const MAX_INCIDENTS = 200;
+export const MAX_KINDS = 20;
+const MAX_TEXT = 300;
+const MAX_KIND = 40;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+const str = (v: unknown, max = MAX_TEXT): string | null => (typeof v === 'string' && v !== '' && v.length <= max ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 const count = (v: unknown): number => Math.floor(num(v) ?? 0);
 
@@ -77,9 +86,9 @@ function parseService(raw: unknown): OverviewService | null {
   const id = str(raw.id);
   const name = str(raw.name);
   if (id === null || name === null) return null;
-  const state = typeof raw.state === 'string' && SERVICE_STATES.includes(raw.state) ? (raw.state as ServiceState) : 'no_data';
-  const days = (Array.isArray(raw.days) ? (raw.days as unknown[]) : []).slice(-DAYS).map((d): DayState => (typeof d === 'string' && DAY_STATES.includes(d) ? (d as DayState) : 'none'));
-  const kinds = (Array.isArray(raw.check_kinds) ? (raw.check_kinds as unknown[]) : []).flatMap((k) => { const s = str(k); return s === null ? [] : [s]; });
+  const state = (SERVICE_STATES as readonly unknown[]).includes(raw.state) ? (raw.state as ServiceState) : 'no_data';
+  const days = (Array.isArray(raw.days) ? (raw.days as unknown[]).slice(-DAYS) : []).map((d): DayState => (typeof d === 'string' && DAY_STATES.includes(d) ? (d as DayState) : 'none'));
+  const kinds = (Array.isArray(raw.check_kinds) ? (raw.check_kinds as unknown[]).slice(0, MAX_KINDS) : []).flatMap((k) => { const s = str(k, MAX_KIND); return s === null ? [] : [s]; });
   const uptime = num(raw.uptime_pct);
   return { id, name, where: str(raw.where), checkKinds: kinds, state, days, p95Ms: num(raw.p95_ms), uptimePct: uptime === null ? null : Math.min(uptime, 100) };
 }
@@ -92,15 +101,16 @@ function parseIncident(raw: unknown): OverviewIncident | null {
   const number = num(raw.number);
   if (id === null || title === null || startedAt === null || number === null || Number.isNaN(new Date(startedAt).getTime())) return null;
   // only open incidents belong here; anything else of a newer server is not shown as one
-  if (raw.status !== 'triggered' && raw.status !== 'acknowledged') return null;
-  return { id, number: Math.floor(number), title, startedAt, status: raw.status, ackedByName: str(raw.acked_by_name), cause: str(raw.cause) };
+  const status = INCIDENT_STATUSES.find((x): x is OpenIncidentStatus => x === raw.status && x !== 'resolved');
+  if (status === undefined) return null;
+  return { id, number: Math.floor(number), title, startedAt, status, ackedByName: str(raw.acked_by_name), cause: str(raw.cause) };
 }
 
 export function parseOverview(raw: unknown): OverviewSnapshot {
   if (!isRecord(raw)) throw new TypeError('overview: the answer is not an object');
-  const rows = Array.isArray(raw.services) ? (raw.services as unknown[]) : [];
+  const rows = Array.isArray(raw.services) ? (raw.services as unknown[]).slice(0, MAX_SERVICES) : [];
   const services = rows.flatMap((r) => { const s = parseService(r); return s === null ? [] : [s]; });
-  const open = Array.isArray(raw.incidents) ? (raw.incidents as unknown[]) : [];
+  const open = Array.isArray(raw.incidents) ? (raw.incidents as unknown[]).slice(0, MAX_INCIDENTS) : [];
   const incidents = open.flatMap((r) => { const i = parseIncident(r); return i === null ? [] : [i]; });
   const k = isRecord(raw.kpis) ? raw.kpis : {};
   const total = count(k.services_total) || services.length;
@@ -135,10 +145,8 @@ export function createHttpOverviewSource(api: ReturnType<typeof useApi>, options
     subscribe(onChange) {
       const tick = (): void => { if (typeof document === 'undefined' || !document.hidden) onChange(); };
       const timer = setInterval(tick, pollMs);
-      // coming back to the tab refreshes at once instead of waiting for the next tick
-      const visible = (): void => { if (!document.hidden) onChange(); };
-      document.addEventListener('visibilitychange', visible);
-      return () => { clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
+      // TanStack refetches on window focus by itself, so there is no extra visibility listener here
+      return () => { clearInterval(timer); };
     },
   };
 }

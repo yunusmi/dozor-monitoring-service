@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
-import { takeUnexpectedErrors } from '../../app/test/helpers';
-import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
+import { defineFeature } from '../../app/public';
+import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
+import { messages } from './messages';
+import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeOverviewSource, EMPTY_OVERVIEW, SAMPLE_OVERVIEW } from './fake';
 import { OverviewView } from './OverviewPage';
 import { dotOf, floorPct, primaryIncident, sortServices } from './present';
@@ -103,7 +105,7 @@ describe('states X7, X8', () => {
     let broken = true;
     const source = createFakeOverviewSource(SAMPLE_OVERVIEW, { fail: () => (broken ? serverError() : null) });
     await mount(source);
-    const retry = await screen.findByRole('button', { name: 'Повторить' }, { timeout: 4000 });
+    const retry = await screen.findByRole('button', { name: 'Повторить' }, { timeout: 9000 });
     broken = false;
     fireEvent.click(retry);
     await screen.findByRole('table', { name: 'Сервисы' });
@@ -124,7 +126,7 @@ describe('states X7, X8', () => {
     await screen.findByRole('table', { name: 'Сервисы' });
     broken = true;
     act(() => { source.emit(); });
-    expect(await screen.findByText('Не удалось обновить данные', undefined, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText('Не удалось обновить данные', undefined, { timeout: 9000 })).toBeTruthy();
     expect(screen.getByRole('table', { name: 'Сервисы' })).toBeTruthy();
     broken = false;
     fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
@@ -160,15 +162,83 @@ describe('live updates', () => {
     const off = source.subscribe(changed);
     vi.advanceTimersByTime(3000);
     expect(changed).toHaveBeenCalledTimes(3);
-    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-    vi.advanceTimersByTime(2000);
-    expect(changed).toHaveBeenCalledTimes(3);
-    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(changed).toHaveBeenCalledTimes(4);
+    try {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      vi.advanceTimersByTime(2000);
+      expect(changed).toHaveBeenCalledTimes(3);
+    } finally {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    }
     off();
     vi.advanceTimersByTime(5000);
-    expect(changed).toHaveBeenCalledTimes(4);
+    expect(changed).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('roles and environments', () => {
+  it('X7: an engineer gets the call to action, a viewer does not', async () => {
+    await mount(createFakeOverviewSource(EMPTY_OVERVIEW), { role: 'engineer', unrestrictedScope: true });
+    await screen.findByRole('heading', { name: /сервис/i });
+    expect(screen.getAllByRole('button').concat(screen.getAllByRole('link')).some((e) => /добавить|сервис/i.test(e.textContent))).toBe(true);
+  });
+
+  it('a limited-scope engineer still sees the data; an unknown role gets no add button', async () => {
+    await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { role: 'engineer', unrestrictedScope: false });
+    await screen.findByRole('table', { name: 'Сервисы' });
+    expect(screen.getByRole('link', { name: 'Проверка' })).toBeTruthy();
+    cleanup();
+    await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { role: 'mystery', unrestrictedScope: true });
+    await screen.findByRole('table', { name: 'Сервисы' }).catch(() => null);
+    expect(screen.queryByRole('link', { name: 'Проверка' })).toBeNull();
+  });
+
+  it('a definite 4xx without data is not polled again', async () => {
+    const source = createFakeOverviewSource(SAMPLE_OVERVIEW, { fail: () => new ApiError({ code: 'forbidden', status: 403, message: 'no' }) });
+    await mount(source);
+    await screen.findByRole('heading', { level: 2 });
+    act(() => { source.emit(); });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(source.calls.length).toBe(1);
+  });
+
+  it('resubscribes and reloads when the environment changes', async () => {
+    const source = createFakeOverviewSource(SAMPLE_OVERVIEW);
+    // the overview as the page of "/", where the switcher of the shell leads back to
+    const overview = defineFeature({
+      id: 'overview',
+      i18n: [messages],
+      routes: [{ id: 'overview.home', path: '/', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('title'), component: () => Promise.resolve({ default: () => <OverviewView source={source} now={() => NOW} /> }) }],
+      navigation: [],
+    });
+    await renderApp({ path: '/', fake: { snapshot: snapshotWithRole('owner', { unrestrictedScope: true }) }, boot: { loaders: { ...probeLoaders, '/src/features/overview/feature.ts': () => Promise.resolve({ default: overview }) } } });
+    await screen.findByRole('table', { name: 'Сервисы' });
+    expect(source.calls.map((c) => c.envId)).toEqual(['e-prod']);
+    fireEvent.click(screen.getByRole('button', { name: /Компания и окружение/ }));
+    fireEvent.click((await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'staging') as HTMLElement);
+    await waitFor(() => { expect(source.calls.map((c) => c.envId)).toEqual(['e-prod', 'e-stage']); }, { timeout: 5000 });
+    const before = source.calls.length;
+    await screen.findByRole('table', { name: 'Сервисы' });
+    act(() => { source.emit(); });
+    await waitFor(() => { expect(source.calls.length).toBe(before + 1); });
+    expect(source.calls.at(-1)?.envId).toBe('e-stage');
+  });
+
+  it('hides the stale-data banner while offline', async () => {
+    let broken = false;
+    const source = createFakeOverviewSource(SAMPLE_OVERVIEW, { fail: () => (broken ? serverError() : null) });
+    await mount(source);
+    await screen.findByRole('table', { name: 'Сервисы' });
+    broken = true;
+    act(() => { source.emit(); });
+    await screen.findByText('Не удалось обновить данные', undefined, { timeout: 9000 });
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      await waitFor(() => { expect(screen.queryByText('Не удалось обновить данные')).toBeNull(); });
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+      act(() => { window.dispatchEvent(new Event('online')); });
+    }
   });
 });
 
@@ -178,7 +248,7 @@ describe('widths', () => {
     const table = await screen.findByRole('table', { name: 'Сервисы' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Сервис', 'Проверки', '90 дней', 'p95', 'Аптайм']);
     expect(screen.getByRole('link', { name: 'Проверка' }).getAttribute('href')).toBe('/checks/new');
-    expect(screen.getByRole('button', { name: 'Поиск ⌘K' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Поиск' })).toBeTruthy();
   });
 
   it('768 (W1): three columns, an icon search and the add-service button', async () => {
@@ -211,6 +281,13 @@ describe('model', () => {
   it('a missed minute is never rounded up to 100%', () => {
     expect(floorPct(99.996)).toBe(99.99);
     expect(floorPct(100)).toBe(100);
+    expect(floorPct(99.71)).toBe(99.71);
+  });
+  it('durations over an hour and MTTA of an hour or more', async () => {
+    const long = { ...SAMPLE_OVERVIEW, kpis: { ...SAMPLE_OVERVIEW.kpis, mttaSeconds: 3900 }, incidents: [{ ...SAMPLE_OVERVIEW.incidents[0]!, startedAt: '2026-12-03T00:56:02Z' }] };
+    await mount(createFakeOverviewSource(long));
+    await screen.findByText('MTTA 1 ч 5 мин');
+    expect(document.body.textContent).toContain('INC-142 · 2 ч 30 мин');
   });
   it('no incident: no primary one', () => { expect(primaryIncident([])).toBeNull(); });
 

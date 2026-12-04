@@ -4,12 +4,18 @@
 // Isolation: worker threads (node:worker_threads), one run per thread at a time. Chosen over child processes because every failure
 // a check can cause in our own JavaScript checkers (no native addons) is contained by a thread: a throw or process.exit ends the
 // thread, terminate() stops even a loop that never yields, resourceLimits bound the V8 heap (ERR_WORKER_OUT_OF_MEMORY ends the
-// thread). A thread starts in milliseconds and costs a few MB, so every run of the prefetch window has one (WORKER_PREFETCH x
-// locations), where a process per run would cost a Node start (~50 ms, ~40 MB) each time. What a thread does not contain: a crash of
+// thread). A thread starts in well under a second and shares the process (a loaded check thread holds ~30 MB of V8 heap, ~60 MB
+// allocated), where a process per run would also pay a Node start and its own runtime each time.
+//
+// Memory: the pool is sized by a budget of RUN_MEMORY_BUDGET_MB per thread from the memory of the container
+// (process.constrainedMemory(), else os.totalmem()) after PROCESS_RESERVE_MB for the worker itself, and never beyond the runs the
+// consumer can have at once (WORKER_PREFETCH x locations). The heap cap of a thread (CHECK_RESOURCE_LIMITS) is above the budget so a
+// single run may spike; memory outside the V8 heap (Buffers) is not capped per thread, only bounded by what the checkers read. What a thread does not contain: a crash of
 // native code (none of the checkers has any) and memory outside the V8 heap (the checkers bound what they read: bodies, frames).
 //
 // Environment read here, besides src/config.ts: ENCRYPTION_KEY (the keyring of the API, to decrypt the secrets a check references).
 import { existsSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createAppDatabase } from '@dozor/database/client';
@@ -25,8 +31,24 @@ export { IsolatedRunner, KILL_GRACE_MS } from './isolated.ts';
 export { ThreadPool, PoolClosedError, type PoolOutcome } from './pool.ts';
 
 /** Heap of one check thread. A check that needs more is stopped (no_data check_memory_limit). */
-export const CHECK_RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 });
+export const CHECK_RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 });
+/** What one busy check thread may take on average (heap of the loaded checkers ~30 MB, a run, Buffers). */
+export const RUN_MEMORY_BUDGET_MB = 64;
+/** Kept for the worker itself (consumer, scheduler, database pools, the main heap). */
+export const PROCESS_RESERVE_MB = 512;
 const MAX_THREADS = 256;
+const MiB = 1024 * 1024;
+
+/** Memory of this process's container in bytes: the cgroup limit when there is one, else the machine's. */
+export function memoryLimitBytes(constrained: number | undefined = process.constrainedMemory(), total: number = totalmem()): number {
+  return constrained !== undefined && Number.isFinite(constrained) && constrained > 0 && constrained < total ? constrained : total;
+}
+
+/** Threads of the pool: what the memory budget allows, at least one, at most the runs that can be in flight. */
+export function poolSize(wantedRuns: number, memoryBytes: number): number {
+  const byMemory = Math.floor((memoryBytes / MiB - PROCESS_RESERVE_MB) / RUN_MEMORY_BUDGET_MB);
+  return Math.max(1, Math.min(MAX_THREADS, wantedRuns, byMemory));
+}
 
 /**
  * The entry of a check thread next to the running program: dist/check-child.cjs beside dist/main.cjs (the build must emit it),
@@ -57,11 +79,16 @@ export function checkRunner(env: Readonly<Record<string, string | undefined>> = 
   const entry = options.entry ?? childEntry();
   if (!existsSync(entry)) throw new Error(`the check thread entry is missing: ${String(entry)}`);
   const logger = options.logger ?? createLogger();
+  const wanted = config.prefetch * config.locations.length;
+  const memory = memoryLimitBytes();
+  const size = poolSize(wanted, memory);
+  // fewer threads than runs in flight: the rest wait for a thread within the consumer's time (a smaller WORKER_PREFETCH avoids it)
+  logger.info('runner.pool', { threads: size, runsInFlight: wanted, memoryMb: Math.round(memory / MiB), budgetMb: RUN_MEMORY_BUDGET_MB });
   const db = createAppDatabase({ ...config.appDatabase, applicationName: 'dozor-runner' }, () => ({}));
   const pool = new ThreadPool({
     entry,
     ...(options.execArgv === undefined ? {} : { execArgv: options.execArgv }),
-    size: Math.min(MAX_THREADS, config.prefetch * config.locations.length),
+    size,
     resourceLimits: CHECK_RESOURCE_LIMITS,
   });
   return new IsolatedRunner({ loader: new CheckLoader({ db, keyring, logger }), pool, logger, onClose: () => db.close() });

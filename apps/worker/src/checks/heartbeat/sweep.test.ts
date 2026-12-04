@@ -44,6 +44,7 @@ function fakes(options: { readonly failSnapshotOf?: string } = {}) {
               },
             ];
           }
+          if (sql.startsWith('SELECT date_trunc')) return [{ now_at: at(12, 30) }];
           if (sql.includes('FROM checks c JOIN environments e')) return [{ id: ENV }];
           if (sql.includes('FROM check_results_of_org')) return [];
           if (sql.includes('INSERT INTO')) {

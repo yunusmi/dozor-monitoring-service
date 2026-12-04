@@ -38,6 +38,15 @@ const MiB = 1024 * 1024;
  */
 export const SECRET_IN_HEADER: SecretInHeader = 'exact';
 
+/**
+ * Q-86 (open): may the cloud send a credential without TLS (Redis password with tls false, RabbitMQ management over http://,
+ * Postgres without ssl, Kafka SASL without TLS, a secret header over http://)? Interim: refuse, before any secret leaves the runner
+ * (cleartext.ts), as the Kafka checker already does for SASL PLAIN.
+ */
+export type CleartextRule = 'refuse' | 'allow';
+// widened on purpose: the code is written for both answers
+export const CLEARTEXT_CREDENTIALS = 'refuse' as CleartextRule;
+
 /** Q-53: oldest TLS version of every check that speaks TLS. */
 export const TLS_MIN_VERSION: TlsMinVersion = 'TLSv1.2';
 
@@ -113,7 +122,7 @@ export const KAFKA_RULES: KafkaRules = deepFreeze({
   missingOffset: 'no_data',
   groupsWithoutOffsets: 'no_data',
   noGroups: 'fail',
-  allowPlainWithoutTls: false,
+  allowPlainWithoutTls: CLEARTEXT_CREDENTIALS === 'allow',
   allowScramWithoutTls: false,
   outcomes: OUTCOME_RULES,
 });

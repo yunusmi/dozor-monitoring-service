@@ -2,6 +2,10 @@
 // The same readings as the agent (apps/agent/src/results/map.ts), so a check means the same from the cloud and from an agent:
 //   outcome   ok | fail | no_data; no_data never alerts and is what every code that does not judge the target becomes
 //   payload   { v, kind, outcome, judges_target, subject, code, params, level?, phases?, assertions?, details? }, bounded
+// Intentional differences from the agent's map.ts: a refused port or address and an address_refused are 'policy' (the cloud's own
+// rule; for the agent they are its settings, 'agent'); the runner has its own codes (RunnerCode) instead of the agent's; the HTTP
+// status is a column of its own (status); the payload has no 'at' and no dropped-results counter (the row has its time, there is no
+// buffer); a refusal without a text is rendered with its params (which rule refused).
 // The error text is what a person reads (`HTTP 503`, `timeout 5000 ms`, `code (key=value)`); it never carries a secret: the checkers
 // do not put header values, passwords or bodies into their errors, and the bodies are not kept (previewMaxChars 0).
 import type { HttpCheckResult, DnsCheckResult, Phases, SslCheckResult, TcpCheckResult } from '@dozor/checkers/cloud';
@@ -26,6 +30,7 @@ export type RunnerCode =
   | 'base_url_missing'
   | 'secret_missing'
   | 'config_invalid'
+  | 'cleartext_credentials'
   | 'check_not_runnable'
   | 'internal_error'
   | 'check_crashed'
@@ -36,6 +41,7 @@ export const RUNNER_CODE_SUBJECTS: Readonly<Record<RunnerCode, CodeSubject>> = O
   base_url_missing: 'configuration',
   secret_missing: 'configuration',
   config_invalid: 'configuration',
+  cleartext_credentials: 'configuration',
   check_not_runnable: 'configuration',
   internal_error: 'agent',
   check_crashed: 'agent',

@@ -157,6 +157,26 @@ describe('IsolatedRunner: how a thread ends', () => {
     expect(tasks[0]?.network).toEqual(CLOUD_NETWORK);
   });
 
+  it('the limit is the shorter of the timeout of the check now and that of the job', async () => {
+    const fake = fakePool({ kind: 'killed' });
+    const runner = new IsolatedRunner({ loader: loaderOf({ ...task, timeoutMs: 9000 }), pool: fake.pool, logger: silentLogger });
+    await runner.run({ ...job, kind: 'tcp', timeoutMs: 3000 }, never);
+    expect(fake.limits).toEqual([3000 + KILL_GRACE_MS]);
+    expect(fake.tasks[0]?.timeoutMs).toBe(3000);
+  });
+
+  it('logs an internal error of a checker and a state too large to keep', async () => {
+    const warnings: [string, unknown][] = [];
+    const logger = { ...silentLogger, warn: (event: string, fields?: unknown) => warnings.push([event, fields]) };
+    const internal = { outcome: 'no_data', latencyMs: null, status: null, error: 'internal_error', payload: { code: 'internal_error' } };
+    const pool = { run: () => Promise.resolve<PoolOutcome>({ kind: 'done', value: { result: internal, state: { big: 'x'.repeat(70_000) } } }), close: () => Promise.resolve() };
+    await new IsolatedRunner({ loader: loaderOf(task), pool, logger }).run({ ...job, kind: 'tcp' }, never);
+    expect(warnings).toEqual([
+      ['runner.state_dropped', { checkId: CHECK, kind: 'tcp' }],
+      ['runner.internal_error', { checkId: CHECK, kind: 'tcp' }],
+    ]);
+  });
+
   it('killed at the limit: no_data check_stuck', async () => {
     const { result } = await runWith({ kind: 'killed' });
     expect(result).toMatchObject({ outcome: 'no_data', error: `check_stuck (limit_ms=${1000 + KILL_GRACE_MS})`, payload: { code: 'check_stuck', judges_target: false } });

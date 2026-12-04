@@ -18,5 +18,8 @@ export const DST_POLICY: DstPolicy = Object.freeze({ overlap: 'first', gap: 'shi
  */
 export const SETTLE_MS = 5_000;
 
+/** Rounds one evaluation writes at most (the newest): after a long outage the older fires stay without a result. */
+export const MAX_ROUNDS_PER_EVALUATION = 10;
+
 /** The location of heartbeat results (they come from no probe location). */
 export const HEARTBEAT_LOCATION = 'heartbeat';

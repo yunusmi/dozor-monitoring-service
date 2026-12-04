@@ -12,7 +12,9 @@ import type { AppDatabase, Scope } from '@dozor/database/client';
 import type { RunJob } from '../jobs/job.ts';
 import type { Logger } from '../logger.ts';
 import type { RunResult } from '../runner/runner.ts';
+import { cleartextCredentials } from './cleartext.ts';
 import { runnerResult } from './result.ts';
+import { CLEARTEXT_CREDENTIALS } from './rules.ts';
 import { CLOUD_KINDS, type CloudKind, secretNames } from './task.ts';
 
 /** A task without the parts the runner adds (previous state, clock, network). */
@@ -28,7 +30,7 @@ export interface PreparedTask {
 /** Ready to run, or a result decided without running (the check is gone, not runnable here, or misconfigured). */
 export type Prepared = { readonly kind: 'task'; readonly task: PreparedTask } | { readonly kind: 'result'; readonly result: RunResult };
 
-const CHECK_SQL = `SELECT c.kind, c.config, c.interval_s, c.timeout_ms, se.base_url, se.enabled, se.address_via, e.archived_at,
+const CHECK_SQL = `SELECT c.kind, c.config, c.interval_s, c.timeout_ms, c.run_from, c.env_ids, se.base_url, se.enabled, se.address_via, e.archived_at,
     (e.id IS NOT NULL) AS env_found, (se.env_id IS NOT NULL) AS service_env_found
   FROM checks c
   LEFT JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = $2
@@ -69,6 +71,12 @@ export class CheckLoader {
     if (row === undefined) return result(job.kind, 'check_not_runnable', { reason: 'deleted' });
     const kind = row['kind'];
     if (!isCloudKind(kind)) return result(null, 'check_not_runnable', { reason: 'kind' });
+    // The check changed after the job was published. Its run is not made; the answer is a no_data result with the code, as for
+    // every run the runner does not make (the writer stores it; a round ignores a location it does not expect).
+    const runFrom = row['run_from'];
+    if (!Array.isArray(runFrom) || !runFrom.includes(job.location)) return result(kind, 'check_not_runnable', { reason: 'location' });
+    const envIds = row['env_ids'];
+    if (envIds !== null && (!Array.isArray(envIds) || !envIds.includes(job.envId))) return result(kind, 'check_not_runnable', { reason: 'environment_removed' });
     if (row['env_found'] !== true || row['archived_at'] !== null) return result(kind, 'check_not_runnable', { reason: 'environment' });
     if (row['service_env_found'] !== true || row['enabled'] !== true) return result(kind, 'check_not_runnable', { reason: 'environment_disabled' });
     // only an agent reaches this address: the cloud never probes it
@@ -76,6 +84,9 @@ export class CheckLoader {
     const parsed = CONFIGS[kind]('req').safeParse(row['config']);
     if (!parsed.success) return result(kind, 'config_invalid');
     const config: unknown = parsed.data;
+    const baseUrl = typeof row['base_url'] === 'string' ? row['base_url'] : null;
+    const cleartext = cleartextCredentials(kind, config, baseUrl);
+    if (cleartext !== null && CLEARTEXT_CREDENTIALS === 'refuse') return result(kind, 'cleartext_credentials', { field: cleartext });
     const names = secretNames(config);
     const secrets: Record<string, string> = {};
     if (names.length > 0) {
@@ -102,7 +113,7 @@ export class CheckLoader {
       task: {
         kind,
         config,
-        baseUrl: typeof row['base_url'] === 'string' ? row['base_url'] : null,
+        baseUrl,
         secrets,
         timeoutMs: Number(row['timeout_ms']),
         intervalS: Number(row['interval_s']),

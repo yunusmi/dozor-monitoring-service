@@ -33,9 +33,14 @@ describe('CloudGate', () => {
 
   it('refuses private, loopback and metadata literals', async () => {
     const gate = new CloudGate(CLOUD_NETWORK, dns({}));
-    for (const host of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '[::1]', '192.168.0.1']) {
+    for (const host of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '[::1]', '192.168.0.1', '[::ffff:10.0.0.1]', '[fc00::1]', '[fd12:3456::1]', '[fe80::1]', '0.0.0.0', '[::]', '10.0.0.1.']) {
       await expect(gate.decide(host, 6379, never)).resolves.toEqual({ ok: false, reason: 'denied' });
     }
+  });
+
+  it('a name with a trailing dot is the same name', async () => {
+    await expect(new CloudGate(CLOUD_NETWORK, dns({ A: ['93.184.215.14'] })).decide('example.com.', 443, never)).resolves.toEqual({ ok: true, address: '93.184.215.14' });
+    await expect(new CloudGate(CLOUD_NETWORK, dns({ AAAA: ['fc00::1'] })).decide('db.example.com.', 443, never)).resolves.toEqual({ ok: false, reason: 'not_found' });
   });
 
   it('tells a missing name from a broken resolver', async () => {

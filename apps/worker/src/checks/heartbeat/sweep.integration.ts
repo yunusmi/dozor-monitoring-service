@@ -75,15 +75,13 @@ describe('HeartbeatSweep', () => {
     const sweep = new HeartbeatSweep({ app, system, logger: silentLogger, seedEveryMs: 0 });
     const first = await sweep.tick();
     expect(first).toMatchObject({ seeded: 4, claimed: 4, failed: 0 });
+    // Exactly two rows: one per enabled environment (the disabled one gets none) of the never-firing check without an open run and
+    // of the broken one. The check with an open run (no due fire is not a configuration error then) and the hourly one created just
+    // now (no fire since) have none.
+    const row = (checkId: string, error: string) => ({ check_id: checkId, env_id: c.envId, location: 'heartbeat', outcome: 'no_data', error, round_at: expect.any(Date) as unknown });
     const rows = await results(c);
-    const by = (id: string) => rows.filter((row) => row['check_id'] === id);
-    // one result per enabled environment: the disabled one of the company gets none
-    expect(by(never)).toEqual([expect.objectContaining({ env_id: c.envId, location: 'heartbeat', outcome: 'no_data', error: 'heartbeat_never_fires' })]);
-    expect(by(broken)).toEqual([expect.objectContaining({ outcome: 'no_data', error: 'config_invalid' })]);
-    // no due fire, but a run is open: not a configuration error, nothing to judge yet
-    expect(by(running)).toEqual([]);
-    // created just now: no fire since then
-    expect(by(hourly)).toEqual([]);
+    expect(rows).toEqual([row(never, 'heartbeat_never_fires'), row(broken, 'config_invalid')].sort((a, b) => a.check_id.localeCompare(b.check_id)));
+    for (const written of rows) expect((written['round_at'] as Date).getTime() % 30_000).toBe(0);
 
     // every check is due again within its interval
     const due = await dueOf(app, c.orgId);
@@ -106,6 +104,17 @@ describe('HeartbeatSweep', () => {
     const claimed = await one.claim(10);
     expect(claimed).toHaveLength(1);
     expect(await two.claim(10)).toHaveLength(0);
+  });
+
+  it('evaluations of one check at the same time write a round once (the due row lock serialises them)', async () => {
+    const c = await createCompany(app, 0);
+    const ids = await Promise.all(Array.from({ length: 5 }, () => addHeartbeat(c, NEVER)));
+    const sweep = new HeartbeatSweep({ app, system, logger: silentLogger });
+    await sweep.seed();
+    await Promise.all(ids.flatMap((checkId) => Array.from({ length: 3 }, () => sweep.evaluate({ orgId: c.orgId, checkId, intervalS: 3600 }))));
+    const rows = await results(c);
+    // one period of an hour: every evaluation judges the same round
+    expect(rows.map((written) => written['check_id']).sort()).toEqual([...ids].sort());
   });
 
   it('evaluating the same round twice writes it once', async () => {

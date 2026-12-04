@@ -56,21 +56,30 @@ const LEASE_SQL = `UPDATE check_due SET due_at = now() + make_interval(secs => $
 
 const LOCK_SQL = 'SELECT 1 AS found FROM check_due WHERE org_id = $1 AND check_id = $2 FOR NO KEY UPDATE';
 
-// ONE statement, so every event field, sinceMs and the clock come from the same snapshot. Times are cut to milliseconds before they
-// are compared, the precision of the evaluation: the first /start of the open run is later than the last ping, /finish and /fail in
-// milliseconds too.
+// ONE statement, so every event field, sinceMs and the clock come from the same snapshot (and the clock is the database's). Each
+// field is a top-1 lookup by event and time, which the index (org_id, check_id, event, at DESC) of T-192 serves; nothing aggregates
+// over the whole log. Times are cut to milliseconds, the precision of the evaluation: the first /start of the open run is at least
+// one millisecond after the last ping, /finish and /fail, also after the cut.
 const SNAPSHOT_SQL = `WITH c AS (
     SELECT config, date_trunc('milliseconds', created_at) AS since_at FROM checks WHERE org_id = $1 AND id = $2 AND kind = 'heartbeat'
-  ), e AS (
-    SELECT r.event, date_trunc('milliseconds', r.at) AS at FROM heartbeat_runs r, c
-     WHERE r.org_id = $1 AND r.check_id = $2 AND r.at >= c.since_at
   ), l AS (
-    SELECT max(at) FILTER (WHERE event = 'ping') AS last_ping, max(at) FILTER (WHERE event = 'start') AS last_start,
-           max(at) FILTER (WHERE event = 'finish') AS last_finish, max(at) FILTER (WHERE event = 'fail') AS last_fail FROM e
+    SELECT
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'ping' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_ping,
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'start' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_start,
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'finish' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_finish,
+      (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+        WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'fail' AND r.at >= c.since_at ORDER BY r.at DESC LIMIT 1) AS last_fail
+    FROM c
   )
   SELECT c.config, c.since_at, l.last_ping, l.last_start, l.last_finish, l.last_fail,
-         (SELECT min(e.at) FROM e WHERE e.event = 'start'
-             AND e.at > coalesce(greatest(l.last_ping, l.last_finish, l.last_fail), '-infinity'::timestamptz)) AS first_start,
+         (SELECT date_trunc('milliseconds', r.at) FROM heartbeat_runs r
+           WHERE r.org_id = $1 AND r.check_id = $2 AND r.event = 'start'
+             AND r.at >= coalesce(greatest(l.last_ping, l.last_finish, l.last_fail) + interval '1 millisecond', c.since_at)
+             AND r.at >= c.since_at
+           ORDER BY r.at ASC LIMIT 1) AS first_start,
          date_trunc('milliseconds', statement_timestamp()) AS now_at
     FROM c CROSS JOIN l`;
 
@@ -84,6 +93,8 @@ const ENVS_SQL = `SELECT e.id FROM checks c JOIN environments e ON e.org_id = c.
 
 const EXISTING_SQL = `SELECT env_id FROM check_results_of_org
   WHERE check_id = $1 AND env_id = ANY ($2::uuid[]) AND location = $3 AND round_at = $4 AND time >= $4`;
+
+const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at";
 
 const MOVE_SQL = 'UPDATE check_due SET due_at = $3 WHERE org_id = $1 AND check_id = $2';
 
@@ -225,7 +236,7 @@ export class HeartbeatSweep {
     };
     const decision = decideHeartbeat(snapshot, check.intervalS * 1000);
     let written = 0;
-    if (decision.write !== null) written = await writeOnce(query, check, decision.write.roundAt, decision.write.result, snapshot.nowMs);
+    for (const write of decision.writes) written += await writeOnce(query, check, write.roundAt, write.result, snapshot.nowMs);
     await query(MOVE_SQL, [check.orgId, check.checkId, new Date(decision.nextAtMs)]);
     return written;
   }
@@ -234,7 +245,9 @@ export class HeartbeatSweep {
   async #reportFailure(check: ClaimedCheck): Promise<void> {
     await this.#o.app.tenant(check.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }) => {
       if ((await query(LOCK_SQL, [check.orgId, check.checkId])).length === 0) return;
-      const nowMs = Date.now();
+      // the database's clock, like every other heartbeat time
+      const [clock] = await query(CLOCK_SQL);
+      const nowMs = z.date().parse(clock?.['now_at']).getTime();
       const period = Math.max(1_000, check.intervalS * 1000);
       await writeOnce(query, check, Math.floor(nowMs / period) * period, {
         outcome: 'no_data',

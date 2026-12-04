@@ -45,7 +45,11 @@ export interface IsolatedRunnerOptions {
 export class IsolatedRunner implements CheckRunner {
   readonly #o: IsolatedRunnerOptions;
   readonly #now: () => number;
-  /** What the last run of a check, environment and location left (redis, rabbitmq, k8s, node); lost on restart, the checkers cope. */
+  /**
+   * What the last run of a check, environment and location left (redis, rabbitmq, k8s, node). PER PROCESS: with several workers of a
+   * location the next run may land on another worker and start without it (RabbitMQ no_consumers timers restart, the Redis hit rate of
+   * between_runs has no baseline); lost on restart too. See README.md; a shared store is a follow-up task.
+   */
   readonly #states = new Map<string, unknown>();
 
   constructor(options: IsolatedRunnerOptions) {
@@ -59,7 +63,10 @@ export class IsolatedRunner implements CheckRunner {
     const key = `${job.orgId}/${job.checkId}/${job.envId}/${job.location}`;
     const task: CheckTask = {
       ...prepared.task,
+      // the job's limit is what the consumer waits for; a timeout changed since the publish never makes the run longer
+      timeoutMs: Math.min(prepared.task.timeoutMs, job.timeoutMs),
       previous: this.#states.get(key) ?? null,
+      // set again by the thread when it starts the run (child.ts): the wait for a thread does not age the state
       nowMs: this.#now(),
       network: this.#o.network ?? CLOUD_NETWORK,
     };
@@ -72,7 +79,9 @@ export class IsolatedRunner implements CheckRunner {
           this.#o.logger.warn('runner.answer_invalid', fields);
           return runnerResult(task.kind, 'internal_error', { reason: 'answer' });
         }
-        this.#keepState(key, answer.data.state);
+        this.#keepState(key, answer.data.state, fields);
+        // the checker threw inside the thread (executeTask turned it into a result): a fault of ours, to be seen in the log
+        if (answer.data.result.payload?.['code'] === 'internal_error') this.#o.logger.warn('runner.internal_error', { checkId: job.checkId, kind: task.kind });
         return answer.data.result as RunResult;
       }
       case 'failed':
@@ -94,7 +103,7 @@ export class IsolatedRunner implements CheckRunner {
     await this.#o.onClose?.();
   }
 
-  #keepState(key: string, state: unknown): void {
+  #keepState(key: string, state: unknown, fields: { readonly checkId: string; readonly kind: string }): void {
     // null: nothing new, the state there is stays
     if (state === null || state === undefined) return;
     let size: number;
@@ -104,7 +113,11 @@ export class IsolatedRunner implements CheckRunner {
       size = Number.POSITIVE_INFINITY;
     }
     this.#states.delete(key);
-    if (size > MAX_STATE_BYTES) return;
+    if (size > MAX_STATE_BYTES) {
+      // the next run starts without a baseline (redis hit rate, rabbitmq timers, k8s restarts, node CPU)
+      this.#o.logger.warn('runner.state_dropped', { checkId: fields.checkId, kind: fields.kind });
+      return;
+    }
     this.#states.set(key, state);
     // the oldest entry goes first (a Map keeps the order of insertion)
     if (this.#states.size > MAX_STATES) {

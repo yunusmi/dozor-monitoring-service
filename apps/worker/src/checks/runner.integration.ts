@@ -134,6 +134,28 @@ describe('CheckLoader', () => {
     expect(prepared).toMatchObject({ kind: 'result', result: { outcome: 'no_data', error: 'secret_missing (reason=unreadable)' } });
   });
 
+  it('a location or an environment taken off the check since the job was published is not run', async () => {
+    const c = await createCompany(app, 0);
+    const tcp = await addCheck(c, 'tcp', { host: 'example.com', port: 443 });
+    await expect(loader().prepare({ ...jobOf(c, tcp, 'tcp'), location: 'hel' }, never)).resolves.toMatchObject({ result: { error: 'check_not_runnable (reason=location)' } });
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query('UPDATE checks SET env_ids = $2 WHERE id = $1', [tcp, [c.envId]]);
+    });
+    await expect(loader().prepare(jobOf(c, tcp, 'tcp', c.disabledEnvId), never)).resolves.toMatchObject({
+      result: { error: 'check_not_runnable (reason=environment_removed)' },
+    });
+  });
+
+  it('refuses to send a credential in clear text (Q-86 interim) before decrypting anything', async () => {
+    const c = await createCompany(app, 0);
+    const redis = await addCheck(c, 'redis', { host: 'cache.example.com', port: 6379, tls: false, password: { secret: 'cache' } });
+    await addSecret(c, 'cache', [{ envId: null, value: 'pw' }]);
+    await expect(loader().prepare(jobOf(c, redis, 'redis'), never)).resolves.toMatchObject({
+      kind: 'result',
+      result: { outcome: 'no_data', error: 'cleartext_credentials (field=password)', payload: { subject: 'configuration' } },
+    });
+  });
+
   it('an invalid config, a disabled environment and a deleted check are decided without running', async () => {
     const c = await createCompany(app, 0);
     const broken = await addCheck(c, 'http', { method: 'GET', path: '/health' });

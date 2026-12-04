@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { silentLogger } from '../logger.ts';
-import { checkRunner, childEntry, IsolatedRunner } from './index.ts';
+import { checkRunner, childEntry, IsolatedRunner, memoryLimitBytes, poolSize, PROCESS_RESERVE_MB, RUN_MEMORY_BUDGET_MB } from './index.ts';
 
 const ENV = {
   DATABASE_URL: 'postgresql://dozor_app:x@127.0.0.1:5432/dozor',
@@ -35,6 +35,24 @@ describe('checkRunner', () => {
 
   it('refuses to start when the thread entry is not there', () => {
     expect(() => checkRunner({ ...ENV, WORKER_LOCATIONS: 'fra' }, { entry: join(import.meta.dirname, 'nowhere.cjs') })).toThrow(/entry is missing/);
+  });
+
+  it('sizes the pool by the memory budget, never beyond the runs in flight', () => {
+    const MiB = 1024 * 1024;
+    // 2 GiB container: (2048 - 512) / 64 = 24 threads
+    expect(poolSize(48, 2048 * MiB)).toBe((2048 - PROCESS_RESERVE_MB) / RUN_MEMORY_BUDGET_MB);
+    expect(poolSize(8, 2048 * MiB)).toBe(8);
+    // too little memory still leaves one thread
+    expect(poolSize(48, 256 * MiB)).toBe(1);
+    expect(poolSize(10_000, 1024 * 1024 * MiB)).toBe(256);
+  });
+
+  it('takes the container limit when there is one, else the machine', () => {
+    expect(memoryLimitBytes(1_000, 8_000)).toBe(1_000);
+    expect(memoryLimitBytes(0, 8_000)).toBe(8_000);
+    expect(memoryLimitBytes(undefined, 8_000)).toBe(8_000);
+    // an "unlimited" cgroup reports more than the machine has
+    expect(memoryLimitBytes(2 ** 62, 8_000)).toBe(8_000);
   });
 
   it('finds the thread entry next to the program', () => {

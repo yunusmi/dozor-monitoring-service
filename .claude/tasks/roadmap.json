@@ -6208,7 +6208,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/api/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "only 429 rate_limited is retried, once, honoring Retry-After",
         "the same Idempotency-Key",
@@ -6368,6 +6368,35 @@
         "the dry run lists them",
         "schedules follow the spec or are reported as not copied",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-180",
+      "phase": 1,
+      "priority": "P2",
+      "title": "astro check in apps/site and apps/status silently checks nothing: @astrojs/check fails to load (@napi-rs/wasm-runtime cannot find @emnapi/core) and astro prints [ERROR] but exits 0 (found during T-176)",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/package.json",
+        "apps/status/package.json",
+        "apps/site/scripts/**",
+        "apps/status/scripts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "root cause found: why @astrojs/check loads @napi-rs/wasm-runtime on win32 and why @emnapi/core is missing from node_modules although pnpm-lock.yaml lists it (incomplete install, optional/peer resolution, a missing native binding)",
+        "repaired WITHOUT new dependencies (if a new or changed dependency is needed, stop and report it for the owner)",
+        "the typecheck script of site and status fails (non-zero) when astro check cannot run or prints [ERROR], e.g. a tiny wrapper that checks for the result line",
+        "astro check really runs under CI=1 and a closed stdin and reports its result line",
+        "a deliberate type error in a .astro file turns typecheck red (shown, then reverted)"
       ],
       "evidence": [],
       "review": null,

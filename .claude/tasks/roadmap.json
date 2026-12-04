@@ -389,6 +389,16 @@
       "id": "Q-67",
       "status": "open",
       "text": "Custom domains of status pages (T-092 review): only subdomains (status.example.com, CNAME to pages.dozor.dev), or also apex domains (example.com) through ALIAS/ANAME or A records? Should Cyrillic domains (.рф, punycode TLDs like xn--p1ai) be accepted (the contract DomainName refuses them today)?"
+    },
+    {
+      "id": "Q-68",
+      "status": "open",
+      "text": "Public status API prefix (T-093 review): /api/public/v1/{page}/... as mockup Q2 and the landing docs show, or /public/v1/... under base https://dozor.dev/api/v1 as API.md says? The answer goes into T-090 acceptance and the docs page."
+    },
+    {
+      "id": "Q-69",
+      "status": "open",
+      "text": "Landing and app addresses (T-093): where does the app live (app.dozor.dev?) so the site links Sign in / Create account to it (today https://dozor.dev/login and /signup, which would collide with the site at /)? App Store / Google Play links: none yet, the site shows \"About the app\". Inter font on the site needs @dozor/ui and @fontsource/inter as dependencies of apps/site (both already in the repo): allowed? Should the site go public only at launch, since it describes the public API, Terraform/OpenAPI and mobile apps that are not built yet? Keep the headline \"break through Do Not Disturb\" before Apple grants the Critical Alerts entitlement (Q-15)?"
     }
   ],
   "tasks": [
@@ -2947,7 +2957,8 @@
         "T-020"
       ],
       "owns": [
-        "apps/site/src/**"
+        "apps/site/src/**",
+        "turbo.json"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

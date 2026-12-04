@@ -576,7 +576,9 @@ describe('escalation and the notifier', () => {
     const admin = await memberWithEmail(c, 'admin');
     await memberWithEmail(c, 'engineer'); // not an admin: gets nothing
     const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy(userTargets(users(3)), { repeatTimes: -1 }) });
-    // Rows of earlier tests of the slot are final, the queue is empty: only this test's page is in the notifier's way.
+    // Rows of earlier tests of the slot are final, the queue is empty: only this test's page is in the notifier's way. Expiring every
+    // pending row of the slot (and purging the queue) is safe only because integration files run one after another
+    // (fileParallelism: false) and a slot belongs to one run; with two runs in one slot it would expire another run's rows.
     await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE status = 'pending'"));
     await withAmqp(async (model) => {
       const channel = await model.createChannel();

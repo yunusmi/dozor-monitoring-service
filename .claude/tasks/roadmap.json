@@ -5006,7 +5006,7 @@
         "apps/ios/Features/OnCall/**",
         "apps/ios/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
         "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",
@@ -5024,8 +5024,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-04T15:29:45.954Z"
     },
     {
       "id": "T-137",
@@ -5272,7 +5272,7 @@
         "apps/api/test/support.ts",
         "apps/api/src/app/http.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each endpoint descriptor declares its core action",
         "RouteDefinition reads it from the descriptor",
@@ -5288,8 +5288,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T15:29:29.841Z"
     },
     {
       "id": "T-145",

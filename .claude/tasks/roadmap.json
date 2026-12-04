@@ -4636,14 +4636,17 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
         "checks.test uses a create-shaped flow (before must be new, after is the draft, never delete, a stored before is refused), because POST /checks/test runs an unsaved draft; comments fixed (corrected after the T-129 review I1; the earlier wording update was wrong)",
         "a test fails if a write scope's minimum role is ever lower than the minimum role of an action of its kind (T-129 review M1)"
       ],
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T11:08:31.589Z"
+      "claimedAt": "2026-12-04T11:08:31.589Z",
+      "evidence": [
+        "review round 2 ACCEPT (a05dc404105550061) at 6515ae9; merged fe00975; core on main lint/typecheck OK, tests 1139/1139; checks.test is a create-shaped draft probe (API guide at rbac.ts:412)"
+      ]
     },
     {
       "id": "T-130",

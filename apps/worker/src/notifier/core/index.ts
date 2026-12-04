@@ -5,7 +5,7 @@ import type { Logger } from '../../logger.ts';
 import type { NotifierPolicy } from './audience.ts';
 import { DeliveryConsumer, type MessageHandler } from './consumer.ts';
 import { FanoutHandler } from './fanout.ts';
-import type { DeliveryChannel } from './payload.ts';
+import { DELIVERY_CHANNELS, type DeliveryChannel } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
 import type { SystemRunner, TenantRunner } from './rows.ts';
 
@@ -35,12 +35,14 @@ export interface RunningNotifier {
 
 /** Register before `broker.start()`: the consumer subscribes on every connect. */
 export function startNotifier(deps: NotifierDeps): RunningNotifier {
-  const senders = new Set(Object.keys(deps.senders).filter((key): key is DeliveryChannel => key === 'email' || key === 'webhook'));
+  // The fan-out writes deliveries for every channel that has a delivery kind, not only for the senders of this instance: a delivery
+  // taken by an instance without its sender waits for one that has it (consumer.ts), so instances may differ in their senders.
+  const deliverable: ReadonlySet<DeliveryChannel> = new Set(DELIVERY_CHANNELS);
   const consumer = new DeliveryConsumer({
     system: deps.system,
     broker: deps.broker,
     logger: deps.logger,
-    handlers: { fanout: new FanoutHandler({ app: deps.app, logger: deps.logger, policy: deps.policy, senders }), channels: deps.senders },
+    handlers: { fanout: new FanoutHandler({ app: deps.app, logger: deps.logger, policy: deps.policy, senders: deliverable }), channels: deps.senders },
     ...(deps.prefetch === undefined ? {} : { prefetch: deps.prefetch }),
   });
   const relay = deps.relay

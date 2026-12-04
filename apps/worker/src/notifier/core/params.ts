@@ -31,6 +31,10 @@ export const CLAIM_LEASE_MS = 60_000;
 export const TAKE_LEASE_MS = 180_000;
 /** Time limit of one database scope of the notifier. */
 export const SCOPE_TIMEOUT_MS = 20_000;
+/** What a handler leaves of the take: its signal aborts this long before the take lapses, so the result is written while it holds. */
+export const TAKE_MARGIN_MS = 30_000;
+/** A delivery taken by an instance without its sender waits this long for another instance (no attempt counted, the expiry bounds it). */
+export const NO_SENDER_WAIT_MS = 60_000;
 /** Upper bound of the total time of one mail; the mailer config of the composition must not be longer. */
 export const MAIL_TOTAL_TIMEOUT_MS = 60_000;
 /** Upper bound of one webhook request (resolution, connection, TLS, response headers). */

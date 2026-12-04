@@ -12,7 +12,7 @@ import type { Secret } from '@dozor/crypto/redact';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { loadChannel, loadIncident } from '../core/load.ts';
-import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
+import { SCOPE_TIMEOUT_MS, WEBHOOK_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery } from '../core/payload.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { type HttpOutcome, postJson, type WebhookHttpSettings } from './http.ts';
@@ -92,6 +92,11 @@ export class WebhookSender implements MessageHandler {
   readonly #o: WebhookOptions;
 
   constructor(options: WebhookOptions) {
+    // one request is bounded well inside the take of its row (the consumer also aborts the handler before the take lapses)
+    const { timeoutMs } = options.http;
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > WEBHOOK_TIMEOUT_MS) {
+      throw new RangeError(`http.timeoutMs must be between 1 and ${WEBHOOK_TIMEOUT_MS} ms`);
+    }
     this.#o = options;
   }
 

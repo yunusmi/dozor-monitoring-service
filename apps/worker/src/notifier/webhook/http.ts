@@ -134,6 +134,8 @@ export async function postJson(
       });
       response.on('end', finish);
       response.on('error', finish);
+      // aborted mid-body (the timeout): what was read is enough, the status is known
+      response.on('close', finish);
     });
     request.on('error', (error: Error) => done({ kind: 'network', reason: stop.aborted ? 'timeout' : codeOf(error) }));
     request.end(body);

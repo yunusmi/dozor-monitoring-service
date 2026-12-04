@@ -3,16 +3,19 @@
 //  2. take: the claim of the message is still the claim of the row (status pending, last_attempt_at and next_retry_at as published)
 //     -> the row is taken for TAKE_LEASE_MS (one conditional UPDATE); otherwise the message is a second copy or stale: dropped.
 //     Of two consumers with the same message exactly one takes the row: this is what keeps two instances from sending twice.
-//  3. the handler of the message runs (fan-out, email, webhook) and says what happened
+//     A taken row past its expiry is written expired and not handled (the relay checked it, but the message may have waited).
+//  3. the handler of the message runs (fan-out, email, webhook) and says what happened; its signal aborts TAKE_MARGIN_MS before
+//     the take lapses. A delivery of a channel this instance has no sender for waits NO_SENDER_WAIT_MS for another instance
+//     (written like a claim: no attempt counted, the expiry bounds the wait), so instances with different senders lose nothing.
 //  4. core applyAttempt turns that into the next state, written only while the take still holds (status, attempts, next retry)
 //  5. ack
 // Postgres is the truth: every message is acked, also after an error. A row whose message is gone is claimed again by the relay
 // when its claim or take runs out.
-import { type AttemptOutcome, applyAttempt } from '@dozor/core/notify';
+import { type AttemptOutcome, applyAttempt, isExpired } from '@dozor/core/notify';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
-import { policyOf, SCOPE_TIMEOUT_MS, TAKE_LEASE_MS } from './params.ts';
+import { MAX_WAIT_MS, NO_SENDER_WAIT_MS, policyOf, SCOPE_TIMEOUT_MS, TAKE_LEASE_MS, TAKE_MARGIN_MS } from './params.ts';
 import { type DeliveryChannel, type Message, readMessage } from './payload.ts';
 import { databaseNow, lease, type Query, type SystemRunner, writeState } from './rows.ts';
 import { assertNotifierTopology, type Claim, decodeClaim, DELIVER_QUEUE } from './topology.ts';
@@ -48,7 +51,7 @@ export interface MessageHandler {
 export interface Handlers {
   /** incident and round_invalid messages: the fan-out into deliveries. */
   readonly fanout: MessageHandler;
-  /** One handler per channel this process can send to; a delivery of another channel waits for an instance that can. */
+  /** One handler per channel this process can send to; a delivery of another channel waits (no attempt counted) for an instance that can. */
   readonly channels: Partial<Readonly<Record<DeliveryChannel, MessageHandler>>>;
 }
 
@@ -61,14 +64,26 @@ export interface ConsumerOptions {
   readonly takeLeaseMs?: number;
 }
 
-export type ProcessResult = 'done' | 'invalid' | 'stale' | 'unreadable' | 'error';
+export type ProcessResult = 'done' | 'invalid' | 'stale' | 'unreadable' | 'expired' | 'error';
 
 interface Held {
   readonly lastAttemptAtMs: number;
   readonly nextRetryAtMs: number;
 }
 
-type Take = { readonly status: 'stale' } | { readonly status: 'unreadable' } | { readonly status: 'taken'; readonly row: TakenRow; readonly held: Held };
+type Take = { readonly status: 'stale' } | { readonly status: 'unreadable' } | { readonly status: 'expired' } | { readonly status: 'taken'; readonly row: TakenRow; readonly held: Held };
+
+/** No sender here: the row waits for another instance, written like a claim (no attempt counted). */
+interface Deferred {
+  readonly kind: 'deferred';
+  readonly reason: string;
+  readonly waitMs: number;
+}
+
+/** The start of the expiry of a row, as core counts it: the creation, or the due time (at most MAX_WAIT_MS later). */
+export function expiryAnchor(createdAtMs: number, dueAtMs: number | null): number {
+  return dueAtMs === null || dueAtMs <= createdAtMs ? createdAtMs : createdAtMs + Math.min(dueAtMs - createdAtMs, MAX_WAIT_MS);
+}
 
 /** The core outcome of a delivery outcome; cancelled is written apart (expired, no attempt counted). */
 export function attemptOutcome(outcome: Exclude<DeliveryOutcome, { kind: 'cancelled' }>): AttemptOutcome {
@@ -98,6 +113,10 @@ export class DeliveryConsumer {
   #model: ChannelModel | null = null;
 
   constructor(options: ConsumerOptions) {
+    const takeLeaseMs = options.takeLeaseMs ?? TAKE_LEASE_MS;
+    if (!Number.isSafeInteger(takeLeaseMs) || takeLeaseMs <= TAKE_MARGIN_MS + SCOPE_TIMEOUT_MS) {
+      throw new RangeError('takeLeaseMs must leave the handler time and the margin for writing its result');
+    }
     this.#o = options;
     options.broker.onConnect((model) => this.#subscribe(model));
   }
@@ -179,6 +198,12 @@ export class DeliveryConsumer {
           await failUnreadable(query, claim, typeof attempts === 'number' ? attempts : 0, held);
           return { status: 'unreadable' };
         }
+        if (isExpired(expiryAnchor(createdAt.getTime(), dueAt === null ? null : dueAt.getTime()), now, policyOf(maxAttempts))) {
+          const state = { status: 'expired', attempts, nextRetryAtMs: null, lastAttemptAtMs: held.lastAttemptAtMs, retryDelayMs: null } as const;
+          const written = await writeState(query, claim, state, held);
+          this.#o.logger.warn('notifier.expired', { orgId: claim.orgId, outboxId: claim.id, kind, attempts, written });
+          return { status: 'expired' };
+        }
         const row: TakenRow = {
           orgId: claim.orgId,
           id: claim.id,
@@ -196,27 +221,36 @@ export class DeliveryConsumer {
     );
   }
 
-  async #run(row: TakenRow): Promise<DeliveryOutcome> {
+  async #run(row: TakenRow): Promise<DeliveryOutcome | Deferred> {
     const where = { orgId: row.orgId, outboxId: row.id, kind: row.message.kind };
     const { message } = row;
     const handler = message.kind === 'delivery' ? this.#o.handlers.channels[message.payload.channel] : this.#o.handlers.fanout;
     if (handler === undefined) {
       this.#o.logger.warn('notifier.no_sender', { ...where, channel: message.kind === 'delivery' ? message.payload.channel : null });
-      return { kind: 'retry', reason: 'no_sender' };
+      return { kind: 'deferred', reason: 'no_sender', waitMs: NO_SENDER_WAIT_MS };
     }
+    // the handler ends before the take lapses: its result is written while the row is still ours
+    const takeLeaseMs = this.#o.takeLeaseMs ?? TAKE_LEASE_MS;
+    const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(takeLeaseMs - TAKE_MARGIN_MS)]);
     try {
-      return await handler.handle(row, this.#abort.signal);
+      return await handler.handle(row, signal);
     } catch (error) {
       this.#o.logger.error('notifier.handler_failed', error, where);
       return { kind: 'retry', reason: 'handler_failed' };
     }
   }
 
-  async #finish(row: TakenRow, held: Held, outcome: DeliveryOutcome): Promise<void> {
+  async #finish(row: TakenRow, held: Held, outcome: DeliveryOutcome | Deferred): Promise<void> {
     const where = { orgId: row.orgId, outboxId: row.id, kind: row.message.kind, outcome: outcome.kind };
     await this.#o.system.system(
       async ({ query }) => {
         const now = await databaseNow(query);
+        if (outcome.kind === 'deferred') {
+          const state = { status: 'pending', attempts: row.attempts, nextRetryAtMs: now + outcome.waitMs, lastAttemptAtMs: now, retryDelayMs: outcome.waitMs } as const;
+          const written = await writeState(query, row, state, held);
+          this.#o.logger.info('notifier.deferred', { ...where, reason: outcome.reason, written });
+          return;
+        }
         if (outcome.kind === 'cancelled') {
           const state = { status: 'expired', attempts: row.attempts, nextRetryAtMs: null, lastAttemptAtMs: held.lastAttemptAtMs, retryDelayMs: null } as const;
           const written = await writeState(query, row, state, held);

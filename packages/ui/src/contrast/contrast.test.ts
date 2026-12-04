@@ -6,6 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { DARK, LIGHT_EFFECTIVE } from '../testing/handoffTokens';
 import { blend, contrastRatio, parseHex, resolveColor, tokenRatio, type TokenPair } from './index';
 
+// Kit token beyond the handoff: accent as text colour. Dark = the accent itself; light = accent-300 (#5d5294) for AA (T-119).
+const DARK_KIT: Readonly<Record<string, string>> = { ...DARK, '--color-accent-text': DARK['--color-accent'] ?? '' };
+const LIGHT_KIT: Readonly<Record<string, string>> = { ...LIGHT_EFFECTIVE, '--color-accent-text': LIGHT_EFFECTIVE['--color-accent-300'] ?? '' };
+
 const T = 4.5; // normal text
 const UI = 3; // non-text: outlines, focus ring, dots, input borders, marks
 
@@ -14,8 +18,8 @@ const PAIRS: TokenPair[] = [
   { name: 'text on bg', fg: '--color-text', bg: '--color-bg', min: T },
   { name: 'text on surface', fg: '--color-text', bg: '--color-surface', min: T },
   { name: 'text on neutral-800 (active menu item, toast, tooltip)', fg: '--color-text', bg: '--color-neutral-800', min: T },
-  { name: 'accent text on bg (ghost/primary button, links)', fg: '--color-accent', bg: '--color-bg', min: T },
-  { name: 'accent text on surface (card kicker, primary button on a card)', fg: '--color-accent', bg: '--color-surface', min: T },
+  { name: 'accent text on bg (ghost/primary button, links)', fg: '--color-accent-text', bg: '--color-bg', min: T },
+  { name: 'accent text on surface (card kicker, primary button on a card)', fg: '--color-accent-text', bg: '--color-surface', min: T },
   { name: 'accent-300 on bg (links)', fg: '--color-accent-300', bg: '--color-bg', min: T },
   { name: 'accent-200 on bg (text on a problem, open-incident KPI)', fg: '--color-accent-200', bg: '--color-bg', min: T },
   { name: 'accent-200 on surface (text on a problem)', fg: '--color-accent-200', bg: '--color-surface', min: T },
@@ -41,14 +45,14 @@ const PAIRS: TokenPair[] = [
   { name: 'card paragraph (opacity .8) on surface', fg: '--color-text', bg: '--color-surface', alpha: 0.8, min: T },
   { name: 'dialog paragraph (opacity .85) on surface', fg: '--color-text', bg: '--color-surface', alpha: 0.85, min: T },
   // text on hover and active backgrounds (the tint is mixed over the ground the button sits on)
-  { name: 'primary button hover (accent 12%): accent text on surface', fg: '--color-accent', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.12 }, min: T },
-  { name: 'primary button hover (accent 12%): accent text on bg', fg: '--color-accent', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.12 }, min: T },
-  { name: 'primary button active (accent 22%): accent text on surface', fg: '--color-accent', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
-  { name: 'primary button active (accent 22%): accent text on bg', fg: '--color-accent', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
-  { name: 'ghost button hover (accent 10%): accent text on surface', fg: '--color-accent', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.1 }, min: T },
-  { name: 'ghost button hover (accent 10%): accent text on bg', fg: '--color-accent', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.1 }, min: T },
-  { name: 'ghost button active (accent 18%): accent text on surface', fg: '--color-accent', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.18 }, min: T },
-  { name: 'ghost button active (accent 18%): accent text on bg', fg: '--color-accent', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.18 }, min: T },
+  { name: 'primary button hover (accent 12%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.12 }, min: T },
+  { name: 'primary button hover (accent 12%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.12 }, min: T },
+  { name: 'primary button active (accent 22%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
+  { name: 'primary button active (accent 22%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
+  { name: 'ghost button hover (accent 10%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.1 }, min: T },
+  { name: 'ghost button hover (accent 10%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.1 }, min: T },
+  { name: 'ghost button active (accent 18%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.18 }, min: T },
+  { name: 'ghost button active (accent 18%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.18 }, min: T },
   { name: 'secondary button active (text 14%): text on surface', fg: '--color-text', bg: '--color-surface', bgTint: { token: '--color-text', alpha: 0.14 }, min: T },
   // non-text: outlines, borders, marks
   { name: 'accent outline/focus ring/dot on bg (non-text)', fg: '--color-accent', bg: '--color-bg', min: UI },
@@ -93,8 +97,6 @@ const KNOWN_FAILURES: Record<'dark' | 'light', string[]> = {
     'toggle off: track neutral-700 on surface, in a card (non-text)',
   ],
   light: [
-    'accent text on bg (ghost/primary button, links)',
-    'accent text on surface (card kicker, primary button on a card)',
     'neutral-400 on neutral-800 (environment line of the switcher)',
     'neutral-500 on bg (captions)',
     'neutral-500 on surface (captions)',
@@ -103,14 +105,7 @@ const KNOWN_FAILURES: Record<'dark' | 'light', string[]> = {
     'placeholder (text 55%) on the input surface',
     'card meta, 11px (text 50%) on surface',
     'table header (text 60%) on bg',
-    'primary button hover (accent 12%): accent text on surface',
-    'primary button hover (accent 12%): accent text on bg',
-    'primary button active (accent 22%): accent text on surface',
     'primary button active (accent 22%): accent text on bg',
-    'ghost button hover (accent 10%): accent text on surface',
-    'ghost button hover (accent 10%): accent text on bg',
-    'ghost button active (accent 18%): accent text on surface',
-    'ghost button active (accent 18%): accent text on bg',
     'input border (divider) on the input surface (non-text)',
     'segmented / secondary button border (divider) on bg (non-text)',
     'healthy bar neutral-600 on bg (non-text)',
@@ -138,11 +133,11 @@ describe('WCAG AA contrast of the handoff pairs', () => {
   });
 
   it('dark: failing pairs are exactly the reported ones', () => {
-    expect(failing(DARK).sort()).toEqual([...KNOWN_FAILURES.dark].sort());
+    expect(failing(DARK_KIT).sort()).toEqual([...KNOWN_FAILURES.dark].sort());
   });
 
   it('light: failing pairs are exactly the reported ones', () => {
-    expect(failing(LIGHT_EFFECTIVE).sort()).toEqual([...KNOWN_FAILURES.light].sort());
+    expect(failing(LIGHT_KIT).sort()).toEqual([...KNOWN_FAILURES.light].sort());
   });
 
   it('a misspelled token throws instead of being read as black', () => {
@@ -175,7 +170,7 @@ describe('WCAG AA contrast of the handoff pairs', () => {
 
   it('prints the table (set DZ_CONTRAST_TABLE=1)', () => {
     const lines: string[] = [];
-    for (const [name, theme] of [['dark', DARK], ['light', LIGHT_EFFECTIVE]] as const) {
+    for (const [name, theme] of [['dark', DARK_KIT], ['light', LIGHT_KIT]] as const) {
       for (const p of PAIRS) lines.push(`${name}\t${tokenRatio(theme, p).toFixed(2)}\t${p.min}\t${p.name}`);
     }
     if (process.env['DZ_CONTRAST_TABLE'] === '1') process.stdout.write(`${lines.join('\n')}\n`);

@@ -200,7 +200,7 @@ export const recorded: Recorded = {
     "memberships.memberships_env_refs": "CREATE TRIGGER memberships_env_refs BEFORE INSERT OR UPDATE OF env_scope, org_id ON public.memberships FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_scope')",
     "org_settings.org_settings_touch": "CREATE TRIGGER org_settings_touch BEFORE UPDATE ON public.org_settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "orgs.orgs_touch": "CREATE TRIGGER orgs_touch BEFORE UPDATE ON public.orgs FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
-    "secret_values.secret_values_touch": "CREATE TRIGGER secret_values_touch BEFORE UPDATE ON public.secret_values FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
+    "secret_values.secret_values_touch": "CREATE TRIGGER secret_values_touch BEFORE UPDATE OF value_enc ON public.secret_values FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "secrets.secrets_refs": "CREATE TRIGGER secrets_refs BEFORE INSERT OR UPDATE OF org_id, used_by ON public.secrets FOR EACH ROW EXECUTE FUNCTION check_secret_refs()",
     "secrets.secrets_touch": "CREATE TRIGGER secrets_touch BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "service_envs.service_envs_address": "CREATE TRIGGER service_envs_address BEFORE INSERT OR UPDATE OF org_id, service_id, env_id, address_via ON public.service_envs FOR EACH ROW EXECUTE FUNCTION check_service_env_address()",
@@ -214,5 +214,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0001-01-identity.cjs": "45dff299922be00c6a71819f76fe0b5e2bd743ba1d28cbfb6fc02b86021c7ac7",
   "0001-02-company.cjs": "1c64871d8f809fb030e92227f79813894d31762c366d30bf1025963e66c3d6cf",
   "0001-03-services.cjs": "c4c036cf30db9814a5c3e2bc24ce1a3fdd14f9f7291421039bade1e0cd11e530",
-  "0001-04-idempotency.cjs": "92e23e90c54419a65bff4e81f9db88ae0a11ec20651a1f4d78fbb3d7078757ce"
+  "0001-04-idempotency.cjs": "92e23e90c54419a65bff4e81f9db88ae0a11ec20651a1f4d78fbb3d7078757ce",
+  "0003-03-secret-values-not-after.cjs": "8f9ce7c617a071fe173314d6904c6358cf601af66f679626ed723fd0034464f4"
 };

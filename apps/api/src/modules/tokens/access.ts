@@ -47,8 +47,9 @@ export async function readTokenAccess(scope: Scope, tokenId: string, lock: RowLo
     const before = row.createdBy;
     row = await find(true);
     if (row === null) return null;
-    // The creator left between the two reads: the membership is gone and created_by is null now.
-    if (row.createdBy !== before) creator = row.createdBy === null ? null : await loadMember(scope, row.createdBy, lock);
+    // created_by changed between the two reads (today it can only become NULL: the creator left, the grant allows no other update):
+    // no creator, so the lock order stays safe if the grant ever widens.
+    if (row.createdBy !== before) creator = null;
   }
   return {
     tokenId: row.id,

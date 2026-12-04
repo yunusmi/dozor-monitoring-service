@@ -16,7 +16,7 @@
 ## In progress
 | Task | State |
 |---|---|
-| T-086 anti-abuse, domains, admin | review round 2 ACCEPT; final checks after merging main, then merge. Admin routes wait for T-197/T-198 |
+
 | T-166 API checks + SSRF | review round 1 CHANGES_REQUESTED (test run holds a DB connection up to 30 s; secrets sent to a chosen host unaudited); fixing |
 | T-169 secret_values.not_after | migrations/catalog integration fails (45) after merging main; implementer diagnosing |
 | T-051 escalation, T-052 notifier, T-070 agent gateway, T-074 heartbeat receiver, T-191 runner wiring | implementing (unblocked by T-050/T-171) |

@@ -3040,14 +3040,16 @@
         "apps/api/src/modules/admin/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "separate operator role",
         "suspicious sign-ups flagged",
         "unverified domain limits"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 verify holds a pooled connection and row locks during a 5 s probe (pool 10 vs 16 in flight per caller); m2 cooldown skipped by delete/re-create; m3 mixed-answer SSRF test asserts too little; m4 positive TLS file path untested. SSRF, tenant isolation, RBAC, operator auth, flagSignup, collectHealth found sound. Orchestrator: admin criteria accepted as tested rules; wiring in T-197/T-198.",
+      "evidence": [
+        "merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files"
+      ],
+      "review": "round 2 (opus) ACCEPT: probe gate before the transaction work (2 per process, 1 per company, 10/min per company, name cooldown), mixed-answer and real TLS end-to-end tests; minor: re-read the minute list inside claim if probesAtOncePerCompany is raised. Admin criteria accepted as tested rules; wiring in T-197/T-198; probes outside the transaction T-202",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

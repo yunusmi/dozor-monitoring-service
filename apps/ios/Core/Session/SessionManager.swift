@@ -193,6 +193,16 @@ final class SessionManager: ObservableObject {
         return nil
     }
 
+    /// The profile changed on the server (name, language, time zone): the signed-in user and the stored copy follow.
+    /// Ignored for another user id or when nobody is signed in.
+    func updateUser(_ user: SessionUser) {
+        guard case .signedIn(let current) = state, current.id == user.id else { return }
+        if let stored: StoredSession = vault.load() {
+            try? vault.save(StoredSession(user: user, tokens: stored.tokens, savedAt: stored.savedAt, serverTarget: stored.serverTarget))
+        }
+        state = .signedIn(user)
+    }
+
     /// Server-side revoke is best effort; local tokens are always removed.
     func signOut() async {
         let ownerBefore: String? = currentOwner

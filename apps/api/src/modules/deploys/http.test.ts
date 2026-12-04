@@ -3,6 +3,8 @@ import type { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Principal } from '../../app/index.ts';
 import { DEPLOY_LINK_WINDOW_MS, linkIncidentsTo } from './link.ts';
+import { DbError } from '@dozor/database/client';
+import { FIRST_INCIDENTS_SQL } from './list.ts';
 import { deployModels } from './models.ts';
 import { apiModule } from './module.ts';
 import { call, MemoryDb, published, startApi } from './testing.ts';
@@ -208,8 +210,22 @@ const D3 = '0190a5b0-0000-7000-8000-0000000000d3';
 const D4 = '0190a5b0-0000-7000-8000-0000000000d4';
 const H = 3_600_000;
 
+/** What FIRST_INCIDENTS_SQL answers (the real statement runs in deploys.integration.ts). */
+function lateral(sql: string, values: readonly unknown[]): Record<string, unknown>[] {
+  if (sql !== FIRST_INCIDENTS_SQL) return [];
+  const ids = values[1] as string[];
+  return db.rows('Deploy').filter((d) => ids.includes(d['id'] as string)).map((d) => {
+    const at = (d['at'] as Date).getTime();
+    const hit = db.rows('Incident')
+      .filter((i) => i['rootServiceId'] === d['serviceId'] && i['envId'] === d['envId'] && (i['startedAt'] as Date).getTime() >= at && (i['startedAt'] as Date).getTime() <= at + 86_400_000)
+      .sort((a, b) => (a['startedAt'] as Date).getTime() - (b['startedAt'] as Date).getTime())[0];
+    return { deploy_id: d['id'], deploy_at: d['at'], number: hit?.['number'] ?? null, title: hit?.['title'] ?? null, started_at: hit?.['startedAt'] ?? null };
+  });
+}
+
 describe('GET /services/{id}/deploys', () => {
   beforeEach(() => {
+    db.onQuery = lateral;
     deploy(D1, PROD, GATEWAY, 30 * H);
     deploy(D2, PROD, GATEWAY, 10 * H);
     deploy(D3, STAGE, GATEWAY, 5 * H);
@@ -242,10 +258,11 @@ describe('GET /services/{id}/deploys', () => {
     expect((next.body as { next_cursor: unknown }).next_cursor).toBeNull();
   });
 
-  it('the incidents of a page are read in one query, however many deploys it has', async () => {
+  it('the first incidents of a page are read in one statement, however many deploys it has', async () => {
     db.queries.length = 0;
     await call(base, LIST(GATEWAY), { user: VIEWER, org: ORG });
-    expect(db.queries.filter((q) => q === 'Incident.findAll')).toHaveLength(1);
+    expect(db.queries.filter((q) => q.startsWith('query '))).toHaveLength(1);
+    expect(db.queries).not.toContain('Incident.findAll');
   });
 
   it('a member limited to staging sees the staging deploys only; production, a service outside the scope and an unknown id are 404', async () => {
@@ -270,7 +287,8 @@ describe('GET /services/{id}/metrics', () => {
   it('answers in the shape of the contract; a limited member gets only their environments, a service outside them is 404', async () => {
     const res = await call(base, METRICS(GATEWAY, '?range=7d'), { user: VIEWER, org: ORG });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ points: [], routes: [], summary: { sql_p95_ms: null } });
+    // the stand-in has no checks for the service: no source to read from
+    expect(res.body).toMatchObject({ source: null, points: [], routes: [], summary: { sql_p95_ms: null } });
     const as = { user: LIMITED, org: ORG };
     expect((await call(base, METRICS(GATEWAY, `?env=${STAGE}`), as)).status).toBe(200);
     expect(await call(base, METRICS(GATEWAY, `?env=${PROD}`), as)).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'query.env' } } });
@@ -342,5 +360,24 @@ describe('a later deploy supersedes the note of an older one', () => {
     await db.database().tenant(ORG, {}, (scope) => linkIncidentsTo(scope, deployModels(scope), older as never));
     expect(db.rows('IncidentEvent')).toHaveLength(6);
     expect(db.queries.length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('two transactions at once (the unique index)', () => {
+  const INC = '0190a5b0-0000-7000-8000-00000000c401';
+  const raced = async (constraint: string) => {
+    deploy(D2, PROD, GATEWAY, 10 * 60_000, '2.0');
+    const row = db.rows('Deploy')[0] as never;
+    incident(INC, PROD, GATEWAY, -5 * 60_000);
+    const failing = (scope: Parameters<typeof deployModels>[0]) => ({ ...scope, savepoint: () => Promise.reject(new DbError('unique_violation', { constraint })) });
+    return db.database().tenant(ORG, {}, (scope) => linkIncidentsTo(failing(scope), deployModels(scope), row));
+  };
+
+  it('the loser of the race on the deploy note index skips the note: nothing linked, nothing thrown', async () => {
+    expect(await raced('incident_events_deploy_note_key')).toEqual([]);
+  });
+
+  it('any other unique violation is not swallowed', async () => {
+    await expect(raced('incident_events_pkey')).rejects.toBeInstanceOf(DbError);
   });
 });

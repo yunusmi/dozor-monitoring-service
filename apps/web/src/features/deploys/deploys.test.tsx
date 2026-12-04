@@ -56,7 +56,7 @@ describe('rules', () => {
 
   it('parses metrics: a point that breaks p50 <= p95 <= p99 is dropped, a missing number is not zero', () => {
     const point = { at: '2026-12-01T00:00:00Z', p50_ms: 10, p95_ms: 20, p99_ms: 30, rps: 1, err_pct: 0 };
-    const out = parseMetrics({ source: { kind: 'prometheus', metrics: ['a'] }, points: [point, { ...point, p95_ms: 5 }, { ...point, rps: null }], routes: [{ route: 'GET /', rps: 1, p95_ms: null, err_pct: 0 }, { rps: 1 }], summary: { rps: 1, p95_ms: 'x' } });
+    const out = parseMetrics({ source: { kind: 'checks', metrics: ['a'] }, points: [point, { ...point, p95_ms: 5 }, { ...point, rps: null }], routes: [{ route: 'GET /', rps: 1, p95_ms: null, err_pct: 0 }, { rps: 1 }], summary: { rps: 1, p95_ms: 'x' } });
     expect(out.points).toHaveLength(1);
     expect(out.routes).toHaveLength(1);
     expect(out.routes[0]?.p95).toBeNull();
@@ -160,7 +160,7 @@ describe('the screen K5', () => {
 describe('the screen K3', () => {
   it('shows the numbers, the chart with its text alternative and the routes', async () => {
     await metrics();
-    expect(await screen.findByText('Запросов/с')).toBeTruthy();
+    expect(await screen.findByText('Проб в секунду')).toBeTruthy();
     expect(screen.getAllByText('412').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('180 мс')).toBeTruthy();
     expect(screen.getByText('после деплоя было 2,1%')).toBeTruthy();
@@ -169,23 +169,23 @@ describe('the screen K3', () => {
     expect(chart.getAttribute('aria-label')).toMatch(/точек выше порога 2 с: 3\. Деплоев в периоде: 1/);
     fireEvent.click(screen.getByText('Показать таблицу'));
     expect(await screen.findByRole('table', { name: 'Задержка и ошибки по времени' })).toBeTruthy();
-    const routes = screen.getByRole('table', { name: 'Маршруты по задержке и ошибкам' });
-    expect(within(routes).getByText('POST /push-api/send')).toBeTruthy();
-    expect(screen.getByText(/Источник: prometheus · http_request_duration_seconds, http_requests_total/)).toBeTruthy();
+    const routes = screen.getByRole('table', { name: 'Проверки по задержке и ошибкам' });
+    expect(within(routes).getByText('http push-api.example.com/send')).toBeTruthy();
+    expect(screen.getByText(/Основано на результатах проверок сервиса/)).toBeTruthy();
     expect(P95_LIMIT_MS).toBe(2000);
   });
 
   it('a range switch asks again', async () => {
     const source = createFakeServiceOpsSource();
     await metrics(source);
-    await screen.findByText('Запросов/с');
+    await screen.findByText('Проб в секунду');
     fireEvent.click(screen.getByRole('radio', { name: '7 дн' }));
     await waitFor(() => { expect(source.calls.filter((c) => c === 'metrics')).toHaveLength(2); });
   });
 
   it('no source connected is an explanation, a missing number is a dash', async () => {
     await metrics(createFakeServiceOpsSource(undefined, { metrics: { ...sampleMetrics(), source: null } }));
-    expect(await screen.findByText('Источник метрик не подключён')).toBeTruthy();
+    expect(await screen.findByText('Метрик пока нет')).toBeTruthy();
     expect(screen.queryByRole('img')).toBeNull();
     cleanup();
     const bare = sampleMetrics();
@@ -204,13 +204,13 @@ describe('the screen K3', () => {
     expect(await screen.findByText('Не удалось загрузить данные', {}, { timeout: 4000 })).toBeTruthy();
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    expect(await screen.findByText('Запросов/с')).toBeTruthy();
+    expect(await screen.findByText('Проб в секунду')).toBeTruthy();
   });
 
   it('English', async () => {
     await renderProbe(<MetricsView source={createFakeServiceOpsSource()} serviceId="svc-gateway" />, { ...VIEWER, locale: 'en' });
-    expect(await screen.findByText('Requests/s')).toBeTruthy();
-    expect(screen.getByText('Slow and failing routes')).toBeTruthy();
+    expect(await screen.findByText('Probes per second')).toBeTruthy();
+    expect(screen.getByText('Slow and failing checks')).toBeTruthy();
   });
 });
 

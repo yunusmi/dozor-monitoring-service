@@ -14,6 +14,8 @@ export const MAX_LINKED_INCIDENTS = 100;
 export const MAX_CANDIDATE_DEPLOYS = 200;
 /** The most deploys one batch of incidents is matched against (the incidents of one window span at most twice the window). */
 export const MAX_BATCH_DEPLOYS = 1000;
+/** The unique index of migration 0003-02: one note per incident and deploy. */
+export const DEPLOY_NOTE_KEY = 'incident_events_deploy_note_key';
 
 // Sequelize 6 operators are registered symbols (see app/pagination.ts): the API has no dependency on sequelize of its own.
 const OP = { and: Symbol.for('and'), gte: Symbol.for('gte'), lte: Symbol.for('lte') } as const;
@@ -71,8 +73,9 @@ const deployIdOf = (data: unknown): string | null => {
  * they have, and the deploys those notes point to.
  *
  * A later deploy supersedes an older note: the incident already has a note for an older deploy, so the note of this one carries
- * `supersedes` (the older deploy) and the page shows the newest link only. The table is append only for the API (no UPDATE, no DELETE
- * for dozor_app), so the older row stays; what is NOT added is a note for a deploy the incident already points to, or one that an even
+ * `supersedes` (the newest older note by (at, id)). The table is append only for the API (no UPDATE, no DELETE for dozor_app), so the
+ * older row STAYS and the incident then has two possible_deploy notes: a reader must show only the newest one (the incidents API
+ * collapses them, acceptance of T-055). What is NOT added is a note for a deploy the incident already points to, or one that an even
  * later deploy has already replaced.
  */
 export async function linkIncidentsTo(tenant: Tenant, models: DeployModels, deploy: DeployRecord): Promise<{ incidentId: string; eventId: string }[]> {
@@ -112,7 +115,8 @@ export async function linkIncidentsTo(tenant: Tenant, models: DeployModels, depl
 
   const notes = await models.IncidentEvent.findAll({
     where: { incidentId: mine.map((incident) => incident.id), type: 'note' },
-    attributes: ['id', 'incidentId', 'type', 'data'],
+    attributes: ['id', 'incidentId', 'type', 'data', 'at'],
+    order: [['at', 'ASC'], ['id', 'ASC']],
     transaction: tenant.transaction,
   });
   const linkedTo = new Map<string, string[]>();
@@ -136,9 +140,9 @@ export async function linkIncidentsTo(tenant: Tenant, models: DeployModels, depl
     // The note of core (`note`, `{kind: possible_deploy, deployId, version}`); its time is the time of the database.
     const supersedes = existing[existing.length - 1];
     const values = { orgId: tenant.orgId, incidentId: incident.id, type: 'note', actorId: null, data: { kind: 'possible_deploy', deployId: deploy.id, version: deploy.version, ...(supersedes === undefined ? {} : { supersedes }) } } as const;
-    // Two transactions at once both saw no note: the unique index (incident_events_deploy_note_key) lets one win, the other skips it.
+    // Two transactions at once both saw no note: the unique index (DEPLOY_NOTE_KEY) lets one win, the other skips it.
     const created = await tenant.savepoint(() => models.IncidentEvent.create(values, { transaction: tenant.transaction })).catch((error: unknown) => {
-      if (error instanceof DbError && error.code === 'unique_violation') return null;
+      if (error instanceof DbError && error.code === 'unique_violation' && error.constraint === DEPLOY_NOTE_KEY) return null;
       throw error;
     });
     if (created !== null) linked.push({ incidentId: incident.id, eventId: created.id });

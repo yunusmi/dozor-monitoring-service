@@ -52,6 +52,8 @@ export interface IncidentEventRecord {
   readonly incidentId: string;
   readonly type: string;
   readonly data: unknown;
+  /** Only when asked for (`attributes`): the time of the database. */
+  readonly at?: Date;
 }
 
 export interface NewIncidentEvent {

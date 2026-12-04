@@ -143,7 +143,15 @@ describe('GET /services/{id}/deploys and /metrics', () => {
     const items = (all.body as { items: { env_id: string; version: string; message: null; first_incident: { title: string; after_s: number } | null }[] }).items;
     expect(items.map((d) => d.version)).toContain('3.0.0');
     expect(items.every((d) => d.message === null)).toBe(true);
-    // gateway's incident of the first test started 5 minutes after "now": it follows the deploys of production that are older than it
+    // gateway's incident started 5 minutes after "now": the first incident after a deploy of production made now (one lateral statement)
+    const prodDeploy = await call(base, '/api/v1/deploys', as(), { method: 'POST', body: { service: 'gateway', env: 'production', version: '3.1.0' } });
+    expect(prodDeploy.status).toBe(201);
+    const afterProd = await call(base, `/api/v1/services/${GATEWAY}/deploys?env=${PROD}&limit=1`, as());
+    const top = (afterProd.body as { items: { version: string; first_incident: { title: string; after_s: number } | null }[] }).items[0];
+    expect(top?.version).toBe('3.1.0');
+    expect(top?.first_incident?.title).toBe('INC-1 · gateway down');
+    expect(top?.first_incident?.after_s).toBeGreaterThan(200);
+    expect(top?.first_incident?.after_s).toBeLessThanOrEqual(300);
     const prod = await call(base, `/api/v1/services/${PG}/deploys?env=${PROD}`, as());
     expect((prod.body as { items: { version: string; first_incident: unknown }[] }).items.map((d) => d.version)).toEqual(['2.0.0']);
     const limited = await call(base, `/api/v1/services/${GATEWAY}/deploys`, { user: LIMITED, org: ORG });
@@ -178,8 +186,20 @@ describe('GET /services/{id}/deploys and /metrics', () => {
     expect(body.summary.p95_ms).toBeGreaterThan(100);
     expect(body.summary.sql_p95_ms).toBeNull();
     expect(body.routes).toHaveLength(1);
-    expect(body.routes[0]?.route.startsWith('tcp ')).toBe(true);
+    expect(body.routes[0]?.route).toBe('tcp gateway.internal:443');
     expect(body.routes[0]?.err_pct).toBe(10);
+    // 24h and 7d come from the hourly aggregate (no raw scan): same counts, approximate percentiles from the histogram
+    for (const range of ['24h', '7d']) {
+      const aggregated = await call(base, `/api/v1/services/${GATEWAY}/metrics?env=${PROD}&range=${range}`, as());
+      expect(aggregated.status, range).toBe(200);
+      const a = aggregated.body as typeof body;
+      expect(a.summary.err_pct, range).toBe(10);
+      expect(a.summary.p95_ms, range).toBeGreaterThanOrEqual(100);
+      expect(a.summary.p95_ms, range).toBeLessThanOrEqual(400);
+      expect(a.points.length, range).toBeGreaterThan(0);
+      for (const p of a.points) expect(p.p50_ms <= p.p95_ms && p.p95_ms <= p.p99_ms, range).toBe(true);
+      expect(a.routes[0]?.route, range).toBe('tcp gateway.internal:443');
+    }
     // a limited member: their environment has no results, production is not theirs
     const limited = { user: LIMITED, org: ORG };
     expect(await call(base, `/api/v1/services/${GATEWAY}/metrics?env=${PROD}`, limited)).toMatchObject({ status: 404 });
@@ -198,7 +218,7 @@ describe('one note per incident and deploy (incident_events_deploy_note_key)', (
     await note({ text: 'a person wrote this' });
   });
 
-  it('two deploys recorded at once link the incident once each, and a later one says what it supersedes', async () => {
+  it('two deploys recorded at once never leave two notes for one deploy on the incident', async () => {
     const send = (version: string, key: string) => call(base, '/api/v1/deploys', as(), { method: 'POST', key, body: { service: 'gateway', env: 'production', version } });
     const [a, b] = await Promise.all([send('4.0.0', 'k-race-1'), send('4.0.1', 'k-race-2')]);
     expect([a.status, b.status]).toEqual([201, 201]);

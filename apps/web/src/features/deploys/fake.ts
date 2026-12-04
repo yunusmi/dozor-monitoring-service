@@ -19,7 +19,7 @@ const H = 3_600_000;
 const STEP: Record<MetricsRange, number> = { '1h': 60_000, '24h': 30 * 60_000, '7d': 3 * H };
 const SPAN: Record<MetricsRange, number> = { '1h': H, '24h': 24 * H, '7d': 7 * 24 * H };
 
-/** Deterministic points like the mockup: 48 of them for 24 h, a spike of p95 and 5xx at the three points after the deploy. */
+/** Deterministic points like the mockup: 48 of them for 24 h, a spike of p95 and failed probes at the three points after the deploy. */
 export function sampleMetrics(range: MetricsRange = '24h'): MetricsSnapshot {
   const n = SPAN[range] / STEP[range];
   const points: MetricPoint[] = [];
@@ -31,16 +31,16 @@ export function sampleMetrics(range: MetricsRange = '24h'): MetricsSnapshot {
     points.push({ atMs: FAKE_NOW - SPAN[range] + (i + 1) * STEP[range], p50, p95, p99, rps: 380 + ((i * 13) % 50), errPct: spike ? 2.1 : 0.2 + ((i * 3) % 4) / 10 });
   }
   return {
-    source: { kind: 'prometheus', metrics: ['http_request_duration_seconds', 'http_requests_total'] },
+    source: { kind: 'checks', metrics: ['latency_p50', 'latency_p95', 'latency_p99', 'failed_probes_pct'] },
     points,
     summary: { rps: 412, rpsPrev: 381, p95: 180, errPct: 0.4, errPctAfterDeploy: 2.1, sqlP95: 24 },
     routes: [
-      { route: 'POST /push-api/send', rps: 38, p95: 1400, errPct: 1.8 },
-      { route: 'GET /api/v1/bookings', rps: 96, p95: 310, errPct: 0.1 },
-      { route: 'POST /api/v1/payments', rps: 12, p95: 640, errPct: 0.3 },
-      { route: 'GET /notifications-api/list', rps: 71, p95: 140, errPct: 0 },
-      { route: 'GET /api/v1/courts', rps: 120, p95: 88, errPct: 0 },
-      { route: 'POST /api/v1/auth/refresh', rps: 54, p95: 72, errPct: 0 },
+      { route: 'http push-api.example.com/send', rps: 38, p95: 1400, errPct: 1.8 },
+      { route: 'http api.example.com/v1/bookings', rps: 96, p95: 310, errPct: 0.1 },
+      { route: 'http api.example.com/v1/payments', rps: 12, p95: 640, errPct: 0.3 },
+      { route: 'http notifications-api.example.com/list', rps: 71, p95: 140, errPct: 0 },
+      { route: 'tcp db.example.com:5432', rps: 120, p95: 88, errPct: 0 },
+      { route: 'tcp redis.example.com:6379', rps: 54, p95: 72, errPct: 0 },
     ],
   };
 }

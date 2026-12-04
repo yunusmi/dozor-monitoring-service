@@ -12,13 +12,13 @@ import { isRecord, num, readPages, str, time, whole, type Api } from '../slo/sha
  *                                              `first_incident: {title: string, after_s: int} | null` = the first incident of the service within 24 h after the
  *                                              deploy (null: none; a missing field: not known, nothing is said).
  *   GET /services/{id}/metrics?env=<id>&range=1h|24h|7d
- *       -> {source: {kind: "prometheus", metrics: string[]} | null,   null = no metrics source connected (X7-like empty state)
+ *       -> {source: {kind: "checks", metrics: string[]} | null,   null = the service has no checks (empty state)
  *           points: [{at, p50_ms, p95_ms, p99_ms, rps, err_pct}],   ascending, at most 200, p50 <= p95 <= p99 (a row that breaks it is dropped)
  *           summary: {rps, rps_prev, p95_ms, err_pct, err_pct_after_deploy|null, sql_p95_ms|null},
  *           routes: [{route, rps, p95_ms, err_pct}]}                at most 50, the server sorts them (slow and failing first)
  *   POST /deploys {service, env, version[, deployed_by]}  (deployed_by is for CI tokens only, the server stamps a person; in the contract, minRole engineer, scope deploys:write; the screen sends ids, `source` is "manual" by the server)
  *
- * `err_pct` is a percent (0..100) of 5xx; the screen never turns a missing number into 0 (it says "no data"). Metrics older than 7 days are not offered.
+ * The numbers are PROBES of the checks of the service, not its traffic (Q-81 is open): `rps` is probes per second, `err_pct` the percent (0..100) of failed probes, a route is a check; the screen never turns a missing number into 0 (it says "no data"). Metrics older than 7 days are not offered.
  */
 export type MetricsRange = '1h' | '24h' | '7d';
 

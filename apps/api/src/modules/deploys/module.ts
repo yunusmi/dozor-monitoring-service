@@ -1,6 +1,6 @@
 // Deploy marks (BUSINESS_LOGIC 10, API.md `POST /deploys`): CI with an API token `deploys:write`, or a person from the service page (K5).
 import { Controller, Inject, Module } from '@nestjs/common';
-import { type Deploy, type ServiceDeploy, type ServiceMetrics, deploysCreate, deploysList, servicesMetrics } from '@dozor/contracts/deploys';
+import { FIRST_INCIDENT_WINDOW_S, type Deploy, type ServiceDeploy, type ServiceMetrics, deploysCreate, deploysList, servicesMetrics } from '@dozor/contracts/deploys';
 import { isUuid } from '@dozor/database/client';
 import { objectView } from '@dozor/core/config';
 import { loadServiceEnvIds } from '@dozor/database/models/core';
@@ -9,7 +9,7 @@ import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type Page, R
 import { decideDeploy, deployCaller, refusal, seesService, stampedBy } from './access.ts';
 import { REALTIME, type Realtime } from '../ws/publisher.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
-import { firstIncidents, FIRST_INCIDENT_WINDOW_MS, MAX_INCIDENTS_PER_PAGE } from './list.ts';
+import { FIRST_INCIDENTS_SQL, firstIncidentsOf } from './list.ts';
 import { linkIncidentsTo } from './link.ts';
 import { RANGES, readMetrics } from './metrics.ts';
 import { type DeployRecord, deployModels, type Tenant } from './models.ts';
@@ -81,23 +81,8 @@ class DeploysController {
       transaction: tenant.transaction,
     });
     const shown = rows.slice(0, ctx.query.limit);
-    // One query for the incidents of the whole page, matched to the deploys here.
-    let incidents: Awaited<ReturnType<typeof models.Incident.findAll>> = [];
-    if (shown.length > 0) {
-      const times = shown.map((row) => row.at.getTime());
-      incidents = await models.Incident.findAll({
-        where: {
-          rootServiceId: serviceId,
-          envId: [...new Set(shown.map((row) => row.envId))],
-          startedAt: { [Symbol.for('gte')]: new Date(Math.min(...times)), [Symbol.for('lte')]: new Date(Math.max(...times) + FIRST_INCIDENT_WINDOW_MS) },
-        },
-        attributes: ['id', 'envId', 'rootServiceId', 'startedAt', 'number', 'title'],
-        order: [['startedAt', 'ASC'], ['id', 'ASC']],
-        limit: MAX_INCIDENTS_PER_PAGE,
-        transaction: tenant.transaction,
-      });
-    }
-    const first = firstIncidents(shown, incidents);
+    // One statement for the first incident of every deploy of the page.
+    const first: ReadonlyMap<string, { title: string; after_s: number }> = shown.length === 0 ? new Map() : firstIncidentsOf(await tenant.query(FIRST_INCIDENTS_SQL, [tenant.orgId, shown.map((row) => row.id), FIRST_INCIDENT_WINDOW_S]));
     return toPage(rows, ctx.query.limit, (row) => ({ at: row.at, id: row.id }), (row) => ({ ...deployAnswer(row), message: null, first_incident: first.get(row.id) ?? null }));
   }
 

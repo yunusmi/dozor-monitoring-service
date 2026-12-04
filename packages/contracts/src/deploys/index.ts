@@ -16,7 +16,7 @@ export const CreateDeployRequest = z.strictObject({
   service: z.union([Uuid, NameNotUuid]),
   env: z.union([Uuid, EnvKey]),
   version: text(100, 1),
-  deployed_by: text(200, 1).optional(),
+  deployed_by: text(200, 1).optional().describe('Who deployed. A CI token MUST send it (400 without); for a person the server stamps who is signed in and ignores it.'),
 });
 export const Deploy = z.object({
   id: Uuid,

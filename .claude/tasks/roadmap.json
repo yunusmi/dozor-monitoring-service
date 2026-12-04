@@ -4688,7 +4688,7 @@
         "apps/web/src/features/auth/**",
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
@@ -6011,13 +6011,17 @@
         "apps/web/src/features/agents/**",
         "apps/web/src/features/heartbeat/**",
         "apps/web/src/features/graph/**",
-        "apps/web/src/app/public.ts"
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/profile/contract.ts",
+        "apps/web/src/features/profile/source.ts",
+        "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "one copy of each helper",
         "the three features import it",
-        "tests pass unchanged"
+        "tests pass unchanged",
+        "profile: move the @dozor/contracts import of source.ts into features/profile/contract.ts and drop profile from TO_MIGRATE (T-125 review)"
       ],
       "evidence": [],
       "review": null,

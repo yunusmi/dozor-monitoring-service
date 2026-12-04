@@ -1630,7 +1630,7 @@
         "packages/core/src/incidents/**",
         "apps/api/src/modules/orgs/accept.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md section",
         "dependency cycles rejected",
@@ -1644,8 +1644,10 @@
         "the service and its environments are created in one transaction; secrets a check of a limited member may reference follow Q-58",
         "every change of a service, check, incident, deploy or rule goes through canChange (can with envIds does not know the service); serviceEnvIds null never means \"not loaded\" (T-017)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 3303bc7; api vitest 369/369, typecheck 0, lint 0; core 29/29; integration services+orgs on t032/t032b 36/36; check-diff OK 19 files"
+      ],
+      "review": "reviewer round 2 ACCEPT; minors -> T-183, T-184; M4 -> Q-82",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -6424,7 +6426,7 @@
         "apps/site/scripts/**",
         "apps/status/scripts/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "root cause found: why @astrojs/check loads @napi-rs/wasm-runtime on win32 and why @emnapi/core is missing from node_modules although pnpm-lock.yaml lists it (incomplete install, optional/peer resolution, a missing native binding)",
         "repaired WITHOUT new dependencies (if a new or changed dependency is needed, stop and report it for the owner)",
@@ -6432,8 +6434,10 @@
         "astro check really runs under CI=1 and a closed stdin and reports its result line",
         "a deliberate type error in a .astro file turns typecheck red (shown, then reverted)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 0ee3a6f; site vitest 23/23, status 14/14, typecheck Result 19/1 files 0 errors, lint 0, status build 0; check-diff OK 6 files. Main checkout node_modules is stale (Q-83): site/status typecheck is correctly red there until pnpm install --force"
+      ],
+      "review": "reviewer APPROVED (sonnet)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
@@ -6458,14 +6462,16 @@
         "apps/worker/README.md",
         "apps/worker/src/amqp/topology.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "after consume resolves during stop(), the new channel is cancelled and closed instead of registered (unit test with a fake channel)",
         "a copy deferred because of a claim waits the largest tier not longer than min(claim left, expiresAt - now), at least 1 s, or a 30 s tier exists, so it does not come back stale (unit test), README updated",
         "the publisher confirm timeout (e.g. 5 s) is shorter than the scheduler claim scope (10 s), so a blocked broker logs one warning per outage, not a stack per tick"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 1c8eae5; worker vitest 55/55, typecheck 0, lint 0; check-diff OK 7 files"
+      ],
+      "review": "reviewer APPROVED (sonnet), minors fixed in 524f31e",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

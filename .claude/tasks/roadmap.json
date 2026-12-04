@@ -7452,7 +7452,7 @@
         "apps/worker/src/runner/index.ts",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one place sizes the pool",
         "the prefetch cap uses the runner's real thread count",
@@ -7926,7 +7926,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "web sign-in sends remember",
         "the MFA card shows tries left from the header",
@@ -7939,7 +7939,7 @@
       "evidence": [],
       "review": "round 1: pairing expiry vs client clock skew (fast clock breaks pairing; slow clock shows 60 min); OAuth next through the real HTTP parser untested (with/without next, MFA, >2048); remember in the login body via HTTP; minor: remember checkbox not disabled while loading, ?tab=open not asserted, fake.ts comment",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T21:59:24.983Z"
     },

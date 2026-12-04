@@ -6028,7 +6028,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6060,8 +6060,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T19:01:08.147Z",
-      "review": "round 1 (opus): CHANGES_REQUESTED - B1 test run holds a pooled connection up to 30 s (pool 10 vs 16 in flight); M2 test run sends secret values to a caller-chosen host unaudited; m3 secret names/types probeable before authorization; m4 API resolver for test runs, DENY_CIDRS empty (follow-up T-203); m5 not-running N+1 (T-201); m6 test gaps. SSRF paths, objectView, locks, heartbeat token found sound.",
-      "retries": 1
+      "review": "round 2 (opus) ACCEPT: test runs gated (1 per caller, 2 per process, 429 immediately, 10 s cap), secret use audited as checks.test, authorization before secret validation, test gaps closed. Follow-ups: T-199 unverified domain limits, T-200 SSL checks from services, T-201 contracts and not-running N+1, T-202 probes outside the transaction (audit commit before probe, per-company cap), T-203 public resolver and DENY_CIDRS; Q-87 interim choices",
+      "retries": 1,
+      "evidence": [
+        "merged; api unit 582/582 after merging main, typecheck 0, lint 0; checks integration on t166 13/13; check-diff OK 16 files"
+      ]
     },
     {
       "status": "TODO",

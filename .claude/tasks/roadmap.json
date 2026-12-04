@@ -1213,7 +1213,6 @@
       "deps": [
         "T-022",
         "T-024",
-        "T-023",
         "T-019"
       ],
       "owns": [
@@ -1221,7 +1220,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -1241,8 +1240,9 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.725Z",
+      "notes": "2026-12-04: dep on T-023 relaxed by the orchestrator: the foundation needs only the T-022 tables (tenants, audit, idempotency); T-023 (ops tables) is in final review and is merged into the branch when it lands."
     },
     {
       "id": "T-026",
@@ -1762,7 +1762,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -1774,8 +1774,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.960Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-033, T-070 (owner: speed up)"
     },
     {
@@ -2718,7 +2718,7 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "draft, review, published",
         "export",
@@ -2729,8 +2729,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:57.293Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-082 (owner: speed up)"
     },
     {
@@ -3283,14 +3283,16 @@
         "apps/android/README.md",
         "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups",
         "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import",
         "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
         "widgets only if they need no new dependency (Glance is not approved: plain RemoteViews AppWidgetProvider or leave widgets as a follow-up)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a1e4a6c0a11c8d799, fb1b40f); merged cd68681; build on the owner's Mac pending (manualCheck)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

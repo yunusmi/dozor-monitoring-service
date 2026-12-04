@@ -1,4 +1,4 @@
-import { isAbort, isApiError, keyIsSettled } from '../../app/public';
+import { isAbort, isApiError, keyIsSettled, type ApiError } from '../../app/public';
 import type { AuthMessageKey } from './messages';
 
 /** Email pattern from product README ("Формы и валидация"). */
@@ -112,10 +112,25 @@ export function mapAuthError(error: unknown, context: AuthErrorContext): AuthMes
     if (context === 'enable') return 'errEnableUnknown';
     return 'errUnknownOutcome';
   }
+  // A lost connection and a timeout are never settled, so they were mapped above: here only an abort or a settled ApiError is left.
+  if (!isApiError(error)) return context === 'oauth' ? 'errOAuthFailed' : 'errGeneric';
+  return mapApiCode(error, context);
+}
+
+/**
+ * A failed READ (a GET: the invite preview). Nothing was written, so "the action may already have been applied" would be wrong: a lost
+ * connection, a timeout and a server failure each get their own text, and a refusal (4xx) is read by its code as for a write.
+ */
+export function mapReadError(error: unknown, context: AuthErrorContext): AuthMessageKey {
   if (error instanceof Error && error.name === 'NetworkError') return 'errNetwork';
   if (error instanceof Error && error.name === 'TimeoutError') return 'errTimeout';
-  if (!isApiError(error)) return context === 'oauth' ? 'errOAuthFailed' : 'errGeneric';
+  if (!isApiError(error)) return 'errGeneric';
+  if (error.status >= 500 || error.status === 408 || error.code === 'invalid_response') return 'errServer';
+  return mapApiCode(error, context);
+}
 
+/** The refusals the server names by code (a settled 4xx). */
+function mapApiCode(error: ApiError, context: AuthErrorContext): AuthMessageKey {
   if (context === 'oauth') {
     // a provider sign-in has no password: "wrong email or password" would be a lie here
     switch (error.code) {

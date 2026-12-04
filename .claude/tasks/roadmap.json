@@ -8084,7 +8084,8 @@
       "owns": [
         "apps/web/src/app/api/errors.ts",
         "apps/web/src/app/api/client.ts",
-        "apps/web/src/app/api/client.test.ts"
+        "apps/web/src/app/api/client.test.ts",
+        "apps/web/src/features/auth/fake.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

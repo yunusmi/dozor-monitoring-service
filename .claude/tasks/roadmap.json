@@ -5948,7 +5948,8 @@
         "apps/api/src/modules/me/**",
         "apps/api/src/app/index.ts",
         "apps/api/src/app/README.md",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

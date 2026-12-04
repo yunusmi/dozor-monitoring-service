@@ -20,10 +20,14 @@ INSERT INTO outbox (org_id, kind, payload [, max_attempts, due_at]) VALUES ($1, 
 - `status`, `attempts`, `next_retry_at`, `last_attempt_at` and `retry_delay_ms` belong to the notifier (`dozor_system`). Producers never set them.
 - `kind` is one of `notify`, `webhook` or `status_email`. Producers write `notify`; the fan-out writes children of kind `notify` (email) and `webhook`.
 - `payload` is a strict object, versioned with `v: 1` and told apart by `source`:
-  - **`source: 'incident'`** — `{v, source, incidentId, envId, severity, reason, audience, index?}`. It is written by `incidents/notifications.ts`.
-    - `audience` is one of `step0 | repeat | escalation | incident | recovery`.
-    - Any other audience (for example `admins`) fails validation: the row fails at once, as unreadable, and nobody is paged.
-    - New audiences must be added to `AUDIENCES` in `payload.ts` and to `eventOf` and `stepIndexOf` in `fanout.ts` before any producer writes them.
+  - **`source: 'incident'`** — `{v, source, incidentId, envId, severity, reason, audience, index?}`. It is written by `incidents/notifications.ts` and by the escalation timer.
+    - `audience` is one of `step0 | repeat | escalation | incident | recovery | admins`.
+    - `admins` is written only by the escalation timer (`escalation/store.ts` `adminsPayload`, reason `escalation_invalid`). It pages the admins of the environment (owner and admin memberships) by their own rules, with the template event `escalation`. It does not read the policy copy.
+    - Interim behaviour: the page also goes through the incident's normal `escalation` routing, so company channels routed for `escalation` receive it too.
+    - An admin without a verified contact is reported as `notifier.person_without_contact` and not paged.
+    - Any other audience fails validation: the row fails at once, as unreadable, and nobody is paged.
+    - Writers should build the payload with `incidentNotifyPayload()` or the `IncidentNotify` type from `payload.ts`.
+    - New audiences must be added to `AUDIENCES` in `payload.ts` and to `eventOf`, `stepIndexOf` and `#incident` in `fanout.ts` before any producer writes them.
   - **`source: 'round_invalid'`** — `{v, source, checkId, envId, roundAt, field}`. Build it with `roundInvalidPayload()`. It pages the company admins with a built-in text.
     - `field` is a path that core named. It is never a value.
   - **`source: 'delivery'`** — children written by the fan-out only: one row per recipient, with `parent` set to the id of the parent row and a dedup `key`.

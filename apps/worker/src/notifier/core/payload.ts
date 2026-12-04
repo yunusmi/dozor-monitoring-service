@@ -15,7 +15,8 @@ const epochMs = z.number().int().min(0).max(8.64e15);
 const severity = z.enum(['warning', 'critical']);
 const outboxId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 
-export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery'] as const;
+/** `admins`: the escalation could not decide its timer (reason escalation_invalid); the admins of the environment are paged, not the plan. */
+export const AUDIENCES = ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const;
 export type Audience = (typeof AUDIENCES)[number];
 
 /** The payload of incidents/notifications.ts (NotifyPayload). */
@@ -30,6 +31,14 @@ export const IncidentNotifySchema = z.strictObject({
   index: z.number().int().min(0).max(1_000_000).optional(),
 });
 export type IncidentNotify = z.infer<typeof IncidentNotifySchema>;
+
+/**
+ * The one payload of an incident message for every writer (incident engine, escalation timer): built through the schema the notifier
+ * reads, so writer and reader cannot drift apart.
+ */
+export function incidentNotifyPayload(input: Omit<IncidentNotify, 'v' | 'source'>): IncidentNotify {
+  return IncidentNotifySchema.parse({ v: 1, source: 'incident', ...input });
+}
 
 /** A round whose input core could not judge: the check is not monitored until somebody fixes it. */
 export const RoundInvalidSchema = z.strictObject({

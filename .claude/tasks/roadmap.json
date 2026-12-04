@@ -5361,7 +5361,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
@@ -5378,8 +5378,10 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "security review (a5fb6d837655cb496): path_token pings share an in-flight bucket; anonymous callers uncapped; default 6 too tight; minors"
+      ],
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:24:05.207Z"
     },
@@ -6163,7 +6165,8 @@
         "stored hashes of bodies with secret values cannot be dictionary-searched",
         "an old SHA-256 row still matches for 24h",
         "tests",
-        "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note"
+        "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note",
+        "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)"
       ],
       "evidence": [],
       "review": null,

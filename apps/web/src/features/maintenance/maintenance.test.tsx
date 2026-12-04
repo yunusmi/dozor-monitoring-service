@@ -235,6 +235,47 @@ describe('time zones, DST, weekly windows and markup', () => {
     expect(screen.queryByRole('heading', { name: 'Прошли' })).toBeNull();
   });
 
+  it('a weekly window keeps its local wall time across a clock change (Europe/Berlin, spring and autumn)', () => {
+    const weekly = (start: string, end: string) => ({ id: 'mw-d', title: 'W', startsAtMs: Date.parse(start), endsAtMs: Date.parse(end), serviceIds: ['svc-gateway'], message: '', suppressAlerts: true, repeat: 'weekly' });
+    // Thu 26 Mar 10:00-11:00 CET (+1); clocks go forward on 29 Mar, so Thu 2 Apr 10:00 is CEST (+2) = 08:00Z, not 09:00Z
+    const spring = weekly('2026-03-26T09:00:00Z', '2026-03-26T10:00:00Z');
+    const next = occurrenceAt(spring, Date.parse('2026-03-30T00:00:00Z'), 'Europe/Berlin');
+    expect(new Date(next.startsAtMs).toISOString()).toBe('2026-04-02T08:00:00.000Z');
+    expect(new Date(next.endsAtMs).toISOString()).toBe('2026-04-02T09:00:00.000Z');
+    // it is running at 08:30Z that day, and is over (the next one is a week on) at 09:00Z
+    expect(sectionOf(occurrenceAt(spring, Date.parse('2026-04-02T08:30:00Z'), 'Europe/Berlin'), Date.parse('2026-04-02T08:30:00Z'))).toBe('now');
+    expect(new Date(occurrenceAt(spring, Date.parse('2026-04-02T09:00:00Z'), 'Europe/Berlin').startsAtMs).toISOString()).toBe('2026-04-09T08:00:00.000Z');
+    // Thu 22 Oct 10:00 CEST (+2) = 08:00Z; clocks go back on 25 Oct, so Thu 29 Oct 10:00 is CET = 09:00Z
+    const autumn = weekly('2026-10-22T08:00:00Z', '2026-10-22T09:00:00Z');
+    expect(new Date(occurrenceAt(autumn, Date.parse('2026-10-26T00:00:00Z'), 'Europe/Berlin').startsAtMs).toISOString()).toBe('2026-10-29T09:00:00.000Z');
+    // the same rule in UTC has no shift at all
+    expect(new Date(occurrenceAt(spring, Date.parse('2026-03-30T00:00:00Z')).startsAtMs).toISOString()).toBe('2026-04-02T09:00:00.000Z');
+  });
+
+  it('a weekly window whose local time falls in the skipped hour moves to the first real instant after the gap', () => {
+    const weekly = (start: string, end: string) => ({ id: 'mw-g', title: 'G', startsAtMs: Date.parse(start), endsAtMs: Date.parse(end), serviceIds: ['svc-gateway'], message: '', suppressAlerts: true, repeat: 'weekly' });
+    // Berlin: Sun 22 Mar 02:30-02:50 CET = 01:30Z-01:50Z; on 29 Mar 02:30 does not exist (02:00 -> 03:00): 03:30 CEST = 01:30Z
+    const berlin = occurrenceAt(weekly('2026-03-22T01:30:00Z', '2026-03-22T01:50:00Z'), Date.parse('2026-03-25T00:00:00Z'), 'Europe/Berlin');
+    expect(new Date(berlin.startsAtMs).toISOString()).toBe('2026-03-29T01:30:00.000Z');
+    expect(new Date(berlin.endsAtMs).toISOString()).toBe('2026-03-29T01:50:00.000Z');
+    // New York: Sun 1 Mar 02:30-02:50 EST = 07:30Z-07:50Z; on 8 Mar 02:30 does not exist (02:00 -> 03:00): 03:30 EDT = 07:30Z
+    const ny = occurrenceAt(weekly('2026-03-01T07:30:00Z', '2026-03-01T07:50:00Z'), Date.parse('2026-03-04T00:00:00Z'), 'America/New_York');
+    expect(new Date(ny.startsAtMs).toISOString()).toBe('2026-03-08T07:30:00.000Z');
+    expect(new Date(ny.endsAtMs).toISOString()).toBe('2026-03-08T07:50:00.000Z');
+  });
+
+  it('says "list truncated" when the source read only part of the list, and not otherwise', async () => {
+    await mount(createFakeMaintenanceSource(SAMPLE_WINDOWS, { truncated: true }));
+    expect(await screen.findByText(/Список обрезан/)).toBeTruthy();
+    cleanup();
+    await mount(createFakeMaintenanceSource(SAMPLE_WINDOWS));
+    await screen.findByRole('heading', { level: 2, name: 'Идут сейчас' });
+    expect(screen.queryByText(/Список обрезан/)).toBeNull();
+    cleanup();
+    await renderProbe(<MaintenanceView source={createFakeMaintenanceSource(SAMPLE_WINDOWS, { truncated: true })} now={() => NOW} />, { ...ENGINEER, locale: 'en' });
+    expect(await screen.findByText(/List truncated/)).toBeTruthy();
+  });
+
   it('markup in a title, a message and a service name is text', async () => {
     const evil = { ...(SAMPLE_WINDOWS[0] as (typeof SAMPLE_WINDOWS)[number]), title: '<b>bold</b><img src=x onerror=alert(1)>', message: '<script>alert(1)</script>' };
     await mount(createFakeMaintenanceSource([evil]));

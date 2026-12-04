@@ -5,7 +5,7 @@ import { Segmented } from '@dozor/ui/segmented';
 import { Table, Td, Th } from '@dozor/ui/table';
 import { ChartLineUp } from '@phosphor-icons/react/dist/ssr/ChartLineUp';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { queryKey, useApi, useFormat, useSession } from '../../app/public';
 import { QueryState, retryOnce, useDemoOrHttp } from '../slo/shared';
 import { LatencyChart, msText, P95_LIMIT_MS } from './LatencyChart';
@@ -16,8 +16,8 @@ import './deploys.css';
 
 const RANGE_MS: Record<MetricsRange, number> = { '1h': 3_600_000, '24h': 86_400_000, '7d': 7 * 86_400_000 };
 
-/** K3. `source`, `serviceId` and `now` are explicit parameters: tests bring a fake and a clock. */
-export function MetricsView({ source, serviceId, now = Date.now }: { source: ServiceOpsSource; serviceId: string; now?: () => number }) {
+/** K3. `source` and `serviceId` are explicit parameters: tests bring a fake (and a clock: the right edge is the time of the data). */
+export function MetricsView({ source, serviceId }: { source: ServiceOpsSource; serviceId: string }) {
   const t = messages.useT();
   const format = useFormat();
   const { company, environment } = useSession();
@@ -28,8 +28,7 @@ export function MetricsView({ source, serviceId, now = Date.now }: { source: Ser
   // the deploys only mark the chart: a failed list leaves the chart without marks, it does not hide the metrics
   const deploys = useQuery({ queryKey: queryKey({ orgId, envId }, 'service-ops', 'deploys', serviceId), queryFn: ({ signal }) => source.deploys(serviceId, envId, signal), retry: retryOnce });
   // the right edge of the chart is the moment the data was fetched, so a refetch moves the window with it (not a clock frozen at mount)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const toMs = useMemo(() => now(), [metrics.dataUpdatedAt]);
+  const toMs = metrics.dataUpdatedAt;
   const fmt = (n: number): string => format.number(n, { maximumFractionDigits: 1 });
   const texts = { loading: t('loading'), errorTitle: t('errorTitle'), errorText: t('errorText'), retry: t('retry') };
 

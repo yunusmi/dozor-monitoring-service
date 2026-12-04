@@ -1,7 +1,8 @@
+import { demoEnv } from '../../app/session/fake';
 import { EMPTY_SECTIONS, type IncidentContext, type Person, type PostmortemInput, type PostmortemRecord, type PostmortemSource } from './source';
 
 export const SAMPLE_INCIDENT_ID = '0b0a5f1e-1111-4a6e-9a11-000000000143';
-export const SAMPLE_ENV_ID = 'e-prod';
+export const SAMPLE_ENV_ID = demoEnv('production');
 export const SAMPLE_OWNER_ID = '0b0a5f1e-3333-4a6e-9a11-000000000002';
 
 export const SAMPLE_CONTEXT: IncidentContext = {

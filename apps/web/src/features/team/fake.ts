@@ -1,4 +1,5 @@
 import { ApiError } from '../../app/public';
+import { DEMO_USER_ID, demoEnv } from '../../app/session/fake';
 import type { InviteInput, IssuedToken, MemberPatch, TeamInvite, TeamMember, TeamSource, TeamToken, TokenInput } from './source';
 
 export interface FakeTeam extends TeamSource {
@@ -134,9 +135,9 @@ export function createFakeTeamSource(options: FakeTeamOptions = {}): FakeTeam {
 }
 
 // ---- sample data (the demo mode and the tests) ------------------------------------------------------------------------------
-export const ME = '00000000-0000-4000-8000-0000000000c1';
-export const ENV_PROD = '00000000-0000-4000-8000-0000000000b1';
-export const ENV_STAGING = '00000000-0000-4000-8000-0000000000b2';
+export const ME = DEMO_USER_ID;
+export const ENV_PROD = demoEnv('production');
+export const ENV_STAGING = demoEnv('staging');
 export const ENV_DEV = 'e-dev';
 
 function member(user_id: string, name: string | null, email: string, role: string, env_scope: string[] | null, teams: string[]): TeamMember {

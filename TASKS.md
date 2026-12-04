@@ -104,7 +104,7 @@
 | T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | 🟡 IN_PROGRESS |  |  |
 | T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | ⚙️ CONFIGURED | merged; database unit 535/535 (main red test fixed), typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
-| T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | ⬜ TODO |  |  |
+| T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | 🟡 IN_PROGRESS |  |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⚙️ CONFIGURED | merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⬜ TODO |  |  |
@@ -162,8 +162,8 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
-| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⬜ TODO |  |  |
-| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⬜ TODO |  |  |
+| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🟡 IN_PROGRESS |  |  |
+| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🟡 IN_PROGRESS |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | ⬜ TODO |  |  |
@@ -188,11 +188,11 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⬜ TODO |  |  |
+| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | 🟡 IN_PROGRESS |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⚙️ CONFIGURED | merged; on main 86 agent tests green, tsc clean, build and --help ok (orchestrator); main gate GREEN before the merge |  |
 | T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |
-| T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
+| T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | 🟡 IN_PROGRESS |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⚙️ CONFIGURED | merged; orchestrator: docker run --read-only --cap-drop ALL --help exit 0, user 65532, no ports; on main agent tests green, tsc clean; main gate GREEN before the merge |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review ACCEPT + install fixes e3459e9; merged 9714b4d; main full web run: agents, heartbeat and graph tests green (the red files on main are audit/company/deploys/states, T-138) |  |
 | T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | ⚙️ CONFIGURED | merged 104fe19; lint, typecheck and 761 tests of @dozor/checkers green on main; VERIFIED waits for a full gate on main |  |

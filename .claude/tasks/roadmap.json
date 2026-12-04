@@ -2063,7 +2063,7 @@
       "owns": [
         "apps/worker/src/escalation/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
@@ -2078,8 +2078,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:24.343Z"
     },
     {
       "id": "T-052",
@@ -2098,7 +2098,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
@@ -2116,8 +2116,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:28.810Z"
     },
     {
       "id": "T-053",
@@ -2579,7 +2579,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
@@ -2599,8 +2599,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:29.625Z"
     },
     {
       "id": "T-071",
@@ -2734,7 +2734,7 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
@@ -2747,8 +2747,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:30.357Z"
     },
     {
       "id": "T-075",
@@ -6825,7 +6825,7 @@
         "packages/core/src/incidents/quorum.test.ts",
         "apps/worker/src/jobs/consumer.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
         "shutdown calls runner.close()",
@@ -6843,8 +6843,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:12:30.906Z"
     },
     {
       "id": "T-192",

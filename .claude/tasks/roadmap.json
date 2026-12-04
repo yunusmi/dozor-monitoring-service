@@ -3706,18 +3706,18 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
-        "the gate and long runs stop when the free space of the disk falls below a limit",
+        "the gate does not start the next check when the free space of the repository disk is below the limit (GATE_MIN_FREE_MB); watching during a check and other drives moved to T-176",
         "moved to T-175: T-021 follow-ups (db.sh, health check, README, compose recreate), CI browser for ui tests, .prettierignore",
         "N2 of the T-005 review fixed (git that cannot start releases the Stop hook visibly); N3-N8, gate.test.mjs speed and the astro success line moved to T-176"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-04T17:47:05.538Z"
     },
@@ -6272,7 +6272,9 @@
       "acceptance": [
         "N3-N8 of the T-005 review (no candidate ref, revOk on exit 128, budget key and the rest, see the T-005 review in the session transcript) are fixed with regression tests or recorded as accepted",
         "gate.test.mjs runs in under a minute on an idle machine (split or share fixtures)",
-        "astro check that prints ERROR and exits 0 with CI=1 is red: the gate looks for the success line of the checker (e.g. an extraCheck successPattern) or the site typecheck script fails on errors"
+        "astro check that prints ERROR and exits 0 with CI=1 is red: the gate looks for the success line of the checker (e.g. an extraCheck successPattern) or the site typecheck script fails on errors",
+        "disk space is watched DURING a long check (async spawn, poll statfs, kill the process tree below the limit) and on configurable paths (TEMP, the Docker data root on another drive), not only the repository drive between checks (T-007 review item 4)",
+        "T-007 review nit: isEntry falls back silently when realpath throws; print a note when that happens outside imports"
       ],
       "evidence": [],
       "review": null,

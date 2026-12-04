@@ -544,6 +544,21 @@
       "id": "Q-98",
       "status": "open",
       "text": "Operator (admin panel) database access (T-197 blocked). The current database checks allow only three roles (dozor_owner, dozor_app, dozor_system) and forbid SECURITY DEFINER functions; FORCE RLS hides all rows from the owner, so cross-company aggregates cannot be built without a new security design. Recommendation: (1) a new login role dozor_operator (NOBYPASSRLS, no grants on tenant tables) used only by the admin API; (2) a non-login role dozor_stats that owns reviewed SECURITY DEFINER aggregate functions (search_path pinned, EXECUTE only for dozor_operator, only counts/aggregates and company id/name/slug returned) and gets SELECT-only RLS policies TO dozor_stats on exactly the tables those functions read; (3) catalog checks extended to allow exactly these declared functions and policies; (4) operators, operator_audit_log (append-only, trigger refuses UPDATE/DELETE) and abuse_flags readable only by dozor_operator; (5) the sign-up IP in a separate table org_signups (inet, deleted after 90 days) instead of orgs.created_from_ip, because tenants can SELECT every orgs column. Also needs Q-24 (operator registry: interim a table of hashed operator credentials separate from users). Changes infra/dev roles and packages/database client checks, so it needs the owner yes."
+    },
+    {
+      "id": "Q-99",
+      "status": "open",
+      "text": "Incident to status page (T-055): POST /incidents/{id}/status-page - which of the company status pages gets the update (all pages showing an affected service, a chosen page, the default page)? Not built."
+    },
+    {
+      "id": "Q-100",
+      "status": "open",
+      "text": "API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id."
+    },
+    {
+      "id": "Q-101",
+      "status": "open",
+      "text": "Incident assignee filter (T-055): the web sends a member id as assignee; the interim matches it against acked_by (who acknowledged). Should assignee mean the person who acked, the person currently paged (on-call at the current step), or an explicit assignment (new field)?"
     }
   ],
   "tasks": [
@@ -2254,7 +2269,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
@@ -8110,6 +8125,143 @@
         "root cause stated with evidence (logs or a reproduction under a small pool)",
         "if a real race, a task for the fix",
         "if load, the test asserts the documented behaviour (401 or 503 with Retry-After) deterministically"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-232",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incidents contract: escalate body {expect_level?} and Incident.escalation_level (found during T-055): lets a client send the level it saw so one press pages at most one level (T-051 guarantee over HTTP)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055",
+        "T-158"
+      ],
+      "owns": [
+        "packages/contracts/src/incidents/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "additive contract change with reviewed endpoint-table rows",
+        "the API passes expect_level to manualEscalate",
+        "already_applied answers 200 with nothing sent",
+        "web and mobile fakes listed for follow-up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-233",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API incidents remaining (found during T-055): POST /incidents manual creation (number under the company lock, policy copy Q-56, step 0 message, same rules as the engine), resolving a root incident and its grouped incidents per spec, HTTP tests for API tokens and action tokens on incident routes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "manual creation behaves like an engine opening (shared vectors with the worker)",
+        "grouped incidents follow the spec on root resolve",
+        "token and action-token tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-234",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Per-person incident snooze (found during T-055): table for a person's mute of one incident (migration), POST /incidents/{id}/snooze, notifier skips snoozed people",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055",
+        "T-052"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-3*",
+        "packages/database/src/models/incidents/**",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "up/down/up",
+        "snooze per person with an end time",
+        "the notifier fan-out skips a snoozed person (follow-up in notifier if outside owns)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-235",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident status-page update and postmortem draft (found during T-055): POST /incidents/{id}/status-page and POST /incidents/{id}/postmortem/draft",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "blocked by Q-99 (which page) and the AI provider decision for the draft"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-237",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web incidents against the real API (found during T-055): escalated events carry data.index (not data.level); the postmortem link shows only when one exists (GET 404 otherwise); assignee filter semantics per Q-101",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the escalation level shows from data.index",
+        "no dead postmortem link",
+        "tests"
       ],
       "evidence": [],
       "review": null,

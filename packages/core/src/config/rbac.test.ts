@@ -51,6 +51,9 @@ const EXPECTED: Record<Action, readonly Role[]> = {
   'status_page.view': ['owner', 'admin', 'engineer', 'viewer'],
   'slo.view': ['owner', 'admin', 'engineer', 'viewer'],
   'maintenance.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'services.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'checks.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'incidents.view': ['owner', 'admin', 'engineer', 'viewer'],
   'org.export': ['owner'],
   'org.mfa_policy': ['owner'],
   'environments.create': ['owner', 'admin'],
@@ -111,7 +114,7 @@ test('C1: all, empty and missing environments are denied to a limited subject', 
   assert.equal(can(intern, 'incidents.ack', { envIds: [1 as unknown as string] }), false);
 });
 
-// Every action of the matrix belongs to exactly one of the three lists: an action that is in none fails the first assertion.
+// Every action of the matrix belongs to exactly one of the four lists: an action that is in none fails the first assertion.
 const IN_ENVIRONMENTS: readonly Action[] = [
   'services.manage', 'checks.manage', 'rules.manage', 'incidents.ack', 'incidents.escalate', 'incidents.resolve', 'incidents.note',
   'deploys.mark', 'postmortems.manage', 'incidents.create', 'checks.test',
@@ -123,10 +126,13 @@ const COMPANY_WIDE: readonly Action[] = [
   'org.settings', 'org.ai', 'agents.manage', 'status_page.domain', 'imports.manage', 'slo.manage', 'maintenance.manage', 'view',
 ];
 const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view'];
+const OBJECTS: readonly Action[] = ['services.view', 'checks.view', 'incidents.view'];
 
 test('C1: company-wide actions are denied to every limited subject, whatever the context says', () => {
-  assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE, ...SHOWN].sort(), [...ACTIONS].sort());
-  const groups: [ActionReach, readonly Action[]][] = [['environments', IN_ENVIRONMENTS], ['company', COMPANY_WIDE], ['shown', SHOWN]];
+  assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE, ...SHOWN, ...OBJECTS].sort(), [...ACTIONS].sort());
+  const groups: [ActionReach, readonly Action[]][] = [
+    ['environments', IN_ENVIRONMENTS], ['company', COMPANY_WIDE], ['shown', SHOWN], ['objects', OBJECTS],
+  ];
   for (const [reach, actions] of groups) for (const action of actions) assert.equal(actionReach(action), reach, action);
   for (const unknown of ['', 'views', 'constructor', 'audit', 'secrets.view', 'members.view']) assert.equal(actionReach(unknown), null, unknown);
   // The handler that passes the environment of the request is the case that used to be granted.
@@ -236,6 +242,43 @@ test('Q-51: viewing opens no company-level data to a limited member, and the gen
   // An unlimited viewer sees what has no entry of its own, and still not what has one.
   assert.equal(can(all('viewer'), 'view'), true);
   for (const action of closed.filter((a) => a !== 'view')) assert.equal(can(all('viewer'), action), false, action);
+});
+
+test('T-147: a limited member opens lists and pages of services, checks and incidents, and only while one of its environments exists', () => {
+  for (const action of OBJECTS) {
+    for (const role of ['admin', 'engineer', 'viewer']) {
+      for (const ctx of [{}, envs(), envs('dev'), envs('prod'), { envIds: 'all' as const }]) {
+        assert.equal(can(limited(role, ['dev']), action, { ...ctx, companyEnvIds: COMPANY }), true, `${role} ${action}`);
+        assert.equal(can(limited(role, ['dev', 'deleted']), action, { ...ctx, companyEnvIds: COMPANY }), true, `${role} ${action}`);
+        // Nothing of the scope exists any more, or nobody said what exists (the API asks with the real environments).
+        for (const companyEnvIds of [['prod'], [], ['dev', 1], ['dev', ''], undefined, 'dev', [1], new Array<string>(1)] as unknown as string[][]) {
+          assert.equal(can(limited(role, ['dev']), action, { ...ctx, companyEnvIds }), false, `${role} ${action} ${JSON.stringify(companyEnvIds)}`);
+        }
+      }
+      assert.equal(can(limited(role, []), action, { companyEnvIds: COMPANY }), false, `${role} ${action}`);
+      for (const bad of [undefined, 'dev', [1], new Array<string>(1)] as unknown as EnvScope[]) {
+        assert.equal(can({ role, envScope: bad }, action, { companyEnvIds: COMPANY }), false, `${role} ${action} ${JSON.stringify(bad)}`);
+      }
+    }
+    // A limited owner is a corrupt record; an unknown role is nobody.
+    for (const role of ['owner', 'ghost']) assert.equal(can(limited(role, ['dev']), action, { companyEnvIds: COMPANY }), false, action);
+    for (const role of ROLES) assert.equal(can(all(role), action), true, `${role} ${action}`);
+  }
+});
+
+test('T-147: the object routes are viewer-level reading only and give no right to change', () => {
+  for (const action of OBJECTS) assert.deepEqual(EXPECTED[action], ROLES, action);
+  // Opening the route says nothing about a given object: what is seen of it is objectView, what may be changed canChange.
+  const dev = limited('viewer', ['dev']);
+  assert.equal(can(dev, 'services.view', { companyEnvIds: COMPANY }), true);
+  assert.equal(objectView(dev, { kind: 'service', envIds: ['prod'] }, COMPANY).visible, false);
+  assert.deepEqual(objectView(dev, { kind: 'service', envIds: ['dev', 'prod'] }, COMPANY), { visible: true, envIds: ['dev'] });
+  assert.deepEqual(visibleEnvironmentIds(dev, COMPANY), ['dev']);
+  const object = { kind: 'service' as const, envIds: ['dev'], checkEnvIds: [] };
+  for (const action of OBJECTS) {
+    assert.equal(canChange(limited('engineer', ['dev']), action, { before: object, after: object }), false, action);
+    assert.equal(canChange(all('owner'), action, { before: object, after: object }), false, action);
+  }
 });
 
 // ---- objects in environments ----

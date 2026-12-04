@@ -439,6 +439,11 @@
       "id": "Q-77",
       "status": "open",
       "text": "Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?"
+    },
+    {
+      "id": "Q-78",
+      "status": "open",
+      "text": "Realtime events (T-056): should each event carry a per-object version or sequence number so a client can drop an event older than the data it has? Today events carry only at and are invalidation hints; the client refetches on reconnect and after each batch."
     }
   ],
   "tasks": [
@@ -1505,7 +1510,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
@@ -1521,7 +1526,8 @@
         "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race",
         "fixing review",
         "fixes ef7e9f3: NO KEY UPDATE modes, self-demotion race, sender removed, invite race on company row; orgs 35/35, integration 24/24; each race test shown to fail without its fix",
-        "round 2 ACCEPT (a9ab62bfefdb88571) at ef7e9f3; orgs 35/35, integration 24/24; merge after T-151"
+        "round 2 ACCEPT (a9ab62bfefdb88571) at ef7e9f3; orgs 35/35, integration 24/24; merge after T-151",
+        "round 2 ACCEPT (a9ab62bfefdb88571); merged 46beefd; api 112/112 after main merge, shared integration 50/50 on t251/t252; check-diff OK 14 files"
       ],
       "review": null,
       "blockers": [],
@@ -1640,7 +1646,7 @@
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1659,7 +1665,7 @@
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T13:54:28.270Z"
     },
@@ -1759,7 +1765,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -3263,13 +3269,15 @@
         "apps/ios/README.md",
         "apps/ios/project.yml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups",
         "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
         "the server-side API tasks (T-032, T-060, T-061) check these screens against the real endpoints"
       ],
-      "evidence": [],
+      "evidence": [
+        "final review ACCEPT (af4580322a43f8cf8) of cc10117+9a58778; merged ccc2d5c; check-diff OK 22 files; not compiled (no Xcode): PENDING the owner's Mac build"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4998,7 +5006,7 @@
         "apps/ios/Features/OnCall/**",
         "apps/ios/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
         "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",
@@ -5016,8 +5024,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-04T15:29:45.954Z"
     },
     {
       "id": "T-137",
@@ -5264,7 +5272,7 @@
         "apps/api/test/support.ts",
         "apps/api/src/app/http.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each endpoint descriptor declares its core action",
         "RouteDefinition reads it from the descriptor",
@@ -5280,8 +5288,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T15:29:29.841Z"
     },
     {
       "id": "T-145",
@@ -5379,7 +5387,7 @@
         "apps/api/test/**",
         "apps/api/src/app/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "createApi installs the ws adapter (app.useWebSocketAdapter(new WsAdapter(app))) before app.init(), so a discovered gateway never falls back to socket.io; test that the API starts with a gateway module",
         "RequestContext.afterCommit(cb): callbacks run only after the request scope commits, never after a rollback, errors in a callback are logged and do not change the answer; tests for commit, rollback and the public-scope path",
@@ -5392,7 +5400,8 @@
         "apps/api/src/app/README.md drops the known gap \"bundle cannot discover modules\" (solved by T-143) and the stale bootstrap.ts message; if discoverModules changes shape, keep the T-143 generated stand-in in apps/api/build/bundle.mjs in step"
       ],
       "evidence": [
-        "de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144"
+        "de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144",
+        "review ACCEPT (a99049d4344305aea); merged 478e137; check-diff OK 13 files; api 72/72, integration 26/26, gate green"
       ],
       "review": null,
       "blockers": [],
@@ -5553,7 +5562,7 @@
         "apps/web/src/features/policies/**",
         "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "simulationContext uses onNobody notify_admins with the admin user ids of the directory (Q-40)",
         "PolicyRow carries version; model imports DEFAULT_REPEAT_PAUSE_MIN from the contract",
@@ -5561,7 +5570,9 @@
         "tests in policies.test.tsx",
         "policies source.ts imports @dozor/contracts only through features/policies/contract.ts; its line is removed from TO_MIGRATE in contracts-boundary.test.ts"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (acb443606f07b3581); merged 57a0da8; policies + contracts-boundary 49/49 after main merge, web tsc clean; check-diff OK 9 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5625,7 +5636,8 @@
         "the members list for limited members follows Q-57 when answered",
         "ACCESS_CHANGES is provided by REALTIME once T-056 is merged",
         "invite accept racing the sender leaving can deadlock (409, safe); note it in the accept binding (T-031 review)",
-        "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)"
+        "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)",
+        "delete apps/api/src/modules/orgs/vitest.integration.config.ts; orgs integration runs under test/vitest.integration.config.ts"
       ],
       "evidence": [],
       "review": null,
@@ -5680,7 +5692,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/access-objects.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a member limited to some environments can call viewer-level list/get routes of services, checks and incidents, seeing only objects of their environments (objectView), while company-wide actions stay refused",
         "the route declares the object-scoped mode explicitly and the start check enforces it",
@@ -5688,7 +5700,9 @@
         "BUSINESS_LOGIC 1.16",
         "T-025 general round 2 m5: checkMember for shown actions passes companyEnvIds so the core check that one of the member environments still exists runs (or the handler covers it)"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

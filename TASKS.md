@@ -52,7 +52,7 @@
 | T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | ⚙️ CONFIGURED | review ACCEPT (a20589587829c0ed1) at 9bb88d8; merged 9bc5f74 (LF on main); on main incidents+postmortem+services+alerting 235/235; 3x full-suite evidence pending until T-138 makes main green; review … |  |
 | T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | ⚙️ CONFIGURED | review ACCEPT (a781a1800d672a87e) + fixes c190d16; merged ffaa3be; core on main lint/typecheck OK, tests 1130/1130 |  |
 | T-135 | Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review) | frontend | T-081 | ⚙️ CONFIGURED | final review ACCEPT (ae38a2af0269540de); merged 9194c6c; web suites on main 726/726 |  |
-| T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | ⬜ TODO |  |  |
+| T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | 🟡 IN_PROGRESS |  |  |
 | T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⚙️ CONFIGURED | review ACCEPT (a61b15177ebd4a703) at 32c00bf; merged 4ad58d7; incidents 56/56, lint/typecheck OK; has_postmortem gap in Q-71 |  |
 | T-138 | Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests) | frontend | T-115, T-117 | ⚙️ CONFIGURED | review ACCEPT (aa833631bcc207bd5) at 69bf103; merged ca9a14d; implementer full web suite after merging main 1268/1268; affected 6 files 127/127 in review; main full suite rerun in progress |  |
 | T-139 | core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review) | backend | T-128 | ⚙️ CONFIGURED | review round 2 ACCEPT (a2c4033c2e3d485a2) at 885ce85; merged 15e6099; core on main lint/typecheck OK, tests 1134/1134; validateHeartbeatConfig now rejects nowMs < 0 (same bound as evaluateHeartbeat) |  |
@@ -60,19 +60,19 @@
 | T-141 | Web checks and postmortem: review minors (found during T-040 and T-083) | frontend | T-040, T-083 | ⚙️ CONFIGURED | review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review |  |
 | T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | ⚙️ CONFIGURED | review ACCEPT (a7384d31d1bdfa1d0); merged 1a0de76; environments 71/71 in review run |  |
 | T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a1fbd2bc1be096006) + follow-ups 68a62b0; merged 1c17425; api 73/73 and build OK on main |  |
-| T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025, T-147, T-151 | ⬜ TODO |  |  |
+| T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025, T-147, T-151 | 🟡 IN_PROGRESS |  |  |
 | T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025, T-151 | ⬜ TODO |  |  |
-| T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | 🔍 IN_REVIEW | de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144 |  |
+| T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a99049d4344305aea); merged 478e137; check-diff OK 13 files; api 72/72, integration 26/26, gate green |  |
 | T-152 | Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts | backend | T-151, T-023, T-150, T-146 | ⬜ TODO |  |  |
 | T-153 | SLO and analytics contract gaps (found during T-149): observed_min, series, analytics records, no-data burn rates, analytics.view for limited members | backend | T-149, T-147 | ⬜ TODO |  |  |
 | T-154 | Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080) | backend | T-080, T-023 | ⬜ TODO |  |  |
 | T-155 | Crypto: password test refuses digits from the worktree path in the stack (found during T-124) | backend |  | ⚙️ CONFIGURED | review ACCEPT (a50ae51b0fccfa33a); merged 0a29c46; crypto 1430/1430 on main |  |
-| T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | 🟡 IN_PROGRESS |  |  |
+| T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | ⚙️ CONFIGURED | review ACCEPT (acb443606f07b3581); merged 57a0da8; policies + contracts-boundary 49/49 after main merge, web tsc clean; check-diff OK 9 files |  |
 | T-157 | Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124) | backend | T-023, T-124 | ⬜ TODO |  |  |
 | T-158 | Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members | backend | T-031, T-030, T-147, T-056, T-151 | ⬜ TODO |  |  |
 | T-159 | Secrets follow-ups (found during T-033): checkers export the header rule, contract ca_expires_at, secret_values not_after, used_by column decision | backend | T-033 | ⬜ TODO |  |  |
-| T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | 🟡 IN_PROGRESS |  |  |
+| T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⚙️ CONFIGURED | security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
 
 ## Phase 2 — Foundation
@@ -95,13 +95,13 @@
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⚙️ CONFIGURED | merged 582b7c7; demo mode served at 127.0.0.1:5199 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⚙️ CONFIGURED | cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
 | T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | 🟡 IN_PROGRESS |  |  |
-| T-031 | API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150) | backend | T-029, T-016, T-017 | 🔍 IN_REVIEW | round 2 ACCEPT (a9ab62bfefdb88571) at ef7e9f3; orgs 35/35, integration 24/24; merge after T-151 |  |
+| T-031 | API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150) | backend | T-029, T-016, T-017 | ⚙️ CONFIGURED | round 2 ACCEPT (a9ab62bfefdb88571); merged 46beefd; api 112/112 after main merge, shared integration 50/50 on t251/t252; check-diff OK 14 files |  |
 | T-150 | API tokens, token authenticator, audit log, usage and exports (split from T-031) | backend | T-029, T-016, T-017 | 🔍 IN_REVIEW | round 3 ACCEPT (ab550edca0449f599) at e629fa6; module 50/50; integration 26/26; merge after T-151 |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017, T-147, T-144 | ⬜ TODO |  |  |
-| T-033 | API secrets | backend | T-025, T-028 | ♻️ CHANGES_REQUESTED | review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures |  |
+| T-033 | API secrets | backend | T-025, T-028 | 🔍 IN_REVIEW | review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
-| T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🟡 IN_PROGRESS | fixing round 3 findings |  |
+| T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🔍 IN_REVIEW | fixing round 3 findings |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
@@ -183,7 +183,7 @@
 |---|---|---|---|---|---|---|
 | T-100 | iOS foundation: project, tokens, API client, auth, M1 | mobile | T-024 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): acceptance 'builds on macOS' is PENDING the owner's first Mac build |  |
 | T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): the owner's Mac build and tests are PENDING |  |
-| T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-101, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-101, T-024 | ⚙️ CONFIGURED | final review ACCEPT (af4580322a43f8cf8) of cc10117+9a58778; merged ccc2d5c; check-diff OK 22 files; not compiled (no Xcode): PENDING the owner's Mac build |  |
 | T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⬜ TODO |  |  |
 | T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | ⚙️ CONFIGURED | review round 2 ACCEPT (a1f85bcee152dee08, d0b56b7); check-diff OK; merged 4b90749; wiring in T-136; build on the owner's Mac (manualCheck) |  |
 
@@ -265,3 +265,4 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-75** Realtime (T-056): which origins may open /ws with the cookie session: only the API host itself (current default) or a configured list for proxy/CDN setups? Also the cookie must not be Path=/api/v1 (T-030).
 - **Q-76** Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?
 - **Q-77** Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?
+- **Q-78** Realtime events (T-056): should each event carry a per-object version or sequence number so a client can drop an event older than the data it has? Today events carry only at and are invalidation hints; the client refetches on reconnect and after each batch.

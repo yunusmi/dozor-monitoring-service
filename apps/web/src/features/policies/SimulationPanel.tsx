@@ -6,7 +6,7 @@ import { useFormat } from '../../app/public';
 import type { Severity } from '@dozor/core/oncall';
 import { messages } from './messages';
 import { localSteps, runSimulation, sameSteps, wholeNumber, type Directory, type PolicyDraft } from './model';
-import { layerText, nobodyText, offsetText } from './present';
+import { fallbackText, layerText, nobodyText, offsetText } from './present';
 import type { PoliciesSource } from './source';
 
 type Check = 'idle' | 'running' | 'same' | 'differs' | 'failed' | 'afterSave';
@@ -94,6 +94,7 @@ export function SimulationPanel({ draft, directory, source, savedId, now, onShow
                   const sep = i > 0 ? ', ' : '';
                   if (r.type === 'channel') return <span key={`c${String(i)}`}>{sep}{channelName(r.channelId)}</span>;
                   if (r.type === 'nobody') return <span key={`n${String(i)}`} className="policies-problem">{sep}{nobodyText(r.reason, t)}</span>;
+                  if (r.fallback !== undefined) return <span key={`f${String(i)}`} className="policies-problem">{sep}{fallbackText(personName(r.userId), r.fallback, t)}</span>;
                   const who = r.via === null ? personName(r.userId) : t('viaSchedule', { name: personName(r.userId), schedule: scheduleName(r.via.scheduleId), layer: layerText(r.via.layer, t) });
                   return <span key={`u${String(i)}`}>{sep}{who}{r.muted ? ` · ${t('mutedCritical')}` : ''}</span>;
                 })}

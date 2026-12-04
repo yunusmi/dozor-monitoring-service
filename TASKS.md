@@ -76,6 +76,7 @@
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
 | T-160 | Web auth: read errors (invite preview GET) get their own network/server text, not the unknown-outcome text; decide on dead errNetwork/errTimeout branches (found during the T-036 review) | frontend | T-036 | ⬜ TODO |  |  |
 | T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | ⬜ TODO |  |  |
+| T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -96,7 +97,7 @@
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⚙️ CONFIGURED | merged 582b7c7; demo mode served at 127.0.0.1:5199 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⚙️ CONFIGURED | cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
-| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | 🟡 IN_PROGRESS |  |  |
+| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | 🔍 IN_REVIEW |  |  |
 | T-031 | API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150) | backend | T-029, T-016, T-017 | ⚙️ CONFIGURED | round 2 ACCEPT (a9ab62bfefdb88571); merged 46beefd; api 112/112 after main merge, shared integration 50/50 on t251/t252; check-diff OK 14 files |  |
 | T-150 | API tokens, token authenticator, audit log, usage and exports (split from T-031) | backend | T-029, T-016, T-017 | ⚙️ CONFIGURED | round 3 ACCEPT (ab550edca0449f599); adapted to T-151 in 5594ea5; merged 2fea3d8; api 167/167, tc/lint clean after main merge; integration 76/76 on t150; check-diff OK 19 files |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017, T-147, T-144 | ⬜ TODO |  |  |
@@ -268,3 +269,4 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-76** Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?
 - **Q-77** Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?
 - **Q-78** Realtime events (T-056): should each event carry a per-object version or sequence number so a client can drop an event older than the data it has? Today events carry only at and are invalidation hints; the client refetches on reconnect and after each batch.
+- **Q-79** Auth (T-030): (a) signup answers 201 per the contract, the brief says 202: which? (b) OAuth links an existing account automatically when the provider email is verified: allowed, or require a login first? (c) during a lockout the API answers account_locked whatever the password (no password oracle), the brief words it differently: ok? (d) passwords are checked only against a short common list, no …

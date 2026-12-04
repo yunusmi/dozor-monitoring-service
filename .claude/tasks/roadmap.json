@@ -444,6 +444,11 @@
       "id": "Q-78",
       "status": "open",
       "text": "Realtime events (T-056): should each event carry a per-object version or sequence number so a client can drop an event older than the data it has? Today events carry only at and are invalidation hints; the client refetches on reconnect and after each batch."
+    },
+    {
+      "id": "Q-79",
+      "status": "open",
+      "text": "Auth (T-030): (a) signup answers 201 per the contract, the brief says 202: which? (b) OAuth links an existing account automatically when the provider email is verified: allowed, or require a login first? (c) during a lockout the API answers account_locked whatever the password (no password oracle), the brief words it differently: ok? (d) passwords are checked only against a short common list, no breach corpus: enough for launch?"
     }
   ],
   "tasks": [
@@ -1458,7 +1463,7 @@
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -5797,6 +5802,38 @@
       "acceptance": [
         "onOpenURL and onContinueUserActivity open the incidents tab or the incident",
         "unknown URLs are ignored",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-162",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, mfa backup-codes/disable), attempts_left in the body or the header documented, OAuth callback returns next, app/index.ts exports sendError/mapError",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-030",
+        "T-144"
+      ],
+      "owns": [
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/me/**",
+        "apps/api/src/modules/auth/**",
+        "apps/api/src/modules/me/**",
+        "apps/api/src/app/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "modules import the descriptors from @dozor/contracts",
+        "no local descriptors left",
+        "web/mobile fakes still match",
         "tests"
       ],
       "evidence": [],

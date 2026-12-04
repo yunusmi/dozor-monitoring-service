@@ -454,6 +454,21 @@
       "id": "Q-80",
       "status": "open",
       "text": "Auth step-up (T-030 security review): should turning on 2FA, minting a pairing code and similar sensitive actions require a recent password or second factor? Today a stolen web cookie is enough, and a mobile session minted that way lives as long as it is refreshed. Also: keep the unknown-address login throttle in shared storage (Redis/DB) so lock state does not reveal which emails have accounts across replicas?"
+    },
+    {
+      "id": "Q-81",
+      "status": "open",
+      "text": "Service metrics (README K3: p50/p95/p99, 5xx, slow routes, source Prometheus). T-154 computes them from our own check probes (probe latency, probes per second, failed-probe share, one row per check), because there is no Prometheus integration yet. Keep probe metrics as an interim with honest labels, or hide the metrics card until a real metrics source (Prometheus/OpenTelemetry) exists - and which source and auth?"
+    },
+    {
+      "id": "Q-82",
+      "status": "open",
+      "text": "T-032 M4: copying an environment with copy.checks=false. Source checks that follow their service stay pinned to the environments they had before the copy, so the new environment gets the service without those checks. The alternative is a switched-off check row in the new environment, but that switches the whole service off there. Is the current behaviour (pinning) acceptable?"
+    },
+    {
+      "id": "Q-83",
+      "status": "open",
+      "text": "Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object."
     }
   ],
   "tasks": [
@@ -1471,7 +1486,7 @@
         "apps/api/src/modules/me/**",
         "packages/contracts/src/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1615,7 +1630,7 @@
         "packages/core/src/incidents/**",
         "apps/api/src/modules/orgs/accept.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md section",
         "dependency cycles rejected",
@@ -1734,7 +1749,7 @@
       "owns": [
         "apps/worker/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
@@ -1742,7 +1757,9 @@
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
         "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a608304898a4cc064); after main merge worker unit 49/49, tc 0, lint 0, IT t035 12/12; check-diff OK 32 files; round-2 minors in T-181"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,
@@ -1981,9 +1998,12 @@
         "T-016"
       ],
       "owns": [
-        "apps/worker/src/incidents/**"
+        "apps/worker/src/incidents/**",
+        "apps/worker/src/results/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/integration/incidents.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "closing by the database on every successful run",
         "unique open incident",
@@ -1999,8 +2019,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:05.393Z"
     },
     {
       "id": "T-051",
@@ -2157,7 +2177,8 @@
         "the screens of T-057 (built against a fake) work against the real endpoints",
         "the screens of T-100 (built against a fake) work against the real endpoints",
         "the screens of T-110 (built against a fake) work against the real endpoints",
-        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)"
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
+        "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)"
       ],
       "evidence": [],
       "review": null,
@@ -5510,7 +5531,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T17:21:57.015Z"
     },
@@ -5532,7 +5553,8 @@
         "apps/web/src/features/deploys/**",
         "packages/database/migrations/0003-02-deploy-note-unique.cjs",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/actions.test.ts"
+        "packages/contracts/src/actions.test.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -5546,7 +5568,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T17:30:14.856Z"
     },
@@ -5670,7 +5692,8 @@
         "invite accept racing the sender leaving can deadlock (409, safe); note it in the accept binding (T-031 review)",
         "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)",
         "delete apps/api/src/modules/orgs/vitest.integration.config.ts; orgs integration runs under test/vitest.integration.config.ts",
-        "orgs routes drop the route-level action now carried by the descriptors (T-144); orgs.leave uses view today, so limited members cannot leave (Q-39)"
+        "orgs routes drop the route-level action now carried by the descriptors (T-144); orgs.leave uses view today, so limited members cannot leave (Q-39)",
+        "a test that accept and an environment archive serialise on the org row (T-032 review); the lock order invite FOR UPDATE then inviter membership FOR SHARE is checked against deleting the inviter (possible deadlock via ON DELETE SET NULL, T-032 review)"
       ],
       "evidence": [],
       "review": null,
@@ -6117,7 +6140,7 @@
       "claimedAt": "2026-12-04T16:54:15.168Z"
     },
     {
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-171",
       "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
@@ -6135,10 +6158,12 @@
         "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
         "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)",
         "plug the runner into apps/worker/src/runner/index.ts (checkRunner() returns null until then, so a worker with WORKER_LOCATIONS refuses to start; found during T-035); heartbeat checks are scheduled"
-      ]
+      ],
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:03.640Z"
     },
     {
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "notes": [],
       "id": "T-172",
       "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",
@@ -6156,7 +6181,9 @@
         "tests with malformed and mixed-case messages",
         "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs",
         "the WS upgrade (ws/gateway.ts) keys its address limit by the forwarded address behind TRUSTED_PROXIES, like HTTP (addressKey), not by the socket address (T-146 review)"
-      ]
+      ],
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:04.211Z"
     },
     {
       "id": "T-173",
@@ -6208,7 +6235,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/api/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "only 429 rate_limited is retried, once, honoring Retry-After",
         "the same Idempotency-Key",
@@ -6216,7 +6243,9 @@
         "keyIsSettled semantics unchanged",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a233b5223c98e0a4d); after main merge web api 126/126, tsc 0; check-diff OK 2 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,
@@ -6390,7 +6419,7 @@
         "apps/site/scripts/**",
         "apps/status/scripts/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "root cause found: why @astrojs/check loads @napi-rs/wasm-runtime on win32 and why @emnapi/core is missing from node_modules although pnpm-lock.yaml lists it (incomplete install, optional/peer resolution, a missing native binding)",
         "repaired WITHOUT new dependencies (if a new or changed dependency is needed, stop and report it for the owner)",
@@ -6404,6 +6433,180 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-04T18:20:41.316Z"
+    },
+    {
+      "id": "T-181",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-035"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/consumer.ts",
+        "apps/worker/src/jobs/consumer-channel.test.ts",
+        "apps/worker/src/amqp/broker.ts",
+        "apps/worker/src/amqp/topology.ts",
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/README.md",
+        "apps/worker/src/amqp/topology.test.ts"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "after consume resolves during stop(), the new channel is cancelled and closed instead of registered (unit test with a fake channel)",
+        "a copy deferred because of a claim waits the largest tier not longer than min(claim left, expiresAt - now), at least 1 s, or a 30 s tier exists, so it does not come back stale (unit test), README updated",
+        "the publisher confirm timeout (e.g. 5 s) is shorter than the scheduler claim scope (10 s), so a blocked broker logs one warning per outage, not a stack per tick"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:04.882Z"
+    },
+    {
+      "id": "T-182",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-169"
+      ],
+      "owns": [
+        "packages/database/README.md",
+        "apps/api/src/modules/secrets/store.ts",
+        "apps/api/src/modules/secrets/README.md",
+        "apps/api/src/modules/secrets/secrets.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
+        "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",
+        "the lazy fill writes in one batched UPDATE ... FROM (VALUES ...)",
+        "the unlocked path re-reads only rows whose secret is still ca_cert (no false secrets.value_unreadable not_a_ca_bundle)",
+        "integration tests for the notAfter-written-since-first-read branch and for a limited reader filling only visible rows"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-183",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Services overview follow-ups (found during the T-032 review): p95 not above latency_max, recent ignores no_data, archived list only restorable",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/overview.ts",
+        "apps/api/src/modules/services/environments.controller.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "p95 from the 1h histogram is capped by latency_max of the same rows (fast services do not show ~95 ms)",
+        "recent/state counts total minus no_data, a service whose last 24 h are all no_data is no_data",
+        "GET /environments/archived returns only rows still restorable (restorable_until in the future) and never fails the 1000 cap",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-184",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: incident event reason environment_archived has an i18n text (found during the T-032 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/Events.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "Events.tsx shows a ru/en text for reason environment_archived",
+        "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-185",
+      "phase": 1,
+      "priority": "P2",
+      "title": "SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-153"
+      ],
+      "owns": [
+        "apps/api/src/modules/slo/budget.ts",
+        "apps/api/src/modules/slo/README.md",
+        "apps/web/src/features/slo/model.ts",
+        "apps/web/src/features/slo/source.ts",
+        "packages/contracts/src/slo/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "/budget left_pct and used_min are computed on observed time (core errorBudget with spent = failed share x observed_min)",
+        "the web uses left_pct directly",
+        "an SLO observed 15 of 30 days at 1.04% failed, target 99%, is normal on server and web",
+        "README and source.ts say list and detail agree approximately (equal when events are even)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-186",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Index incident_alerts (org_id, first_at) for analytics (found during T-153)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-153"
+      ],
+      "owns": [
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration adds the index",
+        "up-down-up on a slot DB",
+        "recorded migration hash updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

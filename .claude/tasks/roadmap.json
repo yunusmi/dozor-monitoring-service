@@ -462,12 +462,12 @@
     },
     {
       "id": "Q-82",
-      "status": "OPEN",
+      "status": "open",
       "text": "T-032 M4: copying an environment with copy.checks=false. Source checks that follow their service stay pinned to the environments they had before the copy, so the new environment gets the service without those checks. The alternative is a switched-off check row in the new environment, but that switches the whole service off there. Is the current behaviour (pinning) acceptable?"
     },
     {
       "id": "Q-83",
-      "status": "OPEN",
+      "status": "open",
       "text": "Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object."
     }
   ],

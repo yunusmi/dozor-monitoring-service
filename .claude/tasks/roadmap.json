@@ -2740,7 +2740,8 @@
         "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
       ],
       "evidence": [
-        "dc74514..b4fd435 on T-025 base; lint/typecheck green; modules 37/37; integration 3/3 on dozor_t080 with T-023 merged locally; check-diff OK 14 files"
+        "dc74514..b4fd435 on T-025 base; lint/typecheck green; modules 37/37; integration 3/3 on dozor_t080 with T-023 merged locally; check-diff OK 14 files",
+        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations"
       ],
       "review": null,
       "blockers": [],
@@ -5428,14 +5429,17 @@
         "packages/contracts/src/deploys/**",
         "packages/contracts/src/services/metrics.ts",
         "apps/api/src/modules/deploys/**",
-        "apps/web/src/features/deploys/**"
+        "apps/web/src/features/deploys/**",
+        "packages/database/migrations/0003-02-deploy-note-unique.cjs"
       ],
       "status": "TODO",
       "acceptance": [
         "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
         "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
         "the deploys and maintenance models.ts accessors are replaced by tenant.models once ApiModels includes the ops models (T-152)",
-        "tests in contracts, api and web"
+        "tests in contracts, api and web",
+        "possible_deploy notes: a later deploy supersedes the older note instead of adding a second one, and a partial unique index on (incident_id, data->>deployId) for type note closes the concurrent duplicate (reversible migration 0003-02-deploy-note-unique.cjs) (T-080 review)",
+        "linkIncidentsTo batches its lookups instead of one query set per incident (T-080 review)"
       ],
       "evidence": [],
       "review": null,

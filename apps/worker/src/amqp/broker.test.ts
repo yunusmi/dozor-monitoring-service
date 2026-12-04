@@ -117,3 +117,30 @@ describe('Broker', () => {
     expect(connect).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Broker confirms', () => {
+  it('fails a publish whose confirm never arrives', async () => {
+    const model = new FakeModel();
+    model.channel.publish = (_e: string, routingKey: string) => {
+      model.published.push(routingKey);
+      return true;
+    };
+    const broker = new Broker({
+      url: 'amqp://127.0.0.1',
+      logger: silentLogger,
+      connectionName: 'test',
+      confirmTimeoutMs: 20,
+      connect: () => Promise.resolve(model as unknown as ChannelModel),
+    });
+    await broker.start();
+    await expect(broker.publish([message])).rejects.toThrow('the broker did not confirm in time');
+    await broker.close();
+  });
+
+  it('can publish from a setup (consumers may defer their first deliveries at once)', async () => {
+    const { broker } = setup();
+    broker.onConnect(() => broker.publish([message]));
+    await broker.start();
+    await broker.close();
+  });
+});

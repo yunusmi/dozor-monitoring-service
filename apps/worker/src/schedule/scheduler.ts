@@ -1,4 +1,4 @@
-// The scheduler. Due times live in Postgres (check_due); every instance claims due rows with FOR UPDATE SKIP LOCKED in a transaction of
+// The scheduler. Due times live in Postgres (check_due); every instance claims due rows with FOR NO KEY UPDATE SKIP LOCKED (it changes due_at only) in a transaction of
 // dozor_system, publishes one job per environment and cloud location with publisher confirms, moves due_at past the slot and commits.
 //
 // No leader: the claim is the lock. Two instances never claim the same row at once (SKIP LOCKED), and a committed claim has moved due_at
@@ -11,7 +11,7 @@
 // Heartbeat checks are not scheduled here (they have no location; T-171 evaluates them). Agent locations are not published here.
 import type { Scope, SystemDatabase } from '@dozor/database/client';
 import { z } from 'zod';
-import type { Broker, OutgoingMessage } from '../amqp/broker.ts';
+import { type Broker, BrokerUnavailableError, type OutgoingMessage } from '../amqp/broker.ts';
 import { RUN_EXCHANGE } from '../amqp/topology.ts';
 import { CHECK_KINDS, encodeJob, type RunJob } from '../jobs/job.ts';
 import type { Logger } from '../logger.ts';
@@ -22,12 +22,14 @@ export interface SchedulerOptions {
   readonly broker: Pick<Broker, 'publish'>;
   readonly logger: Logger;
   readonly now?: () => number;
-  /** Rows claimed per transaction. */
+  /** Rows claimed per transaction. Small, so a claim transaction (and the row locks a result writer may wait for) is short. */
   readonly batchSize?: number;
   /** Claim transactions per tick at most (a backlog is worked off over several ticks, never in one endless loop). */
   readonly maxBatchesPerTick?: number;
-  /** Checks without a due row added per tick at most. */
+  /** Checks without a due row added per seeding at most. */
   readonly seedBatchSize?: number;
+  /** How often checks without a due row are looked for (an anti-join over all checks: not on every tick). */
+  readonly seedEveryMs?: number;
   readonly tickMs?: number;
   /** Time limit of one claim transaction. */
   readonly scopeTimeoutMs?: number;
@@ -43,7 +45,7 @@ const CLAIM_SQL = `SELECT d.org_id, d.check_id, d.due_at, c.service_id, c.kind, 
   FROM check_due d JOIN checks c ON c.org_id = d.org_id AND c.id = d.check_id
   WHERE d.due_at <= $1 AND c.kind <> 'heartbeat'
   ORDER BY d.due_at LIMIT $2
-  FOR UPDATE OF d SKIP LOCKED`;
+  FOR NO KEY UPDATE OF d SKIP LOCKED`;
 
 const SERVICE_ENVS_SQL = `SELECT se.org_id, se.service_id, se.env_id, se.address_via
   FROM service_envs se JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id
@@ -93,6 +95,9 @@ export class Scheduler {
   readonly #maxBatches: number;
   readonly #seedBatch: number;
   readonly #tickMs: number;
+  readonly #seedEveryMs: number;
+  #lastSeedAt = Number.NEGATIVE_INFINITY;
+  #brokerDown = false;
   readonly #scopeTimeoutMs: number;
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
@@ -103,11 +108,12 @@ export class Scheduler {
     this.#broker = options.broker;
     this.#logger = options.logger;
     this.#now = options.now ?? Date.now;
-    this.#batchSize = options.batchSize ?? 200;
+    this.#batchSize = options.batchSize ?? 50;
     this.#maxBatches = options.maxBatchesPerTick ?? 20;
     this.#seedBatch = options.seedBatchSize ?? 500;
     this.#tickMs = options.tickMs ?? 1_000;
-    this.#scopeTimeoutMs = options.scopeTimeoutMs ?? 15_000;
+    this.#scopeTimeoutMs = options.scopeTimeoutMs ?? 10_000;
+    this.#seedEveryMs = options.seedEveryMs ?? 10_000;
   }
 
   /** Ticks every `tickMs` until `stop`; a failed tick is logged and the next one tries again. */
@@ -117,9 +123,19 @@ export class Scheduler {
     const loop = (): void => {
       if (this.#stopped) return;
       this.#running = this.tick()
-        .catch((error: unknown) => {
-          this.#logger.error('scheduler.tick_failed', error);
-        })
+        .then(
+          () => {
+            if (this.#brokerDown) this.#logger.info('scheduler.broker_back', {});
+            this.#brokerDown = false;
+          },
+          (error: unknown) => {
+            // A broker outage fails every tick: one warning per outage, not a stack every second.
+            if (error instanceof BrokerUnavailableError) {
+              if (!this.#brokerDown) this.#logger.warn('scheduler.broker_unavailable', { reason: error.message });
+              this.#brokerDown = true;
+            } else this.#logger.error('scheduler.tick_failed', error);
+          },
+        )
         .finally(() => {
           this.#running = null;
           if (!this.#stopped) this.#timer = setTimeout(loop, this.#tickMs);
@@ -136,9 +152,14 @@ export class Scheduler {
     await this.#running;
   }
 
-  /** One round: add missing due rows, then claim and publish batches until nothing is due or the limit of batches is reached. */
+  /** One round: add missing due rows (every seedEveryMs), then claim and publish batches until nothing is due or the limit of batches is reached. */
   async tick(): Promise<TickReport> {
-    const seeded = await this.seed();
+    let seeded = 0;
+    const now = this.#now();
+    if (now - this.#lastSeedAt >= this.#seedEveryMs) {
+      seeded = await this.seed();
+      this.#lastSeedAt = now;
+    }
     let claimed = 0;
     let published = 0;
     for (let batch = 0; batch < this.#maxBatches; batch += 1) {

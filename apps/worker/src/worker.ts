@@ -24,7 +24,7 @@ export interface RunningWorker {
   readonly scheduler: Scheduler | null;
   readonly consumer: RunConsumer | null;
   readonly broker: Broker;
-  /** Graceful stop: no new claims or deliveries, runs in progress finish within `graceMs`, then everything closes. */
+  /** Graceful stop: no new claims or deliveries, runs in progress finish within `graceMs` (default 12 s), then everything closes. */
   close(graceMs?: number): Promise<void>;
 }
 
@@ -85,7 +85,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   return {
     ...started,
     broker,
-    close(graceMs = 20_000) {
+    close(graceMs = 12_000) {
       closing ??= (async () => {
         await started.scheduler?.stop();
         await started.consumer?.stop(graceMs);

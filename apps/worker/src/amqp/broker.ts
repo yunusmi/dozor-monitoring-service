@@ -27,6 +27,8 @@ export interface BrokerOptions {
   readonly backoff?: BackoffOptions;
   readonly random?: () => number;
   readonly connect?: (url: string, socketOptions: object) => Promise<ChannelModel>;
+  /** A publish whose confirms do not all arrive within this time fails (a blocked broker never hangs a caller). Default 10 s. */
+  readonly confirmTimeoutMs?: number;
 }
 
 const HEARTBEAT_S = 15;
@@ -63,7 +65,7 @@ export class Broker {
     });
   }
 
-  /** Publishes and waits for the broker's confirm of every message; rejects if any is nacked or the channel is lost. */
+  /** Publishes and waits for the broker's confirm of every message; rejects if any is nacked, the channel is lost or the confirms time out. */
   async publish(messages: readonly OutgoingMessage[]): Promise<void> {
     const channel = this.#publisher;
     if (channel === null) throw new BrokerUnavailableError('the broker is not connected');
@@ -78,7 +80,18 @@ export class Broker {
         }),
       );
     }
-    await Promise.all(confirms);
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new BrokerUnavailableError('the broker did not confirm in time')),
+        this.#options.confirmTimeoutMs ?? 10_000,
+      );
+    });
+    try {
+      await Promise.race([Promise.all(confirms), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async close(): Promise<void> {
@@ -155,13 +168,17 @@ export class Broker {
       });
       await assertTopology(publisher);
       if (this.#closed) throw new BrokerUnavailableError('closed while connecting');
+      // The publisher first: a setup starts consumers, and their first deliveries may already need to publish (deferrals).
       this.#model = model;
-      for (const setup of this.#setups) await setup(model);
       this.#publisher = publisher;
+      for (const setup of this.#setups) await setup(model);
       this.#options.logger.info('amqp.connected', {});
     } catch (error) {
       lost = true;
-      if (this.#model === model) this.#model = null;
+      if (this.#model === model) {
+        this.#model = null;
+        this.#publisher = null;
+      }
       await model.close().catch(() => undefined);
       throw error;
     }
@@ -169,7 +186,7 @@ export class Broker {
 }
 
 /** The class and code of a broker error, never its text (a URL or a credential could be in it). */
-function reason(error: unknown): string {
+export function reason(error: unknown): string {
   if (!(error instanceof Error)) return typeof error;
   const code: unknown = Reflect.get(error, 'code');
   return typeof code === 'string' || typeof code === 'number' ? `${error.name}:${String(code)}` : error.name;

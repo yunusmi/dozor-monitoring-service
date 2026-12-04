@@ -5,8 +5,10 @@ import { createLogger } from './logger.ts';
 import { checkRunner } from './runner/index.ts';
 import { startWorker } from './worker.ts';
 
-const STOP_GRACE_MS = 20_000;
-const STOP_HARD_LIMIT_MS = 30_000;
+// The hard limit covers the whole stop: the scheduler's claim in progress (its scope timeout, 10 s), the grace of the runs (12 s) and
+// closing the connections. The deployment's termination grace period must be longer than the hard limit.
+const STOP_GRACE_MS = 12_000;
+const STOP_HARD_LIMIT_MS = 28_000;
 
 const logger = createLogger();
 

@@ -13,7 +13,7 @@ import {
 import { connect, type ChannelModel } from 'amqplib';
 import { Redis } from 'ioredis';
 import { Broker } from '../amqp/broker.ts';
-import { assertTopology, DEAD_QUEUE, DELAY_QUEUE, runQueue } from '../amqp/topology.ts';
+import { assertTopology, DEAD_QUEUE, RETRY_QUEUES, runQueue } from '../amqp/topology.ts';
 import { decodeJob, type RunJob } from '../jobs/job.ts';
 import { silentLogger } from '../logger.ts';
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
@@ -76,7 +76,7 @@ export async function purgeQueues(): Promise<void> {
   await withAmqp(async (model) => {
     const channel = await model.createChannel();
     await assertTopology(channel);
-    for (const queue of [...CLOUD_REGIONS.map(runQueue), DELAY_QUEUE, DEAD_QUEUE]) {
+    for (const queue of [...CLOUD_REGIONS.map(runQueue), ...RETRY_QUEUES, DEAD_QUEUE]) {
       await channel.purgeQueue(queue).catch(() => undefined);
     }
     await channel.close();

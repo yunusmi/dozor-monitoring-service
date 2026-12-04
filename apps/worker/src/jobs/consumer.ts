@@ -7,13 +7,15 @@
 //  4. its key is claimed by another consumer    -> deferred until the claim ends (that consumer writes the result, or it died)
 //  5. run, write once, ack
 // A run or write that throws releases the claim and is deferred with backoff; after `maxAttempts` it goes to the dead-letter queue.
-// Deferring is a publish to the delay queue (confirmed) followed by the ack of the original. Anything that fails between leaves the
-// message unacknowledged: RabbitMQ delivers it again and the steps above make that harmless.
+// Deferring is a publish to the retry queue of a delay tier (confirmed) followed by the ack of the original. When that publish fails, the
+// original is requeued (nack): RabbitMQ delivers it again (the quorum delivery limit bounds a loop) and the steps above make that harmless.
+// A consumer channel that closes on its own, or a consumer the server cancels, is subscribed again; when that keeps failing, the
+// connection is closed so the broker reconnects everything.
 import { randomUUID } from 'node:crypto';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { backoffDelay, RETRY_BACKOFF } from '../backoff.ts';
-import type { Broker } from '../amqp/broker.ts';
-import { DELAY_EXCHANGE, runQueue } from '../amqp/topology.ts';
+import { type Broker, reason } from '../amqp/broker.ts';
+import { DELAY_HEADER, delayTier, RETRY_EXCHANGE, runQueue, tierName } from '../amqp/topology.ts';
 import type { Logger } from '../logger.ts';
 import type { ResultWriter } from '../results/writer.ts';
 import type { CheckRunner } from '../runner/runner.ts';
@@ -47,12 +49,22 @@ export interface ConsumerOptions {
   /** Unacknowledged deliveries per location at once (= runs in parallel per location). */
   readonly prefetch?: number;
   readonly maxAttempts?: number;
-  /** Added to the job's timeout for the claim and for the abort of a run that does not stop by itself. */
+  /** Added to the job's timeout for the abort of a run that does not stop by itself. */
   readonly marginMs?: number;
+  /** Time limit of the result write (the writer's scope timeout); the claim lasts run limit + this, so it outlives the write. */
+  readonly writeTimeoutMs?: number;
 }
 
 const MIN_DEFER_MS = 1_000;
 const MAX_DEFER_MS = 60_000;
+/** Attempts to subscribe a location again before the connection is closed to force a full reconnect. */
+const RESUBSCRIBE_ATTEMPTS = 3;
+const RESUBSCRIBE_DELAY_MS = 250;
+
+interface Subscription {
+  readonly channel: Channel;
+  readonly tag: string;
+}
 
 export class RunConsumer {
   readonly #o: ConsumerOptions;
@@ -60,24 +72,31 @@ export class RunConsumer {
   readonly #token = randomUUID();
   readonly #inFlight = new Set<Promise<void>>();
   readonly #aborts = new Set<AbortController>();
-  #channels: { channel: Channel; tag: string }[] = [];
+  readonly #subscriptions = new Map<CloudLocation, Subscription>();
+  #model: ChannelModel | null = null;
   #stopping = false;
 
   constructor(options: ConsumerOptions) {
     this.#o = options;
     this.#now = options.now ?? Date.now;
-    options.broker.onConnect((model) => this.#subscribe(model));
+    options.broker.onConnect((model) => this.#subscribeAll(model));
   }
 
   get inFlight(): number {
     return this.#inFlight.size;
   }
 
+  /** Locations with a live consumer. */
+  get subscribed(): readonly CloudLocation[] {
+    return [...this.#subscriptions.keys()];
+  }
+
   /** Stops taking deliveries, lets the runs in progress finish for `graceMs`, then aborts them (their messages are delivered again). */
   async stop(graceMs: number): Promise<void> {
     this.#stopping = true;
-    for (const { channel, tag } of this.#channels) await channel.cancel(tag).catch(() => undefined);
-    this.#channels = [];
+    const subscriptions = [...this.#subscriptions.values()];
+    this.#subscriptions.clear();
+    for (const { channel, tag } of subscriptions) await channel.cancel(tag).catch(() => undefined);
     const settled = Promise.allSettled([...this.#inFlight]);
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([settled, new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
@@ -91,11 +110,11 @@ export class RunConsumer {
     const job = decodeJob(delivery.body);
     if (job === null || job.location !== delivery.location) return { kind: 'dead', reason: 'invalid' };
     if (this.#now() > job.expiresAt) return { kind: 'ack', reason: 'stale' };
-    const marginMs = this.#o.marginMs ?? 10_000;
+    const runLimitMs = job.timeoutMs + (this.#o.marginMs ?? 10_000);
     let claimed = false;
     try {
       if (await this.#o.writer.exists(job)) return { kind: 'ack', reason: 'duplicate' };
-      claimed = await this.#o.claims.acquire(job.key, this.#token, job.timeoutMs + marginMs);
+      claimed = await this.#o.claims.acquire(job.key, this.#token, runLimitMs + (this.#o.writeTimeoutMs ?? 10_000));
       if (!claimed) {
         const left = await this.#o.claims.remainingMs(job.key);
         return {
@@ -106,7 +125,7 @@ export class RunConsumer {
         };
       }
       const startedAt = new Date(this.#now());
-      const result = await this.#run(job, job.timeoutMs + marginMs);
+      const result = await this.#run(job, runLimitMs);
       const outcome = await this.#o.writer.write(job, result, startedAt);
       return { kind: 'ack', reason: outcome === 'written' ? 'done' : outcome };
     } catch (error) {
@@ -130,23 +149,63 @@ export class RunConsumer {
     }
   }
 
-  async #subscribe(model: ChannelModel): Promise<void> {
+  async #subscribeAll(model: ChannelModel): Promise<void> {
     if (this.#stopping) return;
-    const channels: { channel: Channel; tag: string }[] = [];
-    for (const location of this.#o.locations) {
-      const channel = await model.createChannel();
-      channel.on('error', () => undefined); // the connection reports and reconnects; a channel error alone is logged there
+    this.#model = model;
+    model.once('close', () => {
+      if (this.#model === model) this.#model = null;
+    });
+    this.#subscriptions.clear();
+    for (const location of this.#o.locations) await this.#subscribe(model, location);
+  }
+
+  /** One consumer channel for one location. Its own close (not caused by stop) or a cancel by the server subscribes it again. */
+  async #subscribe(model: ChannelModel, location: CloudLocation): Promise<void> {
+    const channel = await model.createChannel();
+    channel.on('error', (error: Error) => {
+      this.#o.logger.warn('amqp.consumer_channel_error', { location, reason: reason(error) });
+    });
+    channel.on('close', () => {
+      // Only the registered subscription counts: a channel of a failed attempt is handled by the attempt itself.
+      if (this.#subscriptions.get(location)?.channel !== channel) return;
+      this.#subscriptions.delete(location);
+      this.#resubscribe(model, location);
+    });
+    try {
       await channel.prefetch(this.#o.prefetch ?? 16);
       const { consumerTag } = await channel.consume(
         runQueue(location),
         (message) => {
-          if (message !== null) this.#track(this.#handle(channel, message, location));
+          if (message === null) {
+            // The server cancelled the consumer (queue deleted or moved): closing the channel subscribes again.
+            this.#o.logger.warn('amqp.consumer_cancelled', { location });
+            void channel.close().catch(() => undefined);
+            return;
+          }
+          this.#track(this.#handle(channel, message, location));
         },
         { noAck: false },
       );
-      channels.push({ channel, tag: consumerTag });
+      this.#subscriptions.set(location, { channel, tag: consumerTag });
+    } catch (error) {
+      await channel.close().catch(() => undefined);
+      throw error;
     }
-    this.#channels = channels;
+  }
+
+  #resubscribe(model: ChannelModel, location: CloudLocation, attempt = 1): void {
+    setTimeout(() => {
+      // A lost connection is the broker's business: its reconnect subscribes every location again.
+      if (this.#stopping || this.#model !== model || this.#subscriptions.has(location)) return;
+      this.#subscribe(model, location).then(
+        () => this.#o.logger.info('amqp.consumer_resubscribed', { location }),
+        (error: unknown) => {
+          this.#o.logger.warn('amqp.consumer_resubscribe_failed', { location, attempt, reason: reason(error) });
+          if (attempt < RESUBSCRIBE_ATTEMPTS) this.#resubscribe(model, location, attempt + 1);
+          else void model.close().catch(() => undefined);
+        },
+      );
+    }, RESUBSCRIBE_DELAY_MS * attempt);
   }
 
   #track(work: Promise<void>): void {
@@ -177,14 +236,13 @@ export class RunConsumer {
       } else {
         await this.#o.broker.publish([
           {
-            exchange: DELAY_EXCHANGE,
+            exchange: RETRY_EXCHANGE,
             routingKey: location,
             body: message.content,
             options: {
               persistent: true,
               contentType: 'application/json',
-              expiration: String(Math.round(decision.delayMs)),
-              headers: { [ATTEMPT_HEADER]: decision.attempt },
+              headers: { [ATTEMPT_HEADER]: decision.attempt, [DELAY_HEADER]: tierName(delayTier(decision.delayMs)) },
               ...(typeof message.properties.messageId === 'string' ? { messageId: message.properties.messageId } : {}),
             },
           },
@@ -192,12 +250,14 @@ export class RunConsumer {
         channel.ack(message);
       }
     } catch (error) {
-      // The channel or the broker is gone: the message stays unacknowledged and comes back.
-      this.#o.logger.warn('run.settle_failed', {
-        location,
-        decision: decision.kind,
-        reason: error instanceof Error ? error.name : typeof error,
-      });
+      this.#o.logger.warn('run.settle_failed', { location, decision: decision.kind, reason: reason(error) });
+      // Back to the queue while the channel lives; on a dead channel the broker requeues it by itself.
+      try {
+        channel.nack(message, false, true);
+      } catch (nackError) {
+        // The channel is closed: the broker requeues every unacknowledged message of it.
+        this.#o.logger.warn('run.requeue_failed', { location, reason: reason(nackError) });
+      }
     }
   }
 }

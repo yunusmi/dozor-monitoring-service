@@ -5314,13 +5314,13 @@
         "T-025"
       ],
       "owns": [
-        "packages/database/src/index.ts",
+        "packages/database/src/client/index.ts",
         "packages/database/README.md",
         "apps/api/src/app/pagination.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
-        "@dozor/database re-exports Sequelize Op",
+        "@dozor/database/client re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",
         "the README no longer says audit diffs come from toJSON"
       ],

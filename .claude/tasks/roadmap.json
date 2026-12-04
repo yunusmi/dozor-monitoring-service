@@ -5360,7 +5360,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
@@ -5373,7 +5373,7 @@
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
         "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
         "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
-        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire"
+        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire -> moved to T-173"
       ],
       "evidence": [],
       "review": null,
@@ -6135,8 +6135,40 @@
       ],
       "acceptance": [
         "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
-        "tests with malformed and mixed-case messages"
+        "tests with malformed and mixed-case messages",
+        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs"
       ]
+    },
+    {
+      "id": "T-173",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limits (found during T-146)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-146"
+      ],
+      "owns": [
+        "packages/crypto/src/**",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/support.test.ts",
+        "apps/api/src/app/README.md",
+        "apps/api/.env.example"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stored hashes of bodies with secret values cannot be dictionary-searched",
+        "an old SHA-256 row still matches for 24h",
+        "tests",
+        "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

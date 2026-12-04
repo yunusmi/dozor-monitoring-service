@@ -210,7 +210,7 @@
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⚙️ CONFIGURED | merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files |  |
-| T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⬜ TODO |  |  |
+| T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 7 — Public: status page, landing, docs
 

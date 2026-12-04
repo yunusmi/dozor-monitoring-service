@@ -3074,7 +3074,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "separate app, no tenant session reuse"
       ],
@@ -3082,8 +3082,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T20:18:15.772Z"
     },
     {
       "id": "T-090",

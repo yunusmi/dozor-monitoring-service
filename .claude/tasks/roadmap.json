@@ -454,6 +454,11 @@
       "id": "Q-80",
       "status": "open",
       "text": "Auth step-up (T-030 security review): should turning on 2FA, minting a pairing code and similar sensitive actions require a recent password or second factor? Today a stolen web cookie is enough, and a mobile session minted that way lives as long as it is refreshed. Also: keep the unknown-address login throttle in shared storage (Redis/DB) so lock state does not reveal which emails have accounts across replicas?"
+    },
+    {
+      "id": "Q-81",
+      "status": "open",
+      "text": "Service metrics (README K3: p50/p95/p99, 5xx, slow routes, source Prometheus). T-154 computes them from our own check probes (probe latency, probes per second, failed-probe share, one row per check), because there is no Prometheus integration yet. Keep probe metrics as an interim with honest labels, or hide the metrics card until a real metrics source (Prometheus/OpenTelemetry) exists - and which source and auth?"
     }
   ],
   "tasks": [
@@ -1734,7 +1739,7 @@
       "owns": [
         "apps/worker/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
@@ -1742,7 +1747,9 @@
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
         "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a608304898a4cc064); after main merge worker unit 49/49, tc 0, lint 0, IT t035 12/12; check-diff OK 32 files; round-2 minors in T-181"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,
@@ -2157,7 +2164,8 @@
         "the screens of T-057 (built against a fake) work against the real endpoints",
         "the screens of T-100 (built against a fake) work against the real endpoints",
         "the screens of T-110 (built against a fake) work against the real endpoints",
-        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)"
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
+        "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)"
       ],
       "evidence": [],
       "review": null,
@@ -5532,9 +5540,10 @@
         "apps/web/src/features/deploys/**",
         "packages/database/migrations/0003-02-deploy-note-unique.cjs",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/actions.test.ts"
+        "packages/contracts/src/actions.test.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
         "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
@@ -5546,7 +5555,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T17:30:14.856Z"
     },

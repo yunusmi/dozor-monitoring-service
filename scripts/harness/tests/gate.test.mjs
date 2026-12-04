@@ -5,8 +5,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { classify, plan, changedFiles, repoRoot, fingerprint, spawnable, stopHookDecision as decideStop } from '../gate.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { classify, plan, changedFiles, repoRoot, fingerprint, spawnable, stopHookDecision as decideStop, parseRunArgs, diskTooLow, isEntry } from '../gate.mjs';
 
 const changedFilesOf = (dir) => changedFiles(repoRoot(dir));
 const GATE = join(dirname(fileURLToPath(import.meta.url)), '..', 'gate.mjs');
@@ -47,9 +47,10 @@ function repo(name = 'my repo', files = {}) {
   w('pnpm-workspace.yaml', "packages:\n  - 'apps/*'\n  - 'packages/*'\n");
   w('pnpm-lock.yaml', '');
   w('turbo.json', '{}');
-  w('apps/api/package.json', '{"name":"@x/api","dependencies":{"@x/shared":"workspace:*"}}');
-  w('apps/web/package.json', '{"name":"@x/web"}');
-  w('packages/shared/package.json', '{"name":"@x/shared"}');
+  // Every workspace has a check script: a workspace without one is a red check of its own (I6).
+  w('apps/api/package.json', '{"name":"@x/api","scripts":{"test":"t"},"dependencies":{"@x/shared":"workspace:*"}}');
+  w('apps/web/package.json', '{"name":"@x/web","scripts":{"test":"t"}}');
+  w('packages/shared/package.json', '{"name":"@x/shared","scripts":{"test":"t"}}');
   w('README.md', '#');
   for (const [p, c] of Object.entries(files)) w(p, c);
   sh(dir, 'add', '-A');
@@ -167,7 +168,7 @@ test('classification of workspaces and root config files; turbo plan with filter
 });
 
 test('workspaceTasks from config end up in the turbo command', () => {
-  const { dir } = repo();
+  const { dir } = repo('my repo', { 'apps/web/package.json': '{"name":"@x/web","scripts":{"build":"b"}}' });
   withConfig({ gate: { workspaceTasks: ['build'] } }, () => {
     assert.deepEqual(plan(dir, ['apps/web/a.ts'], {}).checks[0].cmd.slice(-3), ['run', 'build', '--filter=...@x/web']);
   });
@@ -933,4 +934,104 @@ test('base: a failing merge-base is an error in run and a block in the Stop hook
   const s = stop(dir, 'mb');
   assert.equal(s.status, 2);
   assert.match(s.stderr, /git merge-base failed/);
+});
+
+// ---------- T-007: findings I5, I6, I7, M1, N2 of the T-004/T-005 reviews, closed stdin, disk space ----------
+
+test('I5: a rename out of a workspace into docs/ lists the source path too', () => {
+  const { dir } = repo('ren', { 'apps/api/src/a.ts': 'export const a = 1;\n'.repeat(20) });
+  mkdirSync(join(dir, 'docs'), { recursive: true });
+  sh(dir, 'mv', 'apps/api/src/a.ts', 'docs/a.ts');
+  sh(dir, 'commit', '-qm', 'move');
+  const files = changedFilesOf(dir);
+  assert.ok(files.includes('apps/api/src/a.ts'), files.join(','));
+  assert.ok(plan(dir, files).checks.some((c) => /turbo/.test(c.name)));
+});
+
+test('I6: a changed workspace without any check script is a red check, the fake pass does not green it', () => {
+  const { dir, w } = repo('noscripts', { 'apps/nos/package.json': '{"name":"@x/nos"}', 'apps/nos/a.ts': '1' });
+  w('apps/nos/a.ts', '2');
+  const checks = plan(dir, changedFilesOf(dir)).checks;
+  assert.ok(checks.some((c) => c.name === 'no checks for @x/nos' && c.uncovered && c.ok === false), JSON.stringify(checks));
+  const r = run(dir, 'pass');
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /no checks for @x\/nos/);
+});
+
+test('I6: root config changed and no workspace has a check script -> red', () => {
+  const { dir, w } = repo('noscripts-root', {
+    'apps/api/package.json': '{"name":"@x/api"}', 'apps/web/package.json': '{"name":"@x/web"}', 'packages/shared/package.json': '{"name":"@x/shared"}',
+  });
+  w('turbo.json', '{"x":1}');
+  assert.ok(plan(dir, changedFilesOf(dir)).checks.some((c) => c.uncovered && /root config/.test(c.name)));
+});
+
+test('I6: a harness change with no harness tests on disk -> red', () => {
+  const { dir, w } = repo('noharnesstests');
+  w('scripts/harness/x.mjs', 'export {};');
+  const checks = plan(dir, changedFilesOf(dir)).checks;
+  assert.ok(checks.some((c) => c.name === 'no harness tests' && c.ok === false), JSON.stringify(checks));
+});
+
+test('I7: gate.mjs started through a junction/symlink runs (usage, exit 1), not a silent exit 0', () => {
+  const real = dirname(GATE);
+  const link = join(mkdtempSync(join(tmpdir(), 'gate-link-')), 'h');
+  symlinkSync(real, link, 'junction');
+  const r = spawnSync(NODE, [join(link, 'gate.mjs')], { encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /usage/);
+  assert.equal(isEntry(join(link, 'gate.mjs'), pathToFileURL(GATE).href), true);
+  assert.equal(isEntry(join(real, 'tasks.mjs'), pathToFileURL(GATE).href), false);
+  assert.equal(isEntry(undefined), false);
+});
+
+test('M1: run arguments: an empty or missing --base, a repeated one or an unknown argument is an error', () => {
+  assert.deepEqual(parseRunArgs([]), { skipNative: false });
+  assert.deepEqual(parseRunArgs(['--base', 'main', '--skip-native']), { skipNative: true, base: 'main' });
+  assert.deepEqual(parseRunArgs(['--base=dev']), { skipNative: false, base: 'dev' });
+  for (const bad of [['--base'], ['--base', ''], ['--base='], ['--base', '--skip-native'], ['--base', 'a', '--base', 'b'], ['--bsae', 'x']]) {
+    assert.throws(() => parseRunArgs(bad), /--base|unknown argument/, JSON.stringify(bad));
+  }
+  const { dir, w } = repo('m1');
+  w('apps/api/a.ts', '1');
+  const r = run(dir, 'pass', ['--base']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--base needs a ref/);
+});
+
+test('N2: git that cannot start releases the Stop hook visibly (systemMessage), not silently', () => {
+  const { dir, w } = repo('nogit');
+  w('apps/api/a.ts', '1');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^path$/i.test(k)));
+  env.PATH = join(dir, 'no-such-bin');
+  const r = spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env, input: JSON.stringify({ cwd: dir, session_id: 'n2' }) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(JSON.parse(r.stdout).systemMessage, /git is not available/);
+});
+
+test('checks run with a closed stdin and CI=1: a question nobody answers cannot hang or be answered', () => {
+  const probe = "const fs=require('fs');let s='';try{s=fs.readFileSync(0,'utf8')}catch{};process.exit(process.env.CI==='1'&&s===''?0:3)";
+  withConfig({ gate: { extraChecks: [{ name: 'probe', paths: ['tools/**'], cmd: [NODE, '-e', probe] }] } }, () => {
+    const { dir, w } = repo('stdin');
+    w('tools/x.txt', '1');
+    const env = { ...process.env };
+    delete env.CI;
+    delete env.GATE_FAKE_RUNNER;
+    const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env, input: 'y\n' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+});
+
+test('disk space: below the limit the checks do not run and the gate is red', () => {
+  assert.equal(diskTooLow('x', 2, () => ({ bavail: 1, bsize: 1024 * 1024 })).startsWith('not run: 1 MB free'), true);
+  assert.equal(diskTooLow('x', 1, () => ({ bavail: 4, bsize: 1024 * 1024 })), null);
+  assert.equal(diskTooLow('x', 0, () => ({ bavail: 0, bsize: 1 })), null);
+  assert.equal(diskTooLow('x', 5, () => { throw new Error('no statfs'); }), null);
+  const { dir, w } = repo('disk');
+  w('tool.mjs', 'export {};');
+  const env = { ...process.env, GATE_MIN_FREE_MB: String(1e12) };
+  delete env.GATE_FAKE_RUNNER;
+  const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /below the limit/);
 });

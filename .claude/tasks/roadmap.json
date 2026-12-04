@@ -3038,7 +3038,7 @@
         "apps/api/src/modules/admin/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "separate operator role",
         "suspicious sign-ups flagged",

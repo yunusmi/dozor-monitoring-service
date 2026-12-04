@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { validateBundle } from '../../app/i18n/messages';
 import { SAMPLE_MEMBERS, sampleInvites, sampleTokens, ME } from './fake';
 import { messages } from './messages';
-import { ROLE_ORDER, canManageTeam, emailProblem, hasMenu, inviteState, memberVerdicts, recordOf, tokensAffected, type Actor } from './rules';
+import { ROLE_ORDER, canManageTeam, emailProblem, hasMenu, inviteState, memberVerdicts, recordOf, sameScope, tokensAffected, type Actor } from './rules';
 import { API_TOKEN_SCOPES as UI_SCOPES } from './source';
 
 const NOW = Date.parse('2026-12-03T10:00:00Z');
@@ -140,5 +140,20 @@ describe('tokens of a member (tokenRights of @dozor/core)', () => {
   it('ignores a token that already has no rights', () => {
     const dead = tokens.map((t) => ({ ...t, scopes: [] }));
     expect(tokensAffected('u-anya', dead, recordOf(anya), null, NOW)).toEqual([]);
+  });
+});
+
+describe('sameScope', () => {
+  it('compares environments as sets: order and duplicates are not a change', () => {
+    expect(sameScope(['a', 'b'], ['b', 'a'])).toBe(true);
+    expect(sameScope(['a', 'b', 'b'], ['b', 'a'])).toBe(true);
+    expect(sameScope(null, null)).toBe(true);
+  });
+  it('a different set, or all environments versus a list, is a change', () => {
+    expect(sameScope(['a'], ['a', 'b'])).toBe(false);
+    expect(sameScope(['a', 'a'], ['a', 'b'])).toBe(false);
+    expect(sameScope(null, ['a'])).toBe(false);
+    expect(sameScope(['a'], null)).toBe(false);
+    expect(sameScope([], null)).toBe(false);
   });
 });

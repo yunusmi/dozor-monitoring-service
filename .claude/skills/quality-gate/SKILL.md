@@ -15,6 +15,10 @@ Technically, the Stop/SubagentStop hook (`gate.mjs stop-hook`) blocks finishing 
    typecheck, tests for affected packages; harness files -> `node --test`; configured extra/manual checks). Use `--skip-native`
    to skip slow native builds. Run it WITHOUT `--base` in the normal flow (the fingerprint must match what you verify).
    In a single-package repo the root package is the workspace. Red result: fix and rerun; "uncovered paths" means a path is not mapped to any check - add a `gate.extraChecks` entry (or fix `gate.*`) in `.claude/harness.config.json`.
+   Disk guard: checks do not start, and a running check's process tree is killed, when a watched disk has less than
+   `GATE_MIN_FREE_MB` free (default 2048, `0` = off). Watched: the repository, the temp directory and `GATE_DISK_PATHS`
+   (path-delimiter separated, e.g. the Docker data root on another drive); polled every `GATE_DISK_POLL_MS` (default 2000,
+   at least 100). Ctrl+C / SIGTERM / SIGHUP stop the gate: the remaining checks are "not run: interrupted", exit 130/143/129.
 2. **Integration** (orchestrator, after merging): the project's full lint + typecheck + test + harness tests.
 3. **API/DB e2e** (when API or schema changes): own slot (database name, cache index, ports) and a disposable local database;
    never point tests at shared or production data.

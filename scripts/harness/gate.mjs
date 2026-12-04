@@ -99,7 +99,9 @@ export function resolveBase(root, explicit, cfg = loadConfig(root)) {
   return whole('base not determined, single commit');
 }
 
-const hasUpstream = (root) => revOk(root, '@{upstream}');
+// No upstream (or a detached HEAD) exits 1 with --quiet on current git but dies with 128 on older ones (2.25): here any
+// failure means "no upstream"; a really broken repository fails in headOf/merge-base anyway.
+const hasUpstream = (root) => git(root, ['rev-parse', '--verify', '--quiet', '@{upstream}^{commit}']).status === 0;
 /** The head of the last green run from gate.json, if it still exists. */
 function greenHead(root) {
   const gate = readJson(join(root, '.claude', 'state', 'gate.json'), null);
@@ -472,7 +474,7 @@ export function killTree(child) {
  * Watch the free space while a check runs: every `intervalMs` each path is asked; below the limit the check's process
  * tree is killed and onLow(reason) is called once. Returns stop().
  */
-export function watchDisk(child, paths, onLow, { minMb = minFreeMb(), statfs = statfsSync, intervalMs = Number(process.env.GATE_DISK_POLL_MS) || 2000 } = {}) {
+export function watchDisk(child, paths, onLow, { minMb = minFreeMb(), statfs = statfsSync, intervalMs = diskPollMs() } = {}) {
   if (!(minMb > 0)) return () => {};
   let fired = false;
   const timer = setInterval(() => {
@@ -486,6 +488,19 @@ export function watchDisk(child, paths, onLow, { minMb = minFreeMb(), statfs = s
   }, intervalMs);
   return () => clearInterval(timer);
 }
+
+/** GATE_DISK_POLL_MS: the watcher's interval, default 2000, at least 100 (a typo or a negative value must not spin). */
+export function diskPollMs(env = process.env) {
+  const n = Number(env.GATE_DISK_POLL_MS);
+  return Number.isFinite(n) && n > 0 ? Math.max(100, n) : 2000;
+}
+
+// The running check and the signal that interrupted the gate (one gate run at a time per process).
+const current = { child: null, signal: null };
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+// Last resort when the gate exits any other way while a check runs (an uncaught error, process.exit): the detached tree
+// must not outlive it. A SIGKILL of the gate itself cannot be caught: its check then survives (own process group on POSIX).
+const killCurrent = () => killTree(current.child);
 
 async function execCheck(ch, fake, diskPaths) {
   const shown = (ch.cmd || []).join(' ');
@@ -506,21 +521,21 @@ async function execCheck(ch, fake, diskPaths) {
   // Asynchronous, so the disk can be watched while the check runs (a runaway test can fill a disk within one check).
   // detached on POSIX: the check gets its own process group, so killTree reaches its children.
   const child = spawn(file, args, { cwd: ch.cwd, env, stdio: ['ignore', 'inherit', 'inherit'], detached: process.platform !== 'win32', ...o });
+  current.child = child;
   let low = null;
   const stop = watchDisk(child, diskPaths, (why) => { low = why; });
-  const onSignal = () => killTree(child);
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
   const r = await new Promise((resolve) => {
-    child.once('error', (error) => resolve({ status: null, error }));
+    // 'error' without a pid: the command never started; with a pid it is a later failure of the child process object.
+    child.once('error', (error) => resolve({ status: null, error, started: child.pid !== undefined }));
     child.once('close', (status) => resolve({ status }));
   });
   stop();
-  process.removeListener('SIGINT', onSignal);
-  process.removeListener('SIGTERM', onSignal);
+  current.child = null;
   if (low) return { name: ch.name, cmd: shown, ok: false, note: low, durationMs: Date.now() - t0 };
+  if (current.signal) return { name: ch.name, cmd: shown, ok: false, note: `interrupted (${current.signal})`, durationMs: Date.now() - t0 };
   // A command that could not start is a failure with a reason, not a silent one.
-  return { name: ch.name, cmd: shown, ok: r.status === 0, ...(r.error ? { note: `cannot start ${full[0]}: ${r.error.code || r.error.message}` } : {}), durationMs: Date.now() - t0 };
+  const why = r.error ? `${r.started ? 'failed' : 'cannot start'} ${full[0]}: ${r.error.code || r.error.message}` : null;
+  return { name: ch.name, cmd: shown, ok: r.status === 0, ...(why ? { note: why } : {}), durationMs: Date.now() - t0 };
 }
 
 /**
@@ -577,17 +592,32 @@ export async function runGate(cwd, opts = {}) {
   // Low disk space: stop before the next check instead of filling the disk (builds and test DBs write a lot).
   const results = [];
   const paths = diskPaths(root);
+  for (const p of paths.slice(2)) if (!existsSync(p)) console.error(`gate: GATE_DISK_PATHS entry "${p}" does not exist — its disk is not watched`);
   let lowDisk = null;
-  for (const ch of checks) {
-    if (!lowDisk && !ch.skipped && !ch.uncovered && !fakeMode) lowDisk = diskTooLowAny(paths);
-    if (lowDisk && !ch.skipped && !ch.uncovered) { results.push({ name: ch.name, cmd: (ch.cmd || []).join(' '), ok: false, note: lowDisk, durationMs: 0 }); continue; }
-    const r = await execCheck(ch, fakeMode ? fake : null, paths);
-    results.push(r);
-    // A check stopped for disk space: do not start the next one either.
-    if (!r.ok && typeof r.note === 'string' && r.note.startsWith('stopped:')) lowDisk = r.note.replace(/^stopped:/, 'not run:');
+  // Ctrl+C, a CI cancel (SIGTERM) or a closed terminal (SIGHUP) stop the running check AND the gate: the remaining checks
+  // are not started, gate.json is written RED and the exit code says which signal (130/143/129).
+  current.signal = null;
+  const handlers = Object.keys(SIGNAL_EXIT).map((sig) => [sig, () => { current.signal = current.signal || sig; killCurrent(); }]);
+  for (const [sig, h] of handlers) process.on(sig, h);
+  process.on('exit', killCurrent);
+  try {
+    for (const ch of checks) {
+      const shown = (ch.cmd || []).join(' ');
+      if (current.signal && !ch.skipped) { results.push({ name: ch.name, cmd: shown, ok: false, note: `not run: interrupted (${current.signal})`, durationMs: 0 }); continue; }
+      if (!lowDisk && !ch.skipped && !ch.uncovered && !fakeMode) lowDisk = diskTooLowAny(paths);
+      if (lowDisk && !ch.skipped && !ch.uncovered) { results.push({ name: ch.name, cmd: shown, ok: false, note: lowDisk, durationMs: 0 }); continue; }
+      const r = await execCheck(ch, fakeMode ? fake : null, paths);
+      results.push(r);
+      // A check stopped for disk space: do not start the next one either.
+      if (!r.ok && typeof r.note === 'string' && r.note.startsWith('stopped:')) lowDisk = r.note.replace(/^stopped:/, 'not run:');
+    }
+  } finally {
+    for (const [sig, h] of handlers) process.removeListener(sig, h);
+    process.removeListener('exit', killCurrent);
   }
-  const ok = results.every((r) => r.ok);
-  const result = { fingerprint: fp, base: rb.base, configHash: configHash(root), ...(overrideActive() ? { configOverride: true } : {}), ok, checks: results, at: new Date().toISOString(), ...(fakeMode ? { fake: true } : {}) };
+  const interrupted = current.signal;
+  const ok = !interrupted && results.every((r) => r.ok);
+  const result = { fingerprint: fp, base: rb.base, configHash: configHash(root), ...(overrideActive() ? { configOverride: true } : {}), ok, checks: results, at: new Date().toISOString(), ...(fakeMode ? { fake: true } : {}), ...(interrupted ? { interrupted } : {}) };
   // head of the last green run — the base when we are checked out on the integration branch itself.
   // An explicit --base does not move the "green head": otherwise `--base HEAD` would make HEAD itself the default base.
   const head = headOf(root);
@@ -773,6 +803,7 @@ async function main(argv) {
     try {
       const { result, files } = await runGate(process.cwd(), opts);
       printTable(result, files);
+      if (result.interrupted) { console.log(`gate: interrupted by ${result.interrupted}`); return SIGNAL_EXIT[result.interrupted]; }
       return result.ok ? 0 : 1;
     } catch (e) {
       console.error((e instanceof ConfigError ? 'gate: invalid config: ' : 'gate: error: ') + e.message);
@@ -790,7 +821,11 @@ async function main(argv) {
 export function isEntry(argv1, moduleUrl = import.meta.url) {
   if (!argv1) return false;
   if (moduleUrl === pathToFileURL(argv1).href) return true;
-  try { return realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl)); } catch { return false; }
+  try { return realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl)); } catch (e) {
+    // Not silent: a Stop hook that does nothing and exits 0 would look like a green gate.
+    process.stderr.write(`gate: cannot compare the start path with gate.mjs (${e && (e.code || e.message)}) — not started as a script\n`);
+    return false;
+  }
 }
 
 if (isEntry(process.argv[1])) {

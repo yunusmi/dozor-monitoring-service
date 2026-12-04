@@ -1,9 +1,13 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { allMessages, localePath, t, type MessageKey } from './index';
 import { barKinds, BAR_COUNT, HERO_ROWS } from '../lib/content';
 
+// Russian values that are brand names, product names or code and so carry no Cyrillic.
+const NOT_TRANSLATED = new Set<string>(['brand.name', 'docs.brand', 'docs.code.terraform', 'docs.code.curl', 'lang.switch', 'lang.switchLabel', 'checks.http', 'checks.postgres', 'checks.redis', 'checks.rabbitmq', 'checks.kafka', 'checks.tcp', 'checks.dns', 'checks.cron', 'checks.kubernetes', 'footer.api']);
+const CYRILLIC = /[А-Яа-яЁё]/;
 const srcDir = join(import.meta.dirname, '..');
 
 function files(dir: string, ext: RegExp): string[] {
@@ -22,16 +26,19 @@ describe('i18n dictionaries', () => {
     }
   });
 
-  it('Russian values contain Cyrillic, English values do not (except the language switch label)', () => {
-    for (const [key, value] of Object.entries(allMessages('en'))) {
-      if (key === 'lang.switchLabel' || key === 'lang.switch') continue;
-      expect(value, key).not.toMatch(/[А-Яа-яЁё]/);
+  it('every Russian value has Cyrillic (brand names and code excepted) and no English value has it', () => {
+    for (const [key, value] of Object.entries(allMessages('ru'))) {
+      if (NOT_TRANSLATED.has(key)) continue;
+      expect(value, key).toMatch(CYRILLIC);
     }
-    expect(t('ru', 'hero.title')).toMatch(/[А-Яа-яЁё]/);
+    for (const [key, value] of Object.entries(allMessages('en'))) {
+      if (NOT_TRANSLATED.has(key)) continue;
+      expect(value, key).not.toMatch(CYRILLIC);
+    }
   });
 
   it('says nothing about prices or plans (the service is free, no tariffs)', () => {
-    const forbidden = /₽|\$|€|руб|тариф|стоимост|цен[аы]|pric|\bplan\b|\bplans\b|subscription fee|per month/i;
+    const forbidden = /₽|\$|€|руб|тариф|стоимост|цен[аы]|pric|\bplans?\b|subscription fee|per month/i;
     for (const locale of ['ru', 'en'] as const) {
       for (const [key, value] of Object.entries(allMessages(locale))) expect(value, `${locale}:${key}`).not.toMatch(forbidden);
     }
@@ -61,19 +68,49 @@ describe('hero sample', () => {
 });
 
 describe('source hygiene', () => {
-  const pages = files(srcDir, /\.astro$/);
-
   it('has no hard-coded Cyrillic text in components and pages', () => {
-    for (const file of pages) expect(readFileSync(file, 'utf8'), file).not.toMatch(/[А-Яа-яЁё]/);
+    for (const file of files(srcDir, /\.astro$/)) expect(readFileSync(file, 'utf8'), file).not.toMatch(CYRILLIC);
   });
 
-  it('loads nothing from an external host (CDN fonts, icon fonts, trackers)', () => {
+  it('mentions no external host: CDN fonts, icon fonts, trackers, @import, URLs inside expressions', () => {
+    // dozor.dev and example.com appear only in docs samples and the default origin.
+    const allowedHost = /^https?:\/\/(?:dozor\.dev|(?:stage\.)?gateway\.example\.com)$/;
     const sources = files(srcDir, /\.(astro|ts|css)$/).filter((file) => !file.endsWith('.test.ts'));
     for (const file of sources) {
-      const text = readFileSync(file, 'utf8').replace(/https:\/\/(dozor\.dev|gateway\.example\.com|stage\.gateway\.example\.com)/g, '');
-      expect(text, file).not.toMatch(/(?:src|href)=["']https?:\/\//);
-      expect(text, file).not.toMatch(/@import\s+url\(\s*["']?https?:/);
-      expect(text, file).not.toMatch(/unpkg|googleapis|gstatic|cdn\.|googletagmanager|analytics/i);
+      const text = readFileSync(file, 'utf8');
+      for (const match of text.matchAll(/https?:\/\/[^\s"'`)}/]+/g)) expect(match[0], file).toMatch(allowedHost);
+      expect(text, file).not.toMatch(/unpkg|googleapis|gstatic|googletagmanager|analytics/i);
     }
   });
+});
+
+describe('built site', () => {
+  it('has lang, canonical and absolute hreflang links on every page and loads no external host', async () => {
+    const { build } = await import('astro');
+    const out = mkdtempSync(join(tmpdir(), 'dozor-site-'));
+    try {
+      await build({ root: join(srcDir, '..'), outDir: out, logLevel: 'silent' });
+      const pages: Record<string, { lang: string; path: string }> = {
+        'index.html': { lang: 'ru', path: '/' },
+        'en/index.html': { lang: 'en', path: '/en/' },
+        'docs/api/index.html': { lang: 'ru', path: '/docs/api/' },
+        'en/docs/api/index.html': { lang: 'en', path: '/en/docs/api/' },
+      };
+      for (const [file, expected] of Object.entries(pages)) {
+        const html = readFileSync(join(out, file), 'utf8');
+        expect(html, file).toContain(`<html lang="${expected.lang}"`);
+        expect(html, file).toMatch(new RegExp(`<link rel="canonical" href="https://[^"/]+${expected.path}"`));
+        expect(html, file).toMatch(/hreflang="ru" href="https:\/\/[^"/]+\/(?:docs\/api\/)?"/);
+        expect(html, file).toMatch(/hreflang="en" href="https:\/\/[^"/]+\/en\//);
+        expect(html, file).toMatch(/hreflang="x-default" href="https:\/\//);
+        // every absolute URL outside canonical/alternate links must be a dozor.dev link (app and sign-in buttons)
+        const rest = html.replace(/<link rel="(?:canonical|alternate)"[^>]*>/g, '');
+        for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) expect(match[1], file).toMatch(/^https:\/\/dozor\.dev(?:\/|$)/);
+        expect(html, file).not.toMatch(/<script[^>]+src="https?:/);
+      }
+      for (const css of files(out, /\.css$/)) expect(readFileSync(css, 'utf8'), css).not.toMatch(/https?:\/\//);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

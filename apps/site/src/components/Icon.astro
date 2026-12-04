@@ -8,7 +8,7 @@ interface Props {
 }
 
 const { name, size = 20, class: className } = Astro.props;
-const elements = ICONS[name] ?? [];
+const elements = ICONS[name];
 ---
 
 <svg width={size} height={size} viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false" class={className}>

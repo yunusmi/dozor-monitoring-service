@@ -6,6 +6,7 @@ import '../../../../packages/ui/src/tag/tag.css';
 import '../../../../packages/ui/src/card/card.css';
 import '../styles/site.css';
 import { LOCALES, localePath, t, type Locale } from '../i18n';
+import { siteUrl } from '../lib/links';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 
@@ -19,6 +20,8 @@ interface Props {
 }
 
 const { locale, title, description, path, landing = false } = Astro.props;
+const site = siteUrl();
+const absolute = (l: Locale): string => `${site}${localePath(l, path)}`;
 ---
 
 <!doctype html>
@@ -29,7 +32,9 @@ const { locale, title, description, path, landing = false } = Astro.props;
     <meta name="color-scheme" content="dark light" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    {LOCALES.map((l) => <link rel="alternate" hreflang={l} href={localePath(l, path)} />)}
+    <link rel="canonical" href={absolute(locale)} />
+    {LOCALES.map((l) => <link rel="alternate" hreflang={l} href={absolute(l)} />)}
+    <link rel="alternate" hreflang="x-default" href={absolute('ru')} />
     <script is:inline>
       // Applied before the first paint so a light-theme visitor sees no dark flash. Dark is the default.
       try {

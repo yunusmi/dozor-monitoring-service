@@ -38,9 +38,7 @@ const app = appUrl();
         type="button"
         class="dz-btn dz-btn-secondary dz-btn-icon dz-btn-touch theme-toggle"
         data-theme-toggle
-        data-label-to-light={t(locale, 'a11y.themeToLight')}
-        data-label-to-dark={t(locale, 'a11y.themeToDark')}
-        aria-label={t(locale, 'a11y.themeToLight')}
+        aria-label={t(locale, 'a11y.themeLight')}
         aria-pressed="false"
       >
         <Icon name="sun" size={18} class="theme-icon-sun" />
@@ -60,8 +58,6 @@ const app = appUrl();
     if (!button) return;
     const light = root.getAttribute('data-theme') === 'light';
     button.setAttribute('aria-pressed', String(light));
-    const label = light ? button.dataset['labelToDark'] : button.dataset['labelToLight'];
-    if (label) button.setAttribute('aria-label', label);
   }
 
   button?.addEventListener('click', () => {

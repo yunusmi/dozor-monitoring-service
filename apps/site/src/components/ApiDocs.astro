@@ -13,7 +13,7 @@ const { locale } = Astro.props;
   <nav class="docs-nav" aria-label={t(locale, 'a11y.docsNav')}>
     <span class="docs-brand">{t(locale, 'docs.brand')}</span>
     <ul>
-      <li><a href="#status" class="is-active">{t(locale, 'docs.nav.status')}</a></li>
+      <li><a href="#status" aria-current="page">{t(locale, 'docs.nav.status')}</a></li>
       <li><a href="#management">{t(locale, 'docs.nav.management')}</a></li>
       <li><a href="#examples">{t(locale, 'docs.nav.terraform')}</a></li>
       <li><a href={localePath(locale, '/')}>{t(locale, 'docs.back')}</a></li>

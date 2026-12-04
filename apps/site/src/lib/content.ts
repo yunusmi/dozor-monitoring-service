@@ -82,6 +82,8 @@ export const REGIONS: readonly { name: MessageKey; note: MessageKey }[] = [
   { name: 'data.eu.name', note: 'data.eu.note' },
 ];
 
+// The public API prefix "/api/public/v1" follows mockup Q2; API.md writes "/public/v1". The real prefix is open question Q-68
+// (decided in T-090): update these paths and CURL_SAMPLE when it is.
 export const PUBLIC_ENDPOINTS: readonly { path: string; note: MessageKey }[] = [
   { path: '/api/public/v1/{page}/status', note: 'docs.ep.status' },
   { path: '/api/public/v1/{page}/components', note: 'docs.ep.components' },
@@ -107,7 +109,7 @@ resource "dozor_http_check" "push_health" {
   method   = "GET"
   path     = "/push-api/health"
   interval = "30s"
-  regions  = ["fra", "hel", "msk"]
+  regions  = ["fra", "hel", "msk"] # example values
 
   expect {
     status    = 200
@@ -116,4 +118,4 @@ resource "dozor_http_check" "push_health" {
   }
 }`;
 
-export const CURL_SAMPLE = 'curl https://dozor.dev/api/public/v1/{page}/status';
+export const CURL_SAMPLE = 'curl https://dozor.dev/api/public/v1/acme/status';

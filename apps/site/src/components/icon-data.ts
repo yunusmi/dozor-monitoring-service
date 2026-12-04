@@ -4,7 +4,7 @@ export interface IconElement {
   tag: 'path' | 'circle' | 'rect' | 'line' | 'polyline';
   attrs: Record<string, string>;
 }
-export const ICONS: Record<string, IconElement[]> = {
+export const ICONS: Record<IconName, IconElement[]> = {
   "eye": [
     {
       "tag": "path",

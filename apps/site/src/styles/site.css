@@ -25,6 +25,7 @@ main:focus { outline: none; }
 .h-sm { margin: 0; font-size: 16px; letter-spacing: normal; }
 .dz-card-kicker { letter-spacing: 0.1em; }
 
+/* Light-theme contrast overrides below go away once T-119 fixes the kit tokens in packages/ui. */
 /* Kit buttons are small; the site uses the 44px touch size and keeps the label readable on both themes. */
 .dz-btn-primary { color: var(--color-accent); }
 :root[data-theme="light"] .dz-btn-primary,
@@ -146,7 +147,7 @@ main:focus { outline: none; }
 .docs-nav ul { display: flex; flex-direction: column; gap: 2px; }
 .docs-nav a { display: flex; align-items: center; min-height: 36px; padding: 7px 10px; border-radius: var(--radius-md); font-size: 13px; color: var(--color-neutral-300); text-decoration: none; }
 .docs-nav a:hover { color: var(--color-text); }
-.docs-nav a.is-active { background: var(--color-neutral-800); color: var(--color-text); }
+.docs-nav a[aria-current="page"] { background: var(--color-neutral-800); color: var(--color-text); }
 .docs-body { padding: 28px 36px; display: flex; flex-direction: column; gap: 28px; min-width: 0; }
 .docs-body section { display: flex; flex-direction: column; gap: 18px; }
 .docs-h1 { margin: 0; font-size: 26px; letter-spacing: normal; }

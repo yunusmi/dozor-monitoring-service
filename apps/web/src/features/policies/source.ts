@@ -1,11 +1,6 @@
-import { toClient } from '@dozor/contracts/common';
-import { Policy as PolicyContract, SimulateResponse, type CreatePolicyRequest, type UpdatePolicyRequest } from '@dozor/contracts/policies';
-import { Schedule as ScheduleContract } from '@dozor/contracts/oncall';
-import { Member } from '@dozor/contracts/orgs';
-import { Channel } from '@dozor/contracts/channels';
 import type { Layer, Schedule } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
-import { DEFAULT_REPEAT_PAUSE_MIN } from './contract';
+import { CLIENT_CHANNEL, CLIENT_MEMBER, CLIENT_POLICY, CLIENT_SCHEDULE, CLIENT_SIMULATION, DEFAULT_REPEAT_PAUSE_MIN, type CreateWire, type UpdateWire } from './contract';
 import { type ChannelOption, type Directory, type PersonOption, type PolicyBinding, type PolicyRow, type PolicyWrite, type ScheduleOption, type Target } from './model';
 
 /**
@@ -37,12 +32,6 @@ export interface PoliciesSource {
   simulate(id: string, startAt: number, signal?: AbortSignal): Promise<readonly SimulatedStepRow[]>;
 }
 
-/** The two fields added by T-124 are read tolerantly: a policy from a server without them stays readable. */
-const CLIENT_POLICY = toClient(PolicyContract.partial({ version: true, repeat_pause_min: true }));
-const CLIENT_SCHEDULE = toClient(ScheduleContract);
-const CLIENT_MEMBER = toClient(Member);
-const CLIENT_CHANNEL = toClient(Channel);
-const CLIENT_SIMULATION = toClient(SimulateResponse);
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
@@ -155,8 +144,6 @@ export function wireTarget(t: Target): CreateWire['steps'][number]['targets'][nu
   return { type: 'schedule', id: t.scheduleId, layer: t.layer };
 }
 
-type CreateWire = typeof CreatePolicyRequest._zod.input;
-type UpdateWire = typeof UpdatePolicyRequest._zod.input;
 /** The body of a create without the bindings; the pause is always sent, never left to the server default. */
 export type PolicyBody = Omit<CreateWire, 'bindings'> & Required<Pick<CreateWire, 'repeat_pause_min'>>;
 /** Compile-time check: the same body is also a valid change. */

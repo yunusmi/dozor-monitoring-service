@@ -1,0 +1,168 @@
+// Who calls. A descriptor lists the accepted ways (`auth`); an Authenticator of a module (T-030 sessions and bearer tokens, T-031 API
+// tokens, the agent gateway, heartbeat, action tokens) recognises one way each. The guard asks them in the order of the descriptor:
+// the first that recognises the request decides. Nothing recognised: `public` lets an anonymous caller in, otherwise 401.
+// A way without an authenticator recognises nothing, so until a module brings it every such endpoint answers 401 (fail closed).
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
+import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
+import type { ApiTokenScope, AuditSource, AuthMethod } from '@dozor/contracts/common';
+import { ApiError, FoundationError } from './errors.ts';
+import { RateLimiter } from './rate-limit.ts';
+import { stateOf } from './request-state.ts';
+import { routeOf } from './route.ts';
+import { AUTHENTICATORS, CLOCK, type Clock, LIMITERS } from './tokens.ts';
+
+export type Principal =
+  | { readonly kind: 'anonymous' }
+  /** A person: cookie session (web) or bearer access token (mobile). `source` goes into the audit log. */
+  | {
+      readonly kind: 'user';
+      readonly userId: string;
+      readonly via: 'session' | 'bearer';
+      readonly sessionId: string | null;
+      readonly source: AuditSource;
+    }
+  /** An API token of a company with its effective scopes and environments (already narrowed to the rights of its creator). */
+  | {
+      readonly kind: 'token';
+      readonly tokenId: string;
+      readonly orgId: string;
+      readonly scopes: readonly ApiTokenScope[];
+      readonly envScope: readonly string[] | null;
+    }
+  | { readonly kind: 'agent'; readonly agentId: string; readonly orgId: string }
+  /** A secret in the path (heartbeat): the object it names. */
+  | { readonly kind: 'path_token'; readonly orgId: string; readonly objectId: string }
+  /** A one-time token of a push or Telegram action: acts as this person in this company. */
+  | { readonly kind: 'action_token'; readonly orgId: string; readonly userId: string };
+
+type AuthKind = Exclude<AuthMethod['kind'], 'public'>;
+
+/** What an authenticator may read: headers and cookies, the raw path parameters. Never the body. */
+export interface AuthRequest {
+  readonly method: string;
+  readonly headers: IncomingHttpHeaders;
+  readonly params: Readonly<Record<string, string>>;
+  cookie(name: string): string | undefined;
+}
+
+export interface Authenticator {
+  readonly kind: AuthKind;
+  /**
+   * Null: the request does not carry this kind of credential. A credential that is there but wrong throws an ApiError
+   * (`unauthenticated`, `token_expired`, ...); it never falls through to the next way.
+   */
+  authenticate(request: AuthRequest, method: AuthMethod): Promise<Principal | null>;
+}
+
+/** Which principal each way must produce. */
+const PRINCIPAL_OF: Readonly<Record<AuthKind, Principal['kind']>> = {
+  session: 'user',
+  bearer: 'user',
+  api_token: 'token',
+  agent: 'agent',
+  path_token: 'path_token',
+  action_token: 'action_token',
+};
+
+export interface RequestLimiters {
+  readonly address: RateLimiter;
+  readonly caller: RateLimiter;
+}
+
+/** Cookie header to one value, without a dependency. The first occurrence wins; a value is not decoded. */
+export function readCookie(header: string | undefined, name: string): string | undefined {
+  if (header === undefined || header.length > 8192) return undefined;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return undefined;
+}
+
+export function authRequestOf(request: IncomingMessage & { params?: Record<string, string> }): AuthRequest {
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(request.params ?? {})) if (typeof value === 'string') params[key] = value;
+  return {
+    method: request.method ?? 'GET',
+    headers: request.headers,
+    params,
+    cookie: (name) => readCookie(request.headers.cookie, name),
+  };
+}
+
+/** The key of a caller for the rate limit; null for an anonymous one (the address limit covers it). */
+export function callerKey(principal: Principal): string | null {
+  switch (principal.kind) {
+    case 'user':
+      return `user:${principal.userId}`;
+    case 'token':
+      return `token:${principal.tokenId}`;
+    case 'agent':
+      return `agent:${principal.agentId}`;
+    case 'path_token':
+      return `path:${principal.objectId}`;
+    case 'action_token':
+      return `action:${principal.userId}`;
+    default:
+      return null;
+  }
+}
+
+/** Builds the list of authenticators: one per kind, a second one for the same kind fails the start. */
+export function indexAuthenticators(authenticators: readonly Authenticator[]): ReadonlyMap<AuthKind, Authenticator> {
+  const byKind = new Map<AuthKind, Authenticator>();
+  for (const authenticator of authenticators) {
+    if (!Object.hasOwn(PRINCIPAL_OF, authenticator.kind)) throw new FoundationError(`unknown authenticator kind ${String(authenticator.kind)}`);
+    if (byKind.has(authenticator.kind)) throw new FoundationError(`two authenticators for ${authenticator.kind}`);
+    byKind.set(authenticator.kind, authenticator);
+  }
+  return byKind;
+}
+
+@Injectable()
+export class AuthGuard implements CanActivate {
+  readonly #byKind: ReadonlyMap<AuthKind, Authenticator>;
+
+  constructor(
+    @Inject(AUTHENTICATORS) authenticators: readonly Authenticator[],
+    @Inject(LIMITERS) private readonly limiters: RequestLimiters,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {
+    this.#byKind = indexAuthenticators(authenticators);
+  }
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<IncomingMessage & { params?: Record<string, string> }>();
+    const route = routeOf(context.getHandler());
+    // Every handler is declared with @Route (checked at start); anything else is never reachable.
+    if (route === undefined) throw new FoundationError('a handler without @Route');
+    const state = stateOf(request);
+    state.route = route;
+    const principal = await this.#authenticate(route.endpoint.auth, authRequestOf(request));
+    state.principal = principal;
+    const key = callerKey(principal);
+    if (key !== null) this.limiters.caller.check(key, this.clock().getTime());
+    return true;
+  }
+
+  async #authenticate(methods: readonly AuthMethod[], request: AuthRequest): Promise<Principal> {
+    let isPublic = false;
+    for (const method of methods) {
+      if (method.kind === 'public') {
+        isPublic = true;
+        continue;
+      }
+      const authenticator = this.#byKind.get(method.kind);
+      if (authenticator === undefined) continue;
+      const principal = await authenticator.authenticate(request, method);
+      if (principal === null) continue;
+      if (principal.kind !== PRINCIPAL_OF[method.kind]) throw new FoundationError(`authenticator ${method.kind} gave a ${principal.kind}`);
+      if (method.kind === 'api_token' && principal.kind === 'token' && !principal.scopes.some((scope) => method.scopes.includes(scope))) {
+        throw new ApiError('insufficient_scope', 'the token has no scope for this call');
+      }
+      return principal;
+    }
+    if (isPublic) return { kind: 'anonymous' };
+    throw new ApiError('unauthenticated', 'not signed in');
+  }
+}

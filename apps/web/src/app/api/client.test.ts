@@ -523,4 +523,54 @@ describe('ApiClient 429 rate_limited retry', () => {
     await assertion;
     expect(calls).toHaveLength(1);
   });
+
+  it('endSession during the wait: AbortedError, no second request', async () => {
+    vi.useFakeTimers();
+    const { client, calls } = setup(() => limited('2'));
+    const result = post(client);
+    const assertion = expect(result).rejects.toBeInstanceOf(AbortedError);
+    await vi.advanceTimersByTimeAsync(1000);
+    client.endSession();
+    await vi.advanceTimersByTimeAsync(2000);
+    await assertion;
+    expect(calls).toHaveLength(1);
+  });
+
+  it('Retry-After 0 or 0.0 waits at least 250 ms', async () => {
+    for (const header of ['0', '0.0']) {
+      vi.useFakeTimers();
+      let n = 0;
+      const { client, calls } = setup(() => (++n === 1 ? limited(header) : json(200, {})));
+      const result = post(client);
+      await vi.advanceTimersByTimeAsync(249);
+      expect(calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await result;
+      expect(calls).toHaveLength(2);
+      vi.useRealTimers();
+    }
+  });
+
+  it('PUT, PATCH and DELETE are retried, GET is not', async () => {
+    for (const method of ['PUT', 'PATCH', 'DELETE', 'GET'] as const) {
+      vi.useFakeTimers();
+      let n = 0;
+      const { client, calls } = setup(() => (++n === 1 ? limited('1') : json(200, {})));
+      const result = client.request({ method, path: '/x', parse: identity });
+      const settled = result.then(() => 'ok', () => 'err');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await settled, method).toBe(method === 'GET' ? 'err' : 'ok');
+      expect(calls, method).toHaveLength(method === 'GET' ? 1 : 2);
+      vi.useRealTimers();
+    }
+  });
+
+  it('429 without Retry-After twice: 2 calls, then the error', async () => {
+    vi.useFakeTimers();
+    const { client, calls } = setup(() => limited());
+    const assertion = expect(post(client)).rejects.toMatchObject({ status: 429 });
+    await vi.advanceTimersByTimeAsync(1000);
+    await assertion;
+    expect(calls).toHaveLength(2);
+  });
 });

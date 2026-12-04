@@ -55,9 +55,13 @@ export const MAX_RETRY_AFTER_MS = 10_000;
 /** Wait when Retry-After is missing or not a number of seconds. */
 export const DEFAULT_RETRY_AFTER_MS = 1_000;
 
+/** Floor of the wait: a Retry-After of 0 must not make the retry immediate. */
+export const MIN_RETRY_AFTER_MS = 250;
+
+/** Integer (or decimal) seconds only. HTTP-date values are deliberately unsupported: the API sends integer seconds. */
 function retryAfterMs(header: string | null): number {
   if (header === null || !/^\s*\d+(\.\d+)?\s*$/.test(header)) return DEFAULT_RETRY_AFTER_MS;
-  return Math.min(Number(header) * 1000, MAX_RETRY_AFTER_MS);
+  return Math.max(MIN_RETRY_AFTER_MS, Math.min(Number(header) * 1000, MAX_RETRY_AFTER_MS));
 }
 
 /** Wait of a refused 429 `rate_limited` answer, by error (the refusal happened before the body was read: the action had no effect). */
@@ -141,14 +145,17 @@ export class ApiClient {
   /**
    * A mutation refused with 429 `rate_limited` (in-flight cap, refused before the body was read) is sent ONCE more after Retry-After,
    * with the same headers, so the same Idempotency-Key. Any other failure surfaces as it is.
+   * One call can therefore take up to 2 x timeoutMs + 10 s (MAX_RETRY_AFTER_MS). A session change during the wait drops the retry.
    */
   async request<T>(options: RequestOptions<T>): Promise<T> {
+    const epoch = this.epoch;
     try {
       return await this.send(options);
     } catch (error) {
       const wait = error instanceof ApiError && error.status === 429 && error.code === 'rate_limited' ? rateLimitWait.get(error) : undefined;
       if (wait === undefined || isSafeMethod(options.method ?? 'GET')) throw error;
       await sleep(wait, options.signal);
+      if (epoch !== this.epoch) throw new AbortedError();
       return this.send(options);
     }
   }

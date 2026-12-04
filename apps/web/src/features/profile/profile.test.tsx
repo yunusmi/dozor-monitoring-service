@@ -5,7 +5,7 @@ import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeDesktopApi, createFakeProfileSource, SAMPLE_ME, type FakeDesktop, type FakeOptions } from './fake';
 import { ProfileView } from './ProfilePage';
-import { PAIRING_TTL_MS, parseMe, parsePairing, parseRules } from './source';
+import { PAIRING_MAX_MS, PAIRING_TTL_MS, pairingDeadline, parseMe, parsePairing, parseRules } from './source';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
 
@@ -207,6 +207,27 @@ describe('QR pairing', () => {
     expect(screen.queryByRole('img', { name: /QR-код/ })).toBeNull();
   });
 
+  it('shows the expiry the server sent and erases the code at that time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-12-05T10:00:00Z'));
+    const expiresAt = Date.parse('2026-12-05T10:02:00Z');
+    await mount({ pairingExpiresAt: () => expiresAt });
+    fireEvent.click(await screen.findByRole('button', { name: 'Показать QR-код' }));
+    await screen.findByRole('img', { name: /QR-код/ });
+    expect(screen.getByText(new RegExp(`Код действует до ${new Date(expiresAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`))).toBeTruthy();
+    // earlier than the 5 minute fallback would have erased it
+    await vi.advanceTimersByTimeAsync(2 * 60_000 + 1000);
+    await waitFor(() => { expect(screen.queryByRole('img', { name: /QR-код/ })).toBeNull(); });
+    expect(screen.getByText('Код истёк и стёрт. Покажите новый.')).toBeTruthy();
+  });
+
+  it('a code that is already expired is not drawn', async () => {
+    await mount({ pairingExpiresAt: () => Date.now() - 1000 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Показать QR-код' }));
+    expect(await screen.findByText('Код истёк и стёрт. Покажите новый.')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: /QR-код/ })).toBeNull();
+  });
+
   it('the code is gone from the page after leaving it', async () => {
     const { app } = await show();
     app.unmount();
@@ -333,8 +354,17 @@ describe('source parsing', () => {
     expect(parseRules({ rules: [{ nonsense: 1 }] })).toEqual([]);
     expect(() => parseRules({})).toThrow();
   });
+  it('the pairing expiry: `expires_at` is read, garbage and absence mean the fallback, a far future is cut', () => {
+    const at = Date.parse('2026-12-05T10:00:00Z');
+    expect(parsePairing({ qr_payload: 'x', expires_at: '2026-12-05T10:02:00Z' }).expiresAt).toBe(at + 120_000);
+    expect(parsePairing({ qr_payload: 'x', expires_at: 'garbage' }).expiresAt).toBeNull();
+    expect(pairingDeadline({ payload: 'x', expiresAt: null }, at)).toBe(at + PAIRING_TTL_MS);
+    expect(pairingDeadline({ payload: 'x', expiresAt: at + 60_000 }, at)).toBe(at + 60_000);
+    expect(pairingDeadline({ payload: 'x', expiresAt: at - 1 }, at)).toBeLessThan(at);
+    expect(pairingDeadline({ payload: 'x', expiresAt: at + 10 * PAIRING_MAX_MS }, at)).toBe(at + PAIRING_MAX_MS);
+  });
   it('the pairing answer must carry a payload', () => {
-    expect(parsePairing({ qr_payload: 'x' })).toBe('x');
+    expect(parsePairing({ qr_payload: 'x' })).toEqual({ payload: 'x', expiresAt: null });
     expect(() => parsePairing({})).toThrow();
   });
 });

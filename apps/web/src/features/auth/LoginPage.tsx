@@ -1,6 +1,7 @@
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Card } from '@dozor/ui/card';
+import { Checkbox } from '@dozor/ui/checkbox';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
 import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
@@ -53,6 +54,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
   const [loginPasswordError, setLoginPasswordError] = useState<string | null>(null);
   const [loginFormError, setLoginFormError] = useState<string | null>(null);
   const [loginLoading, setLoginLoading] = useState(false);
+  const [remember, setRemember] = useState(false);
 
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
 
@@ -169,7 +171,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
     const passwordValue = loginPassword;
     setLoginLoading(true);
     try {
-      const outcome = await source.login({ email: cleanEmail, password: passwordValue }, loginKey.key());
+      const outcome = await source.login({ email: cleanEmail, password: passwordValue, remember }, loginKey.key());
       loginKey.settle();
       setLoginPassword('');
       if (outcome.kind === 'mfa') {
@@ -356,6 +358,8 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                   />
                 )}
               </Field>
+
+              <Checkbox label={t('rememberLabel')} checked={remember} onChange={(e) => { setRemember(e.target.checked); }} />
 
               <div className="auth-row-between">
                 <Link to="/forgot-password" className="auth-link">

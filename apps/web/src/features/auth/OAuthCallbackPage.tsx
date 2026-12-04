@@ -54,10 +54,12 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
     if (provider !== null) clearOAuthPending(provider);
   }, [provider]);
   const [confirmed, setConfirmed] = useState(false);
+  // the path the server kept in its state wins over the one of the address; both go through safeNextPath
+  const serverNextRef = useRef<string | null>(null);
   const completeRef = useRef<() => Promise<void>>(() => Promise.resolve());
   completeRef.current = async () => {
     await sessionActions.signedIn();
-    void navigate({ href: safeNext ?? '/' });
+    void navigate({ href: serverNextRef.current ?? safeNext ?? '/' });
   };
 
   // The one-time code of the provider can be used once: the exchange is sent once per (code, state, attempt), never again because the
@@ -97,6 +99,7 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
       .then(async (outcome) => {
         settle();
         if (!mountedRef.current) return;
+        serverNextRef.current = safeNextPath(outcome.next);
         if (outcome.kind === 'mfa') {
           setMfaTicket(outcome.mfaTicket);
           return;

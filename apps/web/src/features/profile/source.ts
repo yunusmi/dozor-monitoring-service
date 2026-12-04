@@ -4,8 +4,9 @@ import { parseShift, type ShiftState, type useApi } from '../../app/public';
 /**
  * API of X1 = `packages/contracts/src/me` (GET/PATCH /me, POST /me/pairing-code, GET /me/notification-rules); paths are relative to the api base.
  * ASSUMPTIONS, one place to change:
- *  - The pairing code (`qr_payload`) has no expiry in the contract. The screen treats it as valid for PAIRING_TTL_MS from the moment the
- *    answer arrives (the server must accept it at least that long, please confirm) and drops it after that, on leaving the page and on a new request.
+ *  - The pairing code lives until `expires_at` of the answer (at most PAIRING_MAX_MS). An answer without it (the field is optional)
+ *    is treated as valid for PAIRING_TTL_MS from the moment it arrives; a time already past means the code is expired at once. The code is dropped
+ *    after that, on leaving the page and on a new request.
  *  - The contract has no list of a person's contacts (Telegram, phone) and no list of paired phones: X1 shows the e-mail of the account and the
  *    personal rules; the "Подключено: ..." line of the mockup is not shown until `GET /me/devices` exists.
  *  - The contract has no "am I on call now". `GET /me/shift` -> `{ on_shift: boolean, until: string | null }` is ASSUMED (a view over the schedules).
@@ -42,13 +43,19 @@ export interface PersonalRule {
 export { parseShift };
 export type { ShiftState };
 
+export interface Pairing {
+  readonly payload: string;
+  /** Epoch ms from `expires_at`; null when the server sent none or it does not read as a time. */
+  readonly expiresAt: number | null;
+}
+
 export interface ProfileSource {
   loadMe(signal: AbortSignal): Promise<ProfileMe>;
   /** PATCH is idempotent (the same values again change nothing), so no Idempotency-Key. */
   updateMe(patch: ProfilePatch): Promise<ProfileMe>;
   loadRules(signal: AbortSignal): Promise<readonly PersonalRule[]>;
-  /** The raw payload of the QR code. Never stored by the caller beyond its short life. */
-  createPairing(signal: AbortSignal): Promise<string>;
+  /** The raw payload of the QR code and its end of life. Never stored by the caller beyond its short life. */
+  createPairing(signal: AbortSignal): Promise<Pairing>;
   loadShift(signal: AbortSignal): Promise<ShiftState>;
 }
 
@@ -78,10 +85,19 @@ export function parseRules(raw: unknown): PersonalRule[] {
   return rules;
 }
 
-export function parsePairing(raw: unknown): string {
+export function parsePairing(raw: unknown): Pairing {
   const parsed = CLIENT_PAIRING.safeParse(raw);
   if (!parsed.success) throw new TypeError('profile: unreadable pairing answer');
-  return parsed.data.qr_payload;
+  const at = parsed.data.expires_at === undefined ? Number.NaN : Date.parse(parsed.data.expires_at);
+  return { payload: parsed.data.qr_payload, expiresAt: Number.isFinite(at) ? at : null };
+}
+
+/** Longest life accepted from `expires_at`: a far-future time from a faulty server must not keep a code on the screen for good. */
+export const PAIRING_MAX_MS = 60 * 60_000;
+
+/** The end of life of a code that arrived at `now`: its `expires_at` (cut to PAIRING_MAX_MS; a past time is already over), else now + PAIRING_TTL_MS. */
+export function pairingDeadline(pairing: Pairing, now: number): number {
+  return pairing.expiresAt === null ? now + PAIRING_TTL_MS : Math.min(pairing.expiresAt, now + PAIRING_MAX_MS);
 }
 
 export function createHttpProfileSource(api: ReturnType<typeof useApi>): ProfileSource {

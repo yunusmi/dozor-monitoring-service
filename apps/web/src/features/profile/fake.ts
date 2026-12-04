@@ -20,6 +20,8 @@ export interface FakeOptions {
   fail?: (action: string) => Error | null;
   shift?: ShiftState;
   rules?: readonly PersonalRule[];
+  /** `expires_at` of the pairing answer as epoch ms from now: a function of the clock at the call; absent = the answer has none. */
+  pairingExpiresAt?: () => number | null;
 }
 
 /** Stand-in for the missing API (tests, demo mode). */
@@ -52,7 +54,7 @@ export function createFakeProfileSource(initial: ProfileMe = SAMPLE_ME, options:
     async createPairing() {
       await enter('pairing');
       issued += 1;
-      return `dozor://pair?code=FAKEPAIR-${String(issued).padStart(4, '0')}-7Hq2`;
+      return { payload: `dozor://pair?code=FAKEPAIR-${String(issued).padStart(4, '0')}-7Hq2`, expiresAt: options.pairingExpiresAt?.() ?? null };
     },
     async loadShift() {
       await enter('shift');

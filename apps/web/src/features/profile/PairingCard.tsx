@@ -5,7 +5,7 @@ import { create } from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { isAbort, isApiError, useFormat } from '../../app/public';
 import { messages, type MessageKey } from './messages';
-import { PAIRING_TTL_MS, type ProfileSource } from './source';
+import { pairingDeadline, type ProfileSource } from './source';
 
 interface Shown {
   /** Only the encoded modules are kept: the payload text itself is dropped as soon as it is encoded. */
@@ -45,8 +45,12 @@ export function PairingCard({ source, clock = Date.now }: { source: ProfileSourc
     setExpired(false);
     setShown(null);
     try {
-      const payload = await source.createPairing(mine.signal);
-      if (!mine.signal.aborted) setShown({ modules: create(payload, { errorCorrectionLevel: 'M' }).modules, expiresAt: clock() + PAIRING_TTL_MS });
+      const pairing = await source.createPairing(mine.signal);
+      if (!mine.signal.aborted) {
+        const expiresAt = pairingDeadline(pairing, clock());
+        if (expiresAt <= clock()) setExpired(true);
+        else setShown({ modules: create(pairing.payload, { errorCorrectionLevel: 'M' }).modules, expiresAt });
+      }
     } catch (error) {
       if (!isAbort(error) && !mine.signal.aborted) setFailure(isApiError(error, 'forbidden') ? 'pairForbidden' : 'pairFailed');
     } finally {

@@ -7907,7 +7907,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "web sign-in sends remember",
         "the MFA card shows tries left from the header",
@@ -8027,7 +8027,8 @@
       "acceptance": [
         "ApiError carries headers (Headers) from the failed response",
         "the MFA card shows tries left against the real API shape",
-        "test"
+        "test",
+        "the property is named headers (Headers), as features/auth/validation.ts attemptsLeftOf reads it (T-224)"
       ],
       "evidence": [],
       "review": null,
@@ -8055,6 +8056,34 @@
       "acceptance": [
         "each item done and tested",
         "the deadline test runs in under 2 s"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-230",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Mobile apps use the T-162 auth contract (found during T-224): iOS and Android read x-dozor-attempts-left after a wrong second factor, use the pairing expires_at for the QR life, read next from the OAuth callback if they use OAuth; they do not send remember",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "apps/ios/**/Auth/**",
+        "apps/android/**/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "both apps show tries left from the header",
+        "pairing QR life follows expires_at",
+        "unit tests",
+        "iOS build needs a Mac (note in STATUS)"
       ],
       "evidence": [],
       "review": null,

@@ -7773,7 +7773,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each item tested",
         "deleting an agent resolves its offline incidents with a recovery or cancel event per core",
@@ -7783,9 +7783,9 @@
         "m4: detached() uses a latin1 path for one-byte strings or documents the doubled memory"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: budget pause up to 60 s outlasts the agent pong timeout (30 s) -> reconnect churn and budget reset; global pause stalls every session incl. quiet ones (one tenant can trigger it); keepSeen hides a dead agent during an unbounded global pause; minors: heap-relative marks, delete path AgentIncidentConflict -> 500, runNow rebuild sharing, tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:29.264Z"
     },

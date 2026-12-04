@@ -98,18 +98,18 @@ describe('round trips of one result', () => {
       return { counts: [...counted.counts], outcomes };
     };
 
-    // Round 0, first failure: the first result creates the round (lock, store, create, settle: pending), the second decides it
-    // (lock, store, settle, context, cursor + verdict). Nothing opens (flapping guard).
+    // Round 0, first failure: the first result creates the round with the result (lock, store + round, settle: pending), the second
+    // decides it (lock, store, settle, context, cursor + verdict). Nothing opens (flapping guard).
     const warm = await round(base);
     expect(warm.outcomes.every((o) => o === 'written')).toBe(true);
-    expect(warm.counts).toEqual(c.checkIds.flatMap(() => [4, 5]));
+    expect(warm.counts).toEqual(c.checkIds.flatMap(() => [3, 5]));
     expect(await app.tenant(c.orgId, ({ query }) => query('SELECT 1 FROM incidents'))).toHaveLength(0);
 
-    // Round 1 confirms: the second result opens (lock, store, settle, context, cursor + verdict, admins of the copy, company lock,
-    // the opening with its events, alert, outbox and fedBy).
+    // Round 1 confirms: the second result opens (lock, store, settle, context with the admins of the copy, cursor + verdict + company
+    // lock, the opening with its events, alert, outbox and fedBy).
     const outage = await round(base + INTERVAL_MS);
     expect(outage.outcomes.every((o) => o === 'written')).toBe(true);
-    expect(outage.counts).toEqual(c.checkIds.flatMap(() => [4, 8]));
+    expect(outage.counts).toEqual(c.checkIds.flatMap(() => [3, 6]));
     const rows = await app.tenant(c.orgId, async ({ query }) => ({
       incidents: await query('SELECT number, root_check_id FROM incidents ORDER BY number'),
       events: await query("SELECT 1 FROM incident_events WHERE type = 'opened'"),

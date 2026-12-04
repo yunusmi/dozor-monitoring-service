@@ -9,8 +9,10 @@
 // did not wait could miss a result committed at the same moment, and the round would wait for its deadline).
 //
 // Round trips (T-222; the dev stand answers a statement in about 10 ms, so their number is the cost of a result): the lock, the company
-// row and the check in one statement; the duplicate test, the insert and the cursor in the next one (it must start after the lock, to see
-// what the writer it waited for committed); then the engine (incidents/engine.ts afterStored). writer.statements.integration.ts counts them.
+// row and the check in one statement; the duplicate test, the insert, the round of the result (planned by the engine) and the cursor in
+// the next one (it must start after the lock, to see what the writer it waited for committed); then the engine (incidents/engine.ts
+// afterStored). Every round trip here is made while the due row is held, and the other location of the same round waits for all of them.
+// writer.statements.integration.ts counts them.
 //
 // A conflict of the engine (a row changed by another transaction since it was read) rolls everything back, the result too, and the
 // whole transaction runs again (incidents/conflict.ts). The price of the one transaction: an engine error that repeats on every attempt
@@ -19,7 +21,7 @@ import type { AppDatabase } from '@dozor/database/client';
 import type { NewResult } from '@dozor/database/models/ops';
 import { asConflict, retryOnConflict } from '../incidents/conflict.ts';
 import { IncidentEngine } from '../incidents/engine.ts';
-import { lockForResult, RESULT_LOOKBACK_MS, storeResultOnce } from '../incidents/store.ts';
+import { lockForResult, RESULT_LOOKBACK_MS, type RoundToCreate, storeResultOnce } from '../incidents/store.ts';
 import type { RunJob } from '../jobs/job.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
@@ -90,15 +92,24 @@ export class ResultWriter {
         this.#db.tenant(job.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }): Promise<WriteOutcome> => {
           const lock = await lockForResult(query, job.orgId, job.checkId);
           if (!lock.due) return 'gone';
-          const stored = await storeResultOnce(query, job.orgId, row, new Date(job.slotAt - RESULT_LOOKBACK_MS));
-          if (!stored.inserted) return 'duplicate';
+          const scope = { query, orgId: job.orgId };
+          const now = this.#now();
           engine.failed = false;
+          let plan: RoundToCreate | null;
+          try {
+            plan = this.#engine === null ? null : await this.#engine.roundPlan(scope, lock, { roundAt: job.slotAt }, now);
+          } catch (error) {
+            engine.failed = true;
+            throw error;
+          }
+          const stored = await storeResultOnce(query, job.orgId, row, new Date(job.slotAt - RESULT_LOOKBACK_MS), plan);
+          if (!stored.inserted) return 'duplicate';
           try {
             await this.#engine?.afterStored(
-              { query, orgId: job.orgId },
-              { lock, stored },
+              scope,
+              { lock, stored, planned: plan !== null },
               { checkId: job.checkId, envId: job.envId, roundAt: job.slotAt },
-              this.#now(),
+              now,
             );
           } catch (error) {
             engine.failed = true;

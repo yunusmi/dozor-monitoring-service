@@ -34,7 +34,16 @@ import { notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
 import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
-import { type CheckRow, type Cursor, type DecisionContext, IncidentStore, type Query, type ResultLock, type StoredResult } from './store.ts';
+import {
+  type CheckRow,
+  type Cursor,
+  type DecisionContext,
+  IncidentStore,
+  type Query,
+  type ResultLock,
+  type RoundToCreate,
+  type StoredResult,
+} from './store.ts';
 
 export interface EngineOptions {
   readonly params?: EngineParams;
@@ -95,18 +104,45 @@ export class IncidentEngine {
   }
 
   /**
+   * The round the result writer creates with the result (store.ts storeResultOnce), planned as #afterStored would create it: null when
+   * no round is created whatever the cursor says (no company or check, a round in the future, a heartbeat without a valid grace, no
+   * expected location). Reads the offline agents of an agent check, after the due row was locked.
+   */
+  async roundPlan(
+    scope: { readonly query: Query; readonly orgId: string },
+    lock: ResultLock,
+    result: { readonly roundAt: number },
+    now: number,
+  ): Promise<RoundToCreate | null> {
+    const check = lock.check;
+    if (!lock.company || check === null || inFuture(result.roundAt, now)) return null;
+    const trustedUntil = now + MAX_CLOCK_SKEW_MS;
+    if (check.kind === 'heartbeat') {
+      const plan = heartbeatRound(result.roundAt, check.graceMin);
+      return plan === null ? null : { at: result.roundAt, deadlineAt: plan.deadlineAt, expected: plan.expected, trustedUntil };
+    }
+    const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
+    const offline = agents.length === 0 ? new Set<string>() : await new IncidentStore(scope.query, scope.orgId, this.#newId).offlineAgents(agents);
+    const expected = expectedLocations(check.runFrom, offline);
+    if (expected.length === 0) return null;
+    const deadlineAt = roundDeadline(result.roundAt, check.intervalS, check.timeoutMs, this.#params.roundSlackMs);
+    return { at: result.roundAt, deadlineAt, expected, trustedUntil };
+  }
+
+  /**
    * afterResult for the result writer (T-222): the company row, the check, the cursor and whether the round exists were read by the
    * writer's own statements (store.ts lockForResult, storeResultOnce) in this transaction, after the due row was locked.
    */
   async afterStored(
     scope: { readonly query: Query; readonly orgId: string },
-    loaded: { readonly lock: ResultLock; readonly stored: StoredResult },
+    loaded: { readonly lock: ResultLock; readonly stored: StoredResult; readonly planned: boolean },
     result: { readonly checkId: string; readonly envId: string; readonly roundAt: number },
     now: number,
   ): Promise<EngineReport> {
     if (!loaded.lock.company || loaded.lock.check === null) return emptyReport();
     const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
-    return this.#afterStored(store, loaded.lock.check, result, now, loaded.stored.cursor, loaded.stored.roundExists);
+    // A planned round was created by the writer's statement under the same conditions: nothing is left to create here.
+    return this.#afterStored(store, loaded.lock.check, result, now, loaded.stored.cursor, loaded.planned || loaded.stored.roundExists);
   }
 
   /** `roundExists` true: the round row is there already, creating it would do nothing; null: not known. */
@@ -269,7 +305,9 @@ export class IncidentEngine {
     }
     report.decided += 1;
     const { cursor: move, outcome } = decision;
-    await store.decide(move.checkId, move.envId, move.expect, move.set, move.verdict);
+    // An opening that will insert takes the company row with the cursor and the verdict (one round trip less under the due row).
+    const opens = outcome.action === 'open' && openingRefusal(context.place) === null && outcome.alert.isNew;
+    await store.decide(move.checkId, move.envId, move.expect, move.set, move.verdict, opens);
     if (decision.warnings.length > 0) this.#logger.warn('incident.round_warnings', { ...where, warnings: decision.warnings });
     // The read is capped at max(n, m) * 3 rounds; a window still short with a full read was cut by the cap (long blind stretches).
     // A short window of a new check (fewer rounds than the cap) is normal and not reported.
@@ -321,7 +359,7 @@ export class IncidentEngine {
         const payloads = notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason);
         if (outcome.alert.isNew) {
           // The company row is held from here to COMMIT by every opening of the company: one statement after the lock (T-222).
-          fed = (await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId })).fed;
+          fed = (await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens)).fed;
           report.messages += payloads.length;
         } else {
           await store.insertIncident(incident);
@@ -428,7 +466,7 @@ export class IncidentEngine {
     const rows = policyId === null ? null : await store.policy(policyId);
     // The admins are read only when the incident gets their copy (no policy bound, or the bound one cannot be copied).
     const copied = openingPolicy(rows, []);
-    return copied.snapshot.policyId === ADMINS_POLICY_ID ? openingPolicy(rows, await store.admins(envId)) : copied;
+    return copied.snapshot.policyId === ADMINS_POLICY_ID ? openingPolicy(rows, context.admins) : copied;
   }
 
   /** The wait after step 0 in the copy of an existing incident (a release or a lift arms its timer with it). */

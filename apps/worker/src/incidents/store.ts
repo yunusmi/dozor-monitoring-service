@@ -79,11 +79,38 @@ export interface StoredResult {
 }
 
 /**
- * The duplicate test, the insert of the result and the reads the engine starts with, in one round trip (T-222). Runs after
- * lockForResult, so its snapshot sees every result of the check committed before the lock was granted. `lookbackFrom` bounds the
- * duplicate scan of the hypertable (results/writer.ts).
+ * The round of a result as IncidentEngine.roundPlan plans it: created with the result unless a trusted cursor (one not later than
+ * `trustedUntil`, core round.ts) is at or past it, exactly as the engine creates it after the insert.
  */
-export async function storeResultOnce(query: Query, orgId: string, row: NewResult, lookbackFrom: Date): Promise<StoredResult> {
+export interface RoundToCreate {
+  readonly at: number;
+  readonly deadlineAt: number;
+  readonly expected: Round['expected'];
+  readonly trustedUntil: number;
+}
+
+/**
+ * The duplicate test, the insert of the result, the round of the result (createRound, when `round` is given) and the reads the engine
+ * starts with, in one round trip (T-222). Runs after lockForResult, so its snapshot sees every result of the check committed before the
+ * lock was granted. `lookbackFrom` bounds the duplicate scan of the hypertable (results/writer.ts). A duplicate creates no round.
+ */
+export async function storeResultOnce(
+  query: Query,
+  orgId: string,
+  row: NewResult,
+  lookbackFrom: Date,
+  round: RoundToCreate | null,
+): Promise<StoredResult> {
+  const create =
+    round === null
+      ? ''
+      : `,
+          rnd AS (INSERT INTO check_rounds (org_id, check_id, env_id, at, deadline_at, expected)
+                  SELECT $2::uuid, $3::uuid, $4::uuid, $6::timestamptz, $13::timestamptz, $14::jsonb
+                   WHERE EXISTS (SELECT 1 FROM ins)
+                     AND NOT EXISTS (SELECT 1 FROM round_cursors WHERE org_id = $2 AND check_id = $3 AND env_id = $4
+                                        AND last_round_at <= $15::timestamptz AND last_round_at >= $6::timestamptz)
+                  ON CONFLICT DO NOTHING)`;
   const rows = await query(
     `WITH dup AS (SELECT 1 AS found FROM check_results_of_org
                    WHERE check_id = $3 AND env_id = $4 AND location = $5 AND round_at = $6 AND time >= $12 LIMIT 1),
@@ -91,7 +118,7 @@ export async function storeResultOnce(query: Query, orgId: string, row: NewResul
                     payload)
                   SELECT $1::timestamptz, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::timestamptz, $7::text, $8::integer, $9::integer,
                          $10::text, $11::jsonb
-                   WHERE NOT EXISTS (SELECT 1 FROM dup) RETURNING 1 AS stored)
+                   WHERE NOT EXISTS (SELECT 1 FROM dup) RETURNING 1 AS stored)${create}
      SELECT EXISTS (SELECT 1 FROM ins) AS inserted,
             EXISTS (SELECT 1 FROM check_rounds WHERE org_id = $2 AND check_id = $3 AND env_id = $4 AND at = $6) AS round_exists,
             (SELECT last_round_at FROM round_cursors WHERE org_id = $2 AND check_id = $3 AND env_id = $4) AS last_round_at,
@@ -110,6 +137,7 @@ export async function storeResultOnce(query: Query, orgId: string, row: NewResul
       row.error,
       row.payload === null ? null : JSON.stringify(row.payload),
       lookbackFrom,
+      ...(round === null ? [] : [date(round.deadlineAt), JSON.stringify(round.expected), date(round.trustedUntil)]),
     ],
   );
   const found = rows[0] ?? {};
@@ -155,6 +183,8 @@ export interface DecisionContext {
   readonly dependsOn: Map<string, string[]> | null;
   readonly place: EnvPlace;
   readonly bindings: BindingRow[];
+  /** IncidentStore.admins of the environment (the targets of a copy without a policy). */
+  readonly admins: string[];
 }
 
 /** The result of an opening (IncidentStore.openIncident). */
@@ -303,7 +333,11 @@ export class IncidentStore {
               FROM environments e WHERE e.org_id = $1 AND e.id = $2) AS ctx_place,
            (SELECT json_agg(json_build_object('policy_id', policy_id, 'service_id', service_id, 'check_kind', check_kind,
                      'severity', severity))
-              FROM policy_bindings WHERE org_id = $1) AS ctx_bindings) AS ctx
+              FROM policy_bindings WHERE org_id = $1) AS ctx_bindings,
+           (SELECT json_agg(m.user_id ORDER BY m.role = 'owner' DESC, m.user_id)
+              FROM (SELECT user_id, role FROM memberships
+                     WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR $2::uuid = ANY (env_scope))
+                     ORDER BY role = 'owner' DESC, user_id LIMIT 100) m) AS ctx_admins) AS ctx
          LEFT JOIN open o ON true
          LEFT JOIN incident_alerts a ON a.org_id = $1 AND a.incident_id = o.id AND a.check_id = $3
         ORDER BY o.started_at, o.id`,
@@ -331,6 +365,7 @@ export class IncidentStore {
     }
     const place = first['ctx_place'];
     const bindings = Array.isArray(first['ctx_bindings']) ? (first['ctx_bindings'] as Record<string, unknown>[]) : [];
+    const admins = Array.isArray(first['ctx_admins']) ? (first['ctx_admins'] as unknown[]).map(String) : [];
     return {
       open: open.map(toIncident),
       alerts: open
@@ -348,6 +383,7 @@ export class IncidentStore {
         checkKind: orNull(b['check_kind']),
         severity: orNull(b['severity']),
       })),
+      admins,
     };
   }
 
@@ -594,8 +630,20 @@ export class IncidentStore {
     if (rows.length === 0) throw new EngineConflict('verdict');
   }
 
-  /** moveCursor, then storeVerdict, in one round trip (T-222); the same conflicts, the cursor's first. */
-  async decide(checkId: string, envId: string, expect: number | null, set: number, verdict: RoundVerdict): Promise<void> {
+  /**
+   * moveCursor, then storeVerdict, in one round trip (T-222); the same conflicts, the cursor's first. `lockCompany`: the company row is
+   * also locked FOR NO KEY UPDATE for the opening that follows (openIncident with `locked`), after the due row and the KEY SHARE as
+   * always. The two updates touch only rows of the check, which the due row lock already serialises, so waiting for the company row
+   * changes nothing they read.
+   */
+  async decide(
+    checkId: string,
+    envId: string,
+    expect: number | null,
+    set: number,
+    verdict: RoundVerdict,
+    lockCompany = false,
+  ): Promise<void> {
     const move =
       expect === null
         ? `INSERT INTO round_cursors (org_id, check_id, env_id, last_round_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING 1 AS moved`
@@ -605,7 +653,9 @@ export class IncidentStore {
       `WITH moved AS (${move}),
             stored AS (UPDATE check_rounds SET verdict = $5 WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND at = $4 AND verdict IS NULL
                        RETURNING 1 AS stored)
-       SELECT EXISTS (SELECT 1 FROM moved) AS moved, EXISTS (SELECT 1 FROM stored) AS stored`,
+       SELECT EXISTS (SELECT 1 FROM moved) AS moved, EXISTS (SELECT 1 FROM stored) AS stored${
+         lockCompany ? ', EXISTS (SELECT 1 FROM orgs WHERE id = $1 FOR NO KEY UPDATE) AS locked' : ''
+       }`,
       [this.#orgId, checkId, envId, date(set), verdict, ...(expect === null ? [] : [date(expect)])],
     );
     if (rows[0]?.['moved'] !== true) throw new EngineConflict('cursor');
@@ -625,10 +675,11 @@ export class IncidentStore {
     alert: AlertUpsert,
     payloads: readonly NotifyPayload[],
     fed: { readonly checkId: string; readonly envId: string },
+    locked = false,
   ): Promise<Opened> {
     // Only a new alert row is inserted here; the engine takes the old path for any other.
     if (!alert.isNew) throw new RangeError('openIncident inserts a new alert row only');
-    await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
+    if (!locked) await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
     const i = n.incident;
     const t = (v: number | null): Date | null => (v === null ? null : date(v));
     const values: unknown[] = [

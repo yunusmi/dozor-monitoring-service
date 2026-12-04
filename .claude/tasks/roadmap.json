@@ -1616,7 +1616,8 @@
         "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web",
         "service deps: PATCH /services/{id}/deps/{to} (or If-Match/ETag on PUT deps) to confirm one edge without a lost update; the server never filters deps by the reader scope (Q-58), so a read-modify-write cannot delete unseen deps (T-076 review); GET /checks/not-running (checks without an agent or environment, Q-62) as the web assumed",
         "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
-        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)"
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
+        "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)"
       ],
       "evidence": [],
       "review": null,
@@ -1639,7 +1640,7 @@
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1653,7 +1654,8 @@
         "after T-147 and T-144: the secrets list route uses the objects mode (T-147)"
       ],
       "evidence": [
-        "f81c141,6837713,f950be9; lint/typecheck green; secrets 17/17; integration 16/16 on dozor_t033; check-diff OK 12 files; follow-ups T-159"
+        "f81c141,6837713,f950be9; lint/typecheck green; secrets 17/17; integration 16/16 on dozor_t033; check-diff OK 12 files; follow-ups T-159",
+        "review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures"
       ],
       "review": null,
       "blockers": [],
@@ -5324,7 +5326,8 @@
         "apps/api/src/app/public-scopes.ts",
         "apps/api/src/app/http.test.ts",
         "apps/api/src/app/access.test.ts",
-        "apps/api/src/app/route.ts"
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/idempotency.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -5338,7 +5341,8 @@
         "T-025 general round 2 m2: the client-abort test in http.test.ts proves the request reached readJsonBody before the abort",
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
         "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
-        "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)"
+        "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
+        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire"
       ],
       "evidence": [],
       "review": null,
@@ -5645,7 +5649,7 @@
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
         "decide and record in DECISIONS: secrets.used_by is dropped or maintained by check writes (T-032); the API derives used_by meanwhile",
-        "optional: secret_values.not_after filled on write so the list does not decrypt CA values (needs a migration task in the database zone if chosen)"
+        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B)"
       ],
       "evidence": [],
       "review": null,

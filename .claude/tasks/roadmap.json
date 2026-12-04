@@ -3269,13 +3269,15 @@
         "apps/ios/README.md",
         "apps/ios/project.yml"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups",
         "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
         "the server-side API tasks (T-032, T-060, T-061) check these screens against the real endpoints"
       ],
-      "evidence": [],
+      "evidence": [
+        "final review ACCEPT (af4580322a43f8cf8) of cc10117+9a58778; merged ccc2d5c; check-diff OK 22 files; not compiled (no Xcode): PENDING the owner's Mac build"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5690,7 +5692,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/access-objects.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a member limited to some environments can call viewer-level list/get routes of services, checks and incidents, seeing only objects of their environments (objectView), while company-wide actions stay refused",
         "the route declares the object-scoped mode explicitly and the start check enforces it",
@@ -5698,7 +5700,9 @@
         "BUSINESS_LOGIC 1.16",
         "T-025 general round 2 m5: checkMember for shown actions passes companyEnvIds so the core check that one of the member environments still exists runs (or the handler covers it)"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

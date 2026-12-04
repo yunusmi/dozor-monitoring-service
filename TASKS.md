@@ -82,6 +82,7 @@
 | T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | ⬜ TODO |  |  |
 | T-165 | Tokens: implement Authenticator.reread, fix the token/membership lock order, drop route-level actions (found during T-144) | backend | T-144 | 🔍 IN_REVIEW |  |  |
 | T-168 | Web: move helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, list error state) into app/public or a shared helper (found during T-076 review, left by T-125) | frontend | T-125 | ⬜ TODO |  |  |
+| T-169 | secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159) | backend | T-023, T-159 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

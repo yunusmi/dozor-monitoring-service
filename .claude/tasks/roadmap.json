@@ -5678,8 +5678,7 @@
         "packages/checkers/src/cloud/index.ts",
         "packages/contracts/src/secrets/**",
         "apps/api/src/modules/secrets/**",
-        "packages/contracts/src/endpoint-table.ts",
-        "docs/DECISIONS.md"
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -6024,6 +6023,38 @@
         "the three features import it",
         "tests pass unchanged",
         "profile: move the @dozor/contracts import of source.ts into features/profile/contract.ts and drop profile from TO_MIGRATE (T-125 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-169",
+      "phase": 1,
+      "priority": "P2",
+      "title": "secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023",
+        "T-159"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-03-secret-values-not-after.cjs",
+        "packages/database/src/models/core/**",
+        "apps/api/src/modules/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration, up-down-up on a disposable DB (skill database-migration)",
+        "backfill or lazy fill decided and recorded",
+        "writeValue fills notAfter",
+        "caExpiries reads the column",
+        "the readCaBundle double parse goes",
+        "tests"
       ],
       "evidence": [],
       "review": null,

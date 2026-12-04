@@ -6771,15 +6771,17 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a logout or revoke on API instance A closes or rechecks sockets on instance B within seconds, not after the 120 s recheck",
         "an event published through the API on instance A reaches subscribers on B",
         "the publishing instance does not deliver its own message twice",
         "tests with two app instances over a fake or real broker"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; api unit 617/617 after merging main, typecheck 0, lint 0; ws integration on t188 4/4 (two app instances over the slot broker); check-diff OK 13 files"
+      ],
+      "review": "round 1 (opus) ACCEPT; 4 minors fixed in 98085d2 (publishCommitted doc, relay stops after the HTTP server, only closed-channel errors requeue, recheck of all sockets after a reconnect); decision rows in DECISIONS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

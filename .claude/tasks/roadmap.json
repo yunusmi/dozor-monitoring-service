@@ -7947,16 +7947,16 @@
       "owns": [
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",
         "existing migrations still pass up/down/up"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: per-step test leaves the slot half-migrated on failure (no cleanup); stripping attnum hides column order; minors: dump gaps (enum labels, sequences, function attributes, comments, domains, Timescale policies) -> T-257; fixture gaps; one Sequelize per call",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:27:19.956Z"
     },
@@ -8880,6 +8880,33 @@
       "acceptance": [
         "reversible migration with catalog",
         "EXPLAIN shows the index used by the engine read"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-257",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration that changes only those is invisible to the step test and the catalog check",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-223"
+      ],
+      "owns": [
+        "packages/database/src/client/catalog.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each kind printed and normalised",
+        "fixture per kind in the step test",
+        "existing recorded hashes updated deliberately"
       ],
       "evidence": [],
       "review": null,

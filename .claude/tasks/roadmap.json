@@ -1499,7 +1499,8 @@
       "owns": [
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**",
-        "packages/contracts/src/auth/**"
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

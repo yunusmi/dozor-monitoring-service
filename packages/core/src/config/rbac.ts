@@ -234,7 +234,11 @@ interface Place {
   readonly own: Envs;
   /** Those of its service; `'all'` when there is none to set a limit. */
   readonly home: Envs;
-  /** The list was missing (`null`) and is taken over from the service; read once, together with the list itself. */
+  /**
+   * The list was missing (`null`) and is taken over from the service; read once, together with the list itself.
+   * For a rule a null list is not taken over from anything: it means every environment (`own: 'all'`), so `inherited` only says
+   * that the list was null.
+   */
   readonly inherited: boolean;
   /** An incident that says it has no service. */
   readonly alone: boolean;
@@ -350,7 +354,7 @@ function sameEnvs(a: Envs, b: Envs): boolean {
  *    place, so that an incident on it can still be closed and an administrator can repair it; it cannot get there.
  * 4. A limited subject covers every environment of both sides, its checks included, and both sides are consistent.
  */
-function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[], flow: Flow = 'any'): boolean {
+function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[], flow: Flow): boolean {
   if (!isIdList(companyEnvIds)) return false;
   if (!flowAllows(flow, change)) return false;
   const before: Side | 'none' | null = change.before === 'new' ? 'none' : readSide(change.before);
@@ -374,12 +378,13 @@ function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, c
 
 /**
  * The transitions an action makes: `create` needs a new object and gives one, `update` an object on both sides, `any` also
- * allows deletion and has no rule. A token is not asked: its scope does not say which action it is used for.
+ * allows deletion and has no rule. A person and a token are asked the same: a token names the action it is used for.
  */
 type Flow = 'any' | 'create' | 'update';
 
 function flowAllows(flow: Flow, change: ObjectChange): boolean {
   if (flow === 'any') return true;
+  if (flow !== 'create' && flow !== 'update') return false;
   const isNew = change.before === 'new';
   return change.after !== 'deleted' && isNew === (flow === 'create');
 }
@@ -400,10 +405,18 @@ const ACTION_KIND: Readonly<Record<EnvironmentAction, ObjectKind>> = {
   'deploys.mark': 'deploy',
 };
 
+// Every action has a row; an action without one is not an environment action and is denied (`isEnvironmentAction`).
 const ACTION_FLOW: Readonly<Record<EnvironmentAction, Flow>> = {
   'services.manage': 'any',
   'checks.manage': 'any',
-  'checks.test': 'any',
+  // POST /checks/test runs an unsaved draft once (T-129 review I1): create-shaped, so the API passes
+  // `{ before: 'new', after: draft }` and every environment of the draft is checked against the company (T2) and its service
+  // (T1). Never the draft on both sides: a `before` makes its environments "known" and skips the company check (a foreign
+  // env_id would run through the agent of another company). A stored `before` and a deletion are refused. The draft is
+  // `{ kind: 'check', envIds: [env_id], serviceEnvIds }`: the stored environments of its service, read from the database in
+  // the company of the request; for a wizard draft whose service does not exist yet, `[env_id]`. A stored check is tested
+  // the same way, as `{ before: 'new', after: stored }` with `envIds: [env_id]`.
+  'checks.test': 'create',
   'rules.manage': 'any',
   'incidents.create': 'create',
   'incidents.ack': 'update',
@@ -414,8 +427,8 @@ const ACTION_FLOW: Readonly<Record<EnvironmentAction, Flow>> = {
   'deploys.mark': 'create',
 };
 
-function isEnvironmentAction(action: string): action is EnvironmentAction {
-  return Object.hasOwn(ACTION_KIND, action);
+function isEnvironmentAction(action: unknown): action is EnvironmentAction {
+  return typeof action === 'string' && Object.hasOwn(ACTION_KIND, action) && Object.hasOwn(ACTION_FLOW, action);
 }
 
 /**
@@ -552,18 +565,29 @@ export function tokenObjectView(
   return viewWithin(rights.envScope, object, companyEnvIds);
 }
 
-/** `canChange` for a token: the same rule within the intersection with its creator, for the object the scope is about. */
+/**
+ * `canChange` for a token: the same rule within the intersection with its creator. `scope` is the scope the route needs,
+ * `action` the action of the matrix the route performs (T-129): the scope must be about the kind of object of the action,
+ * and the change must be one of the transitions of that action (an incident token deletes no incident, a deploy token
+ * rewrites no deploy). An action that is not an environment action of the matrix denies.
+ */
 export function tokenCanChange(
   token: TokenSubject,
   scope: string,
+  action: string,
   now: number,
   change: ObjectChange,
   companyEnvIds: readonly string[],
   creator: MemberRecord | null,
 ): boolean {
+  if (!isEnvironmentAction(action)) return false;
   const rights = activeRights(token, scope, now, creator);
-  const kind = isTokenScope(scope) ? SCOPE_CHANGES[scope] : null;
-  return rights !== null && kind !== null && changeWithin(rights.envScope, kind, change, companyEnvIds);
+  if (rights === null || !isTokenScope(scope)) return false;
+  const kind = SCOPE_CHANGES[scope];
+  // `activeRights` has a creator with a known role. A token never does what its creator may not do in person.
+  if (kind === null || kind !== ACTION_KIND[action] || creator === null || creator === undefined || !isRole(creator.role)) return false;
+  if (RANK[creator.role] < RANK[MATRIX[action].minRole]) return false;
+  return changeWithin(rights.envScope, kind, change, companyEnvIds, ACTION_FLOW[action]);
 }
 
 export type TokenGrantError =

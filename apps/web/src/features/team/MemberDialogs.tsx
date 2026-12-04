@@ -10,7 +10,7 @@ import { ConfirmDialog, FormDialog, PageLink, ScopePicker, roleLabel } from './p
 import { ASSIGNABLE_ROLES, type AssignableRole, type EnvScope, type TeamMember, type TeamSource, type TeamToken } from './source';
 import { TOKENS_PATH } from './paths';
 import type { MemberRecord } from '@dozor/core/config';
-import { TOKEN_NAMES_SHOWN, recordOf, tokensAffected } from './rules';
+import { TOKEN_NAMES_SHOWN, recordOf, sameScope, tokensAffected } from './rules';
 
 
 type TokenCheck = { readonly state: 'off' } | { readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'ready'; readonly tokens: readonly TeamToken[] };
@@ -103,7 +103,7 @@ export function ScopeDialog({ source, member, onClose }: { source: TeamSource; m
   const [tried, setTried] = useState(false);
   const action = useTeamAction((next: EnvScope) => source.updateMember(member.user_id, { envScope: next }), ['members']);
   const empty = scope !== null && scope.length === 0;
-  const changed = JSON.stringify(scope) !== JSON.stringify(member.env_scope);
+  const changed = !sameScope(scope, member.env_scope);
   const check = useTokenCheck(source, member, changed && !empty ? { role: member.role, envScope: scope } : undefined);
   const warned = check.state === 'ready' && check.tokens.length > 0;
   const submit = (): void => {

@@ -69,6 +69,8 @@ export const messages = defineMessages('incidents', {
     created: 'Инцидент {id} создан',
 
     back: 'Инциденты',
+    pmTitle: 'Постмортем',
+    pmOpen: 'Постмортем',
     loadingOne: 'Загружаем инцидент…',
     actAck: 'Беру',
     actStatusPage: 'Обновить статус-страницу',
@@ -248,6 +250,8 @@ export const messages = defineMessages('incidents', {
     created: 'Incident {id} created',
 
     back: 'Incidents',
+    pmTitle: 'Postmortem',
+    pmOpen: 'Postmortem',
     loadingOne: 'Loading the incident…',
     actAck: 'Take it',
     actStatusPage: 'Update the status page',

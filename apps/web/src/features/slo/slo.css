@@ -1,0 +1,31 @@
+/* N1. List 420px + detail on a wide screen, stacked below 1024px. Healthy is quiet; accent only for a spent or low budget. */
+.slo-page { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.slo-list { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: var(--radius-md); background: var(--color-surface); min-width: 0; }
+.slo-list-head { display: flex; align-items: center; gap: 8px; }
+.slo-list-head .dv-title { font-size: 22px; }
+.slo-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.slo-item { all: unset; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid transparent; background: var(--color-bg); cursor: pointer; font-size: 14px; }
+.slo-item:hover { border-color: var(--color-neutral-700); }
+.slo-item[aria-current='true'] { border-color: var(--color-neutral-500); }
+.slo-item-problem { border-color: var(--color-accent-700); }
+.slo-item:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.slo-item-top, .slo-item-bottom { display: flex; align-items: baseline; gap: 8px; }
+.slo-item-name { overflow-wrap: anywhere; }
+.slo-item-target, .slo-item-bottom { font-size: 12px; color: var(--color-neutral-400); }
+.slo-item-target { margin-left: auto; white-space: nowrap; }
+.slo-item-left { margin-left: auto; }
+.slo-detail { min-width: 0; }
+.slo-detail-head { display: flex; align-items: flex-start; gap: 12px; }
+.slo-detail-title { font-size: 24px; overflow-wrap: anywhere; }
+.slo-chart-card { min-width: 0; }
+.slo-bottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.slo-bottom > :only-child { grid-column: 1 / -1; }
+.slo-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.slo-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.slo-alert-state { margin-left: auto; font-size: 12px; color: var(--color-neutral-400); }
+.slo-checks { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; padding: 4px 2px; }
+@media (max-width: 1023px) {
+  .slo-page { grid-template-columns: minmax(0, 1fr); }
+  .slo-bottom { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) { .slo-detail-head { flex-wrap: wrap; } }

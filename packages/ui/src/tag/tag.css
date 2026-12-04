@@ -6,5 +6,5 @@
 .dz-tag-accent { background: var(--color-accent-800); color: var(--color-accent-100); }
 .dz-tag-accent-2 { background: var(--color-accent-2-800); color: var(--color-accent-2-100); }
 .dz-tag-neutral { background: var(--color-neutral-800); color: var(--color-neutral-100); }
-.dz-tag-outline { border: 1px solid var(--color-accent); color: var(--color-accent); }
+.dz-tag-outline { border: 1px solid var(--color-accent); color: var(--color-accent-text); }
 @media (forced-colors: active) { .dz-tag { border: 1px solid ButtonText; } }

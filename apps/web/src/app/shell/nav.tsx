@@ -101,7 +101,8 @@ function NavItemView({ entry, active, variant, onNavigate }: NavItemProps) {
   const refT = useRefT();
   const t = appMessages.useT();
   const click = useLinkClick(onNavigate);
-  const count = entry.useBadge?.();
+  const raw = entry.useBadge?.();
+  const { count, capped } = typeof raw === 'object' && raw !== null ? raw : { count: raw, capped: false };
   const hasBadge = count !== undefined && Number.isFinite(count) && count > 0;
   const label = refT(entry.label);
   if (variant === 'rail') {
@@ -112,7 +113,7 @@ function NavItemView({ entry, active, variant, onNavigate }: NavItemProps) {
         href={entry.to}
         active={active}
         onClick={click(entry.to)}
-        {...(hasBadge ? { badgeLabel: t('badgeNew', { count }) } : {})}
+        {...(hasBadge ? { badgeLabel: capped ? t('badgeNewCapped', { count }) : t('badgeNew', { count }) } : {})}
       />
     );
   }
@@ -125,7 +126,7 @@ function NavItemView({ entry, active, variant, onNavigate }: NavItemProps) {
       active={active}
       touch={variant === 'drawer'}
       onClick={click(entry.to)}
-      {...(hasBadge ? { badge: count } : {})}
+      {...(hasBadge ? { badge: capped ? `${count}+` : count, ...(capped ? { badgeLabel: t('badgeNewCapped', { count }) } : {}) } : {})}
     />
   );
 }

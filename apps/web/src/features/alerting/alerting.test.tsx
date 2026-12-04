@@ -83,7 +83,8 @@ describe('G2 alert rules', () => {
     void app.app.router.navigate({ to: '/elsewhere' });
     const dialog = await screen.findByRole('alertdialog', { name: 'Уйти без сохранения?' });
     // the safe choice has the focus
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Остаться' }));
+    // the dialog library moves the focus after it mounts, so the focus is awaited, not read at once
+    await waitFor(() => { expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Остаться' })); });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Остаться' }));
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     expect(app.app.router.state.location.pathname).toBe('/probe');

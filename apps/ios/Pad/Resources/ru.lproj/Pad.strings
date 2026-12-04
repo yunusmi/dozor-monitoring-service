@@ -1,0 +1,7 @@
+/* iPad (M12). Русский: основной язык. Ключи английские; те же ключи в en.lproj. Остальные строки — из Localizable.strings приложения. */
+
+"pad.empty.title" = "Выберите инцидент";
+"pad.empty.subtitle" = "Слева — открытые и недавние инциденты.";
+"pad.timeline" = "ХРОНОЛОГИЯ";
+"pad.timeline.empty" = "Событий пока нет.";
+"pad.note.title" = "ЗАМЕТКА";

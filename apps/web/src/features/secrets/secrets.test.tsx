@@ -245,8 +245,8 @@ describe('rotating a secret that has several values', () => {
     fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
-    expect(source.sentValueFor('sec-pg', 'e-prod')).toBe(NEW_VALUE);
-    expect(source.sentValueFor('sec-pg', 'e-stage')).toBe(NEW_VALUE);
+    expect(source.sentValueFor('sec-pg', '00000000-0000-4000-8000-0000000000b1')).toBe(NEW_VALUE);
+    expect(source.sentValueFor('sec-pg', '00000000-0000-4000-8000-0000000000b2')).toBe(NEW_VALUE);
     expect(source.sentValueFor('sec-pg', null)).toBeUndefined();
     expect(notice()).toContain('заменены во всех окружениях с значением (2)');
     expectNoValue(app, NEW_VALUE);
@@ -255,18 +255,18 @@ describe('rotating a secret that has several values', () => {
   it('one environment writes only that one and names it', async () => {
     const source = createFakeSecretsSource(SAMPLE_SECRETS);
     const { dialog } = await open(source);
-    pick(dialog, 'e-stage');
+    pick(dialog, '00000000-0000-4000-8000-0000000000b2');
     fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
-    expect(source.sentValueFor('sec-pg', 'e-stage')).toBe(NEW_VALUE);
-    expect(source.sentValueFor('sec-pg', 'e-prod')).toBeUndefined();
+    expect(source.sentValueFor('sec-pg', '00000000-0000-4000-8000-0000000000b2')).toBe(NEW_VALUE);
+    expect(source.sentValueFor('sec-pg', '00000000-0000-4000-8000-0000000000b1')).toBeUndefined();
     expect(source.sentValueFor('sec-pg', null)).toBeUndefined();
     expect(notice()).toBe('Значение секрета «pg-monitor-password» заменено: staging.');
   });
 
   it('a secret with a default and own values offers the default among the single choices, and the list shows both', async () => {
-    const mixed: SecretRow = { id: 'sec-mix', name: 'mixed', type: 'token', usedBy: [], valueEnvIds: [null, 'e-prod'], updatedAt: '2026-12-01T10:00:00Z' };
+    const mixed: SecretRow = { id: 'sec-mix', name: 'mixed', type: 'token', usedBy: [], valueEnvIds: [null, '00000000-0000-4000-8000-0000000000b1'], updatedAt: '2026-12-01T10:00:00Z' };
     await mount(createFakeSecretsSource([mixed]));
     expect(await screen.findByText('все + production')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Заменить значение секрета mixed' }));
@@ -295,7 +295,7 @@ describe('rotating with unusual scopes', () => {
   });
 
   it('known and unknown environments together: "all existing (3)" writes exactly the three, the single options name the known ones and the group', async () => {
-    const source = createFakeSecretsSource([only('mix', ['e-prod', 'e-x', 'e-y'])]);
+    const source = createFakeSecretsSource([only('mix', ['00000000-0000-4000-8000-0000000000b1', 'e-x', 'e-y'])]);
     await mount(source);
     fireEvent.click(await screen.findByRole('button', { name: 'Заменить значение секрета mix' }));
     const dialog = await dialogOf('Заменить значение: mix');
@@ -305,7 +305,7 @@ describe('rotating with unusual scopes', () => {
     fireEvent.change(within(dialog).getByLabelText(/^Новое значение/), { target: { value: NEW_VALUE } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
-    for (const id of ['e-prod', 'e-x', 'e-y']) expect(source.sentValueFor('mix', id)).toBe(NEW_VALUE);
+    for (const id of ['00000000-0000-4000-8000-0000000000b1', 'e-x', 'e-y']) expect(source.sentValueFor('mix', id)).toBe(NEW_VALUE);
     expect(source.sentValueFor('mix', null)).toBeUndefined();
     expect(notice()).toContain('(3)');
   });
@@ -321,7 +321,7 @@ describe('rotating with unusual scopes', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     expect(source.sentValueFor('dflt', null)).toBe(NEW_VALUE);
-    expect(source.sentValueFor('dflt', 'e-prod')).toBeUndefined();
+    expect(source.sentValueFor('dflt', '00000000-0000-4000-8000-0000000000b1')).toBeUndefined();
   });
 });
 

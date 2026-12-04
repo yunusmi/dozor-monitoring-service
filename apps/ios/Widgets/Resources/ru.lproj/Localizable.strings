@@ -1,0 +1,34 @@
+/* Виджеты Dozor (M10). Русский: основной язык. Ключи английские; те же ключи в en.lproj. Множественные формы — в Localizable.stringsdict. */
+
+"widget.status.name" = "Состояние сервисов";
+"widget.status.description" = "Сколько сервисов в норме и какие нет.";
+"widget.oncall.name" = "Дежурство";
+"widget.oncall.description" = "Когда ваша смена.";
+"widget.incidents.name" = "Инциденты";
+"widget.incidents.description" = "Сколько инцидентов открыто и самый свежий.";
+
+"widget.openApp" = "Откройте приложение, чтобы обновить";
+"widget.signIn" = "Войдите в приложение";
+"widget.updatedAgo" = "обновлено %@ назад";
+
+"widget.status.label" = "Сервисы";
+"widget.status.summary" = "%1$ld из %2$ld в норме";
+"widget.status.noServices" = "Сервисов пока нет";
+
+"widget.oncall.label" = "Дежурство";
+"widget.oncall.now" = "Вы на смене";
+"widget.oncall.until" = "до %@";
+"widget.oncall.none" = "Смен пока нет";
+"widget.oncall.soon" = "Ваша смена вот-вот начнётся";
+
+"widget.incidents.noneOpen" = "Открытых нет";
+"widget.incidents.calm" = "Всё спокойно";
+
+"widget.time.lessThanMinute" = "<1 мин";
+"widget.time.minutes" = "%ld мин";
+"widget.time.hours" = "%ld ч";
+"widget.time.days" = "%ld дн";
+
+"widget.sample.title" = "gateway: push API не отвечает";
+"widget.sample.ssl" = "SSL 9 дн";
+"widget.sample.latency" = "18 мс";

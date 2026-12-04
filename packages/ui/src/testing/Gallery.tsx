@@ -85,7 +85,8 @@ export function Gallery() {
           <Probe name="btn-icon"><IconButton label="Уведомления" icon={<Bell size={18} aria-hidden="true" />} /></Probe>
           <Probe name="tag-accent"><Tag variant="accent">Подтверждён</Tag></Probe>
           <Probe name="tag-neutral"><Tag variant="neutral">HTTP</Tag></Probe>
-          <Tag variant="outline">Критично</Tag>
+          <Probe name="tag-outline"><Tag variant="outline">Критично</Tag></Probe>
+          <Probe name="link"><a href="/docs">Документация</a></Probe>
           <Tag variant="accent-2">beta</Tag>
           <Avatar name="Аня Ковалёва" />
           <Avatar name="Игорь Савин" tone="neutral" />

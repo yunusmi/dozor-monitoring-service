@@ -6517,7 +6517,11 @@
         "apps/api/src/modules/analytics/**",
         "packages/database/migrations/0003-04-*",
         "packages/database/src/models/core/recorded.ts",
-        "apps/worker/src/janitor/**"
+        "apps/worker/src/janitor/**",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/client/integration/constraints.integration.ts",
+        "packages/database/src/models/core/access-loaders.ts",
+        "apps/api/src/modules/ws/access.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -5982,7 +5982,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reset page reads #token and strips it from history",
         "old ?token links still work once or show expired, per DECISIONS",
@@ -5990,9 +5990,9 @@
         "verify-email sends the password typed in the signup form (optional body field from T-030 round 2); without it the server confirms the address, clears the password and asks to set a new one - the web shows that outcome"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 the email-match test can never fail (cleanup clears the password); m2 mismatched password cleared silently (T-205); m3 stale captured reset token across history entries; m4 strip-before-request not proven. No token or password leak found; fragment format matches the API.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T19:59:00.904Z"
     },
@@ -7233,7 +7233,8 @@
         "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
         "the web shows the set-a-new-password notice from it",
         "endpoint table row reviewed",
-        "tests"
+        "tests",
+        "a password that was sent but did not match (someone else registered the address first) is shown to the person, not passed over silently (T-164 review m2)"
       ],
       "evidence": [],
       "review": null,

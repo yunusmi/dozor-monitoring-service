@@ -1505,7 +1505,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
@@ -1518,11 +1518,13 @@
       ],
       "evidence": [
         "b847ad4,e3085ef,c945ea8,97f93e1 (main merged); lint/typecheck green; orgs 35/35; integration 21/21 on dozor_t031; check-diff OK 14 files; follow-ups in T-158",
-        "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race"
+        "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race",
+        "fixing review",
+        "fixes ef7e9f3: NO KEY UPDATE modes, self-demotion race, sender removed, invite race on company row; orgs 35/35, integration 24/24; each race test shown to fail without its fix"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T12:58:26.476Z"
     },

@@ -4688,7 +4688,7 @@
         "apps/web/src/features/auth/**",
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
@@ -5992,6 +5992,35 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "blocked by Q-46 (X-Dozor-Org header) until answered"
       ]
+    },
+    {
+      "id": "T-168",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: move helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, list error state) into app/public or a shared helper (found during T-076 review, left by T-125)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-125"
+      ],
+      "owns": [
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/graph/**",
+        "apps/web/src/app/public.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one copy of each helper",
+        "the three features import it",
+        "tests pass unchanged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

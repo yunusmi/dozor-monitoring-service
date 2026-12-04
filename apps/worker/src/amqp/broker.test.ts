@@ -176,6 +176,8 @@ describe('Broker connect arguments', () => {
     });
     const started = broker.start();
     started.catch(() => undefined);
+    // Fake timers are installed only after start(): the connect is already pending (it needs no timer), and only the timer that
+    // close() arms for its bound must be fake, so the test advances time instead of really waiting 2 s.
     vi.useFakeTimers();
     try {
       const closing = broker.close();
@@ -185,6 +187,29 @@ describe('Broker connect arguments', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('closes a connection that arrives after close gave up waiting, and does not reconnect', async () => {
+    const model = new FakeModel();
+    let arrive: (m: ChannelModel) => void = () => undefined;
+    const connect = vi.fn(() => new Promise<ChannelModel>((resolve) => (arrive = resolve)));
+    const broker = new Broker({ url: 'amqp://127.0.0.1', logger: silentLogger, connectionName: 'test', backoff: { initialMs: 1, maxMs: 4, factor: 2 }, connect });
+    const started = broker.start();
+    started.catch(() => undefined);
+    vi.useFakeTimers();
+    try {
+      const closing = broker.close();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await closing;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(model.close).not.toHaveBeenCalled();
+    arrive(model as unknown as ChannelModel);
+    await vi.waitFor(() => expect(model.close).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(broker.connected).toBe(false);
   });
 });
 

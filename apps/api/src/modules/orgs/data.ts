@@ -1,0 +1,105 @@
+// Reads of the orgs module inside the transaction of the request, and the shapes the contract answers with.
+import type { Member as MemberResponse, Org as OrgResponse } from '@dozor/contracts/orgs';
+import type { Scope, TenantScope } from '@dozor/database/client';
+import { toEnvScope } from '@dozor/database/models/core';
+import type { z } from 'zod';
+import { FoundationError, type ApiModels, type Member, type RequestContext } from '../../app/index.ts';
+
+type ModelScope = Pick<Scope<ApiModels>, 'models' | 'transaction'>;
+type OrgRow = InstanceType<ApiModels['Org']>;
+type MembershipRow = InstanceType<ApiModels['Membership']>;
+
+/** The stored scope as the contract answers it: null for every environment, else a list of its own. */
+export function envScopeOf(row: { readonly scopeKind: unknown; readonly envScope: unknown }): string[] | null {
+  const scope = toEnvScope(row);
+  return scope === null ? null : [...scope];
+}
+
+/** The tenant scope of a company route; its absence is a defect of the route, never of the request. */
+export function tenantOf(ctx: RequestContext): TenantScope<ApiModels> {
+  if (ctx.tenant === null) throw new FoundationError('a company route runs in a tenant scope');
+  return ctx.tenant;
+}
+
+/** The acting member (read by the pipeline in this transaction, with a share lock for a change). */
+export function memberOf(ctx: RequestContext): Member {
+  if (ctx.member === null) throw new FoundationError('a member route has a member');
+  return ctx.member;
+}
+
+/** Every environment of the company now (the policy shows only this company). */
+export async function companyEnvIds(scope: ModelScope): Promise<string[]> {
+  const rows = await scope.models.Environment.findAll({ attributes: ['id'], order: [['id', 'ASC']], transaction: scope.transaction });
+  return rows.map((row) => row.id);
+}
+
+/**
+ * The number of owners, read in the transaction that writes the change. `lock`: the owner rows are locked FOR UPDATE (in the order of
+ * their ids), so no other transaction can demote or remove an owner until this one ends; needed whenever the change takes an owner
+ * away. Two owners demoting each other at once: one of them waits, or Postgres ends one with a deadlock (409, try again).
+ */
+export async function ownerCount(scope: ModelScope, lock: boolean): Promise<number> {
+  const { models, transaction } = scope;
+  if (!lock) return models.Membership.count({ where: { role: 'owner' }, transaction });
+  const rows = await models.Membership.findAll({
+    where: { role: 'owner' },
+    attributes: ['userId'],
+    order: [['userId', 'ASC']],
+    lock: transaction.LOCK.UPDATE,
+    transaction,
+  });
+  return rows.length;
+}
+
+export function orgResponse(row: OrgRow): z.input<typeof OrgResponse> {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    region: row.region,
+    timezone: row.timezone,
+    ai_enabled: row.aiEnabled,
+    created_at: row.createdAt.toISOString(),
+  };
+}
+
+/** The company of the scope; a missing row inside its own tenant scope is a defect (the pipeline resolved it). */
+export async function loadOrg(scope: TenantScope<ApiModels>, lock: boolean): Promise<OrgRow> {
+  const row = await scope.models.Org.findOne({
+    where: { id: scope.orgId },
+    transaction: scope.transaction,
+    ...(lock ? { lock: scope.transaction.LOCK.UPDATE } : {}),
+  });
+  if (row === null) throw new FoundationError('the company of the scope has no row');
+  return row;
+}
+
+/** A membership row of this company, optionally locked FOR UPDATE; null when the person is not a member. */
+export function findMembership(scope: ModelScope, userId: string, lock: boolean): Promise<MembershipRow | null> {
+  return scope.models.Membership.findOne({
+    where: { userId },
+    transaction: scope.transaction,
+    ...(lock ? { lock: scope.transaction.LOCK.UPDATE } : {}),
+  });
+}
+
+/** What the audit log keeps of a membership: no name, no address (the user id says who). */
+export function memberSnapshot(row: MembershipRow): Record<string, unknown> {
+  return { user_id: row.userId, role: row.role, env_scope: toEnvScope(row), teams: [...row.teams] };
+}
+
+/** Members with the address and the name of their accounts (the policy of `users` shows the members of this company only). */
+export async function memberResponses(scope: ModelScope, rows: readonly MembershipRow[]): Promise<z.input<typeof MemberResponse>[]> {
+  if (rows.length === 0) return [];
+  const users = await scope.models.User.findAll({
+    where: { id: rows.map((row) => row.userId) },
+    attributes: ['id', 'email', 'name'],
+    transaction: scope.transaction,
+  });
+  const byId = new Map(users.map((user) => [user.id, user]));
+  return rows.map((row) => {
+    const user = byId.get(row.userId);
+    if (user === undefined) throw new FoundationError('a member without a visible account');
+    return { user_id: row.userId, email: user.email, name: user.name, role: row.role, env_scope: envScopeOf(row), teams: [...row.teams] };
+  });
+}

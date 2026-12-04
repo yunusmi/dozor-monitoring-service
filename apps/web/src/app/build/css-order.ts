@@ -8,12 +8,14 @@ export const APP_MARKER = '.app-skip';
 export const KIT_MARKERS: readonly string[] = ['.dz-sidebar', '.dz-menu', '.dz-btn', '.dz-drawer', '.dz-dialog'];
 
 const CLASS_CHAR = /[A-Za-z0-9_-]/;
-const SELECTOR_START = /[{};,]/;
+const SELECTOR_START = /[{};,(&]/;
 
 /**
  * Index of the first rule of the kit that STARTS with `marker`, or -1. A marker counts only at the start of a selector (the
  * stylesheet start, or after `{` `}` `;` `,`; not after a combinator or as a part of a compound such as `.x .dz-btn`) and only when
- * it ends at a class boundary (`.dz-menu` is not `.dz-menu-wrap`). Comments are ignored. Text, not a CSS parser: enough for the
+ * it ends at a class boundary (`.dz-menu` is not `.dz-menu-wrap`). `(` and `&` also start a selector (`:is(.dz-btn)`, nested
+ * `&.dz-btn`). Comments are ignored; strings are NOT tokenised. Compound forms that put something before the marker
+ * (`button.dz-btn`, `.is-open.dz-dialog`) stay undetected on purpose. Text, not a CSS parser: enough for the
  * minified output of the bundler.
  */
 export function kitRuleIndex(css: string, marker: string): number {

@@ -163,6 +163,11 @@ describe('the CSS order check', () => {
     expect(run('.a{b:c}.dz-drawer{a:b}')).toHaveLength(1);
     // a comment does not count as a selector start
     expect(run('/* .dz-btn */.x{a:b}')).toEqual([]);
+    expect(run('.a{b:c}/*! x */.dz-btn{a:b}')).toHaveLength(1);
+    // `(` and `&` start a selector; a compound with a prefix stays undetected on purpose
+    expect(run('.a{b:c}:is(.dz-btn){a:b}')).toHaveLength(1);
+    expect(run('.a{b:c}.x{&.dz-btn{a:b}}')).toHaveLength(1);
+    expect(run('button.dz-btn{a:b}.is-open.dz-dialog{a:b}')).toEqual([]);
     // order inside one sheet uses the same rule
     expect(cssOrderProblems(`.dz-btn{a:b}${APP_MARKER}{c:d}.x .dz-menu{a:b}.dz-menu-wrap{a:b}`)).toEqual([]);
     expect(cssOrderProblems(`${APP_MARKER}{c:d}.x,.dz-menu{a:b}`)).toHaveLength(1);

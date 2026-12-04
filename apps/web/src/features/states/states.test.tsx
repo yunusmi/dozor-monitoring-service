@@ -177,7 +177,7 @@ describe('X8 error pages', () => {
     for (const [p, heading, title] of [['/offline', 'Нет связи', 'Нет связи'], ['/maintenance', 'Плановые работы', 'Плановые работы'], ['/server-error', 'Dozor не отвечает', 'Ошибка сервера']] as const) {
       const { unmount } = await renderApp({ path: p, fake: { snapshot: snapshotWithRole('viewer') }, boot: { loaders: probeLoaders } });
       // the page is a lazy chunk loaded on the first visit: on a loaded machine that alone took more than the default 1 s (T-138)
-      expect(await screen.findByRole('heading', { level: 2, name: heading }, { timeout: 5000 })).toBeTruthy();
+      expect(await screen.findByRole('heading', { level: 2, name: heading })).toBeTruthy();
       // the bare layout has no h1 of its own: the page brings one
       expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
       await waitFor(() => { expect(document.title).toContain(title); });

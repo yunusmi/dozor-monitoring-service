@@ -1,0 +1,9 @@
+---
+import Base from '../../layouts/Base.astro';
+import ApiDocs from '../../components/ApiDocs.astro';
+import { t } from '../../i18n';
+---
+
+<Base locale="ru" title={t('ru', 'meta.api.title')} description={t('ru', 'meta.api.description')} path="/docs/api/">
+  <ApiDocs locale="ru" />
+</Base>

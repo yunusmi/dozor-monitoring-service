@@ -1,0 +1,184 @@
+---
+import { appUrl } from '../lib/links';
+import { BAR_COUNT, CHANNELS, CHECKS, FLOW, GROUPED, HERO_ROWS, REGIONS, START, STATE_KEY, STATS, barKinds } from '../lib/content';
+import { t, type Locale } from '../i18n';
+import Icon from './Icon.astro';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const app = appUrl();
+---
+
+<div class="landing">
+  <section class="hero container" aria-labelledby="hero-title">
+    <span class="dz-tag dz-tag-accent hero-tag">{t(locale, 'hero.tag')}</span>
+    <h1 id="hero-title" class="hero-title">{t(locale, 'hero.title')}</h1>
+    <p class="hero-lead">{t(locale, 'hero.lead')}</p>
+    <div class="hero-actions">
+      <a class="dz-btn dz-btn-primary dz-btn-touch hero-btn" href={`${app}/signup`}>{t(locale, 'hero.signup')}</a>
+      <a class="dz-btn dz-btn-ghost dz-btn-touch hero-btn" href="#mobile">
+        <Icon name="mobile" size={18} />{t(locale, 'hero.app')}
+      </a>
+    </div>
+    <figure class="demo" aria-label={t(locale, 'hero.demoLabel')}>
+      <div class="demo-chrome" aria-hidden="true"><span></span><span></span><span></span></div>
+      <ul class="demo-rows">
+        {
+          HERO_ROWS.map((row) => (
+            <li class="demo-row">
+              <span class="demo-name">
+                <span class={`dot dot-${row.state}`} aria-hidden="true" />
+                <span class="demo-name-text">{row.name}</span>
+              </span>
+              <span class="bars" aria-hidden="true" data-count={BAR_COUNT}>
+                {barKinds(row).map((kind) => <span class={`bar bar-${kind}`} />)}
+              </span>
+              <span class={`demo-state demo-state-${row.state}`}>{t(locale, STATE_KEY[row.state])}</span>
+            </li>
+          ))
+        }
+      </ul>
+      <figcaption class="demo-caption">{t(locale, 'hero.demoCaption')}</figcaption>
+    </figure>
+  </section>
+
+  <section class="band" aria-labelledby="stats-title">
+    <div class="container">
+      <h2 id="stats-title" class="dz-sr-only">{t(locale, 'stats.title')}</h2>
+      <ul class="stats">
+        {
+          STATS.map((stat) => (
+            <li class="stat">
+              <span class="stat-value">{t(locale, stat.value)}</span>
+              <span class="stat-label">{t(locale, stat.label)}</span>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+
+  <section id="features" class="container section section-features" aria-labelledby="flow-title">
+    <div class="section-head">
+      <span class="dz-card-kicker">{t(locale, 'flow.kicker')}</span>
+      <h2 id="flow-title" class="h-xl">{t(locale, 'flow.title')}</h2>
+    </div>
+    <ol class="flow">
+      {
+        FLOW.map((step) => (
+          <li class="flow-step">
+            <div class="step-index"><span>{step.n}</span><span class="step-rule" aria-hidden="true" /></div>
+            <Icon name={step.icon} size={26} class="icon-accent" />
+            <h3 class="h-md">{t(locale, step.title)}</h3>
+            <p class="muted">{t(locale, step.text)}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </section>
+
+  <section class="container section split" aria-labelledby="noise-title">
+    <div class="copy">
+      <span class="dz-card-kicker">{t(locale, 'noise.kicker')}</span>
+      <h2 id="noise-title" class="h-lg">{t(locale, 'noise.title')}</h2>
+      <p class="muted">{t(locale, 'noise.text')}</p>
+    </div>
+    <figure class="dz-card grouped" aria-label={t(locale, 'noise.exampleLabel')}>
+      <ul class="grouped-list">
+        {
+          GROUPED.map((item) => (
+            <li class={`grouped-item indent-${item.indent}${item.root ? ' is-root' : ''}`}>
+              <Icon name={item.icon} size={16} />
+              <span>{item.name}</span>
+              <span class={`grouped-state${item.root ? ' is-root' : ''}`}>{t(locale, item.root ? 'noise.root' : 'noise.grouped')}</span>
+            </li>
+          ))
+        }
+      </ul>
+      <figcaption class="demo-caption">{t(locale, 'noise.exampleCaption')}</figcaption>
+    </figure>
+  </section>
+
+  <section class="container section split" aria-labelledby="mobile-title">
+    <figure class="phone-wrap" aria-label={t(locale, 'mobile.phoneLabel')}>
+      <div class="phone" aria-hidden="true">
+        <span class="phone-severity">{t(locale, 'mobile.phoneSeverity')}</span>
+        <span class="phone-title">{t(locale, 'mobile.phoneTitle')}</span>
+        <span class="phone-cause">{t(locale, 'mobile.phoneCause')}</span>
+        <span class="phone-slider">
+          <span class="phone-knob"><Icon name="check" size={20} /></span>
+          <span>{t(locale, 'mobile.phoneAction')}</span>
+        </span>
+      </div>
+      <figcaption class="demo-caption">{t(locale, 'mobile.phoneCaption')}</figcaption>
+    </figure>
+    <div class="copy">
+      <span class="dz-card-kicker" id="mobile">{t(locale, 'mobile.kicker')}</span>
+      <h2 id="mobile-title" class="h-lg">{t(locale, 'mobile.title')}</h2>
+      <p class="muted">{t(locale, 'mobile.text')}</p>
+      <ul class="tags" aria-label={t(locale, 'mobile.channels')}>
+        {CHANNELS.map((channel) => <li class="dz-tag dz-tag-neutral">{channel}</li>)}
+      </ul>
+    </div>
+  </section>
+
+  <section class="container section" aria-labelledby="checks-title">
+    <div class="section-head">
+      <span class="dz-card-kicker">{t(locale, 'checks.kicker')}</span>
+      <h2 id="checks-title" class="h-lg">{t(locale, 'checks.title')}</h2>
+    </div>
+    <ul class="checks">
+      {
+        CHECKS.map((check) => (
+          <li class="check">
+            <Icon name={check.icon} size={20} class="icon-muted" />
+            {t(locale, check.name)}
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+
+  <section id="start" class="container section section-start" aria-labelledby="start-title">
+    <div class="section-head">
+      <span class="dz-card-kicker">{t(locale, 'start.kicker')}</span>
+      <h2 id="start-title" class="h-xl">{t(locale, 'start.title')}</h2>
+    </div>
+    <ol class="start">
+      {
+        START.map((step) => (
+          <li class="dz-card start-card">
+            <span class="start-n">{step.n}</span>
+            <Icon name={step.icon} size={24} class="icon-accent" />
+            <h3 class="h-sm">{t(locale, step.title)}</h3>
+            <p class="small muted">{t(locale, step.text)}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </section>
+
+  <section class="container section section-data split split-top" aria-labelledby="data-title">
+    <div class="copy">
+      <span class="dz-card-kicker">{t(locale, 'data.kicker')}</span>
+      <h2 id="data-title" class="h-lg">{t(locale, 'data.title')}</h2>
+      <p class="muted">{t(locale, 'data.text')}</p>
+    </div>
+    <ul class="regions" aria-label={t(locale, 'data.regions')}>
+      {
+        REGIONS.map((region) => (
+          <li class="region">
+            <Icon name="pin" size={22} class="icon-accent" />
+            <span class="region-text">
+              <span class="region-name">{t(locale, region.name)}</span>
+              <span class="region-note">{t(locale, region.note)}</span>
+            </span>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</div>

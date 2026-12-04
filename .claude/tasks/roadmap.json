@@ -4902,7 +4902,8 @@
         "packages/core/src/checks/heartbeat.ts",
         "packages/core/src/checks/config.ts",
         "packages/core/src/checks/cron-dst.test.ts",
-        "packages/core/src/checks/heartbeat.test.ts"
+        "packages/core/src/checks/heartbeat.test.ts",
+        "packages/core/src/checks/index.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

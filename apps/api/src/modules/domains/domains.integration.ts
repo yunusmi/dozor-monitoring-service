@@ -164,7 +164,7 @@ describe('domains', () => {
   });
 
   it('a DNS proof needs room for the record below the domain', async () => {
-    const long = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(30)}.com`;
+    const long = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(45)}.com`; // 241 characters: the record name would be 261
     expect((await call('/domains', { method: 'POST', body: { domain: long, method: 'dns' } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.domain' });
     expect((await call('/domains', { method: 'POST', body: { domain: long, method: 'file' } })).status).toBe(201);
   });

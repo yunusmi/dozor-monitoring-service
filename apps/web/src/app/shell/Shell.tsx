@@ -259,7 +259,7 @@ export function Shell() {
               />
             )}
             {main}
-            {layout === 'narrow' && <div ref={setSlot} className="app-bottom-slot" />}
+            {layout === 'narrow' && <aside ref={setSlot} className="app-bottom-slot" aria-label={t('bottomActions')} />}
           </div>
           {layout === 'narrow' && (
             <Drawer

@@ -1505,7 +1505,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
@@ -1517,7 +1517,8 @@
         "membership removal, role change and environment-scope change call realtime.accessChanged(hook, orgId, userId) after commit (T-056 gateway; see apps/api/src/modules/ws/README.md)"
       ],
       "evidence": [
-        "b847ad4,e3085ef,c945ea8,97f93e1 (main merged); lint/typecheck green; orgs 35/35; integration 21/21 on dozor_t031; check-diff OK 14 files; follow-ups in T-158"
+        "b847ad4,e3085ef,c945ea8,97f93e1 (main merged); lint/typecheck green; orgs 35/35; integration 21/21 on dozor_t031; check-diff OK 14 files; follow-ups in T-158",
+        "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race"
       ],
       "review": null,
       "blockers": [],
@@ -5484,12 +5485,14 @@
       "owns": [
         "packages/crypto/src/password/password.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "password.test.ts:140 checks the error message and its own fields, not the stack, so a path containing the secret digits cannot fail it; the test still fails if the secret leaks into the message",
         "pnpm --filter @dozor/crypto test green from a worktree whose path contains 12"
       ],
-      "evidence": [],
+      "evidence": [
+        "43c8216; crypto 1430/1430, lint/typecheck green; check-diff OK 1 file"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5560,7 +5563,9 @@
       "deps": [
         "T-031",
         "T-030",
-        "T-147"
+        "T-147",
+        "T-056",
+        "T-151"
       ],
       "owns": [
         "packages/contracts/src/orgs/**",
@@ -5576,7 +5581,9 @@
         "invite mail goes through the outbox or the mailer port instead of 503",
         "core gets org.leave (viewer, any reach) so a limited member may leave (Q-39 16)",
         "the members list for limited members follows Q-57 when answered",
-        "ACCESS_CHANGES is provided by REALTIME once T-056 is merged"
+        "ACCESS_CHANGES is provided by REALTIME once T-056 is merged",
+        "invite accept racing the sender leaving can deadlock (409, safe); note it in the accept binding (T-031 review)",
+        "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)"
       ],
       "evidence": [],
       "review": null,

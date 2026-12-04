@@ -9,7 +9,7 @@ import { ApiError } from './errors.ts';
 
 const body = z.strictObject({ name: z.string(), custom_domain: z.string().nullable().optional() });
 const make = (over: Partial<Parameters<typeof defineEndpoint>[0]> = {}): Endpoint =>
-  defineEndpoint({ ...NONE, id: 'x.update', method: 'PATCH', path: '/api/v1/x', auth: USER, body, response: z.object({}), summary: 'x', minRole: 'engineer', ...over } as Parameters<typeof defineEndpoint>[0]);
+  defineEndpoint({ ...NONE, id: 'x.update', method: 'PATCH', path: '/api/v1/x', auth: USER, body, response: z.object({}), summary: 'x', minRole: 'engineer', ...over });
 
 describe('role derived from the action of core', () => {
   it('is the lowest role core allows, for every action', () => {

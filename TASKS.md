@@ -140,7 +140,7 @@
 | T-223 | Migration step test compares catalog contents, not line counts (found during T-169): a column-only migration leaves the dump line count unchanged because Postgres keeps dropped-column entries | backend | T-169 | 🟡 IN_PROGRESS |  |  |
 | T-224 | Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code… | frontend | T-162 | 🟡 IN_PROGRESS |  |  |
 | T-225 | Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword m… | backend | T-162 | 🔍 IN_REVIEW |  |  |
-| T-226 | Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 3… | backend | T-191 | 🟡 IN_PROGRESS |  |  |
+| T-226 | Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 3… | backend | T-191 | 🔍 IN_REVIEW |  |  |
 | T-227 | Done inside T-200 (same owns): Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after | backend | T-169, T-200 | ⬜ TODO |  |  |
 | T-228 | Web API client keeps response headers on ApiError (found during T-224): app/api errors.ts and client.ts attach headers so features can read x-dozor-attempts-left from a real server | frontend | T-224 | ⬜ TODO |  |  |
 | T-229 | Notifier follow-ups (found during the T-052 review round 2): take-time expiry runs decideSend (includes restartCost) or the README states the difference; README notes the no-sender misconfiguration (… | backend | T-052 | ⬜ TODO |  |  |
@@ -151,6 +151,8 @@
 | T-234 | Per-person incident snooze (found during T-055): table for a person's mute of one incident (migration), POST /incidents/{id}/snooze, notifier skips snoozed people | backend | T-055, T-052 | ⬜ TODO |  |  |
 | T-235 | Incident status-page update and postmortem draft (found during T-055): POST /incidents/{id}/status-page and POST /incidents/{id}/postmortem/draft | backend | T-055 | ⬜ TODO |  |  |
 | T-237 | Web incidents against the real API (found during T-055): escalated events carry data.index (not data.level); the postmortem link shows only when one exists (GET 404 otherwise); assignee filter semant… | frontend | T-055 | ⬜ TODO |  |  |
+| T-239 | Action tokens are tied to their incident (found during the T-055 review): the action_token principal carries the incident id and incident routes compare it with params.id, so a push or Telegram token… | backend | T-055 | ⬜ TODO |  |  |
+| T-240 | Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imp… | backend | T-055, T-222, T-219 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -200,7 +202,7 @@
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⚙️ CONFIGURED | after merging main: worker 380/380, tc and lint clean, notifier integration 5/5 on slot t052 (two instances, expiry, clock step back, broker loss, engine to mail), https tests with a run-time self-si… |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
-| T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | 🔍 IN_REVIEW |  |  |
+| T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | 🟡 IN_PROGRESS |  |  |
 | T-056 | WebSocket gateway | backend | T-151 | ⚙️ CONFIGURED | security round 2 ACCEPT (a208ea289d2633cc1); adapted to T-151 in 554ee91; merged 24a37b3; api 236/236, tc/lint clean after main merge; check-diff OK 14 files |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
@@ -364,5 +366,5 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-97** Automatic SSL checks on a service address change (T-200): when the caller may change services but not checks (a services:write-only token, a role without checks.manage), interim the address changes and no SSL check is made, without an error. Alternatives: refuse the change, or create the SSL check anyway as a system action. Also: no SSL check is made when the service has no HTTP check yet, and re…
 - **Q-98** Operator (admin panel) database access (T-197 blocked). The current database checks allow only three roles (dozor_owner, dozor_app, dozor_system) and forbid SECURITY DEFINER functions; FORCE RLS hides all rows from the owner, so cross-company aggregates cannot be built without a new security design. Recommendation: (1) a new login role dozor_operator (NOBYPASSRLS, no grants on tenant tables) used…
 - **Q-99** Incident to status page (T-055): POST /incidents/{id}/status-page - which of the company status pages gets the update (all pages showing an affected service, a chosen page, the default page)? Not built.
-- **Q-100** API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id.
+- **Q-100** API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id. Review finding: incidents.acked_by has a foreign key to memberships(org_id,user_id), so a token id cannot be written there; t…
 - **Q-101** Incident assignee filter (T-055): the web sends a member id as assignee; the interim matches it against acked_by (who acknowledged). Should assignee mean the person who acked, the person currently paged (on-call at the current step), or an explicit assignment (new field)?

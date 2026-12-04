@@ -553,7 +553,7 @@
     {
       "id": "Q-100",
       "status": "open",
-      "text": "API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id."
+      "text": "API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id. Review finding: incidents.acked_by has a foreign key to memberships(org_id,user_id), so a token id cannot be written there; the interim changes to the token creator for acked_by (actor_id in events stays the token id) until answered."
     },
     {
       "id": "Q-101",
@@ -2269,7 +2269,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
@@ -2285,9 +2285,9 @@
         "manual escalation from the API behaves exactly like the worker Escalator.manual of T-051 (shared code in a package, or the same rules with shared tests); the T-057 screens work against the real endpoints"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: token ack violates incidents_acked_by_fkey (409); list vs GET disagree on service_envs; empty-scope member gets 404 on writes not env_scope_denied; refused token answered invalid_state; eventsStatement differs (RETURNING id), stale rows.test.ts comment; wrong file ref; ack/resolve drop notified events silently; invalid log lacks ids; postmortem audit stores full text; 200 ms sleep",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T21:36:05.859Z"
     },
@@ -7987,7 +7987,7 @@
         "apps/worker/src/checks/heartbeat/evaluate.ts",
         "apps/worker/src/checks/heartbeat/evaluate.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
         "unit test with a ping just after fire L and a /fail 10 s later"
@@ -8302,6 +8302,63 @@
         "the worker neither schedules checks nor opens incidents in an archived environment",
         "the T-177 janitor runs from worker.ts on the scheduler instance"
       ]
+    },
+    {
+      "id": "T-239",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Action tokens are tied to their incident (found during the T-055 review): the action_token principal carries the incident id and incident routes compare it with params.id, so a push or Telegram token acts only on its own incident",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "principal carries incident id",
+        "mismatch answers 404",
+        "test per route"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-240",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imported by apps/api and apps/worker, so drift is impossible",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055",
+        "T-222",
+        "T-219"
+      ],
+      "owns": [
+        "packages/core/src/incidents/sql/**",
+        "apps/api/src/modules/incidents/rows.ts",
+        "apps/worker/src/incidents/rows.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "both apps import the same statements",
+        "no behaviour change",
+        "worker and api incident tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -399,6 +399,11 @@
       "id": "Q-69",
       "status": "open",
       "text": "Landing and app addresses (T-093): where does the app live (app.dozor.dev?) so the site links Sign in / Create account to it (today https://dozor.dev/login and /signup, which would collide with the site at /)? App Store / Google Play links: none yet, the site shows \"About the app\". Inter font on the site needs @dozor/ui and @fontsource/inter as dependencies of apps/site (both already in the repo): allowed? Should the site go public only at launch, since it describes the public API, Terraform/OpenAPI and mobile apps that are not built yet? Keep the headline \"break through Do Not Disturb\" before Apple grants the Critical Alerts entitlement (Q-15)?"
+    },
+    {
+      "id": "Q-70",
+      "status": "open",
+      "text": "Postmortems (T-083 review): (1) should PUT /incidents/{id}/postmortem carry a version (updated_at or If-Match) so concurrent edits get a 409 instead of a lost update? (2) who may unpublish a published postmortem, and may its follow-up tasks still be ticked off after publication (today published is read-only)? (3) AI draft: does it propose tasks, and does it keep or replace the existing ones? Does the server store the draft before Save? (4) may a viewer list company members to see task owner names (Q-57)?"
     }
   ],
   "tasks": [
@@ -2607,14 +2612,16 @@
         "apps/web/src/features/heartbeat/**",
         "apps/web/src/features/graph/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "graph has a list alternative for screen readers",
         "unconfirmed traffic edges are dashed and can be confirmed",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT + install fixes e3459e9; merged 9714b4d; main full web run: agents, heartbeat and graph tests green (the red files on main are audit/company/deploys/states, T-138)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2671,13 +2678,15 @@
         "apps/web/src/features/deploys/**",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "charts readable in both themes with text alternatives",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4380,13 +4389,15 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "unknown outcomes (mayHaveBeenApplied on ApiError, NetworkError or TimeoutError, 5xx, 408, idempotency_in_progress) say \"may already be done\"; only invalid_response of a 4xx answer is a definite refusal (corrected after the T-118 review)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
         "ScopeDialog compares scopes as sets"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a12ab131ad99eac88, b00758b): team 71/71, lint, typecheck, check-diff OK; merged; the team item of T-133 done here"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4553,7 +4564,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/public.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
         "the unknown-role and CTA tests assert exact names",
@@ -4729,7 +4740,7 @@
         "packages/core/src/time/**",
         "eslint.config.mjs"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "slo/day.ts uses a formatter from src/time",
         "the coreProductConfig.ignores entry for slo/day.ts is gone",
@@ -4739,8 +4750,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:29:52.655Z"
     },
     {
       "id": "T-135",
@@ -4837,6 +4848,40 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-138",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-115",
+        "T-117"
+      ],
+      "owns": [
+        "apps/web/src/features/audit/**",
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/deploys/**",
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/status/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the 17-18 failing tests in audit, company, deploys and states pass on main",
+        "root cause named (env id fixtures, session snapshot changes of T-115, or code)",
+        "product code fixed where the feature is wrong, tests fixed where the fixture is stale",
+        "no assertion weakened",
+        "full web suite green once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:24:39.195Z",
+      "notes": "T-081 and T-076 are merged into main but stay IN_PROGRESS until main is green again (T-138)."
     }
   ]
 }

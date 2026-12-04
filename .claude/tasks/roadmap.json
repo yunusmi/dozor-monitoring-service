@@ -5986,7 +5986,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",
@@ -5994,8 +5994,10 @@
         "tests",
         "README line about handlers calling loadTokenAccess updated: the pipeline re-reads token principals via Authenticator.reread (T-165)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after merging main: auth+me integration 32/32 on dozor_t162; contracts 270/270, api 617/617, lint and tc clean (implementer); check-diff OK 15 files; DECISIONS row on the attempts-left header"
+      ],
+      "review": "round 1 (opus): ACCEPT - endpoint-table rows justified, nothing loosened; one-time secrets in ONE_TIME and neverStore; no open redirect; minors -> T-224/T-225",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -7870,6 +7872,67 @@
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",
         "existing migrations still pass up/down/up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-224",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code expires_at; remove the stale comments that say the contract lacks them",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "web sign-in sends remember",
+        "the MFA card shows tries left from the header",
+        "the OAuth callback follows next",
+        "the pairing code shows its expiry",
+        "comments at auth/source.ts:70-82, profile/source.ts:7 and MfaChallengeCard.tsx:63 updated",
+        "tests",
+        "mobile counterparts listed as follow-ups if not done"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-225",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword moved to contracts common, stray blank lines in endpoint-table.ts and respond.ts, status asserted before expires_at in auth.integration.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "packages/contracts/src/common/**",
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/me/**",
+        "apps/api/src/modules/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "both next branches tested",
+        "one definition of the backup code bounds",
+        "endpoint-table hashes unchanged",
+        "tests green"
       ],
       "evidence": [],
       "review": null,

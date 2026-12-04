@@ -7940,7 +7940,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "both next branches tested",
         "one definition of the backup code bounds",
@@ -8084,6 +8084,32 @@
         "pairing QR life follows expires_at",
         "unit tests",
         "iOS build needs a Mac (note in STATUS)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-231",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Flaky under load: auth security.integration concurrent refresh answered 503 instead of 401 once (found during T-225); find whether it is pool exhaustion (acquire timeout mapped to 503) or a real race in refresh rotation",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/security.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "root cause stated with evidence (logs or a reproduction under a small pool)",
+        "if a real race, a task for the fix",
+        "if load, the test asserts the documented behaviour (401 or 503 with Retry-After) deterministically"
       ],
       "evidence": [],
       "review": null,

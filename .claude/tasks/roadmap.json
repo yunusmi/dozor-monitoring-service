@@ -4192,14 +4192,16 @@
         "eslint.config.mjs",
         "packages/core/package.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
         "no-restricted-properties (or a lib setting) forbids toReversed/toSorted/toSpliced/findLast/findLastIndex/with in core product code",
         "the core lint script runs eslint once"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a93f6911a97937210, ad3da78); repo-wide lint 15/15; merged 590d9c3"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4365,7 +4367,7 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
@@ -4535,9 +4537,10 @@
         "T-038"
       ],
       "owns": [
-        "apps/web/src/features/overview/**"
+        "apps/web/src/features/overview/**",
+        "apps/web/src/app/public.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
         "the unknown-role and CTA tests assert exact names",
@@ -4549,8 +4552,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:08:27.982Z"
     },
     {
       "id": "T-128",
@@ -4563,10 +4566,12 @@
         "packages/core/src/checks/cron.ts",
         "packages/core/src/checks/cron-dst.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
-      ]
+      ],
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:08:28.761Z"
     },
     {
       "id": "T-129",
@@ -4578,11 +4583,13 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
         "checks.test flow is update (not any) (T-108 review)"
-      ]
+      ],
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:08:31.589Z"
     },
     {
       "id": "T-130",
@@ -4598,7 +4605,7 @@
         "packages/core/src/time/time.test.ts",
         "packages/core/src/config/rbac.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "U+2800 written as ⠀ from one shared character-class constant for isBlank and stripLeadingBlank",
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
@@ -4606,7 +4613,10 @@
         "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
       ],
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T10:28:19.204Z"
+      "claimedAt": "2026-12-04T10:28:19.204Z",
+      "evidence": [
+        "review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f"
+      ]
     },
     {
       "id": "T-131",

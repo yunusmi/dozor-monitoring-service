@@ -79,7 +79,7 @@
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⚙️ CONFIGURED | security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
 | T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | ⚙️ CONFIGURED | review ACCEPT (a8ed33fd78f97bbde) at 3cd3a2c; merged; not compiled (no Xcode): build, XCTest and the cold-start widget check PENDING the owner's Mac; minors: sheet vs critical-alert cover, iPad split… |  |
-| T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | 🟡 IN_PROGRESS |  |  |
+| T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | 🔍 IN_REVIEW |  |  |
 | T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | ⚙️ CONFIGURED | orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged |  |
 | T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | 🟡 IN_PROGRESS |  |  |
 | T-165 | Tokens: implement Authenticator.reread, fix the token/membership lock order, drop route-level actions (found during T-144) | backend | T-144 | ⚙️ CONFIGURED | review ACCEPT (ae2afba48d1aa4f25), minors fixed in 7036d19; merged 6b41c50; after main merge api 275/275, tc clean; integration 97/97 on t150 (implementer); check-diff OK 8 files |  |
@@ -177,7 +177,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
-| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🟡 IN_PROGRESS |  |  |
+| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🔍 IN_REVIEW |  |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🟡 IN_PROGRESS |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |

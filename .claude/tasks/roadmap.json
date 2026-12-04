@@ -2113,7 +2113,7 @@
       "owns": [
         "apps/worker/src/escalation/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
@@ -5976,7 +5976,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",

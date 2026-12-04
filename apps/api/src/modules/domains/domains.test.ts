@@ -180,7 +180,7 @@ function fakeNet(answers: Readonly<Record<string, readonly string[] | string>>):
 
 function verifierWith(answers: Readonly<Record<string, readonly string[] | string>>, denyCidrs: readonly string[] = []) {
   const net = fakeNet(answers);
-  return { verifier: new ProbeDomainVerifier({ timeoutMs: 2_000, denyCidrs, dns: net.dns, dialer: net.dialer }), seen: net.seen };
+  return { verifier: new ProbeDomainVerifier({ timeoutMs: 2_000, denyCidrs, dns: net.dns, dialer: net.dialer, trust: { kind: 'system' } }), seen: net.seen };
 }
 
 describe('the look-up: DNS TXT', () => {
@@ -245,10 +245,12 @@ describe('the look-up: the file (SSRF)', () => {
     expect(seen.dials).toEqual([{ address: '93.184.216.34', port: 443 }]);
   });
 
-  it('a name with one public and one private address dials neither of the private ones', async () => {
-    const { verifier, seen } = verifierWith({ 'A example.com': ['10.1.1.1', '93.184.216.34'] });
-    await verifier.verify(file);
-    expect(seen.dials.map((d) => d.address)).not.toContain('10.1.1.1');
+  it('a name with one public and one private address is refused whole: nothing is dialled', async () => {
+    for (const answer of [['10.1.1.1', '93.184.216.34'], ['93.184.216.34', '127.0.0.1']]) {
+      const { verifier, seen } = verifierWith({ 'A example.com': answer });
+      expect(await verifier.verify(file)).toBe('unreachable');
+      expect(seen.dials).toEqual([]);
+    }
   });
 
   it('a public address of Dozor itself (denyCidrs) is never dialled', async () => {
@@ -260,7 +262,7 @@ describe('the look-up: the file (SSRF)', () => {
   it('a time-out outside the bounds is refused when the verifier is made', () => {
     const { dns, dialer } = fakeNet({});
     for (const timeoutMs of [0, 99, 30_001, Number.NaN, 1.5]) {
-      expect(() => new ProbeDomainVerifier({ timeoutMs, denyCidrs: [], dns, dialer })).toThrow(RangeError);
+      expect(() => new ProbeDomainVerifier({ timeoutMs, denyCidrs: [], dns, dialer, trust: { kind: 'system' } })).toThrow(RangeError);
     }
   });
 
@@ -291,7 +293,7 @@ describe('the look-up: the file (SSRF)', () => {
 });
 
 describe('cooldown and the state after a look', () => {
-  const policy: VerifyPolicy = { cooldownSeconds: 30, onProofGone: 'revoke' };
+  const policy: VerifyPolicy = { ...VERIFY_POLICY, cooldownSeconds: 30, onProofGone: 'revoke' };
 
   it('never looked at: now; exactly at the end of the cooldown: now; a moment before: the seconds left', () => {
     expect(cooldownLeft({ lastCheckedAt: null }, T0, policy)).toBe(0);
@@ -324,7 +326,7 @@ describe('cooldown and the state after a look', () => {
   });
 
   it('the placeholders are the ones reported (open questions)', () => {
-    expect(VERIFY_POLICY).toEqual({ cooldownSeconds: 30, onProofGone: 'revoke' });
+    expect(VERIFY_POLICY).toEqual({ cooldownSeconds: 30, onProofGone: 'revoke', probesAtOnce: 2, probesAtOncePerCompany: 1, probesPerMinutePerCompany: 10 });
     expect(UNVERIFIED_DOMAIN_LIMITS).toEqual({ minIntervalSeconds: 300, maxChecksPerCompany: 20 });
     expect(DOMAIN_RULES).toEqual({ unicode: 'refuse', coverage: { dns: 'subdomains', file: 'exact' } });
   });

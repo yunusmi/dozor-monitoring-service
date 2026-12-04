@@ -205,19 +205,40 @@ describe('domains', () => {
     expect((await call(`/domains/${id}/verify`, { method: 'POST' })).body).toMatchObject({ outcome: 'not_found', domain: { verified: false, verified_at: null } });
   });
 
-  it('two looks at once: the second waits for the first and is refused by the cooldown (one request to the target)', async () => {
+  it('two looks at once: the second is refused at once (429, Retry-After), before any lock; one request to the target', async () => {
     const id = await create('race.example.com');
+    const other = await create('race-other.example.com');
     later(60);
     let open: () => void = () => undefined;
     verifier.gate = new Promise((resolve) => (open = resolve));
     const one = call(`/domains/${id}/verify`, { method: 'POST' });
-    const two = call(`/domains/${id}/verify`, { method: 'POST' });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    for (let i = 0; i < 100 && verifier.seen.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(verifier.seen).toHaveLength(1);
+    // The first look-up is still running: the same domain and another domain of the company are refused without waiting for it.
+    for (const target of [id, other]) {
+      const refused = await call(`/domains/${target}/verify`, { method: 'POST' });
+      expect(refused.status).toBe(429);
+      expect(refused.body.error?.code).toBe('rate_limited');
+      expect(Number(refused.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+    }
     expect(verifier.seen).toHaveLength(1);
     open();
-    const statuses = (await Promise.all([one, two])).map((r) => r.status).sort();
-    expect(statuses).toEqual([200, 429]);
+    expect((await one).status).toBe(200);
     expect(verifier.seen).toHaveLength(1);
+  });
+
+  it('deleting and creating a domain again does not skip the cooldown of its name', async () => {
+    const id = await create('again.example.com');
+    later(60);
+    expect((await call(`/domains/${id}/verify`, { method: 'POST' })).status).toBe(200);
+    expect((await call(`/domains/${id}`, { method: 'DELETE' })).status).toBe(204);
+    const recreated = await create('again.example.com');
+    const refused = await call(`/domains/${recreated}/verify`, { method: 'POST' });
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('30');
+    expect(verifier.seen).toHaveLength(1);
+    later(30);
+    expect((await call(`/domains/${recreated}/verify`, { method: 'POST' })).status).toBe(200);
   });
 
   it('another company does not see, verify or delete the domain; it may have the same name itself', async () => {

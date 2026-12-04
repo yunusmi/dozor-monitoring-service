@@ -15,10 +15,20 @@ companies may confirm the same one, each with its own challenge).
 - Look-up (`verifier.ts`): SSRF-safe. DNS: a TXT query through a fresh c-ares resolver, only compared. File: the HTTP checker of
   `@dozor/checkers` with a public-only policy, port 443, https, no redirects, 1 KiB body, `hideForbiddenNames`; the answer is one word,
   never an address, status, body or error text. Tests: `module.ts` exports `domainsModule(verifier)`.
+- Gate (`gate.ts`): a look-up holds the connection of its request and a row lock for up to the probe time-out (the pipeline opened
+  the transaction already; moving the probe outside it is a foundation follow-up). So before any lock, per process: at most 2
+  look-ups at once, 1 per company, 10 per minute per company, and a cooldown per (company, domain name) that survives deleting and
+  creating the domain again. A refusal is 429 with Retry-After at once, never a queue. The numbers are in `VERIFY_POLICY`.
+- Tests: `domains.test.ts` (names, SSRF of the look-up with fake DNS and dialer, limits), `gate.test.ts` (the gate, and the file
+  look-up end to end through a real local TLS server with a test root: 200 -> checker -> preview -> verified),
+  `domains.integration.ts` (HTTP on a slot database, stand-in verifier).
 - Limits (`limits.ts`): for the checks module (T-166): `enforceUnverifiedDomainLimits(tenant, {host, intervalSeconds,
   existingUnverifiedChecks})` in the transaction of a cloud check change; the count of the other unconfirmed checks is the caller's
   (`isHostVerified`).
 
 Open questions as parameters (one place each): Q-06 limits `UNVERIFIED_DOMAIN_LIMITS` (300 s, 20); Q-67 and coverage `DOMAIN_RULES`
-(no IDN; DNS covers subdomains, a file only its host); `VERIFY_POLICY` (cooldown 30 s, a proof that is gone revokes);
+(no IDN; DNS covers subdomains, a file only its host); `VERIFY_POLICY` (cooldown 30 s, a proof that is gone revokes, 2 at once, 1 per company, 10 per minute per company);
 `PROBE_SETTINGS` (5 s, `denyCidrs` of Dozor itself empty until Q-24); `DOMAINS_MANAGE` (owner and admin); `MAX_DOMAINS` 100.
+
+Known gaps: the gate is per process (several API processes multiply its numbers; the row cooldown holds across them); the DNS TXT
+look-up is tested with a fake transport only.

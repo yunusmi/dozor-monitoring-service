@@ -44,6 +44,8 @@ export interface ProbeSettings {
   readonly denyCidrs: readonly string[];
   readonly dns: DnsTransport;
   readonly dialer: Dialer;
+  /** Certificate authorities of the file look-up: the system ones in the running API, a test root in tests. */
+  readonly trust: ProbeEnv['trust'];
 }
 
 /** At most this many TXT records are compared, each at most this long: a zone cannot make the server compare without end. */
@@ -105,7 +107,7 @@ export class ProbeDomainVerifier implements DomainVerifier {
       policy: createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: [...settings.denyCidrs], ports: [443] }),
       families: [4, 6],
       hideForbiddenNames: true,
-      trust: { kind: 'system' },
+      trust: settings.trust,
     });
   }
 
@@ -138,5 +140,5 @@ export class ProbeDomainVerifier implements DomainVerifier {
 
 /** The verifier of the running API: the resolvers of the machine, real sockets. */
 export function productionVerifier(settings: Pick<ProbeSettings, 'timeoutMs' | 'denyCidrs'>): DomainVerifier {
-  return new ProbeDomainVerifier({ ...settings, dns: nodeDnsTransport, dialer: nodeDialer });
+  return new ProbeDomainVerifier({ ...settings, dns: nodeDnsTransport, dialer: nodeDialer, trust: { kind: 'system' } });
 }

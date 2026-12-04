@@ -5,6 +5,7 @@ import { Controller, Inject } from '@nestjs/common';
 import { ApiError, Ctx, FoundationError, type RequestContext, Route } from '../../app/index.ts';
 import { newChallenge, TXT_PREFIX } from './challenge.ts';
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
+import { PROBE_GATE, type ProbeGate } from './gate.ts';
 import { DOMAIN_RULES, MAX_DOMAIN_LENGTH, parseDomain } from './name.ts';
 import { afterLook, cooldownLeft, VERIFY_POLICY } from './policy.ts';
 import { loadDomain, loadDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
@@ -32,7 +33,10 @@ async function reload(tenant: Tenant, id: string): Promise<StoredDomain> {
 
 @Controller()
 export class DomainsController {
-  constructor(@Inject(DOMAIN_VERIFIER) private readonly verifier: DomainVerifier) {}
+  constructor(
+    @Inject(DOMAIN_VERIFIER) private readonly verifier: DomainVerifier,
+    @Inject(PROBE_GATE) private readonly gate: ProbeGate,
+  ) {}
 
   @Route(domainsList)
   async list(@Ctx() ctx: RequestContext<typeof domainsList>): Promise<unknown> {
@@ -65,19 +69,25 @@ export class DomainsController {
   @Route(domainsVerify)
   async verify(@Ctx() ctx: RequestContext<typeof domainsVerify>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    // The company first (the audit entry names it), then the row: one look at a time per domain, the second waits and sees the first.
-    await shareCompany(tenant);
-    const stored = await loadDomain(tenant, ctx.params.id, 'check');
-    if (stored === null) throw notFound();
-    const wait = cooldownLeft(stored, ctx.now, VERIFY_POLICY);
-    if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
-    const outcome = await this.verifier.verify({ domain: stored.domain, method: stored.method, challenge: stored.challenge });
-    const next = afterLook(stored, outcome, ctx.now, VERIFY_POLICY);
-    const { models, transaction } = tenant;
-    await models.DomainVerification.update({ verifiedAt: next.verifiedAt, lastCheckedAt: next.lastCheckedAt }, { where: { id: stored.id }, transaction });
-    const after = await reload(tenant, stored.id);
-    await ctx.audit.record({ objectType: 'domain', objectId: after.id, before: domainAudit(stored), after: { ...domainAudit(after), outcome } });
-    return { outcome, domain: domainView(after) };
+    // The gate first, before any lock: a look-up holds the connection and the row for up to the probe time-out, so a burst is refused
+    // at once (429), never queued on the pool or on the row (gate.ts).
+    return this.gate.run(tenant.orgId, ctx.now, async (slot) => {
+      // The company (the audit entry names it), then the row: one look at a time per domain across processes, the second sees the first.
+      await shareCompany(tenant);
+      const stored = await loadDomain(tenant, ctx.params.id, 'check');
+      if (stored === null) throw notFound();
+      const wait = cooldownLeft(stored, ctx.now, VERIFY_POLICY);
+      if (wait > 0) throw new ApiError('rate_limited', `the domain was looked at a moment ago, try again in ${String(wait)} seconds`, { headers: { 'retry-after': String(wait) } });
+      // The cooldown of the name: a domain deleted and created again is the same name for the target.
+      slot.claim(stored.domain);
+      const outcome = await this.verifier.verify({ domain: stored.domain, method: stored.method, challenge: stored.challenge });
+      const next = afterLook(stored, outcome, ctx.now, VERIFY_POLICY);
+      const { models, transaction } = tenant;
+      await models.DomainVerification.update({ verifiedAt: next.verifiedAt, lastCheckedAt: next.lastCheckedAt }, { where: { id: stored.id }, transaction });
+      const after = await reload(tenant, stored.id);
+      await ctx.audit.record({ objectType: 'domain', objectId: after.id, before: domainAudit(stored), after: { ...domainAudit(after), outcome } });
+      return { outcome, domain: domainView(after) };
+    });
   }
 
   @Route(domainsDelete)

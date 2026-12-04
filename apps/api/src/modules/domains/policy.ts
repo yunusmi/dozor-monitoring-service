@@ -11,13 +11,25 @@ export interface VerifyPolicy {
    * `unreachable` never changes the state: a DNS or network failure is not an answer of the owner.
    */
   readonly onProofGone: 'revoke' | 'keep';
+  /** Look-ups running at once in one API process (each holds a database connection and a row lock while it runs, gate.ts). */
+  readonly probesAtOnce: number;
+  /** Look-ups of one company running at once in one process. */
+  readonly probesAtOncePerCompany: number;
+  /** Look-ups one company may start per minute in one process (deleting and creating a domain again does not reset it). */
+  readonly probesPerMinutePerCompany: number;
 }
 
-/** PLACEHOLDER (open, not in the spec). */
-export const VERIFY_POLICY: VerifyPolicy = Object.freeze({ cooldownSeconds: 30, onProofGone: 'revoke' });
+/** PLACEHOLDER (open, not in the spec). The concurrency numbers come from the T-086 review (pool of 10 connections). */
+export const VERIFY_POLICY: VerifyPolicy = Object.freeze({
+  cooldownSeconds: 30,
+  onProofGone: 'revoke',
+  probesAtOnce: 2,
+  probesAtOncePerCompany: 1,
+  probesPerMinutePerCompany: 10,
+});
 
 /** The look-up itself (verifier.ts). PLACEHOLDER: `denyCidrs` are the public addresses of Dozor itself, an operator setting (Q-24). */
-export const PROBE_SETTINGS = Object.freeze({ timeoutMs: 5_000, denyCidrs: Object.freeze([] as string[]) });
+export const PROBE_SETTINGS = Object.freeze({ timeoutMs: 5_000, denyCidrs: Object.freeze<string[]>([]) });
 
 function validTime(date: Date, what: string): number {
   const ms = date instanceof Date ? date.getTime() : Number.NaN;

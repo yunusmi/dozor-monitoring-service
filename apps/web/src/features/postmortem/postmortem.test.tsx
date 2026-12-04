@@ -6,7 +6,7 @@ import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/tes
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakePostmortemSource, SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM, type FakeOptions } from './fake';
 import feature from './feature';
-import { clean, exportFileName, parseBlocks, renderInline, safeHref, toMarkdown } from './markdown';
+import { blockCacheSize, clean, exportFileName, parseBlocks, renderInline, safeHref, toMarkdown } from './markdown';
 import { PostmortemView } from './PostmortemPage';
 import { isEditable, mayManage, transitions } from './rules';
 import { EMPTY_SECTIONS, parseContext, parsePostmortem, putBodyIsValid, toPutBody, type PostmortemRecord } from './source';
@@ -441,6 +441,36 @@ describe('text is never HTML', () => {
   it('clean drops invisible and bidi characters and keeps joiners, tabs and line breaks', () => {
     expect(clean('a\u00ADb\u061Cc\u180Ed\uFFF9e\uFFFBf\u{E0041}g\u{E007F}h\u200Bi')).toBe('abcdefghi');
     expect(clean('क\u200Dष \u200C\tx\ny')).toBe('क\u200Dष \u200C\tx\ny');
+  });
+
+  it('clean replaces a lone surrogate with U+FFFD and keeps a whole pair', () => {
+    expect(clean('a\uD83Db')).toBe('a\uFFFDb');
+    expect(clean('a\uDE00b')).toBe('a\uFFFDb');
+    expect(clean('x\uD83D')).toBe('x\uFFFD');
+    expect(clean('\uDE00\uD83D')).toBe('\uFFFD\uFFFD');
+    expect(clean('ok \u{1F600} ok')).toBe('ok \u{1F600} ok');
+  });
+
+  it('a lone surrogate typed into a section or a task is replaced before the save', async () => {
+    const { source } = await mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Редактировать' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /^Что случилось/ }), { target: { value: 'cut \uD83D here' } });
+    fireEvent.change(screen.getByLabelText('Название задачи 2'), { target: { value: 'task \uDE00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.saves).toHaveLength(1); });
+    const sent = source.saves[0]!;
+    expect(sent.sections.summary).toBe('cut \uFFFD here');
+    expect(sent.tasks[1]?.title).toBe('task \uFFFD');
+    expect(JSON.stringify(sent)).not.toMatch(/\\ud83d|\\ude00/i);
+  });
+
+  it('the parsed-text cache is dropped when the page closes', async () => {
+    const { app } = await mount();
+    await screen.findByRole('heading', { level: 1, name: 'Постмортем' });
+    parseBlocks('a text that stays in the cache');
+    expect(blockCacheSize()).toBeGreaterThan(0);
+    app.unmount();
+    expect(blockCacheSize()).toBe(0);
   });
 
   it('a 20 000 character line of "[" is parsed fast', () => {

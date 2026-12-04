@@ -7452,14 +7452,16 @@
         "apps/worker/src/runner/index.ts",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "one place sizes the pool",
         "the prefetch cap uses the runner's real thread count",
         "test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main 15595e0: worker 380/380, tsc 0, lint 0; check-diff OK 2 files"
+      ],
+      "review": "round 1 ACCEPT (minor: no test pins threads to poolSize)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -7716,13 +7718,15 @@
         "packages/contracts/src/protocols.test.ts",
         "infra/agent/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the invariant test fails on a sample with a non-identifier key",
         "the README states which checks read the hosts file and search domains"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main c289ca5: contracts 272/272, tsc 0, lint 0; check-diff OK 2 files"
+      ],
+      "review": "round 1 ACCEPT (minor: README to name dns-transport.ts; walk def.catchall)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

@@ -39,6 +39,12 @@ final class IncidentsStore: ObservableObject {
     /// When the list on screen was loaded; shown as "as of" while a refresh fails.
     @Published private(set) var lastLoadedAt: Date? = nil
     @Published private(set) var isStale: Bool = false
+    /// Open incidents (triggered + acknowledged) as the SERVER counts them, not as far as pages were loaded. Nil until the first
+    /// count. Only requested while `countsOpenOnServer` is on (widgets and watch show a count that must not depend on paging).
+    @Published private(set) var openTotal: Int? = nil
+    var countsOpenOnServer: Bool = false
+    /// Pages followed per status when counting: a bound against a server that never ends a cursor.
+    static let maxCountPages: Int = 20
 
     let source: DozorSource
     let userID: String
@@ -150,12 +156,29 @@ final class IncidentsStore: ObservableObject {
             lastLoadedAt = clock.now()
             isStale = false
             updateAlert()
+            if countsOpenOnServer { await refreshOpenTotal() }
         } catch let error as APIError {
             // A failed refresh keeps what is on screen (offline reading of the last list), marked with its age.
             if incidents.isEmpty { loadState = .failed(error.messageKey) } else { loadState = .loaded; isStale = true }
         } catch {
             if incidents.isEmpty { loadState = .failed("error.generic") } else { loadState = .loaded; isStale = true }
         }
+    }
+
+    /// The open filter as requests: one per open status, followed to the end (bounded). A failed request keeps the last count.
+    func refreshOpenTotal() async {
+        var total: Int = 0
+        for status in [IncidentStatus.triggered, IncidentStatus.acknowledged] {
+            var cursor: String? = nil
+            var pages: Int = 0
+            repeat {
+                guard let page: IncidentPage = try? await source.listIncidents(status: status, cursor: cursor, limit: IncidentLimits.pageLimit) else { return }
+                total += page.items.count
+                cursor = page.nextCursor
+                pages += 1
+            } while cursor != nil && pages < IncidentsStore.maxCountPages
+        }
+        if openTotal != total { openTotal = total }
     }
 
     func loadMore() async {

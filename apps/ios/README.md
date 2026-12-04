@@ -27,7 +27,10 @@ SwiftUI app, iOS 17+, Swift 5.9+, no third-party packages. The Xcode project is 
 | `Features/Services` | M3 services list, M4 service (`ServicesStore`, `ServiceDetailStore`) |
 | `Features/OnCall` | B3 on-call, M6 swap a shift (`OnCallStore`, `SwapViewModel`) |
 | `Features/Profile` | M5 profile and notification switches (`ProfileStore`) |
-| `Tests` | XCTest unit tests |
+| `Pad` | iPad "пульт" (M12), `AdaptiveIncidentsView`, `Pad.strings` (T-104) |
+| `Widgets` | widget extension target `DozorWidgets` (M10), widget data + store, app side `AppExtrasBridge`; own `targets.yml` (T-104) |
+| `Watch` | watchOS app target `DozorWatch` (M11), payloads, iPhone side `PhoneWatchBridge`; own `targets.yml` (T-104) |
+| `Tests` | XCTest unit tests (`DozorTests`); widget and watch logic tests live in `Widgets/Tests` and `Watch/Tests` (`DozorExtrasTests`) |
 
 ## First run (macOS)
 
@@ -35,8 +38,37 @@ SwiftUI app, iOS 17+, Swift 5.9+, no third-party packages. The Xcode project is 
 2. `brew install xcodegen`
 3. `cd apps/ios && xcodegen generate` (creates `Dozor.xcodeproj` and `Core/Resources/Info.plist`; both are generated: do not commit them).
 4. `open Dozor.xcodeproj`
-5. Pick an iPhone simulator (for example iPhone SE (3rd generation), iPhone 15, iPhone 15 Pro Max) and press Run.
+5. Pick an iPhone or iPad simulator (for example iPhone SE (3rd generation), iPhone 15, iPhone 15 Pro Max) and press Run.
    No signing is needed for the simulator. For a device set your team in Signing & Capabilities.
+
+### Widgets, watch and iPad (T-136)
+
+> **PENDING (manual, on the Mac):** none of this has been generated, built or run. The owner builds it.
+
+`project.yml` includes `Widgets/targets.yml` and `Watch/targets.yml`, so `xcodegen generate` makes five targets:
+`Dozor` (iPhone + iPad, family `1,2`), `DozorWidgets` (embedded in the app), `DozorWatch` (watchOS 10, embedded), `DozorTests`, `DozorExtrasTests`.
+
+1. After `xcodegen generate`, open `Dozor.xcodeproj` and build the scheme `Dozor` (it builds the widget and the watch app with it).
+   Extra schemes: `DozorWatch` (run on a watch simulator paired with the iPhone one) and `DozorExtras` (pure logic tests, no host app).
+2. The App Group `group.dev.dozor.app` is in `Core/Resources/Dozor.entitlements` (app) and `Widgets/DozorWidgets.entitlements` (extension).
+   The simulator works without a team. On a device set one team on ALL targets (Signing & Capabilities) and register the group in the Apple account;
+   without the group the app works but the widgets stay empty (a DEBUG log line says so).
+3. The Info.plist of the app gets: iPad orientations, `NSUserActivityTypes = [dev.dozor.incident]` (the watch's "Открыть на iPhone"),
+   and the URL scheme `dozor` (`dozor://services|oncall|incidents` from the widgets; the app opens, no tab routing yet).
+4. Test: `xcodebuild test -project Dozor.xcodeproj -scheme Dozor -destination 'platform=iOS Simulator,name=iPhone 15'` and the same with `-scheme DozorExtras`.
+5. Manual: place the three widgets; take an incident on the watch with the phone app closed (the store is created at session restore, see below);
+   sign out and check that the widgets ask to open the app and the watch says "signed out"; sign in as another person and check that nothing of the first one shows.
+
+Wiring: `SessionManager` owns the incidents store (`incidentsStore(for:)`), enables `AppExtrasBridge.shared` in `AppBootstrap` and attaches it on restore and sign-in
+(`attach` wipes the previous account's data first); sign-out and session expiry call `signedOut()`. `MainTabView` only observes the store.
+The services and on-call stores publish through `WidgetPublishing` with a `PublishGate` (same content is not written again, renewed every 5 / 30 min so the tile does not read as old).
+The on-call tile reads every schedule that lists the person, merges back-to-back shifts (`ExtrasLogic.mergedShifts`) and asks `WidgetLogic.onCallDecision`.
+`IncidentsStore.openTotal` is the server's open count (two status requests), requested while widgets are on.
+
+Wiring tests (`PhoneWatchBridge` outcome mapping, bridge wipe on sign-out and account switch, publish gate, merged shifts) are in `Core/Tests/ExtrasWiringTests.swift` (added to `DozorTests`; `Tests/` is outside T-136's owns).
+
+Known gaps (files outside T-136's `owns`, follow-up): `AppExtrasBridge.publishIncidents` still writes `updatedAt = lastLoadedAt` on every refresh (reloads the timelines each time)
+and counts open incidents from the loaded pages instead of `store.openTotal`; `WatchLogic.ackRefusal` still answers `.failed` (not `.queued`) for an incident that is "mine" only through a queued ack.
 
 ## Backend
 

@@ -219,7 +219,9 @@ describe('parallel guesses (4)', () => {
     const answers = await Promise.all(Array.from({ length: 20 }, (_, i) => post('/api/v1/auth/login', { email, password: `wrong password number ${i}` })));
     const statuses = answers.map((a) => a.status);
     expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(5);
-    expect(statuses.filter((s) => s !== 401 && s !== 423)).toEqual([]);
+    // 423: refused by the lock. 429: refused before auth by the in-flight cap of anonymous callers (T-146, 16 at a time). Both are
+    // refusals; only a 401 was evaluated.
+    expect(statuses.filter((s) => s !== 401 && s !== 423 && s !== 429)).toEqual([]);
     expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).status).toBe(423);
   });
 
@@ -231,7 +233,9 @@ describe('parallel guesses (4)', () => {
     const codes = answers.map((a) => a.body.error?.code);
     // Four answer invalid_code (attempts left 4..1); the fifth evaluated one and every refused one answer account_locked.
     expect(codes.filter((c) => c === 'invalid_code').length).toBeLessThanOrEqual(4);
-    expect(codes.filter((c) => c !== 'invalid_code' && c !== 'account_locked')).toEqual([]);
+    // account_locked: refused by the lock (or the fifth evaluated one). 429 rate_limited: refused before auth by the in-flight cap of
+    // anonymous callers (T-146). Only invalid_code answers come from evaluated codes that left tries.
+    expect(answers.filter((a) => a.status !== 429).map((a) => a.body.error?.code).filter((c) => c !== 'invalid_code' && c !== 'account_locked')).toEqual([]);
     expect((await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, api.now()) })).body.error?.code).toBe('account_locked');
   });
 

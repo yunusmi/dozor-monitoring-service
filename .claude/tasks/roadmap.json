@@ -514,6 +514,31 @@
       "id": "Q-92",
       "status": "open",
       "text": "Should people paged by an escalation policy who cannot see the incident environment (limited members, Q-51) be filtered out? Interim (T-051): only the admin fallback is filtered by environment scope."
+    },
+    {
+      "id": "Q-93",
+      "status": "open",
+      "text": "Heartbeat flapping: the contract says heartbeat checks have no flapping window, but the API stores flap 2 of 3 for them, so two missed fires out of three open an incident (T-191). Should a heartbeat open on the first missed fire (1 of 1), or keep the stored window? Related to Q-35."
+    },
+    {
+      "id": "Q-94",
+      "status": "open",
+      "text": "Agent unavailable incident (T-070): severity (interim warning), which escalation policy pages it (interim the admins copy, like Q-40), one incident per environment (the schema unique index is agent+environment), and the maximum age of a result buffered by the agent (interim 24 h)."
+    },
+    {
+      "id": "Q-95",
+      "status": "open",
+      "text": "secrets.deliver for agents (T-071 review C, T-070): may the cloud send secret values to an agent so agent checks can use passwords/tokens? Interim off: every agent check with a secret ends secret_missing (no_data, never pages)."
+    },
+    {
+      "id": "Q-96",
+      "status": "open",
+      "text": "Outgoing HTTPS proxy for the agent (T-071 review D): should the agent support HTTPS_PROXY for its WSS connection to Dozor (and for checks)? Not implemented."
+    },
+    {
+      "id": "Q-97",
+      "status": "open",
+      "text": "Automatic SSL checks on a service address change (T-200): when the caller may change services but not checks (a services:write-only token, a role without checks.manage), interim the address changes and no SSL check is made, without an error. Alternatives: refuse the change, or create the SSL check anyway as a system action. Also: no SSL check is made when the service has no HTTP check yet, and removing an address keeps its SSL checks."
     }
   ],
   "tasks": [
@@ -2606,7 +2631,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
@@ -6688,7 +6713,8 @@
         "apps/web/src/features/slo/source.ts",
         "packages/contracts/src/slo/index.ts",
         "apps/api/src/modules/slo/slo.test.ts",
-        "apps/web/src/features/slo/slo.test.tsx"
+        "apps/web/src/features/slo/slo.test.tsx",
+        "apps/api/src/modules/slo/slo.integration.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -6874,7 +6900,7 @@
         "apps/worker/src/checks/heartbeat/sweep.ts",
         "apps/worker/src/integration/heartbeat-incidents.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
         "shutdown calls runner.close()",
@@ -7135,7 +7161,7 @@
       "owns": [
         "apps/api/src/modules/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
         "integration test"
@@ -7427,13 +7453,15 @@
       "owns": [
         "apps/worker/src/worker.ts",
         "apps/worker/src/integration/worker.integration.ts",
-        "apps/worker/README.md"
+        "apps/worker/README.md",
+        "apps/worker/src/incidents/README.md"
       ],
       "status": "TODO",
       "acceptance": [
         "a running worker fires due escalation timers",
         "shutdown stops the timer before the databases close",
-        "integration test"
+        "integration test",
+        "src/incidents/README.md: the Not-here line on heartbeat checks is replaced (heartbeat results reach afterResult from the heartbeat sweep since T-191)"
       ],
       "evidence": [],
       "review": null,
@@ -7517,6 +7545,143 @@
         "deleting a confirmed domain re-judges",
         "company lock order kept",
         "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-214",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web contracts boundary red on main (found while checking T-162): features/analytics/source.ts and features/slo/SloDialog.tsx import @dozor/contracts directly since T-153; route them through features/<id>/contract.ts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-153"
+      ],
+      "owns": [
+        "apps/web/src/features/analytics/source.ts",
+        "apps/web/src/features/analytics/contract.ts",
+        "apps/web/src/features/slo/SloDialog.tsx",
+        "apps/web/src/features/slo/contract.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "src/app/api/contracts-boundary.test.ts green",
+        "no behaviour change",
+        "web slo and analytics tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T21:12:41.576Z"
+    },
+    {
+      "id": "T-215",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent results reach the incident engine (found during T-070): the API hands each agent result to the worker over a durable RabbitMQ queue with publisher confirms (pong after confirm); the worker writer de-duplicates on (check, env, agent, at) and calls afterResult in the result transaction",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070",
+        "T-191"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**",
+        "apps/worker/src/results/**",
+        "apps/worker/src/jobs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an agent result that fails opens an incident like a cloud result",
+        "a pong still means durable (confirmed) storage",
+        "a redelivered result is stored once",
+        "broker outage: the agent is not ponged and resends",
+        "integration test API -> broker -> worker -> incident"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-216",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent offline detection survives an API crash (found during T-070): a worker sweep as dozor_system finds agents whose last_seen_at is older than 60 s but still online and runs the offline decision (incident per environment, no_data)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070"
+      ],
+      "owns": [
+        "apps/worker/src/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an agent held by a crashed API process goes offline within about 90 s with one incident per environment",
+        "no double incident when the API and the sweep both judge",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-217",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent protocol follow-ups (found during T-070): contracts invariant test that every ServerToAgent key is an identifier (<= 64 chars, <= 64 keys per object); document the agent name resolution difference (getaddrinfo for data checks vs c-ares for http/ssl/tcp)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070"
+      ],
+      "owns": [
+        "packages/contracts/src/protocols.test.ts",
+        "infra/agent/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the invariant test fails on a sample with a non-identifier key",
+        "the README states which checks read the hosts file and search domains"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-218",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-070"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each item tested",
+        "deleting an agent resolves its offline incidents with a recovery or cancel event per core"
       ],
       "evidence": [],
       "review": null,

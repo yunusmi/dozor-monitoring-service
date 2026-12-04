@@ -1777,7 +1777,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -1785,7 +1785,9 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a5626fa1a1c7a3f33) at 61d1a43; merged e6cc423; checks 95/95, build OK, dist grep 0 fake hits; web lint/typecheck on main OK; full web suite red only in T-138 areas"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2737,14 +2739,16 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "draft, review, published",
         "export",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tracked in T-138"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4938,6 +4942,35 @@
         "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
         "the :empty rule still hides it",
         "shell and incident tests that use the group role still pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-141",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web checks and postmortem: review minors (found during T-040 and T-083)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-040",
+        "T-083"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/postmortem/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "checks outcomeUnknown matches keyIsSettled exactly: an unreadable 4xx (invalid_response, mayHaveBeenApplied false) is a definite refusal with a new key, tested",
+        "the checks race test waits for the test request to start instead of a fixed sleep",
+        "postmortem blockCache is cleared on session reset or company switch, tested",
+        "lone surrogates in postmortem text are replaced or reported before save, tested"
       ],
       "evidence": [],
       "review": null,

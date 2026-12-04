@@ -414,6 +414,11 @@
       "id": "Q-72",
       "status": "open",
       "text": "API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number? (4) rate limits today: 1200/min per address, 600/min per caller; confirm."
+    },
+    {
+      "id": "Q-73",
+      "status": "open",
+      "text": "Sign-up with an existing email (T-036 review): today the web shows \"Could not create an account with this email. Try signing in or resetting your password.\", which confirms that the account exists, while forgot-password and resend hide it. Hide it on sign-up too (always \"check your email\", and the existing owner gets a notice), or keep the clear message? Also: login lockout and rate limit must answer the same for unknown emails (T-030)."
     }
   ],
   "tasks": [
@@ -1138,7 +1143,9 @@
         "packages/database/migrations/0002*",
         "packages/database/seeders/0002*",
         "packages/database/src/client/integration/extension.integration.ts",
-        "packages/database/README.md"
+        "packages/database/README.md",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/models/core/company.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -1701,7 +1708,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1710,7 +1717,9 @@
         "data goes through a source interface: HTTP source typed by packages/contracts auth schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "round-2 fixes aaf1ddc; round 3 review requested"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2293,13 +2302,15 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "live simulation equals the server",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4321,14 +4332,16 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
         "a lint rule (or test) enforces the chosen boundary",
         "keyIsSettled is exported through app/public for features (found during T-132 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a20589587829c0ed1) at 8168441; merged 33a2d66; on main app/api+secrets 160/160; rule per DECISIONS 2026-12-04 (contract.ts adapters); Secret stays in app/api/contracts.ts as intended (shared by checks and secrets)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4494,13 +4507,15 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
         "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
         "kit tests and visual checks green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (af8b54cb4162cfe06) at c67f3ae; merged 2b543dc; ui on main lint/typecheck OK, 560/560"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4541,7 +4556,7 @@
       "priority": "P2",
       "title": "Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063)",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-063",
         "T-013"
@@ -4549,9 +4564,10 @@
       "owns": [
         "packages/contracts/src/policies/**",
         "packages/contracts/src/oncall/**",
-        "packages/core/src/oncall/**"
+        "packages/core/src/oncall/**",
+        "apps/web/src/features/policies/source.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
         "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
@@ -4563,8 +4579,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:07:59.352Z"
     },
     {
       "id": "T-125",
@@ -4742,7 +4758,7 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests",
@@ -4751,7 +4767,10 @@
       ],
       "model": "sonnet",
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-04T12:36:09.539Z"
+      "claimedAt": "2026-12-04T12:36:09.539Z",
+      "evidence": [
+        "round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents)"
+      ]
     },
     {
       "id": "T-132",
@@ -4864,7 +4883,7 @@
         "apps/web/src/features/maintenance/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "maintenance/source.ts comment and contract note say the list returns stored windows (client expands weekly ones), and the list query does not drop weekly windows stored more than 30 days ago",
         "occurrenceAt follows local wall time across DST",
@@ -5030,18 +5049,20 @@
       "owns": [
         "apps/web/src/app/shell/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
         "the :empty rule still hides it",
         "shell and incident tests that use the group role still pass"
       ],
-      "evidence": [],
+      "evidence": [
+        "1510fff+e5c0333; lint/typecheck green; shell+incidents 167/168 (I1 known flake); check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T13:03:36.563Z"
     },
     {
       "id": "T-141",
@@ -5088,7 +5109,7 @@
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
         "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
@@ -5100,8 +5121,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T13:26:50.234Z"
     },
     {
       "id": "T-143",
@@ -5267,14 +5288,16 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/team/fake.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
         "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
         "oncall focus tests pass 3 runs under full-suite load",
         "app/session/fake.ts exports demoEnv(key); audit fake uses it instead of its copy; postmortem fake SAMPLE_ENV_ID and team fake ME come from the shared session fake; status.test explicit 4000 ms waits removed (T-138 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

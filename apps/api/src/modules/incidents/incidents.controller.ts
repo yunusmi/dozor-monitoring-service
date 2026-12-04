@@ -1,0 +1,275 @@
+// Incidents (T-055): list, one incident with its timeline and alerts, ack, resolve, manual escalation, notes, postmortem. See README.md.
+// Reading (`incidents.view`, reach `objects`): viewScope with the environments of the company read in the request; the list filters by
+// it, one incident goes through objectView and is a 404 when not visible. Changing: company KEY SHARE, incident FOR NO KEY UPDATE, a
+// 404 when not visible, canChange / tokenCanChange, then core decides and ONE conditional UPDATE writes it; audited in the same
+// transaction. Idempotency-Key replays are the pipeline's; a repeat without a key is a no-change of core (same answer, nothing written).
+import { Controller, Inject } from '@nestjs/common';
+import {
+  incidentsAck,
+  incidentsEscalate,
+  incidentsGet,
+  incidentsList,
+  incidentsNote,
+  incidentsPostmortemGet,
+  incidentsPostmortemPut,
+  incidentsResolve,
+  MAX_ALERTS,
+} from '@dozor/contracts/incidents';
+import { IncidentStatus, Severity } from '@dozor/contracts/common';
+import type { Incident } from '@dozor/core/incidents';
+import { uuidv7 } from '@dozor/database/client';
+import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
+import { tenantOf } from '../services/access.ts';
+import { companyEnvIds } from '../services/store.ts';
+import { REALTIME, type Realtime } from '../ws/module.ts';
+import { type Actor, assertMayChange, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
+import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
+import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
+import { listIncidents, readAlerts, readEvents, readIncident } from './reads.ts';
+import { eventView, incidentAudit, incidentView, type Row } from './rows.ts';
+
+type Tenant = ReturnType<typeof tenantOf>;
+
+const iso = (value: unknown): string | null => (value instanceof Date ? value.toISOString() : null);
+
+interface Locked {
+  readonly incident: Incident;
+  readonly before: Row;
+  readonly actor: Actor;
+}
+
+@Controller()
+export class IncidentsController {
+  constructor(
+    @Inject(LOGGER) private readonly logger: Logger,
+    @Inject(REALTIME) private readonly realtime: Realtime,
+  ) {}
+
+  @Route(incidentsList)
+  async list(@Ctx() ctx: RequestContext<typeof incidentsList>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const scope = listScope(ctx, await companyEnvIds(tenant));
+    const { query: q } = ctx;
+    const found = await listIncidents(tenant.query, tenant.orgId, {
+      envIds: scope,
+      limit: q.limit,
+      ...(q.cursor === undefined ? {} : { cursor: q.cursor }),
+      ...(q.status === undefined ? {} : { status: q.status }),
+      ...(q.env === undefined ? {} : { env: q.env }),
+      ...(q.service === undefined ? {} : { service: q.service }),
+      ...(q.assignee === undefined ? {} : { assignee: q.assignee }),
+      ...(q.from === undefined ? {} : { from: q.from }),
+    });
+    return { items: found.rows.map(incidentView), next_cursor: found.next };
+  }
+
+  @Route(incidentsGet)
+  async get(@Ctx() ctx: RequestContext<typeof incidentsGet>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    const scope = listScope(ctx, envIds);
+    const { row, shown } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds);
+    const id = String(row['id']);
+    // Per-environment child data goes by objectView().envIds for a limited caller (an incident lies in one environment).
+    const childVisible = scope === null || shown.includes(String(row['env_id']));
+    const events = childVisible ? await readEvents(tenant.query, tenant.orgId, id, ctx.query.events_cursor, ctx.query.events_limit) : { rows: [], next: null };
+    const alerts = childVisible ? await readAlerts(tenant.query, tenant.orgId, id, MAX_ALERTS) : [];
+    return {
+      ...incidentView(row),
+      events: events.rows.map(eventView),
+      events_next_cursor: events.next,
+      alerts: alerts.map((a) => ({ check_id: a['check_id'], first_at: iso(a['first_at']), last_at: iso(a['last_at']), count: a['count'] })),
+    };
+  }
+
+  @Route(incidentsAck)
+  async ack(@Ctx() ctx: RequestContext<typeof incidentsAck>): Promise<unknown> {
+    return this.transition(ctx, 'incidents.ack', (q, orgId, incident, actor, now) => applyAck(q, orgId, incident, userOf(actor), now, uuidv7, actor.eventActorId));
+  }
+
+  @Route(incidentsResolve)
+  async resolve(@Ctx() ctx: RequestContext<typeof incidentsResolve>): Promise<unknown> {
+    return this.transition(ctx, 'incidents.resolve', (q, orgId, incident, actor, now) => applyResolve(q, orgId, incident, actor.eventActorId, now, uuidv7));
+  }
+
+  @Route(incidentsEscalate)
+  async escalate(@Ctx() ctx: RequestContext<typeof incidentsEscalate>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.escalate');
+    const outcome: ManualOutcome = await manualEscalate({
+      query: tenant.query,
+      orgId: tenant.orgId,
+      incidentId: String(before['id']),
+      actorId: actor.eventActorId,
+      now: ctx.now.getTime(),
+      params: INTERIM_MANUAL_PARAMS,
+      newId: uuidv7,
+      // TODO-contracts (reported with T-055): POST /escalate has no body, so the level the person saw (expectLevel) cannot be sent yet.
+      warn: (event, fields) => this.logger.warn(event, fields),
+    });
+    switch (outcome.kind) {
+      case 'escalated':
+      case 'unchanged':
+        return outcome.kind === 'escalated'
+          ? this.answer(ctx, tenant, before, { index: outcome.index, restart: outcome.restart, messages: outcome.messages }, 'incident.escalated')
+          : this.answer(ctx, tenant, before, { unchanged: outcome.reason }, null);
+      case 'not_found':
+        throw incidentNotFound();
+      case 'refused':
+        throw new ApiError('invalid_state', 'the incident cannot be escalated in its state');
+      case 'invalid':
+        return this.broken(outcome.field, tenant.orgId, String(before['id']));
+    }
+  }
+
+  @Route(incidentsNote)
+  async note(@Ctx() ctx: RequestContext<typeof incidentsNote>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.note');
+    const id = uuidv7();
+    const rows = await tenant.query(
+      `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', $4, $5::jsonb)
+        RETURNING id, at, type, actor_id, data`,
+      [tenant.orgId, id, String(before['id']), actor.eventActorId, JSON.stringify({ text: ctx.body.text })],
+    );
+    const row = rows[0];
+    if (row === undefined) throw new FoundationError('an insert returns its row');
+    // The text of a note is the member's: the audit keeps its length, not the text.
+    await ctx.audit.record({ objectType: 'incident', objectId: String(before['id']), envId: String(before['env_id']), after: { note_id: id, length: ctx.body.text.length } });
+    this.realtime.publish(ctx, tenant, { type: 'incident.event', org_id: tenant.orgId, env_id: String(before['env_id']), at: ctx.now.toISOString(), data: { incident_id: String(before['id']), event_id: id, event_type: 'note' } });
+    return eventView(row);
+  }
+
+  @Route(incidentsPostmortemGet)
+  async postmortemGet(@Ctx() ctx: RequestContext<typeof incidentsPostmortemGet>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    listScope(ctx, envIds);
+    const { row } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds);
+    const found = await readPostmortem(tenant.query, tenant.orgId, String(row['id']));
+    if (found === null) throw new ApiError('not_found', 'no postmortem yet');
+    return postmortemView(found);
+  }
+
+  @Route(incidentsPostmortemPut)
+  async postmortemPut(@Ctx() ctx: RequestContext<typeof incidentsPostmortemPut>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { before } = await this.lockedForChange(ctx, tenant, 'postmortems.manage');
+    const { orgId, query } = tenant;
+    const incidentId = String(before['id']);
+    // The incident row is locked: two saves of one postmortem are serialised, so read-then-insert never makes two.
+    const stored = await readPostmortem(query, orgId, incidentId);
+    const body = JSON.stringify(ctx.body.body);
+    const tasks = JSON.stringify(ctx.body.tasks);
+    const rows =
+      stored === null
+        ? await query(
+            `INSERT INTO postmortems (org_id, id, incident_id, status, body, tasks) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb) RETURNING ${PM_COLUMNS}`,
+            [orgId, uuidv7(), incidentId, ctx.body.status, body, tasks],
+          )
+        : await query(`UPDATE postmortems SET status = $3, body = $4::jsonb, tasks = $5::jsonb WHERE org_id = $1 AND id = $2 RETURNING ${PM_COLUMNS}`, [
+            orgId,
+            String(stored['id']),
+            ctx.body.status,
+            body,
+            tasks,
+          ]);
+    const saved = rows[0];
+    if (saved === undefined) throw new FoundationError('a postmortem write returns its row');
+    const snapshot = postmortemAudit;
+    await ctx.audit.record({ objectType: 'postmortem', objectId: String(saved['id']), envId: String(before['env_id']), before: stored === null ? null : snapshot(stored), after: snapshot(saved) });
+    return postmortemView(saved);
+  }
+
+  // ---- helpers ------------------------------------------------------------------------------------------------------------
+
+  /** A stored incident the caller sees, else a 404 (as if it did not exist); `shown`: objectView().envIds. */
+  private async seen(ctx: RequestContext, tenant: Tenant, id: string, envIds: readonly string[]): Promise<{ row: Row; shown: readonly string[] }> {
+    const row = await readIncident(tenant.query, tenant.orgId, id);
+    if (row === null) throw incidentNotFound();
+    const place = await placeOf(tenant.query, tenant.orgId, String(row['env_id']), typeof row['root_service_id'] === 'string' ? row['root_service_id'] : null);
+    const view = seeIncident(ctx, place, envIds);
+    if (!view.visible) throw incidentNotFound();
+    return { row, shown: view.envIds };
+  }
+
+  /** Locks (company KEY SHARE, incident FOR NO KEY UPDATE), then seeing (404) and changing (canChange) the stored incident. */
+  private async lockedForChange(ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve | typeof incidentsEscalate | typeof incidentsNote | typeof incidentsPostmortemPut>, tenant: Tenant, action: IncidentAction): Promise<Locked> {
+    const id = ctx.params.id.toLowerCase();
+    if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
+    const envIds = await companyEnvIds(tenant);
+    assertScopeAlive(ctx, envIds);
+    const locked = await lockIncident(tenant.query, tenant.orgId, id);
+    if (locked === null) throw incidentNotFound();
+    const before = await readIncident(tenant.query, tenant.orgId, id);
+    if (before === null) throw incidentNotFound();
+    const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
+    if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
+    const actor = await assertMayChange(ctx, action, place, envIds);
+    return { incident: locked.incident, before, actor };
+  }
+
+  private async transition(
+    ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve>,
+    action: 'incidents.ack' | 'incidents.resolve',
+    decide: (q: Query, orgId: string, incident: Incident, actor: Actor, now: number) => Promise<ActionOutcome>,
+  ): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, action);
+    const outcome = await decide(tenant.query, tenant.orgId, incident, actor, ctx.now.getTime());
+    switch (outcome.kind) {
+      case 'changed':
+      case 'unchanged':
+        return outcome.kind === 'unchanged'
+          ? this.answer(ctx, tenant, before, { unchanged: 'already_applied' }, null)
+          : this.answer(ctx, tenant, before, {}, action === 'incidents.ack' ? 'incident.acked' : 'incident.resolved');
+      case 'refused':
+        throw new ApiError('invalid_state', action === 'incidents.ack' ? 'a resolved incident cannot be acknowledged' : 'the incident cannot be resolved in its state');
+      case 'invalid':
+        return this.broken(outcome.field, tenant.orgId, String(before['id']));
+    }
+  }
+
+  /** The incident after the change, audited (a repeat is audited too: the pipeline demands an entry, its diff is empty). */
+  private async answer(ctx: RequestContext, tenant: Tenant, before: Row, extra: Readonly<Record<string, unknown>>, published: 'incident.acked' | 'incident.resolved' | 'incident.escalated' | null): Promise<unknown> {
+    const after = await readIncident(tenant.query, tenant.orgId, String(before['id']));
+    if (after === null) throw new FoundationError('a locked incident is still there');
+    await ctx.audit.record({ objectType: 'incident', objectId: String(before['id']), envId: String(before['env_id']), before: incidentAudit(before), after: { ...incidentAudit(after), ...extra } });
+    // Clients refresh on the event (sent after COMMIT by the ws module); a repeat that changed nothing publishes nothing.
+    if (published !== null) {
+      const data = { incident_id: String(after['id']), number: Number(after['number']), status: IncidentStatus.parse(after['status']), severity: Severity.parse(after['severity']) };
+      this.realtime.publish(ctx, tenant, { type: published, org_id: tenant.orgId, env_id: String(after['env_id']), at: ctx.now.toISOString(), data } as const);
+    }
+    return incidentView(after);
+  }
+
+  /** A stored row or policy copy core cannot use: a server fault, logged without values, and the request rolls back. */
+  private broken(field: string, orgId: string, incidentId: string): never {
+    // Keys only (the worker logs orgId, incidentId and the field): never a value of the row or of the policy copy.
+    const error = new FoundationError(`incident input is invalid: field=${field} orgId=${orgId} incidentId=${incidentId}`);
+    this.logger.error('incident.invalid', error);
+    throw error;
+  }
+}
+
+const PM_COLUMNS = 'id, incident_id, status, body, tasks, updated_at';
+
+async function readPostmortem(query: Query, orgId: string, incidentId: string): Promise<Row | null> {
+  const rows = await query(`SELECT ${PM_COLUMNS} FROM postmortems WHERE org_id = $1 AND incident_id = $2`, [orgId, incidentId]);
+  return rows[0] ?? null;
+}
+
+/** The audit of a postmortem keeps its status and the sizes of its texts, never the texts (as notes keep only their length). */
+export function postmortemAudit(row: Row): Record<string, unknown> {
+  const body = row['body'];
+  const sections: Record<string, number> = {};
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+    for (const [key, value] of Object.entries(body)) if (typeof value === 'string') sections[key] = value.length;
+  }
+  const tasks = row['tasks'];
+  return { status: row['status'], section_lengths: sections, tasks: Array.isArray(tasks) ? tasks.length : 0 };
+}
+
+function postmortemView(row: Row): Record<string, unknown> {
+  return { id: row['id'], incident_id: row['incident_id'], status: row['status'], body: row['body'], tasks: row['tasks'], updated_at: iso(row['updated_at']) };
+}

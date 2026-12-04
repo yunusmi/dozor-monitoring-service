@@ -574,6 +574,11 @@
       "id": "Q-104",
       "status": "open",
       "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all."
+    },
+    {
+      "id": "Q-105",
+      "status": "open",
+      "text": "Engine throughput target (T-222): 500 openings take about 64 s on the dev stand (was 96 s); the floor on this stand is about 15-20 s (each opening holds the company lock for 3 round trips plus a commit fsync; both locations of a check serialise on the check_due row). Options: (a) SET LOCAL synchronous_commit = off for result writes (faster, but a server crash can lose an acknowledged result), (b) accept a lower target on the dev stand and measure on production-like hardware, (c) more writers / different batching. Which target and which durability trade-off?"
     }
   ],
   "tasks": [
@@ -2284,7 +2289,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
@@ -2299,8 +2304,10 @@
         "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)",
         "manual escalation from the API behaves exactly like the worker Escalator.manual of T-051 (shared code in a package, or the same rules with shared tests); the T-057 screens work against the real endpoints"
       ],
-      "evidence": [],
-      "review": "round 1: token ack violates incidents_acked_by_fkey (409); list vs GET disagree on service_envs; empty-scope member gets 404 on writes not env_scope_denied; refused token answered invalid_state; eventsStatement differs (RETURNING id), stale rows.test.ts comment; wrong file ref; ack/resolve drop notified events silently; invalid log lacks ids; postmortem audit stores full text; 200 ms sleep",
+      "evidence": [
+        "merged main d2f6adc: api 678/678, lint 0, tsc only the known copy.ts error (T-200); incidents integration 15/15 on dozor_t055; check-diff OK 10 files; rest of the module in T-232..T-235, T-237, T-239, T-240"
+      ],
+      "review": "subset; round 1 CHANGES_REQUESTED (token ack FK 409, list vs GET, empty scope writes, refused token error, statements, audit text, sleep); round 2 ACCEPT (minors to T-248)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -3195,7 +3202,7 @@
         "apps/api/src/modules/status/**",
         "apps/api/src/modules/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "cache 30 s",
         "double opt-in",
@@ -3213,8 +3220,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:36:23.606Z"
     },
     {
       "id": "T-091",
@@ -6512,7 +6519,11 @@
         "apps/api/src/modules/analytics/**",
         "packages/database/migrations/0003-04-*",
         "packages/database/src/models/core/recorded.ts",
-        "apps/worker/src/janitor/**"
+        "apps/worker/src/janitor/**",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/client/integration/constraints.integration.ts",
+        "packages/database/src/models/core/access-loaders.ts",
+        "apps/api/src/modules/ws/access.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -7768,7 +7779,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each item tested",
         "deleting an agent resolves its offline incidents with a recovery or cancel event per core",
@@ -7778,9 +7789,9 @@
         "m4: detached() uses a latin1 path for one-byte strings or documents the doubled memory"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: budget pause up to 60 s outlasts the agent pong timeout (30 s) -> reconnect churn and budget reset; global pause stalls every session incl. quiet ones (one tenant can trigger it); keepSeen hides a dead agent during an unbounded global pause; minors: heap-relative marks, delete path AgentIncidentConflict -> 500, runNow rebuild sharing, tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:29.264Z"
     },
@@ -7871,7 +7882,11 @@
         "apps/worker/src/config.test.ts",
         "apps/worker/.env.example",
         "apps/worker/README.md",
-        "packages/database/migrations/0003-2*"
+        "packages/database/migrations/0003-2*",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "packages/database/src/models/ops/recorded.ts",
+        "apps/worker/src/notifier/core/params.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -7913,9 +7928,9 @@
         "no change to verdicts (all engine integration tests green)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: decision context repeats ctx per open incident (O(open x ctx) JSON per round; use a part discriminator); dead store methods; check row age comment; storeResultOnce failure not marked engine.failed; fedOf non-empty test; evidence of full worker integration",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:23.221Z"
     },
@@ -7939,9 +7954,9 @@
         "existing migrations still pass up/down/up"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: per-step test leaves the slot half-migrated on failure (no cleanup); stripping attnum hides column order; minors: dump gaps (enum labels, sequences, function attributes, comments, domains, Timescale policies) -> T-257; fixture gaps; one Sequelize per call",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:27:19.956Z"
     },
@@ -8079,9 +8094,10 @@
       "owns": [
         "apps/web/src/app/api/errors.ts",
         "apps/web/src/app/api/client.ts",
-        "apps/web/src/app/api/client.test.ts"
+        "apps/web/src/app/api/client.test.ts",
+        "apps/web/src/features/auth/fake.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ApiError carries headers (Headers) from the failed response",
         "the MFA card shows tries left against the real API shape",
@@ -8223,7 +8239,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "manual creation behaves like an engine opening (shared vectors with the worker)",
         "grouped incidents follow the spec on root resolve",
@@ -8233,8 +8249,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:36:18.194Z"
     },
     {
       "id": "T-234",
@@ -8340,13 +8356,15 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/worker.ts",
         "apps/worker/src/agents/sweep.ts",
-        "apps/api/src/modules/agents/incidents.ts"
+        "apps/api/src/modules/agents/incidents.ts",
+        "apps/api/src/modules/agents/agents.controller.ts"
       ],
       "acceptance": [
         "every listed reader ignores archived environments with a test each",
         "the worker neither schedules checks nor opens incidents in an archived environment",
         "the T-177 janitor runs from worker.ts on the scheduler instance",
-        "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)"
+        "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)",
+        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)"
       ]
     },
     {
@@ -8539,7 +8557,15 @@
         "apps/worker/src/notifier/core/load.ts",
         "apps/worker/src/escalation/timer.ts",
         "apps/worker/src/escalation/timer.test.ts",
-        "apps/worker/src/incidents/notifications.test.ts"
+        "apps/worker/src/incidents/notifications.test.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/webhook/webhook.ts",
+        "apps/worker/src/notifier/webhook/webhook.test.ts",
+        "apps/worker/src/escalation/escalator.ts",
+        "apps/worker/src/escalation/escalator.test.ts",
+        "apps/worker/src/incidents/notifications.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -8803,6 +8829,84 @@
         "consistent with T-030 verify-email precedence",
         "test",
         "no enumeration"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-255",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Tenant scope costs fewer round trips (found during T-222): the database scope sends BEGIN+context in one round trip, verify with COMMIT, DISCARD ALL without waiting; about 3 of 8-11 round trips per engine write",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "packages/database/src/client/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "same isolation guarantees (RLS context verified before commit)",
+        "statement-count test",
+        "all database, api and worker integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-256",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Index for resolved check incidents (found during T-222): CREATE INDEX incidents_check_resolved_idx ON incidents (org_id, root_check_id, env_id, closed_round_at) WHERE kind = 'check' AND status = 'resolved'",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-7*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration with catalog",
+        "EXPLAIN shows the index used by the engine read"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-257",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration that changes only those is invisible to the step test and the catalog check",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-223"
+      ],
+      "owns": [
+        "packages/database/src/client/catalog.ts",
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each kind printed and normalised",
+        "fixture per kind in the step test",
+        "existing recorded hashes updated deliberately"
       ],
       "evidence": [],
       "review": null,

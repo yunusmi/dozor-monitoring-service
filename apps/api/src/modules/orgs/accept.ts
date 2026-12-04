@@ -3,6 +3,7 @@
 // and the session are the sign-up's (T-030): `POST /invites/{token}/accept` is bound once those exist (see README.md of this module).
 //
 // In ONE transaction:
+//   0. the company row is locked NO KEY UPDATE (the order of invite creation and of an environment archive);
 //   1. the invite row is locked; the account must have exactly the invited address (the address is not editable, BUSINESS_LOGIC 1);
 //   2. the sender's membership of NOW is read with a share lock (Q-51): an invite is not usable after its sender lost the right to
 //      invite, and the sender cannot lose it between this check and the write;
@@ -44,6 +45,10 @@ export async function acceptInvite(
   record: RecordAudit,
 ): Promise<AcceptedInvite> {
   const { models, transaction, orgId } = scope;
+  // The company row first, NO KEY UPDATE, as the creation of invites and the archive of an environment take it (T-032 review I5): an
+  // archive reads the invites FOR SHARE after it locked an environment, and an acceptance locks the environments of its scope FOR SHARE
+  // after its invite; without one row both take first they could wait for each other.
+  await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
   const invite = await models.Invite.findOne({ where: { id: inviteId }, lock: transaction.LOCK.UPDATE, transaction });
   if (invite === null) throw noInvite();
   const account = await models.User.findOne({ where: { id: userId }, attributes: ['id', 'email'], transaction });

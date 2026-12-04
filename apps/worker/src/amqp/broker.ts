@@ -27,9 +27,15 @@ export interface BrokerOptions {
   readonly backoff?: BackoffOptions;
   readonly random?: () => number;
   readonly connect?: (url: string, socketOptions: object) => Promise<ChannelModel>;
-  /** A publish whose confirms do not all arrive within this time fails (a blocked broker never hangs a caller). Default 10 s. */
+  /** A publish whose confirms do not all arrive within this time fails (a blocked broker never hangs a caller). Default 5 s. */
   readonly confirmTimeoutMs?: number;
 }
+
+/**
+ * Must stay shorter than the scheduler's claim scope (10 s): a blocked broker then fails the publish, with one warning, before the
+ * scope times out, instead of the scope's timeout stacking on top of the pending publish at every tick.
+ */
+export const DEFAULT_CONFIRM_TIMEOUT_MS = 5_000;
 
 const HEARTBEAT_S = 15;
 
@@ -84,7 +90,7 @@ export class Broker {
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(
         () => reject(new BrokerUnavailableError('the broker did not confirm in time')),
-        this.#options.confirmTimeoutMs ?? 10_000,
+        this.#options.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS,
       );
     });
     try {

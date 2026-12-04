@@ -34,6 +34,11 @@ export function delayTier(delayMs: number): DelayTier {
   return DELAY_TIERS_MS.find((tier) => tier >= delayMs) ?? 60_000;
 }
 
+/** The longest tier that is not longer than `budgetMs` (a deferral that must not overshoot a deadline), at least the shortest tier. */
+export function delayTierWithin(budgetMs: number): DelayTier {
+  return [...DELAY_TIERS_MS].reverse().find((tier) => tier <= budgetMs) ?? DELAY_TIERS_MS[0];
+}
+
 export const DEAD_QUEUE = 'dozor.run.dead';
 
 export const runQueue = (location: string): string => `${RUN_EXCHANGE}.${location}`;

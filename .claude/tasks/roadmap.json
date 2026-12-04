@@ -6212,7 +6212,7 @@
         "packages/database/src/models/core/**",
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration, up-down-up on a disposable DB (skill database-migration)",
         "backfill or lazy fill decided and recorded",
@@ -6221,8 +6221,10 @@
         "the readCaBundle double parse goes",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "database integration 196/196 on fresh slots dozor_t169d/e; catalog line counts 1576/1575/1574 up/down; catalog check clean; database unit 536/536; lint OK; check-diff OK 10 files"
+      ],
+      "review": "round 1 (opus): ACCEPT (evidence gap: DB integration); round 2 delta (sonnet): ACCEPT - partial index secret_values_not_after_idx correct, reversible, serves the CA expiry warning",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -7836,6 +7838,32 @@
         "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
         "the T-194 load test meets the 10 s bound for 500 checks on the dev stand or the report explains the remaining gap with numbers",
         "no change to verdicts (all engine integration tests green)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-223",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Migration step test compares catalog contents, not line counts (found during T-169): a column-only migration leaves the dump line count unchanged because Postgres keeps dropped-column entries",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-169"
+      ],
+      "owns": [
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the step test compares a normalised dump (hash or diff) per step",
+        "a column-only migration passes without an artificial catalog change",
+        "existing migrations still pass up/down/up"
       ],
       "evidence": [],
       "review": null,

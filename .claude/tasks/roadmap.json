@@ -4995,14 +4995,16 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "checks outcomeUnknown matches keyIsSettled exactly: an unreadable 4xx (invalid_response, mayHaveBeenApplied false) is a definite refusal with a new key, tested",
         "the checks race test waits for the test request to start instead of a fixed sleep",
         "postmortem blockCache is cleared on session reset or company switch, tested",
         "lone surrogates in postmortem text are replaced or reported before save, tested"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -7325,6 +7325,34 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-208",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-191",
+        "T-195"
+      ],
+      "owns": [
+        "apps/worker/src/runner/index.ts",
+        "apps/worker/src/main.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one place sizes the pool",
+        "the prefetch cap uses the runner's real thread count",
+        "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

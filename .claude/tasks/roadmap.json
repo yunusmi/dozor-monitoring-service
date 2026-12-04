@@ -5679,7 +5679,7 @@
         "apps/api/src/modules/secrets/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
@@ -5687,7 +5687,9 @@
         "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B) -> moved to T-169 (needs a migration)",
         "secrets routes drop the route-level action now carried by the descriptors (T-144)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae5cc02c16c53baa7); merged b744294; after main merge api 277/277, contracts 253/253, tc clean; checkers 3187/3187 (implementer); check-diff OK 7 files; item 4 moved to T-169"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5922,7 +5924,7 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/audit/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens authenticator implements reread (loadTokenAccess with the given lock, then tokenRights)",
         "handlers stop re-reading the token themselves",
@@ -5930,7 +5932,9 @@
         "tokens and audit routes drop the route-level action where the descriptor has it",
         "orgsUsage descriptor keeps or moves its action"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae2afba48d1aa4f25), minors fixed in 7036d19; merged 6b41c50; after main merge api 275/275, tc clean; integration 97/97 on t150 (implementer); check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

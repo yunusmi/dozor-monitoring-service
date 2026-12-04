@@ -1924,14 +1924,14 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "prototype 2 behaviour: http:// rejected, next blocked until one check passes, agent can be skipped"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: onboarding checks use one location min_locations 1 (BUSINESS_LOGIC 4.2 wants 2); internal suffixes (.local .internal .home.arpa .lan .cluster.local ...) reach the cloud probe; row with service but no check stays editable and stuck; maybe outcome lets O2/O4 create a second company/agent; agent polling unbounded; no focus on step change; anti-duplicate paths untested; minors",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T22:14:33.195Z"
     },
@@ -8007,13 +8007,15 @@
         "apps/worker/src/checks/heartbeat/evaluate.ts",
         "apps/worker/src/checks/heartbeat/evaluate.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
         "unit test with a ping just after fire L and a /fail 10 s later"
       ],
-      "evidence": [],
-      "review": "round 1: the lastFire+1 bump also fires for a stale /fail older than lastFire (new early round after an old fail); the dedup test cannot fail without the fix; pin exact L+1 and add the next-grid boundary",
+      "evidence": [
+        "merged main 7176126: worker 384/384, tsc 0, lint 0; heartbeat integration 11/11 on t226; check-diff OK 2 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (stale /fail bump, weak tests); round 2 ACCEPT (minor: no test pins failAt == lastFire)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

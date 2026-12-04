@@ -5608,7 +5608,9 @@
       ],
       "owns": [
         "packages/contracts/src/policies/**",
-        "packages/core/src/oncall/**"
+        "packages/core/src/oncall/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/web/src/features/policies/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

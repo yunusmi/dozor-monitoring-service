@@ -139,6 +139,7 @@
 | T-223 | Migration step test compares catalog contents, not line counts (found during T-169): a column-only migration leaves the dump line count unchanged because Postgres keeps dropped-column entries | backend | T-169 | ⬜ TODO |  |  |
 | T-224 | Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code… | frontend | T-162 | ⬜ TODO |  |  |
 | T-225 | Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword m… | backend | T-162 | ⬜ TODO |  |  |
+| T-226 | Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 3… | backend | T-191 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

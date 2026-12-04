@@ -7940,6 +7940,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-226",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 30 s of L, so the judged ok refuses the fail and the engine makes no round",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-191"
+      ],
+      "owns": [
+        "apps/worker/src/checks/heartbeat/evaluate.ts",
+        "apps/worker/src/checks/heartbeat/evaluate.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
+        "unit test with a ping just after fire L and a /fail 10 s later"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

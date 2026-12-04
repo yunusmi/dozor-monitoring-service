@@ -4,9 +4,11 @@
 // (WsAdapter) is installed by the foundation in createApi.
 import type { IncomingMessage } from 'node:http';
 import { Inject, type OnModuleDestroy, type Type } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
 import { type OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
 import { addressKey, CLOCK, type Clock, LIMITERS, type RequestLimiters } from '../../app/index.ts';
 import { authRequestOfUpgrade } from './access.ts';
+import { trustOf, upgradeAddress } from './address.ts';
 import type { WsClient } from './connection.ts';
 import type { RealtimeHub } from './hub.ts';
 import { CLOSE, type RealtimeOptions } from './protocol.ts';
@@ -22,11 +24,14 @@ export function defineGateway(options: RealtimeOptions): Type<unknown> {
       @Inject(HUB) private readonly hub: RealtimeHub,
       @Inject(LIMITERS) private readonly limiters: RequestLimiters,
       @Inject(CLOCK) private readonly clock: Clock,
+      @Inject(HttpAdapterHost) private readonly adapterHost: HttpAdapterHost,
     ) {}
 
     handleConnection(client: WsClient, request: IncomingMessage): void {
-      // The address limit of HTTP (Express middleware does not see upgrades): one connection is one request of the address.
-      if (this.limiters.address.hit(addressKey(request.socket.remoteAddress), this.clock().getTime()) !== null) {
+      // The address limit of HTTP (Express middleware does not see upgrades): one connection is one request of the address, and the
+      // address is the one of HTTP: behind TRUSTED_PROXIES the forwarded client, else the socket's (address.ts).
+      const trust = trustOf(this.adapterHost.httpAdapter.getInstance());
+      if (this.limiters.address.hit(addressKey(upgradeAddress(request, trust)), this.clock().getTime()) !== null) {
         client.close(CLOSE.tryLater);
         return;
       }

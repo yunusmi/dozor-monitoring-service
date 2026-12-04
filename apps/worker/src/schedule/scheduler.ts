@@ -31,9 +31,12 @@ export interface SchedulerOptions {
   /** How often checks without a due row are looked for (an anti-join over all checks: not on every tick). */
   readonly seedEveryMs?: number;
   readonly tickMs?: number;
-  /** Time limit of one claim transaction. */
+  /** Time limit of one claim transaction. Must stay above the broker's publisher confirm timeout (DEFAULT_CONFIRM_TIMEOUT_MS, 5 s). */
   readonly scopeTimeoutMs?: number;
 }
+
+/** Default claim scope; longer than the broker's confirm timeout, so a blocked broker fails the publish (one warning) before the scope does. */
+export const DEFAULT_SCOPE_TIMEOUT_MS = 10_000;
 
 export interface TickReport {
   readonly seeded: number;
@@ -112,7 +115,7 @@ export class Scheduler {
     this.#maxBatches = options.maxBatchesPerTick ?? 20;
     this.#seedBatch = options.seedBatchSize ?? 500;
     this.#tickMs = options.tickMs ?? 1_000;
-    this.#scopeTimeoutMs = options.scopeTimeoutMs ?? 10_000;
+    this.#scopeTimeoutMs = options.scopeTimeoutMs ?? DEFAULT_SCOPE_TIMEOUT_MS;
     this.#seedEveryMs = options.seedEveryMs ?? 10_000;
   }
 

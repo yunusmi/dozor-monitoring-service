@@ -85,17 +85,40 @@ invalidation hints, not a log: each carries `at`, the client refetches what it s
 each event batch, so a late or missing event costs staleness until the next event of the object or the next reconnect. No consumer may
 treat the stream as complete or ordered (open question below: a per-object version).
 
-## Feeding from the worker (T-035) and several API instances
+## Feeding from the worker (T-035, T-172) and several API instances
 
-Today the bus (`bus.ts`) is in-process: events produced in this API process reach the connections of this process. Plan:
+The bus (`bus.ts`) is in-process: events produced in this API process reach the connections of this process. The relay (`relay.ts`,
+T-172) brings in what other processes publish:
 
 1. The worker writes check results, incidents and escalations with an **outbox row in the same transaction** (event JSON, org_id).
-2. The outbox relay publishes committed rows to a RabbitMQ topic exchange `dozor.realtime`, routing key `<org_id>`, persistent
-   messages; the payload is the `WsServerEvent` (or the `access` / `session` messages of `BusMessage`).
-3. Every API instance binds an exclusive auto-delete queue to the exchange (`#`, or per subscribed company later) and calls
-   `bus.publish(message)` for each one after validating it with `WsServerEvent` (a broken message is dropped and counted).
-4. API-side `publish` goes through the same exchange (the `REALTIME_BUS` provider in `module.ts` is the one place to swap), so a
-   connection on instance B sees a change committed on instance A. Delivery stays at-most-once: clients refetch on every reconnect.
+2. The outbox relay of the worker publishes committed rows to the RabbitMQ topic exchange **`dozor.realtime`** (durable), persistent
+   messages. Routing keys: `event.<org_id>`, `access.<org_id>`, `session`. **No worker publisher exists yet** (T-035 publishes only
+   on `dozor.run*`): the names, routing keys and the body below are defined here, for the worker task that writes the publisher.
+3. Every API instance runs a `RealtimeRelay`: an exclusive, auto-delete, server-named queue bound to `#`, consumed with manual ack
+   (prefetch 200), each message passed to the in-process bus. The relay starts with the application (in the background, it never
+   blocks the start), reconnects with backoff (250 ms .. 30 s, jittered) and declares everything again on every connection, and
+   `app.close()` stops it (consumer cancelled, connection closed). It runs only when `AMQP_URL` is set (or `defineWsModule(options,
+   { url })` is given); without it the API is one process and the bus stays in-process.
+4. Body (JSON, at most 16 KiB, snake_case like the contracts, strict: an unknown field anywhere drops the message):
+   - `{"kind":"event","event":<WsServerEvent>}`
+   - `{"kind":"access","org_id":"<uuid>","user_id":"<uuid>|null"}`
+   - `{"kind":"session","user_id":"<uuid>"}`
+
+   The routing key must agree with the body (`event.<org_id>` / `access.<org_id>` with the body's company, `session` exactly), else
+   the message is dropped as `routing_mismatch`. **The worker must send lower-case ids inside `data` too**: only the ids of the
+   envelope (`org_id`, `env_id`) are lower-cased by the relay.
+
+   Events are validated by the contract and every id of the envelope is lower-cased, exactly as `publishCommitted` does; access and
+   session ids are lower-cased too. A message that fails (too large, not JSON, wrong shape, unknown field) is acked and dropped, and
+   counted per code and logged as `ws.relay_message_dropped {name, code, count}` at most once per code per minute (`too_large`, `not_json`, `invalid`, `unknown_field`, `routing_mismatch`): never its content. The connect has a 10 s socket timeout, the heartbeat (15 s) goes in the URL query, and `stop` waits at most 2 s for a connect in flight (a late connection closes itself).
+5. API-side `publish` stays on the in-process bus for now: a connection on instance B does not yet see a change committed on instance A
+   through the API (only worker facts are relayed). Sending API facts through the exchange as well (`REALTIME_BUS` is the one place to
+   swap) needs the exchange to carry them without echo to their own instance; not done. Delivery stays at-most-once: clients refetch
+   on every reconnect.
+
+Addresses: an upgrade does not pass Express, so the gateway applies the address limit itself with the rule of HTTP (`address.ts`): the
+socket address, and only behind `TRUSTED_PROXIES` (the `trust proxy` of the app) the nearest address of `X-Forwarded-For` that is not
+a trusted proxy, then `addressKey`. The gateway does not log addresses.
 
 ## Requests to other tasks
 
@@ -114,6 +137,6 @@ Today the bus (`bus.ts`) is in-process: events produced in this API process reac
 ## Follow-ups
 
 - Configurable allowed origins (Q-75, above).
-- A cap of open sockets per client address. It needs the real client address behind proxies (trusted proxies, T-146); today the
-  address limit counts upgrades per window, not open sockets.
+- A cap of open sockets per client address. The client address behind proxies exists now (`address.ts`); the address limit still
+  counts upgrades per window, not open sockets.
 - Close codes 4401/4403/4408 are not in the contracts or API.md yet (the web client assumes 4401/4403, Q-46).

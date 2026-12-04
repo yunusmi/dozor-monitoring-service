@@ -52,7 +52,9 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
   is dropped.
 - **Reconnect** (`src/amqp/broker.ts`): backoff with jitter, topology, publisher channel and consumers come back on every reconnect.
 - **Heartbeat sweep** (`src/checks/heartbeat/sweep.ts`, T-171): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), in the
-  same process; it writes heartbeat results (location `heartbeat`, `round_at` = the fire instant, one row per enabled environment).
+  same process; it writes heartbeat results (location `heartbeat`, `round_at` = the fire instant, one row per enabled environment)
+  and gives each to the incident engine (`afterResult`, oldest round first) in the same transaction, under the due row lock, with
+  the conflict retry of the result writer; an engine error that repeats drops that evaluation (`incident.engine_gave_up`).
   A stop waits for its tick in progress (bounded only by the hard limit of the shutdown; a check claimed and not evaluated is due
   again after its 60 s lease).
 - **Runs in flight** (T-171 review N1): the consumer's prefetch per location is capped at `threads / locations`, where `threads` is the
@@ -78,7 +80,9 @@ shutdown. Isolation, memory budget, secrets and the heartbeat evaluation: [src/r
 
 - Rounds (`check_rounds` with expected locations and deadline) are created by the incident engine, see
   [src/incidents/README.md](src/incidents/README.md): dozor_system cannot insert them, the scheduler only sets `round_at`. A
-  heartbeat round must wait until `fire + grace + 65 s` (core `heartbeatRoundDeadline`: settle time and sweep margin), so the missed
-  result of the heartbeat sweep is judged before the round would go blind. **Open:** the heartbeat sweep does not call the engine
-  yet and the engine expects no `heartbeat` location (`src/incidents/rounds.ts`), so heartbeat results open no incident so far.
+  heartbeat round expects the one location `heartbeat` (agent-like: no quorum, it confirms alone) and waits until
+  `fire + grace + 65 s` (core `heartbeatRoundDeadline`: settle time and sweep margin), so the missed result of the heartbeat sweep
+  is judged before the round would go blind. A heartbeat whose config has no valid grace gets no round
+  (`incident.heartbeat_round_refused`, error level). The flapping guard uses the check's stored `flap_n`/`flap_m` (the API stores
+  2 of 3 for heartbeats, so two missed fires of three open an incident).
 - Agent locations (`agent:<id>`, run through the agent gateway) are not scheduled here.

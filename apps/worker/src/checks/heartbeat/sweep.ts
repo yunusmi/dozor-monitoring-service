@@ -8,9 +8,15 @@
 //     fire, at the latest the check's interval).
 // Every check is evaluated on its own: a throw of one is caught, logged and written as a no_data result of that check (in a scope of
 // its own), the others go on. Clock: the database's (signals are stamped by it).
+// Incidents (T-191): every result written is given to the incident engine (afterResult, per environment, oldest round first) in the
+// SAME transaction, under the due row lock, like the result writer of cloud runs (src/results/writer.ts). A conflict of the engine
+// rolls the evaluation back and runs it again (incidents/conflict.ts); an engine error that repeats drops the evaluation's results
+// as well and is logged as incident.engine_gave_up (the lease makes the check due again).
 import type { AppDatabase, Scope, SystemDatabase } from '@dozor/database/client';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { z } from 'zod';
+import { asConflict, retryOnConflict } from '../../incidents/conflict.ts';
+import type { IncidentEngine } from '../../incidents/engine.ts';
 import type { Logger } from '../../logger.ts';
 import { decideHeartbeat, type HeartbeatSnapshot } from './evaluate.ts';
 import { HEARTBEAT_LOCATION } from './rules.ts';
@@ -19,6 +25,8 @@ export interface HeartbeatSweepOptions {
   readonly system: SystemDatabase<unknown>;
   readonly app: AppDatabase<unknown>;
   readonly logger: Logger;
+  /** The incident engine the results go to; null or absent: results only (tests of the sweep alone). The worker always passes it. */
+  readonly engine?: IncidentEngine | null;
   readonly tickMs?: number;
   /** Rows claimed per transaction. */
   readonly batchSize?: number;
@@ -204,10 +212,12 @@ export class HeartbeatSweep {
 
   /** One check: the number of results written, or 'failed' when it could not be evaluated (a no_data result says so). */
   async evaluate(check: ClaimedCheck): Promise<number | 'failed'> {
+    const engine = { failed: false };
     try {
-      return await this.#o.app.tenant(check.orgId, { timeoutMs: this.#scopeTimeoutMs }, (scope) => this.#evaluate(scope, check));
+      return await this.#inScope(check, (scope) => this.#evaluate(scope, check, engine));
     } catch (error) {
-      this.#o.logger.error('heartbeat.evaluation_failed', error, { checkId: check.checkId });
+      if (engine.failed || asConflict(error) !== null) this.#o.logger.error('incident.engine_gave_up', error, { checkId: check.checkId });
+      else this.#o.logger.error('heartbeat.evaluation_failed', error, { checkId: check.checkId });
       await this.#reportFailure(check).catch((reportError: unknown) =>
         this.#o.logger.error('heartbeat.failure_unreported', reportError, { checkId: check.checkId }),
       );
@@ -215,7 +225,36 @@ export class HeartbeatSweep {
     }
   }
 
-  async #evaluate({ query }: Scope<unknown>, check: ClaimedCheck): Promise<number> {
+  /** One transaction in the scope of the company, run again (whole) after a conflict of the incident engine. */
+  #inScope<T>(check: ClaimedCheck, work: (scope: Scope<unknown>) => Promise<T>): Promise<T> {
+    return retryOnConflict(
+      () => this.#o.app.tenant(check.orgId, { timeoutMs: this.#scopeTimeoutMs }, work),
+      (conflict, attempt) => this.#o.logger.info('incident.conflict_retry', { reason: conflict.reason, attempt }),
+    );
+  }
+
+  /** Gives the results just written to the incident engine, in the same transaction; marks a throw of the engine. */
+  async #toEngine(
+    scope: Scope<unknown>,
+    check: ClaimedCheck,
+    roundAt: number,
+    envIds: readonly string[],
+    nowMs: number,
+    engine: { failed: boolean },
+  ): Promise<void> {
+    if (this.#o.engine === undefined || this.#o.engine === null) return;
+    engine.failed = false;
+    try {
+      for (const envId of envIds)
+        await this.#o.engine.afterResult({ query: scope.query, orgId: check.orgId }, { checkId: check.checkId, envId, roundAt }, nowMs);
+    } catch (error) {
+      engine.failed = true;
+      throw error;
+    }
+  }
+
+  async #evaluate(scope: Scope<unknown>, check: ClaimedCheck, engine: { failed: boolean }): Promise<number> {
+    const { query } = scope;
     // the check was deleted: its due row went with it
     if ((await query(LOCK_SQL, [check.orgId, check.checkId])).length === 0) return 0;
     const [row] = await query(SNAPSHOT_SQL, [check.orgId, check.checkId]);
@@ -236,40 +275,48 @@ export class HeartbeatSweep {
     };
     const decision = decideHeartbeat(snapshot, check.intervalS * 1000);
     let written = 0;
-    for (const write of decision.writes) written += await writeOnce(query, check, write.roundAt, write.result, snapshot.nowMs);
+    // oldest round first: the engine never creates a round older than the newest one it decided
+    for (const write of [...decision.writes].sort((a, b) => a.roundAt - b.roundAt)) {
+      const envIds = await writeOnce(query, check, write.roundAt, write.result, snapshot.nowMs);
+      await this.#toEngine(scope, check, write.roundAt, envIds, snapshot.nowMs, engine);
+      written += envIds.length;
+    }
     await query(MOVE_SQL, [check.orgId, check.checkId, new Date(decision.nextAtMs)]);
     return written;
   }
 
   /** A check that could not be evaluated says so with a no_data result of the current period. */
   async #reportFailure(check: ClaimedCheck): Promise<void> {
-    await this.#o.app.tenant(check.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }) => {
+    await this.#inScope(check, async (scope) => {
+      const { query } = scope;
       if ((await query(LOCK_SQL, [check.orgId, check.checkId])).length === 0) return;
       // the database's clock, like every other heartbeat time
       const [clock] = await query(CLOCK_SQL);
       const nowMs = z.date().parse(clock?.['now_at']).getTime();
       const period = Math.max(1_000, check.intervalS * 1000);
-      await writeOnce(query, check, Math.floor(nowMs / period) * period, {
+      const roundAt = Math.floor(nowMs / period) * period;
+      const envIds = await writeOnce(query, check, roundAt, {
         outcome: 'no_data',
         latencyMs: null,
         status: null,
         error: 'heartbeat_evaluation_failed',
         payload: { v: 1, kind: 'heartbeat', outcome: 'no_data', judges_target: false, subject: 'agent', code: 'heartbeat_evaluation_failed' },
       }, nowMs);
+      await this.#toEngine(scope, check, roundAt, envIds, nowMs, { failed: false });
     });
   }
 }
 
-/** Writes the result for every environment of the check that has none for this round. */
+/** Writes the result for every environment of the check that has none for this round; the environments written. */
 async function writeOnce(
   query: Scope<unknown>['query'],
   check: ClaimedCheck,
   roundAt: number,
   result: Pick<NewResult, 'outcome' | 'latencyMs' | 'status' | 'error' | 'payload'>,
   nowMs: number,
-): Promise<number> {
+): Promise<string[]> {
   const envIds = (await query(ENVS_SQL, [check.orgId, check.checkId])).map((row) => String(row['id']));
-  if (envIds.length === 0) return 0;
+  if (envIds.length === 0) return [];
   const round = new Date(roundAt);
   const existing = new Set((await query(EXISTING_SQL, [check.checkId, envIds, HEARTBEAT_LOCATION, round])).map((row) => String(row['env_id'])));
   const rows: NewResult[] = envIds
@@ -288,5 +335,5 @@ async function writeOnce(
       payload: result.payload,
     }));
   if (rows.length > 0) await insertResults(query, check.orgId, rows);
-  return rows.length;
+  return rows.map((row) => row.envId);
 }

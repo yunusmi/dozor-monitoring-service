@@ -33,7 +33,7 @@ import { openingRefusal } from './access.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
-import { agentOf, expectedLocations, roundDeadline, trimHistory } from './rounds.ts';
+import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
 import { type CheckRow, IncidentStore, type Query } from './store.ts';
 
 export interface EngineOptions {
@@ -98,11 +98,24 @@ export class IncidentEngine {
       // move the cursor past the real rounds that come before it; the result itself is stored.
       this.#logger.warn('incident.round_in_future', { orgId: store.orgId, checkId: check.id, envId: result.envId });
     } else if (last === null || result.roundAt > last) {
-      const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
-      const expected = expectedLocations(check.runFrom, await store.offlineAgents(agents));
-      if (expected.length > 0) {
-        const deadline = roundDeadline(result.roundAt, check.intervalS, check.timeoutMs, this.#params.roundSlackMs);
-        await store.createRound(check.id, result.envId, result.roundAt, deadline, expected);
+      if (check.kind === 'heartbeat') {
+        // One location, `heartbeat`, written by the heartbeat sweep (round_at = the fire instant), waiting for grace + settle + margin.
+        const plan = heartbeatRound(result.roundAt, check.graceMin);
+        if (plan === null) {
+          // Without a valid grace no deadline can be set: no round, so the result opens nothing. A person must hear of it.
+          this.#logger.error('incident.heartbeat_round_refused', new Error('the heartbeat grace is missing or invalid'), {
+            orgId: store.orgId,
+            checkId: check.id,
+            envId: result.envId,
+          });
+        } else await store.createRound(check.id, result.envId, result.roundAt, plan.deadlineAt, plan.expected);
+      } else {
+        const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
+        const expected = expectedLocations(check.runFrom, await store.offlineAgents(agents));
+        if (expected.length > 0) {
+          const deadline = roundDeadline(result.roundAt, check.intervalS, check.timeoutMs, this.#params.roundSlackMs);
+          await store.createRound(check.id, result.envId, result.roundAt, deadline, expected);
+        }
       }
     }
     return this.#settle(store, check, result.envId, now);

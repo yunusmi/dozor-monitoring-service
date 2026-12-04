@@ -1,6 +1,7 @@
 // Every statement of the incident engine, in the tenant scope of the result writer (dozor_app, app.org_id set, RLS). Every query also
 // names org_id: a tenant query relies on the scope, not on RLS alone. Writes that a decision makes against values it read are
 // conditional (core/incidents Expect); zero rows is an EngineConflict.
+import { HeartbeatConfig } from '@dozor/contracts/common';
 import type { Row } from '@dozor/database/client';
 import {
   MAX_ROUND_SPAN_MS,
@@ -43,6 +44,8 @@ export interface CheckRow {
   readonly flapN: number;
   readonly flapM: number;
   readonly minLocations: number;
+  /** Grace of a heartbeat check (its config parsed like the heartbeat sweep does); null for other kinds or a config that is invalid. */
+  readonly graceMin: number | null;
 }
 
 export interface EnvPlace {
@@ -63,6 +66,13 @@ export interface NewIncident {
 }
 
 const date = (at: number): Date => new Date(at);
+
+/** The grace of a heartbeat config, read with the same contract as the heartbeat sweep (default 15 min); null when it is invalid. */
+function graceOf(kind: unknown, config: unknown): number | null {
+  if (kind !== 'heartbeat') return null;
+  const parsed = HeartbeatConfig('req').safeParse(config);
+  return parsed.success ? parsed.data.grace_min : null;
+}
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
 
 export class IncidentStore {
@@ -88,7 +98,7 @@ export class IncidentStore {
   async check(checkId: string): Promise<CheckRow | null> {
     const rows = await this.#query(
       `SELECT c.id, c.service_id, s.name AS service_name, c.kind, c.severity, c.run_from, c.interval_s, c.timeout_ms, c.flap_n, c.flap_m,
-              c.min_locations
+              c.min_locations, CASE WHEN c.kind = 'heartbeat' THEN c.config END AS heartbeat_config
          FROM checks c JOIN services s ON s.org_id = c.org_id AND s.id = c.service_id
         WHERE c.org_id = $1 AND c.id = $2`,
       [this.#orgId, checkId],
@@ -107,6 +117,7 @@ export class IncidentStore {
       flapN: Number(row['flap_n']),
       flapM: Number(row['flap_m']),
       minLocations: Number(row['min_locations']),
+      graceMin: graceOf(row['kind'], row['heartbeat_config']),
     };
   }
 

@@ -130,6 +130,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
       heartbeat = new HeartbeatSweep({
         system,
         app: app(),
+        engine,
         logger,
         ...(deps.heartbeatTickMs === undefined ? {} : { tickMs: deps.heartbeatTickMs }),
       });

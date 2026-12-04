@@ -12,6 +12,8 @@
 // original is requeued (nack): RabbitMQ delivers it again (the quorum delivery limit bounds a loop) and the steps above make that harmless.
 // A consumer channel that closes on its own, or a consumer the server cancels, is subscribed again; when that keeps failing, the
 // connection is closed so the broker reconnects everything.
+// Runs in flight: the prefetch per location is capped at maxRuns / locations (the runner's threads, see prefetchWithin), so the
+// unacknowledged deliveries of every location together never ask the runner for more runs than it has threads.
 import { randomUUID } from 'node:crypto';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { backoffDelay, RETRY_BACKOFF } from '../backoff.ts';
@@ -47,13 +49,43 @@ export interface ConsumerOptions {
   readonly logger: Logger;
   readonly now?: () => number;
   readonly random?: () => number;
-  /** Unacknowledged deliveries per location at once (= runs in parallel per location). */
+  /** Unacknowledged deliveries per location at once (= runs in parallel per location); capped by `maxRuns`. */
   readonly prefetch?: number;
+  /**
+   * Runs the runner takes at once (the threads of its pool). The prefetch per location becomes min(prefetch, floor(maxRuns /
+   * locations)); fewer than one run per location throws (the worker does not start). Undefined: no cap (an in-process runner).
+   */
+  readonly maxRuns?: number;
   readonly maxAttempts?: number;
   /** Added to the job's timeout for the abort of a run that does not stop by itself. */
   readonly marginMs?: number;
   /** Time limit of the result write (the writer's scope timeout); the claim lasts run limit + this, so it outlives the write. */
   readonly writeTimeoutMs?: number;
+}
+
+export const DEFAULT_PREFETCH = 16;
+
+/** The runner cannot take one run per location at once: the worker must not start. */
+export class RunCapacityError extends Error {
+  override readonly name = 'RunCapacityError';
+}
+
+/**
+ * The prefetch per location for `locations` consumers that together never have more unacknowledged deliveries (= runs) than
+ * `maxRuns`: min(prefetch, floor(maxRuns / locations)). Throws RangeError for a value that is not a positive integer and
+ * RunCapacityError when maxRuns is below one run per location. Without maxRuns or locations the prefetch is returned as it is.
+ */
+export function prefetchWithin(prefetch: number, locations: number, maxRuns: number | undefined): number {
+  if (!Number.isSafeInteger(prefetch) || prefetch < 1) throw new RangeError('prefetch must be a positive integer');
+  if (!Number.isSafeInteger(locations) || locations < 0) throw new RangeError('locations must be a non-negative integer');
+  if (maxRuns === undefined || locations === 0) return prefetch;
+  if (!Number.isSafeInteger(maxRuns) || maxRuns < 1) throw new RangeError('maxRuns must be a positive integer');
+  const perLocation = Math.floor(maxRuns / locations);
+  if (perLocation < 1)
+    throw new RunCapacityError(
+      `the check runner takes ${maxRuns} run(s) at once, fewer than the ${locations} locations of this worker: give it more memory or fewer locations`,
+    );
+  return Math.min(prefetch, perLocation);
 }
 
 /** Attempts to subscribe a location again before the connection is closed to force a full reconnect. */
@@ -68,6 +100,7 @@ interface Subscription {
 export class RunConsumer {
   readonly #o: ConsumerOptions;
   readonly #now: () => number;
+  readonly #prefetch: number;
   readonly #token = randomUUID();
   readonly #inFlight = new Set<Promise<void>>();
   readonly #aborts = new Set<AbortController>();
@@ -78,7 +111,13 @@ export class RunConsumer {
   constructor(options: ConsumerOptions) {
     this.#o = options;
     this.#now = options.now ?? Date.now;
+    this.#prefetch = prefetchWithin(options.prefetch ?? DEFAULT_PREFETCH, options.locations.length, options.maxRuns);
     options.broker.onConnect((model) => this.#subscribeAll(model));
+  }
+
+  /** Unacknowledged deliveries per location (after the cap of `maxRuns`). */
+  get prefetch(): number {
+    return this.#prefetch;
   }
 
   get inFlight(): number {
@@ -175,7 +214,7 @@ export class RunConsumer {
       this.#resubscribe(model, location);
     });
     try {
-      await channel.prefetch(this.#o.prefetch ?? 16);
+      await channel.prefetch(this.#prefetch);
       const { consumerTag } = await channel.consume(
         runQueue(location),
         (message) => {

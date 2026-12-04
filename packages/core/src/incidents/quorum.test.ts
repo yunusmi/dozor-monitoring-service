@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agent, cloud, quorumParams, round } from './fixtures.ts';
-import { judgeRound, MAX_LOCATIONS, MAX_ROUND_SPAN_MS } from './quorum.ts';
+import {
+  HEARTBEAT_SETTLE_MS,
+  HEARTBEAT_SWEEP_MARGIN_MS,
+  heartbeatRoundDeadline,
+  judgeRound,
+  MAX_HEARTBEAT_GRACE_MIN,
+  MAX_LOCATIONS,
+  MAX_ROUND_SPAN_MS,
+} from './quorum.ts';
 import type { QuorumParams, Round } from './quorum.ts';
 
 const LATE = 10_000_000;
@@ -231,6 +239,54 @@ test('B2: a heartbeat round with the longest grace (1440 min) is a sound round t
   // The skew on top is accepted, anything more is broken.
   assert.equal(invalid(round(fire, '|?', fire + grace + 10 * 60_000)), null);
   assert.equal(invalid(round(fire, '|?', fire + grace + 10 * 60_000 + 1)), 'round.deadlineAt');
+});
+
+test('T-191: a heartbeat round waits for grace + settle + sweep margin, so the missed result of the sweep is judged, not silence', () => {
+  const fire = 1_000_000;
+  assert.deepEqual([HEARTBEAT_SETTLE_MS, HEARTBEAT_SWEEP_MARGIN_MS, MAX_HEARTBEAT_GRACE_MIN], [5_000, 60_000, 1440]);
+  // F + grace + 65 s, exactly, for every grace of the contract (0..1440 min).
+  for (const graceMin of [0, 1, 15, 1439, 1440]) {
+    const deadline = heartbeatRoundDeadline(fire, graceMin);
+    assert.equal(deadline, fire + graceMin * 60_000 + 65_000, `grace ${graceMin}`);
+    assert.ok(deadline !== null && deadline - fire <= MAX_ROUND_SPAN_MS, `grace ${graceMin} fits the round span`);
+    assert.equal(invalid(round(fire, '|?', deadline ?? Number.NaN)), null, `grace ${graceMin} makes a valid round`);
+  }
+  // The longest grace still leaves room within the span (the clock skew is the rest).
+  assert.ok((heartbeatRoundDeadline(fire, 1440) ?? Infinity) < fire + MAX_ROUND_SPAN_MS);
+
+  const graceMin = 15;
+  const graceMs = graceMin * 60_000;
+  const deadline = heartbeatRoundDeadline(fire, graceMin) ?? Number.NaN;
+  // The sweep writes the missed result of F at about F + grace + SETTLE_MS + a few seconds: the round still waits then...
+  const sweptAt = fire + graceMs + HEARTBEAT_SETTLE_MS + 5_000;
+  assert.deepEqual(judgeRound(round(fire, '|?', deadline), fire + graceMs, quorumParams()), { status: 'pending', decideAt: deadline });
+  assert.deepEqual(judgeRound(round(fire, '|?', deadline), sweptAt, quorumParams()), { status: 'pending', decideAt: deadline });
+  assert.deepEqual(judgeRound(round(fire, '|?', deadline), deadline - 1, quorumParams()), { status: 'pending', decideAt: deadline });
+  // ...and judges the missed fire as a failure once it is there, not as blind.
+  const missed = judgeRound(round(fire, '|F', deadline), sweptAt, quorumParams());
+  assert.equal(missed.status === 'judged' && missed.verdict, 'fail');
+  // Silence until the deadline, exactly, is blind (the sweep never wrote).
+  const silent = judgeRound(round(fire, '|?', deadline), deadline, quorumParams());
+  assert.equal(silent.status === 'judged' && silent.verdict, 'blind');
+});
+
+test('T-191: a heartbeat deadline is refused (null) for a broken fire instant or a grace outside the contract', () => {
+  for (const [fireAt, graceMin] of [
+    [Number.NaN, 15],
+    [Infinity, 15],
+    [-Infinity, 15],
+    [1_000, Number.NaN],
+    [1_000, Infinity],
+    [1_000, -1],
+    [1_000, -0.001],
+    [1_000, 1440.001],
+    [1_000, 1441],
+  ] as const) {
+    assert.equal(heartbeatRoundDeadline(fireAt, graceMin), null, `${fireAt} / ${graceMin}`);
+  }
+  // Untyped input from a stored config does not slip through either.
+  assert.equal(heartbeatRoundDeadline(1_000, '15' as unknown as number), null);
+  assert.equal(heartbeatRoundDeadline(null as unknown as number, 15), null);
 });
 
 test('Q-55: what a silent location says is a parameter; nobody reporting is blind under every reading', () => {

@@ -20,7 +20,6 @@ const LOCATIONS = ['fra', 'hel'] as const;
 type Location = (typeof LOCATIONS)[number];
 const INTERVAL_MS = 30_000;
 const fail: RunResult = { outcome: 'fail', latencyMs: 12, status: 503, error: 'HTTP 503', payload: null };
-const ok: RunResult = { outcome: 'ok', latencyMs: 12, status: 200, error: null, payload: null };
 
 type Scope = TenantScope<Record<string, never>>;
 

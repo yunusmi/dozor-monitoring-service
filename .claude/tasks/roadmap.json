@@ -4330,14 +4330,16 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
         "a lint rule (or test) enforces the chosen boundary",
         "keyIsSettled is exported through app/public for features (found during T-132 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a20589587829c0ed1) at 8168441; merged 33a2d66; on main app/api+secrets 160/160; rule per DECISIONS 2026-12-04 (contract.ts adapters); Secret stays in app/api/contracts.ts as intended (shared by checks and secrets)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

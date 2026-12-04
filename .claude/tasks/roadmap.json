@@ -3150,11 +3150,13 @@
         "apps/ios/Watch/**",
         "apps/ios/Pad/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a1f85bcee152dee08, d0b56b7); check-diff OK; merged 4b90749; wiring in T-136; build on the owner's Mac (manualCheck)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4578,7 +4580,7 @@
         "packages/core/src/checks/cron-dst.test.ts",
         "packages/core/src/checks/index.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
       ],

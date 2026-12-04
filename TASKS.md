@@ -81,7 +81,7 @@
 | T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | ⚙️ CONFIGURED | review ACCEPT (a8ed33fd78f97bbde) at 3cd3a2c; merged; not compiled (no Xcode): build, XCTest and the cold-start widget check PENDING the owner's Mac; minors: sheet vs critical-alert cover, iPad split… |  |
 | T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | 🔍 IN_REVIEW |  |  |
 | T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | ⚙️ CONFIGURED | orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged |  |
-| T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | 🟡 IN_PROGRESS |  |  |
+| T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | 🔍 IN_REVIEW |  |  |
 | T-165 | Tokens: implement Authenticator.reread, fix the token/membership lock order, drop route-level actions (found during T-144) | backend | T-144 | ⚙️ CONFIGURED | review ACCEPT (ae2afba48d1aa4f25), minors fixed in 7036d19; merged 6b41c50; after main merge api 275/275, tc clean; integration 97/97 on t150 (implementer); check-diff OK 8 files |  |
 | T-168 | Web: move helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, list error state) into app/public or a shared helper (found during T-076 review, left by T-125) | frontend | T-125 | ⚙️ CONFIGURED | review ACCEPT (a526c9a245c93156b); merged 277130a; after main merge web agents/heartbeat/graph/profile/app 496/496, tc clean; check-diff OK 12 files; follow-up to T-167 |  |
 | T-169 | secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159) | backend | T-023, T-159 | 🔍 IN_REVIEW |  |  |
@@ -203,7 +203,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | 🔍 IN_REVIEW |  |  |
+| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | 🟡 IN_PROGRESS |  |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⚙️ CONFIGURED | merged; on main 86 agent tests green, tsc clean, build and --help ok (orchestrator); main gate GREEN before the merge |  |
 | T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |

@@ -2631,7 +2631,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
@@ -2648,9 +2648,9 @@
         "agent results are written with the incident engine afterResult in the same transaction as the result (T-050)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus, security): CHANGES_REQUESTED - B1 per-connection backlog bounded by count only (2000 x 512 KiB, sliced strings keep frames alive): one free tenant can OOM the API; no bytes/min budget; m2 seen() sets online without closing offline incidents; m3 skipped offline judgement never re-armed; m4 delete closes live socket only on the same process (README) and no 4401 integration test; m5 no concurrent dedupe test; m6 one info log per dropped result. Auth, isolation, parser, results, offline numbering sound.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:12:29.625Z"
     },
@@ -6032,7 +6032,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reset page reads #token and strips it from history",
         "old ?token links still work once or show expired, per DECISIONS",

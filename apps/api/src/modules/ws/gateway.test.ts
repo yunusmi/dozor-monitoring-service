@@ -105,7 +105,7 @@ interface Started {
 }
 
 /** The API as the process builds it (createApi installs the ws adapter), with test modules, limits and a database stand-in. */
-async function start(limits?: ApiDependencies['limits']): Promise<Started> {
+async function start(limits?: ApiDependencies['limits'], trustedProxies?: readonly string[]): Promise<Started> {
   const scopes: string[] = [];
   const logs: string[] = [];
   const database = fakeDatabase(scopes);
@@ -118,6 +118,7 @@ async function start(limits?: ApiDependencies['limits']): Promise<Started> {
       { name: 'stub-auth', module: StubAuthModule, authenticators: [StubSession, StubBearer] },
     ],
     limits: limits ?? { address: { limit: 10_000, windowMs: 60_000 }, caller: { limit: 10_000, windowMs: 60_000 } },
+    ...(trustedProxies === undefined ? {} : { trustedProxies }),
   });
   await app.listen(0, '127.0.0.1');
   const http = (await app.getUrl()).replace('[::1]', '127.0.0.1').replace('localhost', '127.0.0.1');
@@ -437,6 +438,39 @@ describe('the address limit of the foundation covers upgrades', () => {
       await first.closed;
     } finally {
       await limited.app.close();
+    }
+  });
+
+  it('behind TRUSTED_PROXIES the bucket is the forwarded client, like HTTP', async () => {
+    const proxied = await start({ address: { limit: 1, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 } }, ['127.0.0.1']);
+    try {
+      const a = raw(proxied.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.1' });
+      await a.opened;
+      // Another client behind the same proxy has its own bucket.
+      const b = raw(proxied.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.2' });
+      await b.opened;
+      // The first client again: over its limit. A spoofed left part of the chain does not help (the nearest untrusted address counts).
+      const again = raw(proxied.url, { ...browser(ALICE), 'x-forwarded-for': '198.51.100.7, 203.0.113.1' });
+      expect(await again.closed).toBe(CLOSE.tryLater);
+      a.ws.close(1000);
+      b.ws.close(1000);
+      await Promise.all([a.closed, b.closed]);
+    } finally {
+      await proxied.app.close();
+    }
+  });
+
+  it('without TRUSTED_PROXIES X-Forwarded-For is ignored: the socket address is the key', async () => {
+    const direct = await start({ address: { limit: 1, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 } });
+    try {
+      const a = raw(direct.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.1' });
+      await a.opened;
+      const b = raw(direct.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.2' });
+      expect(await b.closed).toBe(CLOSE.tryLater);
+      a.ws.close(1000);
+      await a.closed;
+    } finally {
+      await direct.app.close();
     }
   });
 });

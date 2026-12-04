@@ -7,6 +7,7 @@ import {
   CLOCK,
   type Clock,
   DATABASE,
+  FoundationError,
   LIMITERS,
   LOGGER,
   type Logger,
@@ -18,16 +19,38 @@ import { defineGateway, HUB } from './gateway.ts';
 import { RealtimeHub } from './hub.ts';
 import { DEFAULT_OPTIONS, type RealtimeOptions } from './protocol.ts';
 import { REALTIME, RealtimePublisher } from './publisher.ts';
+import { RealtimeRelay, type RelayOptions } from './relay.ts';
 
 export { REALTIME, type CommitHook, type EventScope, type Realtime } from './publisher.ts';
 
 export const REALTIME_BUS = Symbol('dozor.realtime.bus');
+export const REALTIME_RELAY = Symbol('dozor.realtime.relay');
+
+/** Starts the relay with the application and stops it at shutdown (Nest calls the hooks of every provider instance). */
+export class RelayLifecycle {
+  constructor(readonly relay: RealtimeRelay | null) {}
+  onModuleInit(): void {
+    this.relay?.start();
+  }
+  async onModuleDestroy(): Promise<void> {
+    await this.relay?.stop();
+  }
+}
+
+/** The relay of the process: `relay` as given, or by default AMQP_URL of the environment; none of them: no relay (one API process). */
+function relayOptions(relay: RelayOptions | null | undefined): RelayOptions | null {
+  if (relay !== undefined) return relay;
+  const url = process.env['AMQP_URL'];
+  if (url === undefined || url === '') return null;
+  if (!/^amqps?:\/\//.test(url)) throw new FoundationError('AMQP_URL must be an amqp:// or amqps:// URL');
+  return { url };
+}
 
 /**
  * The module for a set of options. Global: every module may inject REALTIME without importing this one. The bus is a provider of its
  * own, so that T-035 replaces the in-process bus by the RabbitMQ one in this file only.
  */
-export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS): Type<unknown> {
+export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS, relay?: RelayOptions | null): Type<unknown> {
   const Gateway = defineGateway(options);
   class WsModule {}
   Module({
@@ -36,6 +59,15 @@ export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS): Type
         provide: REALTIME_BUS,
         useFactory: (logger: Logger): RealtimeBus => new InProcessBus((error) => logger.error('ws.bus_listener_failed', error)),
         inject: [LOGGER],
+      },
+      {
+        // The environment is read when the application is created, not when this file is imported.
+        provide: REALTIME_RELAY,
+        useFactory: (bus: RealtimeBus, logger: Logger) => {
+          const settings = relayOptions(relay);
+          return new RelayLifecycle(settings === null ? null : new RealtimeRelay(settings, bus, logger));
+        },
+        inject: [REALTIME_BUS, LOGGER],
       },
       {
         provide: REALTIME,

@@ -53,6 +53,15 @@ const isWhite = (c: number): boolean => c === 0x20 || c === 0x09 || c === 0x0a |
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const HEX4 = /^[0-9A-Fa-f]{4}$/;
 
+/**
+ * A copy of `value` that does not keep the text of the whole message alive. V8 makes a slice of 13 characters or more a view of
+ * its parent string, so one kept value would pin the whole frame (up to 512 KiB, twice that as UTF-16) for as long as the message
+ * waits to be handled. A UTF-16 round trip is one copy of the bytes and keeps every code unit as it is (also a lone surrogate).
+ */
+function detached(value: string): string {
+  return value.length < 13 ? value : Buffer.from(value, 'utf16le').toString('utf16le');
+}
+
 class Parser {
   private pos = 0;
   private nodes = 0;
@@ -118,7 +127,7 @@ class Parser {
         out += text.slice(start, this.pos);
         this.pos += 1;
         if (out.length > max) throw new Refused(refusal);
-        return out;
+        return detached(out);
       }
       if (c < 0x20) throw new Refused('syntax');
       if (c === 0x5c) {

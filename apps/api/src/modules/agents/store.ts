@@ -27,6 +27,9 @@ export interface ResultEngine {
   afterResult(scope: { readonly query: Query; readonly orgId: string }, result: { readonly checkId: string; readonly envId: string; readonly roundAt: number }, now: number): Promise<unknown>;
 }
 
+/** `gone`: the agent was removed. `back_online`: it was offline (judged by another process) and its incidents were closed. */
+export type SeenOutcome = 'gone' | 'seen' | 'back_online';
+
 export type WriteOutcome =
   | 'written'
   /** The same run (check, environment, agent, `at`) is stored already: a result sent again after a lost acknowledgement. */
@@ -159,15 +162,23 @@ export class AgentStore {
     });
   }
 
-  /** hello / heartbeat: seen now (never moved back), and the version of hello. False: the agent is gone (removed). */
-  async seen(agent: AgentPrincipal, now: number, version?: string): Promise<boolean> {
-    return this.db.tenant(agent.orgId, async ({ query }) => {
-      const rows = await query(
+  /**
+   * hello / heartbeat / a result: seen now (never moved back), and the version of hello. The row is locked and its status read: an
+   * agent another process judged offline meanwhile comes back exactly as at a connection (its offline incidents close), otherwise
+   * it would show online with its "unavailable" incidents open for ever (core opens none while one is open).
+   */
+  async seen(agent: AgentPrincipal, now: number, version?: string): Promise<SeenOutcome> {
+    return this.db.tenant(agent.orgId, async ({ query }): Promise<SeenOutcome> => {
+      const [row] = await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [agent.orgId, agent.agentId]);
+      if (row === undefined) return 'gone';
+      await query(
         `UPDATE agents SET last_seen_at = greatest(coalesce(last_seen_at, $3), $3), status = 'online', version = coalesce($4, version)
-          WHERE org_id = $1 AND id = $2 RETURNING 1 AS seen`,
+          WHERE org_id = $1 AND id = $2`,
         [agent.orgId, agent.agentId, new Date(now), version ?? null],
       );
-      return rows.length > 0;
+      if (row['status'] === 'online') return 'seen';
+      await closeOnline(query, agent.orgId, agent.agentId, now, now, this.params);
+      return 'back_online';
     });
   }
 

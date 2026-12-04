@@ -30,6 +30,20 @@ A connection ends or stays silent 60 s; after the threshold the process that hel
 (a connection on another process keeps it fresh). Not covered: the API process dies while holding connections (nothing judges those
 agents until they reconnect); this needs a sweep with `dozor_system` in the worker (it may read and update `agents.status`).
 
+## Limits of a connection (session.ts)
+
+At most 600 messages and 16 MiB of frames wait to be handled; above 8 MiB the socket is paused (TCP pushes back on the agent) and it
+reads again below 4 MiB; beyond the hard limits, or beyond 25,000 frames or 64 MiB a minute, the connection closes with 1013. The
+numbers follow the largest real agent: 500 results / 4 MiB in flight, 5000 checks, two environments each at 30 s. Strings kept from a
+frame are copied (bounded-json.ts `detached`), so a waiting message does not pin its whole frame. Dropped results are logged as counts
+once a minute.
+
+## Removing an agent
+
+`DELETE` closes the agent's socket at once only when it is connected to the same API process. On another process the connection
+ends at its next write of last_seen_at (a heartbeat or a result, within about 25 s), and its results are refused meanwhile
+(`not_assigned`: the agent row is gone). The integration test of DELETE -> 4401 over a live socket is in T-218.
+
 ## Not decided (params.ts)
 
 Severity of the offline incident (interim warning), whether it follows a bound policy (interim: admins' copy), `secrets.deliver`

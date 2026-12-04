@@ -174,6 +174,11 @@ export interface OfflineReport {
   readonly noData: number;
   /** The agent was not silent long enough (or not online): nothing changed. */
   readonly skipped: boolean;
+  /**
+   * The stored last_seen_at as read (epoch ms), null when the agent is gone, offline already or never seen. A skip with a value means
+   * "not silent long enough yet": the caller judges again at lastSeenAt + the threshold when that time is its own (session.ts).
+   */
+  readonly lastSeenAt: number | null;
 }
 
 /**
@@ -183,9 +188,10 @@ export interface OfflineReport {
  */
 export async function markOffline(query: Query, orgId: string, agentId: string, now: number, params: AgentParams): Promise<OfflineReport> {
   const [agent] = await query("SELECT env_ids, last_seen_at, status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE", [orgId, agentId]);
-  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true };
+  if (agent === undefined || agent['status'] !== 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt: null };
   const lastSeenAt = ms(agent['last_seen_at']);
-  if (lastSeenAt === null || now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true };
+  if (lastSeenAt === null || !Number.isFinite(lastSeenAt)) return { opened: 0, noData: 0, skipped: true, lastSeenAt: null };
+  if (now - lastSeenAt <= params.lostAfterMs) return { opened: 0, noData: 0, skipped: true, lastSeenAt };
   const envIds = (Array.isArray(agent['env_ids']) ? agent['env_ids'] : []).map(str);
   const location = agentLocation(agentId);
   // Checks of this agent with the environments they cover here (env_ids NULL: every environment of the service).
@@ -226,7 +232,7 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     params: { severity: params.offlineSeverity, suppressWhen: params.suppressWhen },
   });
   if (decision.status === 'invalid') throw new RangeError(`agent offline input refused by core: ${decision.field}`);
-  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true };
+  if (decision.status === 'online') return { opened: 0, noData: 0, skipped: true, lastSeenAt };
   await query("UPDATE agents SET status = 'offline' WHERE org_id = $1 AND id = $2", [orgId, agentId]);
   let opened = 0;
   for (const env of decision.envs) {
@@ -271,7 +277,7 @@ export async function markOffline(query: Query, orgId: string, agentId: string, 
     );
     noData += 1;
   }
-  return { opened, noData, skipped: false };
+  return { opened, noData, skipped: false, lastSeenAt };
 }
 
 /** The agent is back (a connection was accepted at `seenAt`): its open offline incidents close, with recovery messages per core. */

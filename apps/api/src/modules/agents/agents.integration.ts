@@ -267,9 +267,9 @@ describe('agent unavailable', () => {
     const agent = { agentId: created.agent.id, orgId: a.orgId };
     const t0 = Date.now();
     await store.connected(agent, '10.0.0.1', t0);
-    expect((await store.markOffline(agent, t0 + 60_000)).skipped).toBe(true);
+    expect(await store.markOffline(agent, t0 + 60_000)).toEqual({ opened: 0, noData: 0, skipped: true, lastSeenAt: t0 });
     const report = await store.markOffline(agent, t0 + 60_001);
-    expect(report).toEqual({ opened: 2, noData: 1, skipped: false });
+    expect(report).toEqual({ opened: 2, noData: 1, skipped: false, lastSeenAt: t0 });
     expect((await store.markOffline(agent, t0 + 120_000)).skipped).toBe(true);
     const incidents = await db.tenant(a.orgId, ({ query }) =>
       query("SELECT id, number, env_id, status, severity FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
@@ -285,5 +285,22 @@ describe('agent unavailable', () => {
     expect(state).toEqual({ wasOffline: true, closed: 2 });
     const after = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [created.agent.id]));
     expect(after.map((r) => r['status'])).toEqual(['resolved', 'resolved']);
+  });
+
+  it('a late heartbeat of a connection that another process judged offline brings the agent back and closes its incidents', async () => {
+    const created = await register(a, [a.envId], 'late-heartbeat');
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const t0 = Date.now();
+    await store.connected(agent, null, t0);
+    expect((await store.markOffline(agent, t0 + 61_000)).opened).toBe(1);
+    expect(await store.seen(agent, t0 + 62_000)).toBe('back_online');
+    const rows = await db.tenant(a.orgId, ({ query }) => query('SELECT status FROM incidents WHERE agent_id = $1', [created.agent.id]));
+    expect(rows.map((r) => r['status'])).toEqual(['resolved']);
+    const row = await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.findOne({ where: { id: created.agent.id }, transaction }));
+    expect(row?.status).toBe('online');
+    expect(await store.seen(agent, t0 + 63_000)).toBe('seen');
+    await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId });
+    expect(await store.seen(agent, t0 + 64_000)).toBe('gone');
   });
 });

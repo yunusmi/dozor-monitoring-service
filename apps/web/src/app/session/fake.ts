@@ -3,28 +3,28 @@ import { MARKER } from '../demo/marker';
 import type { OnCallNow, SessionBootstrap, SessionSnapshot } from './types';
 
 export const FAKE_SNAPSHOT: SessionSnapshot = {
-  user: { id: 'u-1', email: 'anna@acme.test', name: 'Аня Ковалёва', locale: 'ru', timezone: 'Europe/Moscow' },
+  user: { id: '00000000-0000-4000-8000-0000000000c1', email: 'anna@acme.test', name: 'Аня Ковалёва', locale: 'ru', timezone: 'Europe/Moscow' },
   companies: [
     {
-      id: 'c-acme',
+      id: '00000000-0000-4000-8000-0000000000a1',
       name: 'Acme',
       slug: 'acme',
       timezone: 'Europe/Moscow',
       role: 'owner',
       unrestrictedScope: true,
       environments: [
-        { id: 'e-prod', key: 'production', name: 'production' },
-        { id: 'e-stage', key: 'staging', name: 'staging' },
+        { id: '00000000-0000-4000-8000-0000000000b1', key: 'production', name: 'production' },
+        { id: '00000000-0000-4000-8000-0000000000b2', key: 'staging', name: 'staging' },
       ],
     },
     {
-      id: 'c-padel',
+      id: '00000000-0000-4000-8000-0000000000a2',
       name: 'PadelApp',
       slug: 'padelapp',
       timezone: 'Europe/Berlin',
       role: 'viewer',
       unrestrictedScope: false,
-      environments: [{ id: 'e-padel-prod', key: 'production', name: 'production' }],
+      environments: [{ id: '00000000-0000-4000-8000-0000000000b3', key: 'production', name: 'production' }],
     },
   ],
 };

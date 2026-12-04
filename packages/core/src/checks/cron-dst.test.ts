@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canEverFire, canonicalTimeZone, evaluateHeartbeat, firesInZone, isDstPolicy, isValidTimeZone, nextFire, parseCron, previousFire } from './index.ts';
+import { CRON_INSTANT_OUT_OF_RANGE, CronInstantRangeError, canEverFire, canonicalTimeZone, evaluateHeartbeat, firesInZone, isDstPolicy, isValidTimeZone, nextFire, parseCron, previousFire } from './index.ts';
 import type { CronSchedule, DstPolicy } from './index.ts';
 
 const SHIFT: DstPolicy = { overlap: 'first', gap: 'shift' };
@@ -414,7 +414,8 @@ test('an instant outside the Date range or not finite is a RangeError, not a fir
   for (const bad of [MAX_DATE + 1, MAX_DATE - 1]) assert.throws(() => previousFire(daily, 'UTC', bad, SHIFT), RangeError, `previous ${bad}`);
   // and an answer that is a date is never outside the range
   const late = nextFire(daily, 'UTC', 0, SHIFT);
-  assert.ok(late !== null && Number.isFinite(new Date(late).getTime()));
+  // daily at 00:00 UTC: the first fire after the epoch is the next midnight, exactly
+  assert.equal(late, 86_400_000);
 });
 
 test('the DST policy is checked, not assumed', () => {
@@ -434,4 +435,57 @@ test('a transition of another year is reused only when it is confirmed: the date
   assert.equal(iso(prev(sched('30 2 8-14 3 */7'), 'America/St_Johns', utc(2026, 12, 1), skip)), '2011-03-13T05:00:00.000Z');
   // forward over the same change: 00:30 is missing in 2010 and 2011 and exists in 2012
   assert.equal(iso(next(sched('30 0 8-14 3 */7'), 'America/St_Johns', utc(2010, 1, 1), skip)), '2012-03-11T04:00:00.000Z');
+});
+
+// T-128: the instant is validated by cron.ts itself with a typed error the API can map (code CRON_INSTANT_OUT_OF_RANGE).
+test('T-128: a bad instant is a typed CronInstantRangeError with a stable code, for next, previous and firesInZone', () => {
+  const daily = sched('0 0 * * *');
+  const MAX_DATE = 8.64e15;
+  const margin = 50 * 366 * 86_400_000;
+  const bad: unknown[] = [
+    NaN,
+    Infinity,
+    -Infinity,
+    MAX_DATE + 1,
+    -MAX_DATE - 1,
+    MAX_DATE,
+    -MAX_DATE,
+    MAX_DATE - 86_400_000,
+    -MAX_DATE + 86_400_000,
+    1.5,
+    0.1,
+    -2.5,
+    '0',
+    null,
+    undefined,
+    {},
+    10n,
+    true,
+  ];
+  const calls: Array<[string, (t: number) => unknown]> = [
+    ['next', (t) => nextFire(daily, 'UTC', t, SHIFT)],
+    ['previous', (t) => previousFire(daily, 'UTC', t, SHIFT)],
+    ['firesInZone', (t) => firesInZone(daily, 'UTC', t, SHIFT)],
+  ];
+  for (const [name, call] of calls) {
+    for (const t of bad) {
+      assert.throws(
+        () => call(t as number),
+        (e: unknown) => e instanceof RangeError && e instanceof CronInstantRangeError && e.name === 'CronInstantRangeError' && e.code === CRON_INSTANT_OUT_OF_RANGE && e.code === 'CRON_INSTANT_OUT_OF_RANGE',
+        `${name} ${String(t)}`,
+      );
+    }
+  }
+  // the named boundary cases of the task
+  assert.throws(() => previousFire(daily, 'UTC', MAX_DATE, SHIFT), CronInstantRangeError);
+  assert.throws(() => nextFire(daily, 'UTC', -MAX_DATE, SHIFT), CronInstantRangeError);
+  // a search that would leave the range on either side, not only the first day
+  assert.throws(() => nextFire(daily, 'UTC', MAX_DATE - margin / 2, SHIFT), CronInstantRangeError);
+  assert.throws(() => previousFire(daily, 'UTC', -MAX_DATE + margin / 2, SHIFT), CronInstantRangeError);
+  // valid instants, including a negative zero, are unchanged
+  assert.equal(nextFire(daily, 'UTC', 0, SHIFT), 86_400_000);
+  assert.equal(nextFire(daily, 'UTC', -0, SHIFT), 86_400_000);
+  assert.equal(previousFire(daily, 'UTC', 86_400_000, SHIFT), 86_400_000);
+  assert.equal(firesInZone(daily, 'UTC', 0, SHIFT), true);
+  assert.equal(nextFire(daily, 'UTC', -86_400_000 * 36_500, SHIFT), -86_400_000 * 36_499);
 });

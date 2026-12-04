@@ -439,6 +439,11 @@
       "id": "Q-77",
       "status": "open",
       "text": "Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?"
+    },
+    {
+      "id": "Q-78",
+      "status": "open",
+      "text": "Realtime events (T-056): should each event carry a per-object version or sequence number so a client can drop an event older than the data it has? Today events carry only at and are invalidation hints; the client refetches on reconnect and after each batch."
     }
   ],
   "tasks": [
@@ -1641,7 +1646,7 @@
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1660,7 +1665,7 @@
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T13:54:28.270Z"
     },
@@ -1760,7 +1765,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -3264,7 +3269,7 @@
         "apps/ios/README.md",
         "apps/ios/project.yml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens match the mockups",
         "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",

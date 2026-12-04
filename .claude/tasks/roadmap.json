@@ -6026,7 +6026,7 @@
         "apps/web/src/features/profile/source.ts",
         "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one copy of each helper",
         "the three features import it",

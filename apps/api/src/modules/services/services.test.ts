@@ -35,6 +35,8 @@ describe('routes', () => {
       [
         'environments.copy',
         'environments.create',
+        'environments.delete',
+        'environments.restore',
         'environments.list',
         'environments.update',
         'overview.get',

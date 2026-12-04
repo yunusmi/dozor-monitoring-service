@@ -4862,7 +4862,7 @@
         "apps/web/src/features/maintenance/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "maintenance/source.ts comment and contract note say the list returns stored windows (client expands weekly ones), and the list query does not drop weekly windows stored more than 30 days ago",
         "occurrenceAt follows local wall time across DST",
@@ -4876,8 +4876,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T13:00:37.673Z"
     },
     {
       "id": "T-136",
@@ -5265,7 +5265,7 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/team/fake.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
         "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
@@ -5276,8 +5276,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T13:00:42.808Z"
     }
   ]
 }

@@ -5414,6 +5414,37 @@
       "claimedAt": null
     },
     {
+      "id": "T-154",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-080",
+        "T-023"
+      ],
+      "owns": [
+        "packages/contracts/src/deploys/**",
+        "packages/contracts/src/services/metrics.ts",
+        "apps/api/src/modules/deploys/**",
+        "apps/web/src/features/deploys/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
+        "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
+        "the deploys and maintenance models.ts accessors are replaced by tenant.models once ApiModels includes the ops models (T-152)",
+        "tests in contracts, api and web"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
       "id": "T-147",
       "phase": 1,
       "priority": "P2",

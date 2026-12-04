@@ -1,13 +1,15 @@
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
+import { QrCode, type QrModules } from '@dozor/ui/qr-code';
+import { create } from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { isAbort, isApiError, useFormat } from '../../app/public';
 import { messages, type MessageKey } from './messages';
-import { QrCode } from './QrCode';
 import { PAIRING_TTL_MS, type ProfileSource } from './source';
 
 interface Shown {
-  readonly payload: string;
+  /** Only the encoded modules are kept: the payload text itself is dropped as soon as it is encoded. */
+  readonly modules: QrModules;
   readonly expiresAt: number;
 }
 
@@ -44,7 +46,7 @@ export function PairingCard({ source, clock = Date.now }: { source: ProfileSourc
     setShown(null);
     try {
       const payload = await source.createPairing(mine.signal);
-      if (!mine.signal.aborted) setShown({ payload, expiresAt: clock() + PAIRING_TTL_MS });
+      if (!mine.signal.aborted) setShown({ modules: create(payload, { errorCorrectionLevel: 'M' }).modules, expiresAt: clock() + PAIRING_TTL_MS });
     } catch (error) {
       if (!isAbort(error) && !mine.signal.aborted) setFailure(isApiError(error, 'forbidden') ? 'pairForbidden' : 'pairFailed');
     } finally {
@@ -59,7 +61,7 @@ export function PairingCard({ source, clock = Date.now }: { source: ProfileSourc
       <h2 id="profile-pair-h" className="profile-kicker">{t('pairKicker')}</h2>
       {shown !== null && (
         <div className="profile-qr-box">
-          <QrCode payload={shown.payload} label={t('pairQrLabel')} />
+          <QrCode modules={shown.modules} label={t('pairQrLabel')} size={192} />
         </div>
       )}
       <p className="profile-text">{t('pairText')}</p>

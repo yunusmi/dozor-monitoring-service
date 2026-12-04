@@ -24,6 +24,9 @@ export { IncidentActions } from './shell/BottomSlot';
 export { useLayout } from './shell/layout';
 export type { Layout } from './shell/layout';
 export { useOpenPalette } from './shell/Shell';
+// M13 desktop notifications: one rule and one stored choice for the profile switch and the shell's incident alerts.
+export { createBrowserDesktopApi, DEFAULT_PREFS, parseShift, readPrefs, shouldNotify, SNOOZE_CHOICES_MIN, writePrefs } from './shell/desktop';
+export type { AlertSeverity, DesktopApi, DesktopDecisionInput, DesktopPermission, DesktopPrefs, DesktopShowOptions, ShiftState } from './shell/desktop';
 export { safeNextPath } from './router/guards';
 export { useTheme } from './theme/ThemeProvider';
 // The states of X7/X8 for any screen: an empty list, the offline banner, notices about agents, channels, secrets and updates.

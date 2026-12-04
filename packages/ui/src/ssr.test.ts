@@ -20,6 +20,7 @@ import { KpiCard } from './kpi-card';
 import { Menu } from './menu';
 import { PasswordMeter } from './password-meter';
 import { Progress } from './progress';
+import { QrCode } from './qr-code';
 import { Radio, RadioGroup } from './radio';
 import { Segmented } from './segmented';
 import { Select } from './select';
@@ -72,6 +73,7 @@ describe('server rendering without a DOM', () => {
     ['IconRail', () => h(IconRail, { label: 'l' }, h(IconRailItem, { icon: h('i'), label: 'x', badgeLabel: '1' }))],
     ['TopBar', () => h(TopBar, { title: 't' })],
     ['BottomActions', () => h(BottomActions, { label: 'l', children: h(Button, null, 'a') })],
+    ['QrCode', () => h(QrCode, { modules: { size: 1, get: () => 1 }, label: 'l' })],
     ['Sparkline', () => h(Sparkline, { values: [1, Number.NaN, 3], label: 'l' })],
     ['StatusDot', () => h(StatusDot, { status: 'problem', pulse: true, label: 'l' })],
     ['Table', () => h(Table, null, h('tbody', null, h('tr', null, h(Th, null, 'a'), h(Td, null, 'b'))))],

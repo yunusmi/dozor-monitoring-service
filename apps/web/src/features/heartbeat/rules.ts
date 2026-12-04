@@ -1,6 +1,6 @@
 import { canEverFire, isValidTimeZone, parseCron } from '@dozor/core/checks';
 import { canChange } from '@dozor/core/config';
-import { subjectOf, type Actor } from '../agents/rules';
+import { subjectOf, type Actor } from '../../app/public';
 import type { HeartbeatCheck } from './source';
 
 export const GRACE_MAX = 1440;

@@ -125,7 +125,7 @@ describe("the live simulation is the engine's simulate", () => {
     await openCritical();
     const draft = draftOf(CRITICAL);
     const dir = SAMPLE_DIRECTORY;
-    const expected = simulate(enginePolicy(draft, CRITICAL.id, 0), NOW, { repeatPauseMin: 15 }, simulationContext(dir, 'critical'));
+    const expected = simulate(enginePolicy(draft, CRITICAL.id, 1), NOW, { repeatPauseMin: 15 }, simulationContext(dir, 'critical'));
     const rows = simRows();
     expect(rows).toHaveLength(expected.rows.length);
     expect(expected.rows.length).toBe(9);
@@ -242,7 +242,7 @@ describe('validation is validatePolicy plus the name and the pause', () => {
   it('the last level needs no delay and stores 0; a level that moves up gets a real one', () => {
     const base = draftOf(CRITICAL);
     expect(base.levels.map((l) => l.delayMin)).toEqual(['5', '10', '5']);
-    expect(enginePolicy(base, 'p', 0).levels.map((l) => l.delayMin)).toEqual([5, 10, 0]);
+    expect(enginePolicy(base, 'p', 1).levels.map((l) => l.delayMin)).toEqual([5, 10, 0]);
     expect(wireBody({ name: 'n', repeatTimes: 1, repeatPauseMin: 15, levels: [{ delayMin: 5, targets: [{ type: 'schedule', scheduleId: 's', layer: 'primary' }] }] }).steps[0]?.targets).toEqual([{ type: 'schedule', id: 's', layer: 'primary' }]);
     expect(wholeNumber('')).toBeNaN();
     expect(wholeNumber(' 12 ')).toBe(12);
@@ -412,7 +412,7 @@ describe('the new engine rules and the scope', () => {
     const level = (k: number) => ({ ...l0, key: String(k), delayMin: '1440', targets: ids.slice(k * 20, k * 20 + 20).map((scheduleId) => ({ type: 'schedule' as const, scheduleId, layer: 'secondary' as const })) });
     const worst: PolicyDraft = { ...base, repeatTimes: '20', repeatPauseMin: '1440', levels: Array.from({ length: 20 }, (_, k) => level(k)) };
     expect(problemsOf(worst, dir)).toEqual([]);
-    const snap = snapshotBytes({ policyId: 'p'.repeat(64), version: 0, repeatTimes: 20, repeatPauseMin: 1440, levels: enginePolicy(worst, 'p', 0).levels.map((lv, i, all) => ({ delayMin: i === all.length - 1 ? 0 : lv.delayMin, targets: [...lv.targets] })) });
+    const snap = snapshotBytes({ policyId: 'p'.repeat(64), version: 1, repeatTimes: 20, repeatPauseMin: 1440, levels: enginePolicy(worst, 'p', 1).levels.map((lv, i, all) => ({ delayMin: i === all.length - 1 ? 0 : lv.delayMin, targets: [...lv.targets] })) });
     expect(snap).toBeLessThanOrEqual(MAX_SNAPSHOT_JSON_BYTES);
     expect(issueText('snapshot_too_large', (k: string) => k)).toBe('issue_snapshot_too_large');
     expect(issueText('bad_id', (k: string) => k)).toBe('issue_bad_id');
@@ -447,10 +447,10 @@ describe('the new engine rules and the scope', () => {
     expect(simRows()[0]).toContain('администраторов компании для оповещения нет');
   });
 
-  it('reads the version of a policy (an older server without it: 0)', () => {
+  it('reads the version of a policy (an older server without it: 1)', () => {
     const wire = (extra: Record<string, unknown> = {}) => ({ id: '0f1e2d3c-0000-4000-8000-0000000000aa', name: 'P', repeat_times: 0, steps: [{ position: 0, delay_min: 0, targets: [{ type: 'user', id: '0f1e2d3c-0000-4000-8000-000000000001' }] }], bindings: [], ...extra });
     expect(parsePolicy(wire({ version: 7 }))?.version).toBe(7);
-    expect(parsePolicy(wire())?.version).toBe(0);
+    expect(parsePolicy(wire())?.version).toBe(1);
     expect(SAMPLE_POLICIES.map((p) => p.version)).toEqual([3, 1]);
   });
 });

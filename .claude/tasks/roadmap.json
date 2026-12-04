@@ -5207,14 +5207,15 @@
         "apps/api/build/**",
         "apps/api/esbuild.config.*"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
         "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
         "a test or build check fails when a module directory is missing from the bundle"
       ],
       "evidence": [
-        "1a2a4e6; api 71/71 incl. 3 bundle tests; lint/typecheck green; node dist/main.cjs answers 404 JSON with a fixture module; check-diff OK 3 files"
+        "1a2a4e6; api 71/71 incl. 3 bundle tests; lint/typecheck green; node dist/main.cjs answers 404 JSON with a fixture module; check-diff OK 3 files",
+        "review ACCEPT (a1fbd2bc1be096006) + follow-ups 68a62b0; merged 1c17425; api 73/73 and build OK on main"
       ],
       "review": null,
       "blockers": [],

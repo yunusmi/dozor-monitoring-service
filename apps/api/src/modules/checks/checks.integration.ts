@@ -528,10 +528,8 @@ describe('limits of unconfirmed domains (Q-06)', () => {
 });
 
 describe('the scan cap of the count fails closed', () => {
-  it('a company with more checks than the cap is at the limit for an unconfirmed host, not for a confirmed one', async () => {
-    const cap = 5;
-    const other = await createCompany(db, owner);
-    await confirm(other, 'confirmed.example.org');
+  /** An API on the same database whose count looks at `cap` checks at most, and a caller of it. */
+  async function cappedApi(cap: number): Promise<{ app: INestApplication; send: (org: Company, method: string, path: string, body: unknown) => Promise<Answer> }> {
     const capped = await createApi({
       database: db,
       keyring: parseKeyring(KEY),
@@ -547,22 +545,51 @@ describe('the scan cap of the count fails closed', () => {
     });
     await capped.listen(0, '127.0.0.1');
     const url = (await capped.getUrl()).replace('[::1]', '127.0.0.1');
-    const send = async (path: string, body: unknown): Promise<Answer> => {
+    const send = async (org: Company, method: string, path: string, body: unknown): Promise<Answer> => {
       const response = await fetch(`${url}/api/v1${path}`, {
-        method: 'POST',
-        headers: { 'x-dozor-org': other.slug, [USER_HEADER]: owner.userId, 'idempotency-key': randomUUID(), 'content-type': 'application/json' },
+        method,
+        headers: { 'x-dozor-org': org.slug, [USER_HEADER]: owner.userId, 'idempotency-key': randomUUID(), 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
       return { status: response.status, retryAfter: null, body: (await response.json()) as Answer['body'] };
     };
+    return { app: capped, send };
+  }
+  const tcpOf = (host: string, extra: Record<string, unknown> = {}) => ({ kind: 'tcp', config: { host, port: 25 }, run_from: ['fra'], min_locations: 1, interval_s: 300, timeout_ms: 5000, ...extra });
+
+  it('a company with more checks than the cap is at the limit for an unconfirmed host, not for a confirmed one', async () => {
+    const other = await createCompany(db, owner);
+    await confirm(other, 'confirmed.example.org');
+    const { app: capped, send } = await cappedApi(5);
     try {
-      const svc = (await send('/services', { name: 'cap', type: 'http', envs: [{ env_id: other.envId, base_url: null, enabled: true }] })).body['id'] as string;
-      const tcp = (host: string) => send(`/services/${svc}/checks`, { kind: 'tcp', config: { host, port: 25 }, run_from: ['fra'], min_locations: 1, interval_s: 300, timeout_ms: 5000 });
+      const svc = (await send(other, 'POST', '/services', { name: 'cap', type: 'http', envs: [{ env_id: other.envId, base_url: null, enabled: true }] })).body['id'] as string;
+      const tcp = (host: string) => send(other, 'POST', `/services/${svc}/checks`, tcpOf(host));
       // Confirmed hosts: many checks, never counted.
-      for (let i = 0; i < cap + 1; i += 1) expect((await tcp(`h${String(i)}.confirmed.example.org`)).status).toBe(201);
+      for (let i = 0; i < 6; i += 1) expect((await tcp(`h${String(i)}.confirmed.example.org`)).status).toBe(201);
       // More checks than the cap are there, so the count is unknown: an unconfirmed host is refused although none is unconfirmed.
       expect((await tcp('unknown.example.net')).body.error).toMatchObject({ code: 'limit_reached' });
       expect((await tcp('again.confirmed.example.org')).status).toBe(201);
+    } finally {
+      await capped.close();
+    }
+  });
+
+  it('the overflow is seen on the rows as loaded: the changed check and an agent-only check among the oldest do not hide it', async () => {
+    const other = await createCompany(db, owner);
+    await confirm(other, 'confirmed.example.org');
+    const agentId = await db.tenant(other.orgId, async ({ models, transaction, orgId }) => (await models.Agent.create({ orgId, name: 'edge', tokenHash: randomBytes(32), envIds: [other.envId], status: 'online' }, { transaction })).id);
+    const { app: capped, send } = await cappedApi(5);
+    try {
+      const svc = (await send(other, 'POST', '/services', { name: 'cap2', type: 'http', envs: [{ env_id: other.envId, base_url: null, enabled: true }] })).body['id'] as string;
+      const post = (body: unknown) => send(other, 'POST', `/services/${svc}/checks`, body);
+      // The oldest two rows: the check that is changed below, and an agent-only one (exempt, so dropped from the count).
+      const changed = await post(tcpOf('changed.example.net'));
+      expect(changed.status, JSON.stringify(changed.body)).toBe(201);
+      expect((await post(tcpOf('inside.example.net', { run_from: [`agent:${agentId}`] }))).status).toBe(201);
+      // Five more rows on a confirmed host: 7 rows, cap 5; none of them is unconfirmed.
+      for (let i = 0; i < 5; i += 1) expect((await post(tcpOf(`h${String(i)}.confirmed.example.org`))).status).toBe(201);
+      const patched = await send(other, 'PATCH', `/checks/${changed.body['id'] as string}`, { kind: 'tcp', interval_s: 600 });
+      expect(patched.body.error).toMatchObject({ code: 'limit_reached' });
     } finally {
       await capped.close();
     }

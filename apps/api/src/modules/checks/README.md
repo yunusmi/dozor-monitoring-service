@@ -41,8 +41,10 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
   fit the field (`auth` of rabbitmq/kafka: login, `token` of k8s: token, `ca`: ca_cert, a password or header: password/token/login).
   Header values must be usable as header values in every environment the check runs in. Q-58 (open): `LIMITED_SECRET_RULE =
   'env_values_only'`: a limited caller references a secret only when it has its own value for every environment of the run.
-- **SSL per https host** (`ssl.ts`): saving an HTTP check creates one SSL check per https host:port of the base URLs of its
-  environments that the service does not have yet, in those environments, with the locations and timing of the HTTP check.
+- **SSL per https host** (`ssl.ts`): creating an HTTP check, or changing its reach (address, interval, locations, environments),
+  creates one SSL check per https host:port of the base URLs of its environments that the service does not have yet, in those
+  environments, with the locations and timing of the HTTP check. A change of the severity or other fields alone adds none: an SSL
+  check that was deleted comes back on a change of reach, not on a change of the severity (the limits of unconfirmed domains judge them).
 - **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`; shown to members engineer and up,
   never to an API token.
 - **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public

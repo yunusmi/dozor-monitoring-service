@@ -102,17 +102,23 @@ const firstUnverified = (verified: readonly VerifiedDomain[], hosts: readonly st
 
 /** How many of the OTHER checks of the company are subject to the limits and reach a host no confirmed domain covers. */
 async function countOthers(tenant: Tenant, verified: readonly VerifiedDomain[], excludeId: string | null, companyEnvIds: readonly string[], scan: number): Promise<number> {
-  const checks = (await loadAllChecks(tenant, scan + 1)).filter((check: StoredCheck) => check.id !== excludeId && subjectToLimits(check));
+  const raw = await loadAllChecks(tenant, scan + 1);
+  // More rows than looked at (judged on the rows as loaded, before any is dropped): the rest is unknown, so the company counts as at the limit.
+  const over = raw.length > scan;
+  const checks = raw.slice(0, scan).filter((check: StoredCheck) => check.id !== excludeId && subjectToLimits(check));
   const services = new Map<string, StoredService>();
   for (const service of await loadServices(tenant, [...new Set(checks.map((check) => check.serviceId))])) services.set(service.id, service);
   let count = 0;
-  for (const check of checks.slice(0, scan)) {
+  for (const check of checks) {
     const service = services.get(check.serviceId);
-    if (service === undefined) continue;
+    // A check whose service is not there cannot be judged: counted (fail closed).
+    if (service === undefined) {
+      count += 1;
+      continue;
+    }
     if (firstUnverified(verified, hostsOf(check, service.envs, runEnvIdsOf(check, service, companyEnvIds))) !== undefined) count += 1;
   }
-  // More checks than looked at: the rest is unknown, so the company counts as being at the limit.
-  return checks.length > scan ? Math.max(count, UNVERIFIED_DOMAIN_LIMITS.maxChecksPerCompany) : count;
+  return over ? Math.max(count, UNVERIFIED_DOMAIN_LIMITS.maxChecksPerCompany) : count;
 }
 
 /**

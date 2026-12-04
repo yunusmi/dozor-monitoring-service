@@ -408,7 +408,7 @@
     {
       "id": "Q-71",
       "status": "open",
-      "text": "API tokens (T-129): may a CI token with the incidents:write scope write postmortems (postmortems.manage)? Today the scope covers every incident-kind action: create, ack, escalate, resolve, note and postmortems.manage. Also: should an incident with a postmortem expose has_postmortem in IncidentDetail, so the incident page can link to it before resolution (T-137)?"
+      "text": "API tokens (T-129): may a CI token with the incidents:write scope write postmortems (postmortems.manage)? Today the scope covers every incident-kind action: create, ack, escalate, resolve, note and postmortems.manage. Also: should an incident with a postmortem expose has_postmortem in IncidentDetail, so the incident page can link to it before resolution (T-137)? Also: may a CI token with incidents:write ask for an AI postmortem draft (POST .../postmortem/draft, spends AI)?"
     },
     {
       "id": "Q-72",
@@ -4636,13 +4636,17 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
-        "checks.test flow is update (not any) (T-108 review)"
+        "checks.test uses a create-shaped flow (before must be new, after is the draft, never delete, a stored before is refused), because POST /checks/test runs an unsaved draft; comments fixed (corrected after the T-129 review I1; the earlier wording update was wrong)",
+        "a test fails if a write scope's minimum role is ever lower than the minimum role of an action of its kind (T-129 review M1)"
       ],
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T11:08:31.589Z"
+      "claimedAt": "2026-12-04T11:08:31.589Z",
+      "evidence": [
+        "review round 2 ACCEPT (a05dc404105550061) at 6515ae9; merged fe00975; core on main lint/typecheck OK, tests 1139/1139; checks.test is a create-shaped draft probe (API guide at rbac.ts:412)"
+      ]
     },
     {
       "id": "T-130",
@@ -4684,13 +4688,16 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests",
         "the endpoints tab links to /services/{id}/checks/new (\"Add endpoint\", T-040) for roles that may create checks",
         "services.test live-check: assert no probe right after typing and none at PROBE_DELAY_MS-1; an internal address is not probed even after the full delay (found in the T-133 review)"
-      ]
+      ],
+      "model": "sonnet",
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:36:09.539Z"
     },
     {
       "id": "T-132",
@@ -4905,7 +4912,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the 17-18 failing tests in audit, company, deploys and states pass on main",
         "root cause named (env id fixtures, session snapshot changes of T-115, or code)",
@@ -4994,14 +5001,16 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "checks outcomeUnknown matches keyIsSettled exactly: an unreadable 4xx (invalid_response, mayHaveBeenApplied false) is a definite refusal with a new key, tested",
         "the checks race test waits for the test request to start instead of a fixed sleep",
         "postmortem blockCache is cleared on session reset or company switch, tested",
         "lone surrogates in postmortem text are replaced or reported before save, tested"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5173,6 +5182,36 @@
         "the route declares the object-scoped mode explicitly and the start check enforces it",
         "tests in core and api",
         "BUSINESS_LOGIC 1.16"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-148",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web test setup: one async wait timeout and named demo ids (found during T-138)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-138"
+      ],
+      "owns": [
+        "apps/web/src/app/test/**",
+        "apps/web/src/app/session/fake.ts",
+        "apps/web/src/features/states/states.test.tsx",
+        "apps/web/src/features/status/status.test.tsx",
+        "apps/web/src/features/oncall/oncall.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
+        "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
+        "oncall focus tests pass 3 runs under full-suite load"
       ],
       "evidence": [],
       "review": null,

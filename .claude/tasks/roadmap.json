@@ -1138,7 +1138,9 @@
         "packages/database/migrations/0002*",
         "packages/database/seeders/0002*",
         "packages/database/src/client/integration/extension.integration.ts",
-        "packages/database/README.md"
+        "packages/database/README.md",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/models/core/company.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

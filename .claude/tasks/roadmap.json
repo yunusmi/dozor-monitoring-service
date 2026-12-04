@@ -7944,7 +7944,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "web sign-in sends remember",
         "the MFA card shows tries left from the header",
@@ -8124,7 +8124,10 @@
         "both apps show tries left from the header",
         "pairing QR life follows expires_at",
         "unit tests",
-        "iOS build needs a Mac (note in STATUS)"
+        "iOS build needs a Mac (note in STATUS)",
+        "pairing expires_at is a hint only: if not ahead of the device clock use a short local life (5 min), cap at the server 10 min (T-224 review)",
+        "an over-long or unsafe OAuth next is treated as absent and the sign-in kept (T-224)",
+        "remember is not sent by the apps"
       ],
       "evidence": [],
       "review": null,

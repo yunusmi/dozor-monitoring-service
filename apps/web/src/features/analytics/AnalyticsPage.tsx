@@ -96,7 +96,9 @@ function Report({ result, records, zone }: { result: Analytics; records: Analyti
           )}
         </Card>
         <Card kicker={t('loadTitle')}>
-          {result.onCallLoad.length === 0 ? (
+          {records.pages === null ? (
+            <p className="dv-quiet">{t('loadNotRecorded')}</p>
+          ) : result.onCallLoad.length === 0 ? (
             <p className="dv-quiet">{t('loadEmpty')}</p>
           ) : (
             <Table caption={t('loadCaption')}>
@@ -137,7 +139,7 @@ export function AnalyticsView({ source, now = Date.now }: { source: AnalyticsSou
     if (query.data === undefined) return null;
     try {
       const result = computeAnalytics({
-        incidents: query.data.incidents, alerts: query.data.alerts, pages: query.data.pages,
+        incidents: query.data.incidents, alerts: query.data.alerts, pages: query.data.pages ?? [],
         period, previous: { kind: 'same_length' }, timeZone: zone, night: NIGHT, noisy: NOISY, maintenanceIncidents: MAINTENANCE_INCIDENTS,
       });
       return { result, records: query.data };

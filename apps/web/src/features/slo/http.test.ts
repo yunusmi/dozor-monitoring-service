@@ -1,7 +1,7 @@
-import { CreateSloRequest, Slo, SloBudget, UpdateSloRequest } from '@dozor/contracts/slo';
+import { CreateSloRequest, Slo, SloBudget, SloSeries, UpdateSloRequest } from '@dozor/contracts/slo';
 import { describe, expect, it } from 'vitest';
 import type { Api } from './shared';
-import { createHttpSloSource, toBody, type SloInput } from './source';
+import { createHttpSloSource, parseSeries, toBody, type SloInput } from './source';
 
 const UUID = (n: number): string => `8f4b6e2e-2f0a-4b8e-9c1a-${String(n).padStart(12, '0')}`;
 
@@ -24,7 +24,7 @@ function fakeApi(answer: (path: string, method: string) => unknown, track?: { in
 }
 
 const SLO = { id: UUID(1), name: 'x', service_ids: [UUID(2)], sli: { kind: 'availability', check_ids: [UUID(3)], route: '/pay' }, target: 99.5, window_days: 30 };
-const BUDGET = { target: 99.5, budget_min: 216, used_min: 164, left_pct: 24, burn_rate_1h: 6, burn_rate_6h: 1 };
+const BUDGET = { target: 99.5, status: 'ok', budget_min: 216, used_min: 164, left_pct: 24, observed_min: 43_000, burn_rate_1h: 6, burn_rate_6h: 1 };
 const input = (over: Partial<SloInput> = {}): SloInput => ({ name: 'N', kind: 'availability', checkIds: [UUID(3)], serviceIds: [UUID(2)], thresholdMs: null, route: null, target: 99.5, windowDays: 30, ...over });
 
 describe('the HTTP source of N1 against the contract', () => {
@@ -70,6 +70,22 @@ describe('the HTTP source of N1 against the contract', () => {
     expect(calls.filter((c) => c.path.endsWith('/budget'))).toHaveLength(20);
     expect(track.max).toBeLessThanOrEqual(6);
     expect(track.max).toBeGreaterThan(1);
+  });
+
+  it('the series of the contract is read and goes to the documented path', async () => {
+    const series = {
+      now: '2026-12-04T12:00:00.000Z',
+      buckets: [{ start: '2026-12-03T12:00:00.000Z', end: '2026-12-04T12:00:00.000Z', down_ms: 60_000, observed_ms: 86_400_000 }],
+      windows: [{ window_ms: 3_600_000, bad: 1, total: 10, burn_rate: 20 }, { window_ms: 21_600_000, bad: 0, total: 0, burn_rate: null }],
+    };
+    expect(SloSeries.safeParse(series).success).toBe(true);
+    const { api, calls } = fakeApi(() => series);
+    const got = await createHttpSloSource(api).series(UUID(1), new AbortController().signal);
+    expect(calls[0]?.path).toBe(`/slos/${UUID(1)}/series`);
+    expect(got.nowMs).toBe(Date.parse(series.now));
+    expect(got.buckets[0]).toEqual({ startMs: Date.parse('2026-12-03T12:00:00Z'), endMs: Date.parse(series.now), downMs: 60_000, observedMs: 86_400_000 });
+    expect(got.windows[1]).toEqual({ windowMs: 21_600_000, bad: 0, total: 0 });
+    expect(() => parseSeries({ ...series, windows: [{ window_ms: 1 }] })).toThrow();
   });
 
   it('a budget that fails blanks that row only', async () => {

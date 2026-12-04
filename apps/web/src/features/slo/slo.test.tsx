@@ -82,21 +82,26 @@ describe('rules', () => {
     const base = SAMPLE_SLOS[0];
     if (base?.budget === null || base === undefined) throw new Error('fixture');
     // 99.5% over 30 days: 216 minutes of budget
-    const at = (usedMin: number, observedMin: number | null = null) => rowVerdict({ ...base, budget: { ...base.budget as NonNullable<typeof base.budget>, usedMin, observedMin } });
+    const at = (usedMin: number, observedMin = 43_200) => rowVerdict({ ...base, budget: { ...base.budget as NonNullable<typeof base.budget>, usedMin, observedMin } });
     expect(at(172.8)).toBe('normal');
     expect(at(172.9)).toBe('warning');
     expect(at(216)).toBe('exhausted');
-    expect(at(300, 43200)).toBe('exhausted');
+    expect(at(300)).toBe('exhausted');
+    // used_min is over the whole window: a sparse window does not cut the overspend down to its observed minutes
+    expect(at(300, 100)).toBe('exhausted');
     expect(rowVerdict({ ...base, budget: null })).toBe('unknown');
+    expect(rowVerdict({ ...base, budget: { ...base.budget as NonNullable<typeof base.budget>, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBe('unknown');
   });
 
-  it('the SLI of a row is on observed time, like the detail; without observed time there is none', () => {
+  it('the SLI of a row is the good share of the events (used over the whole window); without observed time there is none', () => {
     const base = SAMPLE_SLOS[0];
     if (base?.budget === null || base === undefined) throw new Error('fixture');
     const b = base.budget;
-    expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 10, observedMin: 100 } })).toBe(90);
-    expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 10, observedMin: null } })).toBeNull();
+    // 30 days = 43 200 min: 432 used is 1% of the events failed, whatever share of the window was observed
+    expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 432, observedMin: 100 } })).toBe(99);
+    expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 432, observedMin: 43_200 } })).toBe(99);
     expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 0, observedMin: 0 } })).toBeNull();
+    expect(rowSliPercent({ ...base, budget: { ...b, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBeNull();
   });
 
   it('samples rows evenly and keeps the first and the last', () => {
@@ -112,7 +117,12 @@ describe('rules', () => {
     expect(parseSlo(slo)?.sli.kind).toBe('availability');
     expect(parseSlo({ ...slo, sli: { kind: 'saturation', check_ids: [] } })).toBeNull();
     expect(parseSlo({ nonsense: 1 })).toBeNull();
-    expect(parseSlo(slo, { target: 99.5, budget_min: 216, used_min: 164, left_pct: 24, burn_rate_1h: 6, burn_rate_6h: 1 })?.budget?.leftPct).toBe(24);
+    const budget = { target: 99.5, status: 'ok', budget_min: 216, used_min: 164, left_pct: 24, observed_min: 43_000, burn_rate_1h: 6, burn_rate_6h: null };
+    expect(parseSlo(slo, budget)?.budget).toEqual({ noData: false, budgetMin: 216, usedMin: 164, leftPct: 24, burn1h: 6, burn6h: null, observedMin: 43_000 });
+    expect(parseSlo(slo, { ...budget, status: 'no_data', used_min: null, left_pct: null, observed_min: 0 })?.budget?.noData).toBe(true);
+    // numbers that contradict the status, or a status of a newer server, are no reading
+    expect(parseSlo(slo, { ...budget, used_min: null })?.budget).toBeNull();
+    expect(parseSlo(slo, { ...budget, status: 'partial' })?.budget).toBeNull();
     expect(parseSlo(slo, { broken: true })?.budget).toBeNull();
   });
 });

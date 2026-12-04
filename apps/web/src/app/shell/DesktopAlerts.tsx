@@ -15,6 +15,11 @@ const BLINK_MS = 1000;
 /** Demo mode has no API. */
 const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 
+/** A shift whose end time has passed is over, whatever the last answer said (checked at the moment of each decision). */
+function shiftEnded(until: string | null, now: number): boolean {
+  return until !== null && Date.parse(until) <= now;
+}
+
 const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
 function readColors(): IconColors {
@@ -103,10 +108,13 @@ export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
     enabled: listening,
     staleTime: 0,
     refetchInterval: SHIFT_POLL_MS,
+    // a shift that ends while the tab is hidden must be seen as ended: the poll runs in a hidden tab too
+    refetchIntervalInBackground: true,
     retry: retryOnce,
   });
   // an error, also after a good answer (the data of before is kept by the query), is OFF shift: fails closed
-  const onShift = listening && listeningSince.current !== null && shift.status === 'success' && shift.dataUpdatedAt >= listeningSince.current && shift.data.onShift;
+  const shiftUntil = shift.data?.until ?? null;
+  const onShift = listening && listeningSince.current !== null && shift.status === 'success' && shift.dataUpdatedAt >= listeningSince.current && shift.data.onShift && !shiftEnded(shiftUntil, Date.now());
   const onShiftSince = useRef<number | null>(null);
   if (!onShift) onShiftSince.current = null;
   else onShiftSince.current ??= Date.now();
@@ -123,7 +131,7 @@ export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
   });
 
   const decide = (incident: WatchedIncident): boolean =>
-    shouldNotify({ enabled: prefs.enabled, permission: browser.permission(), onShift, severity: incident.severity, snoozedUntil: prefs.snoozedUntil, now: Date.now() });
+    shouldNotify({ enabled: prefs.enabled, permission: browser.permission(), onShift: onShift && !shiftEnded(shiftUntil, Date.now()), severity: incident.severity, snoozedUntil: prefs.snoozedUntil, now: Date.now() });
 
   // What was seen in THIS listening period (person, company). Off shift, the switch off, another company: start over with a baseline.
   const seen = useRef<{ scope: string; ids: Set<string> } | null>(null);
@@ -165,6 +173,15 @@ export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
     const timer = setTimeout(() => { tick((n) => n + 1); }, Math.min(wait + 50, 2 ** 31 - 1));
     return () => { clearTimeout(timer); };
   }, [prefs.snoozedUntil, onShift]);
+
+  // Re-render when the shift ends by the clock (its `until` passed), even before the next answer of the server.
+  useEffect(() => {
+    if (!onShift || shiftUntil === null) return undefined;
+    const wait = Date.parse(shiftUntil) - Date.now();
+    if (!(wait > 0)) return undefined;
+    const timer = setTimeout(() => { tick((n) => n + 1); }, Math.min(wait + 50, 2 ** 31 - 1));
+    return () => { clearTimeout(timer); };
+  }, [onShift, shiftUntil]);
 
   const count = data === undefined ? 0 : data.filter(decide).length;
   useTitleCounter(count);

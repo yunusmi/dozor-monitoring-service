@@ -207,6 +207,57 @@ describe('M13: cached answers of an earlier period never alert (review)', () => 
   });
 });
 
+describe('M13: a shift that ends while the tab is hidden (review round 2)', () => {
+  const hide = (): void => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('visibilitychange'));
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('the shift flips to off: the hidden tab reads it on its poll and notifies nothing', async () => {
+    const s = server([row(1, 'critical')]);
+    switchOn();
+    // installed before the app, so that the poll and the shift-end timers are fake ones
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const app = await open(s);
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
+    hide();
+    s.shift = OFF;
+    const before = shiftCalls(s);
+    await vi.advanceTimersByTimeAsync(61_000);
+    await waitFor(() => { expect(shiftCalls(s)).toBeGreaterThan(before); });
+    await waitFor(() => { expect(document.title).not.toMatch(/^\(/); });
+    s.incidents = [row(2, 'critical'), row(1, 'critical')];
+    incidentOpened(app);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeNotification.shown).toEqual([]);
+    expect(iconLink()).toBeNull();
+  });
+
+  it('the `until` of the shift passes: off shift by the clock, even while the server still says on shift', async () => {
+    const s = server([row(1, 'critical')]);
+    const until = new Date(Date.now() + 5000).toISOString();
+    s.shift = () => json({ on_shift: true, until });
+    switchOn();
+    // installed before the app, so that the poll and the shift-end timers are fake ones
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const app = await open(s);
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
+    hide();
+    await vi.advanceTimersByTimeAsync(6000);
+    await waitFor(() => { expect(document.title).not.toMatch(/^\(/); });
+    s.incidents = [row(2, 'critical'), row(1, 'critical')];
+    incidentOpened(app);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeNotification.shown).toEqual([]);
+    expect(iconLink()).toBeNull();
+  });
+});
+
 describe('M13: deny by default', () => {
   it('switch off: nothing is read, nothing is shown', async () => {
     const s = server([row(1, 'critical')]);

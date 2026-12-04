@@ -1520,7 +1520,8 @@
         "b847ad4,e3085ef,c945ea8,97f93e1 (main merged); lint/typecheck green; orgs 35/35; integration 21/21 on dozor_t031; check-diff OK 14 files; follow-ups in T-158",
         "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race",
         "fixing review",
-        "fixes ef7e9f3: NO KEY UPDATE modes, self-demotion race, sender removed, invite race on company row; orgs 35/35, integration 24/24; each race test shown to fail without its fix"
+        "fixes ef7e9f3: NO KEY UPDATE modes, self-demotion race, sender removed, invite race on company row; orgs 35/35, integration 24/24; each race test shown to fail without its fix",
+        "round 2 ACCEPT (a9ab62bfefdb88571) at ef7e9f3; orgs 35/35, integration 24/24; merge after T-151"
       ],
       "review": null,
       "blockers": [],

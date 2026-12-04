@@ -1,0 +1,167 @@
+// `POST /invites/{token}/accept` (public): the binding of the company part (accept.ts) to the sign-in of T-030.
+//   - Without a session: `name` and `password` make the account of the invited address, confirmed (the link came to that mailbox), and
+//     a session starts: the cookie for the web, access and refresh tokens in the body for the apps (`X-Dozor-Client`), as at sign-in.
+//     An address that already has an account is refused (409): sign in first, or reset the password; nothing of that account changes.
+//   - Signed in (session cookie, or the access token of an app): the invite joins that account, which must have the invited address;
+//     no name or password, no new session (the answer names the account).
+// The token: only its SHA-256 is looked up (lookup scope `hash`), and compared again in constant time; it is never logged or stored.
+// Unknown, expired, used, replaced and revoked invites all answer token_invalid. Every refused try counts per client address in this
+// process (5 within 15 minutes lock that address for 15 minutes, 429): a token has 256 random bits, the count stops scripted noise and
+// the argon2 work of wrong tries. The account, the membership, the session and the audit entries are ONE transaction (tenant scope of
+// the invite's company with app.user_id of the account), committed after the answer passed its checks.
+// An acceptance racing the sender leaving or being removed is serialised on the company row (accept.ts); should Postgres still end one
+// of them with a deadlock, the answer is 409 conflict and nothing is kept.
+import { timingSafeEqual } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Controller, Inject, Req, Res } from '@nestjs/common';
+import { invitesAccept } from '@dozor/contracts/orgs';
+import type { PasswordHasher } from '@dozor/crypto/password';
+import { parseToken } from '@dozor/crypto/tokens';
+import { type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
+import { findUserIdByEmail } from '@dozor/database/models/core';
+import { ApiError, type ApiModels, Ctx, type PublicScopes, readCookie, type RequestContext, Route } from '../../app/index.ts';
+import { bearerValue } from '../auth/authenticators.ts';
+import { assertCookieRequestAllowed, assertNotCrossSite, ipOf, sessionCookieName } from '../auth/http.ts';
+import { assertNewPassword, hashPassword } from '../auth/passwords.ts';
+import { clearSessionCookie, deliverSession, localeOf, sessionInput } from '../auth/respond.ts';
+import { SessionService, sessionUser } from '../auth/sessions.ts';
+import type { AuthSettings } from '../auth/settings.ts';
+import type { LoginThrottle } from '../auth/throttle.ts';
+import { AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
+import { acceptInvite, noInvite } from './accept.ts';
+import { ACCESS_CHANGES, type AccessChanges } from './access-changes.ts';
+
+/** The counter of refused acceptances (LoginThrottle of the sign-in module, an instance of its own). */
+export const ACCEPT_THROTTLE = Symbol('dozor.orgs.accept-throttle');
+
+/** The answers that count as a refused try: a token that is not usable, or a signed-in account of another address. */
+const COUNTED = new Set(['token_invalid', 'forbidden']);
+
+interface FoundInvite {
+  readonly id: string;
+  readonly orgId: string;
+  readonly email: string;
+}
+
+function scopesOf(ctx: RequestContext): PublicScopes {
+  if (ctx.scopes === null) throw new ApiError('internal', 'a public route has request-owned scopes');
+  return ctx.scopes;
+}
+
+/** The tenant scope with app.user_id seen as the account scope of that user (sessions, credentials, account audit). */
+export function accountScopeOf(scope: TenantScope<ApiModels>, userId: string): UserScope<ApiModels> {
+  return { models: scope.models, transaction: scope.transaction, query: scope.query, savepoint: scope.savepoint, userId };
+}
+
+function rateLimited(ms: number): ApiError {
+  return new ApiError('rate_limited', 'too many attempts, try again later', { headers: { 'retry-after': String(Math.max(1, Math.ceil(ms / 1000))) } });
+}
+
+@Controller()
+export class AcceptInviteController {
+  constructor(
+    @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
+    @Inject(PASSWORD_HASHER) private readonly hasher: PasswordHasher,
+    @Inject(SessionService) private readonly sessions: SessionService,
+    @Inject(ACCEPT_THROTTLE) private readonly throttle: LoginThrottle,
+    @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
+  ) {}
+
+  @Route(invitesAccept)
+  async accept(@Ctx() ctx: RequestContext<typeof invitesAccept>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    const now = ctx.now;
+    const key = `invite-accept:${ipOf(request) ?? 'unknown'}`;
+    const locked = this.throttle.lockedFor(key, now.getTime());
+    if (locked > 0) throw rateLimited(locked);
+    try {
+      return await this.#accept(ctx, request, response);
+    } catch (error) {
+      if (error instanceof ApiError && COUNTED.has(error.code)) this.throttle.fail(key, now.getTime());
+      throw error;
+    }
+  }
+
+  async #accept(ctx: RequestContext<typeof invitesAccept>, request: IncomingMessage, response: ServerResponse): Promise<unknown> {
+    const scopes = scopesOf(ctx);
+    const now = ctx.now;
+    // Every read goes before the writing scope (public-scopes.ts): the invite, the caller's session, the address.
+    const invite = await this.#findInvite(scopes, ctx.params.token, now);
+    const signedIn = await this.#signedIn(request, response, now);
+    const record = (scope: TenantScope<ApiModels>, entry: Parameters<typeof ctx.audit.recordIn>[1]): Promise<void> => ctx.audit.recordIn(scope, entry);
+    const { name, password } = ctx.body;
+
+    if (signedIn !== null) {
+      if (name !== undefined || password !== undefined) {
+        throw new ApiError('validation_failed', 'signed in: the invite joins this account, without a name or a password', { field: name === undefined ? 'body.password' : 'body.name' });
+      }
+      const user = await scopes.tenant(invite.orgId, { userId: signedIn }, async (scope) => {
+        await acceptInvite(scope, signedIn, invite.id, now, record);
+        return sessionUser(accountScopeOf(scope, signedIn), signedIn);
+      });
+      this.access.accessChanged(ctx, invite.orgId, signedIn);
+      return { user };
+    }
+
+    if (name === undefined) throw new ApiError('validation_failed', 'a name is needed for the new account', { field: 'body.name' });
+    if (password === undefined) throw new ApiError('validation_failed', 'a password is needed for the new account', { field: 'body.password' });
+    assertNotCrossSite(request.headers);
+    // The address of the invite is the address of the account (not editable). One that has an account already is not taken over.
+    if ((await findUserIdByEmail(scopes, invite.email)) !== null) {
+      throw new ApiError('conflict', 'this address already has an account: sign in, then accept the invite');
+    }
+    assertNewPassword(password, invite.email);
+    const passwordHash = await hashPassword(this.hasher, password);
+    const userId = uuidv7(now.getTime());
+    const locale = localeOf(request);
+    const outcome = await scopes.tenant(invite.orgId, { userId }, async (scope) => {
+      const { models, transaction } = scope;
+      const account = accountScopeOf(scope, userId);
+      // A second acceptance of the same address at once fails on the unique address (409), and on the conditional accepted_at.
+      await models.User.create({ id: userId, email: invite.email, name, locale, timezone: 'Europe/Moscow', emailVerifiedAt: now }, { transaction });
+      await models.UserCredential.create({ userId, passwordHash, passwordChangedAt: now }, { transaction });
+      await ctx.audit.recordIn(account, { action: 'auth.signup', objectType: 'user', objectId: userId, after: { locale, email_verified: true, via: 'invite' } });
+      await acceptInvite(scope, userId, invite.id, now, record);
+      const started = await this.sessions.start(account, sessionInput(request, userId, false, now));
+      return { started, user: await sessionUser(account, userId) };
+    });
+    this.access.accessChanged(ctx, invite.orgId, userId);
+    return deliverSession(response, this.settings, outcome.started, outcome.user);
+  }
+
+  /** The invite of the token, usable now; anything else is token_invalid, the same for every reason. */
+  async #findInvite(scopes: PublicScopes, token: string, now: Date): Promise<FoundInvite> {
+    const parsed = parseToken(token, 'invite');
+    if (parsed === null) throw noInvite();
+    const hash = Buffer.from(parsed.hash);
+    const found = await scopes.lookup('hash', parsed.hash, async ({ models, transaction }) => {
+      const row = await models.Invite.findOne({ where: { tokenHash: hash }, attributes: ['id', 'orgId', 'email', 'tokenHash', 'expiresAt', 'acceptedAt'], transaction });
+      if (row === null || row.tokenHash.length !== hash.length || !timingSafeEqual(row.tokenHash, hash)) return null;
+      if (row.acceptedAt !== null || row.expiresAt.getTime() <= now.getTime()) return null;
+      return { id: row.id, orgId: row.orgId, email: row.email };
+    });
+    if (found === null) throw noInvite();
+    return found;
+  }
+
+  /**
+   * The account of the caller, or null for nobody. The rules of the authenticators: an Authorization header decides alone (only the
+   * access token of an app), a cookie is checked against cross-site requests first; a credential that is there but not valid is 401
+   * (and a stale cookie is cleared on that answer, so the next try is a plain one).
+   */
+  async #signedIn(request: IncomingMessage, response: ServerResponse, now: Date): Promise<string | null> {
+    if (request.headers.authorization !== undefined) {
+      const value = bearerValue(request.headers.authorization);
+      if (value === null || !value.startsWith('dz_at_')) throw new ApiError('unauthenticated', 'not signed in');
+      return (await this.sessions.authenticate('access', value, now)).userId;
+    }
+    const cookie = readCookie(request.headers.cookie, sessionCookieName(this.settings));
+    if (cookie === undefined || cookie === '') return null;
+    assertCookieRequestAllowed(request.method ?? 'POST', request.headers);
+    try {
+      return (await this.sessions.authenticate('session', cookie, now)).userId;
+    } catch (error) {
+      clearSessionCookie(response, this.settings);
+      throw error;
+    }
+  }
+}

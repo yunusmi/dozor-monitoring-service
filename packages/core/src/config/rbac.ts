@@ -26,8 +26,10 @@ interface ActionSpec {
  * - `objects`: looking at services, checks or incidents, which live in environments (T-147). A limited subject may, as
  *   long as one of its environments still exists, and sees only what lies in them: a list is filtered by
  *   `visibleEnvironmentIds`, every object goes through `objectView` (Q-51). Only viewer-level reading actions have it.
+ * - `self`: about the subject's own membership, never about an object of the company (leaving it, Q-39 16). Any valid scope
+ *   gets it, limited or not, also one whose environments no longer exist or an empty one: nothing of the company is shown or changed.
  */
-export type ActionReach = 'company' | 'environments' | 'shown' | 'objects';
+export type ActionReach = 'company' | 'environments' | 'shown' | 'objects' | 'self';
 
 // One entry per row-cell of the matrix in BUSINESS_LOGIC 1, then the answer to Q-34. Anything else is denied.
 const MATRIX = {
@@ -89,6 +91,8 @@ const MATRIX = {
   'postmortems.manage': { minRole: 'engineer', reach: 'environments' },
   'incidents.create': { minRole: 'engineer', reach: 'environments' },
   'checks.test': { minRole: 'engineer', reach: 'environments' },
+  // Q-39 16: every member may leave on their own, a limited one too (the last owner may not: validateMemberLeave).
+  'org.leave': { minRole: 'viewer', reach: 'self' },
 } as const satisfies Record<string, ActionSpec>;
 
 export type Action = keyof typeof MATRIX;
@@ -177,6 +181,7 @@ export function can(subject: Subject, action: string, ctx: AccessContext = {}): 
   if (scope === null) return true;
   // An owner is never limited: such a record is corrupt and gets nothing.
   if (subject.role === 'owner') return false;
+  if (spec.reach === 'self') return true;
   if (spec.reach === 'shown' || spec.reach === 'objects') {
     return isIdList(ctx.companyEnvIds) && ctx.companyEnvIds.some((id) => scope.includes(id));
   }

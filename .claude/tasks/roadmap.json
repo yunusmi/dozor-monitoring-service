@@ -6204,7 +6204,9 @@
         "apps/api/src/app/support.test.ts",
         "apps/api/src/app/README.md",
         "apps/api/.env.example",
-        "apps/api/src/app/config.ts"
+        "apps/api/src/app/config.ts",
+        "apps/api/src/app/rate-limit.ts",
+        "apps/api/src/modules/ws/module.ts"
       ],
       "status": "TODO",
       "acceptance": [

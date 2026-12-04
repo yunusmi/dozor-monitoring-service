@@ -51,6 +51,15 @@ class ApiClient(
         response,
     )
 
+    /** PATCH with a JSON body and a JSON answer (`PATCH /me`). */
+    suspend fun <B, T> patch(
+        path: String,
+        body: B,
+        bodySerializer: SerializationStrategy<B>,
+        response: DeserializationStrategy<T>,
+        idempotencyKey: String? = null,
+    ): T = decode(send("PATCH", path, json.encodeToString(bodySerializer, body), emptyMap(), true, idempotencyKey), response)
+
     /** POST without a body, JSON answer. */
     suspend fun <T> postEmpty(
         path: String,

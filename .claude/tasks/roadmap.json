@@ -3,7 +3,7 @@
   "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
-    "maxConcurrentAgents": 12,
+    "maxConcurrentAgents": 16,
     "retryBudget": 2
   },
   "statuses": [
@@ -1176,7 +1176,8 @@
         "N1 notification rules of a member need viewer, not user; N2 JsonPayload refuses an own __proto__ key at every level; N3 the client schema of a JsonPayload requires a plain object; the header of round2.test.ts corrected; a type guard for known variants",
         "from T-034: refuse Host, Content-Length, Transfer-Encoding and the other connection headers, header values outside latin-1 or with control characters; json_path at most 256 characters with the core grammar; the `..` rule of core for paths; a DNS name is not an IP address; expect_cidr is a real CIDR without host bits, of the family of the type, A and AAAA only",
         "contract gaps found by T-073: kafka tls, ca, minimum brokers, critical lag, format of auth; k8s api address, token, ca, ready percent, namespace without . and ..; node ca",
-        "T-072 reads the config samples from checks.test.ts with the TypeScript parser and pins the key lists: a change turns packages/checkers red on purpose; saved but never runnable: vhost empty, . or .., control characters in vhost and mask, mgmt_url with query, fragment or port 0, https RabbitMQ with a private CA, Redis ACL user name, the format of a login secret, NUL in a Postgres password, `:` in a RabbitMQ user name"
+        "T-072 reads the config samples from checks.test.ts with the TypeScript parser and pins the key lists: a change turns packages/checkers red on purpose; saved but never runnable: vhost empty, . or .., control characters in vhost and mask, mgmt_url with query, fragment or port 0, https RabbitMQ with a private CA, Redis ACL user name, the format of a login secret, NUL in a Postgres password, `:` in a RabbitMQ user name",
+        "contracts for the web read models assumed by T-081: GET /slos/{id}/series, GET /analytics/records, GET /services/{id}/deploys, GET /services/{id}/metrics; Environment.archived_at, restore and the archive 409 field (T-115)"
       ],
       "evidence": [
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
@@ -1212,7 +1213,6 @@
       "deps": [
         "T-022",
         "T-024",
-        "T-023",
         "T-019"
       ],
       "owns": [
@@ -1220,7 +1220,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -1240,8 +1240,9 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.725Z",
+      "notes": "2026-12-04: dep on T-023 relaxed by the orchestrator: the foundation needs only the T-022 tables (tenants, audit, idempotency); T-023 (ops tables) is in final review and is merged into the branch when it lands."
     },
     {
       "id": "T-026",
@@ -1761,7 +1762,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -1773,8 +1774,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.960Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-033, T-070 (owner: speed up)"
     },
     {
@@ -2633,7 +2634,8 @@
         "burn-rate numbers equal core/slo",
         "deploy linked to incidents within 30 min",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "the screens of T-081 (built against a fake) work against the real endpoints"
+        "the screens of T-081 (built against a fake) work against the real endpoints",
+        "deploys: the server stamps deployed_by for user sessions, not a free-text field from the client (T-081 review)"
       ],
       "evidence": [],
       "review": null,
@@ -2716,7 +2718,7 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "draft, review, published",
         "export",
@@ -2727,8 +2729,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:57.293Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-082 (owner: speed up)"
     },
     {
@@ -2916,14 +2918,16 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "live preview",
         "CNAME state",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2945,7 +2949,7 @@
       "owns": [
         "apps/site/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "adaptive",
         "no pricing",
@@ -2956,8 +2960,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:27:55.573Z"
     },
     {
       "id": "T-094",
@@ -3135,7 +3139,7 @@
         "apps/ios/Watch/**",
         "apps/ios/Pad/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match the mockups"
       ],
@@ -3143,8 +3147,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:25:32.615Z"
     },
     {
       "id": "T-110",
@@ -3278,16 +3282,19 @@
         "apps/android/app/src/main/res/**",
         "apps/android/app/src/demo/**",
         "apps/android/app/src/live/**",
-        "apps/android/README.md"
+        "apps/android/README.md",
+        "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups",
         "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import",
         "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
         "widgets only if they need no new dependency (Glance is not approved: plain RemoteViews AppWidgetProvider or leave widgets as a follow-up)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a1e4a6c0a11c8d799, fb1b40f); merged cd68681; build on the owner's Mac pending (manualCheck)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4119,7 +4126,7 @@
       "owns": [
         "apps/web/src/app/build/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
         ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
@@ -4130,8 +4137,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:19.884Z"
     },
     {
       "id": "T-108",
@@ -4183,7 +4190,7 @@
         "eslint.config.mjs",
         "packages/core/package.json"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
@@ -4194,8 +4201,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:29:25.152Z"
     },
     {
       "id": "T-114",
@@ -4240,7 +4247,17 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/environments/**",
         "apps/web/index.html",
-        "apps/web/src/app/shell/**"
+        "apps/web/src/app/shell/**",
+        "apps/web/src/app/features/contract.ts",
+        "apps/web/src/app/i18n/app-messages.ts",
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/team/fake.ts",
+        "apps/web/src/features/team/rules.test.ts",
+        "apps/web/src/features/team/team.test.tsx",
+        "apps/web/src/features/secrets/fake.ts",
+        "apps/web/src/features/secrets/secrets.test.tsx",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/search/search.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -4261,7 +4278,8 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null,
-      "updated": "2026-12-03T15:51:19.209Z"
+      "updated": "2026-12-03T15:51:19.209Z",
+      "notes": "2026-12-03: owns widened by the orchestrator for the demo UUID change (tests and fakes of other features) and the capped badge type"
     },
     {
       "id": "T-116",
@@ -4311,7 +4329,7 @@
         "apps/web/src/features/company/**",
         "apps/web/src/features/audit/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "X2 company and plan per the screen map",
         "X3 audit log with filters, the source column (web, api, telegram, push, system",
@@ -4320,7 +4338,9 @@
         "UI-first against packages/contracts with a fake source",
         "RU and EN, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a72edee34a7e63855, 050c921): lint, typecheck, 40/40 tests; merged c32d112"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4367,7 +4387,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
         "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
@@ -4377,8 +4397,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:39.668Z"
     },
     {
       "id": "T-123",
@@ -4393,15 +4413,15 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "source.ts item 11 says the badge shows the lower bound, items in order",
         "escCancelledHint neutral when escalate is not allowed",
         "a test of the badge hook",
         "switch the badge to a count endpoint when Q-46 adds one"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; on main incidents tests and web tsc green",
+      "review": "orchestrator: small nit task, diff read (doc comment of the escalate prop shifted above canEscalate: cosmetic)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
@@ -4486,15 +4506,14 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
         "a public http:// address is labelled agent-only, not internal",
-        "the SSL boundary UI test uses the now prop",
-        "the service page links its tabs to /services/$serviceId/deploys (K5) and /metrics (K3) from T-081, and to the heartbeat page of T-076"
+        "the SSL boundary UI test uses the now prop"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; on main services tests and web tsc green",
+      "review": "orchestrator: three small items done, links item moved to T-131 (routes not on main yet)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
@@ -4575,12 +4594,32 @@
         "packages/core/src/time/time.test.ts",
         "packages/core/src/config/rbac.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "U+2800 written as ⠀ from one shared character-class constant for isBlank and stripLeadingBlank",
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
         "value_cut is not reported when a filter output replaces the raw value",
         "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
+      ],
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:19.204Z"
+    },
+    {
+      "id": "T-131",
+      "title": "Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge)",
+      "agent": "frontend",
+      "deps": [
+        "T-081",
+        "T-076",
+        "T-126"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
+        "tests"
       ]
     }
   ]

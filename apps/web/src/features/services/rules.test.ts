@@ -67,10 +67,15 @@ describe('pure rules', () => {
 
   it('probePlan: IP literals, http, hosts with _, localhost and private suffixes are internal (agent only)', () => {
     const internal = { kind: 'internal' };
-    for (const a of ['http://a.example', '10.0.0.5', '10.0.0.5:5432', 'https://192.168.1.1', '[::1]', '[::1]:6380', '::1', '2001:db8::1', 'localhost', 'localhost:3000', 'a_b.example', 'db.internal', 'printer.local', 'x.localhost', 'redis']) {
+    for (const a of ['http://localhost', '10.0.0.5', '10.0.0.5:5432', 'https://192.168.1.1', '[::1]', '[::1]:6380', '::1', '2001:db8::1', 'localhost', 'localhost:3000', 'a_b.example', 'db.internal', 'printer.local', 'x.localhost', 'redis']) {
       expect(probePlan('redis', a), a).toEqual(internal);
       expect(probeTarget('redis', a), a).toBeNull();
     }
+  });
+
+  it('probePlan: a public http:// address is agent-only, not internal', () => {
+    expect(probePlan('http', 'http://a.example')).toEqual({ kind: 'agentOnly' });
+    expect(probeTarget('http', 'http://a.example')).toBeNull();
   });
 
   it('certificates: core decides; the threshold is strict "less than", expired is critical', () => {
@@ -99,6 +104,16 @@ describe('pure rules', () => {
     expect(cells[5]?.state).toBe('none');
     expect(cells.length % 7).toBe(1);
     expect(heatCells([])).toEqual([]);
+  });
+
+  it('heat cells: only the 90 calendar days before the last date, scattered old dates do not stretch the span', () => {
+    const cells = heatCells([{ date: '2020-01-01', state: 'down' }, { date: '2026-05-01', state: 'down' }, { date: '2026-09-04', state: 'up' }, { date: '2026-12-02', state: 'down' }]);
+    const dated = cells.filter((c) => c.date !== null);
+    expect(dated).toHaveLength(90);
+    expect(dated[0]?.date).toBe('2026-09-04');
+    expect(dated[89]?.date).toBe('2026-12-02');
+    expect(cells.some((c) => c.date === '2026-05-01')).toBe(false);
+    expect(dated.filter((c) => c.state === 'down')).toHaveLength(1);
   });
 
   it('names: the same-name rule is trimmed and case-insensitive', () => {

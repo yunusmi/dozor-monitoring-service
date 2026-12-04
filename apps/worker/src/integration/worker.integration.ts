@@ -83,6 +83,60 @@ async function dueHeartbeat(c: Company): Promise<string> {
   return id;
 }
 
+/** An open incident told two hours ago whose next escalation step came due an hour ago, with a copy of a two-level policy. */
+async function dueIncident(c: Company, checkIndex: number): Promise<string> {
+  const id = uuidv7();
+  const checkId = c.checkIds[checkIndex];
+  const policy = {
+    policyId: 'p-it',
+    version: 1,
+    repeatTimes: 0,
+    repeatPauseMin: 15,
+    levels: [
+      { delayMin: 5, targets: [{ type: 'user', userId: uuidv7() }] },
+      { delayMin: 0, targets: [{ type: 'user', userId: uuidv7() }] },
+    ],
+  };
+  const told = new Date(Date.now() - 2 * 3_600_000);
+  await app.tenant(c.orgId, async ({ query }) => {
+    await query(
+      `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+         escalate_at, last_step_at, last_notified_at, escalation_level, maintenance, escalation_policy_snapshot, opened_round_at)
+       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', 'triggered',
+         'gateway', $6, $7, $6, $6, 0, false, $8, $6)`,
+      [c.orgId, id, c.envId, checkId, c.serviceId, told, new Date(Date.now() - 3_600_000), JSON.stringify(policy)],
+    );
+  });
+  return id;
+}
+
+const stateOf = async (c: Company, id: string) =>
+  (await app.tenant(c.orgId, async ({ query }) => query('SELECT escalation_level, escalate_at FROM incidents WHERE id = $1', [id])))[0];
+const notifies = async (c: Company, id: string) =>
+  (await app.tenant(c.orgId, async ({ query }) => query("SELECT payload FROM outbox WHERE kind = 'notify'")))
+    .map((r) => r['payload'] as Record<string, unknown>)
+    .filter((p) => p['incidentId'] === id);
+
+describe('escalation timer wiring (T-210)', () => {
+  it('a started worker escalates a due incident; close() stops the timer', async () => {
+    const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'on' })), { logger: silentLogger, runner: null, escalationTickMs: 50 });
+    const c = await createCompany(app, 2);
+    try {
+      expect(worker.escalation).not.toBeNull();
+      const id = await dueIncident(c, 0);
+      await waitFor(async () => (await stateOf(c, id))?.['escalation_level'] === 1, 10_000, 'the escalation of the due incident');
+      expect(await notifies(c, id)).toHaveLength(1);
+    } finally {
+      await worker.close(1_000);
+    }
+    // stopped: an incident due now is left alone
+    const left = await dueIncident(c, 1);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect((await stateOf(c, left))?.['escalation_level']).toBe(0);
+    expect(await notifies(c, left)).toHaveLength(0);
+  });
+});
+
 describe('startWorker wiring (T-191)', () => {
   it('the heartbeat sweep starts and stops with the scheduler; shutdown closes the runner once, after the consumers', async () => {
     const runner = spyRunner();
@@ -116,10 +170,10 @@ describe('startWorker wiring (T-191)', () => {
     expect(runner.closed()).toBe(1);
   });
 
-  it('WORKER_SCHEDULER=off: no scheduler, no round sweep, no heartbeat sweep', async () => {
+  it('WORKER_SCHEDULER=off: no scheduler, no round sweep, no heartbeat sweep, no escalation timer', async () => {
     const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'off' })), { logger: silentLogger, runner: null });
     try {
-      expect([worker.scheduler, worker.sweeper, worker.heartbeat, worker.consumer]).toEqual([null, null, null, null]);
+      expect([worker.scheduler, worker.sweeper, worker.heartbeat, worker.escalation, worker.consumer]).toEqual([null, null, null, null, null]);
     } finally {
       await worker.close(1_000);
     }

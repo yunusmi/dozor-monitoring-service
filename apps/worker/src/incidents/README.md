@@ -47,7 +47,7 @@ maintenance_ended, first_notice: the opening audience, never step targets nor re
 
 ## Not here (follow-up tasks in the tracker)
 
-- Escalation timers (`escalate_at` is the timer; T-051), manual escalation, ack and resolve (API).
+- Manual escalation, ack and resolve (API). The escalation timer (`escalate_at`, T-051) is started by `worker.ts` next to the round sweep (T-210).
 - Paging the admins when a round input is `invalid` (core escalation.ts item 12): logged at error level only, until the notifier has a
   message kind for it (notifier follow-up).
 - A quorum that can never be met (fewer locations than min_locations, `underProvisioned: block`, Q-20): logged once per check as
@@ -55,4 +55,4 @@ maintenance_ended, first_notice: the opening audience, never step targets nor re
 - Manual escalation of an incident nobody was told about (step 0 first or not): escalation path, T-051.
 - Other creators of incidents (manual incident API, agent offline T-070) must take the company row lock for the number.
 - Occurrences of repeating maintenance windows (the `repeat` format is not specified): only the stored occurrence mutes.
-- Heartbeat checks (no locations) and agent results (T-070, T-074): they need the same `afterResult` call in their own transaction.
+- Agent results (T-070, T-074): they need the same `afterResult` call in their own transaction. Heartbeat results reach `afterResult` from the heartbeat sweep (T-191).

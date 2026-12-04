@@ -1,10 +1,13 @@
-// Composition of the worker process: scheduler, round sweep and heartbeat sweep (dozor_system finds the work, dozor_app does it in
+// Composition of the worker process: scheduler, round sweep, heartbeat sweep and escalation timer (dozor_system finds the work, dozor_app does it in
 // the scope of the company) and run consumers (dozor_app) on one reconnecting AMQP connection. The result writer runs the incident
 // engine. startWorker owns the check runner it is given: it closes it after the consumers stopped (and when the start fails).
 import { type AppDatabase, createAppDatabase, createSystemDatabase } from '@dozor/database/client';
 import { Redis } from 'ioredis';
 import { Broker } from './amqp/broker.ts';
 import type { WorkerConfig } from './config.ts';
+import { Escalator } from './escalation/escalator.ts';
+import { type EscalationParams, INTERIM_ESCALATION_PARAMS } from './escalation/params.ts';
+import { EscalationTimer } from './escalation/timer.ts';
 import { IncidentEngine } from './incidents/engine.ts';
 import { HeartbeatSweep } from './checks/heartbeat/sweep.ts';
 import { RoundSweeper } from './incidents/sweep.ts';
@@ -33,6 +36,10 @@ export interface WorkerDeps {
   readonly sweepTickMs?: number;
   /** Tick of the heartbeat sweep (default 1 s). */
   readonly heartbeatTickMs?: number;
+  /** Tick of the escalation timer (default 5 s). */
+  readonly escalationTickMs?: number;
+  /** Answers of the open escalation questions (default INTERIM_ESCALATION_PARAMS, escalation/params.ts). */
+  readonly escalationParams?: EscalationParams;
 }
 
 export interface RunningWorker {
@@ -40,6 +47,8 @@ export interface RunningWorker {
   readonly sweeper: RoundSweeper | null;
   /** Evaluates heartbeat checks; runs with the scheduler (WORKER_SCHEDULER). */
   readonly heartbeat: HeartbeatSweep | null;
+  /** Fires due escalation steps (incidents.escalate_at); runs with the scheduler (WORKER_SCHEDULER). */
+  readonly escalation: EscalationTimer | null;
   readonly consumer: RunConsumer | null;
   readonly broker: Broker;
   /**
@@ -73,6 +82,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let scheduler: Scheduler | null = null;
   let sweeper: RoundSweeper | null = null;
   let heartbeat: HeartbeatSweep | null = null;
+  let escalation: EscalationTimer | null = null;
   let consumer: RunConsumer | null = null;
   const engine = new IncidentEngine({ logger });
   let appDb: AppDatabase<unknown> | null = null;
@@ -135,18 +145,29 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         ...(deps.heartbeatTickMs === undefined ? {} : { tickMs: deps.heartbeatTickMs }),
       });
       heartbeat.start();
+      // Several workers may sweep at once (row lock SKIP LOCKED, escalation/README.md), so it runs wherever the scheduler runs.
+      escalation = new EscalationTimer({
+        system,
+        app: app(),
+        escalator: new Escalator({ params: deps.escalationParams ?? INTERIM_ESCALATION_PARAMS, logger }),
+        logger,
+        ...(deps.now === undefined ? {} : { now: deps.now }),
+        ...(deps.escalationTickMs === undefined ? {} : { tickMs: deps.escalationTickMs }),
+      });
+      escalation.start();
     }
   } catch (error) {
     await scheduler?.stop().catch(() => undefined);
     await sweeper?.stop().catch(() => undefined);
     await heartbeat?.stop().catch(() => undefined);
+    await escalation?.stop().catch(() => undefined);
     await broker.close();
     await closeRunner().catch((closeError: unknown) => logger.error('worker.runner_close_failed', closeError));
     for (const close of closers.reverse()) await close().catch(() => undefined);
     throw error;
   }
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler, prefetch });
-  const started = { scheduler, sweeper, heartbeat, consumer };
+  const started = { scheduler, sweeper, heartbeat, escalation, consumer };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -156,6 +177,8 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         await started.scheduler?.stop();
         await started.sweeper?.stop();
         await started.heartbeat?.stop();
+        // waits for a pass in flight; before the consumers, the runner and the databases (closers) go
+        await started.escalation?.stop();
         await started.consumer?.stop(graceMs);
         // after the consumer: no run is started any more; a run still in a thread past the grace is ended with it
         await closeRunner().catch((error: unknown) => logger.error('worker.runner_close_failed', error));

@@ -50,24 +50,60 @@ function isContractsSpecifier(specifier: string): boolean {
   return specifier === '@dozor/contracts' || specifier.startsWith('@dozor/contracts/') || /(^|\/)packages\/contracts(\/|$)/.test(specifier);
 }
 
-/** Module specifiers of a source file that point at the contracts package (static, type-only, re-export, dynamic, require). */
-function contractImports(source: string): string[] {
-  // the TypeScript pre-processor reads imports as the compiler does: comments and ordinary strings are not imports
-  const { importedFiles } = ts.preProcessFile(source, true, true);
-  return importedFiles.map((f) => f.fileName).filter(isContractsSpecifier);
+/** Extensions of script files that can pull a module in (declarations too: a .d.ts importing the package is caught). */
+const SCANNED = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+
+function scriptKind(fileName: string): ts.ScriptKind {
+  if (/\.tsx$/.test(fileName)) return ts.ScriptKind.TSX;
+  if (/\.jsx$/.test(fileName)) return ts.ScriptKind.JSX;
+  if (/\.[cm]?js$/.test(fileName)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
 }
 
-/** Every .ts/.tsx file under src (declarations excluded), relative to src with `/` separators. */
+function literalText(node: ts.Node | undefined): string | undefined {
+  return node !== undefined && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : undefined;
+}
+
+/**
+ * Every module specifier of a file, read from its syntax tree: import and export declarations (`export * as ns`, `export type *`
+ * included), `import x = require()`, calls of `import()` and `require()` with a literal argument, and import types
+ * (`import('...').T`). Comments and strings that only mention a module are not imports.
+ */
+function moduleSpecifiers(source: string, fileName: string): string[] {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, scriptKind(fileName));
+  const found: string[] = [];
+  const add = (text: string | undefined): void => {
+    if (text !== undefined) found.push(text);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(literalText(node.moduleSpecifier));
+    else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) add(literalText(node.moduleReference.expression));
+    else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require')) add(literalText(node.arguments[0]));
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) add(literalText(node.argument.literal));
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+/** Module specifiers of a source file that point at the contracts package. */
+function contractImports(source: string, fileName = 'probe.ts'): string[] {
+  return moduleSpecifiers(source, fileName).filter(isContractsSpecifier);
+}
+
+/** Every script file under src, relative to src with `/` separators. */
 function sourceFiles(): string[] {
   return readdirSync(SRC, { recursive: true, encoding: 'utf8' })
     .map((rel) => rel.split('\\').join('/'))
-    .filter((rel) => /\.tsx?$/.test(rel) && !rel.endsWith('.d.ts') && !rel.split('/').includes('node_modules'))
+    .filter((rel) => SCANNED.test(rel) && !rel.split('/').includes('node_modules'))
     .sort();
 }
 
-/** Files of `files` (path relative to src -> source text) that import the package. */
+/** Files of `files` (path relative to src -> source text) that import the package; each file is parsed once. */
 function importersOf(files: Iterable<readonly [string, string]>): string[] {
-  return [...files].filter(([, source]) => contractImports(source).length > 0).map(([rel]) => rel);
+  return [...files].filter(([rel, source]) => contractImports(source, rel).length > 0).map(([rel]) => rel);
 }
 
 let scanned: readonly string[] | undefined;
@@ -97,9 +133,16 @@ describe('the boundary of @dozor/contracts in the web app', () => {
       "import '@dozor/contracts';",
       "const lazy = () => import('@dozor/contracts/ws');",
       "import { x } from '../../../../packages/contracts/src/common';",
-      "// import { y } from '@dozor/contracts/orgs';",
-      "/* export * from '@dozor/contracts/slo'; */",
+      "export * as C from '@dozor/contracts/orgs';",
+      "export type * as T from '@dozor/contracts/slo';",
+      "const r = require('@dozor/contracts/agents');",
+      "import eq = require('@dozor/contracts/checks');",
+      "type I = import('@dozor/contracts/incidents').Incident;",
+      "const tpl = import(`@dozor/contracts/deploys`);",
+      "// import { y } from '@dozor/contracts/oncall';",
+      "/* export * from '@dozor/contracts/maintenance'; */",
       "const doc = \"from '@dozor/contracts/status-pages'\";",
+      "const mention = 'see @dozor/contracts/me for the schema';",
       "import { z } from '@dozor/contracts-extra';",
       "import { w } from './contracts';",
     ].join('\n');
@@ -110,7 +153,25 @@ describe('the boundary of @dozor/contracts in the web app', () => {
       '@dozor/contracts',
       '@dozor/contracts/ws',
       '../../../../packages/contracts/src/common',
+      '@dozor/contracts/orgs',
+      '@dozor/contracts/slo',
+      '@dozor/contracts/agents',
+      '@dozor/contracts/checks',
+      '@dozor/contracts/incidents',
+      '@dozor/contracts/deploys',
     ]);
+    // a source with no import of the package, only mentions of it
+    expect(contractImports("// '@dozor/contracts/me'\nexport const s = \"import('@dozor/contracts/me')\";\n")).toEqual([]);
+  });
+
+  it('every script extension is scanned, a .tsx or .jsx file is parsed with JSX, a declaration file too', () => {
+    for (const rel of ['a.ts', 'a.tsx', 'a.mts', 'a.cts', 'a.js', 'a.jsx', 'a.mjs', 'a.cjs', 'a.d.ts']) expect(SCANNED.test(rel), rel).toBe(true);
+    for (const rel of ['a.css', 'a.json', 'a.md']) expect(SCANNED.test(rel), rel).toBe(false);
+    const jsx = "import { Me } from '@dozor/contracts/me';\nexport const X = () => <div>{String(Me)}</div>;\n";
+    expect(contractImports(jsx, 'features/x/X.tsx')).toEqual(['@dozor/contracts/me']);
+    expect(contractImports(jsx, 'features/x/X.jsx')).toEqual(['@dozor/contracts/me']);
+    expect(contractImports("const m = require('@dozor/contracts/me');\n", 'features/x/x.cjs')).toEqual(['@dozor/contracts/me']);
+    expect(contractImports("export type { Me } from '@dozor/contracts/me';\n", 'features/x/types.d.ts')).toEqual(['@dozor/contracts/me']);
   });
 
   it('the adapter app/api/contracts.ts is found as an importer (the scan reads the real files)', () => {

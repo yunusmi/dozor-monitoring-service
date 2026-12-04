@@ -2746,7 +2746,7 @@
         "rate limit",
         "X5 shows the URL again from the encrypted token; only roles that may see it, audited (Q-42)",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "heartbeat results reach the incident engine (afterResult) in the result transaction (T-050, see T-191)"
+        "heartbeat results reach the incident engine (afterResult) in the result transaction (T-050, see T-191) - the worker heartbeat sweep writes these results, so the engine call is done in T-191; T-074 only writes the runs the sweep reads"
       ],
       "evidence": [],
       "review": null,
@@ -6837,7 +6837,16 @@
         "apps/worker/.env.example",
         "packages/core/src/incidents/quorum.ts",
         "packages/core/src/incidents/quorum.test.ts",
-        "apps/worker/src/jobs/consumer.ts"
+        "apps/worker/src/jobs/consumer.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/jobs/prefetch.test.ts",
+        "apps/worker/src/jobs/consumer-channel.test.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/src/incidents/rounds.ts",
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/checks/heartbeat/sweep.ts",
+        "apps/worker/src/integration/heartbeat-incidents.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

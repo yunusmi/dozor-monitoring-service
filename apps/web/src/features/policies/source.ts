@@ -73,7 +73,7 @@ export function parsePolicy(raw: unknown): PolicyRow | null {
   });
   return {
     id: p.id,
-    version: p.version ?? 0,
+    version: p.version ?? 1,
     name: p.name,
     repeatTimes: p.repeat_times,
     repeatPauseMin: pause !== undefined && Number.isInteger(pause) && pause >= 0 ? pause : DEFAULT_REPEAT_PAUSE_MIN,

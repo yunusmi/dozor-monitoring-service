@@ -67,8 +67,8 @@ describe('repeat_pause_min (Q-19): whole minutes 0..1440, a new policy gets 15',
 
 describe('version: the policy says which edit it is', () => {
   it('is a whole number from 0', () => {
-    for (const v of [0, 1, Number.MAX_SAFE_INTEGER]) expect(Policy.safeParse(stored({ version: v })).success, String(v)).toBe(true);
-    for (const v of [-1, 1.5, '3', null, Number.MAX_SAFE_INTEGER + 1]) expect(Policy.safeParse(stored({ version: v })).success, String(v)).toBe(false);
+    for (const v of [1, 2, Number.MAX_SAFE_INTEGER]) expect(Policy.safeParse(stored({ version: v })).success, String(v)).toBe(true);
+    for (const v of [0, -1, 1.5, '3', null, Number.MAX_SAFE_INTEGER + 1]) expect(Policy.safeParse(stored({ version: v })).success, String(v)).toBe(false);
   });
 
   it('is not something a client sends', () => {

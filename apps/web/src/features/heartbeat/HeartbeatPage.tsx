@@ -12,9 +12,8 @@ import { Heartbeat } from '@phosphor-icons/react/dist/ssr/Heartbeat';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { queryKey, useFormat } from '../../app/public';
-import { useActor, useAgentsScope } from '../agents/data';
-import { ActionError, QueryState } from '../agents/shared';
+import { queryKey, useActor, useCompanyScope, useFormat } from '../../app/public';
+import { ActionError, QueryState, listQueryTexts } from '../agents/shared';
 import { messages, type HeartbeatT } from './messages';
 import { CRON_MAX, GRACE_MAX, canEditHeartbeat, hasProblem, scheduleProblems } from './rules';
 import { shellWord } from '../agents/install';
@@ -29,9 +28,6 @@ function useOrigin(): string {
   return typeof window === 'undefined' ? '' : window.location.origin;
 }
 
-function queryTexts(t: HeartbeatT) {
-  return { loading: t('loading'), errorTitle: t('loadErrorTitle'), errorText: t('loadErrorText'), retry: t('retry') };
-}
 function actionTexts(t: HeartbeatT) {
   return { failed: t('actionFailed'), forbidden: t('actionForbidden'), maybe: t('maybeApplied') };
 }
@@ -102,13 +98,13 @@ function durationText(t: HeartbeatT, ms: number | null): string {
 function Runs({ source, check }: { source: HeartbeatSource; check: HeartbeatCheck }) {
   const t = messages.useT();
   const format = useFormat();
-  const scope = useAgentsScope();
+  const scope = useCompanyScope();
   const query = useQuery({ queryKey: queryKey(scope, 'checks', check.id, 'heartbeat-runs'), queryFn: ({ signal }) => source.runs(check.id, signal) });
   const list: readonly HeartbeatRun[] = query.data ?? [];
   return (
     <section className="hb-section" aria-labelledby={`hb-runs-${check.id}`}>
       <h2 id={`hb-runs-${check.id}`} className="hb-h2">{t('runsTitle')}</h2>
-      <QueryState query={query} texts={{ ...queryTexts(t), errorTitle: t('runsLoadError') }}>
+      <QueryState query={query} texts={{ ...listQueryTexts(t), errorTitle: t('runsLoadError') }}>
         {list.length === 0 ? (
           <p className="hb-note dz-text-muted">{t('runsEmpty')}</p>
         ) : (
@@ -136,7 +132,7 @@ function Runs({ source, check }: { source: HeartbeatSource; check: HeartbeatChec
 function ScheduleForm({ source, check, editable }: { source: HeartbeatSource; check: HeartbeatCheck; editable: boolean }) {
   const t = messages.useT();
   const client = useQueryClient();
-  const scope = useAgentsScope();
+  const scope = useCompanyScope();
   const [cron, setCron] = useState(check.cron);
   const [tz, setTz] = useState(check.tz);
   const [grace, setGrace] = useState(String(check.graceMin));
@@ -204,7 +200,7 @@ function CheckCard({ source, check, name, serviceEnvIds }: { source: HeartbeatSo
 
 export function HeartbeatView({ source, serviceId }: { source: HeartbeatSource; serviceId: string }) {
   const t = messages.useT();
-  const scope = useAgentsScope();
+  const scope = useCompanyScope();
   const query = useQuery({ queryKey: queryKey(scope, 'checks', serviceId, 'heartbeat'), queryFn: ({ signal }) => source.load(serviceId, signal) });
   const page = query.data;
   return (
@@ -213,7 +209,7 @@ export function HeartbeatView({ source, serviceId }: { source: HeartbeatSource; 
         <h1 className="hb-h1">{page === undefined ? t('title') : t('titleFor', { name: page.serviceName })}</h1>
       </header>
       <p className="hb-note dz-text-muted">{t('intro')}</p>
-      <QueryState query={query} texts={queryTexts(t)}>
+      <QueryState query={query} texts={listQueryTexts(t)}>
         {page !== undefined && page.checks.length === 0 ? (
           <EmptyState icon={<Heartbeat size={30} />} title={t('noChecksTitle')} description={t('noChecksText')} />
         ) : (

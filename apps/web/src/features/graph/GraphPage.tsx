@@ -9,9 +9,8 @@ import { Tag } from '@dozor/ui/tag';
 import { Graph } from '@phosphor-icons/react/dist/ssr/Graph';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { isApiError, queryKey, useI18n, useSession } from '../../app/public';
-import { useActor, useAgentsScope } from '../agents/data';
-import { ActionError, QueryState } from '../agents/shared';
+import { isApiError, queryKey, useActor, useCompanyScope, useI18n, useSession } from '../../app/public';
+import { ActionError, QueryState, listQueryTexts } from '../agents/shared';
 import { MAX_DRAWN_NODES, NODE_H, NODE_W, edgePath, layoutGraph, neighbour, type Layout } from './layout';
 import { messages, type GraphT } from './messages';
 import { canEditDependencies } from './rules';
@@ -324,7 +323,7 @@ function GraphBody({ source, envId, data }: { source: GraphSource; envId: string
   const actor = useActor();
   const canEdit = canEditDependencies(actor, envId);
   const client = useQueryClient();
-  const scope = useAgentsScope();
+  const scope = useCompanyScope();
   const [selected, setSelected] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -384,7 +383,7 @@ export function GraphView({ source }: { source: GraphSource }) {
   const environments = company?.environments ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
   const envId = chosen !== null && environments.some((e) => e.id === chosen) ? chosen : (environments[0]?.id ?? '');
-  const scope = useAgentsScope();
+  const scope = useCompanyScope();
   const query = useQuery({
     queryKey: queryKey(scope, 'services', 'graph', envId),
     queryFn: ({ signal }) => source.load(envId, signal),
@@ -409,7 +408,7 @@ export function GraphView({ source }: { source: GraphSource }) {
       {envId === '' ? (
         <EmptyState icon={<Graph size={30} />} title={t('noEnvsTitle')} description={t('noEnvsText')} />
       ) : (
-        <QueryState query={query} texts={{ loading: t('loading'), errorTitle: t('loadErrorTitle'), errorText: t('loadErrorText'), retry: t('retry') }}>
+        <QueryState query={query} texts={listQueryTexts(t)}>
           {query.data !== undefined && <GraphBody key={envId} source={source} envId={envId} data={query.data} />}
         </QueryState>
       )}

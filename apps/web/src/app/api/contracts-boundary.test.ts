@@ -35,7 +35,6 @@ const TO_MIGRATE: readonly string[] = [
   'features/overview/source.ts',
   'features/postmortem/markdown.tsx',
   'features/postmortem/source.ts',
-  'features/profile/source.ts',
   'features/slo/source.ts',
   'features/status/Dialogs.tsx',
   'features/status/Editor.tsx',

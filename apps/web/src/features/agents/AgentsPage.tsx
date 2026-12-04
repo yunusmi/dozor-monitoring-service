@@ -17,12 +17,12 @@ import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useActionKey, useFormat, useSession } from '../../app/public';
-import { useActor, useAgents, useEnvironmentChoices, useNotRunning, useRefreshAgents } from './data';
+import { useActionKey, useActor, useFormat, useSession } from '../../app/public';
+import { useAgents, useEnvironmentChoices, useNotRunning, useRefreshAgents } from './data';
 import { AGENT_REGIONS, DOCKER_TOKEN_STEP, HELM_TOKEN_STEP, dockerCommand, helmCommand, parseCidrs, MAX_CIDRS, type AgentRegion, type InstallInput } from './install';
 import { messages, type AgentsT } from './messages';
 import { canManageAgents, canViewAgents } from './rules';
-import { ActionError, QueryState, type ActionTexts, type QueryTexts } from './shared';
+import { ActionError, QueryState, listQueryTexts, type ActionTexts } from './shared';
 import type { AgentRow, AgentsSource, NotRunningCheck } from './source';
 import { useAgentsSource } from './useAgentsSource';
 import './agents.css';
@@ -30,9 +30,6 @@ import './agents.css';
 const NAME_MAX = 120;
 const ENVS_SHOWN = 3;
 
-function queryTexts(t: AgentsT): QueryTexts {
-  return { loading: t('loading'), errorTitle: t('loadErrorTitle'), errorText: t('loadErrorText'), retry: t('retry') };
-}
 function actionTexts(t: AgentsT, maybe?: string): ActionTexts {
   return { failed: t('actionFailed'), forbidden: t('actionForbidden'), maybe: maybe ?? t('maybeApplied') };
 }
@@ -328,7 +325,7 @@ export function AgentsView({ source }: { source: AgentsSource }) {
         <EmptyState icon={<Cpu size={30} />} title={t('title')} description={t('forbidden')} />
       ) : (
         <>
-          <QueryState query={agents} texts={queryTexts(t)}>
+          <QueryState query={agents} texts={listQueryTexts(t)}>
             {list.length === 0 ? (
               <EmptyState
                 icon={<Cpu size={30} />}

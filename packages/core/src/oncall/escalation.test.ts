@@ -688,7 +688,7 @@ test('I11: where the schedule forbids it, the reserve level is an explicit nobod
 test('the largest policy that is allowed can be planned', () => {
   const target = { type: 'user', userId: 'u' } as const;
   const levels = Array.from({ length: MAX_LEVELS }, () => ({ delayMin: 1, targets: Array.from({ length: MAX_TARGETS_PER_LEVEL }, () => target) }));
-  const big: Policy = { id: 'big', version: 0, repeatTimes: MAX_REPEAT_TIMES, levels };
+  const big: Policy = { id: 'big', version: 1, repeatTimes: MAX_REPEAT_TIMES, levels };
   assert.equal(isPlannable(big), true);
   assert.equal(buildPlan(big, t0, opts).length, MAX_LEVELS * (MAX_REPEAT_TIMES + 1));
   assert.equal(isPlannable({ ...big, levels: levels.map((l) => ({ ...l, targets: [...l.targets, target] })) }), false);

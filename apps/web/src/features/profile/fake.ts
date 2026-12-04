@@ -20,7 +20,7 @@ export interface FakeOptions {
   fail?: (action: string) => Error | null;
   shift?: ShiftState;
   rules?: readonly PersonalRule[];
-  /** `expires_at` of the pairing answer as epoch ms from now: a function of the clock at the call; absent = the answer has none. */
+  /** `expires_at` of the pairing answer as absolute epoch ms: a function of the clock at the call; absent = the answer has none. */
   pairingExpiresAt?: () => number | null;
 }
 

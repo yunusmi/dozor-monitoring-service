@@ -359,7 +359,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                 )}
               </Field>
 
-              <Checkbox label={t('rememberLabel')} checked={remember} onChange={(e) => { setRemember(e.target.checked); }} />
+              <Checkbox label={t('rememberLabel')} checked={remember} disabled={loginLoading} onChange={(e) => { setRemember(e.target.checked); }} />
 
               <div className="auth-row-between">
                 <Link to="/forgot-password" className="auth-link">

@@ -221,11 +221,27 @@ describe('QR pairing', () => {
     expect(screen.getByText('Код истёк и стёрт. Покажите новый.')).toBeTruthy();
   });
 
-  it('a code that is already expired is not drawn', async () => {
-    await mount({ pairingExpiresAt: () => Date.now() - 1000 });
+  it('a client clock that runs fast (expires_at already past for it) still shows the code, for the 5 minute fallback', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mount({ pairingExpiresAt: () => Date.now() - 3 * 60_000 });
     fireEvent.click(await screen.findByRole('button', { name: 'Показать QR-код' }));
-    expect(await screen.findByText('Код истёк и стёрт. Покажите новый.')).toBeTruthy();
-    expect(screen.queryByRole('img', { name: /QR-код/ })).toBeNull();
+    await screen.findByRole('img', { name: /QR-код/ });
+    await vi.advanceTimersByTimeAsync(PAIRING_TTL_MS - 5000);
+    expect(screen.getByRole('img', { name: /QR-код/ })).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await waitFor(() => { expect(screen.queryByRole('img', { name: /QR-код/ })).toBeNull(); });
+    expect(screen.getByText('Код истёк и стёрт. Покажите новый.')).toBeTruthy();
+  });
+
+  it('a client clock that runs slow (expires_at far ahead) erases the code after the server life, not later', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mount({ pairingExpiresAt: () => Date.now() + 60 * 60_000 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Показать QR-код' }));
+    await screen.findByRole('img', { name: /QR-код/ });
+    await vi.advanceTimersByTimeAsync(PAIRING_MAX_MS - 5000);
+    expect(screen.getByRole('img', { name: /QR-код/ })).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await waitFor(() => { expect(screen.queryByRole('img', { name: /QR-код/ })).toBeNull(); });
   });
 
   it('the code is gone from the page after leaving it', async () => {
@@ -360,7 +376,9 @@ describe('source parsing', () => {
     expect(parsePairing({ qr_payload: 'x', expires_at: 'garbage' }).expiresAt).toBeNull();
     expect(pairingDeadline({ payload: 'x', expiresAt: null }, at)).toBe(at + PAIRING_TTL_MS);
     expect(pairingDeadline({ payload: 'x', expiresAt: at + 60_000 }, at)).toBe(at + 60_000);
-    expect(pairingDeadline({ payload: 'x', expiresAt: at - 1 }, at)).toBeLessThan(at);
+    expect(pairingDeadline({ payload: 'x', expiresAt: at - 1 }, at)).toBe(at + PAIRING_TTL_MS);
+    expect(pairingDeadline({ payload: 'x', expiresAt: at }, at)).toBe(at + PAIRING_TTL_MS);
+    expect(pairingDeadline({ payload: 'x', expiresAt: at + PAIRING_MAX_MS }, at)).toBe(at + PAIRING_MAX_MS);
     expect(pairingDeadline({ payload: 'x', expiresAt: at + 10 * PAIRING_MAX_MS }, at)).toBe(at + PAIRING_MAX_MS);
   });
   it('the pairing answer must carry a payload', () => {

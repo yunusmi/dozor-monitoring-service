@@ -1199,7 +1199,10 @@ describe('the T-162 auth contract', () => {
   }
 
   it('the OAuth callback follows the safe `next` of its answer', async () => {
-    const app = await callback({ oauthNext: '/incidents?tab=open' });
+    // the pages of the test app may drop a query they do not know, so the target given to the router is asserted, query included
+    const app = await callback({ oauthNext: '/incidents?tab=open', delayMs: 150 });
+    const navigate = vi.spyOn(app.app.router, 'navigate');
+    await waitFor(() => { expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ href: '/incidents?tab=open' })); });
     await waitFor(() => { expect(path(app)).toBe('/incidents'); });
   });
 

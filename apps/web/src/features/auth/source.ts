@@ -8,6 +8,7 @@ import {
   CLIENT_OAUTH_CALLBACK,
   CLIENT_SESSION,
   CLIENT_SESSIONS,
+  OAuthNext,
   type AcceptInvitePayload,
   type AuthProvider,
   type AuthSessionDevice,
@@ -124,10 +125,16 @@ function parseLoginOutcome(raw: unknown): LoginOutcome {
   return { kind: 'session', user: session.user };
 }
 
+/**
+ * The callback answer is the login answer plus an optional `next`. The server has already set the session cookie when it answers, so a
+ * `next` that does not fit the contract (longer than OAuthNext) is DROPPED, not a reason to fail the sign-in; every other field is
+ * still checked by parseLoginOutcome.
+ */
 function parseOAuthOutcome(raw: unknown): LoginOutcome {
-  const parsed = CLIENT_OAUTH_CALLBACK.parse(raw);
-  const next = typeof parsed.next === 'string' ? { next: parsed.next } : {};
-  return { ...parseLoginOutcome(raw), ...next };
+  const outcome = parseLoginOutcome(raw);
+  const next = CLIENT_OAUTH_CALLBACK.safeParse(raw);
+  const strict = next.success ? OAuthNext.safeParse(next.data.next) : null;
+  return strict?.success === true ? { ...outcome, next: strict.data } : outcome;
 }
 
 function parseSessionUser(raw: unknown): AuthUser {

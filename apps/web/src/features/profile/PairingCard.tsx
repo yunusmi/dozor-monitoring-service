@@ -47,9 +47,7 @@ export function PairingCard({ source, clock = Date.now }: { source: ProfileSourc
     try {
       const pairing = await source.createPairing(mine.signal);
       if (!mine.signal.aborted) {
-        const expiresAt = pairingDeadline(pairing, clock());
-        if (expiresAt <= clock()) setExpired(true);
-        else setShown({ modules: create(pairing.payload, { errorCorrectionLevel: 'M' }).modules, expiresAt });
+        setShown({ modules: create(pairing.payload, { errorCorrectionLevel: 'M' }).modules, expiresAt: pairingDeadline(pairing, clock()) });
       }
     } catch (error) {
       if (!isAbort(error) && !mine.signal.aborted) setFailure(isApiError(error, 'forbidden') ? 'pairForbidden' : 'pairFailed');

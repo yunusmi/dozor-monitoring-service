@@ -4,8 +4,8 @@ import { parseShift, type ShiftState, type useApi } from '../../app/public';
 /**
  * API of X1 = `packages/contracts/src/me` (GET/PATCH /me, POST /me/pairing-code, GET /me/notification-rules); paths are relative to the api base.
  * ASSUMPTIONS, one place to change:
- *  - The pairing code lives until `expires_at` of the answer (at most PAIRING_MAX_MS). An answer without it (the field is optional)
- *    is treated as valid for PAIRING_TTL_MS from the moment it arrives; a time already past means the code is expired at once. The code is dropped
+ *  - The pairing code lives until `expires_at` of the answer (at most PAIRING_MAX_MS). An answer without it (the field is optional),
+ *    or with one that is not ahead of this clock (a fast client clock), is treated as valid for PAIRING_TTL_MS from the moment it arrives. The code is dropped
  *    after that, on leaving the page and on a new request.
  *  - The contract has no list of a person's contacts (Telegram, phone) and no list of paired phones: X1 shows the e-mail of the account and the
  *    personal rules; the "Подключено: ..." line of the mockup is not shown until `GET /me/devices` exists.
@@ -92,12 +92,21 @@ export function parsePairing(raw: unknown): Pairing {
   return { payload: parsed.data.qr_payload, expiresAt: Number.isFinite(at) ? at : null };
 }
 
-/** Longest life accepted from `expires_at`: a far-future time from a faulty server must not keep a code on the screen for good. */
-export const PAIRING_MAX_MS = 60 * 60_000;
+/**
+ * Longest life accepted from `expires_at`: the server's own life of a code (10 minutes, apps/api auth settings `pairingMs`). A client
+ * clock that runs slow would otherwise keep a code on the screen long after the server dropped it.
+ */
+export const PAIRING_MAX_MS = 10 * 60_000;
 
-/** The end of life of a code that arrived at `now`: its `expires_at` (cut to PAIRING_MAX_MS; a past time is already over), else now + PAIRING_TTL_MS. */
+/**
+ * The end of life of a code that arrived at `now` (the client clock). `expires_at` is the SERVER's clock, so it is only a hint:
+ *  - none, or one that is not ahead of `now` (a client clock that runs 10+ minutes fast would read every new code as expired and break
+ *    pairing for good): now + PAIRING_TTL_MS, shorter than the server's life, so the shown code is never older than the server allows;
+ *  - otherwise `expires_at`, cut to now + PAIRING_MAX_MS (a slow client clock).
+ */
 export function pairingDeadline(pairing: Pairing, now: number): number {
-  return pairing.expiresAt === null ? now + PAIRING_TTL_MS : Math.min(pairing.expiresAt, now + PAIRING_MAX_MS);
+  if (pairing.expiresAt === null || pairing.expiresAt <= now) return now + PAIRING_TTL_MS;
+  return Math.min(pairing.expiresAt, now + PAIRING_MAX_MS);
 }
 
 export function createHttpProfileSource(api: ReturnType<typeof useApi>): ProfileSource {

@@ -6,6 +6,7 @@ import {
   LoginResponse,
   MfaRequiredResponse,
   OAuthCallbackResponse,
+  OAuthNext,
   type LoginRequest,
   type MfaRequest,
   type OAUTH_PROVIDERS,
@@ -23,6 +24,9 @@ type Out<S extends { readonly _output: unknown }> = S['_output'];
 
 /** The response header with the tries left after a wrong second factor. */
 export { ATTEMPTS_LEFT_HEADER };
+
+/** The strict `next` of an OAuth callback answer (the tolerant client schemas do not enforce its length). */
+export { OAuthNext };
 
 export type AuthProvider = (typeof OAUTH_PROVIDERS)[number];
 

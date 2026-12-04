@@ -44,6 +44,7 @@
 | 2026-12-03 | limits.maxConcurrentAgents 8 -> 12; simple UI tasks run on Sonnet, reviews stay on the strong model; Gemini paused, all work by Claude agents | owner in chat: "давай все что ты предложил, а gemini давай пока не трогать ... давай увеличим лимит" | owner |
 | 2026-12-03 | gate.manualChecks: apps/ios/** and apps/android/** are manual checks (owner builds and tests on a Mac) until CI on macOS exists | owner in chat: "Да, пометить" | owner |
 | 2026-12-03 | Work goes on overnight until the owner is back: parallel agents (limit 12), reviews, local merges, statuses. Not covered, waits for the owner: push, deploy, deleting data or files, new dependencies, open product questions (they go to the tracker), lifting BLOCKED | owner in chat: "продолжай работу ... доделаешь все задачи и до завтра. если вопросы будут завтра отвечу ... несколько параллельных агентов" | owner |
+| 2026-12-04 | limits.maxConcurrentAgents 12 -> 16; the extra slots go to small tasks (core minors, review follow-ups); heavy full test runs one at a time (the machine has 12 cores and little free memory) | owner in a dialog: "Поднять до 16 (Рекомендую)" | owner |
 | 2026-12-03 | Android: if the Keystore-wrapped Tink keyset cannot be built, the app wipes it and the stored session once (the user signs in again) instead of failing every sign-in; a second failure is reported, never stored unencrypted | T-110 review, recorded by T-111 | orchestrator |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-62).

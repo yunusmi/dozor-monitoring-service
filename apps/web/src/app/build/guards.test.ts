@@ -141,6 +141,47 @@ describe('the CSS order check', () => {
     };
     expect(cssOrderProblemsOfBundle(page(['/assets/kit.css', '/assets/app.css']), cleanBundle)).toEqual([]);
   });
+
+  it('counts a kit marker only where it starts a selector and ends at a class boundary', () => {
+    const page = ['/assets/kit.css', '/assets/app.css'].map((h) => `<link rel="stylesheet" href="${h}">`).join('');
+    const bundleWith = (lazy: string): Parameters<typeof cssOrderProblemsOfBundle>[1] => ({
+      'assets/kit.css': { type: 'asset', fileName: 'assets/kit.css', source: '.dz-btn{a:b}' },
+      'assets/app.css': { type: 'asset', fileName: 'assets/app.css', source: `${APP_MARKER}{c:d}` },
+      'assets/lazy.css': { type: 'asset', fileName: 'assets/lazy.css', source: lazy },
+    });
+    const run = (lazy: string): string[] => cssOrderProblemsOfBundle(page, bundleWith(lazy));
+    // an override after a combinator and a longer class name are not kit rules
+    expect(run('.x .dz-btn{a:b}')).toEqual([]);
+    expect(run('.x>.dz-btn{a:b}')).toEqual([]);
+    expect(run('.dz-menu-wrap{a:b}')).toEqual([]);
+    expect(run('.x{a:b}.dz-menu-wrap .dz-menu-item{a:b}')).toEqual([]);
+    // a real kit rule fails: plain, in a comma list, minified, inside @media, with state
+    expect(run('.dz-btn{a:b}')).toHaveLength(1);
+    expect(run('.x .y,.dz-btn{a:b}')).toHaveLength(1);
+    expect(run('.x .y, .dz-btn:hover{a:b}')).toHaveLength(1);
+    expect(run('.a{b:c}@media(min-width:1px){.dz-dialog.is-open{a:b}}')).toHaveLength(1);
+    expect(run('.a{b:c}.dz-drawer{a:b}')).toHaveLength(1);
+    // a comment does not count as a selector start
+    expect(run('/* .dz-btn */.x{a:b}')).toEqual([]);
+    // order inside one sheet uses the same rule
+    expect(cssOrderProblems(`.dz-btn{a:b}${APP_MARKER}{c:d}.x .dz-menu{a:b}.dz-menu-wrap{a:b}`)).toEqual([]);
+    expect(cssOrderProblems(`${APP_MARKER}{c:d}.x,.dz-menu{a:b}`)).toHaveLength(1);
+  });
+
+  it('reads a Uint8Array source and a base-prefixed href', () => {
+    const bytes = (t: string): Uint8Array => new TextEncoder().encode(t);
+    const bundle = {
+      'assets/kit.css': { type: 'asset' as const, fileName: 'assets/kit.css', source: bytes('.dz-btn{a:b}') },
+      'assets/app.css': { type: 'asset' as const, fileName: 'assets/app.css', source: bytes(`${APP_MARKER}{c:d}`) },
+      'assets/lazy.css': { type: 'asset' as const, fileName: 'assets/lazy.css', source: bytes('.dz-btn{a:b}') },
+    };
+    const link = (h: string): string => `<link rel="stylesheet" href="${h}">`;
+    const page = link('/dozor/assets/kit.css') + link('/dozor/assets/app.css');
+    const problems = cssOrderProblemsOfBundle(page, bundle);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('assets/lazy.css');
+    expect(cssOrderProblemsOfBundle(page, { ...bundle, 'assets/lazy.css': { ...bundle['assets/lazy.css'], source: bytes('.x .dz-btn{a:b}') } })).toEqual([]);
+  });
 });
 
 // F1: the marker is carried by what the demo and fake code DO, so a real bundle with either contains it and the plugin fails it

@@ -1,0 +1,54 @@
+// Test harness of the onboarding wizard: the real app (router, session, i18n) with the feature and one `ob-probe` route that shows the wizard on a source the test brings.
+import type { ModuleLoaders } from '../../app/features/registry';
+import { defineFeature, defineMessages, ApiError } from '../../app/public';
+import { FAKE_SNAPSHOT } from '../../app/session/fake';
+import type { SessionSnapshot } from '../../app/session/types';
+import { renderApp, type TestApp } from '../../app/test/helpers';
+import { OnboardingView } from './OnboardingPage';
+import type { OnboardingSource } from './source';
+
+const probeMessages = defineMessages('ob-probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
+const holder: { source: OnboardingSource | null } = { source: null };
+
+const loaders: ModuleLoaders = {
+  '/src/features/onboarding/feature.ts': () => import('./feature'),
+  '/src/features/ob-probe/feature.ts': () =>
+    Promise.resolve({
+      default: defineFeature({
+        id: 'ob-probe',
+        i18n: [probeMessages],
+        routes: [
+          {
+            id: 'ob-probe.page',
+            path: '/probe',
+            access: { kind: 'signed-in' },
+            layout: 'bare',
+            title: probeMessages.ref('title'),
+            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} pollMs={20} />) }),
+          },
+        ],
+      }),
+    }),
+};
+
+const company = FAKE_SNAPSHOT.companies[0];
+if (company === undefined) throw new Error('fixture');
+export const WITH_COMPANY: SessionSnapshot = { ...FAKE_SNAPSHOT, companies: [company] };
+export const WITHOUT_COMPANY: SessionSnapshot = { user: FAKE_SNAPSHOT.user, companies: [] };
+
+export const apiError = (status: number, code: 'conflict' | 'forbidden' | 'internal'): ApiError => new ApiError({ code, status, message: code });
+
+/** Mounts the wizard. `afterCreate`: the session the next load answers once the company has been created. */
+export async function mountWizard(source: OnboardingSource, snapshot: SessionSnapshot, afterCreate: SessionSnapshot = WITH_COMPANY): Promise<TestApp> {
+  let app: TestApp | null = null;
+  holder.source = {
+    ...source,
+    async createCompany(body, key) {
+      const made = await source.createCompany(body, key);
+      if (app !== null) app.fake.state = { ...app.fake.state, snapshot: afterCreate };
+      return made;
+    },
+  };
+  app = await renderApp({ path: '/probe', fake: { snapshot }, boot: { loaders } });
+  return app;
+}

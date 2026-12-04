@@ -1,0 +1,270 @@
+import { Banner } from '@dozor/ui/banner';
+import { Button } from '@dozor/ui/button';
+import { Input } from '@dozor/ui/input';
+import { CheckCircle } from '@phosphor-icons/react/dist/ssr/CheckCircle';
+import { Circle } from '@phosphor-icons/react/dist/ssr/Circle';
+import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
+import { Play } from '@phosphor-icons/react/dist/ssr/Play';
+import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
+import { X } from '@phosphor-icons/react/dist/ssr/X';
+import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { isAbort, useApi } from '../../app/public';
+import { MAX_SERVICES_AT_ONCE } from './contract';
+import { messages, type OnboardingT } from './messages';
+import { outcomeOf } from './outcome';
+import { currentVerdict, nameFromUrl, parseAddress, rowProblem, savableRows, splitPasted, type RowProblem, type RowResult, type ServiceRow } from './rules';
+import type { OnboardingSource } from './source';
+
+const PROBES_AT_ONCE = 4;
+
+const problemText = (t: OnboardingT, p: RowProblem): string =>
+  p === 'https' ? t('rowNeedHttps') : p === 'internal' ? t('rowInternal') : p === 'name' ? t('rowBadName') : p === 'duplicate' ? t('rowDuplicate') : t('rowBadUrl');
+
+interface Saved {
+  readonly serviceId: string;
+  readonly checked: boolean;
+}
+
+/** O3: the quick list of http addresses. Next is blocked until one address answers; an address that does not answer is not saved. */
+export function ServicesStep({
+  source,
+  productionId,
+  onDone,
+  onSkip,
+}: {
+  source: OnboardingSource;
+  /** null: the company has no production environment (nothing to check or save). */
+  productionId: string | null;
+  onDone: () => void;
+  onSkip: () => void;
+}) {
+  const t = messages.useT();
+  const api = useApi();
+  const nextId = useRef(1);
+  const fresh = (name = '', url = ''): ServiceRow => ({ id: nextId.current++, name, url });
+  const [rows, setRows] = useState<readonly ServiceRow[]>(() => [fresh()]);
+  const [results, setResults] = useState<ReadonlyMap<number, RowResult>>(new Map());
+  const [saved, setSaved] = useState<ReadonlyMap<number, Saved>>(new Map());
+  const [rowErrors, setRowErrors] = useState<ReadonlyMap<number, string>>(new Map());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [touched, setTouched] = useState(false);
+  const aborter = useRef(new AbortController());
+  // one Idempotency-Key per (row, content): a retry after an unknown outcome repeats the same request, an edit is a new one
+  const keys = useRef(new Map<string, string>());
+  const keyFor = (scope: string): string => {
+    let key = keys.current.get(scope);
+    if (key === undefined) {
+      key = api.newIdempotencyKey();
+      keys.current.set(scope, key);
+    }
+    return key;
+  };
+
+  useEffect(() => {
+    const controller = aborter.current;
+    return () => { controller.abort(); };
+  }, []);
+
+  const setResult = (id: number, result: RowResult): void => {
+    setResults((cur) => new Map(cur).set(id, result));
+  };
+
+  const probeRow = async (row: ServiceRow): Promise<void> => {
+    const address = parseAddress(row.url);
+    if (!address.ok || productionId === null) return;
+    const forUrl = row.url.trim();
+    setResult(row.id, { verdict: 'checking', latencyMs: null, forUrl });
+    try {
+      const answer = await source.probe({ kind: 'tcp', config: { host: address.value.host, port: address.value.port }, env_id: productionId, run_from: 'fra' }, aborter.current.signal);
+      setResult(row.id, { verdict: answer.ok ? 'ok' : 'down', latencyMs: answer.latencyMs, forUrl });
+    } catch (e) {
+      if (!isAbort(e)) setResult(row.id, { verdict: 'unknown', latencyMs: null, forUrl });
+    }
+  };
+
+  const checkAll = async (): Promise<void> => {
+    setTouched(true);
+    const todo = rows.filter((r) => saved.get(r.id) === undefined && rowProblem(r, rows) === null);
+    const queue = [...todo];
+    const worker = async (): Promise<void> => {
+      for (let row = queue.shift(); row !== undefined; row = queue.shift()) await probeRow(row);
+    };
+    await Promise.all(Array.from({ length: Math.min(PROBES_AT_ONCE, todo.length) }, worker));
+  };
+
+  const update = (id: number, patch: Partial<Pick<ServiceRow, 'name' | 'url'>>): void => {
+    setRows((cur) => cur.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  const addRow = (): void => {
+    setRows((cur) => (cur.length >= MAX_SERVICES_AT_ONCE ? cur : [...cur, fresh()]));
+  };
+
+  const removeRow = (id: number): void => {
+    setRows((cur) => (cur.length <= 1 ? [fresh()] : cur.filter((r) => r.id !== id)));
+  };
+
+  // pasting several lines into an address field fills one row per line
+  const paste = (row: ServiceRow, event: ClipboardEvent<HTMLInputElement>): void => {
+    const lines = splitPasted(event.clipboardData.getData('text'));
+    if (lines.length < 2) return;
+    event.preventDefault();
+    setRows((cur) => {
+      const made = lines.map((url, i) => (i === 0 ? { ...row, url, name: row.name.trim() === '' ? nameFromUrl(url) : row.name } : fresh(nameFromUrl(url), url)));
+      const at = cur.findIndex((r) => r.id === row.id);
+      return [...cur.slice(0, at), ...made, ...cur.slice(at + 1)].slice(0, MAX_SERVICES_AT_ONCE);
+    });
+  };
+
+  const ready = savableRows(rows, results).filter((r) => saved.get(r.id)?.checked !== true);
+  const pending = rows.filter((r) => saved.get(r.id)?.checked !== true);
+  const doneCount = rows.filter((r) => saved.get(r.id)?.checked === true).length;
+  const okCount = savableRows(rows, results).length;
+  const asked = rows.some((r) => currentVerdict(r, results.get(r.id)).verdict !== 'idle');
+
+  const saveAll = async (): Promise<void> => {
+    if (productionId === null || saving) return;
+    setSaving(true);
+    setError(null);
+    const errors = new Map<number, string>();
+    let failed = false;
+    for (const row of ready) {
+      const address = parseAddress(row.url);
+      if (!address.ok) continue;
+      const name = row.name.trim();
+      try {
+        let entry = saved.get(row.id);
+        if (entry === undefined) {
+          const made = await source.createService(
+            { name, type: 'http', envs: [{ env_id: productionId, base_url: address.value.baseUrl, enabled: true }] },
+            keyFor(`service|${row.id}|${name}|${address.value.baseUrl}`),
+          );
+          entry = { serviceId: made.id, checked: false };
+          const current = entry;
+          setSaved((cur) => new Map(cur).set(row.id, current));
+        }
+        await source.createCheck(
+          entry.serviceId,
+          { kind: 'http', config: { method: 'GET', path: address.value.path, expect: { status: '2xx' } }, run_from: ['fra'], min_locations: 1 },
+          keyFor(`check|${row.id}|${entry.serviceId}|${address.value.path}`),
+        );
+        const done: Saved = { serviceId: entry.serviceId, checked: true };
+        setSaved((cur) => new Map(cur).set(row.id, done));
+      } catch (e) {
+        failed = true;
+        const outcome = outcomeOf(e);
+        errors.set(row.id, outcome === 'conflict' ? t('saveConflict') : t('saveFailedRow'));
+        if (outcome === 'forbidden') setError(t('saveForbidden'));
+        // a definite refusal ends that attempt: the next one is a new action
+        if (outcome !== 'maybe') for (const k of [...keys.current.keys()]) if (k.includes(`|${row.id}|`)) keys.current.delete(k);
+      }
+    }
+    setRowErrors(errors);
+    setSaving(false);
+    if (failed) {
+      setError((cur) => cur ?? t('saveFailed'));
+      return;
+    }
+    onDone();
+  };
+
+  const verdictCell = (row: ServiceRow): ReactNode => {
+    if (saved.get(row.id)?.checked === true) return <span className="ob-res"><CheckCircle size={16} aria-hidden="true" />{t('savedRow')}</span>;
+    const r = currentVerdict(row, results.get(row.id));
+    const problem = rowProblem(row, rows);
+    if (problem !== null && problem !== 'empty' && (touched || r.verdict !== 'idle' || row.url.trim() !== '')) {
+      // a problem with the address or the name is the accent: it is the only thing the person must fix
+      return <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{problemText(t, problem)}</span>;
+    }
+    const failedSave = rowErrors.get(row.id);
+    if (failedSave !== undefined) return <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{failedSave}</span>;
+    switch (r.verdict) {
+      case 'checking': return <span className="ob-res" role="status"><CircleNotch size={16} aria-hidden="true" className="ob-spin" />{t('answerChecking')}</span>;
+      case 'ok': return <span className="ob-res"><CheckCircle size={16} aria-hidden="true" />{r.latencyMs === null ? t('answerOkNoTime') : t('answerOk', { ms: Math.round(r.latencyMs) })}</span>;
+      case 'down': return <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{t('answerDown')}</span>;
+      case 'unknown': return <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{t('answerUnknown')}</span>;
+      default: return <span className="ob-res dz-text-muted"><Circle size={16} aria-hidden="true" />{t('answerIdle')}</span>;
+    }
+  };
+
+  const sslCell = (row: ServiceRow): string => {
+    const a = parseAddress(row.url);
+    return a.ok ? t('sslHttps') : t('sslNone');
+  };
+
+  return (
+    <section className="ob-step" aria-busy={saving}>
+      <header className="ob-head">
+        <h1 className="ob-h1">{t('servicesTitle')}</h1>
+        <p className="ob-lead dz-text-muted">{t('servicesText')}</p>
+      </header>
+      {productionId === null && <Banner tone="problem" announce="assertive" title={t('noEnv')} />}
+      <div className="ob-table" role="group" aria-label={t('servicesTitle')}>
+        <div className="ob-row ob-row-head dz-text-muted" aria-hidden="true">
+          <span>{t('colService')}</span><span>{t('colUrl')}</span><span>{t('colAnswer')}</span><span>{t('colSsl')}</span><span />
+        </div>
+        {rows.map((row, i) => {
+          const locked = saved.get(row.id)?.checked === true;
+          const shown = touched || row.url.trim() !== '';
+          const problem = shown ? rowProblem(row, rows) : null;
+          return (
+            <div className="ob-row" key={row.id}>
+              <Input
+                aria-label={t('rowName', { n: i + 1 })}
+                value={row.name}
+                disabled={locked || saving}
+                maxLength={120}
+                aria-invalid={problem === 'name' || problem === 'duplicate' ? true : undefined}
+                onChange={(e) => { update(row.id, { name: e.target.value }); }}
+              />
+              <Input
+                className="ob-mono"
+                aria-label={t('rowUrl', { n: i + 1 })}
+                value={row.url}
+                disabled={locked || saving}
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://"
+                aria-invalid={problem === 'url' || problem === 'https' || problem === 'internal' ? true : undefined}
+                onChange={(e) => { update(row.id, { url: e.target.value, ...(row.name.trim() === '' ? { name: nameFromUrl(e.target.value) } : {}) }); }}
+                onPaste={(e) => { paste(row, e); }}
+              />
+              {verdictCell(row)}
+              <span className="ob-ssl dz-text-muted">{sslCell(row)}</span>
+              <button type="button" className="ob-icon-btn" aria-label={t('rowRemove', { n: i + 1 })} disabled={locked || saving} onClick={() => { removeRow(row.id); }}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="ob-add">
+        <Button variant="ghost" type="button" disabled={rows.length >= MAX_SERVICES_AT_ONCE || saving} onClick={addRow}>{t('addRow')}</Button>
+        <span className="dz-text-muted">{rows.length >= MAX_SERVICES_AT_ONCE ? t('tooManyRows', { max: MAX_SERVICES_AT_ONCE }) : t('pasteHint')}</span>
+      </div>
+      {error !== null && <Banner tone="problem" announce="assertive" title={error} />}
+      <div className="ob-actions">
+        <span className="ob-hint dz-text-muted" role="status">
+          {asked ? `${t('checkSummary', { ok: okCount, total: pending.length + doneCount })} ${t('onlyOkSaved')}` : t('otherSources')}
+        </span>
+        <Button type="button" variant="ghost" disabled={saving} onClick={onSkip}>{t('skip')}</Button>
+        <Button type="button" variant="secondary" disabled={saving || productionId === null || rows.every((r) => rowProblem(r, rows) !== null)} onClick={() => { void checkAll(); }}>
+          <Play size={14} aria-hidden="true" />{t('checkAll')}
+        </Button>
+        <Button
+          type="button"
+          variant="primary"
+          loading={saving}
+          disabled={ready.length === 0 && doneCount === 0}
+          {...(ready.length === 0 && doneCount === 0 ? { 'aria-describedby': 'ob-need-one' } : {})}
+          onClick={() => { if (ready.length === 0) onDone(); else void saveAll(); }}
+        >
+          {t('addServices', { count: ready.length + doneCount })}
+        </Button>
+      </div>
+      {ready.length === 0 && doneCount === 0 && <p id="ob-need-one" className="ob-note dz-text-muted">{t('needOne')}</p>}
+    </section>
+  );
+}

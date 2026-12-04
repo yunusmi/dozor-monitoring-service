@@ -3074,12 +3074,14 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "separate app, no tenant session reuse"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel)"
+      ],
+      "review": "round 1 (sonnet) ACCEPT; 6 minors fixed in 3041b6e (dynamic import of the fake under DEV, absent flags fail closed, stale snapshot marked, unknown parts get the attention card, document lang, cancelQueries before clear). Built against a typed fake; shell in T-206, real API and remaining Q5 sections in T-207 after T-198",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -6028,7 +6030,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6060,8 +6062,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T19:01:08.147Z",
-      "review": "round 1 (opus): CHANGES_REQUESTED - B1 test run holds a pooled connection up to 30 s (pool 10 vs 16 in flight); M2 test run sends secret values to a caller-chosen host unaudited; m3 secret names/types probeable before authorization; m4 API resolver for test runs, DENY_CIDRS empty (follow-up T-203); m5 not-running N+1 (T-201); m6 test gaps. SSRF paths, objectView, locks, heartbeat token found sound.",
-      "retries": 1
+      "review": "round 2 (opus) ACCEPT: test runs gated (1 per caller, 2 per process, 429 immediately, 10 s cap), secret use audited as checks.test, authorization before secret validation, test gaps closed. Follow-ups: T-199 unverified domain limits, T-200 SSL checks from services, T-201 contracts and not-running N+1, T-202 probes outside the transaction (audit commit before probe, per-company cap), T-203 public resolver and DENY_CIDRS; Q-87 interim choices",
+      "retries": 1,
+      "evidence": [
+        "merged; api unit 582/582 after merging main, typecheck 0, lint 0; checks integration on t166 13/13; check-diff OK 16 files"
+      ]
     },
     {
       "status": "TODO",
@@ -6956,7 +6961,7 @@
         "apps/worker/src/runner/state-store.integration.ts",
         "apps/worker/src/runner/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",
@@ -7069,7 +7074,7 @@
       "owns": [
         "apps/api/src/modules/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",
@@ -7079,8 +7084,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:38:16.472Z"
     },
     {
       "id": "T-200",
@@ -7095,7 +7100,7 @@
       "owns": [
         "apps/api/src/modules/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
         "integration test"
@@ -7104,8 +7109,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:38:17.380Z"
     },
     {
       "id": "T-201",

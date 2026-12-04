@@ -1176,7 +1176,8 @@
         "N1 notification rules of a member need viewer, not user; N2 JsonPayload refuses an own __proto__ key at every level; N3 the client schema of a JsonPayload requires a plain object; the header of round2.test.ts corrected; a type guard for known variants",
         "from T-034: refuse Host, Content-Length, Transfer-Encoding and the other connection headers, header values outside latin-1 or with control characters; json_path at most 256 characters with the core grammar; the `..` rule of core for paths; a DNS name is not an IP address; expect_cidr is a real CIDR without host bits, of the family of the type, A and AAAA only",
         "contract gaps found by T-073: kafka tls, ca, minimum brokers, critical lag, format of auth; k8s api address, token, ca, ready percent, namespace without . and ..; node ca",
-        "T-072 reads the config samples from checks.test.ts with the TypeScript parser and pins the key lists: a change turns packages/checkers red on purpose; saved but never runnable: vhost empty, . or .., control characters in vhost and mask, mgmt_url with query, fragment or port 0, https RabbitMQ with a private CA, Redis ACL user name, the format of a login secret, NUL in a Postgres password, `:` in a RabbitMQ user name"
+        "T-072 reads the config samples from checks.test.ts with the TypeScript parser and pins the key lists: a change turns packages/checkers red on purpose; saved but never runnable: vhost empty, . or .., control characters in vhost and mask, mgmt_url with query, fragment or port 0, https RabbitMQ with a private CA, Redis ACL user name, the format of a login secret, NUL in a Postgres password, `:` in a RabbitMQ user name",
+        "contracts for the web read models assumed by T-081: GET /slos/{id}/series, GET /analytics/records, GET /services/{id}/deploys, GET /services/{id}/metrics; Environment.archived_at, restore and the archive 409 field (T-115)"
       ],
       "evidence": [
         "merged e85f8d3: 101 tests, typecheck and lint green in the branch, check-diff OK",
@@ -1212,7 +1213,6 @@
       "deps": [
         "T-022",
         "T-024",
-        "T-023",
         "T-019"
       ],
       "owns": [
@@ -1220,7 +1220,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -1240,8 +1240,9 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.725Z",
+      "notes": "2026-12-04: dep on T-023 relaxed by the orchestrator: the foundation needs only the T-022 tables (tenants, audit, idempotency); T-023 (ops tables) is in final review and is merged into the branch when it lands."
     },
     {
       "id": "T-026",
@@ -1761,7 +1762,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -1773,8 +1774,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.960Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-033, T-070 (owner: speed up)"
     },
     {
@@ -2633,7 +2634,8 @@
         "burn-rate numbers equal core/slo",
         "deploy linked to incidents within 30 min",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "the screens of T-081 (built against a fake) work against the real endpoints"
+        "the screens of T-081 (built against a fake) work against the real endpoints",
+        "deploys: the server stamps deployed_by for user sessions, not a free-text field from the client (T-081 review)"
       ],
       "evidence": [],
       "review": null,
@@ -2716,7 +2718,7 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "draft, review, published",
         "export",
@@ -2727,8 +2729,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:57.293Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-082 (owner: speed up)"
     },
     {
@@ -3281,14 +3283,16 @@
         "apps/android/README.md",
         "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups",
         "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import",
         "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
         "widgets only if they need no new dependency (Glance is not approved: plain RemoteViews AppWidgetProvider or leave widgets as a follow-up)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a1e4a6c0a11c8d799, fb1b40f); merged cd68681; build on the owner's Mac pending (manualCheck)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4241,7 +4245,17 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/environments/**",
         "apps/web/index.html",
-        "apps/web/src/app/shell/**"
+        "apps/web/src/app/shell/**",
+        "apps/web/src/app/features/contract.ts",
+        "apps/web/src/app/i18n/app-messages.ts",
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/team/fake.ts",
+        "apps/web/src/features/team/rules.test.ts",
+        "apps/web/src/features/team/team.test.tsx",
+        "apps/web/src/features/secrets/fake.ts",
+        "apps/web/src/features/secrets/secrets.test.tsx",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/search/search.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -4262,7 +4276,8 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null,
-      "updated": "2026-12-03T15:51:19.209Z"
+      "updated": "2026-12-03T15:51:19.209Z",
+      "notes": "2026-12-03: owns widened by the orchestrator for the demo UUID change (tests and fakes of other features) and the capped badge type"
     },
     {
       "id": "T-116",
@@ -4487,15 +4502,14 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "heat map keeps only the 90 calendar days before the last date (no unbounded span)",
         "a public http:// address is labelled agent-only, not internal",
-        "the SSL boundary UI test uses the now prop",
-        "the service page links its tabs to /services/$serviceId/deploys (K5) and /metrics (K3) from T-081, and to the heartbeat page of T-076"
+        "the SSL boundary UI test uses the now prop"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": "merged; on main services tests and web tsc green",
+      "review": "orchestrator: three small items done, links item moved to T-131 (routes not on main yet)",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
@@ -4582,6 +4596,24 @@
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
         "value_cut is not reported when a filter output replaces the raw value",
         "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
+      ]
+    },
+    {
+      "id": "T-131",
+      "title": "Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge)",
+      "agent": "frontend",
+      "deps": [
+        "T-081",
+        "T-076",
+        "T-126"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
+        "tests"
       ]
     }
   ]

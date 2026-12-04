@@ -490,8 +490,10 @@ describe('review fixes', () => {
   });
 
   it('SSL: the threshold is strict "less than": exactly the warning days left is still fine', async () => {
-    const at = (days: number) => ({ ...base, intervalS: 21600, envIds: null, kind: 'ssl', ssl: { host: 'a.example', port: 443, warnDays: 14, critDays: 3 }, cert: { issuer: null, expiresAt: new Date(Date.now() + days * 86_400_000 + 3_600_000).toISOString() } });
-    await openOne({ checks: { [GATEWAY?.id ?? '']: [{ ...at(14), id: 'a' }, { ...at(13), id: 'b' }, { ...at(3), id: 'c' }, { ...at(2), id: 'd' }] } });
+    const now = new Date('2026-12-03T12:00:00Z');
+    const at = (days: number) => ({ ...base, intervalS: 21600, envIds: null, kind: 'ssl', ssl: { host: 'a.example', port: 443, warnDays: 14, critDays: 3 }, cert: { issuer: null, expiresAt: new Date(now.getTime() + days * 86_400_000 + 3_600_000).toISOString() } });
+    await renderServices(make({ checks: { [GATEWAY?.id ?? '']: [{ ...at(14), id: 'a' }, { ...at(13), id: 'b' }, { ...at(3), id: 'c' }, { ...at(2), id: 'd' }] } }), { ...OWNER, now }, `/probe/${GATEWAY?.id ?? ''}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
     const items = within(await screen.findByRole('list', { name: 'Сертификаты сервиса' })).getAllByRole('listitem');
     expect(items.map((i) => i.querySelector('.dz-tag')?.textContent)).toEqual(['в порядке', 'скоро истечёт', 'скоро истечёт', 'критично']);
@@ -502,10 +504,14 @@ describe('review fixes', () => {
     await renderServices(source, OWNER, '/probe/new');
     await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
     const box = screen.getByRole<HTMLInputElement>('textbox', { name: 'Адрес в окружении production' });
-    for (const internal of ['http://a.example', 'localhost:5432', 'db.internal', 'a_b.example', '10.0.0.5', '[::1]:80', '2001:db8::1', 'printer.local', 'redis']) {
+    for (const internal of ['http://localhost', 'localhost:5432', 'db.internal', 'a_b.example', '10.0.0.5', '[::1]:80', '2001:db8::1', 'printer.local', 'redis']) {
       type(box, internal);
       expect(await screen.findByText('адрес внутренний — его проверит агент')).toBeTruthy();
     }
+    // a public http:// address is not internal: only an agent checks it
+    type(box, 'http://a.example');
+    expect(await screen.findByText('проверит только агент')).toBeTruthy();
+    expect(screen.queryByText('адрес внутренний — его проверит агент')).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, PROBE_DELAY_MS + 300));
     expect(source.calls.probes).toHaveLength(0);
     // an internal address may still be saved: an agent checks it

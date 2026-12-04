@@ -5782,9 +5782,11 @@
         "packages/contracts/src/orgs/**",
         "apps/api/src/modules/orgs/**",
         "packages/core/src/config/rbac.ts",
-        "packages/core/src/config/rbac.test.ts"
+        "packages/core/src/config/rbac.test.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
         "InviteRequest may name teams (Q-62 answer 9)",
@@ -5803,8 +5805,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T21:59:23.640Z"
     },
     {
       "id": "T-159",
@@ -7894,7 +7896,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "web sign-in sends remember",
         "the MFA card shows tries left from the header",
@@ -7908,14 +7910,14 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T21:59:24.983Z"
     },
     {
       "id": "T-225",
       "phase": 1,
       "priority": "P2",
-      "title": "Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword moved to contracts common, stray blank lines in endpoint-table.ts and respond.ts, status asserted before expires_at in auth.integration.ts",
+      "title": "Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword moved to contracts common, a stray blank line in respond.ts (the endpoint-table.ts blank line goes with T-158), status asserted before expires_at in auth.integration.ts",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -7927,7 +7929,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "both next branches tested",
         "one definition of the backup code bounds",
@@ -7938,8 +7940,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T21:59:25.957Z"
     },
     {
       "id": "T-226",

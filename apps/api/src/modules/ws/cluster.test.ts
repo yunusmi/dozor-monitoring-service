@@ -320,6 +320,33 @@ describe('a broker outage', () => {
     expect(numbers(onA)).toEqual([1]);
   });
 
+  it('a revoke sent while B was away takes effect on B seconds after B is back (spread recheck), not at the periodic one', async () => {
+    const broker = new MemoryBroker();
+    let holdB = false;
+    const a = await instance(broker, 'instance-a');
+    const b = await instance(broker, 'instance-b', { broadcastSpreadMs: 200 }, () => !holdB);
+    const aliceOnB = await subscribed(b, ALICE, ORG_A, [A_PROD], a, A_PROD);
+    const bobOnB = await subscribed(b, BOB, ORG_B, [B_PROD], a, B_PROD);
+    holdB = true;
+    broker.down();
+    await until(() => !b.relay.connected);
+    broker.up();
+    await until(() => a.relay.connected);
+    // A is back and sends the logout at once; B has no queue yet, so the message is lost for B.
+    ENDED.add(ALICE);
+    await commit(a, (stage) => a.realtime.sessionEnded(stage, ALICE));
+    await until(() => broker.published.some((m) => m.routingKey === 'session'));
+    await pause(100);
+    expect(aliceOnB.isClosed()).toBe(false);
+    expect(DEFAULT_OPTIONS.recheckIntervalMs).toBe(120_000);
+    const started = Date.now();
+    holdB = false;
+    expect(await aliceOnB.closed).toBe(CLOSE.unauthenticated);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await pause(300); // every spread recheck has run: the others keep their access
+    expect(bobOnB.isClosed()).toBe(false);
+  });
+
   it('without the broker a lost session is still found by the periodic recheck', async () => {
     const broker = new MemoryBroker();
     const a = await instance(broker, 'instance-a', { recheckIntervalMs: 400 });

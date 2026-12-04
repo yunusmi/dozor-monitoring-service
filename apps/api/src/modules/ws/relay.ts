@@ -35,7 +35,7 @@ export const MAX_UNCONFIRMED = 1_000;
 
 export type RelayDropReason = 'too_large' | 'not_json' | 'invalid' | 'unknown_field' | 'routing_mismatch';
 /** Why an outgoing message of this process never reached the broker. */
-export type RelaySendDropReason = 'too_large' | 'overflow' | 'expired' | 'nacked' | 'internal';
+export type RelaySendDropReason = 'too_large' | 'overflow' | 'expired' | 'nacked' | 'internal' | 'closed';
 
 export class RelayMessageError extends Error {
   override readonly name = 'RelayMessageError';
@@ -148,6 +148,16 @@ interface Pending {
   readonly at: number;
 }
 
+/** Hooks of the module (module.ts): `onResume` runs after a connect that ended a gap in the feed. */
+export interface RelayHooks {
+  readonly onResume?: () => void;
+}
+
+/** amqplib throws IllegalOperationError from publish on a closed or closing channel. */
+function channelClosed(error: unknown): boolean {
+  return error instanceof Error && error.name === 'IllegalOperationError';
+}
+
 type DropEvent = 'ws.relay_message_dropped' | 'ws.relay_publish_dropped';
 interface DropCount {
   readonly event: DropEvent;
@@ -204,13 +214,17 @@ export class RealtimeRelay {
   readonly #pending: Pending[] = [];
   #echoes = 0;
   #sent = 0;
+  /** The feed had a gap (a lost connection or a failed attempt): the next connect calls `onResume`. */
+  #gap = false;
+  readonly #hooks: RelayHooks;
   /** The id of this process in ORIGIN_HEADER: not a secret, a forged copy can only make this process skip a message. */
   readonly instanceId: string;
 
-  constructor(options: RelayOptions, bus: RealtimeBus, logger: Logger) {
+  constructor(options: RelayOptions, bus: RealtimeBus, logger: Logger, hooks: RelayHooks = {}) {
     this.#options = options;
     this.#bus = bus;
     this.#logger = logger;
+    this.#hooks = hooks;
     this.instanceId = options.instanceId ?? randomUUID();
   }
 
@@ -238,7 +252,11 @@ export class RealtimeRelay {
    * with too many unconfirmed messages) it waits in a bounded queue; this process has already delivered it to its own connections.
    */
   send(message: BusMessage): void {
-    if (this.#closed) return;
+    if (this.#closed) {
+      // After stop (shutdown): counted, so that a change committed while requests drain is not lost silently.
+      this.#drop('ws.relay_publish_dropped', 'closed', 'RelayMessageError');
+      return;
+    }
     let wire: { readonly routingKey: string; readonly body: Buffer };
     try {
       wire = toWire(message);
@@ -283,6 +301,17 @@ export class RealtimeRelay {
       }
       // Taken from the queue and counted before the call, so that a confirmation arriving at once cannot publish it a second time.
       outlet.unconfirmed += 1;
+      // A confirmation that arrives inside the call is held until the call returned: if the call then throws, the message's fate is
+      // decided here (requeued or dropped), never also counted as nacked.
+      const call = { running: true, settled: false, early: false, earlyError: undefined as unknown };
+      const settle = (error: unknown): void => {
+        if (call.settled) return;
+        call.settled = true;
+        outlet.unconfirmed -= 1;
+        // At-most-once, like the rest of the feed: a refused message is counted, not sent again.
+        if (error !== null && error !== undefined) this.#drop('ws.relay_publish_dropped', 'nacked', error instanceof Error ? error.name : typeof error);
+        if (this.#outlet === outlet) this.#flushPending();
+      };
       try {
         outlet.channel.publish(
           REALTIME_EXCHANGE,
@@ -290,23 +319,33 @@ export class RealtimeRelay {
           next.body,
           { contentType: 'application/json', persistent: false, headers: { [ORIGIN_HEADER]: this.instanceId } },
           (error: unknown) => {
-            outlet.unconfirmed -= 1;
-            // At-most-once, like the rest of the feed: a refused message is counted, not sent again.
-            if (error !== null && error !== undefined) this.#drop('ws.relay_publish_dropped', 'nacked', error instanceof Error ? error.name : typeof error);
-            if (this.#outlet === outlet) this.#flushPending();
+            if (!call.running) settle(error);
+            else if (!call.early) {
+              call.early = true;
+              call.earlyError = error;
+            }
           },
         );
       } catch (error) {
-        // The channel is closing (amqplib throws on a closed channel): the message goes back to the head of the queue for the next
-        // connection, this outlet is not used again, and the connection is closed so that the reconnect follows in any case.
+        call.running = false;
+        call.settled = true;
         outlet.unconfirmed -= 1;
+        if (!channelClosed(error)) {
+          // Anything else is about this message (or a bug): it is dropped, so one bad message cannot hold the queue.
+          this.#drop('ws.relay_publish_dropped', 'internal', error instanceof Error ? error.name : typeof error);
+          continue;
+        }
+        // The channel is closing: the message goes back to the head of the queue for the next connection, this outlet is not used
+        // again, and the connection is closed so that the reconnect follows in any case.
         this.#pending.unshift(next);
         if (this.#outlet === outlet) this.#outlet = null;
         this.#logger.warn('ws.relay_publish_failed', { reason: reason(error) });
         void outlet.model.close().catch(() => undefined);
         return;
       }
+      call.running = false;
       this.#sent += 1;
+      if (call.early) settle(call.earlyError);
     }
   }
 
@@ -352,6 +391,7 @@ export class RealtimeRelay {
       },
       (error: unknown) => {
         this.#connecting = null;
+        this.#gap = true;
         this.#logger.warn('ws.relay_connect_failed', { attempt: this.#attempt + 1, reason: reason(error) });
         this.#schedule();
       },
@@ -379,6 +419,7 @@ export class RealtimeRelay {
       if (this.#model === model) this.#model = null;
       if (outlet !== null && this.#outlet === outlet) this.#outlet = null;
       if (!this.#closed) {
+        this.#gap = true;
         this.#logger.warn('ws.relay_connection_lost', {});
         this.#schedule();
       }
@@ -407,6 +448,16 @@ export class RealtimeRelay {
       this.#logger.info('ws.relay_connected', {});
       // What this process committed while the broker was away goes out now (oldest first, the expired ones are dropped).
       this.#flushPending();
+      // What other instances sent during the gap never reached this one (its queue lived only while it was connected): its own
+      // connections check their access again now, spread over a few seconds, instead of at the next periodic recheck.
+      if (this.#gap) {
+        this.#gap = false;
+        try {
+          this.#hooks.onResume?.();
+        } catch (error) {
+          this.#logger.error('ws.relay_resume_failed', error);
+        }
+      }
     } catch (error) {
       lost = true;
       if (this.#model === model) this.#model = null;
@@ -479,9 +530,9 @@ export class RealtimeRelay {
     entry.since = now;
   }
 
-  /** Counts that are still pending when the minute ends are logged by a timer, not lost when no further drop comes. */
+  /** Counts that are still pending when the minute ends are logged by a timer (unref'd), not lost when no further drop comes. */
   #armFlush(): void {
-    if (this.#flushTimer !== null || this.#closed) return;
+    if (this.#flushTimer !== null) return;
     this.#flushTimer = setTimeout(() => {
       this.#flushTimer = null;
       this.#flushDrops();

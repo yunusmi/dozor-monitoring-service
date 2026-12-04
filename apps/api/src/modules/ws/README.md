@@ -99,7 +99,8 @@ T-172) brings in what other processes publish, and (T-188, point 5) sends out wh
 3. Every API instance runs a `RealtimeRelay`: an exclusive, auto-delete, server-named queue bound to `#`, consumed with manual ack
    (prefetch 200), each message passed to the in-process bus. The relay starts with the application (in the background, it never
    blocks the start), reconnects with backoff (250 ms .. 30 s, jittered) and declares everything again on every connection, and
-   `app.close()` stops it (consumer cancelled, connection closed). It runs only when `AMQP_URL` is set (or `defineWsModule(options,
+   `app.close()` stops it (consumer cancelled, connection closed) in `onApplicationShutdown`, i.e. after the HTTP server closed, so a
+   change committed by a request that drains during the shutdown still goes out. It runs only when `AMQP_URL` is set (or `defineWsModule(options,
    { url })` is given); without it the API is one process and the bus stays in-process.
 4. Body (JSON, at most 16 KiB, snake_case like the contracts, strict: an unknown field anywhere drops the message):
    - `{"kind":"event","event":<WsServerEvent>}`
@@ -127,12 +128,19 @@ T-172) brings in what other processes publish, and (T-188, point 5) sends out wh
    - **Outage.** `send` never throws and never blocks the request. Without a broker connection the messages wait in memory, oldest
      first, at most `MAX_PENDING` (1 000) and at most `PENDING_MAX_AGE_MS` (120 s, one recheck interval); more or older ones are
      dropped. At most `MAX_UNCONFIRMED` (1 000) are published and not yet confirmed; the rest wait. A refused (nacked) message, or one
-     unconfirmed when its channel closed, is not sent again. A publish on a closing channel keeps the message for the next connection.
-     Counted per code and logged as `ws.relay_publish_dropped {name, code, count}` at most once per code per minute (`too_large`,
-     `overflow`, `expired`, `nacked`, `internal`); `stop` logs `ws.relay_pending_discarded {count}`. The API keeps serving its own
+     unconfirmed when its channel closed, is not sent again. A publish that throws amqplib's `IllegalOperationError` (closed channel)
+     puts the message back at the head of the queue and closes the connection (the reconnect sends it); any other throw drops that
+     message as `internal` and goes on, so one bad message cannot hold the queue. A confirmation that arrives inside a publish call
+     that then throws is ignored (the message is requeued or dropped, never also counted as nacked). Counted per code and logged as
+     `ws.relay_publish_dropped {name, code, count}` at most once per code per minute (`too_large`, `overflow`, `expired`, `nacked`,
+     `internal`, `closed`: sent after `stop`); `stop` logs `ws.relay_pending_discarded {count}`. The API keeps serving its own
      connections throughout; the other instances fall back to their periodic recheck (~2 minutes) for what was lost.
    - **Reconnect gap.** A queue lives only while its instance is connected: a message sent while another instance is reconnecting is
-     lost for that instance (its recheck covers it). Delivery stays at-most-once: clients refetch on every reconnect.
+     lost for that instance. So after every connect that ends a gap (a lost connection, or failed attempts before it, also at start;
+     not a first connect that succeeded at once) the relay calls `hub.recheckAll()`: every connection of this instance checks its
+     session and subscriptions again, spread over `broadcastSpreadMs` (0..10 s) like a company-wide change, and every access
+     generation changes, so a subscription read in flight is checked again too. A revoke sent during the gap takes effect seconds
+     after the broker is back, not at the periodic recheck. Delivery stays at-most-once: clients refetch on every reconnect.
    - Order: messages of one instance keep their order on the broker; between instances there is no order (events are hints, above).
    - Tests: `cluster.test.ts` (two applications over the in-memory broker of `testing.ts`) and `cluster.integration.ts` (two
      applications over the RabbitMQ vhost and the database of the slot, `test/vitest.integration.config.ts`).

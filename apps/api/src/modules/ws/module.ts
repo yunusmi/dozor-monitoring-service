@@ -29,13 +29,17 @@ export const REALTIME_RELAY = Symbol('dozor.realtime.relay');
 /** The bus of the publishers (REALTIME): this process at once, the other instances through the relay (ClusterBus). */
 export const REALTIME_CLUSTER_BUS = Symbol('dozor.realtime.cluster-bus');
 
-/** Starts the relay with the application and stops it at shutdown (Nest calls the hooks of every provider instance). */
+/**
+ * Starts the relay with the application and stops it at shutdown (Nest calls the hooks of every provider instance). It stops in
+ * onApplicationShutdown, which Nest runs after the HTTP server closed (dispose): a change committed by a request that drains during
+ * the shutdown still reaches the other instances.
+ */
 export class RelayLifecycle {
   constructor(readonly relay: RealtimeRelay | null) {}
   onModuleInit(): void {
     this.relay?.start();
   }
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     await this.relay?.stop();
   }
 }
@@ -66,11 +70,12 @@ export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS, relay
       {
         // The environment is read when the application is created, not when this file is imported.
         provide: REALTIME_RELAY,
-        useFactory: (bus: RealtimeBus, logger: Logger) => {
+        // After a gap in the feed the connections of this process check their access again (hub.recheckAll).
+        useFactory: (bus: RealtimeBus, logger: Logger, hub: RealtimeHub) => {
           const settings = relayOptions(relay);
-          return new RelayLifecycle(settings === null ? null : new RealtimeRelay(settings, bus, logger));
+          return new RelayLifecycle(settings === null ? null : new RealtimeRelay(settings, bus, logger, { onResume: () => hub.recheckAll() }));
         },
-        inject: [REALTIME_BUS, LOGGER],
+        inject: [REALTIME_BUS, LOGGER, HUB],
       },
       {
         // Without a relay (one API process) it is the in-process bus alone.

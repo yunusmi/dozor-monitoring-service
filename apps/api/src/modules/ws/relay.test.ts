@@ -12,6 +12,7 @@ import {
   parseRelayMessage,
   REALTIME_EXCHANGE,
   RealtimeRelay,
+  type RelayHooks,
   RelayMessageError,
   relayDelay,
   toWire,
@@ -133,6 +134,9 @@ describe('relayDelay', () => {
 
 // ---- the relay against a fake broker ----------------------------------------------------------------------------------------------
 
+/** What amqplib throws from publish on a closed channel. */
+const closedChannel = (): Error => Object.assign(new Error('Channel closed'), { name: 'IllegalOperationError' });
+
 interface Published {
   readonly exchange: string;
   readonly routingKey: string;
@@ -148,8 +152,12 @@ class FakeChannel extends EventEmitter {
   readonly published: Published[] = [];
   /** Set to make publish throw like amqplib on a closed channel. */
   publishThrows = false;
+  /** Set to make publish throw something else (a bug, a message amqplib refuses). */
+  publishFails: ((routingKey: string) => Error | null) | null = null;
   publish(exchange: string, routingKey: string, content: Buffer, options: Published['options'], confirm: (error: unknown) => void): boolean {
-    if (this.publishThrows) throw new Error('Channel closed');
+    if (this.publishThrows) throw closedChannel();
+    const failure = this.publishFails?.(routingKey) ?? null;
+    if (failure !== null) throw failure;
     this.published.push({ exchange, routingKey, content, options, confirm });
     return true;
   }
@@ -200,7 +208,7 @@ describe('RealtimeRelay', () => {
     vi.useRealTimers();
   });
 
-  function setup(connect: () => Promise<FakeModel>, observe?: (url: string, options: object) => void, instanceId?: string) {
+  function setup(connect: () => Promise<FakeModel>, observe?: (url: string, options: object) => void, instanceId?: string, hooks?: RelayHooks) {
     const published: BusMessage[] = [];
     const bus: RealtimeBus = { publish: (message) => published.push(message), subscribe: () => () => undefined };
     const lines: string[] = [];
@@ -216,6 +224,7 @@ describe('RealtimeRelay', () => {
         }) as unknown as () => Promise<ChannelModel>, ...(instanceId === undefined ? {} : { instanceId }) },
       bus,
       logger,
+      hooks,
     );
     return { relay, published, lines };
   }
@@ -589,6 +598,154 @@ describe('RealtimeRelay', () => {
     relay.send(session);
     expect(model.channel.published).toEqual([]);
     expect(relay.pending).toBe(0);
+  });
+});
+
+describe('RealtimeRelay: review round 1 of T-188', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function make(connect: () => Promise<FakeModel>, onResume?: () => void) {
+    const lines: string[] = [];
+    const log = (event: string, fields?: object): void => {
+      lines.push(`${event} ${JSON.stringify(fields ?? {})}`);
+    };
+    const relay = new RealtimeRelay(
+      { url: 'amqp://broker/v', random: () => 0, backoff: { initialMs: 100, maxMs: 1000, factor: 2 }, now: () => Date.now(), connect: connect as unknown as () => Promise<ChannelModel> },
+      { publish: () => undefined, subscribe: () => () => undefined },
+      { info: log, warn: log, error: (event: string) => lines.push(event) },
+      onResume === undefined ? {} : { onResume },
+    );
+    return { relay, lines };
+  }
+  const session: BusMessage = { kind: 'session', userId: USER.toLowerCase() };
+  const dropped = (lines: readonly string[], code: string): number =>
+    lines.filter((line) => line.startsWith('ws.relay_publish_dropped') && line.includes(`"code":"${code}"`)).reduce((sum, line) => sum + Number(/"count":(\d+)/.exec(line)?.[1] ?? 0), 0);
+
+  it('a message sent after stop is counted and logged as closed, never silent', async () => {
+    const model = new FakeModel();
+    const { relay, lines } = make(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await relay.stop();
+    relay.send(session);
+    relay.send(session);
+    expect(model.channel.published).toEqual([]);
+    expect(dropped(lines, 'closed')).toBe(1); // the first at once, the second with the next minute
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(dropped(lines, 'closed')).toBe(2);
+  });
+
+  it('a publish that throws anything but a closed channel drops that message as internal; the rest goes on, no reconnect', async () => {
+    const model = new FakeModel();
+    model.channel.publishFails = (key) => (key === 'session' ? new TypeError('bad message') : null);
+    const connect = vi.fn(() => Promise.resolve(model));
+    const { relay, lines } = make(connect);
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    relay.send(session);
+    relay.send({ kind: 'access', orgId: ORG, userId: null });
+    expect(model.channel.published.map((p) => p.routingKey)).toEqual([`access.${ORG.toLowerCase()}`]);
+    expect(relay.pending).toBe(0);
+    expect(dropped(lines, 'internal')).toBe(1);
+    expect(model.closed).toBe(false);
+    expect(connect).toHaveBeenCalledTimes(1);
+    // The slot of the dropped message is free again: MAX_UNCONFIRMED is not eaten by failures.
+    model.channel.publishFails = null;
+    for (let i = 0; i < MAX_UNCONFIRMED - 1; i += 1) relay.send(session);
+    expect(model.channel.published).toHaveLength(MAX_UNCONFIRMED);
+    expect(relay.pending).toBe(0);
+    await relay.stop();
+  });
+
+  it('a confirmation inside a publish that then throws (channel closed): requeued and sent once later, never counted as nacked', async () => {
+    const first = new FakeModel();
+    const second = new FakeModel();
+    const models = [first, second];
+    let late: ((error: unknown) => void) | null = null;
+    first.channel.publish = (_exchange, _key, _content, _options, confirm) => {
+      confirm(new Error('message nacked'));
+      late = confirm;
+      throw closedChannel();
+    };
+    const { relay, lines } = make(() => Promise.resolve(models.shift() ?? second));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    relay.send(session);
+    expect(relay.pending).toBe(1);
+    // A callback of the failed call that comes even later changes nothing either.
+    (late as ((error: unknown) => void) | null)?.(new Error('message nacked'));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(second.channel.published.map((p) => p.routingKey)).toEqual(['session']);
+    expect(dropped(lines, 'nacked')).toBe(0);
+    expect(relay.sent).toBe(1);
+    await relay.stop();
+  });
+
+  it('a nack that arrives inside a publish that returns is counted once', async () => {
+    const model = new FakeModel();
+    model.channel.publish = (_exchange, _key, _content, _options, confirm) => {
+      confirm(new Error('message nacked'));
+      confirm(new Error('message nacked'));
+      return true;
+    };
+    const { relay, lines } = make(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    relay.send(session);
+    expect(dropped(lines, 'nacked')).toBe(1);
+    expect(relay.sent).toBe(1);
+    await relay.stop();
+  });
+
+  it('onResume runs after a connect that ended a gap (lost connection, failed attempt), not after a first connect at once', async () => {
+    const models = [new FakeModel(), new FakeModel(), new FakeModel()];
+    const outcomes: (FakeModel | Error)[] = [models[0] as FakeModel, models[1] as FakeModel, new Error('down'), models[2] as FakeModel];
+    const resumes = vi.fn();
+    const { relay } = make(() => {
+      const next = outcomes.shift();
+      return next instanceof FakeModel ? Promise.resolve(next) : Promise.reject(next ?? new Error('none'));
+    }, resumes);
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(relay.connected).toBe(true);
+    expect(resumes).not.toHaveBeenCalled();
+    models[0]?.emit('close');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(relay.connected).toBe(true);
+    expect(resumes).toHaveBeenCalledTimes(1);
+    models[1]?.emit('close');
+    await vi.advanceTimersByTimeAsync(50); // fails
+    expect(resumes).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(relay.connected).toBe(true);
+    expect(resumes).toHaveBeenCalledTimes(2);
+    await relay.stop();
+  });
+
+  it('a first connect after failed attempts (the broker was down at start) resumes too; a failing onResume is logged, the relay stays up', async () => {
+    const model = new FakeModel();
+    const outcomes: (FakeModel | Error)[] = [new Error('down'), model];
+    const { relay, lines } = make(
+      () => {
+        const next = outcomes.shift();
+        return next instanceof FakeModel ? Promise.resolve(next) : Promise.reject(next ?? new Error('none'));
+      },
+      () => {
+        throw new Error('hub gone');
+      },
+    );
+    relay.start();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(relay.connected).toBe(true);
+    expect(lines).toContain('ws.relay_resume_failed');
+    relay.send(session);
+    expect(model.channel.published).toHaveLength(1);
+    await relay.stop();
   });
 });
 

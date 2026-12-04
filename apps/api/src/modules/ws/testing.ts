@@ -47,7 +47,7 @@ class MemoryChannel extends EventEmitter {
   }
 
   publish(_exchange: string, routingKey: string, content: Buffer, options: { headers?: Record<string, unknown> }, confirm?: (error: unknown) => void): boolean {
-    if (this.closed) throw new Error('Channel closed');
+    if (this.closed) throw Object.assign(new Error('Channel closed'), { name: 'IllegalOperationError' });
     this.broker.route({ routingKey, content: Buffer.from(content), headers: { ...(options.headers ?? {}) } });
     setImmediate(() => confirm?.(null));
     return true;

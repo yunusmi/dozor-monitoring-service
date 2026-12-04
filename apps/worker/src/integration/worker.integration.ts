@@ -5,10 +5,11 @@ import { encrypt } from '@dozor/crypto/envelope';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../config.ts';
 import { RunCapacityError } from '../jobs/consumer.ts';
-import { silentLogger } from '../logger.ts';
+import { EscalationTimer } from '../escalation/timer.ts';
+import { type Logger, silentLogger } from '../logger.ts';
 import { type CheckRunner, inProcessRunner } from '../runner/runner.ts';
 import { startWorker } from '../worker.ts';
 import {
@@ -119,7 +120,10 @@ const notifies = async (c: Company, id: string) =>
 
 describe('escalation timer wiring (T-210)', () => {
   it('a started worker escalates a due incident; close() stops the timer', async () => {
-    const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'on' })), { logger: silentLogger, runner: null, escalationTickMs: 50 });
+    const errors: string[] = [];
+    const logger: Logger = { ...silentLogger, error: (event) => void errors.push(event) };
+    const ticks = vi.spyOn(EscalationTimer.prototype, 'tick');
+    const worker = await startWorker(loadConfig(env({ WORKER_SCHEDULER: 'on' })), { logger, runner: null, escalationTickMs: 50 });
     const c = await createCompany(app, 2);
     try {
       expect(worker.escalation).not.toBeNull();
@@ -129,9 +133,15 @@ describe('escalation timer wiring (T-210)', () => {
     } finally {
       await worker.close(1_000);
     }
-    // stopped: an incident due now is left alone
+    // stopped: no pass starts any more (several tick periods pass), and an incident due now is left alone
+    const after = ticks.mock.calls.length;
+    expect(after).toBeGreaterThan(0);
     const left = await dueIncident(c, 1);
     await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(ticks.mock.calls.length).toBe(after);
+    ticks.mockRestore();
+    // no failed pass, no give-up, no closed-pool error on the way
+    expect(errors.filter((event) => event.startsWith('escalation.'))).toEqual([]);
     expect((await stateOf(c, left))?.['escalation_level']).toBe(0);
     expect(await notifies(c, left)).toHaveLength(0);
   });

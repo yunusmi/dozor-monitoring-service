@@ -52,8 +52,8 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
   is dropped.
 - **Escalation timer** (`src/escalation/timer.ts`, T-051, wired by T-210): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), next
   to the round sweep, with `Escalator` and `INTERIM_ESCALATION_PARAMS` (`src/escalation/params.ts`; `startWorker` takes `escalationParams`
-  and `escalationTickMs`, default 5 s). It may run on several workers at once (row lock `SKIP LOCKED`), so no leader is needed. A stop
-  waits for the pass in flight (it ends after the incident being decided). See [src/escalation/README.md](src/escalation/README.md).
+  and `escalationTickMs`, default 5 s). It may run on several workers at once (row lock `SKIP LOCKED`), so no leader is needed. At least one worker must run with `WORKER_SCHEDULER=on`, otherwise nothing escalates
+  (rounds and heartbeats depend on it in the same way). A stop waits for the pass in flight (it ends after the incident being decided). See [src/escalation/README.md](src/escalation/README.md).
 - **Reconnect** (`src/amqp/broker.ts`): backoff with jitter, topology, publisher channel and consumers come back on every reconnect.
 - **Heartbeat sweep** (`src/checks/heartbeat/sweep.ts`, T-171): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), in the
   same process; it writes heartbeat results (location `heartbeat`, `round_at` = the fire instant, one row per enabled environment)

@@ -1611,9 +1611,11 @@
         "T-144"
       ],
       "owns": [
-        "apps/api/src/modules/services/**"
+        "apps/api/src/modules/services/**",
+        "packages/core/src/incidents/**",
+        "apps/api/src/modules/orgs/accept.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md section",
         "dependency cycles rejected",
@@ -1630,7 +1632,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:24:05.560Z"
     },
@@ -5493,7 +5495,7 @@
         "apps/web/src/features/slo/**",
         "apps/web/src/features/analytics/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
         "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
@@ -5982,7 +5984,8 @@
         "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
         "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
         "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)",
-        "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members"
+        "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members",
+        "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
       ]
     },
     {
@@ -6275,6 +6278,92 @@
         "astro check that prints ERROR and exits 0 with CI=1 is red: the gate looks for the success line of the checker (e.g. an extraCheck successPattern) or the site typecheck script fails on errors",
         "disk space is watched DURING a long check (async spawn, poll statfs, kill the process tree below the limit) and on configurable paths (TEMP, the Docker data root on another drive), not only the repository drive between checks (T-007 review item 4)",
         "T-007 review nit: isEntry falls back silently when realpath throws; print a note when that happens outside imports"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-177",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Archived environments grant nothing anywhere (found during the T-032 review): every reader and validator skips environments.archived_at; the janitor strips archived ids from scopes after 30 days",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/tokens/**",
+        "apps/api/src/modules/ws/access.ts",
+        "apps/api/src/modules/secrets/**",
+        "apps/api/src/modules/slo/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pipeline companyEnvIdsOf, orgs/data.ts companyEnvIds, tokens.controller, ws/access, slo, analytics, secrets and the env-refs trigger ignore archived environments (a member PATCH, invite, token or agent cannot name only an archived environment)",
+        "the accessChanged recheck after an archive drops subscriptions of the archived environment",
+        "the worker does not open incidents in an archived environment",
+        "a janitor removes archived ids from env scopes 30 days after the archive (needs an UPDATE(env_scope) grant migration for invites and api_tokens, database-migration skill)",
+        "widen owns at claim time to the exact files (pipeline.ts, orgs/data.ts, the worker) once their current owners are done",
+        "tests per reader"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-178",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Core: SCOPE_SHOWS['services:write'] shows the service, so the services module uses tokenObjectView instead of the T-032 viewer stand-in (blocked by Q-58)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "packages/core/src/access/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only after the owner answers Q-58",
+        "core tokenObjectView shows a single service to services:write within the token env scope",
+        "apps/api services access.ts drops the fake member and calls tokenObjectView",
+        "tests in core and in the services module"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-179",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Environment copy: copy.rules (spec default true) and on-call schedules are copied, or the answer and the audit say they were not (found during the T-032 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/copy.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "copy.rules copies the alert rules of the source environment as the spec says",
+        "the dry run lists them",
+        "schedules follow the spec or are reported as not copied",
+        "tests"
       ],
       "evidence": [],
       "review": null,

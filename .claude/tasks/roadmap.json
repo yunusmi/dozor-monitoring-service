@@ -8097,15 +8097,17 @@
         "apps/web/src/app/api/client.test.ts",
         "apps/web/src/features/auth/fake.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "ApiError carries headers (Headers) from the failed response",
         "the MFA card shows tries left against the real API shape",
         "test",
         "the property is named headers (Headers), as features/auth/validation.ts attemptsLeftOf reads it (T-224)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merge 6756035; web vitest src/app/api+src/features/auth 267/267, tsc 0, eslint 0, check-diff OK 4 files"
+      ],
+      "review": "reviewer a5842e172a1b43a41: ACCEPT (all response-built ApiErrors carry headers, no leaks, classification unchanged)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

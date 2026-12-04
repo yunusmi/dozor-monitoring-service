@@ -6825,7 +6825,8 @@
         "heartbeat round deadline is at least fire + grace + SETTLE_MS + margin (T-171 advises fire + grace + 65 s) in core quorum, so a missed result written by the heartbeat sweep is never judged blind first; still within MAX_ROUND_SPAN_MS at grace 1440 min; tests",
         "apps/worker/README.md links src/runner/README.md and src/incidents/README.md",
         "runs in flight never exceed the runner pool size: the consumer prefetch per location is capped at poolSize / locations, or the worker refuses to start (T-171 review N1); test",
-        "runner README notes that without a cgroup memory limit the pool budget is the whole machine"
+        "runner README notes that without a cgroup memory limit the pool budget is the whole machine",
+        "ENCRYPTION_KEY documented and required by the worker (check runner decrypts secret references)"
       ],
       "evidence": [],
       "review": null,

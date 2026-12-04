@@ -7,9 +7,9 @@ import { DEFAULT_SCOPE_TIMEOUT_MS } from '../schedule/scheduler.ts';
 import { DELAY_HEADER, RETRY_EXCHANGE } from '../amqp/topology.ts';
 import { silentLogger } from '../logger.ts';
 import { inProcessRunner, type RunResult } from '../runner/runner.ts';
-import { runKey } from '../schedule/slots.ts';
+import { type CloudLocation, runKey } from '../schedule/slots.ts';
 import { memoryClaims } from './claims.ts';
-import { RunConsumer } from './consumer.ts';
+import { DEFAULT_PREFETCH, RunConsumer } from './consumer.ts';
 import { encodeJob, type RunJob } from './job.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
@@ -45,7 +45,11 @@ class FakeChannel extends EventEmitter {
   assertExchange = () => Promise.resolve({});
   assertQueue = () => Promise.resolve({});
   bindQueue = () => Promise.resolve({});
-  prefetch = () => Promise.resolve({});
+  readonly prefetched: number[] = [];
+  prefetch = (count: number) => {
+    this.prefetched.push(count);
+    return Promise.resolve({});
+  };
   consume = (queue: string, onMessage: (message: ConsumeMessage | null) => void) => {
     this.queue = queue;
     this.onMessage = onMessage;
@@ -101,7 +105,13 @@ class FakeModel extends EventEmitter {
   }
 }
 
-async function setup(run: (job: RunJob) => Promise<RunResult> = () => Promise.resolve(ok)) {
+interface SetupOptions {
+  readonly locations?: readonly CloudLocation[];
+  readonly prefetch?: number;
+  readonly maxRuns?: number;
+}
+
+async function setup(run: (job: RunJob) => Promise<RunResult> = () => Promise.resolve(ok), options: SetupOptions = {}) {
   const model = new FakeModel();
   const broker = new Broker({
     url: 'amqp://127.0.0.1',
@@ -112,7 +122,9 @@ async function setup(run: (job: RunJob) => Promise<RunResult> = () => Promise.re
   });
   const consumer = new RunConsumer({
     broker,
-    locations: ['fra'],
+    locations: options.locations ?? ['fra'],
+    ...(options.prefetch === undefined ? {} : { prefetch: options.prefetch }),
+    ...(options.maxRuns === undefined ? {} : { maxRuns: options.maxRuns }),
     runner: inProcessRunner(run),
     writer: { exists: () => Promise.resolve(false), write: () => Promise.resolve('written' as const) },
     claims: memoryClaims(() => NOW),
@@ -303,5 +315,38 @@ describe('RunConsumer on its channel', () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(model.channels).toHaveLength(1);
     await broker.close();
+  });
+});
+
+describe('prefetch within the runner threads (T-171 review N1)', () => {
+  it('every location channel gets the capped prefetch: all locations together never exceed the threads', async () => {
+    const { model, consumer, broker } = await setup(undefined, { locations: ['fra', 'hel', 'msk'], prefetch: 16, maxRuns: 10 });
+    expect(consumer.prefetch).toBe(3);
+    const channels = model.consumers();
+    expect(channels.map((channel) => channel.queue).sort()).toEqual(['dozor.run.fra', 'dozor.run.hel', 'dozor.run.msk']);
+    for (const channel of channels) expect(channel.prefetched).toEqual([3]);
+    expect(channels.reduce((sum, channel) => sum + (channel.prefetched[0] ?? 0), 0)).toBeLessThanOrEqual(10);
+    await broker.close();
+  });
+
+  it('a channel subscribed again keeps the capped prefetch', async () => {
+    const { model, consumer, broker } = await setup(undefined, { locations: ['fra', 'hel'], prefetch: 16, maxRuns: 9 });
+    const first = model.consumers().find((channel) => channel.queue === 'dozor.run.fra')!;
+    await first.close();
+    await vi.waitFor(() => expect(model.consumers()).toHaveLength(2));
+    const second = model.consumers().find((channel) => channel.queue === 'dozor.run.fra')!;
+    expect(second).not.toBe(first);
+    expect(second.prefetched).toEqual([4]);
+    expect(consumer.subscribed.length).toBe(2);
+    await broker.close();
+  });
+
+  it('without a cap the prefetch is what was asked (default 16)', async () => {
+    const asked = await setup(undefined, { prefetch: 5 });
+    expect(asked.model.consumers()[0]!.prefetched).toEqual([5]);
+    await asked.broker.close();
+    const plain = await setup();
+    expect(plain.model.consumers()[0]!.prefetched).toEqual([DEFAULT_PREFETCH]);
+    await plain.broker.close();
   });
 });

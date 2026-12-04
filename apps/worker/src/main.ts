@@ -1,5 +1,6 @@
 // The worker process. Variables: src/config.ts. SIGTERM or SIGINT stops it gracefully (no new claims or deliveries, runs in progress
-// finish, connections close); a second signal or a stop that hangs ends the process.
+// finish, the check runner's threads end, connections close); a second signal or a stop that hangs ends the process.
+// Production runs the bundle dist/main.cjs with the check thread entry dist/check-child.cjs next to it (package.json build).
 import { loadConfig } from './config.ts';
 import { createLogger } from './logger.ts';
 import { checkRunner } from './runner/index.ts';
@@ -14,7 +15,10 @@ const logger = createLogger();
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
-  const worker = await startWorker(config, { logger, runner: checkRunner() });
+  const runner = checkRunner();
+  // The threads of the runner's pool: the consumer never takes more runs at once than there are threads.
+  const runnerThreads = runner?.threads;
+  const worker = await startWorker(config, { logger, runner, ...(runnerThreads === undefined ? {} : { runnerThreads }) });
   let stopping = false;
   const stop = (signal: string): void => {
     if (stopping) {

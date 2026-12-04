@@ -9,6 +9,7 @@ import {
   NewPassword,
   PASSWORD_MAX_LENGTH,
   SixDigitCode,
+  BackupCode,
   NoContent,
   obj,
   Name,
@@ -49,7 +50,7 @@ export const SessionInfo = z.object({
 
 export const MfaSetupResponse = z.object({ otpauth_url: text(2048, 1), secret: text(128, 1) });
 export const MfaEnableRequest = z.strictObject({ code: SixDigitCode });
-export const MfaEnableResponse = z.object({ backup_codes: list(text(32, 6), 20) });
+export const MfaEnableResponse = z.object({ backup_codes: list(BackupCode, 20) });
 
 export const DEVICE_PLATFORMS = ['ios', 'android', 'web'] as const;
 export const DevicePlatform = z.enum(DEVICE_PLATFORMS);
@@ -70,7 +71,7 @@ export const Device = z.object({
 export const PairingCode = z.object({ qr_payload: text(4096, 1), expires_at: Timestamp.optional() });
 
 /** A current TOTP code or a backup code confirms a change of the second factor. */
-export const SecondFactorProof = z.union([z.strictObject({ code: SixDigitCode }), z.strictObject({ backup_code: text(32, 6) })]);
+export const SecondFactorProof = z.union([z.strictObject({ code: SixDigitCode }), z.strictObject({ backup_code: BackupCode })]);
 export const ChangePasswordRequest = z.strictObject({ current_password: text(PASSWORD_MAX_LENGTH, 1), password: NewPassword });
 
 // ---- personal notification rules (GET/PUT /me/notification-rules): DATA_MODEL user_rules ----

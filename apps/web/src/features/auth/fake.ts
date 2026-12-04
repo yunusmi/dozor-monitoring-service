@@ -87,10 +87,8 @@ const SAMPLE_INVITE: InvitePreview = {
 
 /** A wrong second factor as the real client reports it: the ApiError with the response headers (`x-dozor-attempts-left`). */
 export class FakeMfaRejected extends ApiError {
-  readonly headers: Headers;
   constructor(init: ConstructorParameters<typeof ApiError>[0], attemptsLeft: number | string) {
-    super(init);
-    this.headers = new Headers({ [ATTEMPTS_LEFT_HEADER]: String(attemptsLeft) });
+    super({ ...init, headers: new Headers({ [ATTEMPTS_LEFT_HEADER]: String(attemptsLeft) }) });
   }
 }
 

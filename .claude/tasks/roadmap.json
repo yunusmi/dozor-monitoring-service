@@ -5564,7 +5564,7 @@
         "packages/contracts/src/actions.test.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
         "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
@@ -5573,8 +5573,10 @@
         "possible_deploy notes: a later deploy supersedes the older note instead of adding a second one, and a partial unique index on (incident_id, data->>deployId) for type note closes the concurrent duplicate (reversible migration 0003-02-deploy-note-unique.cjs) (T-080 review)",
         "linkIncidentsTo batches its lookups instead of one query set per incident (T-080 review)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; contracts 258/258, api 390/390, web deploys 30/30, typecheck/lint 0 for contracts/api/web/database; database unit 534/535 (ops fixture red on main, T-189); deploys integration on t154 7/7; 0003-02 up-down-up clean (implementer); check-diff OK 23 files"
+      ],
+      "review": "reviewer round 2 ACCEPT; minors 1-2 fixed in 54f987d; refusal-path migration IT -> T-193",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -6815,6 +6817,32 @@
         "up-down-up on a slot DB",
         "recorded migration hash updated",
         "heartbeat snapshot query uses it (EXPLAIN in the test or README)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-193",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Migration 0003-02 refusal path integration test (found during the T-154 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-154"
+      ],
+      "owns": [
+        "packages/database/src/client/integration/deploy-note-unique.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "two deploy notes for one deploy and incident on a slot: up of 0003-02 refuses with the count",
+        "FORCE row level security is back on incident_events afterwards",
+        "runs under config/vitest.integration.mjs"
       ],
       "evidence": [],
       "review": null,

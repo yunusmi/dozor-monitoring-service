@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { Controller, Get, Inject, Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
+import { type OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
 import {
   ACTION_TOKEN,
   AGENT,
@@ -21,14 +22,15 @@ import {
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import type { AuthRequest, Authenticator, Principal } from './auth.ts';
+import type { AuthRequest, Authenticator, Principal, RequestLimiters } from './auth.ts';
 import { createApi, collectRoutes } from './bootstrap.ts';
 import { Ctx, Reply, type RequestContext } from './context.ts';
+import { ApiError } from './errors.ts';
 import { createLogger } from './logger.ts';
 import type { ApiModuleDefinition } from './modules.ts';
 import { ORG_HEADER } from './pipeline.ts';
 import { Route } from './route.ts';
-import { type ApiDatabase, CLOCK, type Clock } from './tokens.ts';
+import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, LIMITERS } from './tokens.ts';
 
 const ORG = '0190a5b0-0000-7000-8000-0000000000aa';
 const OTHER_ORG = '0190a5b0-0000-7000-8000-0000000000cc';
@@ -87,9 +89,21 @@ const signup = defineEndpoint({
   path: '/api/v1/t/signup',
   auth: PUBLIC,
   idempotent: false,
-  body: z.strictObject({ audit: z.boolean() }),
+  body: z.strictObject({ audit: z.boolean(), swallow: z.boolean().optional() }),
   response: z.object({ ok: z.literal(true) }),
   summary: 'sign up',
+});
+const hooked = defineEndpoint({
+  ...NONE,
+  id: 't.hooked',
+  method: 'POST',
+  path: '/api/v1/t/hooked',
+  auth: USER,
+  minRole: 'engineer',
+  idempotent: false,
+  body: z.strictObject({ outcome: z.enum(['ok', 'fail', 'off_contract', 'throws', 'rejects']) }),
+  response: z.object({ ok: z.literal(true) }),
+  summary: 'a change with afterCommit callbacks',
 });
 const orgPath = { params: z.strictObject({ org: OrgRef }), query: NONE.query, body: NONE.body };
 const things = defineEndpoint({
@@ -208,10 +222,34 @@ class TestController {
 
   @Route(signup, { action: null })
   async signup(@Ctx() ctx: RequestContext<typeof signup>): Promise<unknown> {
-    await ctx.scopes?.tenant(ORG, {}, async (scope) => {
-      if (ctx.body.audit) await ctx.audit.recordIn(scope, { objectType: 'org', objectId: ORG, before: null, after: { name: 'n' } });
+    ctx.afterCommit(() => {
+      scopeLog.push('after commit');
     });
+    const write = ctx.scopes?.tenant(ORG, {}, async (scope) => {
+      if (ctx.body.audit) await ctx.audit.recordIn(scope, { objectType: 'org', objectId: ORG, before: null, after: { name: 'n' } });
+      if (ctx.body.swallow === true) throw new Error('the write failed');
+    });
+    // A handler that swallows the failure of its writing scope: the scope rolled back, so nothing may follow it.
+    if (ctx.body.swallow === true) await write?.catch(() => undefined);
+    else await write;
     return { ok: true };
+  }
+
+  @Route(hooked, { action: 'services.manage' })
+  async hooked(@Ctx() ctx: RequestContext<typeof hooked>): Promise<unknown> {
+    await ctx.audit.record({ objectType: 'thing', objectId: ITEM, before: null, after: { name: 'h' } });
+    const { outcome } = ctx.body;
+    if (outcome === 'throws') {
+      ctx.afterCommit(() => {
+        throw new Error('callback failed, password=hunter2');
+      });
+    }
+    if (outcome === 'rejects') ctx.afterCommit(() => Promise.reject(new Error('callback rejected, password=hunter2')));
+    ctx.afterCommit(() => {
+      scopeLog.push('after commit');
+    });
+    if (outcome === 'fail') throw new ApiError('invalid_state', 'asked to fail');
+    return outcome === 'off_contract' ? { ok: false } : { ok: true };
   }
 
   @Route(things, { action: 'services.manage' })
@@ -246,6 +284,9 @@ class TestController {
   async newOrg(@Ctx() ctx: RequestContext<typeof newOrg>): Promise<unknown> {
     const org = ctx.tenant?.orgId ?? '';
     await ctx.audit.record({ objectType: 'org', objectId: org, before: null, after: { name: 'n' } });
+    ctx.afterCommit(() => {
+      scopeLog.push('after commit');
+    });
     return { org };
   }
 
@@ -536,10 +577,43 @@ describe('scopes of the request', () => {
   it('a public route commits its scope only after the audit check; a forgotten audit entry rolls it back', async () => {
     scopeLog.length = 0;
     expect((await call('/api/v1/t/signup', { method: 'POST', body: JSON.stringify({ audit: true }) })).status).toBe(201);
-    expect(scopeLog).toEqual(['open tenant', 'commit tenant']);
+    expect(scopeLog).toEqual(['open tenant', 'commit tenant', 'after commit']);
     scopeLog.length = 0;
     expect((await call('/api/v1/t/signup', { method: 'POST', body: JSON.stringify({ audit: false }) })).status).toBe(500);
     expect(scopeLog).toEqual(['open tenant', 'rollback tenant']);
+  });
+
+  it('a public route whose writing scope rolled back runs no afterCommit callback, even when the handler swallowed the error', async () => {
+    scopeLog.length = 0;
+    expect((await call('/api/v1/t/signup', { method: 'POST', body: JSON.stringify({ audit: true, swallow: true }) })).status).toBe(201);
+    expect(scopeLog).toEqual(['open tenant', 'rollback tenant']);
+  });
+
+  it('afterCommit runs after the COMMIT of the tenant scope; a rollback (error, answer off the contract) runs nothing', async () => {
+    const send = (outcome: string) => call('/api/v1/t/hooked', { method: 'POST', user: USER_ID, body: JSON.stringify({ outcome }), headers: { [ORG_HEADER]: ORG } });
+    scopeLog.length = 0;
+    expect((await send('ok')).status).toBe(201);
+    expect(scopeLog).toEqual(['open tenant', 'commit tenant', 'after commit']);
+    for (const outcome of ['fail', 'off_contract']) {
+      scopeLog.length = 0;
+      expect((await send(outcome)).status, outcome).toBeGreaterThanOrEqual(400);
+      expect(scopeLog, outcome).toEqual(['open tenant', 'rollback tenant']);
+    }
+  });
+
+  it('a callback that throws or rejects is logged without secrets; the answer stays the committed one and the others still run', async () => {
+    for (const outcome of ['throws', 'rejects']) {
+      scopeLog.length = 0;
+      logged.length = 0;
+      const answer = await call('/api/v1/t/hooked', { method: 'POST', user: USER_ID, body: JSON.stringify({ outcome }), headers: { [ORG_HEADER]: ORG } });
+      expect(answer, outcome).toMatchObject({ status: 201, body: { ok: true } });
+      expect(scopeLog, outcome).toEqual(['open tenant', 'commit tenant', 'after commit']);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const lines = logged.filter((line) => line.includes('request.after_commit_failed'));
+      expect(lines, outcome).toHaveLength(1);
+      expect(lines.join('\n'), outcome).toContain('t.hooked');
+      expect(logged.join('\n'), outcome).not.toContain('hunter2');
+    }
   });
 
   it('a newOrg route runs in ONE tenant scope of a fresh company id with app.user_id, its audit entry in that company', async () => {
@@ -549,7 +623,7 @@ describe('scopes of the request', () => {
     expect(answer.status).toBe(201);
     const org = (answer.body as { org: string }).org;
     expect(org).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
-    expect(scopeLog).toEqual(['open tenant+user', 'commit tenant+user']);
+    expect(scopeLog).toEqual(['open tenant+user', 'commit tenant+user', 'after commit']);
     expect(audits).toEqual([expect.objectContaining({ orgId: org, actorId: USER_ID, action: 't.newOrg' })]);
     expect((await call('/api/v1/t/orgs', { method: 'POST', user: USER_ID })).body).not.toEqual(answer.body);
   });
@@ -622,6 +696,62 @@ describe('start-up checks', () => {
     class PlainModule {}
     expect(() => collectRoutes([{ name: 'plain', module: PlainModule }])).toThrow(/@Route/);
     expect(() => collectRoutes([testModule, { name: 'again', module: TestModule }])).toThrow(/bound twice/);
+  });
+});
+
+describe('WebSocket gateways of modules', () => {
+  it('the API starts with a module that has a gateway, on the ws adapter, and the foundation tokens reach it', async () => {
+    @WebSocketGateway({ path: '/t/ws' })
+    class EchoGateway implements OnGatewayConnection {
+      constructor(
+        @Inject(AUTHENTICATORS) private readonly authenticators: readonly Authenticator[],
+        @Inject(LIMITERS) private readonly limiters: RequestLimiters,
+      ) {}
+
+      handleConnection(client: { send(data: string): void }): void {
+        const kinds = this.authenticators.map((a) => a.kind).sort();
+        client.send(JSON.stringify({ kinds, limiters: typeof this.limiters.address.hit === 'function' }));
+      }
+    }
+    // A module without authenticators of its own: AUTHENTICATORS and LIMITERS come from the global foundation module.
+    @Module({ providers: [EchoGateway] })
+    class RealtimeModule {}
+    // An authenticator that itself injects foundation tokens (like the API token one injects DATABASE and CLOCK).
+    @Injectable()
+    class BearerAuthenticator implements Authenticator {
+      readonly kind = 'bearer' as const;
+      constructor(@Inject(CLOCK) private readonly clock: Clock) {}
+      authenticate(): Promise<Principal | null> {
+        // Injected: reading the clock throws when the token did not reach this provider.
+        this.clock();
+        return Promise.resolve(null);
+      }
+    }
+    @Module({ providers: [BearerAuthenticator], exports: [BearerAuthenticator] })
+    class BearerModule {}
+    const withGateway = await createApi({
+      database: fakeDatabase({}, []),
+      keyring,
+      logger,
+      modules: [testModule, { name: 'realtime', module: RealtimeModule }, { name: 'bearer', module: BearerModule, authenticators: [BearerAuthenticator] }],
+    });
+    await withGateway.listen(0, '127.0.0.1');
+    const url = (await withGateway.getUrl()).replace('[::1]', '127.0.0.1').replace(/^http/, 'ws');
+    try {
+      const message = await new Promise<string>((resolve, reject) => {
+        const socket = new WebSocket(`${url}/t/ws`);
+        socket.addEventListener('message', (event) => {
+          resolve(String(event.data));
+          socket.close();
+        });
+        socket.addEventListener('error', () => reject(new Error('no WebSocket connection')));
+      });
+      expect(JSON.parse(message)).toEqual({ kinds: ['action_token', 'agent', 'api_token', 'bearer', 'path_token', 'session'], limiters: true });
+      // HTTP still works beside it.
+      expect((await fetch(`${url.replace(/^ws/, 'http')}/api/v1/t/scopes`)).status).toBe(200);
+    } finally {
+      await withGateway.close();
+    }
   });
 });
 

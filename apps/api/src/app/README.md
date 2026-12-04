@@ -1,4 +1,4 @@
-# API foundation (T-025)
+# API foundation (T-025, T-151)
 
 NestJS on Express. `src/main.ts` starts the process with `DATABASE_URL` and `ENCRYPTION_KEY` (optional `PORT`, default 3000, and `HOST`,
 default 0.0.0.0). A remote database is reached with TLS (certificate verified), 127.0.0.1/localhost/::1 without.
@@ -8,7 +8,7 @@ default 0.0.0.0). A remote database is reached with TLS (certificate verified), 
 1. Create `src/modules/<name>/module.ts` (the directory is your `owns`). It is found by its directory; no other file changes.
    Entries whose name starts with a dot (`.gitkeep`, `.DS_Store`, `.cache/`) are ignored; any other entry must be such a directory
    with a `module.ts` that exports `apiModule` named like the directory, else the API does not start. A missing `src/modules` fails
-   the start too, unless the caller says zero modules are fine (`allowNoModules`; `main.ts` does, while no module exists yet):
+   the start too (there is no "zero modules are fine" switch). `modules.test.ts` discovers the real tree and checks its routes:
 
    ```ts
    import { Controller, Inject, Module } from '@nestjs/common';
@@ -43,6 +43,26 @@ default 0.0.0.0). A remote database is reached with TLS (certificate verified), 
    ONE tenant scope of a fresh id (`ctx.tenant.orgId`, uuidv7) with app.user_id set; the handler creates the `orgs` row with exactly that
    id and the owner membership, then `ctx.audit.record(...)` (audit_log of the new company). The key goes to account_idempotency_keys.
 5. Errors: `throw new ApiError(code, message, { field })`; never put a value of the request or a secret into the message.
+6. WebSocket gateways: `createApi` installs the ws adapter (`WsAdapter` of `@nestjs/platform-ws`) before `app.init()`, so a
+   `@WebSocketGateway({ path })` provider of a module runs on the HTTP server of the API (never socket.io, which is not a dependency).
+   Upgrades do not pass the Express middleware: a gateway applies the address limit itself (`addressKey`, `LIMITERS`) and
+   authenticates with `AUTHENTICATORS` (and `readCookie` for the session cookie).
+
+## What a module imports from `app/index.ts`
+
+| Export | What |
+|---|---|
+| `Route`, `Ctx`, `Reply`, `RequestContext`, `Member` | handlers |
+| `ApiError`, `FoundationError` | errors |
+| `auditSnapshot`, `buildDiff`, `AuditEntry`, `AuditRecorder` | audit |
+| `decodeCursor`, `encodeCursor`, `keysetQuery`, `toPage` (+ types) | lists |
+| `findMemberByEmail`, `checkAuthRoles`, `checkMember`, `enforceFieldRoles`, `roleOfAction` | members and roles |
+| `DATABASE`, `KEYRING`, `LOGGER`, `CLOCK`, `LIMITERS`, `AUTHENTICATORS` | injection tokens, all from the global foundation module: inject them in any module without importing anything |
+| `ApiDatabase`, `ApiModels`, `Clock`, `Logger`, `RequestLimiters`, `RateLimiter` | types of what those tokens give |
+| `Authenticator`, `AuthRequest`, `Principal`, `readCookie`, `addressKey` | own authenticators, gateways (cookie of an upgrade, address key of the rate limit) |
+| `ApiModuleDefinition`, `PublicScopes`, `ORG_HEADER` | module definition, public routes, Q-46 header |
+
+Import from `app/index.ts` only, not from the files behind it.
 
 ## What every request gets, in this order
 
@@ -58,7 +78,8 @@ default 0.0.0.0). A remote database is reached with TLS (certificate verified), 
 | `fieldRoles`: an own key of the sent body (also null) needs its role; tokens never | `access.ts` |
 | `Idempotency-Key`: row inserted first, replay of the stored answer, conflict for another request; `{org}` is hashed as the resolved id | `idempotency.ts`, `pipeline.ts` |
 | handler; an audited endpoint must have called `ctx.audit.record` (else 500 and rollback) | `pipeline.ts`, `audit.ts` |
-| answer checked by the contract, stored for the key, COMMIT (also of `ctx.scopes`), sent as a web `Response` with its own status | `pipeline.ts` |
+| answer checked by the contract, stored for the key, COMMIT (also of `ctx.scopes`) | `pipeline.ts`, `public-scopes.ts` |
+| `ctx.afterCommit` callbacks (only after that COMMIT), then the answer as a web `Response` with its own status | `pipeline.ts`, `context.ts` |
 | every answer: `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin` | `bootstrap.ts` |
 | any error: `{error:{code,message,field?}}`; a server fault is logged, error and request redacted separately | `errors.ts`, `error-filter.ts`, `logger.ts` |
 
@@ -80,19 +101,42 @@ or incident is the handler's (`objectView`, `canChange` of core/config with the 
   `user(userId, fn)` or `tenant(orgId, { userId }, fn)` (one per request) stays open and COMMITs only after the answer passed the
   contract and the audit count, so a 500 never leaves a change behind. Audit there with `ctx.audit.recordIn(scope, entry)`.
   A handler never injects `DATABASE` to open scopes of its own.
+- After the change: `ctx.afterCommit(() => ...)` for effects outside the database that must follow a COMMITTED change (a realtime
+  event: `this.realtime.publish(ctx, ctx.tenant!, event)` of the ws module, a cache drop). The callbacks run once, in order, after the
+  scope of the request committed (tenant, account, new company, or the writing scope of `ctx.scopes`) and before the answer is sent.
+  A rollback drops them: an error, a 4xx, an answer off the contract, a missing audit entry, and on a public route also a writing scope
+  that failed while the handler caught its error. A callback that throws or rejects is logged (`request.after_commit_failed`, redacted)
+  and changes nothing of the answer; a promise is not awaited, so keep callbacks short. A replayed Idempotency-Key answer runs no
+  handler and no callback. Inside `scope.savepoint(...)`, register only after the savepoint resolved: a savepoint rolled back by itself
+  leaves the request committing, and callbacks registered in it would still run. Never write to the database in a callback.
+- API tokens: the guard authenticates a token with the rights of its creator as read at that moment, in a scope of its own. A handler
+  that CHANGES data for an `api_token` principal reads the token and its creator again in the request transaction with a share lock,
+  `loadTokenAccess(ctx.tenant!, ctx.principal, 'share')` of the tokens module, and decides with those rights (until the pipeline
+  does it, T-144).
 - Authenticators: a module may export a provider implementing `Authenticator` (`kind`: session, bearer, api_token, agent, path_token,
   action_token) and list its token in `apiModule.authenticators`. One per kind. Until one exists, every endpoint of that kind answers 401.
+  The global foundation module imports exactly the modules that list authenticators, to provide `AUTHENTICATORS` to every module; so
+  an authenticator must not itself inject `AUTHENTICATORS` (a cycle).
 
 ## Tests
 
 - `pnpm --filter @dozor/api test`: unit and HTTP tests (Nest with a database stand-in).
 - `pnpm --filter @dozor/api exec vitest run --config test/vitest.integration.config.ts`: the real database of a slot
-  (`DOZOR_IT_DATABASES`, default `dozor_t251,dozor_t252`; the first one is undone and migrated again).
+  (`DOZOR_IT_DATABASES`, default `dozor_t251,dozor_t252`; the first one is undone and migrated again). It collects
+  `test/**/*.integration.ts` and `src/modules/**/*.integration.ts`: a module puts its database tests in its own directory, no config
+  of its own.
+
+## Bundle (T-143)
+
+`pnpm --filter @dozor/api build` runs `build/bundle.mjs`: esbuild cannot read `src/modules` at run time, so the build lists the module
+directories itself and replaces `modules.ts` with a generated static list (`discoverModules` of the bundle ignores its directory;
+`main.ts` gets a placeholder `import.meta.dirname`). The generated list must stay in step with `discoverModules`: same exports
+(`discoverModules`, `ModuleDiscoveryError`, `MODULE_FILE`), same rules (dot entries skipped, directories only, `module.ts` required,
+`apiModule` named like its directory). A change of those rules in `modules.ts` changes `build/bundle.mjs` in the same task. One
+difference stays: a source tree without `src/modules` refuses to start, a bundle built from such a tree starts with zero modules.
 
 ## Known gaps
 
-- The esbuild bundle (`pnpm build`) has no source directory, so it cannot discover modules and refuses to start; the build needs a step
-  that lists `src/modules/*/module.ts` (follow-up, `apps/api/package.json` is not owned by T-025).
 - Open questions used as parameters: Q-46 (company on paths without `{org}`: header `X-Dozor-Org`), Q-54 (PLACEHOLDER: a repeated key
   whose answer is not stored gets 409 `idempotency_in_progress` with the neutral message of a running request, `notRepeatable` in
   `idempotency.ts`), rate limit values, trust of a proxy address.

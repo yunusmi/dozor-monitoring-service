@@ -434,6 +434,11 @@
       "id": "Q-76",
       "status": "open",
       "text": "Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?"
+    },
+    {
+      "id": "Q-77",
+      "status": "open",
+      "text": "Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?"
     }
   ],
   "tasks": [
@@ -1500,7 +1505,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
@@ -1511,10 +1516,16 @@
         "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**",
         "membership removal, role change and environment-scope change call realtime.accessChanged(hook, orgId, userId) after commit (T-056 gateway; see apps/api/src/modules/ws/README.md)"
       ],
-      "evidence": [],
+      "evidence": [
+        "b847ad4,e3085ef,c945ea8,97f93e1 (main merged); lint/typecheck green; orgs 35/35; integration 21/21 on dozor_t031; check-diff OK 14 files; follow-ups in T-158",
+        "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race",
+        "fixing review",
+        "fixes ef7e9f3: NO KEY UPDATE modes, self-demotion race, sender removed, invite race on company row; orgs 35/35, integration 24/24; each race test shown to fail without its fix",
+        "round 2 ACCEPT (a9ab62bfefdb88571) at ef7e9f3; orgs 35/35, integration 24/24; merge after T-151"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T12:58:26.476Z"
     },
@@ -1523,14 +1534,19 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "evidence": [
         "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151",
-        "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152"
+        "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152",
+        "fixing review findings",
+        "fixes 5fe7171+7d67440 after main merge 8ac5e81; lint/typecheck green; module 47/47; integration 24/24; check-diff OK 20 files; round 2 review requested",
+        "round 2 (ab550edca0449f599): FOR UPDATE on orgs deadlocks with FK KEY SHARE; use NO_KEY_UPDATE, assert limit_reached; zip unhandled rejection; cooldown on limit_reached",
+        "round 2 fixes",
+        "round 3 ACCEPT (ab550edca0449f599) at e629fa6; module 50/50; integration 26/26; merge after T-151"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T12:58:27.041Z",
       "title": "API tokens, token authenticator, audit log, usage and exports (split from T-031)",
@@ -1569,7 +1585,8 @@
         "T-034",
         "T-033",
         "T-017",
-        "T-147"
+        "T-147",
+        "T-144"
       ],
       "owns": [
         "apps/api/src/modules/services/**"
@@ -1597,7 +1614,10 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
         "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web",
-        "service deps: PATCH /services/{id}/deps/{to} (or If-Match/ETag on PUT deps) to confirm one edge without a lost update; the server never filters deps by the reader scope (Q-58), so a read-modify-write cannot delete unseen deps (T-076 review); GET /checks/not-running (checks without an agent or environment, Q-62) as the web assumed"
+        "service deps: PATCH /services/{id}/deps/{to} (or If-Match/ETag on PUT deps) to confirm one edge without a lost update; the server never filters deps by the reader scope (Q-58), so a read-modify-write cannot delete unseen deps (T-076 review); GET /checks/not-running (checks without an agent or environment, Q-62) as the web assumed",
+        "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
+        "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)"
       ],
       "evidence": [],
       "review": null,
@@ -1620,7 +1640,7 @@
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1630,9 +1650,13 @@
         "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
         "the web screens of T-042 (built against a fake) work against the real endpoints",
         "the screens of T-040 (built against a fake) work against the real endpoints",
-        "started before T-147 (speculative): viewer list/get routes adopt the object-scoped mode of T-147 when it lands"
+        "started before T-147 (speculative): viewer list/get routes adopt the object-scoped mode of T-147 when it lands",
+        "after T-147 and T-144: the secrets list route uses the objects mode (T-147)"
       ],
-      "evidence": [],
+      "evidence": [
+        "f81c141,6837713,f950be9; lint/typecheck green; secrets 17/17; integration 16/16 on dozor_t033; check-diff OK 12 files; follow-ups T-159",
+        "review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1711,7 +1735,8 @@
         "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
         "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
         "the screens of T-038 (built against a fake) work against the real endpoints",
-        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)"
+        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
+        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
       ],
       "evidence": [],
       "review": null,
@@ -1734,7 +1759,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1745,11 +1770,12 @@
       ],
       "evidence": [
         "round-2 fixes aaf1ddc; round 3 review requested",
-        "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome"
+        "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome",
+        "fixing round 3 findings"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "codex",
       "claimedAt": "2026-12-02T13:47:40.694Z",
       "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-030, T-031; the API task checks the HTTP source against the real endpoints"
@@ -1991,7 +2017,8 @@
         "restart-safe",
         "race tests",
         "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction",
-        "the screens of T-057 (built against a fake) work against the real endpoints"
+        "the screens of T-057 (built against a fake) work against the real endpoints",
+        "incident opening snapshots the stored repeat_pause_min; escalation passes onNobody notify_admins with the owner/admin user ids (Q-40, T-124)"
       ],
       "evidence": [],
       "review": null,
@@ -2107,7 +2134,8 @@
         "T-025",
         "T-012",
         "T-051",
-        "T-147"
+        "T-147",
+        "T-144"
       ],
       "owns": [
         "apps/api/src/modules/incidents/**"
@@ -2122,7 +2150,8 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-057 (built against a fake) work against the real endpoints",
         "the screens of T-100 (built against a fake) work against the real endpoints",
-        "the screens of T-110 (built against a fake) work against the real endpoints"
+        "the screens of T-110 (built against a fake) work against the real endpoints",
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)"
       ],
       "evidence": [],
       "review": null,
@@ -2251,7 +2280,8 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-062 (built against a fake) work against the real endpoints",
         "the screens of T-063 (built against a fake) work against the real endpoints",
-        "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)"
+        "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)",
+        "policies bump version on every update; the server simulate response carries recipients with the fallback marker if the web shows it (T-124)"
       ],
       "evidence": [],
       "review": null,
@@ -2284,7 +2314,8 @@
         "channel test",
         "the same limits are validated when personal rules are saved (Q-52)",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "the screens of T-066 (built against a fake) work against the real endpoints"
+        "the screens of T-066 (built against a fake) work against the real endpoints",
+        "saving a channel hmac_secret reference calls webhookSecretProblem; the secrets module usage.ts webhookUses reads the channels table (T-033)"
       ],
       "evidence": [],
       "review": null,
@@ -4607,9 +4638,10 @@
         "packages/contracts/src/policies/**",
         "packages/contracts/src/oncall/**",
         "packages/core/src/oncall/**",
-        "apps/web/src/features/policies/source.ts"
+        "apps/web/src/features/policies/source.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
         "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
@@ -4617,7 +4649,10 @@
         "contract and core tests",
         "the web policies source drops its assumption"
       ],
-      "evidence": [],
+      "evidence": [
+        "87495cb; contracts 248/248, core 1145+29, web policies 38/38, typecheck/lint green; endpoint-table.ts added to owns; gate red only on crypto path flake (T-155) and a shell load flake",
+        "review ACCEPT (a5a88ec275ec9e1da); merged 2968ac4; contracts 248/248, core pass 29/fail 0 on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5187,13 +5222,17 @@
         "apps/api/build/**",
         "apps/api/esbuild.config.*"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
         "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
-        "a test or build check fails when a module directory is missing from the bundle"
+        "a test or build check fails when a module directory is missing from the bundle",
+        "follow-up (T-151 review): buildBundle fails when src/modules is missing, like the source start"
       ],
-      "evidence": [],
+      "evidence": [
+        "1a2a4e6; api 71/71 incl. 3 bundle tests; lint/typecheck green; node dist/main.cjs answers 404 JSON with a fixture module; check-diff OK 3 files",
+        "review ACCEPT (a1fbd2bc1be096006) + follow-ups 68a62b0; merged 1c17425; api 73/73 and build OK on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5208,19 +5247,34 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-025"
+        "T-025",
+        "T-147",
+        "T-151"
       ],
       "owns": [
         "packages/contracts/src/**",
         "apps/api/src/app/route.ts",
-        "apps/api/src/app/access.ts"
+        "apps/api/src/app/access.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/index.ts",
+        "apps/api/src/app/README.md",
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/app/request-state.ts",
+        "apps/api/src/app/context.ts",
+        "apps/api/test/support.ts",
+        "apps/api/src/app/http.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "each endpoint descriptor declares its core action",
         "RouteDefinition reads it from the descriptor",
         "the start still fails when the derived role differs from minRole",
-        "existing routes and tests pass"
+        "existing routes and tests pass",
+        "from T-147: index.ts re-exports viewScope and isObjectScoped; README Limited members section describes the objects reach and how handlers filter; the pipeline reads the company environment ids for shown and objects actions of a limited member and passes them to checkMember so the m5 check is central",
+        "runtime guard: for a limited member on a shown or objects route the pipeline records whether the handler called viewScope and raises FoundationError (rollback) if not, like the audit-count check (T-147 review)",
+        "a tokenViewScope helper intersects a limited token envScope with the company environments for list filters (T-147 review)",
+        "from T-151: optional Authenticator.reread(tenant, principal, lock); the pipeline calls it for token principals inside the request transaction (share lock for mutations) and repeats the scope and env-scope checks on the fresh principal",
+        "from the T-151 review: CommitCallbacks treats any thenable (not only instanceof Promise) and guards onError with try/catch; the createEnv fail case registers its callback before failing; unit tests for afterCommit after the scope ended, order, a rejection going to onError, and an account-scope route; optionally the pipeline trims callbacks registered inside a savepoint that rolled back"
       ],
       "evidence": [],
       "review": null,
@@ -5277,7 +5331,8 @@
         "apps/api/src/app/public-scopes.ts",
         "apps/api/src/app/http.test.ts",
         "apps/api/src/app/access.test.ts",
-        "apps/api/src/app/route.ts"
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/idempotency.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -5290,7 +5345,9 @@
         "T-025 security round 2 F4: document in public-scopes.ts that a lookup goes before the writing scope (a second pool connection otherwise)",
         "T-025 general round 2 m2: the client-abort test in http.test.ts proves the request reached readJsonBody before the abort",
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
-        "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters"
+        "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
+        "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
+        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire"
       ],
       "evidence": [],
       "review": null,
@@ -5319,9 +5376,10 @@
         "apps/api/src/app/modules.test.ts",
         "apps/api/src/app/http.test.ts",
         "apps/api/src/main.ts",
-        "apps/api/test/**"
+        "apps/api/test/**",
+        "apps/api/src/app/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "createApi installs the ws adapter (app.useWebSocketAdapter(new WsAdapter(app))) before app.init(), so a discovered gateway never falls back to socket.io; test that the API starts with a gateway module",
         "RequestContext.afterCommit(cb): callbacks run only after the request scope commits, never after a rollback, errors in a callback are logged and do not change the answer; tests for commit, rollback and the public-scope path",
@@ -5330,9 +5388,12 @@
         "the integration config also collects apps/api/src/modules/**/*.integration.ts so module tasks can add database tests",
         "lint, typecheck, unit and integration suites green",
         "optional from T-150: the pipeline re-reads an api_token creator membership inside the request transaction (closes the gap between authentication and the request)",
-        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)"
+        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)",
+        "apps/api/src/app/README.md drops the known gap \"bundle cannot discover modules\" (solved by T-143) and the stale bootstrap.ts message; if discoverModules changes shape, keep the T-143 generated stand-in in apps/api/build/bundle.mjs in step"
       ],
-      "evidence": [],
+      "evidence": [
+        "de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5453,6 +5514,156 @@
       "claimedAt": null
     },
     {
+      "id": "T-155",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Crypto: password test refuses digits from the worktree path in the stack (found during T-124)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/crypto/src/password/password.test.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "password.test.ts:140 checks the error message and its own fields, not the stack, so a path containing the secret digits cannot fail it; the test still fails if the secret leaks into the message",
+        "pnpm --filter @dozor/crypto test green from a worktree whose path contains 12"
+      ],
+      "evidence": [
+        "43c8216; crypto 1430/1430, lint/typecheck green; check-diff OK 1 file",
+        "review ACCEPT (a50ae51b0fccfa33a); merged 0a29c46; crypto 1430/1430 on main"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T14:27:05.044Z"
+    },
+    {
+      "id": "T-156",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-124"
+      ],
+      "owns": [
+        "apps/web/src/features/policies/**",
+        "apps/web/src/app/api/contracts-boundary.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "simulationContext uses onNobody notify_admins with the admin user ids of the directory (Q-40)",
+        "PolicyRow carries version; model imports DEFAULT_REPEAT_PAUSE_MIN from the contract",
+        "SimulationPanel shows recipient.fallback (to admins or members, with the reason) in RU and EN",
+        "tests in policies.test.tsx",
+        "policies source.ts imports @dozor/contracts only through features/policies/contract.ts; its line is removed from TO_MIGRATE in contracts-boundary.test.ts"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T14:48:25.287Z"
+    },
+    {
+      "id": "T-157",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023",
+        "T-124"
+      ],
+      "owns": [
+        "packages/contracts/src/policies/**",
+        "packages/core/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "T-023 already stores repeat_pause_min (0..1440, default 15) and version (>=1, default 1); the contract Policy.version (min 0) and core follow the database (min 1), or a reasoned alternative is recorded in DECISIONS",
+        "tests in contracts and core"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-158",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-031",
+        "T-030",
+        "T-147",
+        "T-056",
+        "T-151"
+      ],
+      "owns": [
+        "packages/contracts/src/orgs/**",
+        "apps/api/src/modules/orgs/**",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
+        "InviteRequest may name teams (Q-62 answer 9)",
+        "POST /invites/{token}/accept is bound using T-030 account creation and session issue (cookie or mobile tokens); accepting as an existing signed-in account is supported",
+        "invite mail goes through the outbox or the mailer port instead of 503",
+        "core gets org.leave (viewer, any reach) so a limited member may leave (Q-39 16)",
+        "the members list for limited members follows Q-57 when answered",
+        "ACCESS_CHANGES is provided by REALTIME once T-056 is merged",
+        "invite accept racing the sender leaving can deadlock (409, safe); note it in the accept binding (T-031 review)",
+        "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-159",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Secrets follow-ups (found during T-033): checkers export the header rule, contract ca_expires_at, secret_values not_after, used_by column decision",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-033"
+      ],
+      "owns": [
+        "packages/checkers/src/cloud/index.ts",
+        "packages/contracts/src/secrets/**",
+        "apps/api/src/modules/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
+        "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
+        "decide and record in DECISIONS: secrets.used_by is dropped or maintained by check writes (T-032); the API derives used_by meanwhile",
+        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
       "id": "T-147",
       "phase": 1,
       "priority": "P2",
@@ -5466,7 +5677,8 @@
         "packages/core/src/config/rbac.ts",
         "packages/core/src/config/rbac.test.ts",
         "apps/api/src/app/access.ts",
-        "apps/api/src/app/route.ts"
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/access-objects.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

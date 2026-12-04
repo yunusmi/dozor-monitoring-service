@@ -20,7 +20,12 @@ export const MAX_REPEAT_TIMES = 20;
 export const MIN_DELAY_MIN = 1;
 export const MAX_DELAY_MIN = 1440;
 export const MAX_REPEAT_PAUSE_MIN = 1440;
+/** Q-19 (owner, 2026-12-03): the pause before a repeat cycle is set per policy, 0..MAX_REPEAT_PAUSE_MIN, and a new policy gets 15.
+ * The default of a new policy (contracts, storage); the engine itself never assumes it: `PlanOptions.repeatPauseMin` is required. */
+export const DEFAULT_REPEAT_PAUSE_MIN = 15;
 export const MAX_SNOOZE_MIN = 1440;
+/** Company admins paged when nobody is on call (Q-40, `onNobody: 'notify_admins'`): as many as `notify_members` may page. */
+export const MAX_ADMINS = 2 * MAX_MEMBERS;
 /** Longest id kept in the policy copy of an incident; ids are [A-Za-z0-9_-] only (uuids are 36).
  * API contracts (zod) that carry these ids (policy, schedule, user ids in targets) must stay in that alphabet and length. */
 export const MAX_SNAPSHOT_ID_LENGTH = 64;
@@ -49,6 +54,7 @@ export const LIMITS = {
   MAX_DELAY_MIN,
   MAX_REPEAT_PAUSE_MIN,
   MAX_SNOOZE_MIN,
+  MAX_ADMINS,
   MAX_SNAPSHOT_ID_LENGTH,
   MAX_SNAPSHOT_JSON_BYTES,
   MIN_REMINDER_LEAD_MS,

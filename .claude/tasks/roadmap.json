@@ -454,6 +454,11 @@
       "id": "Q-80",
       "status": "open",
       "text": "Auth step-up (T-030 security review): should turning on 2FA, minting a pairing code and similar sensitive actions require a recent password or second factor? Today a stolen web cookie is enough, and a mobile session minted that way lives as long as it is refreshed. Also: keep the unknown-address login throttle in shared storage (Redis/DB) so lock state does not reveal which emails have accounts across replicas?"
+    },
+    {
+      "id": "Q-81",
+      "status": "open",
+      "text": "Service metrics (README K3: p50/p95/p99, 5xx, slow routes, source Prometheus). T-154 computes them from our own check probes (probe latency, probes per second, failed-probe share, one row per check), because there is no Prometheus integration yet. Keep probe metrics as an interim with honest labels, or hide the metrics card until a real metrics source (Prometheus/OpenTelemetry) exists - and which source and auth?"
     }
   ],
   "tasks": [
@@ -1611,9 +1616,11 @@
         "T-144"
       ],
       "owns": [
-        "apps/api/src/modules/services/**"
+        "apps/api/src/modules/services/**",
+        "packages/core/src/incidents/**",
+        "apps/api/src/modules/orgs/accept.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md section",
         "dependency cycles rejected",
@@ -1630,7 +1637,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:24:05.560Z"
     },
@@ -1732,7 +1739,7 @@
       "owns": [
         "apps/worker/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
@@ -1740,7 +1747,9 @@
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
         "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a608304898a4cc064); after main merge worker unit 49/49, tc 0, lint 0, IT t035 12/12; check-diff OK 32 files; round-2 minors in T-181"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,
@@ -2155,7 +2164,8 @@
         "the screens of T-057 (built against a fake) work against the real endpoints",
         "the screens of T-100 (built against a fake) work against the real endpoints",
         "the screens of T-110 (built against a fake) work against the real endpoints",
-        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)"
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
+        "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)"
       ],
       "evidence": [],
       "review": null,
@@ -3706,18 +3716,20 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
-        "the gate and long runs stop when the free space of the disk falls below a limit",
+        "the gate does not start the next check when the free space of the repository disk is below the limit (GATE_MIN_FREE_MB); watching during a check and other drives moved to T-176",
         "moved to T-175: T-021 follow-ups (db.sh, health check, README, compose recreate), CI browser for ui tests, .prettierignore",
         "N2 of the T-005 review fixed (git that cannot start releases the Stop hook visibly); N3-N8, gate.test.mjs speed and the astro success line moved to T-176"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a259e3eb341b5aeaa); harness tests 2290 (2288 pass, 0 fail, 2 skipped) at d1432bf; main since then only tracker/docs; check-diff OK"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-04T17:47:05.538Z"
     },
@@ -5506,7 +5518,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T17:21:57.015Z"
     },
@@ -5528,7 +5540,8 @@
         "apps/web/src/features/deploys/**",
         "packages/database/migrations/0003-02-deploy-note-unique.cjs",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/actions.test.ts"
+        "packages/contracts/src/actions.test.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -5542,7 +5555,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T17:30:14.856Z"
     },
@@ -5982,7 +5995,8 @@
         "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
         "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
         "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)",
-        "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members"
+        "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members",
+        "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
       ]
     },
     {
@@ -6067,7 +6081,7 @@
         "packages/database/src/models/core/**",
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration, up-down-up on a disposable DB (skill database-migration)",
         "backfill or lazy fill decided and recorded",
@@ -6203,7 +6217,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/api/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "only 429 rate_limited is retried, once, honoring Retry-After",
         "the same Idempotency-Key",
@@ -6211,10 +6225,12 @@
         "keyIsSettled semantics unchanged",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a233b5223c98e0a4d); after main merge web api 126/126, tsc 0; check-diff OK 2 files"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T18:08:09.515Z"
     },
@@ -6268,11 +6284,192 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "N3-N8 of the T-005 review (no candidate ref, revOk on exit 128, budget key and the rest, see the T-005 review in the session transcript) are fixed with regression tests or recorded as accepted",
         "gate.test.mjs runs in under a minute on an idle machine (split or share fixtures)",
-        "astro check that prints ERROR and exits 0 with CI=1 is red: the gate looks for the success line of the checker (e.g. an extraCheck successPattern) or the site typecheck script fails on errors"
+        "astro check that prints ERROR and exits 0 with CI=1 is red: the gate looks for the success line of the checker (e.g. an extraCheck successPattern) or the site typecheck script fails on errors",
+        "disk space is watched DURING a long check (async spawn, poll statfs, kill the process tree below the limit) and on configurable paths (TEMP, the Docker data root on another drive), not only the repository drive between checks (T-007 review item 4)",
+        "T-007 review nit: isEntry falls back silently when realpath throws; print a note when that happens outside imports",
+        "git calls of the gate run with LC_ALL=C (and LANGUAGE unset or C), so \"not a git repository\" is recognised under a translated git (T-007 review round 2)",
+        "the dubious-ownership test calls t.skip when safe.directory=* makes the probe succeed, instead of a silent return"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T18:18:13.585Z"
+    },
+    {
+      "id": "T-177",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Archived environments grant nothing anywhere (found during the T-032 review): every reader and validator skips environments.archived_at; the janitor strips archived ids from scopes after 30 days",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/tokens/**",
+        "apps/api/src/modules/ws/access.ts",
+        "apps/api/src/modules/secrets/**",
+        "apps/api/src/modules/slo/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pipeline companyEnvIdsOf, orgs/data.ts companyEnvIds, tokens.controller, ws/access, slo, analytics, secrets and the env-refs trigger ignore archived environments (a member PATCH, invite, token or agent cannot name only an archived environment)",
+        "the accessChanged recheck after an archive drops subscriptions of the archived environment",
+        "the worker does not open incidents in an archived environment",
+        "a janitor removes archived ids from env scopes 30 days after the archive (needs an UPDATE(env_scope) grant migration for invites and api_tokens, database-migration skill)",
+        "widen owns at claim time to the exact files (pipeline.ts, orgs/data.ts, the worker) once their current owners are done",
+        "tests per reader"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-178",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Core: SCOPE_SHOWS['services:write'] shows the service, so the services module uses tokenObjectView instead of the T-032 viewer stand-in (blocked by Q-58)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "packages/core/src/access/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only after the owner answers Q-58",
+        "core tokenObjectView shows a single service to services:write within the token env scope",
+        "apps/api services access.ts drops the fake member and calls tokenObjectView",
+        "tests in core and in the services module"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-179",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Environment copy: copy.rules (spec default true) and on-call schedules are copied, or the answer and the audit say they were not (found during the T-032 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/copy.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "copy.rules copies the alert rules of the source environment as the spec says",
+        "the dry run lists them",
+        "schedules follow the spec or are reported as not copied",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-180",
+      "phase": 1,
+      "priority": "P2",
+      "title": "astro check in apps/site and apps/status silently checks nothing: @astrojs/check fails to load (@napi-rs/wasm-runtime cannot find @emnapi/core) and astro prints [ERROR] but exits 0 (found during T-176)",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/package.json",
+        "apps/status/package.json",
+        "apps/site/scripts/**",
+        "apps/status/scripts/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "root cause found: why @astrojs/check loads @napi-rs/wasm-runtime on win32 and why @emnapi/core is missing from node_modules although pnpm-lock.yaml lists it (incomplete install, optional/peer resolution, a missing native binding)",
+        "repaired WITHOUT new dependencies (if a new or changed dependency is needed, stop and report it for the owner)",
+        "the typecheck script of site and status fails (non-zero) when astro check cannot run or prints [ERROR], e.g. a tiny wrapper that checks for the result line",
+        "astro check really runs under CI=1 and a closed stdin and reports its result line",
+        "a deliberate type error in a .astro file turns typecheck red (shown, then reverted)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-04T18:20:41.316Z"
+    },
+    {
+      "id": "T-181",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-035"
+      ],
+      "owns": [
+        "apps/worker/src/jobs/consumer.ts",
+        "apps/worker/src/jobs/consumer-channel.test.ts",
+        "apps/worker/src/amqp/broker.ts",
+        "apps/worker/src/amqp/topology.ts",
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "after consume resolves during stop(), the new channel is cancelled and closed instead of registered (unit test with a fake channel)",
+        "a copy deferred because of a claim waits the largest tier not longer than min(claim left, expiresAt - now), at least 1 s, or a 30 s tier exists, so it does not come back stale (unit test), README updated",
+        "the publisher confirm timeout (e.g. 5 s) is shorter than the scheduler claim scope (10 s), so a blocked broker logs one warning per outage, not a stack per tick"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-182",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-169"
+      ],
+      "owns": [
+        "packages/database/README.md",
+        "apps/api/src/modules/secrets/store.ts",
+        "apps/api/src/modules/secrets/README.md",
+        "apps/api/src/modules/secrets/secrets.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
+        "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",
+        "the lazy fill writes in one batched UPDATE ... FROM (VALUES ...)",
+        "the unlocked path re-reads only rows whose secret is still ca_cert (no false secrets.value_unreadable not_a_ca_bundle)",
+        "integration tests for the notAfter-written-since-first-read branch and for a limited reader filling only visible rows"
       ],
       "evidence": [],
       "review": null,

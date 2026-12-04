@@ -29,8 +29,6 @@ targets:
         excludes:
           - "Resources/Info.plist"
           - "Resources/Dozor.entitlements"
-          # Unit tests of the wiring (T-136) live next to it and belong to DozorTests, not to the app.
-          - "Tests/**"
       - path: Features
       # iPad "pult" (M12) and its Pad.strings table.
       - path: Pad
@@ -104,7 +102,6 @@ targets:
     platform: iOS
     sources:
       - path: Tests
-      - path: Core/Tests
     dependencies:
       - target: Dozor
     settings:

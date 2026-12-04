@@ -1647,7 +1647,7 @@
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1662,7 +1662,8 @@
       ],
       "evidence": [
         "f81c141,6837713,f950be9; lint/typecheck green; secrets 17/17; integration 16/16 on dozor_t033; check-diff OK 12 files; follow-ups T-159",
-        "review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures"
+        "review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures",
+        "review round 2 ACCEPT (a9b417fbb2eb350a3) at f48d6a6, notes a/c done in 3b5a29a; merged 6df08e9; api 253/253, tc clean after main merge; integration 20/20 on t033; check-diff OK 11 files"
       ],
       "review": null,
       "blockers": [],
@@ -5011,7 +5012,7 @@
         "apps/ios/Watch/Shared/**",
         "apps/ios/Tests/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
         "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",

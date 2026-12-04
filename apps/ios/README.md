@@ -65,10 +65,12 @@ The services and on-call stores publish through `WidgetPublishing` with a `Publi
 The on-call tile reads every schedule that lists the person, merges back-to-back shifts (`ExtrasLogic.mergedShifts`) and asks `WidgetLogic.onCallDecision`.
 `IncidentsStore.openTotal` is the server's open count (two status requests), requested while widgets are on.
 
-Wiring tests (`PhoneWatchBridge` outcome mapping, bridge wipe on sign-out and account switch, publish gate, merged shifts) are in `Core/Tests/ExtrasWiringTests.swift` (added to `DozorTests`; `Tests/` is outside T-136's owns).
+Wiring tests (`PhoneWatchBridge` outcome mapping, bridge wipe on sign-out and account switch, publish gate, merged shifts) are in `Tests/ExtrasWiringTests.swift` (`DozorTests`).
 
-Known gaps (files outside T-136's `owns`, follow-up): `AppExtrasBridge.publishIncidents` still writes `updatedAt = lastLoadedAt` on every refresh (reloads the timelines each time)
-and counts open incidents from the loaded pages instead of `store.openTotal`; `WatchLogic.ackRefusal` still answers `.failed` (not `.queued`) for an incident that is "mine" only through a queued ack.
+`AppExtrasBridge.publishIncidents` gates widgets and watch on visible content (`PublishGate`, renewed every 5 min) and uses `store.openTotal`;
+`WatchLogic.ackRefusal` answers `.queued` for an incident that is "mine" only through a queued ack of the phone.
+
+Follow-up: `dozor://` links open the app but are not routed to a tab.
 
 ## Backend
 

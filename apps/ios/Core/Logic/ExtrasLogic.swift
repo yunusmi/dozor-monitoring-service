@@ -81,6 +81,21 @@ enum ExtrasLogic {
         return value
     }
 
+    static func content(_ data: WidgetIncidentsData?) -> WidgetIncidentsData? {
+        guard var value: WidgetIncidentsData = data else { return nil }
+        value.updatedAt = Date(timeIntervalSince1970: 0)
+        return value
+    }
+
+    static func content(_ context: WatchContext) -> WatchContext {
+        var value: WatchContext = context
+        value.updatedAt = Date(timeIntervalSince1970: 0)
+        return value
+    }
+
+    /// The incidents tile renews at least this often while the app keeps loading (under `WidgetLogic.staleAfter`).
+    static let incidentsRenewal: TimeInterval = 5 * 60
+
     static func content(_ data: WidgetOnCallData?) -> WidgetOnCallData? {
         guard var value: WidgetOnCallData = data else { return nil }
         value.updatedAt = Date(timeIntervalSince1970: 0)

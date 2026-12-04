@@ -17,6 +17,21 @@ final class RecordingWidgets: WidgetPublishing {
     }
 }
 
+final class ReloadCounter: @unchecked Sendable {
+    private let lock: NSLock = NSLock()
+    private var value: Int = 0
+
+    func bump() {
+        lock.lock(); defer { lock.unlock() }
+        value += 1
+    }
+
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return value
+    }
+}
+
 final class PublishGateTests: XCTestCase {
     private let start: Date = Date(timeIntervalSince1970: 1_796_000_000)
 
@@ -198,6 +213,45 @@ final class ExtrasBridgeTests: XCTestCase {
             outcome = WatchCodec.decode(WatchReply.self, from: answer, key: WatchCodec.replyKey)?.outcome
         }
         XCTAssertEqual(outcome, .failed)
+    }
+
+    func testIncidentsAreNotRewrittenWhenNothingVisibleChangedAndUseTheServerCount() async {
+        let manual: ManualClock = ManualClock(frozen)
+        let reloads: ReloadCounter = ReloadCounter()
+        let widgets: WidgetSnapshotStore = WidgetSnapshotStore(defaults: freshDefaults(), onChange: { reloads.bump() })
+        let bridge: AppExtrasBridge = AppExtrasBridge(widgets: widgets, watch: PhoneWatchBridge())
+        let store: IncidentsStore = IncidentsStore(
+            source: FakeDozorSource(),
+            queue: OfflineActionQueue(store: InMemoryQueueStore()),
+            userID: FakeDozorSource.demoUserID,
+            timeZone: TimeZone(identifier: "UTC")!,
+            clock: manual.clock,
+            owner: "a",
+            defaults: freshDefaults()
+        )
+        store.countsOpenOnServer = true
+        bridge.attach(store: store, owner: "a")
+        await store.refresh()
+        bridge.publishIncidents()
+        XCTAssertEqual(widgets.read().incidents?.openCount, store.openTotal)
+        XCTAssertEqual(store.openTotal, 2)
+        let after: Int = reloads.count
+        manual.advance(by: 60)
+        await store.refresh()
+        bridge.publishIncidents()
+        XCTAssertEqual(reloads.count, after)
+        // Past the renewal the tile is refreshed so it does not read as old.
+        manual.advance(by: 400)
+        await store.refresh()
+        bridge.publishIncidents()
+        XCTAssertEqual(reloads.count, after + 1)
+    }
+
+    func testAckAnsweredQueuedWhenMineOnlyThroughAQueuedAck() {
+        var mine: WatchIncident = WatchIncident(id: "i", number: 1, title: "t", critical: true, state: .acknowledged, ownedByMe: true, escalated: false, queued: true, startedAt: frozen, escalateAt: nil)
+        XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "i", current: [mine], queuedAcks: ["i"]), .queued)
+        mine.queued = false
+        XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "i", current: [mine]), .failed)
     }
 
     func testTheSessionAttachesItsOwnStoreAndSignOutWipesTheWidgets() async throws {

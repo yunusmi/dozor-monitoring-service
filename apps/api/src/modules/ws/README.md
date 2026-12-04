@@ -44,10 +44,16 @@ the session ended, 4403 no membership (also a company that does not exist, or a 
 Frame 16 KiB (ws closes with 1009 before parsing) · 20 messages per minute · 4 messages waiting for an access check · 10 companies
 per connection · 20 connections per person · 10 000 per process · the address limit of the foundation counts each upgrade, the caller
 limit each signed-in connection · at most 8 access checks (authentication, membership reads) in flight per process, the rest wait
-in order, so a company-wide recheck cannot drain the database pool · backpressure: a client with more than 256 KiB queued is closed with 1013 (it reconnects and refetches
+in order, so a company-wide recheck cannot drain the database pool (size `maxChecksInFlight` at a quarter of `poolMax` of the app
+database or less; each check holds one connection for a few milliseconds) · at most 2 000 checks waiting: one more closes its
+connection with 1013, and waiters of closed connections are dropped, never run · the 30 s subscribe timer stops when a `subscribe`
+arrives, so waiting for a check never ends in 4408 · access generations are kept per company for one recheck interval (at most
+10 000), and at most one spread recheck is pending per connection · backpressure: a client with more than 256 KiB queued is closed with 1013 (it reconnects and refetches
 instead of reading a stream with holes) and terminated after 5 s if it never drains. Values: `DEFAULT_OPTIONS` in `protocol.ts`.
 
 Logs: event names and error descriptions through the redacting logger only. No person, company, cookie, token or event content.
+Warnings without fields: `ws.cookie_origin_refused` (a cookie from a disallowed origin was ignored: attacks or a misconfigured
+origin), `ws.checks_queue_full`, `ws.slow_reader` (byte count only).
 
 ## Publishing (for modules)
 

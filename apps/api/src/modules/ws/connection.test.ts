@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WsServerEvent } from '@dozor/contracts/ws';
 import { createLogger } from '../../app/logger.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
-import { type AccessChecker, type Caller, ConcurrencyLimit, wayOf } from './access.ts';
+import { type AccessChecker, type Caller, CheckCancelled, ChecksQueueFull, ConcurrencyLimit, wayOf } from './access.ts';
 import type { AuthRequest } from '../../app/index.ts';
 import { originAllowed, parseClientMessage, type WsClient } from './connection.ts';
 import { RealtimeHub } from './hub.ts';
@@ -152,14 +152,17 @@ describe('authentication on connect', () => {
   it('a cookie session from a foreign origin gets exactly the answer of no credential (4401, no signed-in oracle)', async () => {
     const before = access.authCalls;
     const foreign = new FakeClient();
-    hub.accept(foreign, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
+    hub.accept(foreign, { auth: { method: 'GET', headers: { 'x-user': ALICE, cookie: 'dz_session=x' }, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
     const anonymous = new FakeClient();
     hub.accept(anonymous, { auth: { method: 'GET', headers: {}, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
     await flush();
     expect(foreign.closedWith).toBe(CLOSE.unauthenticated);
     expect(anonymous.closedWith).toBe(CLOSE.unauthenticated);
     expect(access.authCalls).toBe(before + 2);
-    expect(logged).toEqual([]);
+    // One line for the cookie that was ignored, with no field at all (no origin, no person); nothing for the anonymous one.
+    expect(logged.map((line) => JSON.parse(line) as { event: string; fields: unknown }).map((r) => [r.event, r.fields])).toEqual([['ws.cookie_origin_refused', {}]]);
+    expect(logged.join()).not.toContain('evil');
+    expect(logged.join()).not.toContain(ALICE);
   });
 
   it('a bearer token needs no origin, and a foreign origin does not stop it', async () => {
@@ -396,6 +399,98 @@ describe('session ended and access races', () => {
     expect(limit.inFlight).toBe(0);
     await expect(limit.run(() => Promise.reject(new Error('x')))).rejects.toThrow('x');
     expect(limit.inFlight).toBe(0);
+  });
+});
+
+describe('round 3: queueing, pruning, spread timers', () => {
+  it('a subscribe that waits for an access check longer than the subscribe timeout is not closed with 4408', async () => {
+    vi.useFakeTimers();
+    setup({ subscribeTimeoutMs: 100 });
+    const client = await open(ALICE);
+    let release: () => void = () => undefined;
+    access.gate = new Promise<void>((resolve) => (release = resolve));
+    client.text({ type: 'subscribe', org_id: ORG_A, env_ids: [A_PROD] });
+    await flush();
+    vi.advanceTimersByTime(500);
+    expect(client.closedWith).toBeNull();
+    access.gate = null;
+    release();
+    await flush();
+    hub.dispatch({ kind: 'event', event: ev(ORG_A, A_PROD) });
+    expect(client.events()).toHaveLength(1);
+    // Leaving the last company arms the timer again.
+    client.text({ type: 'unsubscribe', org_id: ORG_A });
+    await flush();
+    vi.advanceTimersByTime(100);
+    expect(client.closedWith).toBe(CLOSE.subscribeTimeout);
+  });
+
+  it('the waiting queue is capped (ChecksQueueFull) and skips the waiters of closed connections', async () => {
+    const limit = new ConcurrencyLimit(1, 2);
+    let release: () => void = () => undefined;
+    const ran: string[] = [];
+    const first = limit.run(() => new Promise<void>((resolve) => (release = resolve)));
+    let gone = false;
+    const waitingGone = limit.run(() => Promise.resolve(ran.push('gone')), { cancelled: () => gone });
+    const waitingLive = limit.run(() => Promise.resolve(ran.push('live')));
+    await expect(limit.run(() => Promise.resolve(ran.push('third')))).rejects.toBeInstanceOf(ChecksQueueFull);
+    // A closed connection frees its place in the queue at once.
+    gone = true;
+    const fourth = limit.run(() => Promise.resolve(ran.push('fourth')));
+    await expect(waitingGone).rejects.toBeInstanceOf(CheckCancelled);
+    await expect(limit.run(() => Promise.resolve(0), { cancelled: () => true })).rejects.toBeInstanceOf(CheckCancelled);
+    release();
+    await Promise.all([first, waitingLive, fourth]);
+    expect(ran).toEqual(['live', 'fourth']);
+    expect(limit.inFlight).toBe(0);
+    expect(limit.queued).toBe(0);
+  });
+
+  it('a full check queue closes the connection with 1013 (it retries later); a cancelled check closes and logs nothing', async () => {
+    const original = access.subscription.bind(access);
+    access.subscription = () => Promise.reject(new ChecksQueueFull());
+    const full = await open(ALICE);
+    await subscribe(full, ORG_A, []);
+    expect(full.closedWith).toBe(CLOSE.tryLater);
+    expect(logged.some((line) => line.includes('ws.checks_queue_full'))).toBe(true);
+    access.subscription = original;
+    const before = logged.length;
+    const cancelled = await open(BOB);
+    access.subscription = () => Promise.reject(new CheckCancelled());
+    await subscribe(cancelled, ORG_B, []);
+    expect(logged.length).toBe(before);
+  });
+
+  it('access generations are pruned after the recheck interval, and a pruned company still triggers the recheck it needs', () => {
+    setup({ recheckIntervalMs: 1000 });
+    hub.dispatch({ kind: 'access', orgId: ORG_A, userId: null });
+    const seen = hub.generation(ORG_A);
+    const unknown = hub.generation(ORG_B);
+    expect(hub.generations).toBe(1);
+    now += 2000;
+    hub.dispatch({ kind: 'access', orgId: ORG_B, userId: null });
+    expect(hub.generations).toBe(1);
+    // ORG_A is forgotten; it reports the floor, never a value below one handed out before.
+    expect(hub.generation(ORG_A)).toBeGreaterThanOrEqual(seen);
+    expect(hub.generation(ORG_B)).not.toBe(unknown);
+  });
+
+  it('keeps at most one pending spread recheck per connection, and drops it when the connection closes', async () => {
+    vi.useFakeTimers();
+    setup({ broadcastSpreadMs: 1000 });
+    const a = await open(ALICE);
+    const b = await open(LIMITED);
+    await subscribe(a, ORG_A, []);
+    await subscribe(b, ORG_A, []);
+    for (let i = 0; i < 5; i += 1) hub.dispatch({ kind: 'access', orgId: ORG_A, userId: null });
+    expect(hub.spreadPending).toBe(2);
+    a.close(1000);
+    expect(hub.spreadPending).toBe(1);
+    const calls = access.authCalls;
+    vi.advanceTimersByTime(1000);
+    await flush();
+    expect(access.authCalls).toBe(calls + 1);
+    expect(hub.spreadPending).toBe(0);
   });
 });
 

@@ -9,6 +9,9 @@ import type { Caller } from './access.ts';
 import { CLOSE } from './protocol.ts';
 import type { RateLimiter } from '../../app/rate-limit.ts';
 
+/** Companies whose last access change is remembered at most (see #generations). */
+export const MAX_GENERATIONS = 10_000;
+
 export class RealtimeHub implements ConnectionRegistry {
   readonly #all = new Set<Connection>();
   readonly #byOrg = new Map<string, Set<Connection>>();
@@ -18,8 +21,16 @@ export class RealtimeHub implements ConnectionRegistry {
   /** Accepted, still signing in: a session that ends meanwhile is checked again once they are ready. */
   readonly #pending = new Set<Connection>();
   /** Access changes seen per company (connection.ts compares it around the read of a subscription). */
-  readonly #generations = new Map<string, number>();
-  readonly #spreadTimers = new Set<ReturnType<typeof setTimeout>>();
+  /**
+   * In order of the last change (oldest first). Entries older than the recheck interval, or beyond MAX_GENERATIONS, are dropped and
+   * `#floor` rises to the highest dropped value: a dropped company then reports the floor, which differs from anything captured before a
+   * later change, so pruning can only cause an extra recheck, never a missed one.
+   */
+  readonly #generations = new Map<string, { readonly value: number; readonly at: number }>();
+  #sequence = 0;
+  #floor = 0;
+  /** At most one pending spread recheck per connection. */
+  readonly #spreadTimers = new Map<Connection, ReturnType<typeof setTimeout>>();
   /** The companies of each connection, so that a close does not scan every company. */
   readonly #orgsOf = new Map<Connection, Set<string>>();
   #unsubscribeBus: (() => void) | null = null;
@@ -31,6 +42,11 @@ export class RealtimeHub implements ConnectionRegistry {
     this.#unsubscribeBus = bus.subscribe((message) => {
       this.dispatch(message);
     });
+  }
+
+  /** Pending spread rechecks (tests and diagnostics). */
+  get spreadPending(): number {
+    return this.#spreadTimers.size;
   }
 
   get size(): number {
@@ -65,7 +81,25 @@ export class RealtimeHub implements ConnectionRegistry {
   }
 
   generation(orgId: string): number {
-    return this.#generations.get(orgId) ?? 0;
+    return this.#generations.get(orgId)?.value ?? this.#floor;
+  }
+
+  /** Companies with a remembered access generation (tests and diagnostics). */
+  get generations(): number {
+    return this.#generations.size;
+  }
+
+  #bumpGeneration(orgId: string): void {
+    const now = this.context.now();
+    const horizon = now - this.context.options.recheckIntervalMs;
+    for (const [org, entry] of this.#generations) {
+      if (entry.at > horizon && this.#generations.size < MAX_GENERATIONS) break;
+      this.#floor = Math.max(this.#floor, entry.value);
+      this.#generations.delete(org);
+    }
+    this.#sequence += 1;
+    this.#generations.delete(orgId);
+    this.#generations.set(orgId, { value: this.#sequence, at: now });
   }
 
   subscribed(connection: Connection, orgId: string): void {
@@ -94,6 +128,9 @@ export class RealtimeHub implements ConnectionRegistry {
   closed(connection: Connection): void {
     if (!this.#all.delete(connection)) return;
     this.#pending.delete(connection);
+    const timer = this.#spreadTimers.get(connection);
+    if (timer !== undefined) clearTimeout(timer);
+    this.#spreadTimers.delete(connection);
     for (const orgId of [...(this.#orgsOf.get(connection) ?? [])]) this.unsubscribed(connection, orgId);
     this.#orgsOf.delete(connection);
     const userId = this.#userOf.get(connection);
@@ -111,7 +148,7 @@ export class RealtimeHub implements ConnectionRegistry {
       return;
     }
     if (message.kind === 'access') {
-      this.#generations.set(message.orgId, this.generation(message.orgId) + 1);
+      this.#bumpGeneration(message.orgId);
       if (message.userId !== null) {
         for (const connection of [...(this.#byUser.get(message.userId) ?? [])]) connection.recheck();
         return;
@@ -140,12 +177,14 @@ export class RealtimeHub implements ConnectionRegistry {
       connection.recheck();
       return;
     }
+    // One already pending covers this change too: the recheck reads the current access whenever it runs.
+    if (this.#spreadTimers.has(connection)) return;
     const timer = setTimeout(() => {
-      this.#spreadTimers.delete(timer);
+      this.#spreadTimers.delete(connection);
       connection.recheck();
     }, Math.floor(Math.random() * spread));
     timer.unref();
-    this.#spreadTimers.add(timer);
+    this.#spreadTimers.set(connection, timer);
   }
 
   /** Subscribed companies (tests and diagnostics). */
@@ -156,7 +195,7 @@ export class RealtimeHub implements ConnectionRegistry {
   stop(): void {
     this.#unsubscribeBus?.();
     this.#unsubscribeBus = null;
-    for (const timer of this.#spreadTimers) clearTimeout(timer);
+    for (const timer of this.#spreadTimers.values()) clearTimeout(timer);
     this.#spreadTimers.clear();
     for (const connection of [...this.#all]) connection.close(CLOSE.goingAway);
   }

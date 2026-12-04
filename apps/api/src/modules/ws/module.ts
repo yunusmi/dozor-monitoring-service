@@ -41,7 +41,7 @@ export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS): Type
           // The authenticators are collected by the root module of the foundation, which does not export them (README.md, "Foundation").
           const authenticators = (): readonly Authenticator[] => moduleRef.get<readonly Authenticator[]>(AUTHENTICATORS, { strict: false });
           return new RealtimeHub(
-            { access: new DatabaseAccess(authenticators, database, options.maxChecksInFlight), options, logger, now: () => clock().getTime(), callerLimiter: limiters.caller },
+            { access: new DatabaseAccess(authenticators, database, { maxInFlight: options.maxChecksInFlight, maxWaiting: options.maxWaitingChecks }), options, logger, now: () => clock().getTime(), callerLimiter: limiters.caller },
             bus,
           );
         },

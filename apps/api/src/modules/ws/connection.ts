@@ -3,7 +3,7 @@
 import { WsClientMessage, type WsServerEvent } from '@dozor/contracts/ws';
 import type { z } from 'zod';
 import type { AuthRequest, Logger } from '../../app/index.ts';
-import type { AccessChecker, Caller } from './access.ts';
+import { type AccessChecker, type Caller, CheckCancelled, ChecksQueueFull, type CheckOptions, wayOf } from './access.ts';
 import { mayReceive, type Subscription } from './policy.ts';
 import { CLOSE, type RealtimeOptions } from './protocol.ts';
 
@@ -97,6 +97,8 @@ export class Connection {
   #recheckAfterAuth = false;
   /** Computed once from the Origin of the upgrade: whether the cookie session may be used (the same answer for every recheck). */
   readonly #cookieAllowed: boolean;
+  /** The checks of this connection give up their place in the queue once it is closed. */
+  readonly #checks: CheckOptions = { cancelled: () => this.isClosed };
   #subscribeTimer: ReturnType<typeof setTimeout> | undefined;
   #pingTimer: ReturnType<typeof setInterval> | undefined;
   #recheckTimer: ReturnType<typeof setInterval> | undefined;
@@ -171,7 +173,11 @@ export class Connection {
     let caller: Caller | null;
     try {
       // A cookie from a foreign origin is not even looked at: the answer is the one for no credential (no signed-in oracle).
-      caller = await this.context.access.authenticate(this.handshake.auth, this.#cookieAllowed);
+      // Counted in the log without any field (no origin, no person), to see attempts and misconfigured origins.
+      if (!this.#cookieAllowed && this.handshake.auth.headers.cookie !== undefined && wayOf(this.handshake.auth, false) === null) {
+        this.context.logger.warn('ws.cookie_origin_refused');
+      }
+      caller = await this.context.access.authenticate(this.handshake.auth, this.#cookieAllowed, this.#checks);
     } catch (error) {
       this.#fail(error);
       return;
@@ -212,6 +218,8 @@ export class Connection {
       this.close(CLOSE.policy);
       return;
     }
+    // The client did subscribe: time spent waiting for an access check (ConcurrencyLimit) must not end in 4408.
+    if (message.type === 'subscribe') this.#clearSubscribeTimer();
     this.#enqueue(message);
   }
 
@@ -253,7 +261,7 @@ export class Connection {
     }
     // An access change of the company while the read runs may have missed this connection (not in the index yet): checked below.
     const generation = this.context.registry.generation(org);
-    const subscription = await this.context.access.subscription(caller, org, envIds);
+    const subscription = await this.context.access.subscription(caller, org, envIds, this.#checks);
     if (this.isClosed) return;
     if (subscription === null) {
       // Not a member, or no such company: the same answer for both.
@@ -279,14 +287,14 @@ export class Connection {
     this.#recheckPending = false;
     const caller = this.#caller;
     if (caller === null) return;
-    const again = await this.context.access.authenticate(this.handshake.auth, this.#cookieAllowed);
+    const again = await this.context.access.authenticate(this.handshake.auth, this.#cookieAllowed, this.#checks);
     if (this.isClosed) return;
     if (again === null || again.userId !== caller.userId) {
       this.close(CLOSE.unauthenticated);
       return;
     }
     for (const [org, held] of [...this.#subscriptions]) {
-      const subscription = await this.context.access.subscription(caller, org, held.requested);
+      const subscription = await this.context.access.subscription(caller, org, held.requested, this.#checks);
       if (this.isClosed) return;
       if (subscription === null) {
         this.close(CLOSE.forbidden);
@@ -346,6 +354,13 @@ export class Connection {
   }
 
   #fail(error: unknown): void {
+    // Closed while the check waited: nothing ran, nothing to report.
+    if (error instanceof CheckCancelled) return;
+    if (error instanceof ChecksQueueFull) {
+      this.context.logger.warn('ws.checks_queue_full');
+      this.close(CLOSE.tryLater);
+      return;
+    }
     this.context.logger.error('ws.access_check_failed', error);
     this.close(CLOSE.internal);
   }

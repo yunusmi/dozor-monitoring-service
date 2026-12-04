@@ -12,14 +12,28 @@ export interface Caller {
   readonly via: 'session' | 'bearer';
 }
 
+/** `cancelled`: the connection that asks is gone; a check still waiting for a slot is skipped (CheckCancelled). */
+export interface CheckOptions {
+  readonly cancelled?: () => boolean;
+}
+
 export interface AccessChecker {
   /**
    * Null: no valid credential (none, wrong, expired, or a cookie that may not be used from this origin). Throws only when the check
-   * itself failed (the database is down). `cookieAllowed`: the Origin of the upgrade may use the cookie session.
+   * itself failed (the database is down), or ChecksQueueFull / CheckCancelled. `cookieAllowed`: the Origin may use the cookie session.
    */
-  authenticate(request: AuthRequest, cookieAllowed: boolean): Promise<Caller | null>;
-  /** Null: not a member of this company (or it does not exist). Throws only when the check itself failed. */
-  subscription(caller: Caller, orgId: string, envIds: readonly string[]): Promise<Subscription | null>;
+  authenticate(request: AuthRequest, cookieAllowed: boolean, options?: CheckOptions): Promise<Caller | null>;
+  /** Null: not a member of this company (or it does not exist). Throws like `authenticate`. */
+  subscription(caller: Caller, orgId: string, envIds: readonly string[], options?: CheckOptions): Promise<Subscription | null>;
+}
+
+/** Too many checks wait already: the connection is closed with 1013 and retries later. */
+export class ChecksQueueFull extends Error {
+  override readonly name = 'ChecksQueueFull';
+}
+/** The connection closed while its check waited: the check never ran. */
+export class CheckCancelled extends Error {
+  override readonly name = 'CheckCancelled';
 }
 
 /**
@@ -42,12 +56,25 @@ export function wayOf(request: AuthRequest, cookieAllowed: boolean): 'session' |
   return cookieAllowed ? 'session' : null;
 }
 
-/** At most `limit` checks in flight; the others wait in order. A broadcast recheck of a big company cannot exhaust the pool. */
+interface Waiter {
+  readonly go: () => void;
+  readonly skip: () => void;
+  readonly cancelled: () => boolean;
+}
+
+/**
+ * At most `limit` checks in flight; the others wait in order, at most `maxWaiting` of them (one more: ChecksQueueFull). A waiter
+ * whose connection closed meanwhile is skipped when its turn comes (CheckCancelled), it never takes a slot.
+ * A broadcast recheck of a big company cannot exhaust the database pool.
+ */
 export class ConcurrencyLimit {
   #running = 0;
-  readonly #waiting: (() => void)[] = [];
+  readonly #waiting: Waiter[] = [];
 
-  constructor(private readonly limit: number) {}
+  constructor(
+    private readonly limit: number,
+    private readonly maxWaiting: number = Number.POSITIVE_INFINITY,
+  ) {}
 
   get inFlight(): number {
     return this.#running;
@@ -57,16 +84,43 @@ export class ConcurrencyLimit {
     return this.#waiting.length;
   }
 
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.#running >= this.limit) await new Promise<void>((resolve) => this.#waiting.push(resolve));
-    else this.#running += 1;
+  async run<T>(fn: () => Promise<T>, options: CheckOptions = {}): Promise<T> {
+    const cancelled = options.cancelled ?? (() => false);
+    if (cancelled()) throw new CheckCancelled();
+    if (this.#running >= this.limit) {
+      // Waiters of closed connections do not count against the cap.
+      this.#dropCancelled();
+      if (this.#waiting.length >= this.maxWaiting) throw new ChecksQueueFull();
+      await new Promise<void>((resolve, reject) => {
+        this.#waiting.push({ go: resolve, skip: () => reject(new CheckCancelled()), cancelled });
+      });
+    } else this.#running += 1;
     try {
       return await fn();
     } finally {
-      const next = this.#waiting.shift();
-      // The slot passes straight to the next waiter; the count only drops when nobody waits.
-      if (next === undefined) this.#running -= 1;
-      else next();
+      this.#release();
+    }
+  }
+
+  /** The slot passes straight to the next waiter that is still wanted; the count only drops when nobody waits. */
+  #release(): void {
+    for (let next = this.#waiting.shift(); next !== undefined; next = this.#waiting.shift()) {
+      if (!next.cancelled()) {
+        next.go();
+        return;
+      }
+      next.skip();
+    }
+    this.#running -= 1;
+  }
+
+  #dropCancelled(): void {
+    for (let i = this.#waiting.length - 1; i >= 0; i -= 1) {
+      const waiter = this.#waiting[i];
+      if (waiter !== undefined && waiter.cancelled()) {
+        this.#waiting.splice(i, 1);
+        waiter.skip();
+      }
     }
   }
 }
@@ -79,9 +133,9 @@ export class DatabaseAccess implements AccessChecker {
   constructor(
     private readonly authenticators: () => readonly Authenticator[],
     private readonly database: ApiDatabase,
-    maxInFlight: number,
+    limits: { readonly maxInFlight: number; readonly maxWaiting: number },
   ) {
-    this.#limit = new ConcurrencyLimit(maxInFlight);
+    this.#limit = new ConcurrencyLimit(limits.maxInFlight, limits.maxWaiting);
   }
 
   #ways(): ReadonlyMap<string, Authenticator> {
@@ -89,14 +143,14 @@ export class DatabaseAccess implements AccessChecker {
     return this.#byKind;
   }
 
-  async authenticate(request: AuthRequest, cookieAllowed: boolean): Promise<Caller | null> {
+  async authenticate(request: AuthRequest, cookieAllowed: boolean, options: CheckOptions = {}): Promise<Caller | null> {
     const way = wayOf(request, cookieAllowed);
     if (way === null) return null;
     const authenticator = this.#ways().get(way);
     if (authenticator === undefined) return null;
     let principal;
     try {
-      principal = await this.#limit.run(() => authenticator.authenticate(request, { kind: way }));
+      principal = await this.#limit.run(() => authenticator.authenticate(request, { kind: way }), options);
     } catch (error) {
       // A credential that is there but wrong (unauthenticated, token_expired, ...): the connection is not signed in.
       if (error instanceof ApiError) return null;
@@ -106,7 +160,7 @@ export class DatabaseAccess implements AccessChecker {
     return { userId: principal.userId.toLowerCase(), via: way };
   }
 
-  async subscription(caller: Caller, orgId: string, envIds: readonly string[]): Promise<Subscription | null> {
+  async subscription(caller: Caller, orgId: string, envIds: readonly string[], options: CheckOptions = {}): Promise<Subscription | null> {
     try {
       return await this.#limit.run(() =>
         this.database.tenant(orgId.toLowerCase(), async (scope) => {
@@ -115,6 +169,7 @@ export class DatabaseAccess implements AccessChecker {
           const environments = await scope.models.Environment.findAll({ attributes: ['id'], transaction: scope.transaction });
           return resolveSubscription(scope.orgId, member, environments.map((row) => row.id), envIds);
         }),
+        options,
       );
     } catch (error) {
       // A stored right that cannot be read gives no access, as everywhere else.

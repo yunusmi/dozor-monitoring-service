@@ -22,7 +22,7 @@ export const CLOSE = {
   tooBig: 1009,
   /** The server failed while it checked the access (the database is down): try again. */
   internal: 1011,
-  /** Too many connections, a too slow reader, the address limit: try again later. */
+  /** Too many connections, a too slow reader, the address limit, too many access checks waiting: try again later. */
   tryLater: 1013,
   /** No valid session or token on the upgrade (a cookie from a foreign origin counts as none), or it ended while connected. */
   unauthenticated: 4401,
@@ -59,8 +59,14 @@ export interface RealtimeOptions {
   readonly maxConnections: number;
   readonly maxConnectionsPerUser: number;
   readonly maxOrgsPerConnection: number;
-  /** Access checks (authentication, membership reads) in flight at once in this process; the rest wait in order. */
+  /**
+   * Access checks (authentication, membership reads) in flight at once in this process; the rest wait in order. Each one holds a
+   * connection of the app database pool (`poolMax` of @dozor/database, at most 200) for a few milliseconds: keep it at a quarter of the
+   * pool or less, so HTTP requests always find connections while a company-wide recheck runs.
+   */
   readonly maxChecksInFlight: number;
+  /** Checks waiting for a slot; one more closes its connection with 1013. Waiters of closed connections are dropped first. */
+  readonly maxWaitingChecks: number;
   /** A company-wide `accessChanged` rechecks each connection after a random delay of 0..this, not all at once. */
   readonly broadcastSpreadMs: number;
   /**
@@ -85,6 +91,7 @@ export const DEFAULT_OPTIONS: RealtimeOptions = {
   maxConnectionsPerUser: 20,
   maxOrgsPerConnection: 10,
   maxChecksInFlight: 8,
+  maxWaitingChecks: 2_000,
   broadcastSpreadMs: 10_000,
   allowedOrigins: 'same-host',
 };

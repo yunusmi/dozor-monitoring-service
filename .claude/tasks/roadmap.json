@@ -5745,6 +5745,32 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T13:00:42.808Z"
+    },
+    {
+      "id": "T-160",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web auth: read errors (invite preview GET) get their own network/server text, not the unknown-outcome text; decide on dead errNetwork/errTimeout branches (found during the T-036 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-036"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a failed GET of the invite preview shows a network or server error, not 'the action may already have been applied'",
+        "errNetwork/errTimeout either removed or reached",
+        "tests that fail without the change"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

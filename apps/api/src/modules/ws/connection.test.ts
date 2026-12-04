@@ -475,6 +475,61 @@ describe('round 3: queueing, pruning, spread timers', () => {
     expect(hub.generation(ORG_B)).not.toBe(unknown);
   });
 
+  it('recheckAll (after a gap in the feed) rechecks every connection, spread over the window', async () => {
+    vi.useFakeTimers();
+    setup({ broadcastSpreadMs: 1000 });
+    const alice = await open(ALICE);
+    const aliceIdle = await open(ALICE);
+    const bob = await open(BOB);
+    const limited = await open(LIMITED);
+    await subscribe(alice, ORG_A, []);
+    await subscribe(bob, ORG_B, []);
+    await subscribe(limited, ORG_A, [A_STAGE]);
+    access.signedOut.add(ALICE);
+    access.members[ORG_B] = {};
+    const before = access.authCalls;
+    hub.recheckAll();
+    expect(hub.spreadPending).toBe(4);
+    await flush();
+    expect([alice, aliceIdle, bob].map((c) => c.closedWith)).toEqual([null, null, null]);
+    vi.advanceTimersByTime(1000);
+    await flush();
+    expect([alice.closedWith, aliceIdle.closedWith, bob.closedWith, limited.closedWith]).toEqual([CLOSE.unauthenticated, CLOSE.unauthenticated, CLOSE.forbidden, null]);
+    expect(access.authCalls).toBe(before + 4);
+    expect(hub.spreadPending).toBe(0);
+  });
+
+  it('recheckAll changes every access generation: a subscription read in flight is checked again when it completes', async () => {
+    vi.useFakeTimers();
+    setup({ broadcastSpreadMs: 10_000 });
+    const limited = await open(LIMITED);
+    const untouched = hub.generation(ORG_B);
+    // The first read sees the membership, then is slow to come back.
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const original = access.subscription.bind(access);
+    let first = true;
+    access.subscription = async (caller, orgId, envIds) => {
+      const result = await original(caller, orgId, envIds);
+      if (first) {
+        first = false;
+        await slow;
+      }
+      return result;
+    };
+    limited.text({ type: 'subscribe', org_id: ORG_A, env_ids: [A_STAGE] });
+    await flush();
+    // Meanwhile the membership is removed, and the message about it was lost in the gap.
+    delete access.members[ORG_A]?.[LIMITED];
+    hub.recheckAll();
+    expect(hub.generation(ORG_B)).not.toBe(untouched);
+    release();
+    await flush();
+    await flush();
+    // Closed long before its spread recheck (10 s) would run.
+    expect(limited.closedWith).toBe(CLOSE.forbidden);
+  });
+
   it('keeps at most one pending spread recheck per connection, and drops it when the connection closes', async () => {
     vi.useFakeTimers();
     setup({ broadcastSpreadMs: 1000 });

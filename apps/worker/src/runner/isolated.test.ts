@@ -9,6 +9,7 @@ import { CLOUD_NETWORK, type NetworkProfile } from '../checks/rules.ts';
 import type { CheckTask } from '../checks/task.ts';
 import { IsolatedRunner, KILL_GRACE_MS } from './isolated.ts';
 import { PoolClosedError, type PoolOutcome, ThreadPool } from './pool.ts';
+import { type CheckerStateStore, memoryStateStore } from './state-store.ts';
 
 const ORG = '00000000-0000-7000-8000-000000000001';
 const CHECK = '00000000-0000-7000-8000-000000000002';
@@ -172,7 +173,7 @@ describe('IsolatedRunner: how a thread ends', () => {
     const pool = { run: () => Promise.resolve<PoolOutcome>({ kind: 'done', value: { result: internal, state: { big: 'x'.repeat(70_000) } } }), close: () => Promise.resolve() };
     await new IsolatedRunner({ loader: loaderOf(task), pool, logger }).run({ ...job, kind: 'tcp' }, never);
     expect(warnings).toEqual([
-      ['runner.state_dropped', { checkId: CHECK, kind: 'tcp' }],
+      ['runner.state_dropped', { checkId: CHECK, kind: 'tcp', reason: 'size' }],
       ['runner.internal_error', { checkId: CHECK, kind: 'tcp' }],
     ]);
   });
@@ -217,6 +218,58 @@ describe('IsolatedRunner: how a thread ends', () => {
     await runner.run(job, never);
     await runner.run({ ...job, location: 'hel' }, never);
     expect(tasks.map((t) => t.previous)).toEqual([null, { seen: 1 }, null]);
+  });
+
+  // a pool whose n-th run (from 1) leaves the state `states[n - 1]`, recording the tasks it gets
+  const statePool = (states: readonly unknown[]) => {
+    const tasks: CheckTask[] = [];
+    return {
+      tasks,
+      run: (sent: unknown) => {
+        tasks.push(sent as CheckTask);
+        const state = states[tasks.length - 1] ?? null;
+        return Promise.resolve({ kind: 'done' as const, value: { result: { outcome: 'ok', latencyMs: 1, status: null, error: null, payload: null }, state } });
+      },
+      close: () => Promise.resolve(),
+    };
+  };
+
+  it('asks the store with the key of the job and the kind of the check, and keeps the state with the slot of the job', async () => {
+    const calls: unknown[] = [];
+    const states: CheckerStateStore = {
+      get: (key, kind) => {
+        calls.push(['get', { ...key }, kind]);
+        return Promise.resolve({ from: 'store' });
+      },
+      put: (key, write) => {
+        calls.push(['put', { ...key }, write]);
+        return Promise.resolve();
+      },
+    };
+    const pool = statePool([{ seen: 1 }]);
+    const runner = new IsolatedRunner({ loader: loaderOf(task), pool, logger: silentLogger, states });
+    await runner.run({ ...job, kind: 'tcp', slotAt: 7000 }, never);
+    expect(pool.tasks[0]?.previous).toEqual({ from: 'store' });
+    const key = { ...job, kind: 'tcp', slotAt: 7000 };
+    expect(calls).toEqual([
+      ['get', key, 'tcp'],
+      ['put', key, { kind: 'tcp', slotAt: 7000, state: { seen: 1 } }],
+    ]);
+  });
+
+  it('two workers of a location sharing the store hand the state over to each other, newest slot first', async () => {
+    const states = memoryStateStore({ logger: silentLogger });
+    const poolA = statePool([{ run: 1 }, { run: 3 }]);
+    const poolB = statePool([{ run: 2 }]);
+    const a = new IsolatedRunner({ loader: loaderOf(task), pool: poolA, logger: silentLogger, states });
+    const b = new IsolatedRunner({ loader: loaderOf(task), pool: poolB, logger: silentLogger, states });
+    await a.run({ ...job, slotAt: 1000 }, never);
+    await b.run({ ...job, slotAt: 31_000 }, never);
+    // a slow run of an older slot on A finishes last: it does not replace the state of B
+    await a.run({ ...job, slotAt: 1000 }, never);
+    expect(poolB.tasks[0]?.previous).toEqual({ run: 1 });
+    expect(poolA.tasks[1]?.previous).toEqual({ run: 2 });
+    await expect(states.get(job, 'tcp')).resolves.toEqual({ run: 2 });
   });
 
   it('a result decided by the loader does not start a thread', async () => {

@@ -6657,7 +6657,9 @@
         "apps/api/src/modules/slo/README.md",
         "apps/web/src/features/slo/model.ts",
         "apps/web/src/features/slo/source.ts",
-        "packages/contracts/src/slo/index.ts"
+        "packages/contracts/src/slo/index.ts",
+        "apps/api/src/modules/slo/slo.test.ts",
+        "apps/web/src/features/slo/slo.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

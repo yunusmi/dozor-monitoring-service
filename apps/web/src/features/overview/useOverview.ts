@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { isApiError, queryKey, useSession } from '../../app/public';
+import { isRetryable, queryKey, useSession } from '../../app/public';
 import type { OverviewSource } from './source';
 
 /**
@@ -18,9 +18,9 @@ export function useOverview(source: OverviewSource) {
   });
   const keyText = JSON.stringify(key);
   useEffect(() => source.subscribe(() => {
-    // no data and a definite refusal (4xx): a poll would only repeat it; the retry button is the way out
+    // no data and a definite refusal (not retryable: 4xx except 408/429): a poll would only repeat it; the retry button is the way out
     const state = client.getQueryState(key);
-    if (state?.data === undefined && isApiError(state?.error) && state.error.status >= 400 && state.error.status < 500) return;
+    if (state?.data === undefined && state?.error != null && !isRetryable(state.error)) return;
     void client.invalidateQueries({ queryKey: key });
   }),
     // `key` is rebuilt every render; its content is `keyText`

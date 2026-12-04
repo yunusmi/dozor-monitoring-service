@@ -4417,7 +4417,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
         "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
@@ -4564,7 +4564,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/public.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
         "the unknown-role and CTA tests assert exact names",
@@ -4572,7 +4572,9 @@
         "EN durations compact like MTTA",
         "the search test name fixed"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4591,12 +4593,15 @@
         "packages/core/src/checks/cron-dst.test.ts",
         "packages/core/src/checks/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
       ],
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T11:08:28.761Z"
+      "claimedAt": "2026-12-04T11:08:28.761Z",
+      "evidence": [
+        "review ACCEPT (a9a325de45d74615e): core 1125/1125, lint, typecheck, check-diff OK; merged"
+      ]
     },
     {
       "id": "T-129",
@@ -4678,7 +4683,7 @@
         "apps/web/src/app/session/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the snapshot effect in App.tsx removes ['dozor', company, envId, ...] keys for environments that leave the snapshot (as it does for companies), so a superseded refresh() load or another tab's archive also clears the cache",
         "refresh() only loads",
@@ -4713,7 +4718,7 @@
         "apps/web/src/features/team/team.test.tsx",
         "apps/web/vitest.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
@@ -4722,8 +4727,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:36:09.198Z"
     },
     {
       "id": "T-134",
@@ -4740,7 +4745,7 @@
         "packages/core/src/time/**",
         "eslint.config.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "slo/day.ts uses a formatter from src/time",
         "the coreProductConfig.ignores entry for slo/day.ts is gone",
@@ -4882,6 +4887,62 @@
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-04T11:24:39.195Z",
       "notes": "T-081 and T-076 are merged into main but stay IN_PROGRESS until main is green again (T-138)."
+    },
+    {
+      "id": "T-139",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-128"
+      ],
+      "owns": [
+        "packages/core/src/checks/heartbeat.ts",
+        "packages/core/src/checks/config.ts",
+        "packages/core/src/checks/cron-dst.test.ts",
+        "packages/core/src/checks/heartbeat.test.ts",
+        "packages/core/src/checks/index.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
+        "the cron-dst.test.ts:402 comment no longer says cron does not validate",
+        "a test at the largest accepted instant walks the horizon without an untyped error"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:36:08.106Z"
+    },
+    {
+      "id": "T-140",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-119"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
+        "the :empty rule still hides it",
+        "shell and incident tests that use the group role still pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

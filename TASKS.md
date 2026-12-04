@@ -126,7 +126,7 @@
 | T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⬜ TODO |  |  |
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
-| T-063 | Web escalation policy R2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | ⚙️ CONFIGURED | n |  |
 | T-065 | Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117) | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 904a6b0; on main 26 web files, 579 tests, tsc clean, production build ok |  |
 | T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; orchestrator in the worktree: lint and tsc clean, 33 profile tests green; implementer: 661 web tests, build ok, dist grep 0 |  |

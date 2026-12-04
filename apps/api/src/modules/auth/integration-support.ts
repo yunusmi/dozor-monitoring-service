@@ -52,7 +52,7 @@ export async function startAuthApi(database: ApiDatabase): Promise<TestAuthApi> 
     settings: SETTINGS,
     mailer: { send: (mail) => mails.push(mail) },
     oauthClient,
-    sessionEvents: { sessionEnded: (_response, userId) => ended.push(userId) },
+    sessionEvents: { sessionEnded: (hook, userId) => hook.afterCommit(() => void ended.push(userId)) },
   });
   const app = await createApi({
     database,

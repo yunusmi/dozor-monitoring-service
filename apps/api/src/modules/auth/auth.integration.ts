@@ -1,4 +1,4 @@
-// Sign-in on the real database of a slot (vitest.integration.config.ts here).
+// Sign-in on the real database of a slot (test/vitest.integration.config.ts of the API).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appDatabase } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';

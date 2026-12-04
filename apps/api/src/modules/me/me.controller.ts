@@ -93,16 +93,16 @@ export class MeController {
     if (!(await this.sessions.revoke(scope, target, ctx.now))) throw new ApiError('not_found', 'no such session');
     await ctx.audit.record({ objectType: 'session', objectId: target, after: { revoked: true, current: target === sessionId } });
     if (target === sessionId && via === 'session') clearSessionCookie(response, this.settings);
-    this.events.sessionEnded(response, scope.userId);
+    this.events.sessionEnded(ctx, scope.userId);
     return undefined;
   }
 
   @Route(meSessionsRevokeOthers, { action: null })
-  async revokeOthers(@Ctx() ctx: RequestContext<typeof meSessionsRevokeOthers>, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  async revokeOthers(@Ctx() ctx: RequestContext<typeof meSessionsRevokeOthers>): Promise<unknown> {
     const { scope, sessionId } = accountOf(ctx);
     const ended = await this.sessions.revokeAll(scope, ctx.now, sessionId);
     await ctx.audit.record({ objectType: 'session', objectId: null, after: { revoked_others: ended } });
-    if (ended > 0) this.events.sessionEnded(response, scope.userId);
+    if (ended > 0) this.events.sessionEnded(ctx, scope.userId);
     return undefined;
   }
 
@@ -129,7 +129,7 @@ export class MeController {
     await models.UserCredential.update({ passwordHash, passwordChangedAt: now, failedPasswordAttempts: 0, passwordLockedUntil: null }, { where: { userId }, transaction });
     const ended = await this.sessions.revokeAll(scope, now, sessionId);
     await ctx.audit.record({ objectType: 'user', objectId: userId, after: { password_changed: true, sessions_ended: ended } });
-    this.events.sessionEnded(response, userId);
+    this.events.sessionEnded(ctx, userId);
     afterSuccess(response, () => this.mail.send({ kind: 'password_changed', to: user.email, locale: user.locale }));
     return undefined;
   }

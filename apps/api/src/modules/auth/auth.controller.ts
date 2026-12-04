@@ -19,8 +19,7 @@ import {
   findUserIdByEmail,
   findUserIdByIdentity,
 } from '@dozor/database/models/core';
-import { readCookie } from '../../app/auth.ts';
-import { type ApiModels, ApiError, CLOCK, type Clock, Ctx, KEYRING, type PublicScopes, type RequestContext, Route } from '../../app/index.ts';
+import { type ApiModels, ApiError, CLOCK, type Clock, Ctx, KEYRING, type PublicScopes, readCookie, type RequestContext, Route } from '../../app/index.ts';
 import { AttemptStore } from './attempts.ts';
 import { authLoginServed, authLogout, authPairing, authPasswordForgotServed, authRefresh, authVerifyEmailResend } from './endpoints.ts';
 import { afterSuccess, assertNotCrossSite, clientOf, oauthCookieName, serializeCookie, sessionCookieName, setCookieNow } from './http.ts';
@@ -28,7 +27,7 @@ import { type AuthMailer, mailerAccepts } from './mail.ts';
 import { consumeTicket, findTicket, issueTicket, readTicket, useBackupCode, useTotpCode } from './mfa.ts';
 import { decodeState, type OAuthClient, redirectUriOf, sameText, UsedStates } from './oauth.ts';
 import { assertNewPassword, hashPassword, verifyPassword } from './passwords.ts';
-import { SESSION_EVENTS, type SessionEvents } from './realtime.ts';
+import { committedNow, SESSION_EVENTS, type SessionEvents } from './realtime.ts';
 import {
   clearSessionCookie,
   deliverSession,
@@ -332,7 +331,7 @@ export class AuthController {
       await ctx.audit.recordIn(scope, { action: 'auth.passwordReset', objectType: 'user', objectId: userId, after: { password_changed: true, sessions_ended: ended } });
       return { to: user.email, locale: user.locale, userId };
     });
-    this.events.sessionEnded(response, notice.userId);
+    this.events.sessionEnded(ctx, notice.userId);
     afterSuccess(response, () => this.mail.send({ kind: 'password_changed', to: notice.to, locale: notice.locale }));
     return undefined;
   }
@@ -340,7 +339,7 @@ export class AuthController {
   // ---- tokens of the apps, logout, pairing ----
 
   @Route(authRefresh, { action: null })
-  async refresh(@Ctx() ctx: RequestContext<typeof authRefresh>, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  async refresh(@Ctx() ctx: RequestContext<typeof authRefresh>): Promise<unknown> {
     const scopes = scopesOf(ctx);
     const now = ctx.now;
     const parsed = parseToken(ctx.body.refresh_token, 'refresh');
@@ -356,7 +355,7 @@ export class AuthController {
       case 'reused':
         // A used refresh token again: it was copied. The session ends for both copies (its own transaction: the answer is an error).
         await this.attempts.endSession(hit.userId, outcome.sessionId, now);
-        this.events.sessionEnded(response, hit.userId);
+        this.events.sessionEnded(committedNow, hit.userId);
         throw tokenInvalid('body.refresh_token');
       case 'expired':
         throw new ApiError('token_expired', 'the refresh token has expired', { field: 'body.refresh_token' });
@@ -406,7 +405,7 @@ export class AuthController {
       await ctx.audit.recordIn(scope, { action: 'auth.logout', objectType: 'session', objectId: sessionId, after: { revoked: true } });
       return true;
     });
-    if (ended) this.events.sessionEnded(response, userId);
+    if (ended) this.events.sessionEnded(ctx, userId);
     return undefined;
   }
 

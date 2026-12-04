@@ -41,11 +41,13 @@ export class EnvironmentsController {
   @Route(environmentsArchived)
   async archived(@Ctx() ctx: RequestContext<typeof environmentsArchived>): Promise<unknown> {
     const all = await loadEnvironments(tenantOf(ctx), false, 'all');
-    return all.flatMap((env) =>
-      env.archivedAt === null
-        ? []
-        : [{ ...environmentView(env), archived_at: env.archivedAt.toISOString(), restorable_until: new Date(env.archivedAt.getTime() + RESTORE_MS).toISOString() }],
-    );
+    // Only what a restore still accepts (the same boundary: exactly at restorable_until it still works), so the list stays small.
+    return all.flatMap((env) => {
+      if (env.archivedAt === null) return [];
+      const until = env.archivedAt.getTime() + RESTORE_MS;
+      if (ctx.now.getTime() > until) return [];
+      return [{ ...environmentView(env), archived_at: env.archivedAt.toISOString(), restorable_until: new Date(until).toISOString() }];
+    });
   }
 
   @Route(environmentsCreate)

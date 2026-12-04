@@ -119,7 +119,7 @@
 | T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
 | T-204 | Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history | backend | T-158, T-164 | ⬜ TODO |  |  |
 | T-205 | verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it | backend | T-162, T-164 | ⬜ TODO |  |  |
-| T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | 🟡 IN_PROGRESS |  |  |
+| T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | 🔍 IN_REVIEW |  |  |
 | T-207 | Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist | frontend | T-087, T-198 | ⬜ TODO |  |  |
 | T-208 | Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again | backend | T-191, T-195 | ⬜ TODO |  |  |
 | T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⬜ TODO |  |  |

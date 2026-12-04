@@ -7357,7 +7357,7 @@
         "apps/admin/public/**",
         "apps/admin/src/build/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "vite dev and vite build serve the panel",
         "CSP as strict as the web app's",

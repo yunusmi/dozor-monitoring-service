@@ -1,0 +1,216 @@
+// The SLO and analytics modules against the real database of a slot (tables of T-023): SQL of the stores, RLS between companies,
+// audit rows, and budget numbers equal to those core computes from the same counts.
+import 'reflect-metadata';
+import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { uuidv7 } from '@dozor/database/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { createApi } from '../../app/bootstrap.ts';
+import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { createLogger } from '../../app/logger.ts';
+import { apiModule as analyticsModule } from '../analytics/module.ts';
+import { analyticsOf } from '../analytics/compute.ts';
+import { budgetWindows, sloBudget } from './budget.ts';
+import { apiModule as sloModule } from './module.ts';
+
+@Injectable()
+class HeaderAuthenticator implements Authenticator {
+  readonly kind = 'session' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const user = request.headers['x-test-user'];
+    return Promise.resolve(typeof user === 'string' ? { kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' } : null);
+  }
+}
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+class AuthModule {}
+
+const MIN = 60_000;
+let db: ApiDatabase;
+let app: INestApplication;
+let base = '';
+let owner: Person;
+let devOnly: Person;
+let a: Company;
+let b: Company;
+let devEnv = '';
+let serviceId = '';
+let checkId = '';
+let otherCheck = '';
+/** The time of every request: real time, so that the real-time aggregates see the rows written for it. */
+let now = new Date();
+
+async function call(path: string, user: Person, init: { method?: string; body?: unknown; org?: string } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const headers: Record<string, string> = { 'x-test-user': user.userId, 'x-dozor-org': init.org ?? a.orgId };
+  if (init.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`${base}${path}`, { method: init.method ?? 'GET', headers, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, unknown>) };
+}
+
+type Outcome = 'ok' | 'fail' | 'no_data';
+/** `n` results of a check, `agoMin` minutes before `now`, one per second. */
+async function results(check: string, env: string, agoMin: number, n: number, outcome: Outcome, latencyMs: number | null = 100): Promise<void> {
+  await db.tenant(a.orgId, async (scope) => {
+    const start = now.getTime() - agoMin * MIN;
+    const times = Array.from({ length: n }, (_, i) => new Date(start + i * 1000));
+    await scope.query(
+      `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, outcome, latency_ms)
+       SELECT t, $1, $2, $3, 'fra', $4, $5 FROM unnest($6::timestamptz[]) AS t`,
+      [a.orgId, check, env, outcome, latencyMs, times],
+    );
+  });
+}
+
+beforeAll(async () => {
+  db = appDatabase();
+  owner = await createPerson(db);
+  devOnly = await createPerson(db);
+  a = await createCompany(db, owner);
+  b = await createCompany(db, await createPerson(db));
+  devEnv = uuidv7();
+  serviceId = uuidv7();
+  checkId = uuidv7();
+  otherCheck = uuidv7();
+  await db.tenant(a.orgId, async ({ models, transaction }) => {
+    await models.Environment.create({ orgId: a.orgId, id: devEnv, name: 'Development', key: 'development', oncallEnabled: false }, { transaction });
+    await models.Service.create({ orgId: a.orgId, id: serviceId, name: 'api', type: 'server' }, { transaction });
+    for (const env of [a.envId, devEnv]) await models.ServiceEnv.create({ orgId: a.orgId, serviceId, envId: env }, { transaction });
+    for (const id of [checkId, otherCheck]) {
+      await models.Check.create({ orgId: a.orgId, id, serviceId, kind: 'tcp', config: { host: 'db.internal', port: 5432 }, runFrom: ['fra'] }, { transaction });
+    }
+  });
+  await addMember(db, a, devOnly, 'engineer', [devEnv]);
+  app = await createApi({
+    database: db,
+    keyring: parseKeyring(KEY),
+    logger: createLogger(() => undefined),
+    clock: () => now,
+    modules: [{ name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }, sloModule, analyticsModule],
+  });
+  await app.listen(0, '127.0.0.1');
+  base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+  now = new Date();
+  // Availability: 95 ok and 5 failed in production, 10 failed in development in the last hour; 100 ok three days ago; no_data is no event.
+  await results(checkId, a.envId, 30, 95, 'ok');
+  await results(checkId, a.envId, 20, 5, 'fail');
+  await results(checkId, devEnv, 10, 10, 'fail');
+  await results(checkId, a.envId, 3 * 24 * 60, 100, 'ok');
+  await results(checkId, a.envId, 5, 7, 'no_data', null);
+  // Latency of the other check: 50 at 100 ms (two days ago) and 10 at 500 ms (in the last hour).
+  await results(otherCheck, a.envId, 2 * 24 * 60, 50, 'ok', 100);
+  await results(otherCheck, a.envId, 15, 10, 'ok', 500);
+});
+
+afterAll(async () => {
+  await app.close();
+  await db.close();
+});
+
+describe('SLOs in the database', () => {
+  let sloId = '';
+
+  it('create writes the row and its audit entry; another company sees nothing of it', async () => {
+    const created = await call('/api/v1/slos', owner, {
+      method: 'POST',
+      body: { name: 'API availability', service_ids: [serviceId], sli: { kind: 'availability', check_ids: [checkId] }, target: 99.5 },
+    });
+    expect(created.status).toBe(201);
+    sloId = created.body['id'] as string;
+    expect(created.body).toMatchObject({ target: 99.5, window_days: 30, service_ids: [serviceId] });
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectId: sloId }, transaction }));
+    expect(audit).toBe(1);
+    const listed = await call('/api/v1/slos', owner);
+    expect((listed.body['items'] as { id: string }[]).map((s) => s.id)).toContain(sloId);
+    const inB = await db.tenant(b.orgId, (scope) => scope.query('SELECT id FROM slos'));
+    expect(inB).toEqual([]);
+  });
+
+  it('a service of another company is refused', async () => {
+    const other = uuidv7();
+    await db.tenant(b.orgId, ({ models, transaction }) => models.Service.create({ orgId: b.orgId, id: other, name: 'b-api', type: 'server' }, { transaction }));
+    const refused = await call('/api/v1/slos', owner, {
+      method: 'POST',
+      body: { name: 'x', service_ids: [other], sli: { kind: 'availability', check_ids: [checkId] }, target: 99 },
+    });
+    expect(refused).toMatchObject({ status: 400, body: { error: { field: 'body.service_ids' } } });
+  });
+
+  it('PATCH changes the row and audits before and after', async () => {
+    const changed = await call(`/api/v1/slos/${sloId}`, owner, { method: 'PATCH', body: { target: 99.9 } });
+    expect(changed).toMatchObject({ status: 200, body: { target: 99.9 } });
+    const [row] = await db.tenant(a.orgId, (scope) => scope.query('SELECT target::text AS target FROM slos WHERE id = $1', [sloId]));
+    expect(row).toEqual({ target: '99.900' });
+    await call(`/api/v1/slos/${sloId}`, owner, { method: 'PATCH', body: { target: 99.5 } });
+  });
+
+  it('budget: counts from the aggregates, numbers of core', async () => {
+    const answer = await call(`/api/v1/slos/${sloId}/budget`, owner);
+    expect(answer.status).toBe(200);
+    expect(budgetWindows(now.getTime(), 30).fromMs).toBeLessThan(now.getTime() - 3 * 24 * 60 * MIN);
+    // the window: 195 good of 210 (no_data is no event); 1 h and 6 h: 95 of 110
+    expect(answer.body).toEqual(sloBudget(99_500, 30, { good: 195, total: 210 }, [{ good: 95, total: 110 }, { good: 95, total: 110 }]));
+  });
+
+  it('a member limited to development counts development only', async () => {
+    const answer = await call(`/api/v1/slos/${sloId}/budget`, devOnly);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual(sloBudget(99_500, 30, { good: 0, total: 10 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]));
+  });
+
+  it('latency: the hourly histogram for whole hours, raw results for the hour in progress', async () => {
+    const created = await call('/api/v1/slos', owner, {
+      method: 'POST',
+      body: { name: 'API latency', service_ids: [serviceId], sli: { kind: 'latency', check_ids: [otherCheck], threshold_ms: 300 }, target: 90, window_days: 7 },
+    });
+    expect(created.status).toBe(201);
+    const answer = await call(`/api/v1/slos/${String(created.body['id'])}/budget`, owner);
+    expect(answer.body).toEqual(sloBudget(90_000, 7, { good: 50, total: 60 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]));
+  });
+
+  it('an SLO without data in its window is invalid_state', async () => {
+    const created = await call('/api/v1/slos', owner, {
+      method: 'POST',
+      body: { name: 'quiet', service_ids: [serviceId], sli: { kind: 'latency', check_ids: [checkId], threshold_ms: 300 }, target: 99, window_days: 1 },
+    });
+    await db.tenant(a.orgId, (scope) => scope.query('UPDATE slos SET sli = $2::jsonb WHERE id = $1', [created.body['id'], JSON.stringify({ kind: 'availability', check_ids: [uuidv7()] })]));
+    const answer = await call(`/api/v1/slos/${String(created.body['id'])}/budget`, owner);
+    expect(answer).toMatchObject({ status: 409, body: { error: { code: 'invalid_state' } } });
+  });
+});
+
+describe('analytics in the database', () => {
+  it('incidents and grouped alerts of the period, through core', async () => {
+    const at = (agoMin: number): Date => new Date(now.getTime() - agoMin * MIN);
+    const ids: [string, string, string] = [uuidv7(), uuidv7(), uuidv7()];
+    await db.tenant(a.orgId, async (scope) => {
+      const insert = (id: string, number: number, started: Date, extra: { acked?: Date; resolved?: Date; grouped?: string; root?: string }) =>
+        scope.query(
+          `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, severity, status, title, started_at, acked_at, acked_by,
+             resolved_at, grouped_into, escalation_policy_snapshot)
+           VALUES ($1, $2, $3, 'check', $4, $5, 'critical', $6, 'down', $7, $8, $9, $10, $11, '{}'::jsonb)`,
+          [a.orgId, id, number, a.envId, extra.root ?? checkId, extra.resolved ? 'resolved' : extra.acked ? 'acknowledged' : 'triggered', started,
+            extra.acked ?? null, extra.acked ? owner.userId : null, extra.resolved ?? null, extra.grouped ?? null],
+        );
+      await insert(ids[0], 1, at(120), { acked: at(118), resolved: at(90) });
+      await insert(ids[1], 2, at(60), { acked: at(56) });
+      await insert(ids[2], 3, at(59), { grouped: ids[1], root: otherCheck });
+      for (const [i, id] of ids.entries()) {
+        await scope.query('INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at) VALUES ($1, $2, $3, $4, $4)', [a.orgId, id, checkId, at(100 - i)]);
+      }
+    });
+    const answer = await call('/api/v1/analytics?period=1d', owner);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      count: 2,
+      mtta: 180,
+      mttr: 1800,
+      suppressed: 1,
+      noisy_checks: [{ check_id: checkId, count: 3 }],
+      oncall_load: [{ user_id: owner.userId, incidents: 2 }],
+    });
+    expect(analyticsOf(now.getTime(), 1, [], []).count).toBe(0);
+    const devOnlyAnswer = await call('/api/v1/analytics?period=1d', devOnly);
+    expect(devOnlyAnswer).toMatchObject({ status: 403, body: { error: { code: 'env_scope_denied' } } });
+  });
+});

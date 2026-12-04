@@ -6,8 +6,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { parseToken } from '@dozor/crypto/tokens';
 import { findApiTokenByHash } from '@dozor/database/models/core';
-import { type ApiDatabase, ApiError, type AuthRequest, type Authenticator, CLOCK, type Clock, DATABASE, type Principal } from '../../app/index.ts';
-import { currentRights, readTokenAccess } from './access.ts';
+import type { TenantScope } from '@dozor/database/client';
+import type { RowLock } from '@dozor/database/models/core';
+import { type ApiDatabase, type ApiModels, ApiError, type AuthRequest, type Authenticator, CLOCK, type Clock, DATABASE, type Principal } from '../../app/index.ts';
+import { currentRights, loadTokenAccess, readTokenAccess } from './access.ts';
 import { API_TOKEN_KINDS, apiTokenOf, shouldTouch } from './rights.ts';
 
 const invalid = (): ApiError => new ApiError('token_invalid', 'the API token is not valid');
@@ -42,5 +44,16 @@ export class ApiTokenAuthenticator implements Authenticator {
       }
       return { kind: 'token', tokenId: access.tokenId, orgId: scope.orgId, scopes: [...rights.scopes], envScope: rights.envScope === null ? null : [...rights.envScope] };
     });
+  }
+
+  /**
+   * The token read again in the transaction of the request, with `lock`, as the pipeline asks for every token request. Resolves
+   * to the principal with the CURRENT rights; a token revoked or expired meanwhile is refused (the pipeline turns it into the error).
+   */
+  async reread(tenant: TenantScope<ApiModels>, principal: Principal, lock: RowLock): Promise<Principal> {
+    const access = await loadTokenAccess(tenant, principal, lock);
+    if (access.expiresAt !== null && this.clock().getTime() >= access.expiresAt.getTime()) throw new ApiError('token_expired', 'the API token has expired');
+    const rights = currentRights(access);
+    return { kind: 'token', tokenId: access.tokenId, orgId: tenant.orgId, scopes: [...rights.scopes], envScope: rights.envScope === null ? null : [...rights.envScope] };
   }
 }

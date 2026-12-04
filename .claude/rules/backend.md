@@ -23,3 +23,4 @@ paths:
 - Logs never contain secrets or personal data.
 - Database access is Sequelize; schema changes only through sequelize-cli migrations with a working `down`, never `sequelize.sync()`.
 - A tenant query without a transaction with `app.org_id` is a defect, whatever RLS does.
+- Row locks: every insert that references `orgs` or `memberships` (idempotency keys, audit log, tokens, invites) takes `FOR KEY SHARE` on that row. To serialise writers on a parent row whose key you do not change, lock it with `NO KEY UPDATE` (`transaction.LOCK.NO_KEY_UPDATE`), never `FOR UPDATE` (advisory locks are refused by the SQL guard of `@dozor/database`). `FOR UPDATE` deadlocks against the request's own FK inserts. Only a row you delete needs `FOR UPDATE`. A concurrency test must be able to fail without the lock, and it must assert the error code, because a deadlock is also a 409.

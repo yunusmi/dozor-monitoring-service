@@ -418,12 +418,40 @@ describe('the new engine rules and the scope', () => {
     expect(issueText('bad_id', (k: string) => k)).toBe('issue_bad_id');
   });
 
-  it('the nobody row says the alert goes to the administrators (Q-40)', async () => {
-    const broken = { ...SAMPLE_DIRECTORY, schedules: SAMPLE_DIRECTORY.schedules.map((s) => ({ ...s, schedule: { ...s.schedule, timezone: 'Nowhere/Zone' } })) };
-    await renderProbe(<PoliciesView source={createFakePoliciesSource(SAMPLE_POLICIES, broken)} now={clock} />, ENGINEER, { boot: { loaders } });
+  const BROKEN = { ...SAMPLE_DIRECTORY, schedules: SAMPLE_DIRECTORY.schedules.map((s) => ({ ...s, schedule: { ...s.schedule, timezone: 'Nowhere/Zone' } })) };
+
+  it('nobody on call: the simulation pages the admins and the owner, and says why (Q-40)', async () => {
+    await renderProbe(<PoliciesView source={createFakePoliciesSource(SAMPLE_POLICIES, BROKEN)} now={clock} />, ENGINEER, { boot: { loaders } });
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
     await screen.findByRole('list', { name: 'Кому и когда уйдёт алерт, если никто не подтвердит' });
-    expect(simRows()[0]).toContain('оповещение уйдёт администраторам компании');
+    const first = simRows()[0] ?? '';
+    expect(first).toContain('Аня К. · администраторам, потому что на дежурстве никого нет (расписание настроено неверно)');
+    expect(first).toContain('Игорь С. · администраторам');
+    expect(first).not.toContain('Марк Л.');
+    expect(first).not.toContain('никого не разбудим');
+  });
+
+  it('the same in English', async () => {
+    await renderProbe(<PoliciesView source={createFakePoliciesSource(SAMPLE_POLICIES, BROKEN)} now={clock} />, { ...ENGINEER, locale: 'en' }, { boot: { loaders } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Open policy Backend · критичные' }));
+    await screen.findByRole('list', { name: 'Who gets the alert and when, if nobody acknowledges' });
+    expect(within(screen.getByRole('list', { name: 'Who gets the alert and when, if nobody acknowledges' })).getAllByRole('listitem')[0]?.textContent).toContain('to admins, because nobody is on call (the schedule is misconfigured)');
+  });
+
+  it('simulationContext hands the admin and owner ids to the engine; a company without admins keeps the nobody entry', async () => {
+    expect(simulationContext(SAMPLE_DIRECTORY, 'critical')).toMatchObject({ onNobody: 'notify_admins', admins: ['u-anya', 'u-igor'] });
+    const noAdmins = { ...BROKEN, people: BROKEN.people.map((p) => ({ ...p, role: 'engineer' })) };
+    await renderProbe(<PoliciesView source={createFakePoliciesSource(SAMPLE_POLICIES, noAdmins)} now={clock} />, ENGINEER, { boot: { loaders } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
+    await screen.findByRole('list', { name: 'Кому и когда уйдёт алерт, если никто не подтвердит' });
+    expect(simRows()[0]).toContain('администраторов компании для оповещения нет');
+  });
+
+  it('reads the version of a policy (an older server without it: 0)', () => {
+    const wire = (extra: Record<string, unknown> = {}) => ({ id: '0f1e2d3c-0000-4000-8000-0000000000aa', name: 'P', repeat_times: 0, steps: [{ position: 0, delay_min: 0, targets: [{ type: 'user', id: '0f1e2d3c-0000-4000-8000-000000000001' }] }], bindings: [], ...extra });
+    expect(parsePolicy(wire({ version: 7 }))?.version).toBe(7);
+    expect(parsePolicy(wire())?.version).toBe(0);
+    expect(SAMPLE_POLICIES.map((p) => p.version)).toEqual([3, 1]);
   });
 });
 

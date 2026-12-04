@@ -5321,13 +5321,15 @@
         "apps/api/src/app/pagination.ts",
         "packages/database/src/client/op.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "@dozor/database/client re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",
         "the README no longer says audit diffs come from toJSON"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the diff (Op re-export from @dozor/database/client, pagination uses Op, op.test, README audit diff and nested timeout lines); merged 3d091a2; after main merge api 277/277, database tc clean; database 534 (implementer); check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -6082,13 +6084,15 @@
       "owns": [
         "packages/database/src/client/integration/extension.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "timeout from env with the current default",
         "README note",
         "the meta-test passes in the final gate run"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the diff (DOZOR_IT_NESTED_TIMEOUT_MS feeds INTEGRATION_TIMEOUT_MS and run() default); merged 73be708; database tc and lint clean; the meta-test itself reruns in the final gate"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

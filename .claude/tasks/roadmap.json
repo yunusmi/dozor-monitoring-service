@@ -6446,6 +6446,37 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-182",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-169"
+      ],
+      "owns": [
+        "packages/database/README.md",
+        "apps/api/src/modules/secrets/store.ts",
+        "apps/api/src/modules/secrets/README.md",
+        "apps/api/src/modules/secrets/secrets.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "packages/database/README.md lists secret_values.not_after in the grant matrix and the column table and says updated_at moves only on value_enc",
+        "the secrets README has a deploy note: no mixed old/new API instances after 0003-03, roll the code back before running down",
+        "the lazy fill writes in one batched UPDATE ... FROM (VALUES ...)",
+        "the unlocked path re-reads only rows whose secret is still ca_cert (no false secrets.value_unreadable not_a_ca_bundle)",
+        "integration tests for the notAfter-written-since-first-read branch and for a limited reader filling only visible rows"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -1,0 +1,254 @@
+// The own account (API.md: /me, /me/sessions, /me/mfa, /me/pairing-code). Routes of `minRole: 'user'`: the request runs in the scope
+// of the account (app.user_id), every change writes account_audit_log in the same transaction.
+import type { ServerResponse } from 'node:http';
+import { Controller, Inject, Res } from '@nestjs/common';
+import { meGet, meMfaEnable, meMfaSetup, mePairingCode, meSessionsList, meSessionsRevoke, meUpdate } from '@dozor/contracts/me';
+import type { Keyring } from '@dozor/crypto/keyring';
+import type { PasswordHasher } from '@dozor/crypto/password';
+import { issueToken } from '@dozor/crypto/tokens';
+import { enrolTotp } from '@dozor/crypto/totp';
+import type { UserScope } from '@dozor/database/client';
+import { type ApiModels, ApiError, auditSnapshot, Ctx, KEYRING, type RequestContext, Route } from '../../app/index.ts';
+import { AttemptStore } from '../auth/attempts.ts';
+import { meMfaBackupCodes, meMfaDisable, mePasswordChange, meSessionsRevokeOthers } from './endpoints.ts';
+import { afterSuccess } from '../auth/http.ts';
+import { type AuthMailer } from '../auth/mail.ts';
+import { lockCredentials, op, replaceBackupCodes, useBackupCode, useTotpCode } from '../auth/mfa.ts';
+import { assertNewPassword, hashPassword, verifyPassword } from '../auth/passwords.ts';
+import { SESSION_EVENTS, type SessionEvents } from '../auth/realtime.ts';
+import { clearSessionCookie, invalidCode, lockedError } from '../auth/respond.ts';
+import { SessionService } from '../auth/sessions.ts';
+import { AUTH_LIMITS, type AuthSettings, TOTP } from '../auth/settings.ts';
+import { AUTH_MAIL, AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
+
+function accountOf(ctx: RequestContext): { scope: UserScope<ApiModels>; sessionId: string | null; via: 'session' | 'bearer' } {
+  const principal = ctx.principal;
+  if (ctx.account === null || principal.kind !== 'user') throw new ApiError('internal', 'an account route runs in the scope of the account');
+  return { scope: ctx.account, sessionId: principal.sessionId, via: principal.via };
+}
+
+const USER_FIELDS = ['id', 'email', 'name', 'locale', 'timezone', 'createdAt'] as const;
+
+@Controller()
+export class MeController {
+  constructor(
+    @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
+    @Inject(AUTH_MAIL) private readonly mail: AuthMailer,
+    @Inject(PASSWORD_HASHER) private readonly hasher: PasswordHasher,
+    @Inject(KEYRING) private readonly keyring: Keyring,
+    @Inject(SessionService) private readonly sessions: SessionService,
+    @Inject(AttemptStore) private readonly attempts: AttemptStore,
+    @Inject(SESSION_EVENTS) private readonly events: SessionEvents,
+  ) {}
+
+  @Route(meGet, { action: null })
+  async get(@Ctx() ctx: RequestContext<typeof meGet>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    return this.#me(scope);
+  }
+
+  @Route(meUpdate, { action: null })
+  async update(@Ctx() ctx: RequestContext<typeof meUpdate>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const { models, transaction, userId } = scope;
+    const user = await models.User.findOne({ where: { id: userId }, attributes: [...USER_FIELDS], transaction, lock: transaction.LOCK.UPDATE });
+    if (user === null) throw new ApiError('unauthenticated', 'not signed in');
+    const before = auditSnapshot(user, ['name', 'locale', 'timezone']);
+    const patch: { name?: string; locale?: 'ru' | 'en'; timezone?: string } = {};
+    if (ctx.body.name !== undefined) patch.name = ctx.body.name;
+    if (ctx.body.locale !== undefined) patch.locale = ctx.body.locale;
+    if (ctx.body.timezone !== undefined) patch.timezone = ctx.body.timezone;
+    if (Object.keys(patch).length > 0) await models.User.update(patch, { where: { id: userId }, transaction });
+    await ctx.audit.record({ objectType: 'user', objectId: userId, before, after: { ...before, ...patch } });
+    return this.#me(scope);
+  }
+
+  // ---- sessions ----
+
+  @Route(meSessionsList, { action: null })
+  async listSessions(@Ctx() ctx: RequestContext<typeof meSessionsList>): Promise<unknown> {
+    const { scope, sessionId } = accountOf(ctx);
+    const rows = await scope.models.Session.findAll({
+      where: { userId: scope.userId, revokedAt: null, expiresAt: { [op.gt]: ctx.now } },
+      attributes: ['id', 'device', 'ip', 'userAgent', 'lastSeenAt'],
+      order: [['lastSeenAt', 'DESC'], ['id', 'DESC']],
+      limit: 200,
+      transaction: scope.transaction,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      device: row.device,
+      ip: row.ip,
+      user_agent: row.userAgent,
+      last_seen_at: row.lastSeenAt.toISOString(),
+      current: row.id === sessionId,
+    }));
+  }
+
+  @Route(meSessionsRevoke, { action: null })
+  async revokeSession(@Ctx() ctx: RequestContext<typeof meSessionsRevoke>, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    const { scope, sessionId, via } = accountOf(ctx);
+    const target = ctx.params.id.toLowerCase();
+    // Another person's session and an ended one are the same "no such session".
+    if (!(await this.sessions.revoke(scope, target, ctx.now))) throw new ApiError('not_found', 'no such session');
+    await ctx.audit.record({ objectType: 'session', objectId: target, after: { revoked: true, current: target === sessionId } });
+    if (target === sessionId && via === 'session') clearSessionCookie(response, this.settings);
+    this.events.sessionEnded(response, scope.userId);
+    return undefined;
+  }
+
+  @Route(meSessionsRevokeOthers, { action: null })
+  async revokeOthers(@Ctx() ctx: RequestContext<typeof meSessionsRevokeOthers>, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    const { scope, sessionId } = accountOf(ctx);
+    const ended = await this.sessions.revokeAll(scope, ctx.now, sessionId);
+    await ctx.audit.record({ objectType: 'session', objectId: null, after: { revoked_others: ended } });
+    if (ended > 0) this.events.sessionEnded(response, scope.userId);
+    return undefined;
+  }
+
+  // ---- password ----
+
+  @Route(mePasswordChange, { action: null })
+  async changePassword(@Ctx() ctx: RequestContext<typeof mePasswordChange>, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+    const { scope, sessionId } = accountOf(ctx);
+    const { models, transaction, userId } = scope;
+    const now = ctx.now;
+    const credentials = await models.UserCredential.findOne({ where: { userId }, attributes: ['passwordHash', 'passwordLockedUntil'], transaction });
+    const lock = credentials?.passwordLockedUntil == null ? 0 : credentials.passwordLockedUntil.getTime() - now.getTime();
+    const checked = await verifyPassword(this.hasher, credentials?.passwordHash ?? null, ctx.body.current_password);
+    if (lock > 0) throw lockedError(lock);
+    if (!checked.ok) {
+      // Counted like a failed login (its own transaction: this answer rolls the request back).
+      await this.attempts.passwordFailed(userId, now);
+      throw new ApiError('invalid_credentials', 'the current password is wrong', { field: 'body.current_password' });
+    }
+    const user = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale'], transaction });
+    if (user === null) throw new ApiError('unauthenticated', 'not signed in');
+    assertNewPassword(ctx.body.password, user.email);
+    const passwordHash = await hashPassword(this.hasher, ctx.body.password);
+    await models.UserCredential.update({ passwordHash, passwordChangedAt: now, failedPasswordAttempts: 0, passwordLockedUntil: null }, { where: { userId }, transaction });
+    const ended = await this.sessions.revokeAll(scope, now, sessionId);
+    await ctx.audit.record({ objectType: 'user', objectId: userId, after: { password_changed: true, sessions_ended: ended } });
+    this.events.sessionEnded(response, userId);
+    afterSuccess(response, () => this.mail.send({ kind: 'password_changed', to: user.email, locale: user.locale }));
+    return undefined;
+  }
+
+  // ---- second factor ----
+
+  @Route(meMfaSetup, { action: null })
+  async mfaSetup(@Ctx() ctx: RequestContext<typeof meMfaSetup>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const { models, transaction, userId } = scope;
+    const credentials = await lockCredentials(scope);
+    if (credentials?.totpEnabledAt != null) throw new ApiError('invalid_state', 'the second factor is already on');
+    const user = await models.User.findOne({ where: { id: userId }, attributes: ['email'], transaction });
+    if (user === null) throw new ApiError('unauthenticated', 'not signed in');
+    const enrolment = enrolTotp(this.keyring, { userId, issuer: TOTP.issuer, accountName: user.email, digits: TOTP.digits, periodSeconds: TOTP.periodSeconds });
+    const values = { totpSecretEnc: enrolment.envelope, totpEnabledAt: null, totpLastStep: null };
+    if (credentials === null) await models.UserCredential.create({ userId, ...values }, { transaction });
+    else await models.UserCredential.update(values, { where: { userId }, transaction });
+    await ctx.audit.record({ objectType: 'mfa', objectId: userId, after: { totp: 'setup_started' } });
+    return { otpauth_url: enrolment.uri.expose(), secret: enrolment.secret.expose() };
+  }
+
+  @Route(meMfaEnable, { action: null })
+  async mfaEnable(@Ctx() ctx: RequestContext<typeof meMfaEnable>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const { models, transaction, userId } = scope;
+    const now = ctx.now;
+    const credentials = await models.UserCredential.findOne({ where: { userId }, transaction });
+    if (credentials === null || credentials.totpSecretEnc === null || credentials.totpEnabledAt !== null) {
+      throw new ApiError('invalid_state', 'start the setup of the second factor first');
+    }
+    this.#assertNotLocked(credentials.mfaLockedUntil, now);
+    if (!(await useTotpCode(scope, this.keyring, credentials.totpSecretEnc, credentials.totpLastStep, ctx.body.code, now))) {
+      await this.#mfaFailed(userId, now);
+    }
+    await lockCredentials(scope);
+    await models.UserCredential.update({ totpEnabledAt: now, failedMfaAttempts: 0, mfaLockedUntil: null }, { where: { userId }, transaction });
+    const codes = await replaceBackupCodes(scope, this.keyring);
+    await ctx.audit.record({ objectType: 'mfa', objectId: userId, after: { totp: 'enabled', backup_codes: codes.length } });
+    return { backup_codes: codes };
+  }
+
+  @Route(meMfaBackupCodes, { action: null })
+  async mfaBackupCodes(@Ctx() ctx: RequestContext<typeof meMfaBackupCodes>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    await this.#proveSecondFactor(scope, ctx.body, ctx.now);
+    // T-009 review m3: the row of the person is locked, two regenerations run one after the other.
+    await lockCredentials(scope);
+    const codes = await replaceBackupCodes(scope, this.keyring);
+    await ctx.audit.record({ objectType: 'mfa', objectId: scope.userId, after: { backup_codes: codes.length } });
+    return { backup_codes: codes };
+  }
+
+  @Route(meMfaDisable, { action: null })
+  async mfaDisable(@Ctx() ctx: RequestContext<typeof meMfaDisable>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const { models, transaction, userId } = scope;
+    await this.#proveSecondFactor(scope, ctx.body, ctx.now);
+    await lockCredentials(scope);
+    await models.UserCredential.update({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, failedMfaAttempts: 0, mfaLockedUntil: null }, { where: { userId }, transaction });
+    await models.BackupCode.destroy({ where: { userId }, transaction });
+    await ctx.audit.record({ objectType: 'mfa', objectId: userId, after: { totp: 'disabled' } });
+    return undefined;
+  }
+
+  // ---- pairing of the mobile app ----
+
+  @Route(mePairingCode, { action: null })
+  async pairingCode(@Ctx() ctx: RequestContext<typeof mePairingCode>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const { models, transaction, userId } = scope;
+    const token = issueToken('pairing');
+    const expiresAt = new Date(ctx.now.getTime() + AUTH_LIMITS.pairingMs);
+    const row = await models.PairingCode.create({ userId, tokenHash: token.hash, expiresAt }, { transaction });
+    await ctx.audit.record({ objectType: 'pairing_code', objectId: row.id, after: { expires_at: expiresAt } });
+    const params = new URLSearchParams({ code: token.token.expose() });
+    if (this.settings.publicUrl !== null) params.set('server', this.settings.publicUrl);
+    return { qr_payload: `dozor://pair?${params.toString()}` };
+  }
+
+  // ---- helpers ----
+
+  async #me(scope: UserScope<ApiModels>): Promise<unknown> {
+    const { models, transaction, userId } = scope;
+    const user = await models.User.findOne({ where: { id: userId }, attributes: [...USER_FIELDS], transaction });
+    if (user === null) throw new ApiError('unauthenticated', 'not signed in');
+    const credentials = await models.UserCredential.findOne({ where: { userId }, attributes: ['totpEnabledAt'], transaction });
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      locale: user.locale,
+      timezone: user.timezone,
+      mfa_enabled: credentials?.totpEnabledAt != null,
+      created_at: user.createdAt.toISOString(),
+    };
+  }
+
+  #assertNotLocked(until: Date | null, now: Date): void {
+    if (until !== null && until.getTime() > now.getTime()) throw lockedError(until.getTime() - now.getTime());
+  }
+
+  /** Counts a wrong second factor in its own transaction and throws. The scope of the request holds no lock on the row yet. */
+  async #mfaFailed(userId: string, now: Date, field = 'body.code'): Promise<never> {
+    const recorded = await this.attempts.mfaFailed(userId, now);
+    if (recorded.locked) throw lockedError(AUTH_LIMITS.lockMs);
+    const error = invalidCode(recorded.attemptsLeft);
+    throw new ApiError('invalid_code', error.message, { field, headers: error.headers });
+  }
+
+  /** A current TOTP code or an unused backup code, each used by compare-and-set; the second factor must be on. */
+  async #proveSecondFactor(scope: UserScope<ApiModels>, body: { code: string } | { backup_code: string }, now: Date): Promise<void> {
+    const { models, transaction, userId } = scope;
+    const credentials = await models.UserCredential.findOne({ where: { userId }, transaction });
+    if (credentials === null || credentials.totpEnabledAt === null || credentials.totpSecretEnc === null) throw new ApiError('invalid_state', 'the second factor is off');
+    this.#assertNotLocked(credentials.mfaLockedUntil, now);
+    const ok = 'code' in body
+      ? await useTotpCode(scope, this.keyring, credentials.totpSecretEnc, credentials.totpLastStep, body.code, now)
+      : await useBackupCode(scope, this.keyring, body.backup_code, now);
+    if (!ok) await this.#mfaFailed(userId, now, 'code' in body ? 'body.code' : 'body.backup_code');
+  }
+}

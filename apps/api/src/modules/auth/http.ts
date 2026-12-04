@@ -109,7 +109,7 @@ export function assertNotCrossSite(headers: IncomingHttpHeaders): void {
 
 export interface CookieOptions {
   /** Seconds; undefined: a cookie of the browser session; 0: delete. */
-  readonly maxAgeSeconds?: number;
+  readonly maxAgeSeconds?: number | undefined;
 }
 
 export function serializeCookie(name: string, value: string, settings: Pick<AuthSettings, 'secureCookies'>, options: CookieOptions = {}): string {
@@ -139,7 +139,7 @@ export function setCookieOnSuccess(response: ServerResponse, cookie: string): vo
       const status = typeof args[0] === 'number' ? args[0] : response.statusCode;
       if (status >= 200 && status < 300 && !response.headersSent) appendSetCookie(response, list);
       return writeHead(...args);
-    }) as ServerResponse['writeHead'];
+    });
   }
   pending.push(cookie);
 }

@@ -180,7 +180,7 @@ export class HttpOAuthClient implements OAuthClient {
       const auth = { authorization: `Bearer ${accessToken}`, accept: 'application/vnd.github+json', 'user-agent': 'dozor' };
       const user = await this.#json('https://api.github.com/user', { headers: auth });
       const emails = await this.#json('https://api.github.com/user/emails', { headers: auth });
-      const id = Reflect.get(user as object, 'id');
+      const id: unknown = Reflect.get(user as object, 'id');
       if (typeof id !== 'number' || !Number.isSafeInteger(id)) throw new ApiError('unavailable', 'the provider answered something unexpected');
       const primary = Array.isArray(emails)
         ? (emails as unknown[]).find((e) => typeof e === 'object' && e !== null && Reflect.get(e, 'primary') === true)

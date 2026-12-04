@@ -1235,7 +1235,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -4688,7 +4688,7 @@
         "apps/web/src/app/session/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the snapshot effect in App.tsx removes ['dozor', company, envId, ...] keys for environments that leave the snapshot (as it does for companies), so a superseded refresh() load or another tab's archive also clears the cache",
         "refresh() only loads",
@@ -4700,7 +4700,9 @@
         "the archive button gets a non-trash icon",
         "the demo archive stamps Date.now()"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (adc3f356201aaea32) at 245192a; merged 03bc7d6; on main web lint/typecheck OK, environments+session+shell 208/208; minors moved to T-142"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4723,7 +4725,7 @@
         "apps/web/src/features/team/team.test.tsx",
         "apps/web/vitest.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
@@ -4852,7 +4854,8 @@
       "status": "IN_PROGRESS",
       "acceptance": [
         "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
-        "test"
+        "test",
+        "incidents.test I1 (open incidents first) waits for the rows (findAllByRole/waitFor) instead of reading them right after the table appears (flake found during T-133)"
       ],
       "evidence": [],
       "review": null,
@@ -4912,13 +4915,15 @@
         "packages/core/src/checks/heartbeat.test.ts",
         "packages/core/src/checks/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
         "the cron-dst.test.ts:402 comment no longer says cron does not validate",
         "a test at the largest accepted instant walks the horizon without an untyped error"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a2c4033c2e3d485a2) at 885ce85; merged 15e6099; core on main lint/typecheck OK, tests 1134/1134; validateHeartbeatConfig now rejects nowMs < 0 (same bound as evaluateHeartbeat)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5001,6 +5006,91 @@
         "readServerProblem starts with keyIsSettled from app/public, so any unknown outcome is checked before conflict/not_found/forbidden, tested",
         "DeleteDialog already-gone path closes before the refresh",
         "the restore test asserts the reload has not answered yet"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-143",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API: production bundle lists the modules (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/package.json",
+        "apps/api/build/**",
+        "apps/api/esbuild.config.*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
+        "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
+        "a test or build check fails when a module directory is missing from the bundle"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-144",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Contracts: endpoint descriptor carries the core action (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "packages/contracts/src/**",
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/access.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each endpoint descriptor declares its core action",
+        "RouteDefinition reads it from the descriptor",
+        "the start still fails when the derived role differs from minRole",
+        "existing routes and tests pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-145",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Database: re-export Op for modules, README audit diff line (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "packages/database/src/index.ts",
+        "packages/database/README.md",
+        "apps/api/src/app/pagination.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "@dozor/database re-exports Sequelize Op",
+        "apps/api pagination uses it instead of Symbol.for",
+        "the README no longer says audit diffs come from toJSON"
       ],
       "evidence": [],
       "review": null,

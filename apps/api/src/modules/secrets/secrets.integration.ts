@@ -541,3 +541,36 @@ describe('secret_values.not_after (T-169)', () => {
     expect((await storedRows(a, id)).get(null)?.notAfter).toBeNull();
   });
 });
+
+describe('archived environments (T-177)', () => {
+  it('values of an archived environment are kept, not shown (INTERIM hidden) and not written; a restore shows them again', async () => {
+    const archivedEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      const env = await models.Environment.create({ orgId, name: 'Soon archived', key: 'soon-archived', oncallEnabled: false }, { transaction });
+      return env.id;
+    });
+    const setArchived = (at: Date | null): Promise<unknown> =>
+      db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: at }, { where: { id: archivedEnv }, transaction }));
+    const created = Secret.parse((await create({ name: 'archived-env', type: 'password', values: [{ env_id: null, value: 'd' }, { env_id: archivedEnv, value: 'x1' }] })).body);
+    expect(created.value_env_ids).toEqual([null, archivedEnv]);
+    await setArchived(new Date());
+    try {
+      const listed = Secret.array().parse((await call('/secrets')).body).find((s) => s.id === created.id);
+      expect(listed?.value_env_ids).toEqual([null]);
+      for (const answer of [
+        await patch(created.id, { values: [{ env_id: archivedEnv, value: 'x2' }] }),
+        await create({ name: 'archived-env-2', type: 'password', values: [{ env_id: archivedEnv, value: 'y' }] }),
+      ]) {
+        expect(answer.status).toBe(400);
+        expect(answer.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.env_id' });
+      }
+      expect((await storedValues(a, created.id)).get(archivedEnv)).toBe('x1');
+      // A rename answers without the archived place; the value stays stored.
+      const renamed = await patch(created.id, { name: 'archived-env-renamed' });
+      expect(Secret.parse(renamed.body).value_env_ids).toEqual([null]);
+      expect((await storedValues(a, created.id)).get(archivedEnv)).toBe('x1');
+    } finally {
+      await setArchived(null);
+    }
+    expect(Secret.array().parse((await call('/secrets')).body).find((s) => s.id === created.id)?.value_env_ids).toEqual([null, archivedEnv]);
+  });
+});

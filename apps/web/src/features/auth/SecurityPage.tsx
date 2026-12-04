@@ -3,6 +3,7 @@ import { Button } from '@dozor/ui/button';
 import { Card, CardText } from '@dozor/ui/card';
 import { CodeInput } from '@dozor/ui/code-input';
 import { Field } from '@dozor/ui/field';
+import { QrCode } from '@dozor/ui/qr-code';
 import { Tag } from '@dozor/ui/tag';
 import { Check } from '@phosphor-icons/react/dist/ssr/Check';
 import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
@@ -13,9 +14,9 @@ import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
-import { useRef, useState, type FormEvent } from 'react';
+import { create } from 'qrcode';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { ErrorScreen, isApiError, queryKey, useActionKey, useSessionState, type QueryScope } from '../../app/public';
-import { QrCodeSvg } from './QrCodeSvg';
 import { messages } from './messages';
 import type { AuthSource, MfaSetupData } from './source';
 import { useAuthSource } from './useAuthSource';
@@ -44,6 +45,15 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
   });
 
   const [setupData, setSetupData] = useState<MfaSetupData | null>(null);
+  // Encoded here, drawn by the kit (one QR renderer for the app). A URL the encoder refuses shows no code: the key below is the fallback.
+  const qrModules = useMemo(() => {
+    if (setupData === null) return null;
+    try {
+      return create(setupData.otpauth_url, { errorCorrectionLevel: 'M' }).modules;
+    } catch {
+      return null;
+    }
+  }, [setupData]);
   const [setupLoading, setSetupLoading] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
 
@@ -250,7 +260,11 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
         <section className="auth-card-shell auth-card-shell-wide" aria-labelledby="setup-heading">
           <div className="auth-mfa-setup">
             <div className="auth-qr-col">
-              <QrCodeSvg value={setupData.otpauth_url} label={t('mfaQrAlt')} />
+              {qrModules !== null && (
+                <div className="auth-qr-box">
+                  <QrCode modules={qrModules} label={t('mfaQrAlt')} className="auth-qr-svg" />
+                </div>
+              )}
               <span className="dz-sr-only">{t('mfaSecretLabel')}</span>
               <code className="auth-mono">{formatSecretGroups(setupData.secret)}</code>
               <Button

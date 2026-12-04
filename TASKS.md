@@ -12,7 +12,7 @@
 | T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a9a325de45d74615e): core 1125/1125, lint, typecheck, check-diff OK; merged |  |
 | T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | 🔍 IN_REVIEW |  |  |
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
-| T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⬜ TODO |  |  |
+| T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 1 — Harness and preparation
 

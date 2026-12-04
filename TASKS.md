@@ -87,6 +87,7 @@
 | T-169 | secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159) | backend | T-023, T-159 | 🟡 IN_PROGRESS |  |  |
 | T-170 | Database: the extension meta-test nested-run timeout is configurable (DOZOR_IT_NESTED_TIMEOUT_MS) and the final gate reruns it on a quiet machine (found during T-023) | backend | T-023 | ⚙️ CONFIGURED | orchestrator review of the diff (DOZOR_IT_NESTED_TIMEOUT_MS feeds INTEGRATION_TIMEOUT_MS and run() default); merged 73be708; database tc and lint clean; the meta-test itself reruns in the final gate |  |
 | T-173 | Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limi… | backend | T-146 | ⬜ TODO |  |  |
+| T-174 | Web: a mutation refused with 429 rate_limited by the in-flight gate (refused before the body is read) is retried once after Retry-After with the same idempotency key (found during the T-146 review) | frontend | T-146 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

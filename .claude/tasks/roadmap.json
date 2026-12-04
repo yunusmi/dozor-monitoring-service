@@ -6174,6 +6174,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-174",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: a mutation refused with 429 rate_limited by the in-flight gate (refused before the body is read) is retried once after Retry-After with the same idempotency key (found during the T-146 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-146"
+      ],
+      "owns": [
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/app/api/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only 429 rate_limited is retried, once, honoring Retry-After",
+        "the same Idempotency-Key",
+        "other errors unchanged",
+        "keyIsSettled semantics unchanged",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

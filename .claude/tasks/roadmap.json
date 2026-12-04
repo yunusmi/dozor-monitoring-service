@@ -1235,7 +1235,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -5006,6 +5006,91 @@
         "readServerProblem starts with keyIsSettled from app/public, so any unknown outcome is checked before conflict/not_found/forbidden, tested",
         "DeleteDialog already-gone path closes before the refresh",
         "the restore test asserts the reload has not answered yet"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-143",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API: production bundle lists the modules (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/package.json",
+        "apps/api/build/**",
+        "apps/api/esbuild.config.*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
+        "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
+        "a test or build check fails when a module directory is missing from the bundle"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-144",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Contracts: endpoint descriptor carries the core action (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "packages/contracts/src/**",
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/access.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each endpoint descriptor declares its core action",
+        "RouteDefinition reads it from the descriptor",
+        "the start still fails when the derived role differs from minRole",
+        "existing routes and tests pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-145",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Database: re-export Op for modules, README audit diff line (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "packages/database/src/index.ts",
+        "packages/database/README.md",
+        "apps/api/src/app/pagination.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "@dozor/database re-exports Sequelize Op",
+        "apps/api pagination uses it instead of Symbol.for",
+        "the README no longer says audit diffs come from toJSON"
       ],
       "evidence": [],
       "review": null,

@@ -14,11 +14,13 @@ const LABEL_GAP = 56;
 const LABEL_CHARS = 10;
 /** A bar is never wider than this (viewBox units): a chart with a single point must not be one slab. */
 export const MAX_BAR_W = 24;
+/** The newest point may be a little ahead of the clock of the browser (clock skew): it is kept within this much. */
+export const SKEW_MS = 60_000;
 
 /** The points that belong to the chart: finite, inside the period, ONE per instant (the later one wins), in time order. */
 export function chartPoints(points: readonly MetricPoint[], fromMs: number, toMs: number): MetricPoint[] {
   const byTime = new Map<number, MetricPoint>();
-  for (const p of points) if (Number.isFinite(p.atMs) && p.atMs >= fromMs && p.atMs <= toMs) byTime.set(p.atMs, p);
+  for (const p of points) if (Number.isFinite(p.atMs) && p.atMs >= fromMs && p.atMs <= toMs + SKEW_MS) byTime.set(p.atMs, p);
   return [...byTime.values()].sort((a, b) => a.atMs - b.atMs);
 }
 const short = (v: string): string => (v.length > LABEL_CHARS ? `${v.slice(0, LABEL_CHARS - 1)}…` : v);

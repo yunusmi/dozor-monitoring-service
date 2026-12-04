@@ -48,9 +48,9 @@ const WEEK_MS = 7 * 86_400_000;
 
 /**
  * The instant `weeks` whole weeks after `ms` at the SAME local wall time of the zone (a clock change does not move it). When that wall time
- * does not exist (it falls in the skipped hour) the offset after the change is taken, so the result is the first real instant after the gap.
+ * does not exist (it falls in the skipped hour) the offset BEFORE the change is taken (read a day earlier: `wall` is not an instant), so the result is the first real instant after the gap.
  */
 export function addLocalWeeks(ms: number, weeks: number, timeZone: string): number {
   const wall = wallClockMs(ms, timeZone) + weeks * WEEK_MS;
-  return wallMsToInstant(wall, timeZone) ?? wall - zoneOffsetMs(wall, timeZone);
+  return wallMsToInstant(wall, timeZone) ?? wall - zoneOffsetMs(wall - 86_400_000, timeZone);
 }

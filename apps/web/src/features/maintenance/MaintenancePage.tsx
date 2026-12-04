@@ -121,7 +121,7 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
   const [notice, setNotice] = useState('');
 
   const zone = company?.timezone ?? 'UTC';
-  const rows = useMemo(() => list.data ?? [], [list.data]);
+  const rows = useMemo(() => list.data?.rows ?? [], [list.data]);
   const groups = useMemo(() => {
     const by: Record<Section, WindowRow[]> = { now: [], next: [], past: [] };
     for (const w of rows) by[sectionOf(occurrenceAt(w, clock, zone), clock)].push(w);
@@ -159,6 +159,7 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
       </div>
       <p className="dv-sub">{t('zoneNote', { zone: company?.timezone ?? 'UTC' })}</p>
       <p role="status" className="dz-sr-only mw-notice">{notice}</p>
+      {list.data?.truncated === true && <p role="status" className="dv-sub mw-truncated">{t('truncated')}</p>}
       {body}
       {dialog && (
         <MaintenanceDialog

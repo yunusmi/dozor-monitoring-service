@@ -29,9 +29,9 @@ const PAGE_LIMIT = 100;
 
 /**
  * Reads a cursor list of the API (`{items, next_cursor}`, packages/contracts/common/pagination). A row that does not read is
- * dropped; an answer that is not a page is an error. At most MAX_PAGES pages: a longer list is cut (the server paginates).
+ * dropped; an answer that is not a page is an error. At most MAX_PAGES pages: a longer list is cut (the server paginates) and `onCapped` is told.
  */
-export async function readPages<T>(api: Api, path: string, signal: AbortSignal, item: (raw: unknown) => T | null, query: Readonly<Record<string, string | number>> = {}): Promise<T[]> {
+export async function readPages<T>(api: Api, path: string, signal: AbortSignal, item: (raw: unknown) => T | null, query: Readonly<Record<string, string | number>> = {}, onCapped?: () => void): Promise<T[]> {
   const rows: T[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -49,6 +49,7 @@ export async function readPages<T>(api: Api, path: string, signal: AbortSignal, 
       if (row !== null) rows.push(row);
     }
     if (got.next === null) break;
+    if (page === MAX_PAGES - 1) onCapped?.();
     cursor = got.next;
   }
   return rows;

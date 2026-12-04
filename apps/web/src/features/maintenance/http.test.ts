@@ -45,9 +45,20 @@ describe('the HTTP source of X4 against the contract', () => {
       stored(4, '2026-09-01T01:00:00Z', 'daily'),
       { broken: true },
     ], next_cursor: null });
-    const rows = await createHttpMaintenanceSource(api).list(Date.parse('2026-11-03T00:00:00Z'), new AbortController().signal);
+    const { rows, truncated } = await createHttpMaintenanceSource(api).list(Date.parse('2026-11-03T00:00:00Z'), new AbortController().signal);
+    expect(truncated).toBe(false);
     expect(rows.map((r) => r.id)).toEqual([UUID(1), UUID(3)]);
     // no `from` is sent: the server would drop the weekly one too
     expect(calls[0]?.query?.['from']).toBeUndefined();
+  });
+
+  it('reads at most 20 pages and says the list is truncated when the server has more', async () => {
+    const { api, calls } = fakeApi({ items: [WINDOW], next_cursor: 'more' });
+    const list = await createHttpMaintenanceSource(api).list(0, new AbortController().signal);
+    expect(calls).toHaveLength(20);
+    expect(list.truncated).toBe(true);
+    // a list that ends exactly on the last page is not truncated
+    const last = fakeApi({ items: [WINDOW], next_cursor: null });
+    expect((await createHttpMaintenanceSource(last.api).list(0, new AbortController().signal)).truncated).toBe(false);
   });
 });

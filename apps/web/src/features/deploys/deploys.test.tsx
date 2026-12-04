@@ -266,6 +266,12 @@ describe('chart axes, labels and markup', () => {
     expect(within(await screen.findByRole('table', { name: 'Задержка и ошибки по времени' })).getAllByRole('row')).toHaveLength(2);
   });
 
+  it('a newest point a little ahead of the clock (skew) is kept, one far ahead is not', () => {
+    const p = (atMs: number) => ({ ...sampleMetrics('24h').points[0] as ReturnType<typeof sampleMetrics>['points'][number], atMs });
+    const from = FAKE_NOW - 86_400_000;
+    expect(chartPoints([p(FAKE_NOW + 30_000), p(FAKE_NOW + 120_000)], from, FAKE_NOW).map((x) => x.atMs)).toEqual([FAKE_NOW + 30_000]);
+  });
+
   it('two deploys with the same id are two marks without a key clash', async () => {
     const twin = [SAMPLE_DEPLOYS[0] as (typeof SAMPLE_DEPLOYS)[number], { ...(SAMPLE_DEPLOYS[0] as (typeof SAMPLE_DEPLOYS)[number]), atMs: FAKE_NOW - 3 * H }];
     await metrics(createFakeServiceOpsSource(twin));

@@ -1,12 +1,13 @@
 // SLO module: the budget math against core, the rules of an SLO, and the HTTP way through the foundation with an in-memory store.
 import { Module, type INestApplication } from '@nestjs/common';
 import { budgetMinutes, burnRate, errorBudgetFromCounts } from '@dozor/core/slo';
-import { Slo, SloBudget } from '@dozor/contracts/slo';
+import { Slo, SloBudget, SloSeries } from '@dozor/contracts/slo';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/index.ts';
-import { budgetWindows, type Counts, DAY_MS, HOUR_MS, sloBudget, targetMilliOf } from './budget.ts';
+import { type BucketCounts, bucketEdges, budgetEdges, budgetWindows, type Counts, DAY_MS, downOf, HOUR_MS, MINUTE_MS, seriesGridMs, sloBudget, sloSeries, targetMilliOf } from './budget.ts';
 import { SLO_STORE, SloController } from './module.ts';
 import { envFilterFor, sloFields, targetText } from './rules.ts';
+import type { BudgetWindows } from './budget.ts';
 import { type CheckRef, fastBuckets, type SliQuery, type SloFields, type SloStore, type StoredSlo } from './store.ts';
 import { type Answer, call, errorCode, fakeDatabase, ORG, startApi, type TestMember } from './test-support.ts';
 
@@ -20,7 +21,7 @@ const ENV_DEV = id(302);
 
 describe('budget numbers are those of core/slo', () => {
   it('99.5% over 30 days: budget 216 min, used and left from the counts, burn rates of core', () => {
-    const window: Counts = { good: 99_800, total: 100_000 };
+    const window: BucketCounts = { good: 99_800, total: 100_000, observedMin: 43_000 };
     const burn: [Counts, Counts] = [{ good: 90, total: 100 }, { good: 594, total: 600 }];
     const answer = sloBudget(99_500, 30, window, burn);
     const minutes = budgetMinutes(errorBudgetFromCounts({ targetMilli: 99_500, windowDays: 30, good: 99_800, total: 100_000 }));
@@ -31,26 +32,32 @@ describe('budget numbers are those of core/slo', () => {
     };
     expect(answer).toEqual({
       target: 99.5,
+      status: 'ok',
       budget_min: minutes.budgetMin,
       used_min: minutes.usedMin,
       left_pct: minutes.leftPct,
+      observed_min: 43_000,
       burn_rate_1h: rate(burn[0]),
       burn_rate_6h: rate(burn[1]),
     });
-    expect(answer?.budget_min).toBe(216);
-    expect(answer?.burn_rate_1h).toBe(20);
-    expect(answer?.burn_rate_6h).toBeCloseTo(2, 12);
+    expect(answer.budget_min).toBe(216);
+    expect(answer.burn_rate_1h).toBe(20);
+    expect(answer.burn_rate_6h).toBeCloseTo(2, 12);
     expect(SloBudget.safeParse(answer).success).toBe(true);
   });
 
-  it('no event in the window is no data (null), never a full budget; an empty burn window is 0', () => {
-    expect(sloBudget(99_900, 7, { good: 0, total: 0 }, [{ good: 1, total: 1 }, { good: 1, total: 1 }])).toBeNull();
-    const answer = sloBudget(99_900, 7, { good: 10, total: 10 }, [{ good: 0, total: 0 }, { good: 0, total: 0 }]);
-    expect(answer).toMatchObject({ left_pct: 100, used_min: 0, burn_rate_1h: 0, burn_rate_6h: 0 });
+  it('no event in the window is status no_data with null numbers, never a full budget; an empty burn window has a null rate, not 0', () => {
+    const none = sloBudget(99_900, 7, { good: 0, total: 0, observedMin: 0 }, [{ good: 0, total: 0 }, { good: 0, total: 0 }]);
+    expect(none).toEqual({ target: 99.9, status: 'no_data', budget_min: 10.08, used_min: null, left_pct: null, observed_min: 0, burn_rate_1h: null, burn_rate_6h: null });
+    expect(SloBudget.safeParse(none).success).toBe(true);
+    const answer = sloBudget(99_900, 7, { good: 10, total: 10, observedMin: 10 }, [{ good: 0, total: 0 }, { good: 0, total: 0 }]);
+    expect(answer).toMatchObject({ status: 'ok', left_pct: 100, used_min: 0, observed_min: 10, burn_rate_1h: null, burn_rate_6h: null });
+    // a burn window of good events only is a rate of 0, which is not "no data"
+    expect(sloBudget(99_900, 7, { good: 10, total: 10, observedMin: 10 }, [{ good: 5, total: 5 }, { good: 5, total: 5 }]).burn_rate_1h).toBe(0);
   });
 
   it('an exhausted budget leaves 0 and keeps the overspend in used_min', () => {
-    const answer = sloBudget(99_000, 1, { good: 50, total: 100 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]);
+    const answer = sloBudget(99_000, 1, { good: 50, total: 100, observedMin: 100 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]);
     expect(answer).toMatchObject({ left_pct: 0, budget_min: 14.4, used_min: 720, burn_rate_1h: 100 });
   });
 
@@ -70,6 +77,56 @@ describe('budget numbers are those of core/slo', () => {
     expect(w.fromMs).toBe(Date.UTC(2026, 10, 4, 13));
     expect(w.toMs - w.fromMs).toBeLessThanOrEqual(30 * DAY_MS);
     expect(30 * DAY_MS - (w.toMs - w.fromMs)).toBeLessThan(HOUR_MS);
+    // observed minutes at minute precision for the last 29 days (a whole hour), at hour precision before
+    expect(w.minuteFromMs).toBe(Date.UTC(2026, 10, 5, 13));
+    expect(budgetWindows(now, 7).minuteFromMs).toBe(budgetWindows(now, 7).fromMs);
+  });
+
+  it('buckets: whole hours for up to 7 days, UTC days for longer windows, then the hour in progress; the budget has two', () => {
+    const now = Date.UTC(2026, 11, 4, 12, 34, 56);
+    const week = budgetWindows(now, 7);
+    const hours = bucketEdges(week, seriesGridMs(7));
+    expect(hours[0]).toBe(week.fromMs);
+    expect(hours.at(-1)).toBe(week.toMs);
+    expect(hours).toHaveLength(7 * 24 + 1);
+    const month = budgetWindows(now, 30);
+    const days = bucketEdges(month, seriesGridMs(30));
+    expect(days.slice(0, 3)).toEqual([month.fromMs, Date.UTC(2026, 10, 5), Date.UTC(2026, 10, 6)]);
+    expect(days.slice(-3)).toEqual([Date.UTC(2026, 11, 4), month.hourlyToMs, month.toMs]);
+    expect(days).toHaveLength(33);
+    expect(budgetEdges(month)).toEqual([month.fromMs, month.hourlyToMs, month.toMs]);
+    // at a whole hour there is no hour in progress
+    const whole = budgetWindows(Date.UTC(2026, 11, 4, 12), 30);
+    expect(budgetEdges(whole)).toEqual([whole.fromMs, whole.hourlyToMs]);
+    expect(bucketEdges(whole, DAY_MS).at(-1)).toBe(whole.hourlyToMs);
+    const year = bucketEdges(budgetWindows(now, 400), seriesGridMs(400));
+    expect(year.length - 1).toBeLessThanOrEqual(402);
+  });
+
+  it('series: consecutive buckets from now - window, the part before the first whole hour unobserved, down time never above observed', () => {
+    const now = Date.UTC(2026, 11, 4, 12, 34, 56);
+    const w = budgetWindows(now, 30);
+    const edges = bucketEdges(w, DAY_MS);
+    const buckets: BucketCounts[] = edges.slice(1).map(() => ({ good: 0, total: 0, observedMin: 0 }));
+    buckets[1] = { good: 990, total: 1000, observedMin: 1440 };
+    buckets[2] = { good: 0, total: 5, observedMin: 5 };
+    const answer = sloSeries(99_500, 30, w, edges, buckets, [HOUR_MS, 6 * HOUR_MS, 72 * HOUR_MS], [{ good: 9, total: 10 }, { good: 0, total: 0 }, { good: 100, total: 100 }]);
+    expect(SloSeries.safeParse(answer).success).toBe(true);
+    expect(answer.now).toBe(new Date(w.toMs).toISOString());
+    const first = answer.buckets[0];
+    expect(first).toEqual({ start: new Date(w.toMs - 30 * DAY_MS).toISOString(), end: new Date(w.fromMs).toISOString(), down_ms: 0, observed_ms: 0 });
+    for (let i = 1; i < answer.buckets.length; i++) expect(answer.buckets[i]?.start).toBe(answer.buckets[i - 1]?.end);
+    expect(answer.buckets.at(-1)?.end).toBe(answer.now);
+    expect(answer.buckets[2]).toMatchObject({ observed_ms: DAY_MS, down_ms: DAY_MS / 100 });
+    expect(answer.buckets[3]).toMatchObject({ observed_ms: 5 * MINUTE_MS, down_ms: 5 * MINUTE_MS });
+    expect(answer.windows).toEqual([
+      { window_ms: HOUR_MS, bad: 1, total: 10, burn_rate: 20 },
+      { window_ms: 6 * HOUR_MS, bad: 0, total: 0, burn_rate: null },
+      { window_ms: 72 * HOUR_MS, bad: 0, total: 100, burn_rate: 0 },
+    ]);
+    expect(downOf(0, { good: 0, total: 3 })).toBe(0);
+    expect(downOf(60_000, { good: 0, total: 0 })).toBe(0);
+    expect(() => sloSeries(99_500, 30, w, edges, buckets.slice(1), [], [])).toThrow(RangeError);
   });
 
   it('latency: the histogram buckets wholly below the threshold', () => {
@@ -147,9 +204,11 @@ describe('rules of an SLO', () => {
 /** An in-memory SloStore: SLOs in an array, fixed counts, the last SLI query kept. */
 class MemoryStore implements SloStore {
   slos: StoredSlo[] = [];
-  window: Counts = { good: 0, total: 0 };
-  burn: [Counts, Counts] = [{ good: 0, total: 0 }, { good: 0, total: 0 }];
+  window: BucketCounts = { good: 0, total: 0, observedMin: 0 };
+  burn: Counts[] = [{ good: 0, total: 0 }, { good: 0, total: 0 }, { good: 0, total: 0 }];
   lastQuery: SliQuery | null = null;
+  lastEdges: readonly number[] = [];
+  lastWindows: readonly number[] = [];
   readonly services = [SVC_A, SVC_B];
   readonly checkRows: CheckRef[] = [
     { id: CHECK_A, serviceId: SVC_A, envIds: null },
@@ -192,12 +251,15 @@ class MemoryStore implements SloStore {
       [SVC_B, [ENV_DEV]],
     ]));
   }
-  windowCounts(_t: unknown, q: SliQuery): Promise<Counts> {
+  /** The whole window in the first bucket, nothing in the others. */
+  windowCounts(_t: unknown, q: SliQuery, _w: BudgetWindows, edges: readonly number[]): Promise<BucketCounts[]> {
     this.lastQuery = q;
-    return Promise.resolve(this.window);
+    this.lastEdges = edges;
+    return Promise.resolve(edges.slice(1).map((_, i) => (i === 0 ? this.window : { good: 0, total: 0, observedMin: 0 })));
   }
-  burnCounts(): Promise<[Counts, Counts]> {
-    return Promise.resolve(this.burn);
+  burnCounts(_t: unknown, _q: SliQuery, _toMs: number, windowsMs: readonly number[]): Promise<Counts[]> {
+    this.lastWindows = windowsMs;
+    return Promise.resolve(this.burn.slice(0, windowsMs.length));
   }
 }
 
@@ -230,7 +292,7 @@ describe('HTTP: /api/v1/slos', () => {
     await app.close();
   });
   beforeEach(() => {
-    store.window = { good: 0, total: 0 };
+    store.window = { good: 0, total: 0, observedMin: 0 };
   });
 
   const create = (user: string, body: unknown): Promise<Answer> => call(base, '/api/v1/slos', { method: 'POST', user, body });
@@ -289,22 +351,27 @@ describe('HTTP: /api/v1/slos', () => {
     expect(errorCode(await call(base, `/api/v1/slos/${sloId}`, { method: 'PATCH', user: LIMITED, body: { name: 'x' } }))).toBe('env_scope_denied');
   });
 
-  it('budget: the numbers of core; no data is 409 invalid_state, not a full budget', async () => {
+  it('budget: the numbers of core; no data is status no_data with null numbers, not a full budget and not an error', async () => {
     const created = await create(ENGINEER, body);
     const path = `/api/v1/slos/${String(created.body['id'])}/budget`;
-    expect(errorCode(await call(base, path, { user: VIEWER }))).toBe('invalid_state');
-    store.window = { good: 99_800, total: 100_000 };
+    store.burn = [{ good: 0, total: 0 }, { good: 0, total: 0 }];
+    const empty = await call(base, path, { user: VIEWER });
+    expect(empty).toMatchObject({ status: 200, body: { status: 'no_data', used_min: null, left_pct: null, observed_min: 0, burn_rate_1h: null } });
+    store.window = { good: 99_800, total: 100_000, observedMin: 40_000 };
     store.burn = [{ good: 90, total: 100 }, { good: 600, total: 600 }];
     const answer = await call(base, path, { user: VIEWER });
     expect(answer.status).toBe(200);
-    expect(answer.body).toEqual(sloBudget(99_500, 30, store.window, store.burn));
+    expect(answer.body).toEqual(sloBudget(99_500, 30, store.window, [{ good: 90, total: 100 }, { good: 600, total: 600 }]));
+    expect(answer.body['observed_min']).toBe(40_000);
+    expect(store.lastWindows).toEqual([HOUR_MS, 6 * HOUR_MS]);
+    expect(store.lastEdges).toEqual(budgetEdges(budgetWindows(now.getTime(), 30)));
     expect(store.lastQuery).toEqual({ kind: 'availability', checkIds: [CHECK_A], envs: null, thresholdMs: null });
     expect(errorCode(await call(base, `/api/v1/slos/${id(997)}/budget`, { user: VIEWER }))).toBe('not_found');
   });
 
   it('budget of a limited member counts only their environments', async () => {
     const created = await create(ENGINEER, { ...body, service_ids: [SVC_A, SVC_B], sli: { kind: 'latency', check_ids: [CHECK_A, CHECK_B], threshold_ms: 300 } });
-    store.window = { good: 9, total: 10 };
+    store.window = { good: 9, total: 10, observedMin: 10 };
     const answer = await call(base, `/api/v1/slos/${String(created.body['id'])}/budget`, { user: LIMITED });
     expect(answer.status).toBe(200);
     expect(store.lastQuery).toEqual({
@@ -318,8 +385,39 @@ describe('HTTP: /api/v1/slos', () => {
     });
   });
 
+  it('series: buckets and the 1 h / 6 h / 3 d windows of the contract, for a limited member from their environments only', async () => {
+    const created = await create(ENGINEER, { ...body, window_days: 7 });
+    const path = `/api/v1/slos/${String(created.body['id'])}/series`;
+    store.window = { good: 990, total: 1000, observedMin: 50 };
+    store.burn = [{ good: 9, total: 10 }, { good: 0, total: 0 }, { good: 50, total: 50 }];
+    const answer = await call(base, path, { user: LIMITED });
+    expect(answer.status).toBe(200);
+    const series = SloSeries.parse(answer.body);
+    expect(series.now).toBe('2026-12-04T12:00:00.000Z');
+    expect(series.buckets).toHaveLength(7 * 24);
+    expect(series.buckets[0]).toMatchObject({ start: '2026-11-27T12:00:00.000Z', observed_ms: 50 * MINUTE_MS, down_ms: 50 * MINUTE_MS * 0.01 });
+    expect(series.windows.map((w) => [w.window_ms, w.burn_rate])).toEqual([[HOUR_MS, 20], [6 * HOUR_MS, null], [72 * HOUR_MS, 0]]);
+    expect(store.lastQuery?.envs).toEqual(new Map([[CHECK_A, [ENV_DEV]]]));
+    expect(errorCode(await call(base, `/api/v1/slos/${id(996)}/series`, { user: VIEWER }))).toBe('not_found');
+    expect(errorCode(await call(base, path, { user: GONE }))).toBe('env_scope_denied');
+  });
+
+  it('a latency threshold above 10 000 ms is refused by the contract; a stored one gives no number (409), never a wrong one', async () => {
+    const latency = (threshold: number) => ({ ...body, sli: { kind: 'latency', check_ids: [CHECK_A], threshold_ms: threshold } });
+    expect((await create(ENGINEER, latency(10_000))).status).toBe(201);
+    expect(await create(ENGINEER, latency(10_001))).toMatchObject({ status: 400, body: { error: { field: 'body.sli.threshold_ms' } } });
+    const legacy: StoredSlo = { id: id(5), name: 'legacy', serviceIds: [SVC_A], sli: { kind: 'latency', check_ids: [CHECK_A], threshold_ms: 20_000 }, target: '99.000', windowDays: 30, createdAt: new Date(0) };
+    store.slos.push(legacy);
+    expect(errorCode(await call(base, `/api/v1/slos/${legacy.id}/budget`, { user: VIEWER }))).toBe('invalid_state');
+    expect(errorCode(await call(base, `/api/v1/slos/${legacy.id}/series`, { user: VIEWER }))).toBe('invalid_state');
+    // it still reads in the list, so it can be changed
+    const listed = await call(base, '/api/v1/slos?limit=100', { user: VIEWER });
+    expect((listed.body['items'] as { id: string }[]).some((s) => s.id === legacy.id)).toBe(true);
+  });
+
   it('an API token is not let in (the contract allows sessions only)', async () => {
     const token = { kind: 'token', tokenId: id(50), orgId: ORG, scopes: ['metrics:read'], envScope: null };
     expect((await call(base, '/api/v1/slos', { token: token as never })).status).toBe(401);
+    expect((await call(base, `/api/v1/slos/${id(5)}/series`, { token: token as never })).status).toBe(401);
   });
 });

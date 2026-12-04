@@ -6,7 +6,7 @@
 // no grant to dozor_app): each view itself keeps only the rows of app.org_id, so the statements on them carry no org_id predicate.
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiModels, Cursor } from '../../app/index.ts';
-import { BURN_WINDOWS_MS, type BudgetWindows, type Counts } from './budget.ts';
+import type { BucketCounts, BudgetWindows, Counts } from './budget.ts';
 
 export type Tenant = TenantScope<ApiModels>;
 
@@ -55,10 +55,13 @@ export interface SloStore {
   companyEnvIds(t: Tenant): Promise<string[]>;
   /** Environments of each service (disabled ones too); a service without any is missing from the map. */
   serviceEnvIds(t: Tenant, serviceIds: readonly string[]): Promise<Map<string, string[]>>;
-  /** Counts of the SLI over the SLO window. */
-  windowCounts(t: Tenant, q: SliQuery, w: BudgetWindows): Promise<Counts>;
-  /** Counts of the SLI over each window of BURN_WINDOWS_MS that ends at `toMs`, in that order. */
-  burnCounts(t: Tenant, q: SliQuery, toMs: number): Promise<[Counts, Counts]>;
+  /**
+   * Counts and observed minutes of the SLI in each bucket [edges[i], edges[i + 1]) of the SLO window, in order. `edges` start at
+   * `w.fromMs`, are whole hours up to `w.hourlyToMs` and may end with `w.toMs` (the hour in progress).
+   */
+  windowCounts(t: Tenant, q: SliQuery, w: BudgetWindows, edges: readonly number[]): Promise<BucketCounts[]>;
+  /** Counts of the SLI over each look-back window of `windowsMs` (at most 7 days) that ends at `toMs`, in that order. */
+  burnCounts(t: Tenant, q: SliQuery, toMs: number, windowsMs: readonly number[]): Promise<Counts[]>;
 }
 
 const SLO_COLUMNS = 'id, name, to_jsonb(service_ids) AS service_ids, sli, target::text AS target, window_days, created_at';
@@ -117,9 +120,8 @@ function resultFilter(q: SliQuery, params: unknown[]): string {
 
 /**
  * Leading elements of `histogram(latency_ms, 0, 10000, 100)` that hold only values below the threshold (1: below 0, 2: [0, 100) ...).
- * Exact for a threshold on the 100 ms grid up to 10 000 ms. Otherwise the bucket with the threshold inside counts as slow, and ABOVE
- * 10 000 ms every latency of 10 s or more (the last element) counts as slow even when it is below the threshold: the budget of such an
- * SLO is too pessimistic for its whole hours. A cap in the contract or a fallback to the raw results is T-153 (see README.md).
+ * Exact for a threshold on the 100 ms grid up to 10 000 ms; otherwise the bucket with the threshold inside counts as slow. A threshold
+ * above 10 000 ms cannot be counted from the histogram: the contract caps it (T-153) and the controller refuses a stored one.
  */
 export function fastBuckets(thresholdMs: number): number {
   return Math.min(Math.floor(thresholdMs / 100), 100) + 1;
@@ -129,6 +131,9 @@ function threshold(q: SliQuery): number {
   if (q.kind !== 'latency' || q.thresholdMs === null) throw new StoredDataError('a latency SLI without a threshold');
   return q.thresholdMs;
 }
+
+/** The longest look-back window read from the minute aggregate or the raw results (both kept 30 days). */
+const MAX_BURN_WINDOW_MS = 7 * 86_400_000;
 
 export const sqlSloStore: SloStore = {
   async page(t, after, limit) {
@@ -191,56 +196,92 @@ export const sqlSloStore: SloStore = {
     return map;
   },
 
-  async windowCounts(t, q, w) {
-    if (q.checkIds.length === 0) return { good: 0, total: 0 };
-    const params: unknown[] = [new Date(w.fromMs), new Date(w.hourlyToMs), new Date(w.toMs)];
+  async windowCounts(t, q, w, edges) {
+    const zero = (): BucketCounts[] => edges.slice(1).map(() => ({ good: 0, total: 0, observedMin: 0 }));
+    if (q.checkIds.length === 0 || edges.length < 2) return zero();
+    // $1 the edges (width_bucket: i for edges[i - 1] <= time < edges[i]), $2 fromMs, $3 hourlyToMs, $4 toMs, $5 minuteFromMs.
+    const params: unknown[] = [edges.map((ms) => new Date(ms)), new Date(w.fromMs), new Date(w.hourlyToMs), new Date(w.toMs), new Date(w.minuteFromMs)];
     const filter = resultFilter(q, params);
-    let sql: string;
+    let counts: string;
+    // An aggregate row with an event of the SLI: availability ok or fail, latency a measured latency.
+    let event: string;
     if (q.kind === 'availability') {
-      sql = `SELECT coalesce(sum(total - failed - no_data), 0)::text AS good, coalesce(sum(total - no_data), 0)::text AS total FROM (
-               SELECT total, failed, no_data FROM check_results_1h_of_org WHERE ${filter} AND bucket >= $1 AND bucket < $2
-               UNION ALL
-               SELECT total, failed, no_data FROM check_results_1m_of_org WHERE ${filter} AND bucket >= $2 AND bucket < $3
-             ) AS counted`;
+      event = 'total > no_data';
+      counts = `SELECT width_bucket(bucket, $1::timestamptz[]) AS i, total - failed - no_data AS good, total - no_data AS total
+                  FROM check_results_1h_of_org WHERE ${filter} AND bucket >= $2 AND bucket < $3
+                UNION ALL
+                SELECT width_bucket(bucket, $1::timestamptz[]), total - failed - no_data, total - no_data
+                  FROM check_results_1m_of_org WHERE ${filter} AND bucket >= $3 AND bucket < $4`;
     } else {
-      // Whole hours from the hourly histogram (buckets of 100 ms up to 10 s: exact for a threshold on that grid, otherwise the bucket
-      // with the threshold inside counts as slow; above 10 000 ms every latency of 10 s or more counts as slow, T-153), the hour in
-      // progress from the raw results (exact).
+      event = 'latency_count > 0';
+      // Whole hours from the hourly histogram (exact for a threshold on the 100 ms grid up to 10 000 ms, the cap of the contract;
+      // otherwise the bucket with the threshold inside counts as slow), the hour in progress from the raw results (exact).
       params.push(fastBuckets(threshold(q)), threshold(q));
       const fast = params.length - 1;
-      sql = `SELECT coalesce(sum(good), 0)::text AS good, coalesce(sum(total), 0)::text AS total FROM (
-               SELECT (SELECT coalesce(sum(x), 0) FROM unnest(h.latency_histogram[1:$${fast}]) AS x) AS good, h.latency_count AS total
-                 FROM check_results_1h_of_org AS h WHERE ${filter} AND h.bucket >= $1 AND h.bucket < $2
-               UNION ALL
-               SELECT (count(*) FILTER (WHERE latency_ms < $${fast + 1})), count(latency_ms)
-                 FROM check_results_of_org WHERE ${filter} AND time >= $2 AND time < $3
-             ) AS counted`;
+      counts = `SELECT width_bucket(h.bucket, $1::timestamptz[]) AS i,
+                       (SELECT coalesce(sum(x), 0) FROM unnest(h.latency_histogram[1:$${fast}]) AS x) AS good, h.latency_count AS total
+                  FROM check_results_1h_of_org AS h WHERE ${filter} AND h.bucket >= $2 AND h.bucket < $3
+                UNION ALL
+                SELECT width_bucket($3::timestamptz, $1::timestamptz[]), count(*) FILTER (WHERE latency_ms < $${fast + 1}), count(latency_ms)
+                  FROM check_results_of_org WHERE ${filter} AND time >= $3 AND time < $4 HAVING count(*) > 0`;
     }
-    return countsOf((await t.query(sql, params))[0], 'good', 'total');
+    // Minutes with an event: 60 per distinct hour of the hourly aggregate before $5, distinct minutes of the minute aggregate from $5 on.
+    const observed = `SELECT width_bucket(bucket, $1::timestamptz[]) AS i, 60 * count(DISTINCT bucket) AS minutes
+                        FROM check_results_1h_of_org WHERE ${filter} AND bucket >= $2 AND bucket < $5 AND ${event} GROUP BY 1
+                      UNION ALL
+                      SELECT width_bucket(bucket, $1::timestamptz[]), count(DISTINCT bucket)
+                        FROM check_results_1m_of_org WHERE ${filter} AND bucket >= $5 AND bucket < $4 AND ${event} GROUP BY 1`;
+    const rows = await t.query(
+      `SELECT i, coalesce(sum(good), 0)::text AS good, coalesce(sum(total), 0)::text AS total, coalesce(sum(minutes), 0)::text AS minutes FROM (
+         SELECT i, good, total, 0 AS minutes FROM (${counts}) AS c
+         UNION ALL
+         SELECT i, 0, 0, minutes FROM (${observed}) AS o
+       ) AS counted GROUP BY i`,
+      params,
+    );
+    const out = zero();
+    for (const row of rows) {
+      const i = toCount(row['i']);
+      // width_bucket: 0 before the first edge, edges.length from the last one on; the conditions keep the rows inside, this is a guard.
+      if (i < 1 || i > out.length) throw new StoredDataError('a result outside the buckets of the window');
+      out[i - 1] = { ...countsOf(row, 'good', 'total'), observedMin: toCount(row['minutes']) };
+    }
+    return out;
   },
 
-  async burnCounts(t, q, toMs) {
-    if (q.checkIds.length === 0) return [{ good: 0, total: 0 }, { good: 0, total: 0 }];
-    const [short, long] = BURN_WINDOWS_MS;
-    const params: unknown[] = [new Date(toMs - short), new Date(toMs - long), new Date(toMs)];
+  async burnCounts(t, q, toMs, windowsMs) {
+    const zero = (): Counts[] => windowsMs.map(() => ({ good: 0, total: 0 }));
+    if (windowsMs.length === 0) return [];
+    const longest = Math.max(...windowsMs);
+    if (!windowsMs.every((ms) => Number.isSafeInteger(ms) && ms > 0) || longest > MAX_BURN_WINDOW_MS) throw new RangeError('burn windows: bad input');
+    if (q.checkIds.length === 0) return zero();
+    // $1 the start of the longest window, $2 toMs, then the start of each window.
+    const params: unknown[] = [new Date(toMs - longest), new Date(toMs)];
+    const starts = windowsMs.map((ms) => {
+      params.push(new Date(toMs - ms));
+      return `$${params.length}`;
+    });
     const filter = resultFilter(q, params);
-    let sql: string;
+    let columns: string[];
+    let from: string;
     if (q.kind === 'availability') {
-      sql = `SELECT coalesce(sum(total - failed - no_data) FILTER (WHERE bucket >= $1), 0)::text AS good_short,
-                    coalesce(sum(total - no_data) FILTER (WHERE bucket >= $1), 0)::text AS total_short,
-                    coalesce(sum(total - failed - no_data), 0)::text AS good_long,
-                    coalesce(sum(total - no_data), 0)::text AS total_long
-               FROM check_results_1m_of_org WHERE ${filter} AND bucket >= $2 AND bucket < $3`;
+      columns = starts.map(
+        (at, k) =>
+          `coalesce(sum(total - failed - no_data) FILTER (WHERE bucket >= ${at}), 0)::text AS good_${k}, ` +
+          `coalesce(sum(total - no_data) FILTER (WHERE bucket >= ${at}), 0)::text AS total_${k}`,
+      );
+      from = `check_results_1m_of_org WHERE ${filter} AND bucket >= $1 AND bucket < $2`;
     } else {
       params.push(threshold(q));
       const limit = params.length;
-      sql = `SELECT (count(*) FILTER (WHERE latency_ms < $${limit} AND time >= $1))::text AS good_short,
-                    (count(latency_ms) FILTER (WHERE time >= $1))::text AS total_short,
-                    (count(*) FILTER (WHERE latency_ms < $${limit}))::text AS good_long,
-                    count(latency_ms)::text AS total_long
-               FROM check_results_of_org WHERE ${filter} AND time >= $2 AND time < $3`;
+      columns = starts.map(
+        (at, k) =>
+          `(count(*) FILTER (WHERE latency_ms < $${limit} AND time >= ${at}))::text AS good_${k}, ` +
+          `(count(latency_ms) FILTER (WHERE time >= ${at}))::text AS total_${k}`,
+      );
+      from = `check_results_of_org WHERE ${filter} AND time >= $1 AND time < $2`;
     }
-    const row = (await t.query(sql, params))[0];
-    return [countsOf(row, 'good_short', 'total_short'), countsOf(row, 'good_long', 'total_long')];
+    const row = (await t.query(`SELECT ${columns.join(', ')} FROM ${from}`, params))[0];
+    return windowsMs.map((_, k) => countsOf(row, `good_${k}`, `total_${k}`));
   },
 };

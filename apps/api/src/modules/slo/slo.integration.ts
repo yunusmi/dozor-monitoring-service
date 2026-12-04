@@ -11,6 +11,8 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as analyticsModule } from '../analytics/module.ts';
 import { analyticsOf } from '../analytics/compute.ts';
+import { AnalyticsRecords } from '@dozor/contracts/analytics';
+import { SloSeries } from '@dozor/contracts/slo';
 import { budgetWindows, sloBudget } from './budget.ts';
 import { apiModule as sloModule } from './module.ts';
 
@@ -49,11 +51,25 @@ async function call(path: string, user: Person, init: { method?: string; body?: 
 }
 
 type Outcome = 'ok' | 'fail' | 'no_data';
+/** Every result written, to count the minutes with an event the way the store must. */
+const written: { check: string; env: string; ms: number; outcome: Outcome; latencyMs: number | null }[] = [];
+/** Distinct minutes of the results of `checks` (in `envs`) with an event of the SLI before the last whole minute. */
+function observedMinutes(checks: readonly string[], envs: readonly string[], kind: 'availability' | 'latency'): number {
+  const toMs = Math.floor(now.getTime() / MIN) * MIN;
+  const minutes = new Set<number>();
+  for (const r of written) {
+    const event = kind === 'availability' ? r.outcome !== 'no_data' : r.latencyMs !== null;
+    if (event && checks.includes(r.check) && envs.includes(r.env) && r.ms < toMs) minutes.add(Math.floor(r.ms / MIN));
+  }
+  return minutes.size;
+}
+
 /** `n` results of a check, `agoMin` minutes before `now`, one per second. */
 async function results(check: string, env: string, agoMin: number, n: number, outcome: Outcome, latencyMs: number | null = 100): Promise<void> {
   await db.tenant(a.orgId, async (scope) => {
     const start = now.getTime() - agoMin * MIN;
     const times = Array.from({ length: n }, (_, i) => new Date(start + i * 1000));
+    for (const time of times) written.push({ check, env, ms: time.getTime(), outcome, latencyMs });
     await scope.query(
       `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, outcome, latency_ms)
        SELECT t, $1, $2, $3, 'fra', $4, $5 FROM unnest($6::timestamptz[]) AS t`,
@@ -148,14 +164,37 @@ describe('SLOs in the database', () => {
     const answer = await call(`/api/v1/slos/${sloId}/budget`, owner);
     expect(answer.status).toBe(200);
     expect(budgetWindows(now.getTime(), 30).fromMs).toBeLessThan(now.getTime() - 3 * 24 * 60 * MIN);
-    // the window: 195 good of 210 (no_data is no event); 1 h and 6 h: 95 of 110
-    expect(answer.body).toEqual(sloBudget(99_500, 30, { good: 195, total: 210 }, [{ good: 95, total: 110 }, { good: 95, total: 110 }]));
+    // the window: 195 good of 210 (no_data is no event); 1 h and 6 h: 95 of 110; minutes with an ok or a failed result
+    const observedMin = observedMinutes([checkId], [a.envId, devEnv], 'availability');
+    expect(observedMin).toBeGreaterThanOrEqual(5);
+    expect(answer.body).toEqual(sloBudget(99_500, 30, { good: 195, total: 210, observedMin }, [{ good: 95, total: 110 }, { good: 95, total: 110 }]));
+  });
+
+  it('series: daily buckets of the window and the 1 h / 6 h / 3 d windows, the same counts as the budget', async () => {
+    const answer = await call(`/api/v1/slos/${sloId}/series`, owner);
+    expect(answer.status).toBe(200);
+    const series = SloSeries.parse(answer.body);
+    const w = budgetWindows(now.getTime(), 30);
+    expect(series.now).toBe(new Date(w.toMs).toISOString());
+    expect(Date.parse(series.buckets[0]?.start ?? '')).toBe(w.toMs - 30 * 24 * 60 * MIN);
+    expect(series.buckets.at(-1)?.end).toBe(series.now);
+    for (let i = 1; i < series.buckets.length; i++) expect(series.buckets[i]?.start).toBe(series.buckets[i - 1]?.end);
+    const observed = series.buckets.reduce((sum, b) => sum + b.observed_ms, 0);
+    expect(observed).toBe(observedMinutes([checkId], [a.envId, devEnv], 'availability') * MIN);
+    for (const b of series.buckets) expect(b.down_ms).toBeLessThanOrEqual(b.observed_ms);
+    // 1 h and 6 h: 15 bad of 110; 3 d (72 h) also takes the 100 ok of three days ago only when they are inside it
+    expect(series.windows.slice(0, 2).map((x) => [x.bad, x.total])).toEqual([[15, 110], [15, 110]]);
+    expect(series.windows[2]?.window_ms).toBe(72 * 60 * MIN);
+    expect(series.windows[2]?.bad).toBe(15);
   });
 
   it('a member limited to development counts development only', async () => {
     const answer = await call(`/api/v1/slos/${sloId}/budget`, devOnly);
     expect(answer.status).toBe(200);
-    expect(answer.body).toEqual(sloBudget(99_500, 30, { good: 0, total: 10 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]));
+    const observedMin = observedMinutes([checkId], [devEnv], 'availability');
+    expect(answer.body).toEqual(sloBudget(99_500, 30, { good: 0, total: 10, observedMin }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]));
+    const series = SloSeries.parse((await call(`/api/v1/slos/${sloId}/series`, devOnly)).body);
+    expect(series.buckets.reduce((sum, b) => sum + b.observed_ms, 0)).toBe(observedMin * MIN);
   });
 
   it('latency: the hourly histogram for whole hours, raw results for the hour in progress', async () => {
@@ -165,17 +204,26 @@ describe('SLOs in the database', () => {
     });
     expect(created.status).toBe(201);
     const answer = await call(`/api/v1/slos/${String(created.body['id'])}/budget`, owner);
-    expect(answer.body).toEqual(sloBudget(90_000, 7, { good: 50, total: 60 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]));
+    const observedMin = observedMinutes([otherCheck], [a.envId, devEnv], 'latency');
+    expect(answer.body).toEqual(sloBudget(90_000, 7, { good: 50, total: 60, observedMin }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]));
+    // a window of 7 days is drawn by hours
+    const series = SloSeries.parse((await call(`/api/v1/slos/${String(created.body['id'])}/series`, owner)).body);
+    expect(series.buckets.length).toBeGreaterThanOrEqual(7 * 24);
+    expect(series.buckets.reduce((sum, b) => sum + b.observed_ms, 0)).toBe(observedMin * MIN);
+    expect(series.windows[0]).toMatchObject({ bad: 10, total: 10 });
   });
 
-  it('an SLO without data in its window is invalid_state', async () => {
+  it('an SLO without data in its window is status no_data with null numbers, never a full budget', async () => {
     const created = await call('/api/v1/slos', owner, {
       method: 'POST',
       body: { name: 'quiet', service_ids: [serviceId], sli: { kind: 'latency', check_ids: [checkId], threshold_ms: 300 }, target: 99, window_days: 1 },
     });
     await db.tenant(a.orgId, (scope) => scope.query('UPDATE slos SET sli = $2::jsonb WHERE id = $1', [created.body['id'], JSON.stringify({ kind: 'availability', check_ids: [uuidv7()] })]));
     const answer = await call(`/api/v1/slos/${String(created.body['id'])}/budget`, owner);
-    expect(answer).toMatchObject({ status: 409, body: { error: { code: 'invalid_state' } } });
+    expect(answer).toMatchObject({ status: 200, body: { status: 'no_data', used_min: null, left_pct: null, observed_min: 0, burn_rate_1h: null, burn_rate_6h: null } });
+    const series = SloSeries.parse((await call(`/api/v1/slos/${String(created.body['id'])}/series`, owner)).body);
+    expect(series.buckets.every((b) => b.observed_ms === 0 && b.down_ms === 0)).toBe(true);
+    expect(series.windows.every((x) => x.total === 0 && x.burn_rate === null)).toBe(true);
   });
 });
 
@@ -183,6 +231,7 @@ describe('analytics in the database', () => {
   it('incidents and grouped alerts of the period, through core', async () => {
     const at = (agoMin: number): Date => new Date(now.getTime() - agoMin * MIN);
     const ids: [string, string, string] = [uuidv7(), uuidv7(), uuidv7()];
+    const devIncident = uuidv7();
     await db.tenant(a.orgId, async (scope) => {
       const insert = (id: string, number: number, started: Date, extra: { acked?: Date; resolved?: Date; grouped?: string; root?: string }) =>
         scope.query(
@@ -198,19 +247,49 @@ describe('analytics in the database', () => {
       for (const [i, id] of ids.entries()) {
         await scope.query('INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at) VALUES ($1, $2, $3, $4, $4)', [a.orgId, id, checkId, at(100 - i)]);
       }
+      // One incident of development, with its alert of the other check.
+      await scope.query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, severity, status, title, started_at, escalation_policy_snapshot)
+         VALUES ($1, $2, 4, 'check', $3, $4, 'warning', 'triggered', 'slow', $5, '{}'::jsonb)`,
+        [a.orgId, devIncident, devEnv, otherCheck, at(30)],
+      );
+      await scope.query('INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at) VALUES ($1, $2, $3, $4, $4)', [a.orgId, devIncident, otherCheck, at(30)]);
     });
     const answer = await call('/api/v1/analytics?period=1d', owner);
     expect(answer.status).toBe(200);
     expect(answer.body).toEqual({
-      count: 2,
+      count: 3,
       mtta: 180,
       mttr: 1800,
       suppressed: 1,
       noisy_checks: [{ check_id: checkId, count: 3 }],
-      oncall_load: [{ user_id: owner.userId, incidents: 2 }],
+      oncall_load: null,
+      acks_by_user: [{ user_id: owner.userId, acked: 2, mtta: 180 }],
     });
     expect(analyticsOf(now.getTime(), 1, [], []).count).toBe(0);
+    // A member limited to development counts the incident of development only, with its alert.
     const devOnlyAnswer = await call('/api/v1/analytics?period=1d', devOnly);
-    expect(devOnlyAnswer).toMatchObject({ status: 403, body: { error: { code: 'env_scope_denied' } } });
+    expect(devOnlyAnswer).toEqual({
+      status: 200,
+      body: { count: 1, mtta: null, mttr: null, suppressed: 0, noisy_checks: [], oncall_load: null, acks_by_user: [] },
+    });
+
+    const range = `from=${new Date(now.getTime() - 2 * 86_400_000).toISOString()}&to=${now.toISOString()}`;
+    const records = await call(`/api/v1/analytics/records?${range}`, owner);
+    expect(records.status).toBe(200);
+    const all = AnalyticsRecords.parse(records.body);
+    expect(all.incidents.map((i) => i.id).sort()).toEqual([ids[0], ids[1], devIncident].sort());
+    expect(all.alerts).toHaveLength(4);
+    expect(all.pages).toBeNull();
+    expect(all.previous_available).toBe(true);
+    expect(all.names.checks).toEqual({ [checkId]: 'api · tcp', [otherCheck]: 'api · tcp' });
+    expect(all.names.users).toEqual({ [owner.userId]: 'Hidden Name' });
+    const dev = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, devOnly)).body);
+    expect(dev.incidents.map((i) => i.id)).toEqual([devIncident]);
+    expect(dev.alerts).toEqual([{ check_id: otherCheck, at: at(30).toISOString(), suppressed: false }]);
+    expect(dev.names).toEqual({ checks: { [otherCheck]: 'api · tcp' }, users: {} });
+    // a range that starts before what is kept has no complete previous period
+    const old = `from=${new Date(now.getTime() - 500 * 86_400_000).toISOString()}&to=${now.toISOString()}`;
+    expect(AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${old}`, owner)).body).previous_available).toBe(false);
   });
 });

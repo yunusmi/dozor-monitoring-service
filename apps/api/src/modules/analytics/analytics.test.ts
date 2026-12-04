@@ -1,10 +1,10 @@
 // Analytics module: the answer of core mapped to the contract, and the HTTP way with an in-memory store.
 import { Module, type INestApplication } from '@nestjs/common';
 import { computeAnalytics } from '@dozor/core/slo';
-import { Analytics } from '@dozor/contracts/analytics';
+import { Analytics, AnalyticsRecords, MAX_RECORDS } from '@dozor/contracts/analytics';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { call, errorCode, fakeDatabase, ORG, startApi, type TestMember } from '../slo/test-support.ts';
-import { analyticsOf, DAY_MS, NOISY_MIN_ALERTS, periodDays } from './compute.ts';
+import { analyticsOf, DAY_MS, mentioned, NOISY_MIN_ALERTS, periodDays, recordsOf } from './compute.ts';
 import { ANALYTICS_STORE, AnalyticsController, MAX_ROWS } from './module.ts';
 import type { AlertRow, AnalyticsStore, IncidentRow, PeriodQuery } from './store.ts';
 
@@ -51,9 +51,11 @@ describe('analytics of a period, by core', () => {
       mttr: 1800,
       suppressed: 2,
       noisy_checks: [{ check_id: CHECK_NOISY, count: 3 }],
-      oncall_load: [
-        { user_id: USER_A, incidents: 1 },
-        { user_id: USER_B, incidents: 1 },
+      // who was paged is not recorded yet: no load at all, never acknowledgements under its name
+      oncall_load: null,
+      acks_by_user: [
+        { user_id: USER_A, acked: 1, mtta: 120 },
+        { user_id: USER_B, acked: 1, mtta: 240 },
       ],
     });
     const core = computeAnalytics({
@@ -81,7 +83,30 @@ describe('analytics of a period, by core', () => {
   });
 
   it('an empty period: zeros and null means, never NaN', () => {
-    expect(analyticsOf(NOW, 7, [], [])).toEqual({ count: 0, mtta: null, mttr: null, suppressed: 0, noisy_checks: [], oncall_load: [] });
+    expect(analyticsOf(NOW, 7, [], [])).toEqual({ count: 0, mtta: null, mttr: null, suppressed: 0, noisy_checks: [], oncall_load: null, acks_by_user: [] });
+  });
+
+  it('records: rows as they are, the names they mention, no pages yet, and whether the previous period is kept', () => {
+    const agent = incident(9, 10, null, null, { rootCheckId: null });
+    const answer = recordsOf(NOW, NOW - 60 * DAY_MS, [...INCIDENTS, agent], ALERTS, new Map([[CHECK_NOISY, 'api · http']]), new Map([[USER_A, 'Anna']]));
+    expect(AnalyticsRecords.safeParse(answer).success).toBe(true);
+    expect(answer.incidents[0]).toEqual({
+      id: id(1001),
+      check_id: CHECK_NOISY,
+      severity: 'critical',
+      started_at: new Date(NOW - 600 * MIN).toISOString(),
+      acked_at: new Date(NOW - 598 * MIN).toISOString(),
+      acked_by: USER_A,
+      resolved_at: new Date(NOW - 570 * MIN).toISOString(),
+      maintenance: false,
+    });
+    expect(answer.incidents.at(-1)?.check_id).toBeNull();
+    expect(answer.alerts[2]).toEqual({ check_id: CHECK_NOISY, at: new Date(NOW - 100 * MIN).toISOString(), suppressed: true });
+    expect(answer.pages).toBeNull();
+    expect(answer.names).toEqual({ checks: { [CHECK_NOISY]: 'api · http' }, users: { [USER_A]: 'Anna' } });
+    expect(answer.previous_available).toBe(true);
+    expect(recordsOf(NOW, NOW - 401 * DAY_MS, [], [], new Map(), new Map()).previous_available).toBe(false);
+    expect(mentioned([...INCIDENTS, agent], ALERTS)).toEqual({ checkIds: [CHECK_NOISY, CHECK_QUIET], userIds: [USER_A, USER_B] });
   });
 
   it('periods of the contract', () => {
@@ -91,24 +116,50 @@ describe('analytics of a period, by core', () => {
   });
 });
 
+const ENV_PROD = id(301);
+const ENV_DEV = id(302);
+/** The environment of each incident of the store; an alert is in the environment of its incident (one per check here). */
+const ENV_OF: Record<string, string> = { [id(1001)]: ENV_PROD, [id(1002)]: ENV_DEV, [id(1003)]: ENV_PROD, [id(1004)]: ENV_DEV };
+
+/** An in-memory AnalyticsStore that filters by environment like the SQL one: the handler must pass the caller's environments. */
 class MemoryStore implements AnalyticsStore {
   queries: PeriodQuery[] = [];
   incidentRows: IncidentRow[] = INCIDENTS;
   alertRows: AlertRow[] = ALERTS;
+  /** The incident of each alert of ALERTS, in order. */
+  alertIncidents = [id(1001), id(1002), id(1003), id(1004)];
+  readonly envs = [ENV_PROD, ENV_DEV];
+  #inScope(incidentId: string | undefined, q: PeriodQuery): boolean {
+    return q.envIds === null || (incidentId !== undefined && q.envIds.includes(ENV_OF[incidentId] ?? ENV_PROD));
+  }
   incidents(_t: unknown, q: PeriodQuery): Promise<IncidentRow[]> {
     this.queries.push(q);
-    return Promise.resolve(this.incidentRows.slice(0, q.limit));
+    return Promise.resolve(this.incidentRows.filter((i) => this.#inScope(i.id, q)).slice(0, q.limit));
   }
   alerts(_t: unknown, q: PeriodQuery): Promise<AlertRow[]> {
-    return Promise.resolve(this.alertRows.slice(0, q.limit));
+    return Promise.resolve(this.alertRows.filter((_, n) => this.#inScope(this.alertIncidents[n] ?? id(1001), q)).slice(0, q.limit));
+  }
+  companyEnvIds(): Promise<string[]> {
+    return Promise.resolve([...this.envs]);
+  }
+  checkNames(_t: unknown, ids: readonly string[]): Promise<Map<string, string>> {
+    return Promise.resolve(new Map(ids.map((c) => [c, `svc · ${c.slice(-3)}`])));
+  }
+  userNames(_t: unknown, ids: readonly string[]): Promise<Map<string, string>> {
+    return Promise.resolve(new Map(ids.filter((u) => u === USER_A).map((u) => [u, 'Anna'])));
   }
 }
 
 describe('HTTP: GET /api/v1/analytics', () => {
   const VIEWER = id(21);
   const LIMITED = id(22);
-  const ENV = id(301);
-  const members: Record<string, TestMember> = { [VIEWER]: { role: 'viewer', envScope: null }, [LIMITED]: { role: 'admin', envScope: [ENV] } };
+  /** Limited to an environment that no longer exists. */
+  const GONE = id(23);
+  const members: Record<string, TestMember> = {
+    [VIEWER]: { role: 'viewer', envScope: null },
+    [LIMITED]: { role: 'viewer', envScope: [ENV_DEV] },
+    [GONE]: { role: 'admin', envScope: [id(399)] },
+  };
   const store = new MemoryStore();
   let app: INestApplication;
   let base = '';
@@ -117,7 +168,7 @@ describe('HTTP: GET /api/v1/analytics', () => {
   beforeAll(async () => {
     @Module({ controllers: [AnalyticsController], providers: [{ provide: ANALYTICS_STORE, useValue: store }] })
     class TestAnalyticsModule {}
-    ({ app, base } = await startApi(TestAnalyticsModule, 'analytics', fakeDatabase(members, []), () => new Date(NOW)));
+    ({ app, base } = await startApi(TestAnalyticsModule, 'analytics', fakeDatabase(members, [], [ENV_PROD, ENV_DEV]), () => new Date(NOW)));
   });
   afterAll(async () => {
     await app.close();
@@ -137,16 +188,56 @@ describe('HTTP: GET /api/v1/analytics', () => {
     }
   });
 
-  it('a token with metrics:read gets in, without it or limited to environments it does not', async () => {
-    expect((await call(base, '/api/v1/analytics', { token: token(['metrics:read']) })).status).toBe(200);
-    expect(errorCode(await call(base, '/api/v1/analytics', { token: token(['incidents:read']) }))).toBe('insufficient_scope');
-    expect(errorCode(await call(base, '/api/v1/analytics', { token: token(['metrics:read'], [ENV]) }))).toBe('env_scope_denied');
+  it('a member limited to some environments sees the analytics of those only, counts included', async () => {
+    const answer = await call(base, '/api/v1/analytics', { user: LIMITED });
+    expect(answer.status).toBe(200);
+    expect(store.queries.at(-1)?.envIds).toEqual([ENV_DEV]);
+    const dev = INCIDENTS.filter((i) => ENV_OF[i.id] === ENV_DEV);
+    const devAlerts = ALERTS.filter((_, n) => ENV_OF[store.alertIncidents[n] ?? ''] === ENV_DEV);
+    expect(answer.body).toEqual(analyticsOf(NOW, 30, dev, devAlerts));
+    // incident 2 (acked by B) and incident 4 (maintenance): one counted incident, one suppressed alert, no noisy check
+    expect(answer.body).toMatchObject({ count: 1, suppressed: 1, noisy_checks: [], acks_by_user: [{ user_id: USER_B, acked: 1 }] });
+    expect(errorCode(await call(base, '/api/v1/analytics', { user: GONE }))).toBe('env_scope_denied');
   });
 
-  it('deny by default: a limited member, a stranger and an anonymous caller get nothing', async () => {
-    expect(errorCode(await call(base, '/api/v1/analytics', { user: LIMITED }))).toBe('env_scope_denied');
+  it('a token with metrics:read gets in, limited ones see their environments; without the scope nothing', async () => {
+    expect((await call(base, '/api/v1/analytics', { token: token(['metrics:read']) })).status).toBe(200);
+    expect(store.queries.at(-1)?.envIds).toBeNull();
+    expect(errorCode(await call(base, '/api/v1/analytics', { token: token(['incidents:read']) }))).toBe('insufficient_scope');
+    expect((await call(base, '/api/v1/analytics', { token: token(['metrics:read'], [ENV_PROD, id(398)]) })).body).toMatchObject({ count: 2 });
+    expect(store.queries.at(-1)?.envIds).toEqual([ENV_PROD]);
+    expect(errorCode(await call(base, '/api/v1/analytics', { token: token(['metrics:read'], [id(398)]) }))).toBe('env_scope_denied');
+  });
+
+  it('deny by default: a stranger and an anonymous caller get nothing', async () => {
     expect(errorCode(await call(base, '/api/v1/analytics', { user: id(99) }))).toBe('not_found');
     expect((await call(base, '/api/v1/analytics')).status).toBe(401);
+    expect((await call(base, `/api/v1/analytics/records?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z`)).status).toBe(401);
+  });
+
+  it('records of a range: by the contract, filtered for a limited member, names of what they mention only', async () => {
+    const range = 'from=2026-10-05T12:00:00.000Z&to=2026-12-04T12:00:00.000Z';
+    const all = await call(base, `/api/v1/analytics/records?${range}`, { user: VIEWER });
+    expect(all.status).toBe(200);
+    const parsed = AnalyticsRecords.parse(all.body);
+    expect(parsed.incidents).toHaveLength(4);
+    expect(parsed.pages).toBeNull();
+    expect(store.queries.at(-1)).toEqual({ fromMs: Date.parse('2026-10-05T12:00:00Z'), toMs: NOW, envIds: null, limit: MAX_RECORDS + 1 });
+    const limited = AnalyticsRecords.parse((await call(base, `/api/v1/analytics/records?${range}`, { user: LIMITED })).body);
+    expect(limited.incidents.map((i) => i.id)).toEqual([id(1002), id(1004)]);
+    expect(limited.alerts.map((a) => a.check_id)).toEqual([CHECK_NOISY, CHECK_QUIET]);
+    // incident 4 was acknowledged by A: the name of B (incident 2) is known to the store only for A here
+    expect(limited.names.users).toEqual({ [USER_A]: 'Anna' });
+    expect(Object.keys(limited.names.checks).sort()).toEqual([CHECK_NOISY, CHECK_QUIET].sort());
+    expect(errorCode(await call(base, `/api/v1/analytics/records?${range}`, { user: GONE }))).toBe('env_scope_denied');
+  });
+
+  it('records: the range is checked by the contract', async () => {
+    const at = (from: string, to: string) => call(base, `/api/v1/analytics/records?from=${from}&to=${to}`, { user: VIEWER });
+    expect((await at('2026-12-01T00:00:00Z', '2026-11-01T00:00:00Z')).status).toBe(400);
+    expect((await at('2024-01-01T00:00:00Z', '2026-12-01T00:00:00Z')).status).toBe(400);
+    expect((await at('yesterday', '2026-12-01T00:00:00Z')).status).toBe(400);
+    expect((await call(base, '/api/v1/analytics/records', { user: VIEWER })).status).toBe(400);
   });
 
   it('too many rows for one answer is limit_reached, never a wrong count', async () => {

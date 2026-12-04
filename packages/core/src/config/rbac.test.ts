@@ -51,6 +51,7 @@ const EXPECTED: Record<Action, readonly Role[]> = {
   'status_page.view': ['owner', 'admin', 'engineer', 'viewer'],
   'slo.view': ['owner', 'admin', 'engineer', 'viewer'],
   'maintenance.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'analytics.view': ['owner', 'admin', 'engineer', 'viewer'],
   'services.view': ['owner', 'admin', 'engineer', 'viewer'],
   'checks.view': ['owner', 'admin', 'engineer', 'viewer'],
   'incidents.view': ['owner', 'admin', 'engineer', 'viewer'],
@@ -125,7 +126,7 @@ const COMPANY_WIDE: readonly Action[] = [
   'org.export', 'org.mfa_policy', 'environments.create', 'environments.copy', 'environments.edit', 'environments.delete', 'audit.view',
   'org.settings', 'org.ai', 'agents.manage', 'status_page.domain', 'imports.manage', 'slo.manage', 'maintenance.manage', 'view',
 ];
-const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view'];
+const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view', 'analytics.view'];
 const OBJECTS: readonly Action[] = ['services.view', 'checks.view', 'incidents.view'];
 
 test('C1: company-wide actions are denied to every limited subject, whatever the context says', () => {
@@ -205,9 +206,10 @@ test('unlimited subjects do not need an environment', () => {
 });
 
 test('Q-51: a limited member sees company-wide objects and changes none of them', () => {
+  // Analytics has nothing to change: its "manage" is the company-wide `view`, which a limited member does not get either.
   const manage: Record<string, Action> = {
     'policies.view': 'policies.manage', 'schedules.view': 'schedules.manage', 'status_page.view': 'status_page.manage',
-    'slo.view': 'slo.manage', 'maintenance.view': 'maintenance.manage',
+    'slo.view': 'slo.manage', 'maintenance.view': 'maintenance.manage', 'analytics.view': 'view',
   };
   assert.deepEqual(Object.keys(manage).sort(), [...SHOWN].sort());
   for (const action of SHOWN) {

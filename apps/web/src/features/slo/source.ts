@@ -1,22 +1,21 @@
-import { CreateSloRequest, Slo, SloBudget, UpdateSloRequest } from '@dozor/contracts/slo';
+import { CreateSloRequest, Slo, SloBudget, SloSeries, UpdateSloRequest } from '@dozor/contracts/slo';
 import { toClient } from '@dozor/contracts/common';
 import { isRecord, listServiceRefs, mapLimit, num, readPages, REQUEST_CONCURRENCY, str, time, whole, type Api, type ServiceRef } from './shared';
 
 /**
- * API of N1 = `packages/contracts/src/slo`: GET/POST /slos, PATCH /slos/{id}, GET /slos/{id}/budget (paths are relative to the api base).
- * ASSUMPTIONS, one place to change:
- *  - The list screen reads `GET /slos/{id}/budget` for every row (left_pct, burn rates), six requests at a time; a budget that fails is shown as "no reading", not as full.
- *    NOT in the contract: the answer MAY carry `observed_min` (minutes of the window that had data). The list SLI and verdict are computed from it, as the detail page
- *    does from the series; without it the list shows no SLI (it never guesses a fully observed window) and judges the budget by the whole window.
- *    FOLLOW-UP (T-149, backend): add `observed_min` to `SloBudget` in `packages/contracts/src/slo` and fill it (minutes of the window that had data);
- *    until then `observedMin` stays null for a strict answer and the list shows no SLI.
- *  - NOT in the contract (gap, to raise with the backend): `GET /slos/{id}/series` -> `{now, buckets[{start, end, down_ms, observed_ms}], windows[{window_ms, bad, total}]}`.
- *    `buckets` cover [now - window_days, now) without holes (daily, hourly for the last day: the server chooses; aggregates are
- *    kept 400 days, Q-62) and `uptime_daily` is in UTC, so the day buckets start at 00:00 UTC. `windows` are the counts of the look-back
- *    windows of the burn rules (1 h, 6 h, 3 d). Without them the chart, the forecast and the burn alerts are not drawn ("no series").
+ * API of N1 = `packages/contracts/src/slo`: GET/POST /slos, PATCH /slos/{id}, GET /slos/{id}/budget, GET /slos/{id}/series (paths are relative to the api base).
+ *  - The list screen reads `GET /slos/{id}/budget` for every row, six requests at a time; a budget that fails is shown as "no reading", not as full.
+ *    `status: no_data` (no event in the window) has null `used_min` / `left_pct` and is shown as "no data", never as a full budget.
+ *    `used_min` is the failed share of the window's events taken over the WHOLE window (the server counts events), so the list judges
+ *    it against the whole window; `observed_min` (minutes with an event) only says whether there is anything to show.
+ *  - `GET /slos/{id}/series` -> `{now, buckets[{start, end, down_ms, observed_ms}], windows[{window_ms, bad, total, burn_rate}]}` (T-153):
+ *    `buckets` cover [now - window_days, now) without holes (hourly up to 7 days, else by UTC day; the part before the first whole hour
+ *    has no observed time); `windows` are the counts of the look-back windows of the burn rules (1 h, 6 h, 3 d). `down_ms` is the
+ *    observed time of a bucket times the failed share of its events, so the detail budget is on OBSERVED time and may differ a little
+ *    from the list when the window was not fully observed.
  *  - Choosing checks for an SLI needs `GET /services` and `GET /services/{id}/checks` (both in the contract); a check is named by its service and kind.
  *  - minRole 'engineer' of the writes is the contract's; the screen also needs an unrestricted environment scope (rbac `slo.manage`, reach company).
- *  - A target is a percent with up to 3 decimals, 100 is refused (Q-37).
+ *  - A target is a percent with up to 3 decimals, 100 is refused (Q-37). A latency threshold is 1..10 000 ms (the contract caps it, T-153).
  */
 export type SliKind = 'availability' | 'latency';
 
@@ -29,7 +28,19 @@ export interface SloRow {
   readonly target: number;
   readonly windowDays: number;
   /** null: the budget could not be read. */
-  readonly budget: { readonly budgetMin: number; readonly usedMin: number; readonly leftPct: number; readonly burn1h: number; readonly burn6h: number; readonly observedMin: number | null } | null;
+  readonly budget: SloBudgetRow | null;
+}
+
+/** The budget of a list row. `noData`: no event in the window, so `usedMin` and `leftPct` are null; a burn rate is null without events. */
+export interface SloBudgetRow {
+  readonly noData: boolean;
+  readonly budgetMin: number;
+  readonly usedMin: number | null;
+  readonly leftPct: number | null;
+  readonly burn1h: number | null;
+  readonly burn6h: number | null;
+  /** Minutes of the window with an event of the SLI. */
+  readonly observedMin: number;
 }
 
 export interface SeriesBucket {
@@ -80,8 +91,21 @@ export interface SloSource {
 
 const CLIENT_SLO = toClient(Slo);
 const CLIENT_BUDGET = toClient(SloBudget);
+const CLIENT_SERIES = toClient(SloSeries);
 
-const nonNeg = (v: unknown): number | null => { const n = num(v); return n !== null && n >= 0 ? n : null; };
+/** A budget of the contract; one whose numbers contradict its status is no reading (null), never a guess. */
+function readBudget(raw: unknown): SloBudgetRow | null {
+  const parsed = CLIENT_BUDGET.safeParse(raw);
+  if (!parsed.success) return null;
+  const b = parsed.data;
+  const nonNeg = (v: number | null): boolean => v === null || (Number.isFinite(v) && v >= 0);
+  if (!nonNeg(b.budget_min) || !nonNeg(b.used_min) || !nonNeg(b.left_pct) || !nonNeg(b.burn_rate_1h) || !nonNeg(b.burn_rate_6h) || whole(b.observed_min) === null) return null;
+  // a status of a newer server is not drawn blindly
+  if (b.status !== 'ok' && b.status !== 'no_data') return null;
+  const noData = b.status === 'no_data';
+  if (!noData && (b.used_min === null || b.left_pct === null)) return null;
+  return { noData, budgetMin: b.budget_min, usedMin: noData ? null : b.used_min, leftPct: noData ? null : b.left_pct, burn1h: b.burn_rate_1h, burn6h: b.burn_rate_6h, observedMin: b.observed_min };
+}
 
 export function parseSlo(raw: unknown, budget: unknown = undefined): SloRow | null {
   const parsed = CLIENT_SLO.safeParse(raw);
@@ -94,7 +118,6 @@ export function parseSlo(raw: unknown, budget: unknown = undefined): SloRow | nu
   if ((kind !== 'availability' && kind !== 'latency') || !Array.isArray(checkIds)) return null;
   const threshold = whole(sli['threshold_ms']);
   if (kind === 'latency' && threshold === null) return null;
-  const b = budget === undefined ? null : CLIENT_BUDGET.safeParse(budget);
   return {
     id: s.id,
     name: s.name,
@@ -102,29 +125,28 @@ export function parseSlo(raw: unknown, budget: unknown = undefined): SloRow | nu
     sli: { kind, checkIds: (checkIds as unknown[]).filter((c): c is string => typeof c === 'string'), route: str(sli['route']), thresholdMs: kind === 'latency' ? threshold : null },
     target: s.target,
     windowDays: s.window_days,
-    budget: b?.success === true ? { budgetMin: b.data.budget_min, usedMin: b.data.used_min, leftPct: b.data.left_pct, burn1h: b.data.burn_rate_1h, burn6h: b.data.burn_rate_6h, observedMin: isRecord(budget) ? nonNeg(budget['observed_min']) : null } : null,
+    budget: budget === undefined ? null : readBudget(budget),
   };
 }
 
-/** Reads the assumed series answer; a bucket or window that does not read makes the whole answer unreadable (a hole would draw a lie). */
+/** Reads the series of the contract; a bucket or window that does not read makes the whole answer unreadable (a hole would draw a lie). */
 export function parseSeries(raw: unknown): SloSeries {
-  if (!isRecord(raw)) throw new TypeError('slo series: not an object');
-  const nowMs = time(raw['now']);
-  if (nowMs === null || !Array.isArray(raw['buckets']) || !Array.isArray(raw['windows'])) throw new TypeError('slo series: unreadable');
-  const buckets = (raw['buckets'] as unknown[]).map((b): SeriesBucket => {
-    if (!isRecord(b)) throw new TypeError('slo series: bucket');
-    const startMs = time(b['start']);
-    const endMs = time(b['end']);
-    const downMs = num(b['down_ms']);
-    const observedMs = num(b['observed_ms']);
+  const parsed = CLIENT_SERIES.safeParse(raw);
+  if (!parsed.success) throw new TypeError('slo series: unreadable');
+  const nowMs = time(parsed.data.now);
+  if (nowMs === null) throw new TypeError('slo series: now');
+  const buckets = parsed.data.buckets.map((b): SeriesBucket => {
+    const startMs = time(b.start);
+    const endMs = time(b.end);
+    const downMs = num(b.down_ms);
+    const observedMs = num(b.observed_ms);
     if (startMs === null || endMs === null || downMs === null || observedMs === null) throw new TypeError('slo series: bucket fields');
     return { startMs, endMs, downMs, observedMs };
   });
-  const windows = (raw['windows'] as unknown[]).map((w): BurnWindow => {
-    if (!isRecord(w)) throw new TypeError('slo series: window');
-    const windowMs = num(w['window_ms']);
-    const bad = whole(w['bad']);
-    const total = whole(w['total']);
+  const windows = parsed.data.windows.map((w): BurnWindow => {
+    const windowMs = num(w.window_ms);
+    const bad = whole(w.bad);
+    const total = whole(w.total);
     if (windowMs === null || bad === null || total === null) throw new TypeError('slo series: window fields');
     return { windowMs, bad, total };
   });

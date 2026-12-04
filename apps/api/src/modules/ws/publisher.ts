@@ -51,7 +51,9 @@ function describeIssues(error: { issues: readonly { path: readonly PropertyKey[]
 export function validateEvent(event: unknown): WsServerEvent {
   const parsed = WsServerEvent.safeParse(event);
   if (!parsed.success) throw new FoundationError(`realtime event does not match contracts/ws: ${describeIssues(parsed.error)}`);
-  return parsed.data;
+  // The web client compares org and environment ids as strings with the lower-case ids of the API.
+  const { org_id: orgId, env_id: envId } = parsed.data;
+  return { ...parsed.data, org_id: orgId.toLowerCase(), env_id: envId === null ? null : envId.toLowerCase() };
 }
 
 /** The callbacks of one scope; `committed` runs them once, `discard` forgets them. */

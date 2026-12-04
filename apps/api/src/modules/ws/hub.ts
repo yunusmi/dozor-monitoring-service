@@ -11,6 +11,8 @@ export class RealtimeHub implements ConnectionRegistry {
   readonly #byOrg = new Map<string, Set<Connection>>();
   readonly #perUser = new Map<string, number>();
   readonly #userOf = new Map<Connection, string>();
+  /** The companies of each connection, so that a close does not scan every company. */
+  readonly #orgsOf = new Map<Connection, Set<string>>();
   #unsubscribeBus: (() => void) | null = null;
 
   constructor(
@@ -57,9 +59,16 @@ export class RealtimeHub implements ConnectionRegistry {
       this.#byOrg.set(orgId, set);
     }
     set.add(connection);
+    let orgs = this.#orgsOf.get(connection);
+    if (orgs === undefined) {
+      orgs = new Set();
+      this.#orgsOf.set(connection, orgs);
+    }
+    orgs.add(orgId);
   }
 
   unsubscribed(connection: Connection, orgId: string): void {
+    this.#orgsOf.get(connection)?.delete(orgId);
     const set = this.#byOrg.get(orgId);
     if (set === undefined) return;
     set.delete(connection);
@@ -68,9 +77,8 @@ export class RealtimeHub implements ConnectionRegistry {
 
   closed(connection: Connection): void {
     if (!this.#all.delete(connection)) return;
-    for (const [orgId, set] of this.#byOrg) {
-      if (set.delete(connection) && set.size === 0) this.#byOrg.delete(orgId);
-    }
+    for (const orgId of [...(this.#orgsOf.get(connection) ?? [])]) this.unsubscribed(connection, orgId);
+    this.#orgsOf.delete(connection);
     const userId = this.#userOf.get(connection);
     if (userId !== undefined) {
       this.#userOf.delete(connection);

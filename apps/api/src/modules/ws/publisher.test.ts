@@ -117,6 +117,11 @@ describe('RealtimePublisher', () => {
     expect(ran).toEqual(['second']);
   });
 
+  it('company and environment ids leave lower-cased (the web client compares them as strings)', () => {
+    const upper = { ...state(), org_id: ORG.toUpperCase(), env_id: ENV.toUpperCase() };
+    expect(validateEvent(upper)).toEqual(state());
+  });
+
   it('accessChanged goes to the bus lower-cased', () => {
     const { bus, messages } = recordingBus();
     new RealtimePublisher(bus, () => undefined).accessChanged(ORG.toUpperCase(), null);

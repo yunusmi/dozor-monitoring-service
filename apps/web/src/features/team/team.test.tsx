@@ -179,9 +179,14 @@ describe('T1 members: roles and the list', () => {
 
   it('shows loading, then an error with a retry that works', async () => {
     let fail = true;
-    const source = createFakeTeamSource({ delayMs: 300, fail: (c) => (c === 'listMembers' && fail ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    // the list request waits for an explicit release: loading stays visible as long as the test wants, no timing involved
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const base = createFakeTeamSource({ fail: (c) => (c === 'listMembers' && fail ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    const source = { ...base, listMembers: async (signal: AbortSignal) => { await gate; return base.listMembers(signal); } };
     await mount(<TeamView source={source} />, OWNER);
     expect((await screen.findAllByText('Загружаем…')).length).toBeGreaterThan(0);
+    release();
     expect(await screen.findByText('Не удалось загрузить список')).toBeTruthy();
     fail = false;
     click(screen.getByRole('button', { name: 'Повторить' }));
@@ -508,6 +513,17 @@ describe('API tokens: the edges', () => {
     await fillAndCreate();
     expect(await screen.findByText(/токен мог быть создан/)).toBeTruthy();
     await waitFor(() => { expect(source.calls.filter((c) => c === 'listTokens').length).toBeGreaterThan(before); });
+  });
+
+  it('an unreadable answer to a refused request is a definite refusal, not "may have been created"', async () => {
+    const refused = new ApiError({ code: 'invalid_response', status: 502, message: 'unreadable', mayHaveBeenApplied: false });
+    const source = createFakeTeamSource({ fail: (c) => (c === 'createToken' ? refused : null) });
+    await tokensPage(source);
+    await screen.findByText('Terraform');
+    await fillAndCreate();
+    await waitFor(() => { expect(source.calls).toContain('createToken'); });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText(/токен мог быть создан/)).toBeNull();
   });
 
   it('marks a token whose author left as not working', async () => {

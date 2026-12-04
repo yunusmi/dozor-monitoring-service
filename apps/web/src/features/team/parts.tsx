@@ -77,9 +77,9 @@ export function actionErrorText(t: TeamT, error: unknown): string {
   return isApiError(error, 'forbidden') ? t('actionForbidden') : t('actionFailed');
 }
 
-/** The answer was lost or unreadable: the action may have happened. */
+/** The answer was lost or unreadable: the action may have happened. Only the client's own flag says so: an unreadable non-2xx answer is a definite refusal. */
 export function mayHaveBeenApplied(error: unknown): boolean {
-  return isApiError(error) && (error.mayHaveBeenApplied || error.code === 'invalid_response');
+  return isApiError(error) && error.mayHaveBeenApplied;
 }
 
 /** `maybe`: what to say when the outcome is unknown (the default asks to check the list). */

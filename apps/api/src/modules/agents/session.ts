@@ -33,8 +33,11 @@ export const MAX_PER_MINUTE = 30_000;
 /** Heartbeats are written at most this often (the agent beats every 15 s). */
 const SEEN_EVERY_MS = 10_000;
 
+/** What a session needs of the store. */
+export type SessionStore = Pick<AgentStore, 'connected' | 'seen' | 'configSync' | 'writeResult' | 'markOffline'>;
+
 export interface SessionDeps {
-  readonly store: AgentStore;
+  readonly store: SessionStore;
   readonly registry: AgentRegistry;
   readonly logger: Logger;
   readonly params: AgentParams;

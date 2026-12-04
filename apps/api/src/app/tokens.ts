@@ -1,0 +1,22 @@
+// Injection tokens of the foundation. emitDecoratorMetadata is off: every constructor parameter of a Nest class names its token with
+// `@Inject(TOKEN)` (lint rule dozor/nest-inject).
+import type { AppDatabase } from '@dozor/database/client';
+import type { CoreModels } from '@dozor/database/models/core';
+
+/** The models of the API. T-023 widens this to core plus ops in this one place. */
+export type ApiModels = CoreModels;
+export type ApiDatabase = AppDatabase<ApiModels>;
+export type Clock = () => Date;
+
+/** `ApiDatabase`: role dozor_app; every query runs in a scope (tenant, user or lookup). */
+export const DATABASE = Symbol('dozor.database');
+/** `Keyring` of @dozor/crypto, from ENCRYPTION_KEY. */
+export const KEYRING = Symbol('dozor.keyring');
+/** `Logger` of ./logger.ts. */
+export const LOGGER = Symbol('dozor.logger');
+/** `Clock`. */
+export const CLOCK = Symbol('dozor.clock');
+/** `readonly Authenticator[]`, collected from the modules. */
+export const AUTHENTICATORS = Symbol('dozor.authenticators');
+/** `RequestLimiters` of ./auth.ts. */
+export const LIMITERS = Symbol('dozor.limiters');

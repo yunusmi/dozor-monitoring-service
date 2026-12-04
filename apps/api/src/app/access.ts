@@ -1,0 +1,151 @@
+// Rights of a route. The role a route needs is DERIVED from the action of core/config (the matrix of BUSINESS_LOGIC 1), never kept
+// a second time: a route names its action, the role comes from `can`, and the start refuses a route whose descriptor says another role.
+// fieldRoles of a descriptor are checked here at start (every field exists in the body, every role is known) and enforced per request.
+import { ACTIONS, type Action, actionReach, can, ROLES, type Role } from '@dozor/core/config';
+import type { Endpoint, MinRole } from '@dozor/contracts/common';
+import type { z } from 'zod';
+import { ApiError } from './errors.ts';
+
+const RANK: Readonly<Record<Role, number>> = { viewer: 0, engineer: 1, admin: 2, owner: 3 };
+
+export function isAction(value: unknown): value is Action {
+  return typeof value === 'string' && (ACTIONS as readonly string[]).includes(value);
+}
+
+export function isRole(value: unknown): value is Role {
+  return typeof value === 'string' && (ROLES as readonly string[]).includes(value);
+}
+
+/** The lowest role core allows the action to (an unlimited member); null for an action nobody may do. */
+export function roleOfAction(action: Action): Role | null {
+  const ascending = [...ROLES].sort((a, b) => RANK[a] - RANK[b]);
+  return ascending.find((role) => can({ role, envScope: null }, action)) ?? null;
+}
+
+export function roleAtLeast(role: Role, needed: Role): boolean {
+  return RANK[role] >= RANK[needed];
+}
+
+export class RouteDefinitionError extends Error {
+  override readonly name = 'RouteDefinitionError';
+}
+
+/** The keys a body schema can carry at its top level, or null when it is not an object (or a union of objects). */
+export function bodyKeys(schema: z.ZodType): ReadonlySet<string> | null {
+  const def = schema._zod.def;
+  const child = (key: string): z.ZodType => Reflect.get(def, key) as z.ZodType;
+  switch (def.type) {
+    case 'object':
+      return new Set(Object.keys((schema as z.ZodObject).shape));
+    case 'optional':
+    case 'nullable':
+    case 'default':
+    case 'prefault':
+    case 'readonly':
+    case 'nonoptional':
+    case 'catch':
+      return bodyKeys(child('innerType'));
+    case 'pipe':
+      return bodyKeys(child('in'));
+    case 'union': {
+      const keys = new Set<string>();
+      for (const option of Reflect.get(def, 'options') as readonly z.ZodType[]) {
+        const inner = bodyKeys(option);
+        if (inner === null) return null;
+        for (const key of inner) keys.add(key);
+      }
+      return keys;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The ways of signing in agree with the role: a session or bearer route needs a role (minRole null would let any account through),
+ * and `minRole: 'user'` (an account without a company) is never for an API token.
+ */
+export function checkAuthRoles(endpoint: Endpoint): void {
+  const kinds = new Set(endpoint.auth.map((method) => method.kind));
+  const where = `endpoint ${endpoint.id}`;
+  if (endpoint.minRole === null && (kinds.has('session') || kinds.has('bearer'))) throw new RouteDefinitionError(`${where}: a session or bearer route needs a minRole`);
+  if (endpoint.minRole === 'user' && kinds.has('api_token')) throw new RouteDefinitionError(`${where}: minRole user is not for API tokens`);
+}
+
+/**
+ * Start-up check of one route: the action and the descriptor agree, fieldRoles are well formed. Throws RouteDefinitionError.
+ * - minRole null (public, agent, token in the path or an action token only): no action.
+ * - minRole `user` (a signed-in person, no company): no action, no fieldRoles.
+ * - minRole a role: an action of core whose derived role is exactly that role.
+ */
+export function checkRouteAccess(endpoint: Endpoint, action: Action | null): void {
+  const where = `endpoint ${endpoint.id}`;
+  const minRole: MinRole | null = endpoint.minRole;
+  checkAuthRoles(endpoint);
+  if (minRole === null || minRole === 'user') {
+    if (action !== null) throw new RouteDefinitionError(`${where}: minRole ${String(minRole)} takes no action (got ${action})`);
+  } else {
+    if (!isRole(minRole)) throw new RouteDefinitionError(`${where}: unknown minRole`);
+    if (action === null) throw new RouteDefinitionError(`${where}: minRole ${minRole} needs an action of core/config`);
+    if (!isAction(action)) throw new RouteDefinitionError(`${where}: unknown action`);
+    const derived = roleOfAction(action);
+    if (derived !== minRole) {
+      throw new RouteDefinitionError(`${where}: action ${action} gives role ${String(derived)}, the descriptor says ${minRole}`);
+    }
+  }
+  checkFieldRoles(endpoint);
+}
+
+/** fieldRoles: every field is a top-level key of the body, every role is a role of a company and higher than the endpoint's. */
+export function checkFieldRoles(endpoint: Endpoint): void {
+  const entries = Object.entries(endpoint.fieldRoles);
+  if (entries.length === 0) return;
+  const where = `endpoint ${endpoint.id}`;
+  if (!isRole(endpoint.minRole)) throw new RouteDefinitionError(`${where}: fieldRoles need a company role as minRole`);
+  const keys = bodyKeys(endpoint.body);
+  if (keys === null) throw new RouteDefinitionError(`${where}: fieldRoles need an object body`);
+  for (const [field, role] of entries) {
+    if (!keys.has(field)) throw new RouteDefinitionError(`${where}: fieldRoles names ${field}, which is not a field of the body`);
+    if (!isRole(role)) throw new RouteDefinitionError(`${where}: fieldRoles gives ${field} the unknown role ${String(role)}`);
+    if (!(RANK[role] > RANK[endpoint.minRole])) throw new RouteDefinitionError(`${where}: fieldRoles ${field} is not above the role of the endpoint`);
+  }
+}
+
+/** A member of the company as the checks see it. `envScope` null: every environment. */
+export interface MemberRights {
+  readonly role: Role;
+  readonly envScope: readonly string[] | null;
+}
+
+/**
+ * The central check of a member against the action of the route: the role (derived from core), and a company-wide action is never
+ * given to a member limited to some environments. Whether a limited member may touch a given object (environments, objectView,
+ * canChange) is decided by the handler, which knows the object.
+ */
+export function checkMember(member: MemberRights, action: Action): void {
+  if (!can({ role: member.role, envScope: null }, action)) throw new ApiError('forbidden', 'your role does not allow this');
+  if (member.envScope === null) return;
+  // core with the REAL scope: a malformed scope, a limited owner (a corrupt record) and a company-wide action are all refused there.
+  // The member's own environments stand in for the object, which only the handler knows: the question here is "could this member do
+  // the action on anything", the handler asks again for the real object (canChange, objectView).
+  const scope = member.envScope;
+  const allowed = can({ role: member.role, envScope: scope }, action, { envIds: scope, companyEnvIds: scope });
+  if (!allowed || actionReach(action) === 'company') {
+    throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+  }
+}
+
+/**
+ * fieldRoles of a request: a field present in the body the client sent (an own key counts, also with null) needs its role.
+ * `role` null: the caller has no role (an API token), so any such field is refused.
+ */
+export function enforceFieldRoles(endpoint: Endpoint, rawBody: unknown, role: Role | null): void {
+  const entries = Object.entries(endpoint.fieldRoles);
+  if (entries.length === 0 || typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) return;
+  for (const [field, needed] of entries) {
+    if (!Object.hasOwn(rawBody, field)) continue;
+    if (!isRole(needed) || role === null || !roleAtLeast(role, needed)) {
+      throw new ApiError('forbidden', 'your role does not allow changing this field', { field: `body.${field}` });
+    }
+  }
+}

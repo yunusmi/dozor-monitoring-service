@@ -2247,7 +2247,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
@@ -2266,8 +2266,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T21:36:05.859Z"
     },
     {
       "id": "T-056",

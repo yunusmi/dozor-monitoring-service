@@ -69,7 +69,10 @@ export function wallClockMs(ms: number, timeZone: string): number {
   for (const p of zoneFormatter(timeZone).formatToParts(ms)) {
     if (p.type !== 'literal') v[p.type] = Number(p.value);
   }
-  return Date.UTC(v['year'] ?? 0, (v['month'] ?? 1) - 1, v['day'] ?? 1, (v['hour'] ?? 0) % 24, v['minute'] ?? 0, v['second'] ?? 0);
+  // not Date.UTC: it reads years 0-99 as 1900-1999
+  const d = new Date(0);
+  d.setUTCFullYear(v['year'] ?? 0, (v['month'] ?? 1) - 1, v['day'] ?? 1);
+  return d.setUTCHours((v['hour'] ?? 0) % 24, v['minute'] ?? 0, v['second'] ?? 0, 0);
 }
 
 /** Offset of the zone from UTC at an instant, in ms (positive east of Greenwich). */

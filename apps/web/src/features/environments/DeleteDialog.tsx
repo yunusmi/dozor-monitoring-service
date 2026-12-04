@@ -29,8 +29,9 @@ export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogPr
   const mutation = useMutation({
     mutationFn: () => source.remove(target.id),
     onSuccess: async () => {
-      await refresh();
+      // the archive is done: close first, the session reload follows and must not hold the dialog open
       onDone();
+      await refresh();
     },
     onError: async (error) => {
       const inUse = readInUse(error);

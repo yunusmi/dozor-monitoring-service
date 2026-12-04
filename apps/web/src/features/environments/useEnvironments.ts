@@ -61,7 +61,7 @@ export type ServerProblem =
   | { kind: 'conflict'; field: 'name' | 'key' }
   | { kind: 'forbidden' }
   /** The environment is not there (any more): for an archive that is the wanted end state, for a restore the 30 days are over. */
-  | { kind: 'gone' }
+  | { kind: 'gone'; notFound: boolean }
   /** The outcome is not known (no answer, 5xx, 408, an unreadable 2xx): the change may already be saved. Never say "not accepted". */
   | { kind: 'unknown' }
   | { kind: 'other' };
@@ -74,7 +74,7 @@ export function readServerProblem(error: unknown): ServerProblem {
     // the first try is still running or its answer is lost: the outcome is unknown, never "not accepted" (T-041 round 2)
     if (error.code === 'idempotency_in_progress') return { kind: 'unknown' };
     if (error.code === 'conflict') return { kind: 'conflict', field: error.field === 'key' ? 'key' : 'name' };
-    if (error.status === 404 || error.code === 'not_found') return { kind: 'gone' };
+    if (error.status === 404 || error.code === 'not_found') return { kind: 'gone', notFound: error.code === 'not_found' };
     if (FORBIDDEN_CODES.includes(error.code) || error.status === 403) return { kind: 'forbidden' };
     if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408) return { kind: 'unknown' };
     return { kind: 'other' };
@@ -83,10 +83,15 @@ export function readServerProblem(error: unknown): ServerProblem {
   return { kind: 'unknown' };
 }
 
-type Translate = (key: 'saveFailedTitle' | 'saveFailedText' | 'forbiddenText' | 'maybeSavedTitle' | 'maybeSavedText') => string;
+type Translate = (key: 'saveFailedTitle' | 'saveFailedText' | 'forbiddenText' | 'maybeSavedTitle' | 'maybeSavedText' | 'goneTitle' | 'goneText') => string;
+
+/** Whether the environment a write aims at is known to be gone (`not_found`): the list and the session are worth a reload. */
+export const isVanished = (problem: ServerProblem): boolean => problem.kind === 'gone' && problem.notFound;
 
 /** The banner for a problem that is not a field error: a refusal, no right, or an outcome nobody knows. */
-export function failureText(problem: ServerProblem, t: Translate): { title: string; text: string } {
+export function failureText(problem: ServerProblem, t: Translate, goneWording = false): { title: string; text: string } {
+  // only rename and copy name a vanished environment, and only for the code `not_found`: a bare 404 of a create is a plain refusal
+  if (goneWording && problem.kind === 'gone' && problem.notFound) return { title: t('goneTitle'), text: t('goneText') };
   if (problem.kind === 'unknown') return { title: t('maybeSavedTitle'), text: t('maybeSavedText') };
   return { title: t('saveFailedTitle'), text: problem.kind === 'forbidden' ? t('forbiddenText') : t('saveFailedText') };
 }

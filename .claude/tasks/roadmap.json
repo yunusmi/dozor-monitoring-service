@@ -7524,6 +7524,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-214",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web contracts boundary red on main (found while checking T-162): features/analytics/source.ts and features/slo/SloDialog.tsx import @dozor/contracts directly since T-153; route them through features/<id>/contract.ts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-153"
+      ],
+      "owns": [
+        "apps/web/src/features/analytics/source.ts",
+        "apps/web/src/features/analytics/contract.ts",
+        "apps/web/src/features/slo/SloDialog.tsx",
+        "apps/web/src/features/slo/contract.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "src/app/api/contracts-boundary.test.ts green",
+        "no behaviour change",
+        "web slo and analytics tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T21:12:41.576Z"
     }
   ]
 }

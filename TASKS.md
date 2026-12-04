@@ -127,6 +127,7 @@
 | T-211 | Per-endpoint body limits (found during the T-074 review): routes without a body refuse any body before buffering (no 1 MiB read), heartbeat pings accept form-urlencoded or no content type so curl -d … | backend | T-074 | ⬜ TODO |  |  |
 | T-212 | Notification payload carries the decision instant and plan base (found during the T-051 review): the resolver resolves on-call at the decision at, not at the outbox created_at | backend | T-051, T-052 | ⬜ TODO |  |  |
 | T-213 | Unverified domain limits on services changes and domain removal (found during T-199): a base_url moved to an unconfirmed host, an environment enabled or a check scope widened, or a confirmed domain d… | backend | T-199, T-200 | ⬜ TODO |  |  |
+| T-214 | Web contracts boundary red on main (found while checking T-162): features/analytics/source.ts and features/slo/SloDialog.tsx import @dozor/contracts directly since T-153; route them through features/… | frontend | T-153 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

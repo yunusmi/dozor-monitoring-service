@@ -14,7 +14,11 @@ export interface EngineParams {
   readonly lift: LiftParams;
   /** How the root service of a check incident is matched against windows (one service: both readings agree). */
   readonly suppressWhen: SuppressWhen;
-  /** Added to interval + timeout for the deadline of a round: a job may run until the next slot, then its write takes a moment. */
+  /**
+   * Added to interval + timeout for the deadline of a round: a job may start until the next slot (its expiry), run for its timeout plus
+   * the run margin of the consumer, then be written within the write timeout of the consumer (jobs/consumer.ts: marginMs and
+   * writeTimeoutMs, 10 s each by default). A result inside these limits is never judged missing.
+   */
   readonly roundSlackMs: number;
 }
 
@@ -39,9 +43,9 @@ export const INTERIM_ENGINE_PARAMS: EngineParams = Object.freeze({
     ackOnResolve: 'leave_null' as const,
   }),
   quorum: Object.freeze({
-    // Fewer selected locations than min_locations: the quorum is lowered to what is selected (reported as misconfigured), so a check
-    // run from one location still alerts. "block" would never open an incident for it.
-    underProvisioned: 'use_available' as const,
+    // BUSINESS_LOGIC 3/4: a failure is confirmed by at least min_locations points (Q-20 open). A check with fewer locations never
+    // confirms one; the engine reports it once per check (incident.quorum_misconfigured).
+    underProvisioned: 'block' as const,
     // Q-41 open.
     agentWithClouds: 'confirms_alone' as const,
     // Q-55 open: the reading of T-012.
@@ -61,5 +65,6 @@ export const INTERIM_ENGINE_PARAMS: EngineParams = Object.freeze({
   // Q-29 open.
   lift: Object.freeze({ onWindowEnd: 'lift_and_notify' as const }),
   suppressWhen: 'all_services',
-  roundSlackMs: 15_000,
+  // consumer marginMs (10 s) + writeTimeoutMs (10 s), see jobs/consumer.ts.
+  roundSlackMs: 20_000,
 });

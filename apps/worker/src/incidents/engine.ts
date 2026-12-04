@@ -19,6 +19,7 @@ import {
   type Incident,
   type IncidentChange,
   judgeRound,
+  MAX_CLOCK_SKEW_MS,
   MAX_ROUNDS,
   type MaintenanceWindow,
   type MuteScope,
@@ -29,7 +30,7 @@ import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { openingRefusal } from './access.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
-import { chooseBinding, gapAfterStepZero, NO_POLICY, type OpeningPolicy, openingPolicy } from './policy.ts';
+import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
 import { agentOf, expectedLocations, roundDeadline, trimHistory } from './rounds.ts';
 import { type CheckRow, IncidentStore, type Query } from './store.ts';
@@ -38,7 +39,7 @@ export interface EngineOptions {
   readonly params?: EngineParams;
   readonly logger?: Logger;
   readonly newId?: () => string;
-  /** Rounds read back for the flapping window at most (core needs max(flap_n, flap_m) that are not blind). */
+  /** Rounds read back for the flapping window at most; the read is max(flap_n, flap_m) * 3 below this (core needs max(n, m) not blind). */
   readonly historyLimit?: number;
   /** Undecided rounds of one check and environment decided in one transaction at most. */
   readonly settleLimit?: number;
@@ -63,6 +64,8 @@ export class IncidentEngine {
   readonly #newId: () => string;
   readonly #historyLimit: number;
   readonly #settleLimit: number;
+  /** Checks already reported as having fewer locations than min_locations (once per check and process). */
+  readonly #misconfigured = new Set<string>();
 
   constructor(options: EngineOptions = {}) {
     this.#params = options.params ?? INTERIM_ENGINE_PARAMS;
@@ -86,8 +89,10 @@ export class IncidentEngine {
     const check = await store.check(result.checkId);
     if (check === null) return emptyReport();
     const cursor = await store.cursor(check.id, result.envId);
-    // A round older than the newest decided one is never created: it could not be decided any more (core: stale).
-    if (cursor.lastRoundAt === null || result.roundAt > cursor.lastRoundAt) {
+    // A round older than the newest decided one is never created: it could not be decided any more (core: stale). A cursor in the
+    // future is not trusted (core round.ts), so a clock that jumped ahead does not stop new rounds.
+    const last = trusted(cursor.lastRoundAt, now);
+    if (last === null || result.roundAt > last) {
       const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
       const expected = expectedLocations(check.runFrom, await store.offlineAgents(agents));
       if (expected.length > 0) {
@@ -110,7 +115,7 @@ export class IncidentEngine {
     const report = emptyReport();
     for (const round of await store.undecided(check.id, envId, this.#settleLimit)) {
       const status = await this.#decideOne(store, check, envId, round, now, report);
-      if (status === 'pending' || status === 'invalid') break;
+      if (status === 'pending') break;
     }
     return report;
   }
@@ -125,24 +130,28 @@ export class IncidentEngine {
   ): Promise<RoundDecision['status']> {
     const p = this.#params;
     const quorum = { ...p.quorum, minLocations: check.minLocations };
+    const where = { orgId: store.orgId, checkId: check.id, envId };
     const cursor = await store.cursor(check.id, envId);
-    if (cursor.lastRoundAt !== null && target.at <= cursor.lastRoundAt) {
+    const last = trusted(cursor.lastRoundAt, now);
+    if (last !== null && target.at <= last) {
       // A round left undecided behind the cursor (a newer one was decided while it waited). Once its deadline has passed it is judged
       // as it stands, as the window of the newer rounds already counted it, so it keeps that place and the sweep stops finding it.
       if (now >= target.deadlineAt) {
         const round = (await store.history(check.id, envId, target.at, 1))[0];
         const judged = round === undefined || round.at !== target.at ? null : judgeRound(round, now, quorum);
-        if (judged?.status === 'judged') await store.storeVerdict(check.id, envId, target.at, judged.verdict);
+        await store.storeVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
       }
       return 'stale';
     }
 
     const flap = { n: check.flapN, m: check.flapM, window: p.flapWindow };
-    const history = trimHistory(
-      await store.history(check.id, envId, target.at, this.#historyLimit),
-      Math.max(flap.n, flap.m),
-      this.#historyLimit,
-    );
+    const needed = Math.max(flap.n, flap.m);
+    const limit = Math.min(this.#historyLimit, needed * 3);
+    const history = trimHistory(await store.history(check.id, envId, target.at, limit), needed, limit);
+    // A round that still waits for a location decides nothing: nothing else is read for it.
+    const current = history[history.length - 1];
+    if (current?.at === target.at && current.verdict === null && judgeRound(current, now, quorum).status === 'pending') return 'pending';
+
     const open = await store.openIncidents(envId);
     const own = open.find((i) => i.kind === 'check' && i.rootCheckId === check.id) ?? null;
     const alerts = await store.alerts(
@@ -166,22 +175,30 @@ export class IncidentEngine {
       newIncidentId: this.#newId(),
       params: p.round,
     };
-    // The wait after step 0: an open incident of the check keeps its copy of the policy (Q-56), a new one copies the policy it is bound
-    // to. That policy is looked up only when the round really opens (decideRound is pure: the second call decides the same, with the
-    // timer armed by the real wait), so a healthy round reads no policy.
-    let opening = NO_POLICY;
-    let decision = decideRound({ ...input, escalation: own === null ? NO_POLICY.gap : await this.#gapOf(store, own) });
-    if (own === null && decision.status === 'decided' && decision.outcome.action === 'open') {
-      opening = await this.#openingPolicy(store, check);
-      decision = decideRound({ ...input, escalation: opening.gap });
+    // The wait after step 0 is read only by an opening (the policy the new incident is bound to, Q-56) and by a release of the own
+    // incident (its copy). decideRound is pure: a second call decides the same, with the timer armed by the real wait, so a healthy or
+    // closing round reads no policy.
+    let opening: OpeningPolicy | null = null;
+    let decision = decideRound({ ...input, escalation: NO_GAP });
+    if (decision.status === 'decided') {
+      const action = decision.outcome.action;
+      if (action === 'open') {
+        opening = await this.#openingPolicy(store, check);
+        decision = decideRound({ ...input, escalation: opening.gap });
+      } else if (own !== null && (action === 'update' || action === 'group')) {
+        decision = decideRound({ ...input, escalation: await this.#gapOf(store, own) });
+      }
     }
-    const where = { orgId: store.orgId, checkId: check.id, envId };
     switch (decision.status) {
-      case 'invalid':
-        // The check is not monitored until the input is fixed (core round.ts): a person must hear of it. Logged at error level;
-        // paging the admins of the company needs a message kind of the notifier (T-052), see the README of this directory.
+      case 'invalid': {
+        // The check is not monitored until the input is fixed (core round.ts); a person must hear of it. Logged at error level (paging
+        // the admins needs a message kind of the notifier, see the README). The round is closed as blind, so it takes no place in the
+        // window, later rounds go on and the sweep does not find it again.
         this.#logger.error('incident.round_invalid', new Error('round input is invalid'), { ...where, field: decision.field });
+        await store.moveCursor(check.id, envId, cursor.lastRoundAt, target.at);
+        await store.storeVerdict(check.id, envId, target.at, 'blind');
         return 'invalid';
+      }
       case 'stale':
       case 'pending':
         return decision.status;
@@ -193,7 +210,11 @@ export class IncidentEngine {
     await store.moveCursor(move.checkId, move.envId, move.expect, move.set);
     await store.storeVerdict(move.checkId, move.envId, move.set, move.verdict);
     if (decision.warnings.length > 0) this.#logger.warn('incident.round_warnings', { ...where, warnings: decision.warnings });
-    if (decision.judged.misconfigured) this.#logger.warn('incident.quorum_misconfigured', { ...where, required: decision.judged.required });
+    if (decision.judged.misconfigured && !this.#misconfigured.has(`${store.orgId}/${check.id}`)) {
+      // Fewer locations than min_locations: under "block" the quorum is never met (core quorum.ts). Once per check and process.
+      this.#misconfigured.add(`${store.orgId}/${check.id}`);
+      this.#logger.warn('incident.quorum_misconfigured', { ...where, required: check.minLocations, selected: decision.judged.required });
+    }
 
     switch (outcome.action) {
       case 'none':
@@ -202,7 +223,11 @@ export class IncidentEngine {
         for (const closure of [...outcome.closed].sort(byIncident)) {
           await store.applyChange(closure);
           const recovery = recoveryOf(closure, closure.incident.envId, closure.incident.severity);
-          if (recovery !== null) await this.#send(store, [recovery], report);
+          if (recovery !== null) {
+            // The message is recorded like every other one, with its reason.
+            await store.appendEvents(closure.incidentId, [{ type: 'notified', at: now, actorId: null, data: { reason: 'recovery' } }]);
+            await this.#send(store, [recovery], report);
+          }
           report.closed += 1;
         }
         if (outcome.corruptIncidentIds.length > 0) {
@@ -219,8 +244,10 @@ export class IncidentEngine {
           this.#logger.warn('incident.open_refused', { ...where, reason: refusal });
           break;
         }
-        if (opening.problem !== null) this.#logger.warn('incident.policy_unusable', { ...where, problem: opening.problem });
-        await store.insertIncident({ incident: outcome.incident, title: titleOf(check), policy: opening });
+        // Set whenever the outcome is "open" (above); the fallback only satisfies the type.
+        const policy = opening ?? (await this.#openingPolicy(store, check));
+        if (policy.problem !== null) this.#logger.warn('incident.policy_unusable', { ...where, problem: policy.problem });
+        await store.insertIncident({ incident: outcome.incident, title: titleOf(check), policy });
         await store.appendEvents(outcome.incident.id, outcome.events);
         await store.upsertAlert(outcome.alert);
         await this.#send(store, notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason), report);
@@ -319,7 +346,10 @@ export class IncidentEngine {
       checkKind: check.kind,
       severity: check.severity,
     });
-    return policyId === null ? NO_POLICY : openingPolicy(await store.policy(policyId));
+    const rows = policyId === null ? null : await store.policy(policyId);
+    // The admins are read only when the incident gets their copy (no policy bound, or the bound one cannot be copied).
+    const copied = openingPolicy(rows, []);
+    return copied.snapshot.policyId === ADMINS_POLICY_ID ? openingPolicy(rows, await store.admins()) : copied;
   }
 
   /** The wait after step 0 in the copy of an existing incident (a release or a lift arms its timer with it). */
@@ -327,6 +357,12 @@ export class IncidentEngine {
     const copy = await store.policyCopy(incident.id);
     return copy === null ? { kind: 'unknown' as const } : gapAfterStepZero(copy.snapshot, incident.planBase, copy.policyId);
   }
+}
+
+/** core round.ts: an instant on the round clock further in the future than clocks can disagree is broken and not trusted. Mirrored
+ * exactly (core does not export it): v > at + MAX_CLOCK_SKEW_MS. */
+function trusted(v: number | null, at: number): number | null {
+  return v !== null && v > at + MAX_CLOCK_SKEW_MS ? null : v;
 }
 
 const byIncident = (a: { readonly incidentId: string }, b: { readonly incidentId: string }): number =>

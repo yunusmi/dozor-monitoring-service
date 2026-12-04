@@ -9,7 +9,8 @@
 // did not wait could miss a result committed at the same moment, and the round would wait for its deadline).
 //
 // A conflict of the engine (a row changed by another transaction since it was read) rolls everything back, the result too, and the
-// whole transaction runs again (incidents/conflict.ts).
+// whole transaction runs again (incidents/conflict.ts). The price of the one transaction: an engine error that repeats on every attempt
+// (a defect, a broken row that throws) drops the result after the job's retries; it is logged as incident.engine_gave_up.
 import type { AppDatabase } from '@dozor/database/client';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { retryOnConflict } from '../incidents/conflict.ts';
@@ -66,6 +67,16 @@ export class ResultWriter {
   /** Writes the result of the run once, and runs the incident engine on it. `at` is when the run started. */
   async write(job: RunJob, result: RunResult, at: Date): Promise<WriteOutcome> {
     const row = toRow(job, result, at);
+    try {
+      return await this.#write(job, row);
+    } catch (error) {
+      // The result is not stored either (one transaction): the consumer retries the job, a deterministic failure drops the result.
+      this.#logger.error('incident.engine_gave_up', error, { checkId: job.checkId, envId: job.envId });
+      throw error;
+    }
+  }
+
+  #write(job: RunJob, row: NewResult): Promise<WriteOutcome> {
     return retryOnConflict(
       () =>
         this.#db.tenant(job.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }): Promise<WriteOutcome> => {

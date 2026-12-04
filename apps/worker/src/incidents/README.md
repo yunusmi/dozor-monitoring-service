@@ -9,11 +9,11 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 | `store.ts` | every statement (tenant scope, dozor_app); conditional updates, `lockCheckDue` |
 | `rows.ts` | rows <-> core `Incident`, the ONE conditional UPDATE of a decision, event inserts |
 | `notifications.ts` | one outbox row per `notified` event, by its reason (contract item 3); recovery per closure |
-| `policy.ts` | binding choice, policy copy at opening (Q-56 A), wait after step 0 |
+| `policy.ts` | binding choice, policy copy at opening (Q-56 A; without a usable policy: the admins' copy, version 1), wait after step 0 |
 | `rounds.ts` | expected locations, deadline, history window |
 | `access.ts` | incident as a core/config object (T-017), place rule of an opening (T1) |
 | `sweep.ts` | rounds past their deadline (silent location) are decided by a sweep: dozor_system finds them, dozor_app settles them |
-| `conflict.ts` | what a conflict is; the whole transaction is retried (at most 5 times) |
+| `conflict.ts` | what a conflict is; the whole transaction is retried (at most 5 times, jittered pause) |
 | `params.ts` | INTERIM values of the open questions (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55) in one place |
 
 ## Locks and conflicts
@@ -26,13 +26,18 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 - Every incident write is `UPDATE ... WHERE <expected columns> IS NOT DISTINCT FROM <read values>`; zero rows, the unique index
   `one_open_per_check`, a concurrent alert row, a deadlock or a serialization failure roll everything back (the result too) and the
   transaction runs again. Changes of one decision are applied in incident id order.
+- **The price of one transaction:** the result is stored only together with the engine's work. An engine error that repeats on every
+  attempt (a defect, a row that makes a statement throw) rolls the result back each time; after the consumer's retries the job is
+  dead-lettered and the result is lost. Every give-up is logged at error level as `incident.engine_gave_up` (check id, env id).
 
 ## Rounds
 
 `check_rounds` rows are created by the engine with the first result of a round (dozor_system cannot insert them; the scheduler only sets
 `round_at`). Expected = cloud locations and agents of `run_from` at that moment (offline agents as offline); deadline = slot + interval +
-timeout + 15 s. A round older than the cursor is never created. A round left undecided behind the cursor is judged as it stands once its
-deadline passed, so the sweep stops finding it.
+timeout + run margin + write timeout of the consumer (20 s). A round older than the cursor is never created; a cursor further in the
+future than the clock skew is not trusted (core round.ts). A round left undecided behind the cursor is judged as it stands once its
+deadline passed, so the sweep stops finding it. A round core cannot decide (`invalid`) is logged at error level and closed as blind:
+it takes no place in the window, later rounds go on, the sweep does not find it again.
 
 ## Outbox payload (`kind = 'notify'`)
 
@@ -40,10 +45,14 @@ deadline passed, so the sweep stops finding it.
 maintenance_ended, first_notice: the opening audience, never step targets nor repeat routes), `repeat`, `escalation` (T-051),
 `incident` (severity_raised, critical_in_quiet_root), `recovery`. The notifier (T-052) resolves people and channels.
 
-## Not here
+## Not here (follow-up tasks in the tracker)
 
 - Escalation timers (`escalate_at` is the timer; T-051), manual escalation, ack and resolve (API).
 - Paging the admins when a round input is `invalid` (core escalation.ts item 12): logged at error level only, until the notifier has a
-  message kind for it.
+  message kind for it (notifier follow-up).
+- A quorum that can never be met (fewer locations than min_locations, `underProvisioned: block`, Q-20): logged once per check as
+  `incident.quorum_misconfigured`; showing it on the check needs an API/UI follow-up.
+- Manual escalation of an incident nobody was told about (step 0 first or not): escalation path, T-051.
+- Other creators of incidents (manual incident API, agent offline T-070) must take the company row lock for the number.
 - Occurrences of repeating maintenance windows (the `repeat` format is not specified): only the stored occurrence mutes.
 - Heartbeat checks (no locations) and agent results (T-070, T-074): they need the same `afterResult` call in their own transaction.

@@ -2,15 +2,16 @@
 // names org_id: a tenant query relies on the scope, not on RLS alone. Writes that a decision makes against values it read are
 // conditional (core/incidents Expect); zero rows is an EngineConflict.
 import type { Row } from '@dozor/database/client';
-import type {
-  AlertUpsert,
-  ExistingAlert,
-  Incident,
-  IncidentChange,
-  LocationResult,
-  MaintenanceWindow,
-  Round,
-  RoundVerdict,
+import {
+  MAX_ROUND_SPAN_MS,
+  type AlertUpsert,
+  type ExistingAlert,
+  type Incident,
+  type IncidentChange,
+  type LocationResult,
+  type MaintenanceWindow,
+  type Round,
+  type RoundVerdict,
 } from '@dozor/core/incidents';
 import { EngineConflict } from './conflict.ts';
 import type { NotifyPayload } from './notifications.ts';
@@ -173,11 +174,15 @@ export class IncidentStore {
     const open = rows.filter((row) => row['verdict'] === null).map((row) => row['at'] as Date);
     const results = new Map<number, LocationResult[]>();
     if (open.length > 0) {
-      const from = Math.min(...open.map((d) => d.getTime())) - RESULT_LOOKBACK_MS;
+      // A result of a round is written between a little before it (clocks) and its deadline, at most MAX_ROUND_SPAN_MS after it: the
+      // scan of the hypertable is bounded on both sides.
+      const instants = open.map((d) => d.getTime());
+      const from = Math.min(...instants) - RESULT_LOOKBACK_MS;
+      const to = Math.max(...instants) + MAX_ROUND_SPAN_MS + RESULT_LOOKBACK_MS;
       const found = await this.#query(
         `SELECT round_at, location, outcome FROM check_results_of_org
-          WHERE check_id = $1 AND env_id = $2 AND round_at = ANY ($3::timestamptz[]) AND time >= $4`,
-        [checkId, envId, open, date(from)],
+          WHERE check_id = $1 AND env_id = $2 AND round_at = ANY ($3::timestamptz[]) AND time >= $4 AND time <= $5`,
+        [checkId, envId, open, date(from), date(to)],
       );
       for (const row of found) {
         const key = ms(row['round_at']) ?? Number.NaN;
@@ -269,6 +274,15 @@ export class IncidentStore {
       serviceIds: strings(row['service_ids']),
       suppressAlerts: true,
     }));
+  }
+
+  /** Owners and admins of the company, owners first: the targets of the copy of an incident without a policy (Q-40). */
+  async admins(): Promise<string[]> {
+    const rows = await this.#query(
+      "SELECT user_id FROM memberships WHERE org_id = $1 AND role IN ('owner', 'admin') ORDER BY role = 'owner' DESC, user_id LIMIT 100",
+      [this.#orgId],
+    );
+    return rows.map((row) => String(row['user_id']));
   }
 
   async bindings(): Promise<BindingRow[]> {

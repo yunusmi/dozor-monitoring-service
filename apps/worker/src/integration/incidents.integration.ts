@@ -1,8 +1,10 @@
 // The incident engine against the dev stand (slot DOZOR_IT_SLOT, e.g. t050): results -> rounds -> incidents, events, alert rows and
 // outbox rows in the transaction of the result writer, and the races of parallel writers.
+import { readSnapshot } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { IncidentEngine } from '../incidents/engine.ts';
+import { INTERIM_ENGINE_PARAMS } from '../incidents/params.ts';
 import { RoundSweeper } from '../incidents/sweep.ts';
 import type { RunJob } from '../jobs/job.ts';
 import { createLogger, silentLogger } from '../logger.ts';
@@ -139,6 +141,9 @@ describe('incident engine', () => {
     const [opened] = await incidents(c);
     expect(opened).toMatchObject({ number: 1, status: 'triggered', root_check_id: check, severity: 'critical', title: 'gateway · http' });
     expect(opened?.['policy_id']).toBeNull();
+    // No policy is bound: the copy of the admins, readable by core/oncall (version 1, never {}).
+    const [copy] = await q(c, 'SELECT escalation_policy_snapshot FROM incidents');
+    expect(readSnapshot(copy?.['escalation_policy_snapshot'])).toMatchObject({ policyId: 'admins', version: 1, repeatTimes: 0 });
     expect(await events(c, String(opened?.['id']))).toEqual(['notified:opened', 'opened']);
     expect(await outbox(c)).toEqual([
       expect.objectContaining({ incidentId: opened?.['id'], reason: 'opened', audience: 'step0', severity: 'critical' }),
@@ -153,6 +158,7 @@ describe('incident engine', () => {
     expect(closed).toMatchObject({ status: 'resolved' });
     expect((closed?.['closed_round_at'] as Date).getTime()).toBe(slot(3));
     expect((await outbox(c)).map((m) => m['reason'])).toEqual(['opened', 'recovery']);
+    expect(await events(c, String(closed?.['id']))).toEqual(['notified:opened', 'opened', 'notified:recovery', 'resolved:auto']);
     expect(await verdicts(c, check)).toEqual(['fail', 'fail', 'fail', 'unconfirmed']);
     const [cursor] = await q(c, 'SELECT last_round_at FROM round_cursors WHERE check_id = $1', [check]);
     expect((cursor?.['last_round_at'] as Date).getTime()).toBe(slot(3));
@@ -251,7 +257,7 @@ describe('incident engine', () => {
     const sweeper = new RoundSweeper({ system, app, engine: new IncidentEngine(), logger: silentLogger, now: () => now });
     await sweeper.tick();
     expect(await verdicts(c, check)).toEqual([null]); // before the deadline
-    now = slot(0) + INTERVAL_MS + 2_000 + 15_000 + 1;
+    now = slot(0) + INTERVAL_MS + 2_000 + INTERIM_ENGINE_PARAMS.roundSlackMs + 1;
     expect(await sweeper.tick()).toBeGreaterThanOrEqual(1);
     // hel never reported: with one of two locations ok the round cannot confirm a failure, and too few reported (Q-55 reading).
     expect(await verdicts(c, check)).toEqual(['blind']);
@@ -282,6 +288,93 @@ describe('incident engine', () => {
     const [row] = await q(c, 'SELECT policy_id, escalate_at, escalation_policy_snapshot FROM incidents');
     expect(row?.['policy_id']).toBe(policyId);
     expect((row?.['escalate_at'] as Date).getTime()).toBe(slot(1) + 1_000 + 5 * 60_000);
-    expect(row?.['escalation_policy_snapshot']).toMatchObject({ policyId, version: 1, repeatPauseMin: 15 });
+    expect(readSnapshot(row?.['escalation_policy_snapshot'])).toMatchObject({ policyId, version: 1, repeatPauseMin: 15 });
+  });
+
+  it('a cursor a day in the future (a clock that jumped) does not stop new rounds', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const check = c.checkIds[0]!;
+    await q(c, 'INSERT INTO round_cursors (org_id, check_id, env_id, last_round_at) VALUES ($1, $2, $3, $4)', [
+      c.orgId,
+      check,
+      c.envId,
+      new Date(slot(0) + 86_400_000),
+    ]);
+    const w = writer();
+    for (const n of [0, 1]) await round(w, c, check, n, { fra: fail, hel: fail });
+    expect(await verdicts(c, check)).toEqual(['fail', 'fail']);
+    expect(await incidents(c)).toHaveLength(1);
+  });
+
+  it('an undecidable round is closed as blind: the next round is decided and the sweep does not find it again', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const check = c.checkIds[0]!;
+    // A round whose expected list is broken (core: round.expected).
+    await q(c, 'INSERT INTO check_rounds (org_id, check_id, env_id, at, deadline_at, expected) VALUES ($1, $2, $3, $4, $5, $6::jsonb)', [
+      c.orgId,
+      check,
+      c.envId,
+      new Date(slot(0)),
+      new Date(slot(0) + 1_000),
+      '[]',
+    ]);
+    const w = writer();
+    await round(w, c, check, 1, { fra: fail, hel: fail });
+    expect(await verdicts(c, check)).toEqual(['blind', 'fail']);
+    await round(w, c, check, 2, { fra: fail, hel: fail });
+    expect(await incidents(c)).toHaveLength(1);
+    const due = await system.system(async ({ query }) =>
+      query('SELECT 1 FROM check_rounds WHERE check_id = $1 AND verdict IS NULL', [check]),
+    );
+    expect(due).toHaveLength(0);
+  });
+
+  it('a late result of a round older than the cursor creates no round and changes nothing', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const check = c.checkIds[0]!;
+    const w = writer();
+    for (const n of [1, 2]) await round(w, c, check, n, { fra: fail, hel: fail });
+    expect(await incidents(c)).toHaveLength(1);
+    expect(await round(w, c, check, 0, { fra: ok, hel: ok })).toEqual(['written', 'written']);
+    expect(await verdicts(c, check)).toEqual(['fail', 'fail']);
+    expect(await incidents(c)).toMatchObject([{ status: 'triggered' }]);
+  });
+
+  it('opens no incident in an environment that is not one of the service (T1), but decides its rounds', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const check = c.checkIds[0]!;
+    const envId = uuidv7();
+    await q(c, "INSERT INTO environments (org_id, id, name, key, oncall_enabled) VALUES ($1, $2, 'Lab', 'lab', false)", [c.orgId, envId]);
+    const w = writer();
+    const outside = { ...c, envId };
+    for (const n of [0, 1]) await round(w, outside, check, n, { fra: fail, hel: fail });
+    expect(await verdicts(outside, check)).toEqual(['fail', 'fail']);
+    expect(await incidents(c)).toHaveLength(0);
+    expect(await outbox(c)).toHaveLength(0);
+  });
+
+  it('opens under the maintenance label in a window and notifies nobody; a failure after the window lifts it and sends step 0', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const check = c.checkIds[0]!;
+    await q(
+      c,
+      `INSERT INTO maintenance_windows (org_id, id, title, starts_at, ends_at, service_ids, message, suppress_alerts)
+       VALUES ($1, $2, 'Upgrade', $3, $4, $5, '', true)`,
+      [c.orgId, uuidv7(), new Date(slot(0) - 1_000), new Date(slot(2)), [c.serviceId]],
+    );
+    const w = writer();
+    for (const n of [0, 1]) await round(w, c, check, n, { fra: fail, hel: fail });
+    const [labelled] = await q(c, 'SELECT id, maintenance FROM incidents');
+    expect(labelled?.['maintenance']).toBe(true);
+    expect(await outbox(c)).toHaveLength(0);
+    await round(w, c, check, 3, { fra: fail, hel: fail });
+    const [lifted] = await q(c, 'SELECT maintenance FROM incidents');
+    expect(lifted?.['maintenance']).toBe(false);
+    expect(await outbox(c)).toEqual([expect.objectContaining({ reason: 'maintenance_ended', audience: 'step0' })]);
   });
 });

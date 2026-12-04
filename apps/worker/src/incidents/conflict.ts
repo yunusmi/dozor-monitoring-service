@@ -29,8 +29,13 @@ export function asConflict(error: unknown): EngineConflict | null {
   return null;
 }
 
-/** Conflicts in a row before the work is given up (the caller then retries it later: the job is deferred, the sweep comes again). */
+/**
+ * Conflicts in a row before the work is given up. Then everything of the transaction is gone, the result and its round too: the
+ * consumer defers the job and runs it again (and finally dead-letters it); a sweep finds nothing of a result that was never stored.
+ */
 export const MAX_CONFLICT_ATTEMPTS = 5;
+/** Base of the jittered pause before the next attempt (attempt n waits up to n times this): two writers that collided part ways. */
+export const CONFLICT_BACKOFF_MS = 25;
 
 /**
  * Runs `attempt` (one whole transaction) again after a conflict: everything of the failed one was rolled back, so the next one reads
@@ -40,6 +45,7 @@ export async function retryOnConflict<T>(
   attempt: () => Promise<T>,
   onConflict: (conflict: EngineConflict, attempt: number) => void = () => undefined,
   attempts = MAX_CONFLICT_ATTEMPTS,
+  random: () => number = Math.random,
 ): Promise<T> {
   for (let n = 1; ; n += 1) {
     try {
@@ -48,6 +54,7 @@ export async function retryOnConflict<T>(
       const conflict = asConflict(error);
       if (conflict === null || n >= attempts) throw conflict ?? error;
       onConflict(conflict, n);
+      await new Promise((resolve) => setTimeout(resolve, Math.round(random() * CONFLICT_BACKOFF_MS * n)));
     }
   }
 }

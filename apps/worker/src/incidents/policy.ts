@@ -1,7 +1,16 @@
 // The escalation policy of a new incident (Q-56 = A: copied into the incident when it opens) and the wait after its step 0, which
 // core/incidents arms the timer with. Pure: the store reads the rows, this file chooses and converts.
 import type { EscalationGap } from '@dozor/core/incidents';
-import { lookupStep, OnCallError, type Policy, type PolicySnapshot, snapshotPolicy, type Target } from '@dozor/core/oncall';
+import {
+  DEFAULT_REPEAT_PAUSE_MIN,
+  lookupStep,
+  MAX_TARGETS_PER_LEVEL,
+  OnCallError,
+  type Policy,
+  type PolicySnapshot,
+  snapshotPolicy,
+  type Target,
+} from '@dozor/core/oncall';
 
 export interface BindingRow {
   readonly policyId: string;
@@ -53,29 +62,46 @@ export interface PolicyRows {
   readonly steps: readonly { readonly delayMin: number; readonly targets: unknown }[];
 }
 
-/** What an opening writes about the policy and what it arms the timer with. `problem`: why the copy failed (to be reported). */
+/** What an opening writes about the policy and what it arms the timer with. `problem`: why the bound policy could not be copied. */
 export interface OpeningPolicy {
+  /** The column policy_id: the bound policy (also one that could not be copied), null when none is bound. */
   readonly policyId: string | null;
-  /** The column escalation_policy_snapshot: the copy, or `{}` when there is none (no policy, or one that cannot be copied). */
-  readonly snapshot: PolicySnapshot | Readonly<Record<string, never>>;
+  /** The column escalation_policy_snapshot: always a copy core/oncall readSnapshot accepts, never `{}`. */
+  readonly snapshot: PolicySnapshot;
   readonly gap: EscalationGap;
   readonly problem: string | null;
 }
 
-export const NO_POLICY: OpeningPolicy = Object.freeze({
-  policyId: null,
-  snapshot: Object.freeze({}),
-  gap: Object.freeze({ kind: 'none' as const }),
-  problem: null,
-});
+/** The wait a decision is made with before the policy is known (it is read only when a round opens or releases). */
+export const NO_GAP: EscalationGap = Object.freeze({ kind: 'none' as const });
+
+/** Id of the copy of an incident without a policy (packages/database ops area adminsSnapshot). */
+export const ADMINS_POLICY_ID = 'admins';
 
 /**
- * The copy of the policy and the wait after step 0 (core/oncall lookupStep at index 1 of a new plan). A policy that cannot be copied
- * never stops an opening (core/incidents types.ts EscalationGap): the incident opens with an empty copy and the timer armed for now
- * ("unknown"); the problem is reported, and the escalation timer (T-051) finds a copy it cannot read and must page a person.
+ * The copy an incident stores when no policy is bound to it, or the bound one cannot be copied: when nobody is on call the alert goes to
+ * the company admins (Q-40), so it is one level with the admins (owners first) as targets, version 1 (readSnapshot refuses a version
+ * below 1), no repeat. At most MAX_TARGETS_PER_LEVEL of them; the on-call resolver (T-051) pages all admins when nobody is on call anyway.
  */
-export function openingPolicy(rows: PolicyRows | null): OpeningPolicy {
-  if (rows === null) return NO_POLICY;
+export function adminsCopy(adminIds: readonly string[]): PolicySnapshot {
+  const targets = adminIds.slice(0, MAX_TARGETS_PER_LEVEL).map((userId): Target => ({ type: 'user', userId }));
+  return snapshotPolicy(
+    { id: ADMINS_POLICY_ID, version: 1, repeatTimes: 0, levels: [{ delayMin: 0, targets }] },
+    { repeatPauseMin: DEFAULT_REPEAT_PAUSE_MIN },
+  );
+}
+
+/**
+ * The copy of the bound policy and the wait after step 0 (core/oncall lookupStep at index 1 of a new plan). Without a bound policy the
+ * incident gets the copy of the admins. A bound policy that cannot be copied never stops an opening: the incident opens with the copy of
+ * the admins (they get step 0, nothing escalates further), keeps policy_id for display, and the problem is reported.
+ */
+export function openingPolicy(rows: PolicyRows | null, adminIds: readonly string[]): OpeningPolicy {
+  const admins = (policyId: string | null, problem: string | null): OpeningPolicy => {
+    const snapshot = adminsCopy(adminIds);
+    return { policyId, snapshot, gap: gapAfterStepZero(snapshot, 0, policyId), problem };
+  };
+  if (rows === null) return admins(null, null);
   try {
     const targets = rows.steps.map((step) => {
       const list: unknown = step.targets;
@@ -92,14 +118,14 @@ export function openingPolicy(rows: PolicyRows | null): OpeningPolicy {
     return { policyId: rows.id, snapshot, gap: gapAfterStepZero(snapshot, 0, rows.id), problem: null };
   } catch (error) {
     if (!(error instanceof OnCallError)) throw error;
-    return { policyId: rows.id, snapshot: {}, gap: { kind: 'unknown' }, problem: `${error.code}: ${error.field}` };
+    return admins(rows.id, `${error.code}: ${error.field}`);
   }
 }
 
 /**
  * The wait after step 0 in a stored copy, for a plan that began at `planBase`: what a release or a lift of an existing incident arms
- * its timer with. An empty copy of an incident without a policy is "none"; a copy that cannot be read is "unknown" (the timer path
- * asks again).
+ * its timer with. A copy that cannot be read is "unknown" (the timer path asks again); an empty one without a policy (none written by
+ * this engine) is "none".
  */
 export function gapAfterStepZero(stored: unknown, planBase: number, policyId: string | null): EscalationGap {
   const empty = stored !== null && typeof stored === 'object' && Object.keys(stored).length === 0;

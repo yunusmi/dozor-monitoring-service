@@ -11,12 +11,14 @@ import {
 } from '@dozor/core/incidents';
 import { DbError } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
-import { incidentObject, openingRefusal } from './access.ts';
+import type { ChangedObject } from '@dozor/core/config';
+import { openingRefusal } from './access.ts';
 import { asConflict, EngineConflict, retryOnConflict } from './conflict.ts';
 import { titleOf } from './engine.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
 import { INTERIM_ENGINE_PARAMS } from './params.ts';
-import { chooseBinding, gapAfterStepZero, NO_POLICY, openingPolicy, toCoreTarget } from './policy.ts';
+import { readSnapshot } from '@dozor/core/oncall';
+import { adminsCopy, chooseBinding, gapAfterStepZero, NO_GAP, openingPolicy, toCoreTarget } from './policy.ts';
 import { agentOf, expectedLocations, roundDeadline, trimHistory } from './rounds.ts';
 import { changeStatement, eventsStatement, toIncident } from './rows.ts';
 
@@ -25,6 +27,15 @@ const OTHER_ENV = '0190a1b2-c3d4-7e5f-8a9b-0000000000e2';
 const SERVICE = '0190a1b2-c3d4-7e5f-8a9b-0000000000a1';
 const CHECK = '0190a1b2-c3d4-7e5f-8a9b-0000000000c1';
 const AGENT = '0190a1b2-c3d4-7e5f-8a9b-0000000000a9';
+
+/** The object of canChange / objectView for an incident, as the API builds it (access.ts says why). */
+function incidentObject(
+  incident: { readonly envId: string; readonly rootServiceId: string | null },
+  serviceEnvIds: readonly string[],
+): Extract<ChangedObject, { readonly kind: 'incident' }> {
+  if (incident.rootServiceId === null) return { kind: 'incident', envIds: [incident.envId], service: 'none' };
+  return { kind: 'incident', envIds: [incident.envId], serviceEnvIds };
+}
 
 function incident(over: Partial<Incident> = {}): Incident {
   return {
@@ -77,7 +88,7 @@ describe('interim parameters', () => {
     dependency: { kind: 'graph' as const, dependsOn: new Map<string, string[]>() },
     maintenanceWindows: [],
     newIncidentId: 'inc-new',
-    escalation: NO_POLICY.gap,
+    escalation: NO_GAP,
     params: INTERIM_ENGINE_PARAMS.round,
   };
 
@@ -111,13 +122,13 @@ describe('interim parameters', () => {
     expect(lift.kind).toBe('changed');
   });
 
-  it('let a check run from one location alert although min_locations is 2 (reported as misconfigured)', () => {
+  it('never confirm a failure with fewer locations than min_locations (block, reported as misconfigured)', () => {
     const d = decideRound({
       ...base,
       rounds: [round(1_000_000, { fra: 'fail' }, 'fail'), round(1_030_000, { fra: 'fail' })],
       cursor: { lastRoundAt: 1_000_000, closedRoundAt: null },
     });
-    expect(d).toMatchObject({ status: 'decided', judged: { verdict: 'fail', misconfigured: true }, outcome: { action: 'open' } });
+    expect(d).toMatchObject({ status: 'decided', judged: { verdict: 'blind', misconfigured: true }, outcome: { action: 'none' } });
   });
 
   it('close on the first round that does not confirm the failure', () => {
@@ -290,20 +301,30 @@ describe('policy of a new incident', () => {
   };
 
   it('copies the policy and arms the timer with the wait after step 0', () => {
-    const p = openingPolicy(rows);
+    const p = openingPolicy(rows, []);
     expect(p.policyId).toBe('pol-1');
     expect(p.problem).toBeNull();
     expect(p.gap).toEqual({ kind: 'gap', ms: 5 * 60_000 });
-    expect(p.snapshot).toMatchObject({ policyId: 'pol-1', version: 3, repeatPauseMin: 15 });
+    expect(readSnapshot(JSON.parse(JSON.stringify(p.snapshot)))).toMatchObject({ policyId: 'pol-1', version: 3, repeatPauseMin: 15 });
     expect(gapAfterStepZero(p.snapshot, 0, 'pol-1')).toEqual({ kind: 'gap', ms: 5 * 60_000 });
   });
 
-  it('a one-step plan arms nothing; no policy is none; a policy that cannot be copied opens with "unknown"', () => {
-    expect(openingPolicy({ ...rows, steps: [rows.steps[0]!] }).gap).toEqual({ kind: 'none' });
-    expect(openingPolicy(null)).toBe(NO_POLICY);
-    const broken = openingPolicy({ ...rows, steps: [{ delayMin: 5, targets: [{ type: 'pager', id: 'x' }] }] });
-    expect(broken).toMatchObject({ policyId: 'pol-1', snapshot: {}, gap: { kind: 'unknown' } });
+  it('a one-step plan arms nothing; without a policy, or with one that cannot be copied, the admins get a readable copy', () => {
+    expect(openingPolicy({ ...rows, steps: [rows.steps[0]!] }, []).gap).toEqual({ kind: 'none' });
+    const none = openingPolicy(null, ['u-owner', 'u-admin']);
+    expect(none).toMatchObject({ policyId: null, gap: { kind: 'none' }, problem: null });
+    // core/oncall readSnapshot refuses a version below 1 (T-157) and an empty copy.
+    expect(readSnapshot(JSON.parse(JSON.stringify(none.snapshot)))).toEqual({
+      policyId: 'admins',
+      version: 1,
+      repeatTimes: 0,
+      repeatPauseMin: 15,
+      levels: [{ delayMin: 0, targets: [{ type: 'user', userId: 'u-owner' }, { type: 'user', userId: 'u-admin' }] }],
+    });
+    const broken = openingPolicy({ ...rows, steps: [{ delayMin: 5, targets: [{ type: 'pager', id: 'x' }] }] }, ['u-owner']);
+    expect(broken).toMatchObject({ policyId: 'pol-1', snapshot: { policyId: 'admins', version: 1 }, gap: { kind: 'none' } });
     expect(broken.problem).toMatch(/^invalid_policy/);
+    expect(adminsCopy(Array.from({ length: 30 }, (_, i) => `u${i}`)).levels[0]?.targets).toHaveLength(20);
   });
 
   it('reads the copy of an existing incident: empty without a policy is none, empty with one is unknown', () => {
@@ -393,7 +414,7 @@ describe('conflicts', () => {
         return calls < 3 ? Promise.reject(new EngineConflict('incident')) : Promise.resolve('done');
       }),
     ).resolves.toBe('done');
-    expect(calls).toBe(3);
+    expect(calls).toBe(3); // with a jittered pause between the attempts
     calls = 0;
     await expect(
       retryOnConflict(() => {

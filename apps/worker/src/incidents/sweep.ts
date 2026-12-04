@@ -62,15 +62,16 @@ export class RoundSweeper {
       const checkId = String(row['check_id']);
       const envId = String(row['env_id']);
       try {
-        await retryOnConflict(() =>
+        const report = await retryOnConflict(() =>
           this.#o.app.tenant(orgId, { timeoutMs }, async ({ query }): Promise<EngineReport | null> => {
             if (!(await lockCheckDue(query, orgId, checkId))) return null;
             return this.#o.engine.settle({ query, orgId }, checkId, envId, this.#now());
           }),
         );
-        settled += 1;
+        // A check whose due row is gone (deleted meanwhile) was not settled.
+        if (report !== null) settled += 1;
       } catch (error) {
-        this.#o.logger.error('incident.sweep_failed', error, { orgId, checkId, envId });
+        this.#o.logger.error('incident.engine_gave_up', error, { checkId, envId });
       }
     }
     return settled;

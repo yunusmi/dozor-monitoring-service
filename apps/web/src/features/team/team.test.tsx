@@ -30,6 +30,7 @@ async function tokensPage(source: FakeTeam, who: Who = OWNER) {
   await screen.findByRole('heading', { level: 1, name: who.locale === 'en' ? 'API tokens' : 'API-токены' });
   return app;
 }
+const MAYBE_CREATED = 'Не удалось подтвердить результат: токен мог быть создан. Проверьте список токенов.';
 const click = (el: HTMLElement) => { fireEvent.click(el); };
 async function openMenu(name: string) {
   const trigger = await screen.findByRole('button', { name });
@@ -179,9 +180,14 @@ describe('T1 members: roles and the list', () => {
 
   it('shows loading, then an error with a retry that works', async () => {
     let fail = true;
-    const source = createFakeTeamSource({ delayMs: 300, fail: (c) => (c === 'listMembers' && fail ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    // the list request waits for an explicit release: loading stays visible as long as the test wants, no timing involved
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const base = createFakeTeamSource({ fail: (c) => (c === 'listMembers' && fail ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    const source = { ...base, listMembers: async (signal: AbortSignal) => { await gate; return base.listMembers(signal); } };
     await mount(<TeamView source={source} />, OWNER);
     expect((await screen.findAllByText('Загружаем…')).length).toBeGreaterThan(0);
+    release();
     expect(await screen.findByText('Не удалось загрузить список')).toBeTruthy();
     fail = false;
     click(screen.getByRole('button', { name: 'Повторить' }));
@@ -235,7 +241,7 @@ describe('a member who created tokens (acceptance 3)', () => {
     click(within(dialog).getByRole('checkbox', { name: 'staging' }));
     expect(await within(dialog).findByText('Потеряют права 2 токена участника')).toBeTruthy();
     click(within(dialog).getByRole('button', { name: 'Сузить всё равно' }));
-    await waitFor(() => { expect(source.members.find((m) => m.user_id === 'u-anya')?.env_scope).toEqual(['e-prod']); });
+    await waitFor(() => { expect(source.members.find((m) => m.user_id === 'u-anya')?.env_scope).toEqual(['00000000-0000-4000-8000-0000000000b1']); });
   });
 
   it('warns before removing and says how many when the list is long', async () => {
@@ -309,7 +315,7 @@ describe('T2 invites', () => {
     click(send);
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     const created = source.invites.find((i) => i.email === 'new@padelapp.club');
-    expect(created).toMatchObject({ role: 'viewer', env_scope: ['e-prod'] });
+    expect(created).toMatchObject({ role: 'viewer', env_scope: ['00000000-0000-4000-8000-0000000000b1'] });
     expect(await screen.findByText('Приглашение отправлено: new@padelapp.club')).toBeTruthy();
     expect(await screen.findByText('new@padelapp.club')).toBeTruthy();
     expect(document.activeElement).toBe(trigger);
@@ -457,7 +463,7 @@ describe('API tokens', () => {
     expect(document.body.innerHTML).not.toContain(SECRET);
   });
 
-  it('keeps the form open with an error when creation fails (no token, nothing shown)', async () => {
+  it('keeps the form open with a "may have been created" error when creation fails with a 500 (no token, nothing shown)', async () => {
     const source = createFakeTeamSource({ fail: (c) => (c === 'createToken' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) });
     await tokensPage(source);
     click(await screen.findByRole('button', { name: 'Новый токен' }));
@@ -465,7 +471,7 @@ describe('API tokens', () => {
     fireEvent.change(within(form).getByLabelText(/Название/), { target: { value: 'X' } });
     click(within(form).getByRole('checkbox', { name: /deploys:write/ }));
     click(within(form).getByRole('button', { name: 'Создать токен' }));
-    expect(await within(form).findByText('Не удалось выполнить действие. Попробуйте ещё раз.')).toBeTruthy();
+    expect(await within(form).findByText(MAYBE_CREATED)).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Токен создан' })).toBeNull();
   });
 });
@@ -508,6 +514,31 @@ describe('API tokens: the edges', () => {
     await fillAndCreate();
     expect(await screen.findByText(/токен мог быть создан/)).toBeTruthy();
     await waitFor(() => { expect(source.calls.filter((c) => c === 'listTokens').length).toBeGreaterThan(before); });
+  });
+
+  it('an unreadable 4xx answer is a definite refusal: the exact failure text, no "may have been created"', async () => {
+    const refused = new ApiError({ code: 'invalid_response', status: 400, message: 'unreadable', mayHaveBeenApplied: false });
+    await tokensPage(createFakeTeamSource({ fail: (c) => (c === 'createToken' ? refused : null) }));
+    await screen.findByText('Terraform');
+    await fillAndCreate();
+    expect(await screen.findByText('Не удалось выполнить действие. Попробуйте ещё раз.')).toBeTruthy();
+    expect(screen.queryByText(/токен мог быть создан/)).toBeNull();
+  });
+
+  const transport = (name: string): Error => Object.assign(new Error(name), { name, mayHaveBeenApplied: true });
+  it.each([
+    ['an unreadable 502 (HTML body)', new ApiError({ code: 'invalid_response', status: 502, message: 'html' })],
+    ['an unreadable 504 (HTML body)', new ApiError({ code: 'invalid_response', status: 504, message: 'html' })],
+    ['a readable 500 JSON error', new ApiError({ code: 'internal', status: 500, message: 'x' })],
+    ['a 408', new ApiError({ code: 'unknown_code', status: 408, message: 'x' })],
+    ['idempotency_in_progress', new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' })],
+    ['a network error', transport('NetworkError')],
+    ['a timeout', transport('TimeoutError')],
+  ])('%s: says the token may have been created', async (_name, error) => {
+    await tokensPage(createFakeTeamSource({ fail: (c) => (c === 'createToken' ? error : null) }));
+    await screen.findByText('Terraform');
+    await fillAndCreate();
+    expect(await screen.findByText(MAYBE_CREATED)).toBeTruthy();
   });
 
   it('marks a token whose author left as not working', async () => {

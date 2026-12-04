@@ -165,7 +165,7 @@ describe('company and environment switcher', () => {
     expect(document.activeElement).toBe(items[1]);
     fireEvent.click(items[1] as HTMLElement);
     await waitFor(() => { expect(screen.getByRole('button', { name: /Acme, staging/ })).toBeTruthy(); });
-    expect(JSON.parse(localStorage.getItem('dozor.scope') ?? 'null')).toEqual({ companyId: 'c-acme', envId: 'e-stage' });
+    expect(JSON.parse(localStorage.getItem('dozor.scope') ?? 'null')).toEqual({ companyId: '00000000-0000-4000-8000-0000000000a1', envId: '00000000-0000-4000-8000-0000000000b2' });
   });
 
   it('Escape closes the menu and returns focus to the button', async () => {

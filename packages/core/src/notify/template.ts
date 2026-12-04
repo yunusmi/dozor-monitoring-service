@@ -440,14 +440,19 @@ function renderNodes(nodes: readonly Node[], ctx: TemplateContext, s: RenderStat
         if (v.cut) report(s, 'template.render.value_cut', n, n.path);
       }
       const filter = n.filters[0];
+      let filtered = false;
       if (filter !== undefined && raw !== undefined && raw !== null) {
         const f = applyFilter(filter, raw, s.timeZone);
         if (f === null) report(s, 'template.render.filter_input', n, filter);
-        if (f !== null) value = prepare(f, s);
+        if (f !== null) {
+          value = prepare(f, s);
+          filtered = true;
+        }
       }
       if (value.escaped.length > room) {
         s.full = true;
-        report(s, 'template.render.value_cut', n, n.path);
+        // the output of a filter is not the raw value: nothing of the value was cut (the render is truncated, and email also reports too_large)
+        if (!filtered) report(s, 'template.render.value_cut', n, n.path);
         value = prepare(capCodePoints(value.text, Math.floor(room / MAX_ESCAPED)), s);
       }
       s.out += value.escaped;

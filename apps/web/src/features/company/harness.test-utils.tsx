@@ -1,0 +1,41 @@
+// Test harness of the company screen: the real app (router, session, shell, i18n) with the company feature and one `probe` page.
+import { defineFeature, defineMessages } from '../../app/public';
+import type { ModuleLoaders } from '../../app/features/registry';
+import { renderApp, snapshotWithRole } from '../../app/test/helpers';
+import type { ReactNode } from 'react';
+
+export const probe: { node: ReactNode } = { node: null };
+const probeMessages = defineMessages('probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
+
+export const loaders: ModuleLoaders = {
+  '/src/features/company/feature.ts': () => import('./feature'),
+  '/src/features/probe/feature.ts': () =>
+    Promise.resolve({
+      default: defineFeature({
+        id: 'probe',
+        i18n: [probeMessages],
+        routes: [
+          {
+            id: 'probe.page',
+            path: '/probe',
+            access: { kind: 'role', minRole: 'viewer' },
+            title: probeMessages.ref('title'),
+            component: () => Promise.resolve({ default: () => <>{probe.node}</> }),
+          },
+        ],
+      }),
+    }),
+};
+
+export interface Who {
+  role: string;
+  unrestrictedScope?: boolean;
+  locale?: 'ru' | 'en';
+}
+
+export function mount(node: ReactNode, who: Who, path = '/probe') {
+  probe.node = node;
+  const base = snapshotWithRole(who.role, { unrestrictedScope: who.unrestrictedScope ?? true });
+  const snapshot = who.locale === undefined ? base : { ...base, user: { ...base.user, locale: who.locale } };
+  return renderApp({ path, fake: { snapshot }, boot: { loaders } });
+}

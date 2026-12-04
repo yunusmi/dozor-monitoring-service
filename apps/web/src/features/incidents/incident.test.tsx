@@ -126,6 +126,21 @@ describe('who sees which actions', () => {
     expect(screen.getByText('остановлена')).toBeTruthy();
     expect(screen.getByText(/Закрыт автоматически: проверка снова в норме/)).toBeTruthy();
   });
+  it('a resolved incident links to its postmortem', async () => {
+    await openIncident(RESOLVED, ENGINEER);
+    const link = await screen.findByRole('link', { name: 'Постмортем' });
+    expect(link.getAttribute('href')).toBe(`/incidents/${RESOLVED}/postmortem`);
+  });
+  it('an open incident has no postmortem link', async () => {
+    await openIncident(WAITING, ENGINEER);
+    await screen.findByRole('heading', { level: 1, name: TITLE });
+    expect(screen.queryByRole('link', { name: 'Постмортем' })).toBeNull();
+  });
+  it('a viewer sees the postmortem link of a resolved incident', async () => {
+    await openIncident(RESOLVED, VIEWER);
+    const link = await screen.findByRole('link', { name: 'Постмортем' });
+    expect(link.getAttribute('href')).toBe(`/incidents/${RESOLVED}/postmortem`);
+  });
   it('a viewer and a member with an unknown role get no action at all', async () => {
     // an unknown role never reaches the screen (the route guard denies it); it is covered in the rules test
     for (const who of [VIEWER]) {

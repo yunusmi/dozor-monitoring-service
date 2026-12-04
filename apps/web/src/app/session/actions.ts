@@ -10,6 +10,13 @@ export interface SessionActions {
   signedIn(): Promise<void>;
   /** Call after the sign-out request succeeded (or failed with 401): drops the session, the cache and the live connection, in every tab. */
   signedOut(): void;
+  /**
+   * Call after the company's environments or the member's own scope changed (an environment created, copied, renamed, deleted or
+   * restored): reloads the session, so the switcher and `useSession()` show the new list. This tab keeps its company and environment;
+   * when its environment is gone the session falls back to another one and the cached queries of every environment that is gone are
+   * removed. Never throws: a failed reload leaves the session as it was (the failure is reported, the next probe tries again).
+   */
+  refresh(): Promise<void>;
 }
 
 /** The supported way for a feature (the sign-in page, the profile menu) to change the session state. */
@@ -27,5 +34,9 @@ export function useSessionActions(): SessionActions {
     queryClient.getMutationCache().clear();
     session.markSignedOut();
   }, [api, queryClient, session]);
-  return useMemo(() => ({ signedIn, signedOut }), [signedIn, signedOut]);
+  const refresh = useCallback(async () => {
+    // The cache of an environment that left the snapshot is dropped by the App snapshot effect, whoever loaded that snapshot.
+    await session.load();
+  }, [session]);
+  return useMemo(() => ({ signedIn, signedOut, refresh }), [signedIn, signedOut, refresh]);
 }

@@ -11,6 +11,7 @@ export interface FakeEnvironments extends EnvironmentsSource {
     readonly creates: CreateRequest[];
     readonly renames: { id: string; name: string }[];
     readonly removes: string[];
+    readonly restores: string[];
   };
   /** The rows as they are now. */
   rows(): readonly EnvironmentRow[];
@@ -18,7 +19,7 @@ export interface FakeEnvironments extends EnvironmentsSource {
 
 export interface FakeOptions {
   /** Called before every call; return an Error to fail it. */
-  fail?: (call: 'list' | 'create' | 'rename' | 'remove' | 'preview' | 'copy') => Error | null;
+  fail?: (call: 'list' | 'archived' | 'create' | 'rename' | 'remove' | 'restore' | 'preview' | 'copy') => Error | null;
   delayMs?: number;
   /** Services of the source environment the preview walks through: `[name, from_url]`. */
   services?: readonly (readonly [string, string])[];
@@ -28,9 +29,14 @@ const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStar
 const STAMP = '2026-11-01T10:00:00.000Z';
 
 export const SAMPLE_ENVIRONMENTS: readonly EnvironmentRow[] = [
-  { id: uuid(1), name: 'production', key: 'production', oncall_enabled: true, copied_from: null, created_at: STAMP, summary: { services: 11, checks: 41, openIncidents: 1 } },
-  { id: uuid(2), name: 'staging', key: 'staging', oncall_enabled: false, copied_from: uuid(1), created_at: STAMP, summary: { services: 11, checks: 30, openIncidents: 0 } },
-  { id: uuid(3), name: 'development', key: 'development', oncall_enabled: false, copied_from: null, created_at: STAMP, summary: { services: 4, checks: 6, openIncidents: 0 } },
+  { id: uuid(1), name: 'production', key: 'production', oncall_enabled: true, copied_from: null, created_at: STAMP, summary: { services: 11, checks: 41, openIncidents: 1 }, archivedAt: null },
+  { id: uuid(2), name: 'staging', key: 'staging', oncall_enabled: false, copied_from: uuid(1), created_at: STAMP, summary: { services: 11, checks: 30, openIncidents: 0 }, archivedAt: null },
+  { id: uuid(3), name: 'development', key: 'development', oncall_enabled: false, copied_from: null, created_at: STAMP, summary: { services: 4, checks: 6, openIncidents: 0 }, archivedAt: null },
+];
+
+/** Archived on a fixed date; the restore window of Q-65 is 30 days from it. */
+export const SAMPLE_ARCHIVED: readonly EnvironmentRow[] = [
+  { id: uuid(4), name: 'sandbox', key: 'sandbox', oncall_enabled: false, copied_from: null, created_at: STAMP, summary: null, archivedAt: '2026-11-20T10:00:00.000Z' },
 ];
 
 export const SAMPLE_SERVICES: readonly (readonly [string, string])[] = [
@@ -48,10 +54,11 @@ function conflict(field: string): ApiError {
 }
 
 /** Stand-in for the missing API (tests, demo mode): keeps a list in memory, enforces unique names and keys like the server would. */
-export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] = SAMPLE_ENVIRONMENTS, options: FakeOptions = {}): FakeEnvironments {
+export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] = SAMPLE_ENVIRONMENTS, options: FakeOptions = {}, archivedInitial: readonly EnvironmentRow[] = []): FakeEnvironments {
   let rows: EnvironmentRow[] = [...initial];
+  let archived: EnvironmentRow[] = [...archivedInitial];
   let next = 100;
-  const calls = { list: 0, previews: [] as CopyRequest[], copies: [] as { sourceId: string; request: CopyRequest; key: string }[], creates: [] as CreateRequest[], renames: [] as { id: string; name: string }[], removes: [] as string[] };
+  const calls = { list: 0, previews: [] as CopyRequest[], copies: [] as { sourceId: string; request: CopyRequest; key: string }[], creates: [] as CreateRequest[], renames: [] as { id: string; name: string }[], removes: [] as string[], restores: [] as string[] };
   const services = options.services ?? SAMPLE_SERVICES;
 
   const gate = async (call: Parameters<NonNullable<FakeOptions['fail']>>[0]): Promise<void> => {
@@ -65,7 +72,7 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
   };
   const add = (name: string, key: string, copiedFrom: string | null): EnvironmentRecord => {
     next += 1;
-    const row: EnvironmentRow = { id: uuid(next), name, key, oncall_enabled: false, copied_from: copiedFrom, created_at: STAMP, summary: copiedFrom === null ? { services: 0, checks: 0, openIncidents: 0 } : null };
+    const row: EnvironmentRow = { id: uuid(next), name, key, oncall_enabled: false, copied_from: copiedFrom, created_at: STAMP, summary: copiedFrom === null ? { services: 0, checks: 0, openIncidents: 0 } : null, archivedAt: null };
     rows = [...rows, row];
     return toRecord(row);
   };
@@ -87,7 +94,7 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
   };
 
   return {
-    calls: { get list() { return calls.list; }, previews: calls.previews, copies: calls.copies, creates: calls.creates, renames: calls.renames, removes: calls.removes },
+    calls: { get list() { return calls.list; }, previews: calls.previews, copies: calls.copies, creates: calls.creates, renames: calls.renames, removes: calls.removes, restores: calls.restores },
     rows: () => rows,
     async list() {
       calls.list += 1;
@@ -111,8 +118,23 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
     async remove(id) {
       calls.removes.push(id);
       await gate('remove');
-      sourceOf(id);
+      const row = sourceOf(id);
       rows = rows.filter((r) => r.id !== id);
+      archived = [{ ...row, archivedAt: new Date().toISOString() }, ...archived];
+    },
+    async listArchived() {
+      await gate('archived');
+      return archived;
+    },
+    async restore(id) {
+      calls.restores.push(id);
+      await gate('restore');
+      const row = archived.find((r) => r.id === id);
+      if (row === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'the restore window is over' });
+      checkFree(row.name, row.key);
+      archived = archived.filter((r) => r.id !== id);
+      rows = [...rows, { ...row, archivedAt: null }];
+      return toRecord(row);
     },
     async previewCopy(sourceId, request): Promise<CopyPreviewRecord> {
       calls.previews.push(request);

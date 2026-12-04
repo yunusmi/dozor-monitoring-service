@@ -7003,7 +7003,7 @@
       "owns": [
         "apps/worker/src/integration/load.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "500 checks of one company fail in the same round: all incidents open within the round, no result lost, deadlock retries counted and bounded, openings do not exceed the 10 s scope",
         "report timings"
@@ -7798,6 +7798,37 @@
         "interim NotifierPolicy values (Q-21, Q-30, withoutRule, recoveryPeople) in one params file and DECISIONS",
         "the children lookup uses an index (EXPLAIN in the PR)",
         "shutdown order relay -> consumers -> broker"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-222",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Result writer and engine throughput (found during T-194): a 500-check outage (1000 results, 5 writers) opens all incidents in 104 s at ~10 results/s on the dev stand, the warm-up round without openings is as slow; target the 10 s scope (~100 results/s)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-194",
+        "T-191"
+      ],
+      "owns": [
+        "apps/worker/src/results/**",
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/incidents/rounds.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "profile statements per result (count round trips, EXPLAIN the hot ones)",
+        "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
+        "the T-194 load test meets the 10 s bound for 500 checks on the dev stand or the report explains the remaining gap with numbers",
+        "no change to verdicts (all engine integration tests green)"
       ],
       "evidence": [],
       "review": null,

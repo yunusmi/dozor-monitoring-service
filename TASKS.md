@@ -107,7 +107,7 @@
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | 🟡 IN_PROGRESS |  |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⚙️ CONFIGURED | merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file |  |
-| T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | 🟡 IN_PROGRESS |  |  |
+| T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | 🔍 IN_REVIEW |  |  |
 | T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | ⚙️ CONFIGURED | after merging main: worker 247/247, tc and lint clean, runner + state-store integration 14/14 on slot t195, check-diff OK 7 files; merged 0235f23; DECISIONS row added |  |
 | T-196 | Incident events use the engine clock: dozor_app INSERT grant on incident_events.at (found during the T-050 review M4) | backend | T-050 | ⬜ TODO |  |  |
 | T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⛔ BLOCKED |  | Q-98 and Q-24: needs a new DB role (dozor_operator), a definer role for FORCE-RLS tables, and catalog/area/infra changes outside its owns before any migration; no code written (implementer report 202… |
@@ -135,6 +135,7 @@
 | T-219 | Escalation to notifier contract (found during T-051 review round 2): the escalation_invalid admins page written by T-051 (source incident, audience admins, reason escalation_invalid) is rejected by T… | backend | T-051, T-052 | ⬜ TODO |  |  |
 | T-220 | Engine enqueues the round_invalid admins page (found during T-052): incidents/engine.ts writes the round_invalid notify row the notifier already plans (roundInvalidPayload, planAdminPage) | backend | T-052, T-191 | ⬜ TODO |  |  |
 | T-221 | Notifier started by the worker (found during T-052): worker.ts and config.ts build the relay, consumers, email and webhook senders; SMTP config, Message-ID domain, webhook schemes/ports/deny list, No… | backend | T-052, T-191, T-210 | ⬜ TODO |  |  |
+| T-222 | Result writer and engine throughput (found during T-194): a 500-check outage (1000 results, 5 writers) opens all incidents in 104 s at ~10 results/s on the dev stand, the warm-up round without openin… | backend | T-194, T-191 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

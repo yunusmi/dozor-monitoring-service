@@ -1,0 +1,361 @@
+// The way of every request after the guard, in this order:
+//   1. body read with its limits, then params, query and body validated by the contract (ContractPipe);
+//   2. the company of the request: `{org}` of the path, the company of the token, agent or path secret, or the X-Dozor-Org header;
+//   3. ONE transaction with app.org_id (db.tenant), or app.user_id for `minRole: 'user'` (db.user), or a tenant scope of a fresh
+//      company id with app.user_id (`newOrg` routes), or none for public routes (they get request-owned scopes, public-scopes.ts);
+//   4. in it: the member is read (share lock for a change), the role is checked against the action (core), fieldRoles, Idempotency-Key;
+//   5. the handler; an audited endpoint must have recorded audit_log; the answer is checked against the contract and stored for the key;
+//   6. COMMIT, then the callbacks of `ctx.afterCommit`, then the answer is sent. Any error rolls everything back, also the audit entry
+//      and the key, and drops the callbacks.
+// The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
+// another status of the descriptor, and the replay of a stored answer, keep their own status.
+import type { IncomingMessage } from 'node:http';
+import { type CallHandler, type ExecutionContext, Inject, Injectable, type NestInterceptor } from '@nestjs/common';
+import { actionReach } from '@dozor/core/config';
+import { type Endpoint, isUuidShaped, OrgRef, type ResponseSpec } from '@dozor/contracts/common';
+import { type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
+import { loadMember } from '@dozor/database/models/core';
+import { from, lastValueFrom, type Observable } from 'rxjs';
+import { checkMember, enforceFieldRoles } from './access.ts';
+import { type AuditActor, AuditRecorder } from './audit.ts';
+import { authRequestOf, type Principal } from './auth.ts';
+import { CommitCallbacks, type Member, Reply, type RequestContext } from './context.ts';
+import { summaryOf } from './error-filter.ts';
+import { ApiError, FoundationError } from './errors.ts';
+import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, requestHash, type StoredAnswer } from './idempotency.ts';
+import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
+import { DEFAULT_BODY_LIMITS, readJsonBody } from './json-body.ts';
+import type { Logger } from './logger.ts';
+import { PublicScopes } from './public-scopes.ts';
+import { stateOf } from './request-state.ts';
+import type { RouteDefinition } from './route.ts';
+import { type ApiDatabase, type ApiModels, CLOCK, type Clock, DATABASE, LOGGER } from './tokens.ts';
+
+/**
+ * Q-46 (open): how a request on a path without `{org}` names its company. Until it is answered the client sends the id or the slug of
+ * the company in this header; a path with `{org}` ignores it. Changing the answer changes `companyOf` only.
+ */
+export const ORG_HEADER = 'x-dozor-org';
+
+interface Outcome {
+  readonly status: number;
+  readonly contentType: string;
+  /** What is sent: JSON text, text, bytes, or nothing (204). */
+  readonly payload: string | Buffer | undefined;
+  /** The validated JSON answer, stored for an Idempotency-Key. */
+  readonly json: unknown;
+}
+
+type Target =
+  | { readonly kind: 'tenant'; readonly orgId: string; readonly orgRef: string | undefined }
+  | { readonly kind: 'account'; readonly userId: string }
+  | { readonly kind: 'new_org'; readonly orgId: string; readonly userId: string }
+  | { readonly kind: 'none' };
+
+function actorOf(principal: Principal): AuditActor {
+  switch (principal.kind) {
+    case 'user':
+      return { type: 'user', id: principal.userId, source: principal.source };
+    case 'action_token':
+      return { type: 'user', id: principal.userId, source: 'api' };
+    case 'token':
+      return { type: 'token', id: principal.tokenId, source: 'api' };
+    default:
+      return { type: 'system', id: null, source: 'api' };
+  }
+}
+
+/** The person acting in a company, whose membership decides: a signed-in user or the person of an action token. */
+function personOf(principal: Principal): string | null {
+  return principal.kind === 'user' || principal.kind === 'action_token' ? principal.userId : null;
+}
+
+const notFound = (): ApiError => new ApiError('not_found', 'no such company');
+
+function readOrgRef(value: unknown): string {
+  const parsed = OrgRef.safeParse(value);
+  if (!parsed.success) throw new ApiError('validation_failed', 'not a company id or slug', { field: `header.${ORG_HEADER}` });
+  return parsed.data;
+}
+
+/** The answer of the handler against the descriptor: one of its responses, the JSON checked (and stripped) by the contract schema. */
+export function toOutcome(endpoint: Endpoint, value: unknown): Outcome {
+  const [primary] = endpoint.responses;
+  if (primary === undefined) throw new FoundationError(`${endpoint.id} has no response`);
+  let spec: ResponseSpec = primary;
+  let body = value;
+  if (value instanceof Reply) {
+    const found = endpoint.responses.find((r) => r.status === value.status && r.contentType === value.contentType);
+    if (found === undefined) throw new FoundationError(`${endpoint.id} has no response ${value.status} ${value.contentType}`);
+    spec = found;
+    body = value.body;
+  }
+  if (spec.status === 204 || spec.schema === null) {
+    if (body !== undefined) throw new FoundationError(`${endpoint.id} answers ${spec.status} without a body`);
+    return { status: spec.status, contentType: spec.contentType, payload: undefined, json: undefined };
+  }
+  if (spec.contentType === 'application/json') {
+    const parsed = spec.schema.safeParse(body);
+    if (!parsed.success) throw new FoundationError(`the answer of ${endpoint.id} does not match its contract`);
+    return { status: spec.status, contentType: 'application/json; charset=utf-8', payload: JSON.stringify(parsed.data), json: parsed.data };
+  }
+  if (spec.binary) {
+    if (!Buffer.isBuffer(body)) throw new FoundationError(`${endpoint.id} answers bytes`);
+    return { status: spec.status, contentType: spec.contentType, payload: body, json: undefined };
+  }
+  if (typeof body !== 'string') throw new FoundationError(`${endpoint.id} answers text`);
+  return { status: spec.status, contentType: `${spec.contentType}; charset=utf-8`, payload: body, json: undefined };
+}
+
+function replayOf(stored: StoredAnswer): Outcome {
+  // Q-54 (open), placeholder: an answer that was not stored is not repeated (idempotency.ts, `notRepeatable`).
+  if (!stored.stored) throw notRepeatable();
+  const payload = stored.body === undefined ? undefined : JSON.stringify(stored.body);
+  return { status: stored.status, contentType: 'application/json; charset=utf-8', payload, json: stored.body };
+}
+
+/** The input as hashed for the key: `{org}` of the path is the resolved company id, so the slug and the id are the same request. */
+function hashedInput(input: ValidInput, tenant: TenantScope<ApiModels> | null): ValidInput {
+  const params = input.params as Readonly<Record<string, unknown>>;
+  if (tenant === null || params['org'] === undefined) return input;
+  return { ...input, params: { ...params, org: tenant.orgId } };
+}
+
+/** The answer as a web Response: its status and headers are sent as they are. */
+function toResponse(outcome: Outcome, personal: boolean): Response {
+  const headers = new Headers();
+  if (personal) headers.set('cache-control', 'no-store');
+  if (outcome.payload === undefined) return new Response(null, { status: outcome.status, headers });
+  headers.set('content-type', outcome.contentType);
+  headers.set('content-length', String(Buffer.byteLength(outcome.payload)));
+  const body = typeof outcome.payload === 'string' ? outcome.payload : new Uint8Array(outcome.payload);
+  return new Response(body, { status: outcome.status, headers });
+}
+
+@Injectable()
+export class RequestPipeline implements NestInterceptor {
+  constructor(
+    @Inject(DATABASE) private readonly database: ApiDatabase,
+    @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(LOGGER) private readonly logger: Logger,
+  ) {}
+
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    return from(this.#run(context, next));
+  }
+
+  async #run(context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const http = context.switchToHttp();
+    const request = http.getRequest<IncomingMessage & { params?: Record<string, string>; url?: string }>();
+    const state = stateOf(request);
+    const { route, principal } = state;
+    if (route === undefined || principal === undefined) throw new FoundationError('the guard did not run');
+    const now = this.clock();
+
+    const raw: RawInput = {
+      params: authRequestOf(request).params,
+      query: parseQuery(request.url),
+      body: await readJsonBody(request, DEFAULT_BODY_LIMITS),
+    };
+    const input = new ContractPipe(route.endpoint).transform(raw);
+    const key = route.endpoint.idempotent ? readIdempotencyKey(request.headers['idempotency-key']) : undefined;
+    const target = await this.#target(route, principal, input, request.headers[ORG_HEADER]);
+    const commits = new CommitCallbacks();
+
+    const run = (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes: PublicScopes | null = null): Promise<Outcome> =>
+      this.#inScope({
+        route,
+        principal,
+        now,
+        raw,
+        input,
+        key,
+        scope,
+        scopes,
+        next,
+        requestId: state.requestId,
+        commits,
+        setContext: (c) => (state.context = c),
+      });
+    let outcome: Outcome;
+    try {
+      outcome = await this.#commit(target, route.accountRows ? personOf(principal) : null, run, commits);
+    } catch (error) {
+      commits.discard();
+      throw error;
+    }
+    // Committed: what the handler left for afterwards runs now; its failure is logged, the answer stays the committed one.
+    commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
+    return toResponse(outcome, principal.kind !== 'anonymous');
+  }
+
+  /**
+   * The request in its scope; resolves only after the COMMIT of that scope (on a public route: of the request-owned one). `person`:
+   * app.user_id beside app.org_id for a route that reads rows of the account (`accountRows`).
+   */
+  async #commit(
+    target: Target,
+    person: string | null,
+    run: (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes?: PublicScopes | null) => Promise<Outcome>,
+    commits: CommitCallbacks,
+  ): Promise<Outcome> {
+    let outcome: Outcome;
+    switch (target.kind) {
+      case 'tenant': {
+        const options = person !== null ? { userId: person } : {};
+        outcome = await this.database.tenant(target.orgId, options, async (scope) => {
+          if (target.orgRef !== undefined) await this.#checkOrgRef(scope, target.orgRef);
+          return run(scope);
+        });
+        break;
+      }
+      case 'new_org':
+        outcome = await this.database.tenant(target.orgId, { userId: target.userId }, (scope) => run(scope));
+        break;
+      case 'account':
+        outcome = await this.database.user(target.userId, (scope) => run(scope));
+        break;
+      default: {
+        const scopes = new PublicScopes(this.database);
+        try {
+          outcome = await run(null, scopes);
+        } catch (error) {
+          await scopes.finish(false);
+          throw error;
+        }
+        // A writing scope that rolled back while the handler went on (it caught the error) leaves nothing to follow.
+        if (!(await scopes.finish(true))) commits.discard();
+      }
+    }
+    return outcome;
+  }
+
+  /** Which scope the request runs in. A company named by a caller who is not in it is `not_found`, never `forbidden`. */
+  async #target(route: RouteDefinition, principal: Principal, input: ValidInput, header: string | string[] | undefined): Promise<Target> {
+    const params = input.params as Readonly<Record<string, unknown>>;
+    const pathRef = typeof params['org'] === 'string' ? params['org'] : undefined;
+    switch (principal.kind) {
+      case 'anonymous':
+        return { kind: 'none' };
+      case 'token':
+      case 'agent':
+      case 'path_token':
+      case 'action_token':
+        return { kind: 'tenant', orgId: principal.orgId, orgRef: pathRef };
+      case 'user': {
+        if (route.newOrg) return { kind: 'new_org', orgId: uuidv7(this.clock().getTime()), userId: principal.userId };
+        if (route.endpoint.minRole === 'user') return { kind: 'account', userId: principal.userId };
+        const ref = pathRef ?? (header === undefined ? undefined : readOrgRef(header));
+        if (ref === undefined) throw new ApiError('validation_failed', 'the company is not named', { field: `header.${ORG_HEADER}` });
+        if (!isUuidShaped(ref)) return { kind: 'tenant', orgId: await this.#orgIdBySlug(principal.userId, ref), orgRef: undefined };
+        return { kind: 'tenant', orgId: ref.toLowerCase(), orgRef: undefined };
+      }
+      default:
+        throw new FoundationError('unknown principal');
+    }
+  }
+
+  /** A slug among the companies of this person (the policy of `orgs` shows only those while no company is set). */
+  async #orgIdBySlug(userId: string, slug: string): Promise<string> {
+    const orgId = await this.database.user(userId, async ({ models, transaction }) => {
+      const org = await models.Org.findOne({ where: { slug }, attributes: ['id'], transaction });
+      return org?.id ?? null;
+    });
+    if (orgId === null) throw notFound();
+    return orgId;
+  }
+
+  /** `{org}` of the path, for a caller bound to a company (token, agent): it must name that company. */
+  async #checkOrgRef(scope: TenantScope<ApiModels>, ref: string): Promise<void> {
+    const org = await scope.models.Org.findOne({ where: { id: scope.orgId }, attributes: ['id', 'slug'], transaction: scope.transaction });
+    if (org === null || (org.id !== ref.toLowerCase() && org.slug !== ref)) throw notFound();
+  }
+
+  async #inScope(call: {
+    readonly route: RouteDefinition;
+    readonly principal: Principal;
+    readonly now: Date;
+    readonly raw: RawInput;
+    readonly input: ValidInput;
+    readonly key: string | undefined;
+    readonly scope: TenantScope<ApiModels> | UserScope<ApiModels> | null;
+    readonly scopes: PublicScopes | null;
+    readonly next: CallHandler;
+    readonly requestId: string;
+    readonly commits: CommitCallbacks;
+    readonly setContext: (context: RequestContext) => void;
+  }): Promise<Outcome> {
+    const { route, principal, scope } = call;
+    const { endpoint, action } = route;
+    const tenant = scope !== null && 'orgId' in scope ? scope : null;
+    const account = scope !== null && !('orgId' in scope) ? scope : null;
+
+    let member: Member | null = null;
+    const person = personOf(principal);
+    // A new company has no member yet: its creator becomes one in the handler.
+    if (tenant !== null && person !== null && !route.newOrg) {
+      const stored = await loadMember(tenant, person, endpoint.method === 'GET' ? 'none' : 'share');
+      if (stored === null) throw notFound();
+      member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
+    }
+    if (action !== null) {
+      if (member !== null) checkMember(member, action);
+      else if (principal.kind === 'token') {
+        // The scope of the token was checked by the guard; a company-wide action is never for a token limited to environments.
+        if (principal.envScope !== null && actionReach(action) === 'company') {
+          throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+        }
+      } else throw new ApiError('forbidden', 'not allowed');
+    }
+    enforceFieldRoles(endpoint, call.raw.body, member?.role ?? null);
+
+    let idempotent: IdempotentCall | null = null;
+    if (call.key !== undefined) {
+      const owner = this.#owner(call.route, principal, tenant, account);
+      if (owner !== null) {
+        idempotent = new IdempotentCall(owner, call.key, endpoint.id, requestHash(endpoint.id, hashedInput(call.input, tenant)), call.now);
+        const stored = await idempotent.begin();
+        if (stored !== null) return replayOf(stored);
+      }
+    }
+
+    const audit = new AuditRecorder(endpoint.id, actorOf(principal), scope);
+    const context: RequestContext = {
+      requestId: call.requestId,
+      endpoint,
+      action,
+      principal,
+      now: call.now,
+      params: call.input.params,
+      query: call.input.query,
+      body: call.input.body,
+      tenant,
+      account,
+      member,
+      audit,
+      scopes: scope === null ? call.scopes : null,
+      afterCommit: (callback) => call.commits.add(callback),
+    };
+    call.setContext(context);
+    const value: unknown = await lastValueFrom(call.next.handle(), { defaultValue: undefined });
+    const outcome = toOutcome(endpoint, value);
+    if (endpoint.audited && audit.count === 0) throw new FoundationError(`${endpoint.id} is audited and recorded no audit entry`);
+    if (idempotent !== null) await idempotent.complete(outcome.status, outcome.json, endpoint.storeResponse);
+    return outcome;
+  }
+
+  #owner(
+    route: RouteDefinition,
+    principal: Principal,
+    tenant: TenantScope<ApiModels> | null,
+    account: UserScope<ApiModels> | null,
+  ): IdempotencyOwner | null {
+    // A new company: the key belongs to the account (account_idempotency_keys has no company), in the tenant scope that has app.user_id.
+    if (route.newOrg && tenant !== null && principal.kind === 'user') return { table: 'account', scope: { ...tenant, userId: principal.userId } };
+    if (tenant !== null && principal.kind === 'user') return { table: 'company', scope: tenant, actorType: 'user', actorId: principal.userId };
+    if (tenant !== null && principal.kind === 'action_token') return { table: 'company', scope: tenant, actorType: 'user', actorId: principal.userId };
+    if (tenant !== null && principal.kind === 'token') return { table: 'company', scope: tenant, actorType: 'token', actorId: principal.tokenId };
+    if (account !== null) return { table: 'account', scope: account };
+    return null;
+  }
+}

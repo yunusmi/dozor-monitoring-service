@@ -40,7 +40,7 @@ enum APIError: Error, Equatable, Sendable {
     static let knownCodes: Set<String> = [
         "validation_failed", "invalid_credentials", "invalid_code", "code_expired", "account_locked",
         "email_not_verified", "email_taken", "password_weak", "password_leaked", "token_invalid",
-        "token_expired", "unavailable", "forbidden", "region_mismatch", "conflict", "not_found"
+        "token_expired", "unavailable", "forbidden", "region_mismatch", "conflict", "not_found", "idempotency_in_progress"
     ]
 
     /// The call may succeed if repeated unchanged (same Idempotency-Key): no connection, timeout, 5xx, 408, 429.

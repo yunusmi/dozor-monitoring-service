@@ -1,0 +1,165 @@
+// Idempotency-Key on the tables of T-022: idempotency_keys (company and actor) and account_idempotency_keys (account).
+// The row is inserted FIRST, in the transaction of the change: a second request with the same key waits on the primary key until the
+// first one ends, then finds the finished row and gets the stored answer. A key used for another request is a client error.
+// A call without a person or a token (sign-up, login, heartbeat, agent) has no table: the key is accepted and has no effect.
+// Q-54 (open), PLACEHOLDER until answered: a repeated key whose answer was not stored (a one-time secret, or an answer over
+// MAX_STORED_BYTES) gets 409 `idempotency_in_progress` with the same neutral message as a request that is still running. It says
+// neither that the request was done nor what it returned; the answer of Q-54 replaces `notRepeatable` only.
+import { createHash } from 'node:crypto';
+import { IdempotencyKey as IdempotencyKeyHeader } from '@dozor/contracts/common';
+import { DbError, type TenantScope, type UserScope } from '@dozor/database/client';
+import type { Json } from '@dozor/database/models/core';
+import { ApiError } from './errors.ts';
+import type { ApiModels } from './tokens.ts';
+
+export const IDEMPOTENCY_HEADER = 'idempotency-key';
+/** How long a key is remembered. */
+export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+/** A stored answer larger than this is not stored (the column takes 1 MiB). */
+export const MAX_STORED_BYTES = 512 * 1024;
+
+/** A stored answer; `body` undefined when the endpoint does not store answers (a one-time secret) or it was too large. */
+export interface StoredAnswer {
+  readonly status: number;
+  readonly body: Json | undefined;
+  readonly stored: boolean;
+}
+
+export type IdempotencyOwner =
+  | { readonly table: 'company'; readonly scope: TenantScope<ApiModels>; readonly actorType: 'user' | 'token'; readonly actorId: string }
+  | { readonly table: 'account'; readonly scope: UserScope<ApiModels> };
+
+/** Q-54 placeholder (see the top): the same answer for "still running" and "done, answer not kept". */
+export function notRepeatable(): ApiError {
+  return new ApiError('idempotency_in_progress', 'a request with this Idempotency-Key is running or cannot be repeated');
+}
+
+/** The header value, validated by the contract; undefined when absent. */
+export function readIdempotencyKey(header: string | readonly string[] | undefined): string | undefined {
+  if (header === undefined) return undefined;
+  if (typeof header !== 'string' || !IdempotencyKeyHeader.safeParse(header).success) {
+    throw new ApiError('validation_failed', 'Idempotency-Key must be 8..255 printable ASCII characters', { field: 'header.idempotency-key' });
+  }
+  return header;
+}
+
+/** JSON with sorted keys: the same request gives the same hash whatever the order of its keys. */
+export function canonicalJson(value: unknown): string {
+  if (value === undefined) return 'null';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${(value as readonly unknown[]).map(canonicalJson).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(',')}}`;
+}
+
+export const sha256 = (text: string): Buffer => createHash('sha256').update(text, 'utf8').digest();
+
+export function requestHash(endpointId: string, input: { params: unknown; query: unknown; body: unknown }): Buffer {
+  return sha256(canonicalJson({ endpoint: endpointId, params: input.params, query: input.query, body: input.body }));
+}
+
+interface KeyRow {
+  readonly endpoint: string;
+  readonly requestHash: Buffer;
+  readonly responseStatus: number | null;
+  readonly responseBody: Json;
+  readonly completedAt: Date | null;
+  readonly expiresAt: Date;
+  destroy(options: { transaction: unknown }): Promise<void>;
+}
+
+/** One key of one request. `begin` before the handler, `complete` after it, both in the transaction of the change. */
+export class IdempotentCall {
+  readonly #owner: IdempotencyOwner;
+  readonly #keyHash: Buffer;
+  readonly #endpointId: string;
+  readonly #requestHash: Buffer;
+  readonly #now: Date;
+
+  constructor(owner: IdempotencyOwner, key: string, endpointId: string, hash: Buffer, now: Date) {
+    this.#owner = owner;
+    this.#keyHash = sha256(key);
+    this.#endpointId = endpointId;
+    this.#requestHash = hash;
+    this.#now = now;
+  }
+
+  #where(): Record<string, unknown> {
+    const owner = this.#owner;
+    return owner.table === 'company'
+      ? { orgId: owner.scope.orgId, actorType: owner.actorType, actorId: owner.actorId, keyHash: this.#keyHash }
+      : { userId: owner.scope.userId, keyHash: this.#keyHash };
+  }
+
+  async #insert(): Promise<void> {
+    const owner = this.#owner;
+    const { models, transaction } = owner.scope;
+    const row = {
+      keyHash: this.#keyHash,
+      endpoint: this.#endpointId,
+      requestHash: this.#requestHash,
+      expiresAt: new Date(this.#now.getTime() + IDEMPOTENCY_TTL_MS),
+    };
+    await owner.scope.savepoint(async () => {
+      if (owner.table === 'company') {
+        await models.IdempotencyKey.create(
+          { ...row, orgId: owner.scope.orgId, actorType: owner.actorType, actorId: owner.actorId },
+          { transaction },
+        );
+      } else {
+        await models.AccountIdempotencyKey.create({ ...row, userId: owner.scope.userId }, { transaction });
+      }
+    });
+  }
+
+  async #find(): Promise<KeyRow | null> {
+    const { models, transaction } = this.#owner.scope;
+    const model = this.#owner.table === 'company' ? models.IdempotencyKey : models.AccountIdempotencyKey;
+    const found: unknown = await (model as typeof models.IdempotencyKey).findOne({ where: this.#where(), transaction });
+    return found === null ? null : (found as KeyRow);
+  }
+
+  /** Null: go on and run the handler. An answer: the same request ran before, send this instead. */
+  async begin(): Promise<StoredAnswer | null> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await this.#insert();
+        return null;
+      } catch (error) {
+        if (!(error instanceof DbError) || error.code !== 'unique_violation') throw error;
+      }
+      const row = await this.#find();
+      if (row === null) continue;
+      if (row.expiresAt.getTime() <= this.#now.getTime()) {
+        await row.destroy({ transaction: this.#owner.scope.transaction });
+        continue;
+      }
+      if (row.endpoint !== this.#endpointId || !row.requestHash.equals(this.#requestHash)) {
+        throw new ApiError('idempotency_conflict', 'this Idempotency-Key was used for another request', { field: 'header.idempotency-key' });
+      }
+      if (row.completedAt === null || row.responseStatus === null) {
+        throw notRepeatable();
+      }
+      const stored = row.responseBody !== null || row.responseStatus === 204;
+      return { status: row.responseStatus, body: row.responseBody ?? undefined, stored };
+    }
+    throw notRepeatable();
+  }
+
+  /** Marks the key done; the answer is kept only when `store` and it fits. */
+  async complete(status: number, body: unknown, store: boolean): Promise<void> {
+    let kept: Json = null;
+    if (store && body !== undefined) {
+      const text = JSON.stringify(body);
+      if (Buffer.byteLength(text) <= MAX_STORED_BYTES) kept = JSON.parse(text) as Json;
+    }
+    const { models, transaction } = this.#owner.scope;
+    const values = { responseStatus: status, responseBody: kept, completedAt: this.#now };
+    const options = { where: this.#where(), transaction };
+    const [count] =
+      this.#owner.table === 'company'
+        ? await models.IdempotencyKey.update(values, options)
+        : await models.AccountIdempotencyKey.update(values, options);
+    if (count !== 1) throw new DbError('unknown');
+  }
+}

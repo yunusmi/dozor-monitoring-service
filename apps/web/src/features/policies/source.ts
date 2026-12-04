@@ -1,19 +1,14 @@
-import { toClient } from '@dozor/contracts/common';
-import { Policy as PolicyContract, SimulateResponse, type CreatePolicyRequest, type UpdatePolicyRequest } from '@dozor/contracts/policies';
-import { Schedule as ScheduleContract } from '@dozor/contracts/oncall';
-import { Member } from '@dozor/contracts/orgs';
-import { Channel } from '@dozor/contracts/channels';
 import type { Layer, Schedule } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
-import { DEFAULT_REPEAT_PAUSE_MIN, type ChannelOption, type Directory, type PersonOption, type PolicyBinding, type PolicyRow, type PolicyWrite, type ScheduleOption, type Target } from './model';
+import { CLIENT_CHANNEL, CLIENT_MEMBER, CLIENT_POLICY, CLIENT_SCHEDULE, CLIENT_SIMULATION, DEFAULT_REPEAT_PAUSE_MIN, type CreateWire, type UpdateWire } from './contract';
+import { type ChannelOption, type Directory, type PersonOption, type PolicyBinding, type PolicyRow, type PolicyWrite, type ScheduleOption, type Target } from './model';
 
 /**
  * API of R2 = `packages/contracts/src/policies` (`/escalation-policies`), plus the people, schedules and channels the editor picks from;
  * paths are relative to the api base. ASSUMPTIONS, one place to change:
- *  - GAP: the contract has NO `repeat_pause_min` (Q-19: the pause before a repeat cycle is per policy, 0..1440, default 15). The screen reads it
- *    from the policy (a missing value = 15) and sends it as `repeat_pause_min` next to `repeat_times`. The server schema is a strictObject, so
- *    the contract must get this field before the HTTP source can save; the fake accepts it.
- *  - GAP: no `version` in the policy. The engine's `Policy.version` is 0 in the simulation (it is only used to compare snapshots).
+ *  - `repeat_pause_min` (Q-19: the pause before a repeat cycle, per policy, 0..1440) is a field of the contract: read from the policy and
+ *    always sent next to `repeat_times`. A policy read without it (an older server) is taken with the contract default, 15.
+ *  - `version` is read into PolicyRow (an older server without it: 0).
  *  - A step has `position`; steps are read in `position` order, written in array order. The LAST step stores `delay_min: 0` (R2).
  *  - A schedule target without `layer` is read as the primary layer; this screen always writes a layer.
  *  - GAP: the schedule has no overrides, vacations or layer restrictions in `GET /schedules`, and no `same_person_both_layers` flag. The simulation
@@ -37,11 +32,6 @@ export interface PoliciesSource {
   simulate(id: string, startAt: number, signal?: AbortSignal): Promise<readonly SimulatedStepRow[]>;
 }
 
-const CLIENT_POLICY = toClient(PolicyContract);
-const CLIENT_SCHEDULE = toClient(ScheduleContract);
-const CLIENT_MEMBER = toClient(Member);
-const CLIENT_CHANNEL = toClient(Channel);
-const CLIENT_SIMULATION = toClient(SimulateResponse);
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
@@ -67,9 +57,9 @@ function readBindings(raw: unknown): PolicyBinding[] {
 /** Tolerant reading of one policy; null when it is not a policy at all. An unknown target makes it read-only (never rewritten from a partial view). */
 export function parsePolicy(raw: unknown): PolicyRow | null {
   const parsed = CLIENT_POLICY.safeParse(raw);
-  if (!parsed.success || !isObject(raw)) return null;
+  if (!parsed.success) return null;
   const p = parsed.data;
-  const pause = raw['repeat_pause_min'];
+  const pause = p.repeat_pause_min;
   let editable = true;
   const steps = [...p.steps].sort((a, b) => a.position - b.position);
   const levels = steps.map((s) => {
@@ -83,9 +73,10 @@ export function parsePolicy(raw: unknown): PolicyRow | null {
   });
   return {
     id: p.id,
+    version: p.version ?? 0,
     name: p.name,
     repeatTimes: p.repeat_times,
-    repeatPauseMin: typeof pause === 'number' && Number.isInteger(pause) && pause >= 0 ? pause : DEFAULT_REPEAT_PAUSE_MIN,
+    repeatPauseMin: pause !== undefined && Number.isInteger(pause) && pause >= 0 ? pause : DEFAULT_REPEAT_PAUSE_MIN,
     levels,
     bindings: readBindings(p.bindings),
     editable,
@@ -137,7 +128,7 @@ export function engineSchedule(raw: unknown): ScheduleOption | null {
 function readPerson(raw: unknown): PersonOption | null {
   const parsed = CLIENT_MEMBER.safeParse(raw);
   if (!parsed.success) return null;
-  return { id: parsed.data.user_id, name: parsed.data.name !== null && parsed.data.name !== '' ? parsed.data.name : parsed.data.email };
+  return { id: parsed.data.user_id, name: parsed.data.name !== null && parsed.data.name !== '' ? parsed.data.name : parsed.data.email, role: parsed.data.role };
 }
 
 function readChannel(raw: unknown): ChannelOption | null {
@@ -153,12 +144,10 @@ export function wireTarget(t: Target): CreateWire['steps'][number]['targets'][nu
   return { type: 'schedule', id: t.scheduleId, layer: t.layer };
 }
 
-type CreateWire = typeof CreatePolicyRequest._zod.input;
-type UpdateWire = typeof UpdatePolicyRequest._zod.input;
-/** `repeat_pause_min` is NOT in the contract yet (Q-19; the contract change is T-124): the one field outside the schemas. */
-export type PolicyBody = Omit<CreateWire, 'bindings'> & { readonly repeat_pause_min: number };
-/** Compile-time check: the same body (without the extra field) is also a valid change. */
-export const asUpdate = (b: Omit<PolicyBody, 'repeat_pause_min'>): UpdateWire => b;
+/** The body of a create without the bindings; the pause is always sent, never left to the server default. */
+export type PolicyBody = Omit<CreateWire, 'bindings'> & Required<Pick<CreateWire, 'repeat_pause_min'>>;
+/** Compile-time check: the same body is also a valid change. */
+export const asUpdate = (b: PolicyBody): UpdateWire => b;
 
 export function wireBody(input: PolicyWrite): PolicyBody {
   return {

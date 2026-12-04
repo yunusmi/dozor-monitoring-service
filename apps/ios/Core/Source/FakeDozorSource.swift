@@ -35,6 +35,27 @@ actor FakeDozorSource: DozorSource {
     private(set) var snoozes: [(incidentID: String, minutes: Int)] = []
     private let now: @Sendable () -> Date
 
+    // Services, on-call and profile (demo data in `+ Demo` below).
+    static let demoOrgMembers: [OrgMember] = [
+        OrgMember(userID: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.dev", name: nil),
+        OrgMember(userID: "00000000-0000-4000-8000-000000000002", email: "mark@padelapp.club", name: "Марк Лебедев"),
+        OrgMember(userID: "00000000-0000-4000-8000-000000000003", email: "igor@padelapp.club", name: "Игорь Савин"),
+        OrgMember(userID: "00000000-0000-4000-8000-000000000004", email: "anna@padelapp.club", name: "Аня Ковалёва")
+    ]
+    static let demoScheduleID: String = "00000000-0000-4000-8000-0000000005c1"
+    static let demoPrimaryLayerID: String = "00000000-0000-4000-8000-0000000005a1"
+    static let demoSecondaryLayerID: String = "00000000-0000-4000-8000-0000000005a2"
+    static let demoGatewayID: String = "00000000-0000-4000-8000-000000000501"
+    private(set) var silences: [(serviceID: String, plan: SilencePlan)] = []
+    private var silenceBodies: [String: (serviceID: String, plan: SilencePlan)] = [:]
+    private(set) var swapRequests: [SwapRequest] = []
+    private var swapReplies: [String: SwapRequest] = [:]
+    private(set) var meState: Me = Me(id: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.dev", name: nil, locale: "ru", timezone: "Europe/Moscow", mfaEnabled: false)
+    private(set) var rulesState: [UserRule] = [
+        UserRule(severity: "critical", steps: [NotificationStep(channel: "push", delaySeconds: 0)], quietHours: nil, onlyOnShift: true),
+        UserRule(severity: "warning", steps: [NotificationStep(channel: "push", delaySeconds: 0)], quietHours: nil, onlyOnShift: true)
+    ]
+
     init(latencyMilliseconds: UInt64 = 0, now: @escaping @Sendable () -> Date = { Date() }) {
         self.latency = latencyMilliseconds * 1_000_000
         self.now = now
@@ -308,5 +329,203 @@ actor FakeDozorSource: DozorSource {
         incidents[position] = item
         replies[idempotencyKey] = item
         return item
+    }
+}
+
+// MARK: services, on-call, profile (demo)
+
+extension FakeDozorSource {
+    func environments() async throws -> [DozorEnvironment] {
+        try await begin("environments")
+        return [
+            DozorEnvironment(id: FakeDozorSource.demoEnvID, name: "production", key: "production", oncallEnabled: true),
+            DozorEnvironment(id: "00000000-0000-4000-8000-0000000000e2", name: "staging", key: "staging", oncallEnabled: false),
+            DozorEnvironment(id: "00000000-0000-4000-8000-0000000000e3", name: "development", key: "development", oncallEnabled: false)
+        ]
+    }
+
+    /// (name, type, state) of the demo services after the mockup M3.
+    private static let demoServiceTable: [(String, String, ServiceState)] = [
+        ("gateway", "http", .critical), ("auth", "http", .ok), ("sso", "http", .ok), ("group-chats", "http", .ok),
+        ("postgresql", "postgres", .ok), ("redis", "redis", .ok), ("rabbitmq", "rabbitmq", .ok), ("main", "server", .ok)
+    ]
+
+    static func demoServiceID(_ index: Int) -> String {
+        return "00000000-0000-4000-8000-0000000005" + String(format: "%02ld", index + 1)
+    }
+
+    func services(env: String?, cursor: String?, limit: Int) async throws -> ServicePage {
+        try await begin("services")
+        // The staging and development environments hold no demo services.
+        if let env: String = env, env != FakeDozorSource.demoEnvID { return ServicePage(items: [], nextCursor: nil) }
+        let all: [Service] = FakeDozorSource.demoServiceTable.enumerated().map { (pair: (offset: Int, element: (String, String, ServiceState))) -> Service in
+            let offset: Int = pair.offset
+            let row: (String, String, ServiceState) = pair.element
+            return Service(id: FakeDozorSource.demoServiceID(offset), name: row.0, type: row.1, ownerTeam: "Backend",
+                    envs: [ServiceEnvLink(envID: FakeDozorSource.demoEnvID, baseURL: row.0 + ".padelapp.club", enabled: true)])
+        }
+        let start: Int = cursor.flatMap { Int($0) } ?? 0
+        guard start >= 0, start <= all.count else { throw fail(422, "validation_failed") }
+        let end: Int = min(all.count, start + max(1, limit))
+        return ServicePage(items: Array(all[start..<end]), nextCursor: end < all.count ? String(end) : nil)
+    }
+
+    func serviceGraph(env: String?) async throws -> ServiceGraphDTO {
+        try await begin("serviceGraph")
+        if let env: String = env, env != FakeDozorSource.demoEnvID { return ServiceGraphDTO(nodes: []) }
+        let nodes: [ServiceGraphNode] = FakeDozorSource.demoServiceTable.enumerated().map { (pair: (offset: Int, element: (String, String, ServiceState))) -> ServiceGraphNode in
+            return ServiceGraphNode(id: FakeDozorSource.demoServiceID(pair.offset), state: pair.element.2)
+        }
+        return ServiceGraphDTO(nodes: nodes)
+    }
+
+    func serviceChecks(serviceID: String, env: String?) async throws -> [CheckSummary] {
+        try await begin("serviceChecks")
+        guard serviceID == FakeDozorSource.demoServiceID(0) else {
+            return [CheckSummary(id: serviceID + "-c1", kind: "http", severity: .critical, intervalSeconds: 30, target: "GET /health")]
+        }
+        let paths: [String] = ["GET /api", "GET /push-api/health", "GET /notifications-api/health", "POST /api/v1/ping"]
+        return paths.enumerated().map { (pair: (offset: Int, element: String)) -> CheckSummary in
+            return CheckSummary(id: serviceID + "-c" + String(pair.offset + 1), kind: "http", severity: .critical, intervalSeconds: 30, target: pair.element)
+        }
+    }
+
+    func silenceService(serviceID: String, plan: SilencePlan, idempotencyKey: String) async throws {
+        keys.append(idempotencyKey)
+        try await begin("silenceService")
+        guard plan.endsAt > plan.startsAt else { throw fail(422, "validation_failed") }
+        if let earlier = silenceBodies[idempotencyKey] {
+            // Same key, same body: the answer repeats. Same key, another body: the server refuses it.
+            if earlier.serviceID == serviceID && earlier.plan == plan { return }
+            throw fail(409, "idempotency_conflict")
+        }
+        silenceBodies[idempotencyKey] = (serviceID: serviceID, plan: plan)
+        silences.append((serviceID: serviceID, plan: plan))
+    }
+
+    // MARK: on-call
+
+    private func demoSchedule() -> Schedule {
+        let ids: [String] = FakeDozorSource.demoOrgMembers.map { (member: OrgMember) -> String in member.userID }
+        let primary: ScheduleLayer = ScheduleLayer(id: FakeDozorSource.demoPrimaryLayerID, kind: .primary, rotationDays: 7, members: [ids[1], ids[0], ids[3]], offsetDays: 0)
+        let secondary: ScheduleLayer = ScheduleLayer(id: FakeDozorSource.demoSecondaryLayerID, kind: .secondary, rotationDays: 7, members: [ids[2], ids[3], ids[1]], offsetDays: 0)
+        return Schedule(id: FakeDozorSource.demoScheduleID, name: "Backend", team: "Backend", timezone: "Europe/Moscow",
+                        anchorDate: "2026-01-02", handoffDow: 5, handoffTime: "10:00", layers: [primary, secondary])
+    }
+
+    func schedules() async throws -> [Schedule] {
+        try await begin("schedules")
+        return [demoSchedule()]
+    }
+
+    /// Weekly shifts that hand over on `handoffDow` at `handoffTime` in the schedule zone. The shift that runs "now" is the first member,
+    /// so the demo viewer (second in the primary layer) is on call next. Handover moments come from Calendar, so DST days keep local 10:00.
+    func timeline(scheduleID: String, from: Date, to: Date) async throws -> Timeline {
+        try await begin("timeline")
+        let schedule: Schedule = demoSchedule()
+        guard scheduleID == schedule.id else { throw fail(404, "not_found") }
+        guard to > from else { throw fail(422, "validation_failed") }
+        var calendar: Calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = schedule.zone
+        let clockParts: [String] = schedule.handoffTime.split(separator: ":").map { (part: Substring) -> String in String(part) }
+        var parts: DateComponents = DateComponents()
+        parts.hour = Int(clockParts.first ?? "0") ?? 0
+        parts.minute = clockParts.count > 1 ? (Int(clockParts[1]) ?? 0) : 0
+        parts.weekday = schedule.handoffDow % 7 + 1
+        // Start of the shift that holds `now`: the last handover at or before now.
+        let reference: Date = now()
+        guard var shiftStart: Date = calendar.nextDate(after: reference.addingTimeInterval(-8 * 86_400), matching: parts, matchingPolicy: .nextTime) else {
+            throw fail(500, "internal")
+        }
+        while let following: Date = calendar.nextDate(after: shiftStart, matching: parts, matchingPolicy: .nextTime), following <= reference {
+            shiftStart = following
+        }
+        // Walk back so the window start is covered.
+        var boundaries: [Date] = [shiftStart]
+        var index: Int = 0
+        while let first: Date = boundaries.first, first > from, index < 200 {
+            guard let before: Date = calendar.date(byAdding: .weekOfYear, value: -1, to: first),
+                  let aligned: Date = calendar.nextDate(after: before.addingTimeInterval(-1), matching: parts, matchingPolicy: .nextTime) else { break }
+            boundaries.insert(aligned, at: 0)
+            index += 1
+        }
+        index = 0
+        while let last: Date = boundaries.last, last < to, index < 200 {
+            guard let following: Date = calendar.nextDate(after: last, matching: parts, matchingPolicy: .nextTime) else { break }
+            boundaries.append(following)
+            index += 1
+        }
+        let currentIndex: Int = boundaries.firstIndex(of: shiftStart) ?? 0
+        var layers: [LayerTimeline] = []
+        for layer in schedule.layers {
+            var segments: [TimelineSegment] = []
+            for position in 0..<max(0, boundaries.count - 1) {
+                let start: Date = boundaries[position]
+                let end: Date = boundaries[position + 1]
+                guard end > from, start < to, !layer.members.isEmpty else { continue }
+                let shiftNumber: Int = position - currentIndex
+                let member: String = layer.members[((shiftNumber % layer.members.count) + layer.members.count) % layer.members.count]
+                segments.append(TimelineSegment(userID: member, nobody: nil, startsAt: max(start, from), endsAt: min(end, to), source: .layer))
+            }
+            layers.append(LayerTimeline(layerID: layer.id, kind: layer.kind, segments: segments))
+        }
+        return Timeline(layers: layers)
+    }
+
+    func members() async throws -> [OrgMember] {
+        try await begin("members")
+        return FakeDozorSource.demoOrgMembers
+    }
+
+    func createSwapRequest(scheduleID: String, toUserID: String, startsAt: Date, endsAt: Date, idempotencyKey: String) async throws -> SwapRequest {
+        keys.append(idempotencyKey)
+        try await begin("createSwapRequest")
+        if let done: SwapRequest = swapReplies[idempotencyKey] { return done }
+        guard scheduleID == FakeDozorSource.demoScheduleID else { throw fail(404, "not_found") }
+        guard endsAt > startsAt, toUserID != FakeDozorSource.demoUserID,
+              FakeDozorSource.demoOrgMembers.contains(where: { (member: OrgMember) -> Bool in member.userID == toUserID }) else { throw fail(422, "validation_failed") }
+        let created: SwapRequest = SwapRequest(id: "swap-" + String(swapRequests.count + 1), scheduleID: scheduleID, fromUserID: FakeDozorSource.demoUserID, toUserID: toUserID, startsAt: startsAt, endsAt: endsAt, status: "pending")
+        swapRequests.append(created)
+        swapReplies[idempotencyKey] = created
+        return created
+    }
+
+    // MARK: profile
+
+    func me() async throws -> Me {
+        try await begin("me")
+        return meState
+    }
+
+    func updateMe(_ request: UpdateMeRequest) async throws -> Me {
+        try await begin("updateMe")
+        var next: Me = meState
+        if let name: String = request.name {
+            let trimmed: String = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= 120 else { throw fail(422, "validation_failed") }
+            next.name = trimmed
+        }
+        if let zone: String = request.timezone {
+            guard TimeZone(identifier: zone) != nil else { throw fail(422, "validation_failed") }
+            next.timezone = zone
+        }
+        if let locale: String = request.locale {
+            guard AppLocale(rawValue: locale) != nil else { throw fail(422, "validation_failed") }
+            next.locale = locale
+        }
+        meState = next
+        return next
+    }
+
+    func notificationRules() async throws -> UserRules {
+        try await begin("notificationRules")
+        return UserRules(rules: rulesState)
+    }
+
+    func saveNotificationRules(_ rules: UserRules) async throws -> UserRules {
+        try await begin("saveNotificationRules")
+        guard rules.rules.count <= 10, !rules.rules.contains(where: { (rule: UserRule) -> Bool in rule.steps.isEmpty }) else { throw fail(422, "validation_failed") }
+        rulesState = rules.rules
+        return rules
     }
 }

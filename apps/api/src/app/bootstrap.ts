@@ -1,0 +1,203 @@
+// Building and starting the API. `createApi` takes everything as arguments (tests pass their own modules, clock and limits);
+// `startFromEnvironment` reads DATABASE_URL and ENCRYPTION_KEY, discovers the modules, checks the database and listens.
+import type { Server } from 'node:http';
+import { type DynamicModule, type INestApplication, type InjectionToken, type LoggerService, Module, type Type } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import { WsAdapter } from '@nestjs/platform-ws';
+import type { Keyring } from '@dozor/crypto/keyring';
+import { createAppDatabase } from '@dozor/database/client';
+import { defineCoreModels } from '@dozor/database/models/core';
+import { AuthGuard, type RequestLimiters } from './auth.ts';
+import { type ApiConfig, ConfigError, loadConfig } from './config.ts';
+import { ErrorFilter, sendError } from './error-filter.ts';
+import { ApiError, mapError } from './errors.ts';
+import { createLogger, type Logger } from './logger.ts';
+import { type ApiModuleDefinition, discoverModules, ModuleDiscoveryError } from './modules.ts';
+import { RequestPipeline } from './pipeline.ts';
+import { ADDRESS_LIMIT, addressKey, CALLER_LIMIT, type RateLimit, RateLimiter } from './rate-limit.ts';
+import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
+import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER } from './tokens.ts';
+
+export interface ApiDependencies {
+  readonly database: ApiDatabase;
+  readonly keyring: Keyring;
+  readonly logger: Logger;
+  readonly clock?: Clock;
+  readonly modules: readonly ApiModuleDefinition[];
+  readonly limits?: { readonly address: RateLimit; readonly caller: RateLimit };
+}
+
+/** Nest's own messages: errors and warnings through the redacting logger, the rest (route lists) dropped. */
+function nestLogger(logger: Logger): LoggerService {
+  return {
+    log: () => undefined,
+    debug: () => undefined,
+    verbose: () => undefined,
+    warn: (message: unknown) => logger.warn('nest.warning', { message: String(message) }),
+    error: (message: unknown) => logger.error('nest.error', new Error(String(message))),
+  };
+}
+
+const CONTROLLERS_KEY = 'controllers';
+const IMPORTS_KEY = 'imports';
+
+/** The module classes of a definition: the module and what it imports, recursively (dynamic modules by their `module`). */
+function moduleTree(root: Type<unknown>): Type<unknown>[] {
+  const seen = new Set<Type<unknown>>();
+  const visit = (item: unknown): void => {
+    const type: unknown = typeof item === 'function' ? item : typeof item === 'object' && item !== null ? Reflect.get(item, 'module') : undefined;
+    if (typeof type !== 'function' || seen.has(type as Type<unknown>)) return;
+    seen.add(type as Type<unknown>);
+    const imports: unknown = Reflect.getMetadata(IMPORTS_KEY, type);
+    const dynamicImports: unknown = typeof item === 'object' && item !== null ? Reflect.get(item, 'imports') : undefined;
+    const listed: readonly unknown[] = [...(Array.isArray(imports) ? (imports as unknown[]) : []), ...(Array.isArray(dynamicImports) ? (dynamicImports as unknown[]) : [])];
+    for (const next of listed) visit(next);
+  };
+  visit(root);
+  return [...seen];
+}
+
+/** Every route of the modules, checked together (actions against descriptors, fieldRoles, no endpoint twice). */
+export function collectRoutes(modules: readonly ApiModuleDefinition[]): RouteDefinition[] {
+  const names = new Set<string>();
+  const routes: RouteDefinition[] = [];
+  for (const definition of modules) {
+    if (names.has(definition.name)) throw new ModuleDiscoveryError(`module ${definition.name} twice`);
+    names.add(definition.name);
+    for (const type of moduleTree(definition.module)) {
+      if (Reflect.getMetadata(CONTROLLERS_KEY, type) !== undefined) routes.push(...routesOfModule(type));
+    }
+  }
+  checkRoutes(routes);
+  return routes;
+}
+
+class FoundationModule {}
+class ApiRootModule {}
+Module({})(FoundationModule);
+Module({})(ApiRootModule);
+
+export function createLimiters(limits: ApiDependencies['limits']): RequestLimiters {
+  return { address: new RateLimiter(limits?.address ?? ADDRESS_LIMIT), caller: new RateLimiter(limits?.caller ?? CALLER_LIMIT) };
+}
+
+/**
+ * The root module: the global foundation module and every module. The foundation provides and exports to every module DATABASE,
+ * KEYRING, LOGGER, CLOCK, LIMITERS and AUTHENTICATORS (the Authenticator providers that the modules export and list in
+ * `authenticators`; to collect them it imports exactly those modules).
+ */
+export function createRootModule(deps: ApiDependencies, limiters: RequestLimiters = createLimiters(deps.limits)): DynamicModule {
+  const clock: Clock = deps.clock ?? (() => new Date());
+  const withAuthenticators = deps.modules.filter((m) => (m.authenticators ?? []).length > 0);
+  const authenticatorTokens: InjectionToken[] = withAuthenticators.flatMap((m) => [...(m.authenticators ?? [])]);
+  const foundation: DynamicModule = {
+    module: FoundationModule,
+    global: true,
+    imports: withAuthenticators.map((m) => m.module),
+    providers: [
+      { provide: DATABASE, useValue: deps.database },
+      { provide: KEYRING, useValue: deps.keyring },
+      { provide: LOGGER, useValue: deps.logger },
+      { provide: CLOCK, useValue: clock },
+      { provide: LIMITERS, useValue: limiters },
+      { provide: AUTHENTICATORS, useFactory: (...found: unknown[]) => found, inject: authenticatorTokens },
+    ],
+    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, AUTHENTICATORS],
+  };
+  return {
+    module: ApiRootModule,
+    imports: [foundation, ...deps.modules.map((m) => m.module)],
+    providers: [
+      { provide: APP_GUARD, useClass: AuthGuard },
+      { provide: APP_INTERCEPTOR, useClass: RequestPipeline },
+      { provide: APP_FILTER, useClass: ErrorFilter },
+    ],
+  };
+}
+
+/** The Nest application, initialised, not listening. Throws on a wrong route or module before anything is served. */
+export async function createApi(deps: ApiDependencies): Promise<INestApplication> {
+  collectRoutes(deps.modules);
+  const limiters = createLimiters(deps.limits);
+  const root = createRootModule(deps, limiters);
+  const adapter = new ExpressAdapter();
+  const express = adapter.getInstance<{ disable(name: string): void; set(name: string, value: unknown): void }>();
+  express.disable('x-powered-by');
+  express.set('etag', false);
+  // The pipeline parses the query itself, with a bound on the number of parameters.
+  express.set('query parser', false);
+  const app = await NestFactory.create(root, adapter, { bodyParser: false, logger: nestLogger(deps.logger), abortOnError: false });
+  const clock = deps.clock ?? (() => new Date());
+  // The address limit runs before anything of the request is read or authenticated.
+  // Every answer, also errors and 429: no MIME sniffing, no use of an answer by another origin.
+  app.use((request: { socket: { remoteAddress?: string } }, response: Parameters<typeof sendError>[0], next: () => void) => {
+    response.setHeader('x-content-type-options', 'nosniff');
+    response.setHeader('cross-origin-resource-policy', 'same-origin');
+    const retryAfter = limiters.address.hit(addressKey(request.socket.remoteAddress), clock().getTime());
+    if (retryAfter === null) {
+      next();
+      return;
+    }
+    sendError(response, mapError(new ApiError('rate_limited', 'too many requests, try again later', { headers: { 'retry-after': String(retryAfter) } })));
+  });
+  // WebSocket gateways of the modules (T-056) run on the ws adapter, on the HTTP server of the API. It must be set before init:
+  // without it Nest would load socket.io, which is not a dependency, and the start would fail. Upgrades do not pass the Express
+  // middleware above: a gateway applies the address limit itself (`addressKey`, LIMITERS).
+  app.useWebSocketAdapter(new WsAdapter(app));
+  await app.init();
+  return app;
+}
+
+/** Slow clients cannot hold a connection: whole request 30 s, headers 20 s. */
+export function boundServer(server: Server): void {
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 20_000;
+  server.keepAliveTimeout = 5_000;
+}
+
+export interface StartOptions {
+  /** `src/modules` of the source tree. A missing directory fails; undefined (no directory known) fails too. The bundle of
+   *  build/bundle.mjs passes a placeholder and replaces discoverModules with its generated list (README, "Bundle"). */
+  readonly modulesDir: string | undefined;
+  readonly logger?: Logger;
+}
+
+export interface RunningApi {
+  readonly app: INestApplication;
+  readonly config: ApiConfig;
+  readonly url: string;
+  close(): Promise<void>;
+}
+
+/** The process of the API: DATABASE_URL and ENCRYPTION_KEY are all it needs. */
+export async function startFromEnvironment(env: Readonly<Record<string, string | undefined>>, options: StartOptions): Promise<RunningApi> {
+  const logger = options.logger ?? createLogger();
+  const config = loadConfig(env);
+  if (options.modulesDir === undefined) {
+    throw new ConfigError('the modules directory is not known; run the source tree, or the bundle made by build/bundle.mjs');
+  }
+  const modules = await discoverModules(options.modulesDir);
+  const database = createAppDatabase(config.database, defineCoreModels);
+  try {
+    // Connection, role and settings are checked once before anything is served.
+    await database.lookup('public', 'startup-probe', async ({ query }) => query('SELECT 1 AS ok'));
+    const app = await createApi({ database, keyring: config.keyring, logger, modules });
+    await app.listen(config.port, config.host);
+    boundServer(app.getHttpServer() as Server);
+    const url = await app.getUrl();
+    logger.info('api.started', { modules: modules.map((m) => m.name), port: config.port });
+    return {
+      app,
+      config,
+      url,
+      async close() {
+        await app.close();
+        await database.close();
+      },
+    };
+  } catch (error) {
+    await database.close();
+    throw error;
+  }
+}

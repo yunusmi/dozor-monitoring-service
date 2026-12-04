@@ -104,8 +104,15 @@ const NOBODY_KEYS: Readonly<Record<string, MessageKey>> = {
   no_targets: 'nobody_no_targets',
 };
 
+const reasonText = (reason: string, t: Translate): string => t(NOBODY_KEYS[reason] ?? 'nobody_invalid_target');
+
 export function nobodyText(reason: string, t: Translate): string {
-  return t('nobody', { reason: t(NOBODY_KEYS[reason] ?? 'nobody_invalid_target') });
+  return t('nobody', { reason: reasonText(reason, t) });
+}
+
+/** Q-40: a person paged because nobody was on call: to whom ("to admins") and why. */
+export function fallbackText(name: string, fallback: { readonly to: string; readonly reason: string }, t: Translate): string {
+  return t(fallback.to === 'admins' ? 'fallbackAdmins' : 'fallbackMembers', { name, reason: reasonText(fallback.reason, t) });
 }
 
 export function offsetText(min: number, t: Translate): string {

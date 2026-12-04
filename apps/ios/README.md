@@ -21,9 +21,12 @@ SwiftUI app, iOS 17+, Swift 5.9+, no third-party packages. The Xcode project is 
 | `Core/Resources` | `ru.lproj` and `en.lproj` `Localizable.strings` (Russian is the development language) |
 | `Core/Models/Incidents.swift` | incident types mirroring `packages/contracts/src/incidents` (tolerant of unknown enum values and new fields) |
 | `Core/Offline` | bounded offline action queue (`OfflineActionQueue`, `FileQueueStore`), `NetworkMonitor` |
-| `Core/Logic` | injectable clock, escalation countdown, slide-to-confirm state, queued-action overlay, formatting |
+| `Core/Logic` | injectable clock, escalation countdown, slide-to-confirm state, queued-action overlay, formatting, on-call logic and zone formatting (`OnCallLogic`), `ActionKeys` (one Idempotency-Key per action) |
 | `Features/Auth` | M1 server step, sign in, sign up, email code, TOTP/backup code, reset request |
 | `Features/Incidents` | M2 list, B2 incident, B1 critical alert (slider), `IncidentsStore` |
+| `Features/Services` | M3 services list, M4 service (`ServicesStore`, `ServiceDetailStore`) |
+| `Features/OnCall` | B3 on-call, M6 swap a shift (`OnCallStore`, `SwapViewModel`) |
+| `Features/Profile` | M5 profile and notification switches (`ProfileStore`) |
 | `Tests` | XCTest unit tests |
 
 ## First run (macOS)
@@ -104,6 +107,38 @@ T-101 adds: slider state, escalation countdown (injected clock), offline queue i
 - Real push, Critical Alerts (entitlement `com.apple.developer.usernotifications.critical-alerts`, waits for the Apple account), Live Activity and
   notification actions are out of scope (T-103). Today B1 opens from the list refresh while the app is open.
 
+## Services, on-call, profile (T-102)
+
+- **M3** (`ServicesListView`): environment pills (`GET /environments`, production first), services of the environment (`GET /services?env=`,
+  all pages up to 10), state per service from the nodes of `GET /services/graph?env=` (the contract has no state on `Service`). If the graph
+  call fails the list still shows, with "нет данных". "N из M в норме" counts `ok`.
+- **M4** (`ServiceDetailView`): the checks of the service (`GET /services/{id}/checks`, kind/config read tolerantly into a target such as
+  `GET /health`) and "Тишина 1 ч" = `POST /maintenance` with `suppress_alerts`, one Idempotency-Key per tap kept until success or a definite 4xx.
+  Not built: the 24 h latency chart and p95/uptime (no series in the contracts), "Проверить сейчас" (`POST /checks/test` needs a full check spec).
+- **B3** (`OnCallView`): on call now (primary and backup come from different layers and are never merged, Q-40; nobody on call says so and that
+  alerts go to the company admins), the viewer's running or next shift with a progress bar, a week of days from the primary layer.
+  Times are written in the schedule zone with its UTC offset and, when it reads differently, "У вас: ..." in the viewer's zone. Day edges
+  come from `Calendar` in the schedule zone (23/25 hour days on DST changes). The app never computes the rotation: it reads
+  `GET /schedules/{id}/timeline` (35 days from local midnight), so overrides, vacations (no shift of the rotation) and Q-32 anchor/ISO weekday stay on the server.
+  Not built: "В календарь" (EventKit/ICS), editing a schedule.
+- **M6** (`SwapView`, `SwapViewModel`): a slice of the shift (pickers show the schedule zone) and a colleague of the schedule's layers;
+  `POST /schedules/{id}/swap-requests`. The key belongs to the content (colleague + slice): a retry keeps it, another slice gets a new one.
+- **M5** (`ProfileView`, `ProfileStore`): name, language (ru/en) and time zone are editable (Q-62, `PATCH /me`, no key); the session user and its
+  Keychain copy follow (`SessionManager.updateUser`). The language is remembered in `AppleLanguages` and applies after a restart. The four
+  switches map to `GET/PUT /me/notification-rules`: Critical and Warning = a rule of that severity exists, "Только в мою смену" = `only_on_shift`,
+  "Тихие часы 00-08" = `quiet_hours` on every rule except Critical. "Recovery" and "Тестовый алерт" are not built (no contract field or endpoint),
+  nor are the Telegram row and the role line ("PadelApp · Инженер"; `Me` has no role).
+- **Names of people (known gap, tracked for T-030)**: user ids become names through `GET /orgs/{org}/members`, but the session carries no company
+  reference and no contract endpoint tells a client its company. So `HTTPDozorSource.orgRef` is nil, `members()` returns an empty list, and the
+  real-server app shows the placeholder "Участник abcd" (first four characters of the id) for everyone except "Вы". The swap list is the same.
+  The demo fake serves real names. Once the API exposes the company, set `orgRef` in `AppBootstrap` and nothing else changes.
+- **Silence (M4)** covers the service in ALL environments (a maintenance window has no environment); the button asks first and names the scope and
+  the end time, then shows "Приглушено до HH:mm" and stays off. The window (start, end, title) is frozen with its Idempotency-Key, so a retry sends the same body.
+- **Role gap**: `Me` has no role, so the silence and swap buttons are shown to everyone; after the server answers 403 (`forbidden`) the button stays disabled and says so. A client that knows the role up front needs a field on `/me` (T-030).
+- **409 `idempotency_in_progress`** keeps the Idempotency-Key (the first try is still running; a new key would duplicate the window or swap request) and shows "still processing".
+- Demo mode: the fake serves 8 services (gateway failing), 3 environments, one "Backend" schedule (Europe/Moscow, handover Friday 10:00,
+  primary and backup layers, the demo user is on call next Friday), 4 people, profile and rules.
+
 ## Git
 
 `apps/ios/.gitignore` ignores the generated project, `Core/Resources/Info.plist`, `build/`, `DerivedData/` and Xcode user state.
@@ -133,4 +168,4 @@ T-101 adds: slider state, escalation countdown (injected clock), offline queue i
 - QR sign-in from the web panel (`POST /me/pairing-code`) and live server check on M1 ("Dozor v1.2 · PadelApp").
 - Token refresh: the contracts have no refresh endpoint yet. A 401 on an authorized call signs the user out locally.
 - Incident `ai_summary` and status-page updates (B2 "Статус") are not shown yet.
-- Password reset by link (needs a universal link), OAuth sign-in, push (critical alerts) and the real tab content.
+- Password reset by link (needs a universal link), OAuth sign-in, push (critical alerts).

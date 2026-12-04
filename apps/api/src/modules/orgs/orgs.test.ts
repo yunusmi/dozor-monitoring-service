@@ -18,7 +18,6 @@ import { uniqueTeams } from './members.controller.ts';
 import { inviteSnapshot } from './invites.controller.ts';
 import { inviteLink, type InviteLetter, renderInviteMail, UnconfiguredInviteDelivery } from './invite-delivery.ts';
 import { Secret } from '@dozor/crypto/redact';
-import type { Logger } from '../../app/logger.ts';
 import { apiModule } from './module.ts';
 import { FALLBACK_SLUG, randomSlug, randomSuffix, RANDOM_ATTEMPTS, SLUG_ATTEMPTS, withFreeSlug } from './slug.ts';
 
@@ -269,7 +268,7 @@ describe('the invite letter', () => {
     const logged: string[] = [];
     const logger = { info: () => undefined, warn: (event: string, fields?: unknown) => void logged.push(`${event} ${JSON.stringify(fields)}`), error: () => undefined };
     const pending: (() => void)[] = [];
-    new UnconfiguredInviteDelivery(logger as unknown as Logger).deliver({ afterCommit: (callback) => void pending.push(callback) }, letter('ru'));
+    new UnconfiguredInviteDelivery(logger).deliver({ afterCommit: (callback) => void pending.push(callback) }, letter('ru'));
     expect(logged).toEqual([]);
     for (const callback of pending) callback();
     expect(logged).toEqual(['orgs.invite_mail_not_configured {"invite_id":"0190a5b0-0000-7000-8000-0000000000bb"}']);

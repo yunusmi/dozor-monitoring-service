@@ -1,25 +1,33 @@
-// The orgs module against the real database of the slot (vitest.integration.config.ts here): roles from core, env_scope, owners counted in
-// the writing transaction, invites checked against the sender's rights of the moment, conditional accepted_at, audit of every change.
+// The orgs module against the real database of the slot (test/vitest.integration.config.ts): roles from core, env_scope, owners counted
+// in the writing transaction, invites checked against the sender's rights of the moment, conditional accepted_at, audit of every
+// change; the accept route on the real sign-in (sessions, cookie and app tokens); the lock order of acceptances against leaving,
+// removal and the archive of an environment.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
 import { ErrorResponse } from '@dozor/contracts/common';
 import { Invite, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { parseToken } from '@dozor/crypto/tokens';
-import { uuidv7 } from '@dozor/database/client';
+import { type TenantScope, uuidv7 } from '@dozor/database/client';
 import { findInviteByHash } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuditRecorder } from '../../app/audit.ts';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
-import type { ApiDatabase } from '../../app/tokens.ts';
+import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
-import { acceptInvite } from './accept.ts';
-import { ACCESS_CHANGES, NoAccessChanges } from './access-changes.ts';
-import { INVITE_DELIVERY, type InviteLetter } from './invite-delivery.ts';
-import { ORGS_CONTROLLERS, ORGS_PROVIDERS } from './module.ts';
+import { defineAuthCore } from '../auth/core.ts';
+import { SETTINGS } from '../auth/integration-support.ts';
+import { defineAuthModules } from '../auth/module.ts';
+import { SessionService } from '../auth/sessions.ts';
+import { acceptInvite, noInvite } from './accept.ts';
+import { ACCEPT_THROTTLE } from './accept.controller.ts';
+import type { LoginThrottle } from '../auth/throttle.ts';
+import type { CommitHook } from './access-changes.ts';
+import type { InviteLetter } from './invite-delivery.ts';
+import { defineOrgsModule } from './module.ts';
 
 /** The stub of T-030: `x-test-user` is the signed-in person. */
 @Injectable()
@@ -33,45 +41,70 @@ class HeaderAuthenticator implements Authenticator {
 }
 
 const letters: InviteLetter[] = [];
-const capture = { deliver: (_scope: unknown, letter: InviteLetter): Promise<void> => (letters.push(letter), Promise.resolve()) };
+const capture = { deliver: (hook: CommitHook, letter: InviteLetter): void => hook.afterCommit(() => void letters.push(letter)) };
+const logs: string[] = [];
 
-@Module({
-  controllers: ORGS_CONTROLLERS,
-  providers: [HeaderAuthenticator, { provide: INVITE_DELIVERY, useValue: capture }, { provide: ACCESS_CHANGES, useClass: NoAccessChanges }],
-  exports: [HeaderAuthenticator],
-})
-class CapturingOrgs {}
+/** The orgs module of `core` behind the stub authenticator. */
+function withHeaderAuth(orgs: Type<unknown>): Type<unknown> {
+  class HeaderOrgs {}
+  Module({ imports: [orgs], providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })(HeaderOrgs);
+  return HeaderOrgs;
+}
 
-/** The module as shipped (no mail delivery) with the stub authenticator. */
-@Module({ controllers: ORGS_CONTROLLERS, providers: [HeaderAuthenticator, ...ORGS_PROVIDERS], exports: [HeaderAuthenticator] })
-class ShippedOrgs {}
+const testCore = defineAuthCore({ settings: SETTINGS, mailer: { send: () => undefined } });
+const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture }));
+/** The module as shipped (the default delivery: no SMTP in SETTINGS, so it logs) with the stub authenticator. */
+const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore));
 
 let db: ApiDatabase;
 let app: INestApplication;
 let shipped: INestApplication;
+let signin: INestApplication;
 let base = '';
 let shippedBase = '';
+let signinBase = '';
 
-async function start(module: typeof CapturingOrgs): Promise<{ app: INestApplication; base: string }> {
-  const started = await createApi({
-    database: db,
-    keyring: parseKeyring(KEY),
-    logger: createLogger(() => undefined),
-    modules: [{ name: 'orgs', module, authenticators: [HeaderAuthenticator] }],
-    limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
-  });
+async function listening(started: INestApplication): Promise<{ app: INestApplication; base: string }> {
   await started.listen(0, '127.0.0.1');
   return { app: started, base: (await started.getUrl()).replace('[::1]', '127.0.0.1') };
+}
+
+async function start(module: Type<unknown>): Promise<{ app: INestApplication; base: string }> {
+  return listening(
+    await createApi({
+      database: db,
+      keyring: parseKeyring(KEY),
+      logger: createLogger((_level, line) => void logs.push(line)),
+      modules: [{ name: 'orgs', module, authenticators: [HeaderAuthenticator] }],
+      limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
+    }),
+  );
+}
+
+/** The real sign-in (session cookie and bearer authenticators) with the orgs module on its services. */
+async function startSignin(): Promise<{ app: INestApplication; base: string }> {
+  const auth = defineAuthModules({ settings: SETTINGS, mailer: { send: () => undefined }, sessionEvents: { sessionEnded: () => undefined } });
+  return listening(
+    await createApi({
+      database: db,
+      keyring: parseKeyring(KEY),
+      logger: createLogger(() => undefined),
+      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture }) }],
+      limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
+    }),
+  );
 }
 
 beforeAll(async () => {
   db = appDatabase();
   ({ app, base } = await start(CapturingOrgs));
   ({ app: shipped, base: shippedBase } = await start(ShippedOrgs));
+  ({ app: signin, base: signinBase } = await startSignin());
 });
 afterAll(async () => {
   await app.close();
   await shipped.close();
+  await signin.close();
   await db.close();
 });
 
@@ -325,11 +358,6 @@ describe('POST /orgs/{org}/leave', () => {
     expect(answers.map((a) => a.status).sort()).toEqual([204, 409]);
     expect(await owners(t.company)).toBe(1);
   });
-
-  it('a member limited to some environments cannot leave yet (no viewer action that is not company-wide; see README)', async () => {
-    const t = await team();
-    expect(errorOf(await call(`${t.org}/leave`, t.limited, { method: 'POST', key: randomUUID() }))).toMatchObject({ code: 'env_scope_denied' });
-  });
 });
 
 describe('invites', () => {
@@ -349,7 +377,7 @@ describe('invites', () => {
     const parsed = parseToken(letter.token.expose(), 'invite');
     if (parsed === null) throw new Error('not an invite token');
     const found = await findInviteByHash(db, parsed.hash);
-    if (found === null) throw new Error('no invite');
+    if (found === null) throw noInvite();
     expect(found.orgId).toBe(company.orgId);
     const userId = existing ?? uuidv7();
     return db.tenant(company.orgId, { userId }, async (scope) => {
@@ -385,7 +413,7 @@ describe('invites', () => {
     const address = email();
     const first = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
     const second = Invite.parse((await invite(t, t.owner, { email: address, role: 'engineer' })).body);
-    await expect(accept(t.company, tokenOf(first.id))).rejects.toMatchObject({ code: 'token_expired' });
+    await expect(accept(t.company, tokenOf(first.id))).rejects.toMatchObject({ code: 'token_invalid' });
     expect(await accept(t.company, tokenOf(second.id))).toMatchObject({ role: 'engineer', envScope: null });
   });
 
@@ -400,13 +428,14 @@ describe('invites', () => {
     expect(pending).toHaveLength(1);
   });
 
-  it('without a mail delivery the invite is refused and nothing is kept', async () => {
+  it('without SMTP the invite is kept and only its id is logged (the admin can resend)', async () => {
     const t = await team();
     const address = email();
     const answer = await call(`${t.org}/invites`, t.admin, { method: 'POST', body: { email: address, role: 'viewer' }, key: randomUUID(), at: shippedBase });
-    expect(errorOf(answer)).toMatchObject({ code: 'unavailable' });
-    const kept = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.count({ where: { email: address }, transaction }));
-    expect(kept).toBe(0);
+    expect(answer.status).toBe(201);
+    const created = Invite.parse(answer.body);
+    expect(logs.some((line) => line.includes('orgs.invite_mail_not_configured') && line.includes(created.id))).toBe(true);
+    expect(logs.join(' ')).not.toContain(address);
   });
 
   it('accepting: member with the scope of the invite, accepted_at set, audited; a second use fails', async () => {
@@ -455,9 +484,9 @@ describe('invites', () => {
     const t = await team();
     const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
     await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expired.id }, transaction }));
-    await expect(accept(t.company, tokenOf(expired.id))).rejects.toMatchObject({ code: 'token_expired' });
+    await expect(accept(t.company, tokenOf(expired.id))).rejects.toMatchObject({ code: 'token_invalid' });
     const wrong = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
-    await expect(accept(t.company, tokenOf(wrong.id), email())).rejects.toMatchObject({ code: 'token_invalid' });
+    await expect(accept(t.company, tokenOf(wrong.id), email())).rejects.toMatchObject({ code: 'forbidden' });
 
     const extra = await addEnv(t.company, 'extra');
     const narrowed = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', env_scope: [t.staging, extra] })).body);
@@ -465,5 +494,240 @@ describe('invites', () => {
     await db.tenant(t.company.orgId, ({ models, transaction }) => models.Environment.destroy({ where: { id: extra }, transaction }));
     expect(await accept(t.company, tokenOf(narrowed.id))).toMatchObject({ envScope: [t.staging] });
     await expect(accept(t.company, tokenOf(gone.id))).rejects.toMatchObject({ code: 'invalid_state' });
+  });
+// ---- T-158: list, resend, revoke ----
+
+  const listOf = async (t: Awaited<ReturnType<typeof team>>, by: Person): Promise<Answer> => call(`${t.org}/invites`, by);
+
+  it('list: pending and expired, newest first; accepted, revoked and replaced are not listed; admins only', async () => {
+    const t = await team();
+    const accepted = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await accept(t.company, tokenOf(accepted.id));
+    const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expired.id }, transaction }));
+    const address = email();
+    await invite(t, t.admin, { email: address, role: 'viewer' });
+    const replacing = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer' })).body);
+    const answer = await listOf(t, t.admin);
+    expect(answer.status).toBe(200);
+    const ids = (answer.body as unknown as unknown[]).map((row) => Invite.parse(row).id);
+    expect(ids).toEqual([replacing.id, expired.id]);
+    for (const who of [t.engineer, t.viewer]) expect(errorOf(await listOf(t, who))).toMatchObject({ code: 'forbidden' });
+    expect(errorOf(await listOf(t, t.limited))).toMatchObject({ code: 'env_scope_denied' });
+  });
+
+  it('resend: same id, new link (the old one is token_invalid), 7 days, the resender is the sender; works after the first sender left', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'engineer', env_scope: [t.staging] })).body);
+    const firstLetter = tokenOf(created.id);
+    expect((await call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'DELETE' })).status).toBe(204);
+    const answer = await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() });
+    expect(answer.status).toBe(200);
+    const resent = Invite.parse(answer.body);
+    expect(resent).toMatchObject({ id: created.id, role: 'engineer', env_scope: [t.staging], accepted_at: null });
+    const second = letters.filter((l) => l.inviteId === created.id).at(-1);
+    if (second === undefined) throw new Error('no second letter');
+    expect(second.token.expose()).not.toBe(firstLetter.token.expose());
+    expect(second.invitedBy).toBe(t.owner.userId);
+    await expect(accept(t.company, firstLetter)).rejects.toMatchObject({ code: 'token_invalid' });
+    expect(await accept(t.company, second)).toMatchObject({ role: 'engineer', envScope: [t.staging] });
+    // Accepted: not resendable, not revocable.
+    expect(errorOf(await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() }))).toMatchObject({ code: 'not_found' });
+    expect(errorOf(await call(`${t.org}/invites/${created.id}`, t.owner, { method: 'DELETE' }))).toMatchObject({ code: 'not_found' });
+    const [entry] = await audit(t.company, 'orgs.invites.resend');
+    expect(JSON.stringify(entry?.diff)).not.toMatch(/@example\.invalid|dz_inv_|hash/);
+  });
+
+  it('revoke: 204, gone from the list, the link answers like an unknown one; another company cannot see it', async () => {
+    const t = await team();
+    const other = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    expect(errorOf(await call(`${other.org}/invites/${created.id}`, other.owner, { method: 'DELETE' }))).toMatchObject({ code: 'not_found' });
+    expect(errorOf(await call(`${t.org}/invites/${created.id}`, t.engineer, { method: 'DELETE' }))).toMatchObject({ code: 'forbidden' });
+    expect((await call(`${t.org}/invites/${created.id}`, t.admin, { method: 'DELETE' })).status).toBe(204);
+    expect((await listOf(t, t.admin)).body).toEqual([]);
+    await expect(accept(t.company, tokenOf(created.id))).rejects.toMatchObject({ code: 'token_invalid' });
+    const entries = [...(await audit(t.company, 'orgs.invites.create')), ...(await audit(t.company, 'orgs.invites.revoke'))];
+    expect(entries).toHaveLength(2);
+    expect(JSON.stringify(entries.map((e) => e.diff))).not.toContain('@example.invalid');
+  });
+
+  // ---- T-158: the accept route on the real sign-in ----
+
+  const acceptCall = async (token: string, init: { body?: unknown; cookie?: string; bearer?: string; client?: string } = {}) => {
+    // The refused tries of these tests come from one address: forgotten before each call (the lock itself is in orgs.test.ts).
+    signin.get<LoginThrottle>(ACCEPT_THROTTLE).succeed('invite-accept:127.0.0.1');
+    const headers: Record<string, string> = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'idempotency-key': randomUUID() };
+    if (init.cookie !== undefined) headers['cookie'] = init.cookie;
+    if (init.bearer !== undefined) headers['authorization'] = `Bearer ${init.bearer}`;
+    if (init.client !== undefined) headers['x-dozor-client'] = init.client;
+    const response = await fetch(`${signinBase}/api/v1/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', headers, body: JSON.stringify(init.body ?? {}) });
+    const text = await response.text();
+    return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, unknown>), cookies: response.headers.getSetCookie() };
+  };
+  const PASSWORD = 'correct horse battery staple';
+  const sessionFor = async (userId: string, client: 'web' | 'ios'): Promise<{ cookie?: string; bearer?: string }> => {
+    const started = await db.user(userId, (scope) =>
+      signin.get(SessionService).start(scope, { userId, client, remember: false, ip: null, userAgent: null, device: null, now: new Date() }),
+    );
+    if (started.cookie !== null) return { cookie: `dozor_session=${started.cookie.value}` };
+    if (started.tokens !== null) return { bearer: started.tokens.access_token };
+    throw new Error('no session');
+  };
+
+  it('new account on the web: confirmed, member with the scope, session cookie, audited; the link is single-use', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'engineer', env_scope: [t.staging] })).body);
+    const token = tokenOf(created.id).token.expose();
+    const answer = await acceptCall(token, { body: { name: 'Новый', password: PASSWORD } });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ user: { email: created.email, name: 'Новый' } });
+    expect(answer.body).not.toHaveProperty('tokens');
+    expect(answer.cookies.some((c) => c.startsWith('dozor_session='))).toBe(true);
+    const userId = (answer.body as { user: { id: string } }).user.id;
+    expect(await roleOf(t.company, userId)).toBe('engineer');
+    const verified = await db.user(userId, async ({ models, transaction }) => (await models.User.findOne({ where: { id: userId }, transaction }))?.emailVerifiedAt);
+    expect(verified).toBeInstanceOf(Date);
+    expect((await audit(t.company, 'invites.accept')).map((e) => e.objectId)).toEqual([userId]);
+    const again = await acceptCall(token, { body: { name: 'Новый', password: PASSWORD } });
+    expect(again.status).toBe(errorStatus.status);
+    expect(again.body).toEqual(errorStatus.body);
+  });
+
+  // The answer of an unknown token, the reference for every unusable one.
+  const errorStatus = { status: 0, body: {} as Record<string, unknown> };
+  beforeAll(async () => {
+    const unknown = await acceptCall(`dz_inv_${randomBytes(32).toString('base64url')}`, { body: { name: 'X', password: PASSWORD } });
+    errorStatus.status = unknown.status;
+    errorStatus.body = unknown.body;
+  });
+
+  it('expired, revoked, replaced and unknown tokens answer exactly alike', async () => {
+    expect(errorStatus.body).toMatchObject({ error: { code: 'token_invalid' } });
+    const t = await team();
+    const expired = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expired.id }, transaction }));
+    const revoked = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    await call(`${t.org}/invites/${revoked.id}`, t.admin, { method: 'DELETE' });
+    const address = email();
+    const replaced = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    await invite(t, t.admin, { email: address, role: 'viewer' });
+    for (const id of [expired.id, revoked.id, replaced.id]) {
+      const answer = await acceptCall(tokenOf(id).token.expose(), { body: { name: 'X', password: PASSWORD } });
+      expect({ status: answer.status, body: answer.body }).toEqual(errorStatus);
+    }
+  });
+
+  it('an app gets tokens in the body; an address with an account must sign in (409); missing fields are named', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const token = tokenOf(created.id).token.expose();
+    expect((await acceptCall(token, { body: { name: 'X' } })).body).toMatchObject({ error: { code: 'validation_failed', field: 'body.password' } });
+    const answer = await acceptCall(token, { body: { name: 'App', password: PASSWORD }, client: 'ios/1.0' });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ tokens: { access_token: expect.stringMatching(/^dz_at_/) as unknown } });
+    const existing = Invite.parse((await invite(t, t.admin, { email: (await createPerson(db)).email, role: 'viewer' })).body);
+    expect((await acceptCall(tokenOf(existing.id).token.expose(), { body: { name: 'X', password: PASSWORD } })).body).toMatchObject({ error: { code: 'conflict' } });
+  });
+
+  it('signed in as the invited address (cookie or app token): joins that account; another address is refused and nothing changes', async () => {
+    const t = await team();
+    const person = await createPerson(db);
+    const byCookie = Invite.parse((await invite(t, t.admin, { email: person.email, role: 'viewer' })).body);
+    const web = await sessionFor(person.userId, 'web');
+    expect((await acceptCall(tokenOf(byCookie.id).token.expose(), { ...web, body: { name: 'X' } })).body).toMatchObject({ error: { code: 'validation_failed' } });
+    const stranger = await createPerson(db);
+    const strangerSession = await sessionFor(stranger.userId, 'web');
+    expect((await acceptCall(tokenOf(byCookie.id).token.expose(), strangerSession)).body).toMatchObject({ error: { code: 'forbidden' } });
+    expect(await roleOf(t.company, stranger.userId)).toBeNull();
+    const joined = await acceptCall(tokenOf(byCookie.id).token.expose(), web);
+    expect(joined.status).toBe(200);
+    expect(joined.body).toEqual({ user: expect.objectContaining({ id: person.userId }) as unknown });
+    expect(await roleOf(t.company, person.userId)).toBe('viewer');
+
+    const other = await team();
+    const app = await sessionFor(person.userId, 'ios');
+    const byBearer = Invite.parse((await invite(other, other.admin, { email: person.email, role: 'engineer' })).body);
+    expect((await acceptCall(tokenOf(byBearer.id).token.expose(), app)).status).toBe(200);
+    expect(await roleOf(other.company, person.userId)).toBe('engineer');
+    // A stale cookie with a usable invite: 401 and the cookie is cleared.
+    const fresh = Invite.parse((await invite(other, other.admin, { email: email(), role: 'viewer' })).body);
+    const stale = await acceptCall(tokenOf(fresh.id).token.expose(), { cookie: 'dozor_session=dz_ses_stale' });
+    expect(stale.status).toBe(401);
+    expect(stale.cookies.some((c) => c.startsWith('dozor_session=;'))).toBe(true);
+  });
+
+  // ---- T-158: locks (T-032 review) ----
+
+  /** Holds the company row NO KEY UPDATE in a transaction of its own until `release` is called; `run` runs inside before releasing. */
+  async function holdCompanyRow(company: Company, run: (scope: TenantScope<ApiModels>) => Promise<void> = () => Promise.resolve()) {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let locked: () => void = () => undefined;
+    const taken = new Promise<void>((resolve) => (locked = resolve));
+    const done = db.tenant(company.orgId, async (scope) => {
+      await scope.models.Org.findOne({ where: { id: company.orgId }, lock: scope.transaction.LOCK.NO_KEY_UPDATE, transaction: scope.transaction });
+      locked();
+      await gate;
+      await run(scope);
+    });
+    await taken;
+    return { release, done };
+  }
+  const settledWithin = async (promise: Promise<unknown>, ms: number): Promise<boolean> => {
+    let settled = false;
+    void promise.then(() => (settled = true), () => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return settled;
+  };
+
+  it('an acceptance and an environment archive serialise on the company row: the acceptance sees the committed archive', async () => {
+    const t = await team();
+    const extra = await addEnv(t.company, 'extra');
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer', env_scope: [t.staging, extra] })).body);
+    // The archive: company row first, then the environment (the order of the environments module).
+    const archive = await holdCompanyRow(t.company, async ({ models, transaction }) => {
+      await models.Environment.destroy({ where: { id: extra }, transaction });
+    });
+    const accepting = accept(t.company, tokenOf(created.id));
+    expect(await settledWithin(accepting, 400)).toBe(false);
+    archive.release();
+    await archive.done;
+    expect(await accepting).toMatchObject({ envScope: [t.staging] });
+  });
+
+  it('removal and leaving take the company row before the membership (no deadlock with invite FOR UPDATE, then inviter FOR SHARE)', async () => {
+    const t = await team();
+    const held = await holdCompanyRow(t.company);
+    const removing = call(`${t.org}/members/${t.engineer.userId}`, t.owner, { method: 'DELETE' });
+    const leaving = call(`${t.org}/leave`, t.viewer, { method: 'POST', key: randomUUID() });
+    expect(await settledWithin(Promise.all([removing, leaving]), 400)).toBe(false);
+    held.release();
+    await held.done;
+    expect((await removing).status).toBe(204);
+    expect((await leaving).status).toBe(204);
+  });
+
+  it('accept racing the removal of the inviter: never a deadlock, the outcome is one of the two orders', async () => {
+    for (let round = 0; round < 6; round += 1) {
+      const t = await team();
+      const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+      const [accepted, removed] = await Promise.allSettled([
+        accept(t.company, tokenOf(created.id)),
+        call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'DELETE' }),
+      ]);
+      expect(removed.status === 'fulfilled' && removed.value.status).toBe(204);
+      if (accepted.status === 'rejected') expect(accepted.reason).toMatchObject({ code: 'invalid_state' });
+      const row = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.findOne({ where: { id: created.id }, transaction }));
+      expect(row?.invitedBy).toBeNull();
+      expect(row?.acceptedAt !== null).toBe(accepted.status === 'fulfilled');
+    }
+  });
+
+  it('a limited member may leave (org.leave, Q-39 16); the members list stays company-level (Q-57 open)', async () => {
+    const t = await team();
+    expect(errorOf(await call(`${t.org}/members`, t.limited))).toMatchObject({ code: 'env_scope_denied' });
+    expect((await call(`${t.org}/leave`, t.limited, { method: 'POST', key: randomUUID() })).status).toBe(204);
+    expect(await roleOf(t.company, t.limited.userId)).toBeNull();
   });
 });

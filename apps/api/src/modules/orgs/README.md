@@ -1,21 +1,32 @@
-# orgs module (T-031)
+# orgs module (T-031, T-158)
+
+The action of every route is the one of its descriptor (T-144); no route names its own.
 
 | Endpoint | Action (core) | Notes |
 |---|---|---|
 | `POST /orgs` | none, `newOrg` | company, settings, environments (core `validateEnvironmentSet`, on-call on for production only), creator as owner; slug found by savepoint retries (`slug.ts`) |
 | `GET /orgs/{org}` | `view` | company-wide: a member limited to some environments is refused (Q-57 open) |
 | `PATCH /orgs/{org}` | `org.settings`, `ai_enabled` also `org.ai` | before/after audited |
-| `POST /orgs/{org}/leave` | `view` | core `validateMemberLeave`; owner rows locked before counting; the last owner gets 409 `conflict` |
-| `GET /orgs/{org}/members` | `view` | at most 1000, oldest first |
-| `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner count read in the writing transaction (owner rows `FOR UPDATE` when the target is an owner) |
-| `DELETE /orgs/{org}/members/{user}` | `members.manage` | core `validateMemberRemoval`; invites and tokens of the removed person lose their sender (FK `SET NULL`) |
-| `POST /orgs/{org}/invites` | `members.manage` | core `validateInvite`; pending invites to the same address expire; the token goes only to `INVITE_DELIVERY` |
+| `POST /orgs/{org}/leave` | `org.leave` (reach `self`) | any member, limited too (Q-39 16); company row, then own row, owners locked before counting; the last owner gets 409 `conflict` |
+| `GET /orgs/{org}/members` | `view` | at most 1000, oldest first; Q-57 open, so a limited member is refused |
+| `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner rows `FOR NO KEY UPDATE` when the target is an owner |
+| `DELETE /orgs/{org}/members/{user}` | `members.manage` | company row first; invites and tokens of the removed person lose their sender (FK `SET NULL`) |
+| `GET /orgs/{org}/invites` | `members.manage` | not accepted (pending and expired), newest first, at most 1000 |
+| `POST /orgs/{org}/invites` | `members.manage` | core `validateInvite`; earlier invites of the address that are not accepted are deleted (replaced) |
+| `POST /orgs/{org}/invites/{id}/resend` | `members.manage` | same id, new token and 7 days; the resender becomes the sender (checked against their rights now) |
+| `DELETE /orgs/{org}/invites/{id}` | `members.manage` | the row is deleted; accepted or unknown: 404 |
+| `POST /invites/{token}/accept` | public | `accept.controller.ts` + `accept.ts`: new account (cookie or app tokens) or the signed-in account of the invited address |
 
-Not bound here yet:
+Invites:
 
-- `POST /invites/{token}/accept`: the company part is `acceptInvite` (`accept.ts`): locked invite, inviter's rights of now (Q-51),
-  deleted environments dropped (Q-62), conditional `accepted_at`. The account, password and session belong to T-030.
-- Invite mail: `UnconfiguredInviteDelivery` refuses with 503 until an outbox kind for invite mail exists.
+- Every change of invites takes the company row `NO KEY UPDATE` first, and so do leaving, removal and the archive of an environment;
+  acceptance then locks the invite `FOR UPDATE` and the sender's membership `FOR SHARE` (see `accept.ts` for the deadlock note).
+- The token is only in the letter; the database keeps its SHA-256. Unknown, expired, used, replaced and revoked tokens answer
+  `token_invalid` alike; refused tries count per client address (5 in 15 minutes lock it for 15 minutes, 429, per process).
+- The audit snapshot of an invite has no address (PII; Q-62 4): id, role, scope, sender, expiry.
+- Mail: `invite-delivery.ts`, after the COMMIT, through `@dozor/mailer` (kind `invite`) with the SMTP settings of the sign-in module;
+  without SMTP the invite id is logged. No outbox kind for mail exists, so a failed letter is not retried (resend).
+- Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task); `GET /invites/{token}` preview (web A5).
 
-Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and
-`pnpm --filter @dozor/api exec vitest run --config src/modules/orgs/vitest.integration.config.ts` (slot `dozor_t031`).
+Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
+`DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

@@ -271,7 +271,7 @@
   height: 200px;
   border-radius: var(--radius-md);
   overflow: hidden;
-  /* the white ground and the quiet zone are drawn inside the SVG (QrCodeSvg.tsx), the same in every theme */
+  /* the white ground and the quiet zone are drawn inside the SVG (@dozor/ui/qr-code), the same in every theme */
   box-sizing: border-box;
   display: grid;
   place-items: center;

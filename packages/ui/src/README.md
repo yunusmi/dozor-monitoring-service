@@ -25,7 +25,8 @@ mount after hydration (the server HTML never contains them, so hydration has not
 button (Button, ButtonLink, IconButton), tag, card (Card, CardText), input, textarea, select, field, segmented, checkbox, radio (Radio,
 RadioGroup), toggle, dialog (Dialog, DialogText), drawer, tabs, table (Table, Th, Td), toast (ToastProvider, useToast), tooltip, menu,
 avatar, status-dot, uptime-bars, sparkline, progress, code-block, empty-state, banner, kpi-card, timeline-row, code-input,
-password-meter, shell (Sidebar, SidebarItem, IconRail, IconRailItem, TopBar, BottomActions). `internal/` and `testing/` are not public.
+password-meter, qr-code (QrCode: draws the `modules` of an encoder such as `qrcode`, black on white with a quiet zone in every
+theme; the kit encodes nothing), shell (Sidebar, SidebarItem, IconRail, IconRailItem, TopBar, BottomActions). `internal/` and `testing/` are not public.
 
 Group controls (Segmented, RadioGroup, CodeInput, Toggle) take the props that `Field` hands to its child (`id`, `aria-describedby`,
 `aria-invalid`, `aria-required`, `aria-labelledby`), so hint and error are read everywhere.

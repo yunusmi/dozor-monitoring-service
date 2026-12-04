@@ -1,6 +1,6 @@
 import { toClient } from '@dozor/contracts/common';
 import { Me, PairingCode, UserRule } from '@dozor/contracts/me';
-import type { useApi } from '../../app/public';
+import { parseShift, type ShiftState, type useApi } from '../../app/public';
 
 /**
  * API of X1 = `packages/contracts/src/me` (GET/PATCH /me, POST /me/pairing-code, GET /me/notification-rules); paths are relative to the api base.
@@ -12,7 +12,7 @@ import type { useApi } from '../../app/public';
  *  - The contract has no "am I on call now". `GET /me/shift` -> `{ on_shift: boolean, until: string | null }` is ASSUMED (a view over the schedules).
  *    An answer that is missing or unreadable means "not on shift": desktop notifications then stay silent (fails closed).
  *  - Snooze of a person (Q-40: mutes only the non-critical notifications of that person) is kept in this browser for the desktop channel
- *    (notify.ts); the server side belongs to the notifier (T-045), nothing is sent here.
+ *    (app/shell/desktop.ts); the server side belongs to the notifier (T-045), nothing is sent here.
  *  - Sessions of the account (`GET /me/sessions`) are the page of features/auth (T-036), not repeated here.
  */
 export const PAIRING_TTL_MS = 5 * 60_000;
@@ -39,11 +39,9 @@ export interface PersonalRule {
   readonly onlyOnShift: boolean;
 }
 
-export interface ShiftState {
-  readonly onShift: boolean;
-  /** ISO time the shift ends, when known. */
-  readonly until: string | null;
-}
+/** The shift answer and its reader are shared with the shell's desktop alerts (app/shell/desktop.ts). */
+export { parseShift };
+export type { ShiftState };
 
 export interface ProfileSource {
   loadMe(signal: AbortSignal): Promise<ProfileMe>;
@@ -89,14 +87,6 @@ export function parsePairing(raw: unknown): string {
   const parsed = CLIENT_PAIRING.safeParse(raw);
   if (!parsed.success) throw new TypeError('profile: unreadable pairing answer');
   return parsed.data.qr_payload;
-}
-
-/** Fails closed: anything but a clear `on_shift: true` is "not on shift". */
-export function parseShift(raw: unknown): ShiftState {
-  if (typeof raw !== 'object' || raw === null) return { onShift: false, until: null };
-  const r = raw as { on_shift?: unknown; until?: unknown };
-  const until = typeof r.until === 'string' && !Number.isNaN(Date.parse(r.until)) ? r.until : null;
-  return { onShift: r.on_shift === true, until: r.on_shift === true ? until : null };
 }
 
 export function createHttpProfileSource(api: ReturnType<typeof useApi>): ProfileSource {

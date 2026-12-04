@@ -44,8 +44,6 @@ export interface SecretView {
   readonly updated_at: string;
   /**
    * The earliest end of validity of the certificates of a CA secret (the values the reader is shown), null otherwise.
-   * REQUEST (T-033 report): `Secret` of @dozor/contracts has no such field yet, so the pipeline strips it from the answer until the
-   * contract adds `ca_expires_at: Timestamp.nullable().optional()`.
    */
   readonly ca_expires_at: string | null;
 }

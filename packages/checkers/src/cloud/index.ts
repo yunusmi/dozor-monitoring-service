@@ -12,7 +12,7 @@ export {
 export { type IpAddress, type IpClass, classifyIp, parseCidr, parseIp } from './ip.ts';
 export { type Host, parseHost } from './host.ts';
 export { NetworkPolicy, type NetworkPolicySpec, type PortRule, createNetworkPolicy } from './policy.ts';
-export { type CheckHeader, MAX_HEADER_CHARS, validateHeaders } from './headers.ts';
+export { type CheckHeader, MAX_HEADER_CHARS, type SecretInHeader, secretForHeader, secretHeaderIssues, validateHeaders } from './headers.ts';
 export type { UrlRules } from './url.ts';
 export { type ContractConfig, toDnsConfig, toHttpConfig, toSslConfig, toTcpConfig } from './contract.ts';
 export type { Body, BodyLimits } from './body.ts';

@@ -15,7 +15,7 @@ import { SessionsView } from './SessionsPage';
 import { VerifyEmailView } from './VerifyEmailPage';
 import { renderProbe } from './auth.test-utils';
 import { createFakeAuthSource, type FakeAuthOptions } from './fake';
-import { PENDING_EMAIL_KEY, markOAuthPending, rememberPendingEmail } from './validation';
+import { PENDING_EMAIL_KEY, clearPendingSignupPassword, markOAuthPending, readPendingSignupPassword, rememberPendingEmail, rememberPendingSignupPassword } from './validation';
 import feature from './feature';
 
 afterEach(() => {
@@ -24,6 +24,8 @@ afterEach(() => {
   expect(takeUnexpectedErrors()).toEqual([]);
 });
 beforeEach(() => {
+  clearPendingSignupPassword();
+  window.history.replaceState(null, '', '/');
   localStorage.clear();
   sessionStorage.clear();
   document.documentElement.removeAttribute('data-theme');
@@ -129,6 +131,10 @@ describe('sign-in and sign-up (O1)', () => {
     // the address travels by sessionStorage, not by the URL
     expect(app.app.router.state.location.href).not.toContain('company.ru');
     expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBe('you@company.ru');
+    // the password is kept in memory for the code screen and nowhere else
+    expect(readPendingSignupPassword('you@company.ru')).toBe(SECRET_PASSWORD);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(SECRET_PASSWORD);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain(SECRET_PASSWORD);
     expect(app.app.router.state.location.href).not.toContain(SECRET_PASSWORD);
     expect(JSON.stringify(source.state.calls)).not.toContain(SECRET_PASSWORD);
   });
@@ -264,6 +270,7 @@ describe('email code (A1)', () => {
   };
 
   it('a pasted code is submitted at once and signs the user in', async () => {
+    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
     const { source, page } = open({}, '?next=%2Fservices');
     const app = await page;
     await screen.findByRole('heading', { name: 'Проверьте почту' });
@@ -370,7 +377,7 @@ describe('password reset (A2)', () => {
 
   it('the reset token leaves the address bar at once but the page keeps working with it', async () => {
     const source = createFakeAuthSource();
-    const app = await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=demo' });
+    const app = await renderProbe(<ResetPasswordView source={source} />, { path: '/probe#token=demo' });
     await screen.findByLabelText(/^Пароль/);
     await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('token'); });
     fireEvent.change(input(/^Пароль/), { target: { value: SECRET_PASSWORD } });
@@ -380,7 +387,7 @@ describe('password reset (A2)', () => {
   });
 
   it('the reset texts promise no lifetime of the link', async () => {
-    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe#token=demo' });
     await screen.findByLabelText(/^Пароль/);
     expect(document.body.textContent).not.toMatch(/30 минут/);
   });
@@ -393,7 +400,7 @@ describe('password reset (A2)', () => {
 
   it('reset checks length and the confirmation, then saves and leaves no password behind', async () => {
     const source = createFakeAuthSource();
-    await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=demo' });
+    await renderProbe(<ResetPasswordView source={source} />, { path: '/probe#token=demo' });
     const pw = await screen.findByLabelText(/^Пароль/);
     fireEvent.change(pw, { target: { value: 'short' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
@@ -414,7 +421,7 @@ describe('password reset (A2)', () => {
   });
 
   it('an expired token and a leaked password are explained and the fields are emptied', async () => {
-    await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('token_expired') })} />, { path: '/probe?token=old' });
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('token_expired') })} />, { path: '/probe#token=old' });
     fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
     fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
@@ -422,7 +429,7 @@ describe('password reset (A2)', () => {
     expect(input(/^Пароль/).value).toBe('');
     cleanup();
 
-    await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('password_leaked') })} />, { path: '/probe?token=demo' });
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('password_leaked') })} />, { path: '/probe#token=demo' });
     fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
     fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
@@ -798,7 +805,7 @@ describe('unknown outcomes (the answer was lost, the action may have been applie
       if (first) { first = false; return Promise.reject(boom()); }
       return original(payload, key, signal);
     };
-    await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=demo' });
+    await renderProbe(<ResetPasswordView source={source} />, { path: '/probe#token=demo' });
     fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
     fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
@@ -863,13 +870,13 @@ describe('round 2 details', () => {
     await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
     expect((await screen.findByLabelText(/Почта/)).getAttribute('autocomplete')).toBe('username');
     cleanup();
-    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe#token=demo' });
     await screen.findByLabelText(/^Пароль/);
     expect(document.querySelector('input[autocomplete="username"][hidden]')).not.toBeNull();
   });
 
   it('"not in leaks" is not ticked before the server has checked', async () => {
-    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe#token=demo' });
     fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
     const item = screen.getByText('Не встречается в утечках паролей').closest('li');
     expect(item?.className).not.toContain('auth-rule-ok');
@@ -963,10 +970,110 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
 
   it('email code: if the server had confirmed it, the re-read session takes the user on', async () => {
     rememberPendingEmail('you@company.ru');
+    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
     const source = createFakeAuthSource({ failWith: boom });
     const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices', fake: { signedOut: true } });
     app.fake.state = { ...app.fake.state, signedOut: false };
     await pasteCode('482913');
     await waitFor(() => { expect(path(app)).not.toBe('/probe'); });
+  });
+});
+
+describe('reset link fragment and sign-up password (T-164)', () => {
+  const resetCalls = (source: ReturnType<typeof createFakeAuthSource>): string[] => source.state.calls.filter((c) => c.startsWith('reset'));
+
+  it('reads the token from #token=, strips it from the browser history before the page renders, and sends it on submit', async () => {
+    window.history.replaceState(null, '', '/reset-password#token=demo');
+    const source = createFakeAuthSource();
+    const original = source.resetPassword.bind(source);
+    const sent: string[] = [];
+    source.resetPassword = (payload, key, signal) => { sent.push(payload.token); return original(payload, key, signal); };
+    const app = await renderProbe(<ResetPasswordView source={source} />, { path: '/probe#token=demo' });
+    await screen.findByLabelText(/^Пароль/);
+    expect(window.location.hash).toBe('');
+    expect(window.location.href).not.toContain('token');
+    await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('token'); });
+    fireEvent.change(input(/^Пароль/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
+    await screen.findByRole('heading', { name: 'Пароль обновлён' });
+    expect(sent).toEqual(['demo']);
+  });
+
+  it('an old ?token= link is shown as expired and is never sent to the server', async () => {
+    const source = createFakeAuthSource();
+    const app = await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=old-secret' });
+    expect(await screen.findByRole('heading', { name: 'Ссылка устарела' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Запросить новую ссылку' })).toBeTruthy();
+    await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('old-secret'); });
+    expect(screen.getByRole('heading', { name: 'Ссылка устарела' })).toBeTruthy();
+    expect(resetCalls(source)).toEqual([]);
+    expect(screen.queryByLabelText(/^Пароль/)).toBeNull();
+  });
+
+  it('an empty or oversized fragment token counts as no token', async () => {
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: `/probe#token=${'a'.repeat(513)}` });
+    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+    cleanup();
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe#token=%20' });
+    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+  });
+
+  it('verify-email sends the sign-up password, and the person goes on', async () => {
+    rememberPendingEmail('you@company.ru');
+    rememberPendingSignupPassword('You@Company.ru', SECRET_PASSWORD);
+    const source = createFakeAuthSource();
+    const original = source.verifyEmail.bind(source);
+    const bodies: unknown[] = [];
+    source.verifyEmail = (payload, key, signal) => { bodies.push(payload); return original(payload, key, signal); };
+    const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices' });
+    await pasteCode('482913');
+    await waitFor(() => { expect(path(app)).toBe('/services'); });
+    expect(bodies).toEqual([{ email: 'you@company.ru', code: '482913', password: SECRET_PASSWORD }]);
+    expect(readPendingSignupPassword('you@company.ru')).toBeNull();
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain(SECRET_PASSWORD);
+  });
+
+  it('without the password (reload) the body has none and the person is told to set a new one', async () => {
+    rememberPendingEmail('you@company.ru');
+    const source = createFakeAuthSource();
+    const original = source.verifyEmail.bind(source);
+    const bodies: object[] = [];
+    source.verifyEmail = (payload, key, signal) => { bodies.push(payload); return original(payload, key, signal); };
+    const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices' });
+    await pasteCode('482913');
+    expect(await screen.findByRole('heading', { name: 'Почта подтверждена' })).toBeTruthy();
+    expect(screen.getByText(/Пароль нужно задать заново/)).toBeTruthy();
+    expect(bodies).toHaveLength(1);
+    expect('password' in (bodies[0] ?? {})).toBe(false);
+    expect(path(app)).toBe('/probe');
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }));
+    await waitFor(() => { expect(path(app)).toBe('/services'); });
+  });
+
+  it('the password is not sent for another address than the one it was typed for', async () => {
+    rememberPendingEmail('you@company.ru');
+    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    const source = createFakeAuthSource();
+    const bodies: object[] = [];
+    const original = source.verifyEmail.bind(source);
+    source.verifyEmail = (payload, key, signal) => { bodies.push(payload); return original(payload, key, signal); };
+    await renderProbe(<VerifyEmailView source={source} />, { path: '/probe' });
+    // the address field appears only after an error; the stored address differs from the typed one when the person edits it
+    rememberPendingSignupPassword('other@company.ru', SECRET_PASSWORD);
+    cleanup();
+    await renderProbe(<VerifyEmailView source={source} />, { path: '/probe' });
+    await pasteCode('482913');
+    await screen.findByRole('heading', { name: 'Почта подтверждена' });
+    expect(JSON.stringify(bodies)).not.toContain(SECRET_PASSWORD);
+  });
+
+  it('leaving the code screen drops the password from memory', async () => {
+    rememberPendingEmail('you@company.ru');
+    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    await renderProbe(<VerifyEmailView source={createFakeAuthSource()} />, { path: '/probe' });
+    await screen.findByRole('heading', { name: 'Проверьте почту' });
+    cleanup();
+    expect(readPendingSignupPassword('you@company.ru')).toBeNull();
   });
 });

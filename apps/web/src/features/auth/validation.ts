@@ -248,7 +248,33 @@ export function readPendingEmail(): string {
   try { return sessionStorage.getItem(PENDING_EMAIL_KEY) ?? ''; } catch { return ''; }
 }
 
-/** The `token` of the address (reset link, invitation), trimmed; null when there is none. */
+const FRAGMENT_TOKEN_MAX = 512;
+
+/** The `token` of the address fragment (`#token=...`, the reset link), trimmed; null when there is none or it is over the contract bound. */
+export function readFragmentToken(hash: string): string | null {
+  const raw = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash).get('token');
+  const token = raw?.trim() ?? '';
+  return token !== '' && token.length <= FRAGMENT_TOKEN_MAX ? token : null;
+}
+
+// The password typed at sign-up lives in this variable only (never in storage or the URL): from the sign-up form to the code screen,
+// then it is dropped. A reload loses it: the server then confirms the address and asks for a new password.
+let pendingSignup: { readonly email: string; readonly password: string } | null = null;
+
+export function rememberPendingSignupPassword(email: string, password: string): void {
+  pendingSignup = { email: email.trim().toLowerCase(), password };
+}
+
+/** The signup password, only for the same address it was typed with. */
+export function readPendingSignupPassword(email: string): string | null {
+  return pendingSignup !== null && pendingSignup.email === email.trim().toLowerCase() ? pendingSignup.password : null;
+}
+
+export function clearPendingSignupPassword(): void {
+  pendingSignup = null;
+}
+
+/** The `token` of the address (invitation), trimmed; null when there is none. */
 export function readTokenOnce(searchStr: string): string | null {
   const raw = new URLSearchParams(searchStr).get('token');
   return raw !== null && raw.trim() !== '' ? raw.trim() : null;

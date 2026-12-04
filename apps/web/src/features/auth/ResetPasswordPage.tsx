@@ -11,8 +11,25 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, isUnknownOutcome, mapAuthError, readTokenOnce, validateConfirmPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, mapAuthError, readFragmentToken, validateConfirmPassword, validateNewPassword } from './validation';
 import './auth.css';
+
+// Module level, so a second invocation of the initializer of the same mount (StrictMode) still sees a token that was already stripped.
+let capturedToken: string | null = null;
+
+function captureResetToken(routerHash: string): string | null {
+  const fromAddress = readFragmentToken(window.location.hash) ?? readFragmentToken(routerHash);
+  if (fromAddress !== null) {
+    capturedToken = fromAddress;
+    // before any request or render: the fragment leaves the history entry (the router state is cleaned by the effect)
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+  }
+  return capturedToken;
+}
+
+function dropResetToken(): void {
+  capturedToken = null;
+}
 
 export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   const t = messages.useT();
@@ -20,14 +37,17 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   const actionKey = useActionKey();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
-  // The token is read once into a ref and the address is cleaned at once (history, Referer, screen sharing): the page then lives on
-  // the ref, so the cleaned address does not lose it.
-  const tokenRef = useRef<string | null | undefined>(undefined);
-  tokenRef.current ??= readTokenOnce(searchStr);
-  const token = tokenRef.current;
+  const routerHash = useRouterState({ select: (s) => s.location.hash });
+
+  // The token comes in the address fragment (`#token=`): it never reaches a server in a request line, Referer or access log. It is read
+  // once, before anything is rendered or sent, and the address is cleaned at once (history, screen sharing); the page then lives on the
+  // state. An old link with `?token=` is never used (the query was logged on the way): it is shown as expired.
+  const [token] = useState(() => captureResetToken(routerHash));
+  const [legacyQuery] = useState(() => token === null && new URLSearchParams(searchStr).has('token'));
   useEffect(() => {
-    if (token !== null && searchStr.includes('token')) void navigate({ to: '.', search: {}, replace: true });
-  }, [token, searchStr, navigate]);
+    if (searchStr.includes('token') || routerHash.includes('token')) void navigate({ to: '.', search: {}, hash: '', replace: true });
+  }, [searchStr, routerHash, navigate]);
+  useEffect(() => dropResetToken, []);
 
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -50,8 +70,8 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
             {t('backToLogin')}
           </Link>
           <div className="auth-header">
-            <h1 id="reset-heading" className="auth-title">{t('resetInvalidTokenTitle')}</h1>
-            <p className="auth-subtitle">{t('resetInvalidTokenText')}</p>
+            <h1 id="reset-heading" className="auth-title">{legacyQuery ? t('resetExpiredTitle') : t('resetInvalidTokenTitle')}</h1>
+            <p className="auth-subtitle">{legacyQuery ? t('resetExpiredText') : t('resetInvalidTokenText')}</p>
           </div>
           <div className="auth-actions">
             <Button variant="primary" onClick={() => { void navigate({ to: '/forgot-password' }); }}>

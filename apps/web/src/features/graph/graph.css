@@ -1,0 +1,50 @@
+/* K2 dependency graph. Kit tokens only; healthy services are grey and quiet, the accent is for the failing ones and the failure path. */
+.graph-page { display: flex; flex-direction: column; gap: 16px; max-width: 1280px; }
+.graph-head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.graph-h1 { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: normal; }
+.graph-h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 18px; font-weight: 500; letter-spacing: normal; overflow-wrap: anywhere; }
+.graph-h3 { margin: 0 0 6px; font-size: 12px; font-weight: 400; color: var(--color-neutral-400); letter-spacing: normal; }
+.graph-env { margin-left: auto; min-width: 200px; }
+.graph-meta { margin: 0; font-size: 13px; }
+.graph-notice { min-height: 1.2em; margin: 0; font-size: 13px; color: var(--color-neutral-300); }
+.graph-note { margin: 0; font-size: 13px; line-height: 1.5; }
+.graph-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0; border-radius: var(--radius-lg); box-shadow: var(--shadow-md); overflow: hidden; background: var(--color-bg); }
+.graph-map { display: flex; flex-direction: column; gap: 10px; padding: 16px; min-width: 0; }
+.graph-detail { display: flex; flex-direction: column; gap: 14px; padding: 20px; background: var(--color-surface); min-width: 0; }
+.graph-kicker { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--color-neutral-400); }
+.graph-scroll { overflow: auto; max-width: 100%; }
+.graph-scroll:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.graph-svg { display: block; max-width: none; }
+.graph-edge { fill: none; stroke: var(--color-neutral-600); stroke-width: 1.5; }
+.graph-edge-traffic { stroke-dasharray: 5 4; }
+.graph-edge-failure { stroke: var(--color-accent); stroke-width: 2; }
+.graph-arrow path { fill: var(--color-neutral-600); }
+.graph-arrow-failure path { fill: var(--color-accent); }
+.graph-node { cursor: pointer; outline: none; }
+.graph-node-box { fill: var(--color-surface); stroke: var(--color-neutral-700); stroke-width: 1; }
+.graph-node-text { fill: var(--color-text); font-size: 13px; pointer-events: none; }
+.graph-node-warning .graph-node-box { stroke: var(--color-accent-700); }
+.graph-node-critical .graph-node-box { stroke: var(--color-accent); stroke-width: 2; }
+.graph-node-selected .graph-node-box { fill: var(--color-neutral-800); stroke: var(--color-text); stroke-width: 2; }
+.graph-node:focus-visible .graph-node-box { stroke: var(--color-accent-300); stroke-width: 3; }
+.graph-node:hover .graph-node-box { stroke: var(--color-neutral-400); }
+.graph-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; font-size: 11px; color: var(--color-neutral-400); }
+.graph-legend li { display: flex; align-items: center; gap: 6px; }
+.graph-swatch { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--color-neutral-600); }
+.graph-swatch-dashed { border-top-style: dashed; }
+.graph-swatch-failure { border-top-color: var(--color-accent); }
+.graph-toobig { display: flex; flex-direction: column; gap: 4px; padding: 16px; font-size: 13px; }
+.graph-rows { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.graph-rows li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.graph-edge-state { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.graph-state { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.graph-lists { display: flex; flex-direction: column; gap: 12px; }
+.graph-table { width: 100%; min-width: 480px; }
+.graph-more { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+@media (max-width: 1023px) { .graph-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 767px) { .graph-env { margin-left: 0; width: 100%; } .graph-map { padding: 12px; } .graph-detail { padding: 14px; } }
+@media (forced-colors: active) {
+  .graph-scroll:focus-visible { outline-color: Highlight; }
+  .graph-edge, .graph-node-box { stroke: CanvasText; }
+  .graph-node:focus-visible .graph-node-box { stroke: Highlight; }
+}

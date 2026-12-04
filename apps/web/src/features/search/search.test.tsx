@@ -211,7 +211,7 @@ describe('the search API (assumed shape, Q-46)', () => {
     type(input, 'gate');
     await screen.findAllByRole('option', { name: /gate-x/ }, { timeout: 3000 });
     const url = calls.find((c) => c.includes('/search'));
-    expect(url).toBe('/api/v1/search?q=gate&env=e-prod&limit=20');
+    expect(url).toBe('/api/v1/search?q=gate&env=00000000-0000-4000-8000-0000000000b1&limit=20');
   });
 
   it('parseSearchResponse drops rows of an unknown type or without id/title, and rejects a body without items', () => {

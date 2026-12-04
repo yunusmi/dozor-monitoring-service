@@ -116,42 +116,42 @@ describe('SessionStore', () => {
     const tabB = new SessionStore(createFakeBootstrap(), localStorage);
     await tabA.load();
     await tabB.load();
-    tabA.select('c-acme', 'e-stage');
-    tabB.select('c-acme', 'e-prod');
-    expect(JSON.parse(localStorage.getItem(SCOPE_STORAGE_KEY) ?? 'null')).toEqual({ companyId: 'c-acme', envId: 'e-prod' });
+    tabA.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b2');
+    tabB.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b1');
+    expect(JSON.parse(localStorage.getItem(SCOPE_STORAGE_KEY) ?? 'null')).toEqual({ companyId: '00000000-0000-4000-8000-0000000000a1', envId: '00000000-0000-4000-8000-0000000000b1' });
     await tabA.load();
     const a = tabA.getState();
     expect(a.status === 'authenticated' && a.environment?.key).toBe('staging');
-    tabB.select('c-padel', null);
+    tabB.select('00000000-0000-4000-8000-0000000000a2', null);
     await tabA.load();
     const a2 = tabA.getState();
-    expect(a2.status === 'authenticated' && a2.company?.id).toBe('c-acme');
+    expect(a2.status === 'authenticated' && a2.company?.id).toBe('00000000-0000-4000-8000-0000000000a1');
     expect(a2.status === 'authenticated' && a2.environment?.key).toBe('staging');
     // a tab that opens now starts from the stored choice
     const tabC = new SessionStore(createFakeBootstrap(), localStorage);
     await tabC.load();
     const c = tabC.getState();
-    expect(c.status === 'authenticated' && c.company?.id).toBe('c-padel');
+    expect(c.status === 'authenticated' && c.company?.id).toBe('00000000-0000-4000-8000-0000000000a2');
   });
 
   it('with storage blocked (null) a probe keeps the choice instead of resetting it to the first company', async () => {
     const store = new SessionStore(createFakeBootstrap(), null);
     await store.load();
-    store.select('c-padel', null);
+    store.select('00000000-0000-4000-8000-0000000000a2', null);
     await store.load();
     const state = store.getState();
-    expect(state.status === 'authenticated' && state.company?.id).toBe('c-padel');
+    expect(state.status === 'authenticated' && state.company?.id).toBe('00000000-0000-4000-8000-0000000000a2');
   });
 
   it('a company that disappeared from the snapshot falls back to a valid one even though the tab was on it', async () => {
     const fake = createFakeBootstrap();
     const store = new SessionStore(fake, null);
     await store.load();
-    store.select('c-padel', null);
-    fake.state.snapshot = { ...FAKE_SNAPSHOT, companies: FAKE_SNAPSHOT.companies.filter((c) => c.id !== 'c-padel') };
+    store.select('00000000-0000-4000-8000-0000000000a2', null);
+    fake.state.snapshot = { ...FAKE_SNAPSHOT, companies: FAKE_SNAPSHOT.companies.filter((c) => c.id !== '00000000-0000-4000-8000-0000000000a2') };
     await store.load();
     const state = store.getState();
-    expect(state.status === 'authenticated' && state.company?.id).toBe('c-acme');
+    expect(state.status === 'authenticated' && state.company?.id).toBe('00000000-0000-4000-8000-0000000000a1');
   });
 
   it('markSignedOut drops the session at once, is idempotent, and notifies once', async () => {
@@ -195,18 +195,18 @@ describe('SessionStore', () => {
   it('select() switches environment and company, stores only ids, and restores them on the next load', async () => {
     const store = new SessionStore(createFakeBootstrap(), localStorage);
     await store.load();
-    store.select('c-acme', 'e-stage');
+    store.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b2');
     let state = store.getState();
     expect(state.status === 'authenticated' && state.environment?.key).toBe('staging');
-    expect(JSON.parse(localStorage.getItem(SCOPE_STORAGE_KEY) ?? 'null')).toEqual({ companyId: 'c-acme', envId: 'e-stage' });
-    store.select('c-padel', null);
+    expect(JSON.parse(localStorage.getItem(SCOPE_STORAGE_KEY) ?? 'null')).toEqual({ companyId: '00000000-0000-4000-8000-0000000000a1', envId: '00000000-0000-4000-8000-0000000000b2' });
+    store.select('00000000-0000-4000-8000-0000000000a2', null);
     state = store.getState();
     expect(state.status === 'authenticated' && state.company?.name).toBe('PadelApp');
-    expect(state.status === 'authenticated' && state.environment?.id).toBe('e-padel-prod');
+    expect(state.status === 'authenticated' && state.environment?.id).toBe('00000000-0000-4000-8000-0000000000b3');
     const again = new SessionStore(createFakeBootstrap(), localStorage);
     await again.load();
     const s2 = again.getState();
-    expect(s2.status === 'authenticated' && s2.company?.id).toBe('c-padel');
+    expect(s2.status === 'authenticated' && s2.company?.id).toBe('00000000-0000-4000-8000-0000000000a2');
   });
 
   it('a stored scope that no longer exists (left the company) falls back to a valid one', async () => {
@@ -214,8 +214,8 @@ describe('SessionStore', () => {
     const store = new SessionStore(createFakeBootstrap(), localStorage);
     await store.load();
     const state = store.getState();
-    expect(state.status === 'authenticated' && state.company?.id).toBe('c-acme');
-    localStorage.setItem(SCOPE_STORAGE_KEY, JSON.stringify({ companyId: 'c-acme', envId: 'gone-env' }));
+    expect(state.status === 'authenticated' && state.company?.id).toBe('00000000-0000-4000-8000-0000000000a1');
+    localStorage.setItem(SCOPE_STORAGE_KEY, JSON.stringify({ companyId: '00000000-0000-4000-8000-0000000000a1', envId: 'gone-env' }));
     await store.load();
     const s2 = store.getState();
     expect(s2.status === 'authenticated' && s2.environment?.key).toBe('production');
@@ -228,7 +228,7 @@ describe('SessionStore', () => {
     expect(store.getState().status).toBe('authenticated');
     const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
     try {
-      store.select('c-acme', 'e-stage');
+      store.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b2');
     } finally {
       spy.mockRestore();
     }
@@ -256,7 +256,7 @@ describe('SessionStore', () => {
   it('the token of the session never lands in storage (only the scope ids do)', async () => {
     const store = new SessionStore(createFakeBootstrap(), localStorage);
     await store.load();
-    store.select('c-acme', 'e-prod');
+    store.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b1');
     expect(Object.keys(localStorage)).toEqual([SCOPE_STORAGE_KEY]);
   });
 });

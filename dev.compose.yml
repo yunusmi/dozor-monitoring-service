@@ -156,7 +156,13 @@ configs:
         AND NOT has_database_privilege('dozor_owner', 'postgres', 'CONNECT')
         AND NOT has_database_privilege('dozor_app', 'template1', 'CONNECT')
         AND NOT has_database_privilege('dozor_system', 'template1', 'CONNECT')
-        AND NOT has_database_privilege('dozor_owner', 'template1', 'CONNECT');
+        AND NOT has_database_privilege('dozor_owner', 'template1', 'CONNECT')
+        -- role memberships: the three roles are in no group and have no members (a membership would let the app
+        -- role inherit the rights of dozor_system or dozor_owner, e.g. BYPASSRLS through SET ROLE)
+        AND NOT EXISTS (
+          SELECT FROM pg_auth_members am
+           WHERE am.roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('dozor_owner', 'dozor_app', 'dozor_system'))
+              OR am.member IN (SELECT oid FROM pg_roles WHERE rolname IN ('dozor_owner', 'dozor_app', 'dozor_system')));
       -- effective value after the image's own init scripts (timescaledb-tune) ran; :min_conns comes from the caller
       SELECT 'ok' WHERE current_setting('max_connections')::int >= :min_conns;
       \c dozor
@@ -175,7 +181,14 @@ configs:
         -- and none for PUBLIC either (the function entry of dozor_owner lists only the owner itself)
         AND NOT EXISTS (
           SELECT FROM pg_default_acl d, aclexplode(d.defaclacl) a
-           WHERE a.grantee = 0 AND d.defaclobjtype <> 'f');
+           WHERE a.grantee = 0 AND d.defaclobjtype <> 'f')
+        -- the function entry of dozor_owner (database-wide) exists and lists only the owner: new functions get
+        -- no PUBLIC EXECUTE, so the app and system roles can call only what a migration grants
+        AND EXISTS (
+          SELECT FROM pg_default_acl d
+           WHERE d.defaclobjtype = 'f' AND d.defaclnamespace = 0
+             AND d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = 'dozor_owner')
+             AND NOT EXISTS (SELECT FROM aclexplode(d.defaclacl) a WHERE a.grantee <> d.defaclrole));
 
   pg_roles:
     content: |

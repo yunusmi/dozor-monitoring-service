@@ -62,7 +62,8 @@
 | T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
-| T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025 | ⬜ TODO |  |  |
+| T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025, T-151 | ⬜ TODO |  |  |
+| T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | ⬜ TODO |  |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⬜ TODO |  |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | 🔍 IN_REVIEW | d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files |  |
 
@@ -115,7 +116,7 @@
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147 | ⬜ TODO |  |  |
-| T-056 | WebSocket gateway | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-056 | WebSocket gateway | backend | T-151 | 🔍 IN_REVIEW | ca3d6cb+8d22bed on T-025 base; api lint/typecheck green; ws 53/53 (x4); check-diff OK 14 files vs T-025 branch; security review running |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |
 
@@ -252,3 +253,6 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-71** API tokens (T-129): may a CI token with the incidents:write scope write postmortems (postmortems.manage)? Today the scope covers every incident-kind action: create, ack, escalate, resolve, note and postmortems.manage. Also: should an incident with a postmortem expose has_postmortem in IncidentDetail, so the incident page can link to it before resolution (T-137)? Also: may a CI token with incident…
 - **Q-72** API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number…
 - **Q-73** Sign-up with an existing email (T-036 review): today the web shows "Could not create an account with this email. Try signing in or resetting your password.", which confirms that the account exists, while forgot-password and resend hide it. Hide it on sign-up too (always "check your email", and the existing owner gets a notice), or keep the clear message? Also: login lockout and rate limit must an…
+- **Q-74** Realtime (T-056): do members limited to some environments receive on-call schedule changes (schedule.changed has no environment)? The gateway assumes yes.
+- **Q-75** Realtime (T-056): which origins may open /ws with the cookie session: only the API host itself (current default) or a configured list for proxy/CDN setups? Also the cookie must not be Path=/api/v1 (T-030).
+- **Q-76** Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?

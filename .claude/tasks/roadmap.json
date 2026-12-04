@@ -419,6 +419,21 @@
       "id": "Q-73",
       "status": "open",
       "text": "Sign-up with an existing email (T-036 review): today the web shows \"Could not create an account with this email. Try signing in or resetting your password.\", which confirms that the account exists, while forgot-password and resend hide it. Hide it on sign-up too (always \"check your email\", and the existing owner gets a notice), or keep the clear message? Also: login lockout and rate limit must answer the same for unknown emails (T-030)."
+    },
+    {
+      "id": "Q-74",
+      "status": "open",
+      "text": "Realtime (T-056): do members limited to some environments receive on-call schedule changes (schedule.changed has no environment)? The gateway assumes yes."
+    },
+    {
+      "id": "Q-75",
+      "status": "open",
+      "text": "Realtime (T-056): which origins may open /ws with the cookie session: only the API host itself (current default) or a configured list for proxy/CDN setups? Also the cookie must not be Path=/api/v1 (T-030)."
+    },
+    {
+      "id": "Q-76",
+      "status": "open",
+      "text": "Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?"
     }
   ],
   "tasks": [
@@ -2113,20 +2128,25 @@
       "title": "WebSocket gateway",
       "agent": "backend",
       "model": "sonnet",
-      "deps": [],
+      "deps": [
+        "T-151"
+      ],
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "all events of API.md",
         "org and env isolation tests",
         "Nest WebSocket gateway on the ws adapter",
         "the screens of T-038 (built against a fake) work against the real endpoints",
         "the screens of T-057 (built against a fake) work against the real endpoints",
-        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**",
+        "after T-151: publish from HTTP handlers through ctx.afterCommit, read AUTHENTICATORS/LIMITERS from the foundation exports, isolation integration test on a real database"
       ],
-      "evidence": [],
+      "evidence": [
+        "ca3d6cb+8d22bed on T-025 base; api lint/typecheck green; ws 53/53 (x4); check-diff OK 14 files vs T-025 branch; security review running"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5224,7 +5244,8 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-025"
+        "T-025",
+        "T-151"
       ],
       "owns": [
         "apps/api/src/app/rate-limit.ts",
@@ -5249,6 +5270,44 @@
         "T-025 general round 2 m2: the client-abort test in http.test.ts proves the request reached readJsonBody before the abort",
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
         "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-151",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/context.ts",
+        "apps/api/src/app/index.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/public-scopes.ts",
+        "apps/api/src/app/modules.ts",
+        "apps/api/src/app/modules.test.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/main.ts",
+        "apps/api/test/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "createApi installs the ws adapter (app.useWebSocketAdapter(new WsAdapter(app))) before app.init(), so a discovered gateway never falls back to socket.io; test that the API starts with a gateway module",
+        "RequestContext.afterCommit(cb): callbacks run only after the request scope commits, never after a rollback, errors in a callback are logged and do not change the answer; tests for commit, rollback and the public-scope path",
+        "the global foundation module exports AUTHENTICATORS and LIMITERS; app/index.ts exports RequestLimiters, addressKey and readCookie",
+        "modules.test.ts no longer asserts that src/modules is missing; main.ts drops allowNoModules once a module exists",
+        "the integration config also collects apps/api/src/modules/**/*.integration.ts so module tasks can add database tests",
+        "lint, typecheck, unit and integration suites green"
       ],
       "evidence": [],
       "review": null,

@@ -108,4 +108,8 @@ widened.
 - **No right to manage checks** (a token with only `services:write`, a role without `checks.manage`): the address is set, no SSL check
   is created, no error.
 - **Removal.** Removing, switching off or replacing an address deletes no SSL check (the old one stays until a person deletes it).
-- **Limit.** Over 1000 checks of a service: 409-class `limit_reached`, the address change rolls back.
+- **Limit.** Over 1000 checks of a service: `limit_reached` for a caller who may manage checks, the whole change rolls back.
+- **Stale locations (Q-62).** An HTTP check may still name an agent that was deleted. The copy leaves such locations out
+  (`minLocations` is capped at what is left); a template with no location left is skipped, and the address change still succeeds.
+- **Order.** `shareCompany` first (as `checks.create`), then the environments; per planned check authorisation comes before the limit,
+  so a caller who may not manage checks never learns of it.

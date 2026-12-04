@@ -15,8 +15,8 @@ import { assertMayChangeCheck, checkObject, serviceEnvIdsOf } from '../checks/ac
 import { MAX_CHECKS_PER_SERVICE } from '../checks/checks.controller.ts';
 import { runEnvIdsOf } from '../checks/not-running.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from '../checks/ssl.ts';
-import { loadCheck, loadChecksOf, type StoredCheck } from '../checks/store.ts';
-import { viaOf } from '../checks/validate.ts';
+import { loadAgents, loadCheck, loadChecksOf, type StoredCheck } from '../checks/store.ts';
+import { agentIdsOf, viaOf } from '../checks/validate.ts';
 import { checkAudit } from '../checks/view.ts';
 import type { StoredService, Tenant } from './store.ts';
 
@@ -28,16 +28,23 @@ export async function addSslChecksFor(ctx: RequestContext, tenant: Tenant, servi
   const { models, transaction, orgId } = tenant;
   const existing: StoredCheck[] = await loadChecksOf(tenant, [service.id]);
   let created = 0;
-  for (const http of existing.filter((check) => check.kind === 'http')) {
-    const plans = plannedSslChecks(service, runEnvIdsOf(http, service, companyEnvIds), viaOf(http.runFrom), existing);
+  const templates = existing.filter((check) => check.kind === 'http');
+  // An HTTP check may still name an agent that was deleted (Q-62); the row of an SSL check must not (checks_refs), so such locations
+  // are left out of the copy, and a template with no location left is skipped.
+  const agents = await loadAgents(tenant, [...new Set(templates.flatMap((check) => agentIdsOf(check.runFrom)))]);
+  for (const http of templates) {
+    const runFrom = http.runFrom.filter((location) => !location.startsWith('agent:') || agents.has(location.slice('agent:'.length).toLowerCase()));
+    if (runFrom.length === 0) continue;
+    const plans = plannedSslChecks(service, runEnvIdsOf(http, service, companyEnvIds), viaOf(runFrom), existing);
     for (const plan of plans) {
-      if (existing.length >= MAX_CHECKS_PER_SERVICE) throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
       try {
         await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: 'new', after: checkObject(plan.envIds, serviceEnvIdsOf(service), companyEnvIds) }, companyEnvIds);
       } catch (error) {
         if (error instanceof ApiError && NOT_ALLOWED.has(error.code)) return created;
         throw error;
       }
+      // After the authorisation: a caller who may not manage checks never learns of the limit.
+      if (existing.length >= MAX_CHECKS_PER_SERVICE) throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
       const row = await models.Check.create(
         {
           orgId,
@@ -47,11 +54,11 @@ export async function addSslChecksFor(ctx: RequestContext, tenant: Tenant, servi
           intervalS: http.intervalS,
           timeoutMs: http.timeoutMs,
           severity: 'critical',
-          runFrom: [...http.runFrom],
+          runFrom,
           envIds: [...plan.envIds],
           flapN: http.flapN,
           flapM: http.flapM,
-          minLocations: http.minLocations,
+          minLocations: Math.min(http.minLocations, runFrom.length),
         },
         { transaction },
       );

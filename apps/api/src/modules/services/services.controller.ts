@@ -160,6 +160,8 @@ export class ServicesController {
     const tenant = tenantOf(ctx);
     const { models, transaction, orgId } = tenant;
     const envId = ctx.params.env.toLowerCase();
+    // Parents of the inserts (the SSL checks reference the company): the company, then the environments, KEY SHARE (as checks.create).
+    await shareCompany(tenant);
     // KEY SHARE on the environments: the one named stays until the row that names it is written.
     const envIds = await companyEnvIds(tenant, true);
     const stored = assertSees(ctx, await loadService(tenant, ctx.params.id, 'change'), envIds);

@@ -434,8 +434,8 @@ describe('SSL checks that follow an address (T-200)', () => {
     db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
       (await models.Check.create({ orgId, serviceId, kind: 'http', config: {}, intervalS: 120, timeoutMs: 7000, runFrom: ['fra', 'hel'], envIds: null, flapN: 3, flapM: 5, minLocations: 2 }, { transaction })).id,
     );
-  const put = (serviceId: string, env: string, baseUrl: string | null, options: { user?: Person; token?: string } = {}) =>
-    call(`/services/${serviceId}/envs/${env}`, { method: 'PUT', body: { base_url: baseUrl, enabled: true }, ...options });
+  const put = (serviceId: string, env: string, baseUrl: string | null, options: { user?: Person; token?: string; enabled?: boolean } = {}) =>
+    call(`/services/${serviceId}/envs/${env}`, { method: 'PUT', body: { base_url: baseUrl, enabled: options.enabled ?? true }, ...(options.user === undefined ? {} : { user: options.user }), ...(options.token === undefined ? {} : { token: options.token }) });
 
   it('a new https address gets one SSL check per host:port the service lacks, from its HTTP check, audited', async () => {
     const svc = await newService('ssl-auto', []);
@@ -455,13 +455,14 @@ describe('SSL checks that follow an address (T-200)', () => {
     // A different port is a different certificate; the prod address first set here also makes its own.
     expect((await put(svc, a.envId, 'https://ssl-b.example.com')).status).toBe(200);
     expect((await sslOf(svc)).map((c) => [c.host, c.port])).toEqual([['ssl-b.example.com', 8443], ['ssl-b.example.com', 443]]);
-    // Removing or switching off an address deletes nothing.
+    // Removing, switching off or replacing an address deletes nothing.
     expect((await put(svc, devEnv, null)).status).toBe(200);
-    expect((await put(svc, a.envId, 'http://plain.example.com')).status).toBe(400);
+    expect((await put(svc, a.envId, 'https://ssl-b.example.com', { enabled: false })).status).toBe(200);
+    expect((await put(svc, a.envId, 'https://ssl-c.example.com', { enabled: false })).status).toBe(200);
     expect(await sslOf(svc)).toHaveLength(2);
   });
 
-  it('a service without an HTTP check gets no SSL check, nor does a plain http address', async () => {
+  it('a service without an HTTP check gets no SSL check', async () => {
     const svc = await newService('ssl-none', [inProd('ssl-n.example.com')]);
     expect((await put(svc, devEnv, 'https://ssl-n2.example.com')).status).toBe(200);
     expect(await sslOf(svc)).toEqual([]);
@@ -485,8 +486,45 @@ describe('SSL checks that follow an address (T-200)', () => {
     // An engineer (checks.manage) gets them.
     expect((await put(svc, devEnv, 'https://ssl-t3.example.com', { user: engineer })).status).toBe(200);
     expect(await sslOf(svc)).toHaveLength(2);
-    // The same transaction: a refused change (invalid address) leaves no SSL check behind.
-    expect((await put(svc, a.envId, 'https://exa mple.com')).status).toBe(400);
-    expect(await sslOf(svc)).toHaveLength(2);
+  });
+
+  it('an agent deleted after the HTTP check was saved is left out of the copied locations; none left, no SSL check; the address is set (Q-62)', async () => {
+    const agentId = await addAgent([a.envId]);
+    const mixed = await newService('ssl-stale-mixed', [inProd('ssl-m.example.com')]);
+    const only = await newService('ssl-stale-only', [inProd('ssl-s.example.com')]);
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      await models.Check.create({ orgId, serviceId: mixed, kind: 'http', config: {}, runFrom: ['fra', `agent:${agentId}`], minLocations: 2 }, { transaction });
+      await models.Check.create({ orgId, serviceId: only, kind: 'http', config: {}, runFrom: [`agent:${agentId}`] }, { transaction });
+    });
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.destroy({ where: { id: agentId }, transaction }));
+    const answer = await put(mixed, devEnv, 'https://ssl-m2.example.com');
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body).toMatchObject({ env_id: devEnv, base_url: 'https://ssl-m2.example.com' });
+    expect((await sslOf(mixed)).map((c) => [c.host, c.runFrom, c.minLocations])).toEqual([['ssl-m.example.com', ['fra'], 1], ['ssl-m2.example.com', ['fra'], 1]]);
+    expect((await put(only, devEnv, 'https://ssl-s2.example.com')).status).toBe(200);
+    expect(await sslOf(only)).toEqual([]);
+    const envs = Service.parse((await call(`/services/${only}`)).body).envs;
+    expect(envs.find((e) => e.env_id === devEnv)?.base_url).toBe('https://ssl-s2.example.com');
+  });
+
+  it('a service at the check limit: the change fails after one SSL check was written, and both the address and that check are gone; a token that may not manage checks is not told of the limit', async () => {
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'TF full', scopes: ['services:write'], env_scope: null, expires_at: null } });
+    const token = made.body['token'] as string;
+    const svc = await newService('ssl-full', [inProd('ssl-f.example.com')]);
+    // 998 fillers and one HTTP check: one slot left, two SSL checks wanted (prod's host and the new dev host).
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      await models.Check.bulkCreate(
+        Array.from({ length: 998 }, (_, i) => ({ orgId, serviceId: svc, kind: 'tcp' as const, config: { host: 'filler.example.com', port: 1000 + i }, runFrom: ['fra'] })),
+        { transaction },
+      );
+      await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction });
+    });
+    expect((await put(svc, devEnv, 'https://ssl-f2.example.com', { token })).status).toBe(200);
+    expect(await sslOf(svc)).toEqual([]);
+    const failed = await put(svc, devEnv, 'https://ssl-f3.example.com', { user: engineer });
+    expect(failed.body.error?.code).toBe('limit_reached');
+    expect(await sslOf(svc)).toEqual([]);
+    const envs = Service.parse((await call(`/services/${svc}`)).body).envs;
+    expect(envs.find((e) => e.env_id === devEnv)?.base_url).toBe('https://ssl-f2.example.com');
   });
 });

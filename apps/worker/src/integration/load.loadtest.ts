@@ -2,7 +2,10 @@
 // round. Results come from several parallel writers (the consumers with their prefetch); every result is one transaction with the
 // engine in it, and all openings of the company are serialised by the company row lock (the incident number).
 // Asserted: no result is lost, every check has its incident with its own number, deadlock/serialization retries are bounded, and the
-// openings finish within the scope of the writer (10 s). The timings are printed in one line.
+// openings are timed against the 10 s scope of the writer: that bound is only REPORTED (it is not met, see the end of the test), a
+// regression guard asserts instead. The timings are printed in one line.
+//
+// Opt-in (about 4 minutes, not part of the integration run): DOZOR_IT_SLOT=<slot> pnpm exec vitest run --config vitest.load.config.ts
 import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_CONFLICT_ATTEMPTS } from '../incidents/conflict.ts';
@@ -23,6 +26,8 @@ const WRITERS = 5;
 const SCOPE_MS = 10_000;
 /** Regression guard of the whole mass opening while the 10 s target is not met (see the end of the test). */
 const MASS_OUTAGE_GUARD_MS = 150_000;
+/** Two rounds (warm-up and outage) can each take the guard; slack for the setup and the checks. */
+const TEST_TIMEOUT_MS = 2 * MASS_OUTAGE_GUARD_MS + 60_000;
 
 const fail: RunResult = { outcome: 'fail', latencyMs: 12, status: 503, error: 'HTTP 503', payload: null };
 
@@ -42,7 +47,7 @@ afterAll(async () => {
 const percentile = (sorted: readonly number[], p: number): number => sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * p) - 1)] ?? 0;
 
 describe('incident engine under a mass outage', () => {
-  it('opens an incident for each of 500 checks failing in one round: no result lost, bounded retries, within the 10 s scope', async () => {
+  it('opens an incident for each of 500 checks failing in one round: no result lost, bounded retries; reports the 10 s bound, regression guard 150 s', async () => {
     await removeAllChecks(app, system);
     const c = await createCompany(app, CHECKS, [...LOCATIONS]);
     await app.tenant(c.orgId, async ({ query }) => {
@@ -93,17 +98,26 @@ describe('incident engine under a mass outage', () => {
       const latencies: number[] = [];
       let next = 0;
       const started = performance.now();
-      await Promise.all(
+      // One failing writer stops the queue; all workers are awaited before the error is rethrown (none runs on into afterAll).
+      let aborted = false;
+      const settled = await Promise.allSettled(
         Array.from({ length: WRITERS }, async () => {
-          for (;;) {
+          while (!aborted) {
             const job = queue[next++];
             if (job === undefined) return;
-            const t0 = performance.now();
-            outcomes.push(await writer.write(job, fail, new Date(slotAt + 100)));
-            latencies.push(performance.now() - t0);
+            try {
+              const t0 = performance.now();
+              outcomes.push(await writer.write(job, fail, new Date(slotAt + 100)));
+              latencies.push(performance.now() - t0);
+            } catch (error) {
+              aborted = true;
+              throw error;
+            }
           }
         }),
       );
+      const errors = settled.flatMap((s) => (s.status === 'rejected' ? [s.reason as unknown] : []));
+      if (errors.length > 0) throw new AggregateError(errors, `${errors.length} of ${WRITERS} writers failed`);
       return { outcomes, latencies, elapsedMs: performance.now() - started };
     }
 
@@ -154,13 +168,13 @@ describe('incident engine under a mass outage', () => {
     expect(retryTotal).toBeLessThanOrEqual(writes * (MAX_CONFLICT_ATTEMPTS - 1));
     for (const reason of retries.keys()) expect(['deadlock', 'serialization_failure', 'one_open_per_check', 'incident_alerts_pkey', 'round_cursors_pkey']).toContain(reason);
 
-    // The target of the task is the 10 s scope (SCOPE_MS) for all openings. MEASURED: it is NOT met. The engine does about 17 results/s
-    // with 5 writers (about 60 ms of the whole pool per result, linear in the number of checks, no conflicts at all, the warm-up round
+    // The target of the task is the 10 s scope (SCOPE_MS) for all openings. MEASURED: it is NOT met. The engine does about 10 results/s
+    // at 500 checks with 5 writers (17 results/s at 100; about 60-100 ms of the whole pool per result, roughly linear in the number of checks, no conflicts at all, the warm-up round
     // without openings is as slow), so 1000 results take about a minute. The engine code is outside T-194, so this is not tuned here:
     // the 10 s bound is reported (`within10s` in the timings line) and a regression guard of 150 s is asserted instead.
-    // TODO(T-194 follow-up): when the per-result cost is cut, replace MASS_OUTAGE_GUARD_MS by SCOPE_MS.
+    // TODO(T-222): when the per-result cost is cut, replace MASS_OUTAGE_GUARD_MS by SCOPE_MS.
     expect(outage.elapsedMs).toBeLessThan(MASS_OUTAGE_GUARD_MS);
     // One transaction of the writer does stay in its own scope.
     expect(Math.max(...outage.latencies)).toBeLessThan(SCOPE_MS);
-  }, 280_000);
+  }, TEST_TIMEOUT_MS);
 });

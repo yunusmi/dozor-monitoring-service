@@ -1611,7 +1611,9 @@
         "T-144"
       ],
       "owns": [
-        "apps/api/src/modules/services/**"
+        "apps/api/src/modules/services/**",
+        "packages/core/src/incidents/**",
+        "apps/api/src/modules/orgs/accept.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -1630,7 +1632,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:24:05.560Z"
     },
@@ -1743,7 +1745,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:53:56.526Z"
     },
@@ -1990,7 +1992,8 @@
         "an incident is created only for a service whose environments the member may change (T-017, T1)",
         "the review looks for `new` passed for a stored object and `none` for an incident that has a service: canChange sees no ids (T-017)",
         "send per change by the reason of its notified event (contract item 3): the group outcome notify flag covers the root change and the own change; a first_notice goes to the opening audience, never step.targets nor repeat routes (T-095 review)",
-        "a manual escalation of a never-told incident: send step 0 first or record the choice (T-095 review, minor 2)"
+        "a manual escalation of a never-told incident: send step 0 first or record the choice (T-095 review, minor 2)",
+        "check_rounds rows (expected locations, deadline) are created somewhere: the T-035 scheduler does not create them and dozor_system has no INSERT on check_rounds - decide the place (scheduler with a grant migration, or the incident engine) and record it in DECISIONS (found during T-035)"
       ],
       "evidence": [],
       "review": null,
@@ -3705,22 +3708,18 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
-        "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded",
-        "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it",
-        "follow-ups of T-021: health checks the function entry and role memberships; db.sh does not delete a vhost it did not create; README warns that down -v hits every slot; docker.sharedContainerPrefixes protects dozor-dev; does a changed inline config recreate a running container",
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
-        "CI installs the browser the ui tests need, or they are a separate job (T-026 N1)",
-        "astro check with CI=1 and a closed stdin prints an ERROR and exits 0: the exit code alone is no proof, the gate looks for the success line of the checker",
-        "the gate and long runs stop when the free space of the disk falls below a limit",
-        ".prettierignore lists .claude, so prettier skips every file in the worktrees under .claude/worktrees (found by T-012)"
+        "the gate does not start the next check when the free space of the repository disk is below the limit (GATE_MIN_FREE_MB); watching during a check and other drives moved to T-176",
+        "moved to T-175: T-021 follow-ups (db.sh, health check, README, compose recreate), CI browser for ui tests, .prettierignore",
+        "N2 of the T-005 review fixed (git that cannot start releases the Stop hook visibly); N3-N8, gate.test.mjs speed and the astro success line moved to T-176"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-04T17:47:05.538Z"
     },
@@ -5362,7 +5361,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
@@ -5377,7 +5376,9 @@
         "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
         "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire -> moved to T-173"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review round 2 ACCEPT (a5fb6d837655cb496); after main merge tc 0, lint 0, unit 357/357, IT 108/108 (t251/t252), check-diff OK 9 files"
+      ],
       "review": null,
       "blockers": [
         "security review (a5fb6d837655cb496): path_token pings share an in-flight bucket; anonymous callers uncapped; default 6 too tight; minors"
@@ -5494,7 +5495,7 @@
         "apps/web/src/features/slo/**",
         "apps/web/src/features/analytics/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
         "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
@@ -5527,7 +5528,9 @@
         "packages/contracts/src/services/metrics.ts",
         "apps/api/src/modules/deploys/**",
         "apps/web/src/features/deploys/**",
-        "packages/database/migrations/0003-02-deploy-note-unique.cjs"
+        "packages/database/migrations/0003-02-deploy-note-unique.cjs",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/actions.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -5981,7 +5984,8 @@
         "a referenced secret has the right type: auth of rabbitmq and kafka a login secret, token of k8s a token, ca a ca_cert; otherwise the check is refused at save time (T-024 round 4)",
         "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
         "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)",
-        "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members"
+        "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members",
+        "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
       ]
     },
     {
@@ -6121,12 +6125,14 @@
         "T-035"
       ],
       "owns": [
-        "apps/worker/src/checks/**"
+        "apps/worker/src/checks/**",
+        "apps/worker/src/runner/**"
       ],
       "acceptance": [
         "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
         "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
-        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
+        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)",
+        "plug the runner into apps/worker/src/runner/index.ts (checkRunner() returns null until then, so a worker with WORKER_LOCATIONS refuses to start; found during T-035); heartbeat checks are scheduled"
       ]
     },
     {
@@ -6146,7 +6152,8 @@
       "acceptance": [
         "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
         "tests with malformed and mixed-case messages",
-        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs"
+        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs",
+        "the WS upgrade (ws/gateway.ts) keys its address limit by the forwarded address behind TRUSTED_PROXIES, like HTTP (addressKey), not by the socket address (T-146 review)"
       ]
     },
     {
@@ -6157,14 +6164,16 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-146"
+        "T-146",
+        "T-152"
       ],
       "owns": [
         "packages/crypto/src/**",
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/app/support.test.ts",
         "apps/api/src/app/README.md",
-        "apps/api/.env.example"
+        "apps/api/.env.example",
+        "apps/api/src/app/config.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -6172,7 +6181,9 @@
         "an old SHA-256 row still matches for 24h",
         "tests",
         "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note",
-        "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)"
+        "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)",
+        "pipeline.ts: remove the dead finish(true) branch and its stale comment (T-146 review round 2)",
+        "at start, log a warning when the API apparently runs behind a proxy (X-Forwarded-For seen or config hint) without TRUSTED_PROXIES: all anonymous clients then share one in-flight bucket of the proxy address; also in the README deployment notes"
       ],
       "evidence": [],
       "review": null,
@@ -6195,12 +6206,163 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/api/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only 429 rate_limited is retried, once, honoring Retry-After",
         "the same Idempotency-Key",
         "other errors unchanged",
         "keyIsSettled semantics unchanged",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T18:08:09.515Z"
+    },
+    {
+      "id": "T-175",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Dev stand and CI follow-ups: db.sh slot safety, health checks, README warning, CI browser for ui tests, .prettierignore worktrees (found during T-007)",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/dev/**",
+        "dev.compose.yml",
+        ".github/workflows/ci.yml",
+        ".prettierignore",
+        ".env.example"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "db.sh refuses reserved slot names (admin and any name whose user would equal the stand administrator) and never deletes a RabbitMQ user or vhost it did not create in this run",
+        "the EXIT trap only undoes what this run made",
+        "tested with docker stubbed",
+        "the dev stand health check verifies the DB entry function and role memberships, not just a TCP connect",
+        "infra/dev/README warns that down -v removes every slot",
+        "a changed inline config in dev.compose.yml recreates a running container (documented or enforced)",
+        "CI installs the browser the packages/ui tests need, or runs them as a separate job (T-026 N1)",
+        ".prettierignore does not exclude .claude/worktrees content by excluding all of .claude (prettier must format files inside worktrees)",
+        ".env.example lists the worker variables from T-035: DATABASE_SYSTEM_URL, AMQP_URL, REDIS_URL, WORKER_LOCATIONS, WORKER_SCHEDULER, WORKER_PREFETCH (placeholders only, no secrets)"
+      ],
+      "evidence": [
+        "review round 2 ACCEPT (adc6103c7624d08d4); db.test.sh all passed after main merge; check-diff OK; the new health SQL applies to the running stand only after the shared postgres container is recreated (owner)"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-04T17:48:27.095Z"
+    },
+    {
+      "id": "T-176",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Gate follow-ups (found during T-007): N3-N8 of the T-005 review, gate.test.mjs speed, checker success line for astro check",
+      "agent": "orchestrator",
+      "model": "sonnet",
+      "deps": [
+        "T-007"
+      ],
+      "owns": [
+        "scripts/harness/gate.mjs",
+        "scripts/harness/tests/gate.test.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "N3-N8 of the T-005 review (no candidate ref, revOk on exit 128, budget key and the rest, see the T-005 review in the session transcript) are fixed with regression tests or recorded as accepted",
+        "gate.test.mjs runs in under a minute on an idle machine (split or share fixtures)",
+        "astro check that prints ERROR and exits 0 with CI=1 is red: the gate looks for the success line of the checker (e.g. an extraCheck successPattern) or the site typecheck script fails on errors",
+        "disk space is watched DURING a long check (async spawn, poll statfs, kill the process tree below the limit) and on configurable paths (TEMP, the Docker data root on another drive), not only the repository drive between checks (T-007 review item 4)",
+        "T-007 review nit: isEntry falls back silently when realpath throws; print a note when that happens outside imports"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-177",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Archived environments grant nothing anywhere (found during the T-032 review): every reader and validator skips environments.archived_at; the janitor strips archived ids from scopes after 30 days",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/tokens/**",
+        "apps/api/src/modules/ws/access.ts",
+        "apps/api/src/modules/secrets/**",
+        "apps/api/src/modules/slo/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pipeline companyEnvIdsOf, orgs/data.ts companyEnvIds, tokens.controller, ws/access, slo, analytics, secrets and the env-refs trigger ignore archived environments (a member PATCH, invite, token or agent cannot name only an archived environment)",
+        "the accessChanged recheck after an archive drops subscriptions of the archived environment",
+        "the worker does not open incidents in an archived environment",
+        "a janitor removes archived ids from env scopes 30 days after the archive (needs an UPDATE(env_scope) grant migration for invites and api_tokens, database-migration skill)",
+        "widen owns at claim time to the exact files (pipeline.ts, orgs/data.ts, the worker) once their current owners are done",
+        "tests per reader"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-178",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Core: SCOPE_SHOWS['services:write'] shows the service, so the services module uses tokenObjectView instead of the T-032 viewer stand-in (blocked by Q-58)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "packages/core/src/access/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only after the owner answers Q-58",
+        "core tokenObjectView shows a single service to services:write within the token env scope",
+        "apps/api services access.ts drops the fake member and calls tokenObjectView",
+        "tests in core and in the services module"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-179",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Environment copy: copy.rules (spec default true) and on-call schedules are copied, or the answer and the audit say they were not (found during the T-032 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-032"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/copy.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "copy.rules copies the alert rules of the source environment as the spec says",
+        "the dry run lists them",
+        "schedules follow the spec or are reported as not copied",
         "tests"
       ],
       "evidence": [],

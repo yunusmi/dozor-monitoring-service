@@ -1507,7 +1507,7 @@
         "packages/contracts/src/auth/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1537,8 +1537,10 @@
         "the bearer (session) authenticator returns null for Bearer values that are not dz_at_ so API tokens reach the api_token authenticator of T-150",
         "started before T-144 (speculative): adapt the route declarations when T-144 lands"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; api unit 456/456, typecheck 0, lint 0; contracts 259/259, typecheck 0, lint 0; auth + app integration on t030 32/32; check-diff OK 28 files"
+      ],
+      "review": "security round 3 (opus): takeover closed and verify-email no longer reveals accounts; only blocker was the endpoint table row, fixed (verifyEmail b85ecdc61, owns widened); 429 test fix for the T-146 in-flight cap",
       "blockers": [
         "security review (aaafcb0b222af08e5): OAuth pre-hijack (critical), email-code guessing across codes, pending signup password overwrite, lockout race; minors 5-14"
       ],
@@ -6179,7 +6181,7 @@
       "claimedAt": "2026-12-04T16:54:15.168Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "notes": [],
       "id": "T-171",
       "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
@@ -6200,7 +6202,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T18:31:03.640Z",
-      "retries": 1
+      "retries": 1,
+      "evidence": [
+        "merged; worker unit 149/149 after merging main, typecheck 0, lint 0; worker integration src/checks on t171 11/11; check-diff OK 31 files"
+      ],
+      "review": "round 2 (opus) APPROVED with conditions; m1 (Berlin DST tests) and m2 (cleartext fail-closed) fixed in e9566a7; N1 prefetch vs pool, heartbeat round deadline, README cgroup caveat, bundle/sweep wiring and ENCRYPTION_KEY moved to T-191; TLS reject_unauthorized=false to Q-86; shared state T-195"
     },
     {
       "status": "CONFIGURED",

@@ -127,6 +127,10 @@ export interface Subject {
  * decided by `canChange`, which takes both sides whole. `can` alone is for what has no object yet (showing a button).
  */
 export interface AccessContext {
+  /**
+   * Ignored by `shown` and `objects` actions: for those `can` answers "may open the list or page", never "may see this
+   * object" (that is `objectView`, with the object).
+   */
   readonly envIds?: readonly string[] | 'all';
   /** The existing environments of the company: needed by `shown` and `objects` actions of a limited subject, else ignored. */
   readonly companyEnvIds?: readonly string[];

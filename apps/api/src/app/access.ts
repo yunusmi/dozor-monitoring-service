@@ -108,7 +108,8 @@ function checkObjectScoped(endpoint: Endpoint, action: Action, derived: Role): v
   if (!isObjectScoped(action)) return;
   const where = `endpoint ${endpoint.id}`;
   if (derived !== 'viewer') throw new RouteDefinitionError(`${where}: the object-scoped action ${action} is not viewer-level`);
-  if (endpoint.method !== 'GET' || endpoint.audited || endpoint.idempotent) {
+  // Fail closed: a descriptor that does not say `false` (a hand-built one without the fields) is not a reading route.
+  if (endpoint.method !== 'GET' || endpoint.audited !== false || endpoint.idempotent !== false) {
     throw new RouteDefinitionError(`${where}: the object-scoped action ${action} is for reading routes only (GET, not audited, no Idempotency-Key)`);
   }
 }

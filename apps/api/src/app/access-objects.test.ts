@@ -46,6 +46,12 @@ describe('object-scoped routes (T-147)', () => {
     expect(() => checkRouteAccess(defineEndpoint(read), 'services.view')).not.toThrow();
     expect(() => checkRouteAccess(defineEndpoint({ ...read, audited: true }), 'services.view')).toThrow(/reading routes only/);
     expect(() => checkRouteAccess(defineEndpoint({ ...read, idempotent: true }), 'services.view')).toThrow(/reading routes only/);
+    // Fail closed: a hand-built descriptor that leaves audited or idempotent undefined is not a reading route.
+    const built = defineEndpoint(read);
+    for (const field of ['audited', 'idempotent'] as const) {
+      const loose = { ...built, [field]: undefined } as unknown as Parameters<typeof checkRouteAccess>[0];
+      expect(() => checkRouteAccess(loose, 'services.view'), field).toThrow(/reading routes only/);
+    }
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
       const write = defineEndpoint({ ...read, method, audited: false, idempotent: false, status: 200 });
       expect(() => checkRouteAccess(write, 'incidents.view'), method).toThrow(/reading routes only/);

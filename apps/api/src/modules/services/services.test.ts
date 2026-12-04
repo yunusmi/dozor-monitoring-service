@@ -14,7 +14,8 @@ import { apiModule } from './module.ts';
 import type { StoredService } from './store.ts';
 import { serviceView } from './view.ts';
 import { percentileOf, stateOf } from './overview.ts';
-import { conditionalUpdate } from './archive.ts';
+import { conditionalUpdate, RESTORE_MS } from './archive.ts';
+import { isRestorable } from './environments.controller.ts';
 
 const PROD = '0190a5b0-0000-7000-8000-00000000000a';
 const DEV = '0190a5b0-0000-7000-8000-00000000000b';
@@ -143,6 +144,25 @@ describe('overview figures', () => {
     const slow = new Array<number>(102).fill(0);
     slow[101] = 3;
     expect(percentileOf(slow, 0.95)).toBe(10_000);
+  });
+
+  it('p95 of a fast service is not above its max (interpolation inside the 100 ms bucket)', () => {
+    const h = new Array<number>(102).fill(0);
+    h[1] = 10; // ten answers of 20-40 ms, all in [0, 100)
+    expect(percentileOf(h, 0.95)).toBe(95);
+    expect(percentileOf(h, 0.95, 40)).toBe(40);
+    // a max above the interpolated value changes nothing; an unknown max does not cap
+    expect(percentileOf(h, 0.95, 5000)).toBe(95);
+    expect(percentileOf(h, 0.95, null)).toBe(95);
+    expect(percentileOf(h, 0.95, Number.NaN)).toBe(95);
+    expect(percentileOf(new Array<number>(102).fill(0), 0.95, 40)).toBeNull();
+  });
+
+  it('an archived environment is restorable exactly until archived_at + 30 days', () => {
+    const at = new Date('2026-01-01T00:00:00.000Z');
+    expect(isRestorable(at, new Date(at.getTime() + RESTORE_MS - 1))).toBe(true);
+    expect(isRestorable(at, new Date(at.getTime() + RESTORE_MS))).toBe(true);
+    expect(isRestorable(at, new Date(at.getTime() + RESTORE_MS + 1))).toBe(false);
   });
 
   it('ok needs a result in the last 24 hours; 30 days alone say no_data', () => {

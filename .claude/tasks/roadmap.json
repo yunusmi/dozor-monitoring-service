@@ -6209,6 +6209,38 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-175",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Dev stand and CI follow-ups: db.sh slot safety, health checks, README warning, CI browser for ui tests, .prettierignore worktrees (found during T-007)",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/dev/**",
+        "dev.compose.yml",
+        ".github/workflows/ci.yml",
+        ".prettierignore"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "db.sh refuses reserved slot names (admin and any name whose user would equal the stand administrator) and never deletes a RabbitMQ user or vhost it did not create in this run",
+        "the EXIT trap only undoes what this run made",
+        "tested with docker stubbed",
+        "the dev stand health check verifies the DB entry function and role memberships, not just a TCP connect",
+        "infra/dev/README warns that down -v removes every slot",
+        "a changed inline config in dev.compose.yml recreates a running container (documented or enforced)",
+        "CI installs the browser the packages/ui tests need, or runs them as a separate job (T-026 N1)",
+        ".prettierignore does not exclude .claude/worktrees content by excluding all of .claude (prettier must format files inside worktrees)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

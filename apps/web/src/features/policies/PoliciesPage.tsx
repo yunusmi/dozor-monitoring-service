@@ -5,7 +5,7 @@ import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Siren } from '@phosphor-icons/react/dist/ssr/Siren';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useSession } from '../../app/public';
 import { PolicyEditor } from './PolicyEditor';
 import { messages } from './messages';
@@ -15,9 +15,13 @@ import './policies.css';
 
 type Mode = { kind: 'list' } | { kind: 'edit'; row: PolicyRow | null };
 
-/** BUSINESS_LOGIC 1: every member reads policies, engineers and above change them; a member limited to some environments sees no company-level policy (Q-39, Q-51). Deny by default. */
-export function canViewPolicies(role: string | undefined, unrestrictedScope: boolean | undefined): boolean {
-  return hasRole(role, 'viewer') && unrestrictedScope === true;
+/**
+ * Q-51 item 3 and rbac `policies.view` (reach "shown"): every member may VIEW policies, also one limited to some environments; only an
+ * engineer or above WITHOUT a scope limit changes them (`policies.manage`, reach "company"). A limited member gets a read-only view that
+ * never asks for the company's people, schedules and channels. An unknown role sees nothing (deny by default).
+ */
+export function canViewPolicies(role: string | undefined): boolean {
+  return hasRole(role, 'viewer');
 }
 
 export function canEditPolicies(role: string | undefined, unrestrictedScope: boolean | undefined): boolean {
@@ -28,10 +32,14 @@ export function canEditPolicies(role: string | undefined, unrestrictedScope: boo
 export function PoliciesView({ source, now = Date.now }: { source: PoliciesSource; now?: () => number }) {
   const t = messages.useT();
   const { company } = useSession();
-  const allowed = canViewPolicies(company?.role, company?.unrestrictedScope);
+  const allowed = canViewPolicies(company?.role);
+  const companyData = company?.unrestrictedScope === true;
   const canEdit = canEditPolicies(company?.role, company?.unrestrictedScope);
   const orgId = company?.id ?? '';
   const [mode, setMode] = useState<Mode>({ kind: 'list' });
+  // where the focus returns when the editor closes: the item that opened it, or the add button for a new policy
+  const opened = useRef<string | null>(null);
+  const wasEditing = useRef(false);
 
   const list = useQuery({
     queryKey: queryKey({ orgId, envId: null }, 'policies', 'list'),
@@ -41,9 +49,18 @@ export function PoliciesView({ source, now = Date.now }: { source: PoliciesSourc
     retry: (count, error) => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1,
   });
 
+  useEffect(() => {
+    if (mode.kind === 'edit') { wasEditing.current = true; return; }
+    if (!wasEditing.current) return;
+    wasEditing.current = false;
+    const selector = opened.current === null ? '.policies-add-policy' : '.policies-item';
+    const items = [...document.querySelectorAll<HTMLElement>(selector)];
+    (items.find((el) => el.dataset['policyId'] === opened.current) ?? items[0])?.focus();
+  }, [mode, list.data]);
+
   if (!allowed) return <ErrorScreen kind="forbidden" />;
   if (mode.kind === 'edit') {
-    return <PolicyEditor key={mode.row?.id ?? 'new'} source={source} row={mode.row} canEdit={canEdit} now={now} onBack={() => { setMode({ kind: 'list' }); }} />;
+    return <PolicyEditor key={mode.row?.id ?? 'new'} source={source} row={mode.row} canEdit={canEdit} companyData={companyData} now={now} onBack={() => { setMode({ kind: 'list' }); }} />;
   }
 
   const rows = list.data ?? [];
@@ -58,7 +75,7 @@ export function PoliciesView({ source, now = Date.now }: { source: PoliciesSourc
         titleLevel={2}
         title={t('emptyTitle')}
         description={t('emptyText')}
-        action={canEdit ? <Button variant="secondary" onClick={() => { setMode({ kind: 'edit', row: null }); }}>{t('emptyCta')}</Button> : undefined}
+        action={canEdit ? <Button variant="secondary" onClick={() => { opened.current = null; setMode({ kind: 'edit', row: null }); }}>{t('emptyCta')}</Button> : undefined}
       />
     );
   } else {
@@ -66,7 +83,7 @@ export function PoliciesView({ source, now = Date.now }: { source: PoliciesSourc
       <ul className="policies-list" aria-label={t('listLabel')}>
         {rows.map((row) => (
           <li key={row.id}>
-            <button type="button" className="policies-item" aria-label={t('openPolicy', { name: row.name })} onClick={() => { setMode({ kind: 'edit', row }); }}>
+            <button type="button" className="policies-item" aria-label={t('openPolicy', { name: row.name })} data-policy-id={row.id} onClick={() => { opened.current = row.id; setMode({ kind: 'edit', row }); }}>
               <span className="policies-item-name">{row.name}</span>
               <span className="policies-item-meta dz-text-muted">
                 {t('levelsCount', { count: row.levels.length })} · {row.repeatTimes > 0 ? t('repeatCount', { count: row.repeatTimes }) : t('repeatNone')}
@@ -89,7 +106,7 @@ export function PoliciesView({ source, now = Date.now }: { source: PoliciesSourc
         <h1 className="policies-title">{t('title')}</h1>
         <span className="policies-sub dz-text-muted">{t('subtitle')}</span>
         {canEdit && (
-          <Button variant="primary" className="policies-add-policy" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { setMode({ kind: 'edit', row: null }); }}>{t('add')}</Button>
+          <Button variant="primary" className="policies-add-policy" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { opened.current = null; setMode({ kind: 'edit', row: null }); }}>{t('add')}</Button>
         )}
       </div>
       {body}

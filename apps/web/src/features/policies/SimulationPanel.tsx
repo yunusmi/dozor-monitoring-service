@@ -1,7 +1,7 @@
 import { Button } from '@dozor/ui/button';
 import { Segmented } from '@dozor/ui/segmented';
 import { Play } from '@phosphor-icons/react/dist/ssr/Play';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFormat } from '../../app/public';
 import type { Severity } from '@dozor/core/oncall';
 import { messages } from './messages';
@@ -19,17 +19,29 @@ export interface SimulationPanelProps {
   savedId: string | null;
   /** The clock; injected so that tests do not depend on the time of day. */
   now: () => number;
+  /** The form shows its field errors (and the summary): the way out of "fix the errors". */
+  onShowErrors: () => void;
 }
 
+/** The server's start time has the precision of a second: both sides plan from the same whole second. */
+const wholeSecond = (ms: number): number => Math.floor(ms / 1000) * 1000;
+
 /** R2 "Симуляция": the engine's `simulate` over the draft, recomputed on every edit. Never a second implementation of the plan. */
-export function SimulationPanel({ draft, directory, source, savedId, now }: SimulationPanelProps) {
+export function SimulationPanel({ draft, directory, source, savedId, now, onShowErrors }: SimulationPanelProps) {
   const t = messages.useT();
   const format = useFormat();
-  const [startedAt, setStartedAt] = useState(() => now());
+  const [startedAt, setStartedAt] = useState(() => wholeSecond(now()));
   const [severity, setSeverity] = useState<Severity>('critical');
   const [check, setCheck] = useState<Check>('idle');
   const [restarted, setRestarted] = useState('');
   const token = useRef(0);
+
+  // a comparison belongs to the draft it was made for: an edit makes it stale
+  useEffect(() => {
+    token.current += 1;
+    setCheck('idle');
+    setRestarted('');
+  }, [draft]);
 
   const result = useMemo(() => runSimulation(draft, directory, startedAt, severity, savedId ?? 'new'), [draft, directory, startedAt, severity, savedId]);
   const personName = (id: string): string => directory.people.find((p) => p.id === id)?.name ?? t('unknownPerson');
@@ -37,7 +49,7 @@ export function SimulationPanel({ draft, directory, source, savedId, now }: Simu
   const channelName = (id: string): string => directory.channels.find((c) => c.id === id)?.name ?? t('unknownTarget');
 
   const runTest = (): void => {
-    const at = now();
+    const at = wholeSecond(now());
     setStartedAt(at);
     setRestarted(t('testRestarted', { time: format.time(at) }));
     token.current += 1;
@@ -59,7 +71,12 @@ export function SimulationPanel({ draft, directory, source, savedId, now }: Simu
   };
 
   let body;
-  if (result.kind === 'invalid') body = <p className="policies-quiet dz-text-muted">{t('simInvalid')}</p>;
+  if (result.kind === 'invalid') body = (
+      <>
+        <p className="policies-quiet dz-text-muted">{t('simInvalid')}</p>
+        <Button variant="secondary" onClick={onShowErrors}>{t('showErrors')}</Button>
+      </>
+    );
   else if (result.kind === 'failed') body = <p className="policies-quiet policies-problem">{t('simFailed')}</p>;
   else {
     const { simulation } = result;
@@ -77,8 +94,8 @@ export function SimulationPanel({ draft, directory, source, savedId, now }: Simu
                   const sep = i > 0 ? ', ' : '';
                   if (r.type === 'channel') return <span key={`c${String(i)}`}>{sep}{channelName(r.channelId)}</span>;
                   if (r.type === 'nobody') return <span key={`n${String(i)}`} className="policies-problem">{sep}{nobodyText(r.reason, t)}</span>;
-                  const via = r.via === null ? '' : ` (${scheduleName(r.via.scheduleId)}, ${layerText(r.via.layer, t)})`;
-                  return <span key={`u${String(i)}`}>{sep}{personName(r.userId)}{via}{r.muted ? ` · ${t('mutedCritical')}` : ''}</span>;
+                  const who = r.via === null ? personName(r.userId) : t('viaSchedule', { name: personName(r.userId), schedule: scheduleName(r.via.scheduleId), layer: layerText(r.via.layer, t) });
+                  return <span key={`u${String(i)}`}>{sep}{who}{r.muted ? ` · ${t('mutedCritical')}` : ''}</span>;
                 })}
               </span>
             </li>
@@ -107,6 +124,7 @@ export function SimulationPanel({ draft, directory, source, savedId, now }: Simu
         <span className="policies-quiet dz-text-muted">{t('simStart', { time: format.time(startedAt) })}</span>
       </div>
       <div className="policies-sim-box">{body}</div>
+      <p className="policies-quiet dz-text-muted">{t('simNote')}</p>
       <Button variant="secondary" icon={<Play size={16} aria-hidden="true" />} onClick={runTest}>{t('testIncident')}</Button>
       <p role="status" className={check === 'differs' || check === 'failed' ? 'policies-quiet policies-problem' : 'policies-quiet dz-text-muted'}>{status === '' ? restarted : status}</p>
     </section>

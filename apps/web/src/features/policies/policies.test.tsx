@@ -1,4 +1,4 @@
-import { simulate } from '@dozor/core/oncall';
+import { MAX_SNAPSHOT_JSON_BYTES, simulate, snapshotBytes } from '@dozor/core/oncall';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
@@ -6,7 +6,8 @@ import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakePoliciesSource, SAMPLE_DIRECTORY, SAMPLE_POLICIES, type FakeOptions } from './fake';
 import { PoliciesView } from './PoliciesPage';
-import { emptyDraft, enginePolicy, draftOf, problemsOf, runSimulation, simulationContext, wholeNumber, type PolicyDraft, type PolicyRow } from './model';
+import { issueText } from './present';
+import { emptyDraft, enginePolicy, draftOf, problemsOf, runSimulation, simulationContext, wholeNumber, type PolicyDraft, type PolicyRow, type ScheduleOption } from './model';
 import { parsePolicy, parsePolicyList, wireBody } from './source';
 
 // Thursday 2026-12-03 12:00 UTC: the first week of the sample rotation (anchor Monday 2026-11-30 10:00 Moscow)
@@ -34,8 +35,9 @@ function source(options: FakeOptions = {}, rows: readonly PolicyRow[] = SAMPLE_P
 async function mount(s = source(), role: RoleOptions = ENGINEER) {
   return renderProbe(<PoliciesView source={s} now={clock} />, role, { boot: { loaders } });
 }
+let lastApp: Awaited<ReturnType<typeof mount>> | null = null;
 async function openCritical(s = source(), role: RoleOptions = ENGINEER) {
-  await mount(s, role);
+  lastApp = await mount(s, role);
   fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
   await screen.findByRole('list', { name: 'Уровни политики' });
   await screen.findByRole('list', { name: 'Кому и когда уйдёт алерт, если никто не подтвердит' });
@@ -73,9 +75,31 @@ describe('the list and its states', () => {
     expect(await screen.findByRole('list', { name: 'Политики эскалации компании' })).toBeTruthy();
   });
 
-  it('a member limited to some environments gets the forbidden screen and no request', async () => {
+  it('a member limited to some environments VIEWS policies read-only, without the company lists or names (Q-51 item 3)', async () => {
     const s = source();
-    await mount(s, { role: 'engineer', unrestrictedScope: false });
+    lastApp = await mount(s, { role: 'engineer', unrestrictedScope: false });
+    expect(await screen.findByRole('list', { name: 'Политики эскалации компании' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Политика' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть политику Backend · критичные' }));
+    await screen.findByRole('list', { name: 'Уровни политики' });
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Уровень' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Убрать / })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Тестовый инцидент' })).toBeNull();
+    expect(screen.getByText(/не показываются при доступе, ограниченном окружениями/)).toBeTruthy();
+    expect(screen.queryByText('Аня К.')).toBeNull();
+    expect(screen.getAllByText('Получатель').length).toBeGreaterThan(0);
+    expect(s.calls).not.toContain('directory');
+    // and the route itself is open to this member (no redirect to the forbidden screen)
+    const router = lastApp?.app.router;
+    if (router === undefined) throw new Error('no app');
+    await router.navigate({ to: '/settings/escalation' } as never);
+    expect(router.state.location.pathname).toBe('/settings/escalation');
+  });
+
+  it('an unknown role gets nothing and no request (deny by default)', async () => {
+    const s = source();
+    await mount(s, { role: 'superuser', unrestrictedScope: true });
     await waitFor(() => { expect(screen.queryByRole('list', { name: 'Политики эскалации компании' })).toBeNull(); });
     expect(s.calls).toEqual([]);
   });
@@ -89,7 +113,14 @@ describe('the list and its states', () => {
   });
 });
 
-describe('the live simulation is the engine\'s simulate', () => {
+describe("the live simulation is the engine's simulate", () => {
+  it('a viewer may run the test incident: it reads, it does not change', async () => {
+    const s = await openCritical(source(), { role: 'viewer', unrestrictedScope: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Тестовый инцидент' }));
+    await waitFor(() => { expect(screen.getByText(/совпадают с расчётом сервера/)).toBeTruthy(); });
+    expect(s.calls.filter((c) => c === 'update' || c === 'create')).toEqual([]);
+  });
+
   it('lists who is woken and when, exactly as simulate() of @dozor/core says', async () => {
     await openCritical();
     const draft = draftOf(CRITICAL);
@@ -102,7 +133,15 @@ describe('the live simulation is the engine\'s simulate', () => {
     expect(expected.rows.map((r) => r.offsetMin)).toEqual([0, 5, 15, 30, 35, 45, 60, 65, 75]);
     const label = (m: number): string => (m < 60 ? `${String(m)} мин` : `${String(Math.floor(m / 60))} ч ${String(m % 60).padStart(2, '0')} мин`);
     expected.rows.forEach((r, i) => { expect(rows[i]?.startsWith(label(r.offsetMin))).toBe(true); });
-    expect(rows[0]).toContain('Уровень 1');
+    // every row: the people and channels the engine resolved are the ones shown, by name
+    expected.rows.forEach((r, i) => {
+      expect(rows[i]).toContain(r.cycle === 0 ? `Уровень ${String(r.level)}` : `Повтор ${String(r.cycle)}, уровень ${String(r.level)}`);
+      for (const rc of r.recipients) {
+        if (rc.type === 'user') expect(rows[i]).toContain(dir.people.find((p) => p.id === rc.userId)?.name ?? 'NOT FOUND');
+        else if (rc.type === 'channel') expect(rows[i]).toContain(dir.channels.find((c) => c.id === rc.channelId)?.name ?? 'NOT FOUND');
+        else throw new Error('nobody in the sample');
+      }
+    });
     expect(rows[0]).toContain('Аня К. (Backend on-call, основной)');
     expect(rows[0]).toContain('Push');
     expect(rows[1]).toContain('Марк Л. (Backend on-call, резервный)');
@@ -138,7 +177,7 @@ describe('the live simulation is the engine\'s simulate', () => {
   it('"Тестовый инцидент" compares with the server calculation: the same, and a different one', async () => {
     await openCritical();
     fireEvent.click(screen.getByRole('button', { name: 'Тестовый инцидент' }));
-    await waitFor(() => { expect(screen.getByText('Совпадает с расчётом сервера.')).toBeTruthy(); });
+    await waitFor(() => { expect(screen.getByText(/совпадают с расчётом сервера/)).toBeTruthy(); });
     cleanup();
     await openCritical(source({ skewMs: 60_000 }));
     fireEvent.click(screen.getByRole('button', { name: 'Тестовый инцидент' }));
@@ -153,7 +192,7 @@ describe('the live simulation is the engine\'s simulate', () => {
     expect(s.calls).not.toContain('simulate');
   });
 
-  it('a person who is the primary and the reserve is a warning, a schedule with nobody is an explicit entry', () => {
+  it('the sample rotation resolves to the people the schedule names', () => {
     const dir = SAMPLE_DIRECTORY;
     const draft: PolicyDraft = {
       name: 'x',
@@ -166,9 +205,12 @@ describe('the live simulation is the engine\'s simulate', () => {
     };
     const result = runSimulation(draft, dir, NOW, 'critical');
     expect(result.kind).toBe('ok');
-    // the same call the server makes
-    const direct = simulate(enginePolicy(draft, 'new', 0), NOW, { repeatPauseMin: 15 }, simulationContext(dir, 'critical'));
-    expect(result.kind === 'ok' && result.simulation).toEqual(direct);
+    if (result.kind !== 'ok') throw new Error('not ok');
+    // fixed expectations of the sample rotation (Thursday of week 0: Аня primary, Марк reserve), not the engine against itself
+    expect(result.simulation.rows.map((r) => r.offsetMin)).toEqual([0, 5]);
+    const names = result.simulation.rows.map((r) => r.recipients.map((x) => (x.type === 'user' ? x.userId : '-')));
+    expect(names).toEqual([['u-anya'], ['u-mark']]);
+    expect(result.simulation.warnings).toEqual([]);
   });
 });
 
@@ -239,6 +281,12 @@ describe('editing', () => {
     expect(simRows()[0]).toContain('Уровень 1');
     expect(simRows()[0]).toContain('Марк Л. (Backend on-call, резервный)');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Поднять уровень 1' }).disabled).toBe(true);
+    // the focus follows the person: the same arrow on the card's new place, announced politely
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Опустить уровень 2' }));
+    expect(screen.getByText('Уровень 1 перемещён на позицию 2')).toBeTruthy();
+    // to the very end: the down arrow is off there, so the focus goes to the other arrow
+    fireEvent.click(screen.getByRole('button', { name: 'Опустить уровень 2' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Поднять уровень 3' }));
     type(screen.getByLabelText('Повторить цикл, раз'), '0');
     for (let i = 0; i < 17; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Уровень' }));
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Уровень' }).disabled).toBe(true);
@@ -357,14 +405,17 @@ describe('the new engine rules and the scope', () => {
     expect(runSimulation(base, SAMPLE_DIRECTORY, NOW, 'critical').kind).toBe('ok');
     const l0 = base.levels[0];
     if (l0 === undefined) throw new Error('fixture');
-    const big = { ...l0, targets: Array.from({ length: 20 }, (_, i) => ({ type: 'user' as const, userId: 'u'.repeat(64) + String(i) })) };
-    const codes = problemsOf({ ...base, levels: Array.from({ length: 20 }, (_, i) => ({ ...big, key: String(i) })) }, SAMPLE_DIRECTORY).map((p) => p.code);
-    expect(codes.some((c) => c === 'snapshot_too_large' || c === 'bad_id')).toBe(true);
-  });
-
-  it('a member limited to some environments sees no escalation entry in the navigation', async () => {
-    await mount(source(), { role: 'engineer', unrestrictedScope: false });
-    await waitFor(() => { expect(screen.queryByRole('link', { name: 'Эскалация' })).toBeNull(); });
+    // The worst case the limits allow (20 levels x 20 schedule recipients, ids of 64 characters) is still inside the bound of the stored copy:
+    // snapshot_too_large cannot be produced from valid parts today. The code is the engine's defence, and it has its own message.
+    const ids = Array.from({ length: 400 }, (_, i) => `${'s'.repeat(60)}${String(i).padStart(4, '0')}`);
+    const dir = { ...SAMPLE_DIRECTORY, schedules: ids.map((id) => ({ id, name: id, schedule: { ...(SAMPLE_DIRECTORY.schedules[0] as ScheduleOption).schedule, id } })) };
+    const level = (k: number) => ({ ...l0, key: String(k), delayMin: '1440', targets: ids.slice(k * 20, k * 20 + 20).map((scheduleId) => ({ type: 'schedule' as const, scheduleId, layer: 'secondary' as const })) });
+    const worst: PolicyDraft = { ...base, repeatTimes: '20', repeatPauseMin: '1440', levels: Array.from({ length: 20 }, (_, k) => level(k)) };
+    expect(problemsOf(worst, dir)).toEqual([]);
+    const snap = snapshotBytes({ policyId: 'p'.repeat(64), version: 0, repeatTimes: 20, repeatPauseMin: 1440, levels: enginePolicy(worst, 'p', 0).levels.map((lv, i, all) => ({ delayMin: i === all.length - 1 ? 0 : lv.delayMin, targets: [...lv.targets] })) });
+    expect(snap).toBeLessThanOrEqual(MAX_SNAPSHOT_JSON_BYTES);
+    expect(issueText('snapshot_too_large', (k: string) => k)).toBe('issue_snapshot_too_large');
+    expect(issueText('bad_id', (k: string) => k)).toBe('issue_bad_id');
   });
 
   it('the nobody row says the alert goes to the administrators (Q-40)', async () => {
@@ -373,6 +424,83 @@ describe('the new engine rules and the scope', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
     await screen.findByRole('list', { name: 'Кому и когда уйдёт алерт, если никто не подтвердит' });
     expect(simRows()[0]).toContain('оповещение уйдёт администраторам компании');
+  });
+});
+
+describe('leaving, focus and the rest of the review', () => {
+  it('leaving through the router (sidebar, Ctrl+K, browser back) from a changed editor asks first; Stay has the focus and keeps the edit', async () => {
+    await openCritical();
+    type(screen.getByLabelText('Название'), 'Правка');
+    const router = lastApp?.app.router;
+    if (router === undefined) throw new Error('no app');
+    void router.navigate({ to: '/settings/escalation' } as never);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Выйти без сохранения?' });
+    const stay = within(dialog).getByRole('button', { name: 'Остаться' });
+    await waitFor(() => { expect(document.activeElement).toBe(stay); });
+    // the destructive choice is the quiet one
+    expect(within(dialog).getByRole('button', { name: 'Выйти без сохранения' }).className).toContain('ghost');
+    fireEvent.click(stay);
+    expect(screen.getByLabelText<HTMLInputElement>('Название').value).toBe('Правка');
+    expect(router.state.location.pathname).toBe('/probe');
+    void router.navigate({ to: '/settings/escalation' } as never);
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Выйти без сохранения' }));
+    await waitFor(() => { expect(router.state.location.pathname).toBe('/settings/escalation'); });
+  });
+
+  it('a clean editor is left through the router without a question', async () => {
+    await openCritical();
+    const router = lastApp?.app.router;
+    if (router === undefined) throw new Error('no app');
+    await router.navigate({ to: '/settings/escalation' } as never);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('the editor puts the focus on its heading, and closing returns it to the policy that was opened', async () => {
+    await openCritical();
+    await waitFor(() => { expect(document.activeElement?.tagName).toBe('H1'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Политики эскалации' }));
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Открыть политику Backend · критичные' })); });
+  });
+
+  it('the comparison with the server is dropped when the form is edited, and a start with milliseconds still matches', async () => {
+    const s = source();
+    await mount(s);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
+    await screen.findByRole('list', { name: 'Кому и когда уйдёт алерт, если никто не подтвердит' });
+    fireEvent.click(screen.getByRole('button', { name: 'Тестовый инцидент' }));
+    await waitFor(() => { expect(screen.getByText(/совпадают с расчётом сервера/)).toBeTruthy(); });
+    type(screen.getByLabelText('Название'), 'Правка');
+    expect(screen.queryByText(/совпадают с расчётом сервера/)).toBeNull();
+    // the server takes whole seconds: a clock with milliseconds must not read as a difference
+    cleanup();
+    await renderProbe(<PoliciesView source={source()} now={() => NOW + 789} />, ENGINEER, { boot: { loaders } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
+    await screen.findByRole('list', { name: 'Кому и когда уйдёт алерт, если никто не подтвердит' });
+    fireEvent.click(screen.getByRole('button', { name: 'Тестовый инцидент' }));
+    await waitFor(() => { expect(screen.getByText(/совпадают с расчётом сервера/)).toBeTruthy(); });
+  });
+
+  it('"fix the errors" has a way to see them, and saving while the lists load says why nothing happened', async () => {
+    await openCritical();
+    type(screen.getByLabelText('Минут ожидания до уровня 2'), 'abc');
+    expect(screen.queryByText('Ожидание: целое число минут от 1 до 1440.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ошибки' }));
+    expect(await screen.findByText('Ожидание: целое число минут от 1 до 1440.')).toBeTruthy();
+    expect(screen.getByLabelText('Минут ожидания до уровня 2').getAttribute('aria-describedby')).not.toBeNull();
+    cleanup();
+    const slow = source({ delayMs: 300 });
+    await mount(slow);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
+    await screen.findByRole('button', { name: 'Сохранить' });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(screen.getAllByText(/ещё не загружен: сохранить пока нельзя/).length).toBeGreaterThan(0);
+    expect(slow.calls).not.toContain('update');
+  });
+
+  it('a stored delay of 0 on a level that is not the last stays 0 and is shown as the error it is', () => {
+    const row: PolicyRow = { ...CRITICAL, levels: [{ delayMin: 0, targets: CRITICAL.levels[0]?.targets ?? [] }, ...CRITICAL.levels.slice(1)] };
+    expect(draftOf(row).levels.map((l) => l.delayMin)).toEqual(['0', '10', '5']);
+    expect(problemsOf(draftOf(row), SAMPLE_DIRECTORY).map((p) => p.code)).toEqual(['delay_out_of_range']);
   });
 });
 

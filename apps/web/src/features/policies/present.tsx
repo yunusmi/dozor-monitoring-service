@@ -36,7 +36,12 @@ export function layerText(layer: string, t: Translate): string {
   return layer === 'secondary' ? t('layerSecondary') : t('layerPrimary');
 }
 
-export function targetView(target: Target, dir: Directory, t: Translate): TargetView {
+/** `opaque`: the member may not read the company's people, schedules and channels (limited scope): a neutral placeholder, never a guess. */
+export function targetView(target: Target, dir: Directory, t: Translate, opaque = false): TargetView {
+  if (opaque) {
+    const icon = target.type === 'user' ? <User {...ICON} /> : target.type === 'channel' ? <PaperPlaneTilt {...ICON} /> : <CalendarDots {...ICON} />;
+    return { text: t('recipientHidden'), icon, problem: false, channel: target.type === 'channel' };
+  }
   if (target.type === 'user') {
     const p = dir.people.find((x) => x.id === target.userId);
     return { text: p?.name ?? t('unknownTarget'), icon: <User {...ICON} />, problem: p === undefined, channel: false };

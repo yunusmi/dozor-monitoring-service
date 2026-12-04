@@ -21,6 +21,8 @@ export interface LevelCardProps {
   level: LevelDraft;
   directory: Directory;
   readOnly: boolean;
+  /** Names are not readable for this member (limited scope): placeholders instead of names. */
+  opaque?: boolean;
   /** Error codes of this level (its own and its recipients'), shown only after a first save attempt. */
   levelErrors: readonly string[];
   delayError: boolean;
@@ -30,12 +32,13 @@ export interface LevelCardProps {
 }
 
 /** One level of R2: its recipients (who and how), and below it the wait before the next level. The drag handle of the mockup is the two arrow buttons. */
-export function LevelCard({ index, count, level, directory, readOnly, levelErrors, delayError, onChange, onMove, onRemove }: LevelCardProps) {
+export function LevelCard({ index, count, level, directory, readOnly, opaque = false, levelErrors, delayError, onChange, onMove, onRemove }: LevelCardProps) {
   const t = messages.useT();
   const n = index + 1;
   const last = index === count - 1;
   const [pick, setPick] = useState('');
   const errorId = useId();
+  const delayErrorId = useId();
   const full = level.targets.length >= MAX_TARGETS_PER_LEVEL;
   const taken = new Set(level.targets.map(targetValue));
 
@@ -55,23 +58,23 @@ export function LevelCard({ index, count, level, directory, readOnly, levelError
   const options = (list: readonly { value: string; label: string }[]) => list.filter((o) => !taken.has(o.value)).map((o) => <option key={o.value} value={o.value}>{o.label}</option>);
 
   return (
-    <div className="policies-level">
+    <div className="policies-level" data-level-key={level.key}>
       <div className={levelErrors.length > 0 ? 'policies-card policies-card-bad' : 'policies-card'}>
         <div className="policies-card-head">
           <span className="policies-num" aria-hidden="true">{n}</span>
           <h3 className="policies-card-title">{t('levelTitle', { n })}</h3>
           {!readOnly && (
             <span className="policies-card-tools">
-              <Button variant="ghost" icon={<ArrowUp size={16} aria-hidden="true" />} aria-label={t('moveUp', { n })} disabled={index === 0} onClick={() => { onMove(index - 1); }} />
-              <Button variant="ghost" icon={<ArrowDown size={16} aria-hidden="true" />} aria-label={t('moveDown', { n })} disabled={last} onClick={() => { onMove(index + 1); }} />
+              <Button variant="ghost" icon={<ArrowUp size={16} aria-hidden="true" />} aria-label={t('moveUp', { n })} data-move="up" disabled={index === 0} onClick={() => { onMove(index - 1); }} />
+              <Button variant="ghost" icon={<ArrowDown size={16} aria-hidden="true" />} aria-label={t('moveDown', { n })} data-move="down" disabled={last} onClick={() => { onMove(index + 1); }} />
               <Button variant="ghost" icon={<Trash size={16} aria-hidden="true" />} aria-label={t('removeLevel', { n })} disabled={count <= 1} onClick={onRemove} />
             </span>
           )}
         </div>
-        <ul className="policies-targets" aria-label={t('targetsLabel', { n })}>
+        <ul className="policies-targets" aria-label={t('targetsLabel', { n })} aria-describedby={levelErrors.length > 0 ? errorId : undefined}>
           {level.targets.length === 0 && <li className="policies-quiet dz-text-muted">{t('noTargets')}</li>}
           {level.targets.map((target, i) => {
-            const v = targetView(target, directory, t);
+            const v = targetView(target, directory, t, opaque);
             return (
               <li key={targetValue(target)}>
                 <Tag variant={v.problem ? 'accent' : 'neutral'} className="policies-target">
@@ -89,7 +92,7 @@ export function LevelCard({ index, count, level, directory, readOnly, levelError
         </ul>
         {!readOnly && (
           <div className="policies-add">
-            <Select aria-label={t('addTargetLabel', { n })} value={pick} disabled={full} onChange={(e) => { setPick(e.target.value); }}>
+            <Select aria-label={t('addTargetLabel', { n })} aria-describedby={levelErrors.length > 0 ? errorId : undefined} value={pick} disabled={full} onChange={(e) => { setPick(e.target.value); }}>
               <option value="">{t('pick')}</option>
               <optgroup label={t('groupSchedules')}>{options(scheduleOptions)}</optgroup>
               <optgroup label={t('groupPeople')}>{options(personOptions)}</optgroup>
@@ -115,12 +118,13 @@ export function LevelCard({ index, count, level, directory, readOnly, levelError
             inputMode="numeric"
             aria-label={t('delayAria', { next: n + 1 })}
             invalid={delayError}
+            aria-describedby={delayError ? delayErrorId : undefined}
             value={level.delayMin}
             readOnly={readOnly}
             onChange={(e) => { onChange({ ...level, delayMin: e.target.value }); }}
           />
           <span>{t('delayAfter', { next: n + 1 })}</span>
-          {delayError && <span className="policies-gap-error" role="alert"><WarningCircle size={14} aria-hidden="true" /> {issueText('delay_out_of_range', t)}</span>}
+          {delayError && <span id={delayErrorId} className="policies-gap-error" role="alert"><WarningCircle size={14} aria-hidden="true" /> {issueText('delay_out_of_range', t)}</span>}
         </div>
       )}
     </div>

@@ -96,8 +96,8 @@ export function draftOf(row: PolicyRow): PolicyDraft {
     name: row.name,
     repeatTimes: String(row.repeatTimes),
     repeatPauseMin: String(row.repeatPauseMin),
-    // the last level has no delay (the server stores 0); if it moves up, it needs a real one
-    levels: row.levels.map((lv, i) => ({ key: levelKey(), delayMin: i === last || lv.delayMin === 0 ? String(DEFAULT_DELAY_MIN) : String(lv.delayMin), targets: lv.targets })),
+    // the last level has no delay (the server stores 0); if it moves up, it needs a real one. A stored value of any other level stays as it is (a 0 there is shown as the error it is)
+    levels: row.levels.map((lv, i) => ({ key: levelKey(), delayMin: i === last && lv.delayMin === 0 ? String(DEFAULT_DELAY_MIN) : String(lv.delayMin), targets: lv.targets })),
   };
 }
 

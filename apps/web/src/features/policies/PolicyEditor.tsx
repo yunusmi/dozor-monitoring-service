@@ -9,7 +9,8 @@ import { Info } from '@phosphor-icons/react/dist/ssr/Info';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useBlocker } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, isAbort, queryKey, useActionKey, useSession } from '../../app/public';
 import { LevelCard } from './LevelCard';
 import { SimulationPanel } from './SimulationPanel';
@@ -36,9 +37,13 @@ export interface PolicyEditorProps {
   /** null = a new policy. */
   row: PolicyRow | null;
   canEdit: boolean;
+  /** The member may read the company's people, schedules and channels (unrestricted scope). Without it: no lists, placeholders, no simulation. */
+  companyData: boolean;
   now: () => number;
   onBack: () => void;
 }
+
+const NO_DIRECTORY: Directory = { people: [], schedules: [], channels: [] };
 
 function move<T>(list: readonly T[], from: number, to: number): T[] {
   const copy = [...list];
@@ -47,7 +52,7 @@ function move<T>(list: readonly T[], from: number, to: number): T[] {
   return copy;
 }
 
-export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditorProps) {
+export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }: PolicyEditorProps) {
   const t = messages.useT();
   const client = useQueryClient();
   const { company } = useSession();
@@ -62,13 +67,18 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
   const [attempted, setAttempted] = useState(false);
   const [problem, setProblem] = useState<ServerProblem | null>(null);
   const [notice, setNotice] = useState('');
-  const [leaving, setLeaving] = useState(false);
+  const [backAsk, setBackAsk] = useState(false);
+  const [moveNote, setMoveNote] = useState('');
+  const pendingFocus = useRef<{ key: string; dir: 'up' | 'down' } | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const stayRef = useRef<HTMLButtonElement>(null);
 
   const readOnly = !canEdit || (row !== null && !row.editable);
   const listKey = queryKey({ orgId, envId: null }, 'policies', 'list');
   const dirQuery = useQuery({
     queryKey: queryKey({ orgId, envId: null }, 'policies', 'directory'),
     queryFn: ({ signal }) => source.directory(signal),
+    enabled: companyData,
     retry: (count, error) => !isAbort(error) && !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 1,
   });
 
@@ -91,9 +101,28 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
     },
   });
 
-  const dir: Directory | undefined = dirQuery.data;
+  const dir: Directory | undefined = companyData ? dirQuery.data : NO_DIRECTORY;
   const problems = dir === undefined ? [] : problemsOf(draft, dir, saved?.id ?? 'new');
-  const dirty = isDirty(draft, baseline);
+  const dirty = isDirty(draft, baseline) && !readOnly;
+  const dirtyNow = useRef(dirty);
+  dirtyNow.current = dirty;
+  // a link, Ctrl+K, browser back, a reload or closing the tab: asked too, not only our own Back button
+  const blocker = useBlocker({ shouldBlockFn: () => dirtyNow.current, enableBeforeUnload: () => dirtyNow.current, withResolver: true });
+  const asking = blocker.status === 'blocked' || backAsk;
+  const stay = (): void => { setBackAsk(false); if (blocker.status === 'blocked') blocker.reset(); };
+  const leave = (): void => { if (blocker.status === 'blocked') blocker.proceed(); else onBack(); };
+
+  useEffect(() => { headingRef.current?.focus(); }, []);
+  // after a move the person is still on the arrow they pressed (or the other one when it is now off)
+  useEffect(() => {
+    const p = pendingFocus.current;
+    if (p === null) return;
+    pendingFocus.current = null;
+    const card = [...document.querySelectorAll<HTMLElement>('[data-level-key]')].find((el) => el.dataset['levelKey'] === p.key);
+    const arrows = [...(card?.querySelectorAll<HTMLButtonElement>('[data-move]') ?? [])];
+    const same = arrows.find((b) => b.dataset['move'] === p.dir && !b.disabled);
+    (same ?? arrows.find((b) => !b.disabled))?.focus();
+  }, [draft]);
   const showErrors = attempted;
 
   const patch = (next: Partial<PolicyDraft>): void => {
@@ -103,7 +132,11 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
   };
 
   const submit = (): void => {
-    if (readOnly || dir === undefined || mutation.isPending) return;
+    if (readOnly || mutation.isPending) return;
+    if (dir === undefined) {
+      setNotice(t('saveWaiting'));
+      return;
+    }
     setNotice('');
     setProblem(null);
     if (problems.length > 0) {
@@ -115,7 +148,7 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
   };
 
   const back = (): void => {
-    if (dirty && !readOnly) setLeaving(true);
+    if (dirty) setBackAsk(true);
     else onBack();
   };
 
@@ -155,10 +188,15 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
                   level={level}
                   directory={dir}
                   readOnly={readOnly}
+                  opaque={!companyData}
                   levelErrors={[...new Set(own)]}
                   delayError={delayBad}
                   onChange={(next) => { patch({ levels: draft.levels.map((l, j) => (j === i ? next : l)) }); }}
-                  onMove={(to) => { patch({ levels: move(draft.levels, i, to) }); }}
+                  onMove={(to) => {
+                    pendingFocus.current = { key: level.key, dir: to < i ? 'up' : 'down' };
+                    patch({ levels: move(draft.levels, i, to) });
+                    setMoveNote(t('moved', { from: i + 1, to: to + 1 }));
+                  }}
                   onRemove={() => { patch({ levels: draft.levels.filter((_, j) => j !== i) }); }}
                 />
               </li>
@@ -199,7 +237,7 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
         <div className="policies-crumb">
           <Button variant="ghost" icon={<ArrowLeft size={16} aria-hidden="true" />} onClick={back}>{t('back')}</Button>
         </div>
-        <h1 className="dz-sr-only">{saved?.name ?? t('newName')}</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="dz-sr-only">{saved?.name ?? t('newName')}</h1>
         <div className="policies-namebar">
           <Field label={t('nameLabel')} className="policies-name" error={nameText}>
             {(c) => <Input {...c} className="policies-name-input" value={draft.name} readOnly={readOnly} onChange={(e) => { patch({ name: e.target.value }); }} />}
@@ -211,7 +249,9 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
           )}
         </div>
         <p role="status" className="policies-notice dz-text-muted">{notice}</p>
+        <p role="status" className="dz-sr-only">{moveNote}</p>
         {!canEdit && <p className="policies-quiet dz-text-muted">{t('readOnlyNote')}</p>}
+        {!companyData && <p className="policies-quiet dz-text-muted">{t('limitedNote')}</p>}
         {canEdit && row !== null && !row.editable && <p className="policies-quiet dz-text-muted">{t('unreadableNote')}</p>}
         {failure !== null && (
           <Banner tone="problem" icon={<Warning size={20} />} title={failure.title} announce="assertive">{failure.text}</Banner>
@@ -234,25 +274,33 @@ export function PolicyEditor({ source, row, canEdit, now, onBack }: PolicyEditor
             </ul>
           )}
         </section>
-        {dir !== undefined && <SimulationPanel draft={draft} directory={dir} source={source} savedId={saved !== null && !dirty ? saved.id : null} now={now} />}
+        {companyData && dir !== undefined && (
+          <SimulationPanel
+            draft={draft}
+            directory={dir}
+            source={source}
+            savedId={saved !== null && !dirty ? saved.id : null}
+            now={now}
+            onShowErrors={() => { setAttempted(true); queueMicrotask(() => { summaryRef.current?.focus(); }); }}
+          />
+        )}
         <p className="policies-snapshot"><Info size={18} aria-hidden="true" /><span>{t('snapshotNote')}</span></p>
       </aside>
-      {leaving && (
-        <Dialog
-          open
-          role="alertdialog"
-          onClose={() => { setLeaving(false); }}
-          title={t('discardTitle')}
-          actions={
-            <>
-              <Button variant="ghost" onClick={() => { setLeaving(false); }}>{t('discardKeep')}</Button>
-              <Button variant="secondary" onClick={onBack}>{t('discardLeave')}</Button>
-            </>
-          }
-        >
-          <DialogText>{t('discardText')}</DialogText>
-        </Dialog>
-      )}
+      <Dialog
+        open={asking}
+        role="alertdialog"
+        onClose={stay}
+        title={t('discardTitle')}
+        initialFocus={stayRef}
+        actions={
+          <>
+            <Button ref={stayRef} variant="secondary" onClick={stay}>{t('discardKeep')}</Button>
+            <Button variant="ghost" onClick={leave}>{t('discardLeave')}</Button>
+          </>
+        }
+      >
+        <DialogText>{t('discardText')}</DialogText>
+      </Dialog>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { toClient } from '@dozor/contracts/common';
-import { Policy as PolicyContract, SimulateResponse } from '@dozor/contracts/policies';
+import { Policy as PolicyContract, SimulateResponse, type CreatePolicyRequest, type UpdatePolicyRequest } from '@dozor/contracts/policies';
 import { Schedule as ScheduleContract } from '@dozor/contracts/oncall';
 import { Member } from '@dozor/contracts/orgs';
 import { Channel } from '@dozor/contracts/channels';
@@ -147,13 +147,20 @@ function readChannel(raw: unknown): ChannelOption | null {
   return { id: String(c['id']), name: String(c['name']), type: String(c['type']), enabled: c['enabled'] !== false };
 }
 
-export function wireTarget(t: Target): Record<string, string> {
+export function wireTarget(t: Target): CreateWire['steps'][number]['targets'][number] {
   if (t.type === 'user') return { type: 'user', id: t.userId };
   if (t.type === 'channel') return { type: 'channel', id: t.channelId };
   return { type: 'schedule', id: t.scheduleId, layer: t.layer };
 }
 
-export function wireBody(input: PolicyWrite) {
+type CreateWire = typeof CreatePolicyRequest._zod.input;
+type UpdateWire = typeof UpdatePolicyRequest._zod.input;
+/** `repeat_pause_min` is NOT in the contract yet (Q-19; the contract change is T-124): the one field outside the schemas. */
+export type PolicyBody = Omit<CreateWire, 'bindings'> & { readonly repeat_pause_min: number };
+/** Compile-time check: the same body (without the extra field) is also a valid change. */
+export const asUpdate = (b: Omit<PolicyBody, 'repeat_pause_min'>): UpdateWire => b;
+
+export function wireBody(input: PolicyWrite): PolicyBody {
   return {
     name: input.name,
     repeat_times: input.repeatTimes,
@@ -184,7 +191,7 @@ export function createHttpPoliciesSource(api: ReturnType<typeof useApi>, orgId: 
         // a calculation, not a change: a fresh key per call is harmless (the server does not store it)
         idempotencyKey: api.newIdempotencyKey(),
         signal,
-        body: { start_at: new Date(startAt).toISOString() },
+        body: { start_at: new Date(Math.floor(startAt / 1000) * 1000).toISOString() },
         parse: (raw) => {
           const parsed = CLIENT_SIMULATION.safeParse(raw);
           if (!parsed.success) throw new TypeError('policies: unreadable simulation');

@@ -35,7 +35,7 @@
 .policies-num { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border: 1px solid var(--color-neutral-500); border-radius: 50%; font-size: 12px; color: var(--color-neutral-300); }
 .policies-targets { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .policies-target { display: inline-flex; align-items: center; gap: 6px; }
-.policies-target-x { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; min-height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.policies-target-x { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
 .policies-target-x:hover { background: var(--color-neutral-700); }
 .policies-add { display: flex; gap: 8px; align-items: center; max-width: 460px; }
 .policies-add > :first-child { flex: 1; min-width: 0; }

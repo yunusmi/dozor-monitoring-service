@@ -119,7 +119,7 @@ export function kindOf(delivery: Delivery): 'notify' | 'webhook' {
 
 /**
  * The payload that pages the company admins about a round with invalid input. The incident engine writes it with
- * `INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)` in its own transaction (see README).
+ * `INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)` in its own transaction (see README.md in this folder).
  */
 export function roundInvalidPayload(input: Omit<RoundInvalid, 'v' | 'source'>): RoundInvalid {
   return RoundInvalidSchema.parse({ v: 1, source: 'round_invalid', ...input });

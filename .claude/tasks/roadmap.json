@@ -2918,14 +2918,16 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "live preview",
         "CNAME state",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4188,7 +4190,7 @@
         "eslint.config.mjs",
         "packages/core/package.json"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
@@ -4199,8 +4201,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:29:25.152Z"
     },
     {
       "id": "T-114",

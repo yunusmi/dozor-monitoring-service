@@ -1732,7 +1732,7 @@
       "owns": [
         "apps/worker/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
@@ -1743,7 +1743,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:53:56.526Z"
     },
@@ -6229,7 +6229,7 @@
         ".prettierignore",
         ".env.example"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "db.sh refuses reserved slot names (admin and any name whose user would equal the stand administrator) and never deletes a RabbitMQ user or vhost it did not create in this run",
         "the EXIT trap only undoes what this run made",
@@ -6244,7 +6244,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-04T17:48:27.095Z"
     },

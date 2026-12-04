@@ -88,7 +88,7 @@
 | T-170 | Database: the extension meta-test nested-run timeout is configurable (DOZOR_IT_NESTED_TIMEOUT_MS) and the final gate reruns it on a quiet machine (found during T-023) | backend | T-023 | ⚙️ CONFIGURED | orchestrator review of the diff (DOZOR_IT_NESTED_TIMEOUT_MS feeds INTEGRATION_TIMEOUT_MS and run() default); merged 73be708; database tc and lint clean; the meta-test itself reruns in the final gate |  |
 | T-173 | Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limi… | backend | T-146, T-152 | ⬜ TODO |  |  |
 | T-174 | Web: a mutation refused with 429 rate_limited by the in-flight gate (refused before the body is read) is retried once after Retry-After with the same idempotency key (found during the T-146 review) | frontend | T-146 | ⬜ TODO |  |  |
-| T-175 | Dev stand and CI follow-ups: db.sh slot safety, health checks, README warning, CI browser for ui tests, .prettierignore worktrees (found during T-007) | implementer |  | 🔍 IN_REVIEW |  |  |
+| T-175 | Dev stand and CI follow-ups: db.sh slot safety, health checks, README warning, CI browser for ui tests, .prettierignore worktrees (found during T-007) | implementer |  | 🟡 IN_PROGRESS |  |  |
 | T-176 | Gate follow-ups (found during T-007): N3-N8 of the T-005 review, gate.test.mjs speed, checker success line for astro check | orchestrator | T-007 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -116,7 +116,7 @@
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, overview (checks split to T-166, web wiring to T-167) | backend | T-025, T-016, T-034, T-033, T-017, T-147, T-144 | 🔍 IN_REVIEW |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⚙️ CONFIGURED | review round 2 ACCEPT (a9b417fbb2eb350a3) at f48d6a6, notes a/c done in 3b5a29a; merged 6df08e9; api 253/253, tc clean after main merge; integration 20/20 on t033; check-diff OK 11 files |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
-| T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172) | backend | T-023, T-034, T-028, T-033, T-008 | 🔍 IN_REVIEW |  |  |
+| T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172) | backend | T-023, T-034, T-028, T-033, T-008 | 🟡 IN_PROGRESS |  |  |
 | T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp … |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |

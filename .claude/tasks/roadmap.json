@@ -469,6 +469,11 @@
       "id": "Q-83",
       "status": "open",
       "text": "Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object."
+    },
+    {
+      "id": "Q-84",
+      "status": "open",
+      "text": "T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reason (no schema change). Alternative: add environment-scoped threshold overrides (schema change). Which one?"
     }
   ],
   "tasks": [
@@ -6371,18 +6376,22 @@
         "T-032"
       ],
       "owns": [
-        "packages/core/src/access/**"
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "only after the owner answers Q-58",
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
-        "tests in core and in the services module"
+        "tests in core and in the services module",
+        "follow-up for the API (from the T-178 analysis): services access.ts serviceView uses loadTokenAccess + tokenObjectView(services:write) instead of the fake viewer member; README Tokens paragraph, DECISIONS T-032 interim row and STATUS line removed; services tests for expired token, lost creator role/env, checks:write-only token"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "waits for the owner's answer to Q-58 (read scope for services/checks); owns corrected to core config/rbac.ts; design in the T-178 report: SCOPE_SHOWS services:write -> [service], TOKEN_SHOWS mirror in tests"
+      ],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T19:01:09.116Z"
@@ -6395,12 +6404,18 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-032"
+        "T-032",
+        "T-183"
       ],
       "owns": [
-        "apps/api/src/modules/services/copy.ts"
+        "apps/api/src/modules/services/copy.ts",
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/services/README.md",
+        "packages/contracts/src/environments/index.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
@@ -6409,7 +6424,9 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "waits for T-183 (environments.controller.ts) and Q-84; owns extended to controller, contracts environments, services tests and README; proposed: notCopied(flags) in the dry-run preview and audit"
+      ],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T19:01:09.586Z"

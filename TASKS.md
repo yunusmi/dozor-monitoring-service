@@ -42,9 +42,9 @@
 | T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | ⚙️ CONFIGURED | merged; on main core 1112 tests green, typecheck clean |  |
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a72edee34a7e63855, 050c921): lint, typecheck, 40/40 tests; merged c32d112 |  |
 | T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a12ab131ad99eac88, b00758b): team 71/71, lint, typecheck, check-diff OK; merged; the team item of T-133 done here |  |
-| T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | 🔍 IN_REVIEW |  |  |
+| T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | ⚙️ CONFIGURED | review round 2 ACCEPT (af8b54cb4162cfe06) at c67f3ae; merged 2b543dc; ui on main lint/typecheck OK, 560/560 |  |
 | T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⚙️ CONFIGURED | n |  |
-| T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | ⬜ TODO |  |  |
+| T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | 🟡 IN_PROGRESS |  |  |
 | T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | ⬜ TODO |  |  |
 | T-126 | Web services: review round 2 minors (found during the T-039 review) | frontend | T-039 | ⚙️ CONFIGURED | n |  |
 | T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | ⚙️ CONFIGURED | review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged |  |
@@ -56,7 +56,7 @@
 | T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⚙️ CONFIGURED | review ACCEPT (a61b15177ebd4a703) at 32c00bf; merged 4ad58d7; incidents 56/56, lint/typecheck OK; has_postmortem gap in Q-71 |  |
 | T-138 | Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests) | frontend | T-115, T-117 | ⚙️ CONFIGURED | review ACCEPT (aa833631bcc207bd5) at 69bf103; merged ca9a14d; implementer full web suite after merging main 1268/1268; affected 6 files 127/127 in review; main full suite rerun in progress |  |
 | T-139 | core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review) | backend | T-128 | ⚙️ CONFIGURED | review round 2 ACCEPT (a2c4033c2e3d485a2) at 885ce85; merged 15e6099; core on main lint/typecheck OK, tests 1134/1134; validateHeartbeatConfig now rejects nowMs < 0 (same bound as evaluateHeartbeat) |  |
-| T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | ⬜ TODO |  |  |
+| T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | 🟡 IN_PROGRESS |  |  |
 | T-141 | Web checks and postmortem: review minors (found during T-040 and T-083) | frontend | T-040, T-083 | ⚙️ CONFIGURED | review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review |  |
 | T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | ⬜ TODO |  |  |
 | T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
@@ -126,7 +126,7 @@
 | T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⬜ TODO |  |  |
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
-| T-063 | Web escalation policy R2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |
 | T-064 | Web settings G2, G3, G4, N5 | frontend | T-027, T-024 | ⚙️ CONFIGURED | n |  |
 | T-065 | Web team: T1 members and invites, T2 API tokens (X2/X3 moved to T-117) | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 904a6b0; on main 26 web files, 579 tests, tsc clean, production build ok |  |
 | T-066 | Web profile X1, sessions, desktop notifications M13 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; orchestrator in the worktree: lint and tsc clean, 33 profile tests green; implementer: 661 web tests, build ok, dist grep 0 |  |
@@ -251,3 +251,4 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-70** Postmortems (T-083 review): (1) should PUT /incidents/{id}/postmortem carry a version (updated_at or If-Match) so concurrent edits get a 409 instead of a lost update? (2) who may unpublish a published postmortem, and may its follow-up tasks still be ticked off after publication (today published is read-only)? (3) AI draft: does it propose tasks, and does it keep or replace the existing ones? Does…
 - **Q-71** API tokens (T-129): may a CI token with the incidents:write scope write postmortems (postmortems.manage)? Today the scope covers every incident-kind action: create, ack, escalate, resolve, note and postmortems.manage. Also: should an incident with a postmortem expose has_postmortem in IncidentDetail, so the incident page can link to it before resolution (T-137)? Also: may a CI token with incident…
 - **Q-72** API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number…
+- **Q-73** Sign-up with an existing email (T-036 review): today the web shows "Could not create an account with this email. Try signing in or resetting your password.", which confirms that the account exists, while forgot-password and resend hide it. Hide it on sign-up too (always "check your email", and the existing owner gets a notice), or keep the clear message? Also: login lockout and rate limit must an…

@@ -23,7 +23,7 @@ export interface TaskDraft {
   readonly done: boolean;
 }
 
-export function SectionsView({ sections, ai }: { sections: Sections; ai: boolean }) {
+export function SectionsView({ sections }: { sections: Sections }) {
   const t = messages.useT();
   return (
     <>
@@ -35,7 +35,6 @@ export function SectionsView({ sections, ai }: { sections: Sections; ai: boolean
           <section key={key} className="pm-section" aria-labelledby={`pm-s-${key}`}>
             <div className="pm-section-head">
               <h2 id={`pm-s-${key}`} className="pm-h2">{t(SECTION_LABEL[key])}</h2>
-              {ai && text.trim() !== '' && <span className="pm-ai"><Sparkle size={12} aria-hidden="true" />{t('aiMark')}</span>}
             </div>
             {text.trim() === '' ? <p className="pm-quiet">{t('sectionEmpty')}</p> : <Prose text={text} />}
           </section>
@@ -45,13 +44,14 @@ export function SectionsView({ sections, ai }: { sections: Sections; ai: boolean
   );
 }
 
-export function SectionsEdit({ sections, onChange, disabled }: { sections: Sections; onChange: (key: SectionKey, value: string) => void; disabled: boolean }) {
+/** `ai`: the text came from the AI draft and nothing was edited yet; the filled sections carry the mark. */
+export function SectionsEdit({ sections, onChange, disabled, ai }: { sections: Sections; onChange: (key: SectionKey, value: string) => void; disabled: boolean; ai: boolean }) {
   const t = messages.useT();
   return (
     <>
       <p className="pm-quiet">{t('hintMarkdown')}</p>
       {SECTION_KEYS.map((key) => (
-        <Field key={key} className="pm-field" label={t(SECTION_LABEL[key])} hint={t('counter', { count: sections[key].length, max: SECTION_LIMIT })}>
+        <Field key={key} className="pm-field" label={<>{t(SECTION_LABEL[key])}{ai && sections[key].trim() !== '' && <span className="pm-ai"><Sparkle size={12} aria-hidden="true" />{t('aiMark')}</span>}</>} hint={t('counter', { count: sections[key].length, max: SECTION_LIMIT })}>
           {(c) => <Textarea {...c} rows={5} maxLength={SECTION_LIMIT} disabled={disabled} value={sections[key]} onChange={(e) => { onChange(key, e.target.value); }} />}
         </Field>
       ))}

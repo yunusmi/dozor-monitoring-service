@@ -37,10 +37,11 @@ const fingerprint = (sections: Sections, tasks: readonly { title: string; ownerI
 /** What to say about a failed call. Never `error.message`: a proxy may echo the request. */
 function failureKey(error: unknown, fallback: MessageKey): { key: MessageKey; stale: boolean } {
   if (isApiError(error)) {
+    // an unknown outcome comes first: `idempotency_in_progress` is a 409 too, but it means "the first attempt may still be running"
+    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response' || error.code === 'idempotency_in_progress') return { key: 'failMaybe', stale: true };
     if (error.status === 403 || error.code === 'forbidden') return { key: 'failForbidden', stale: false };
     if (error.status === 409 || error.code === 'conflict') return { key: 'failConflict', stale: true };
     if (error.code === 'validation_failed') return { key: 'failValidation', stale: false };
-    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response') return { key: 'failMaybe', stale: true };
   } else if (typeof error === 'object' && error !== null && (('mayHaveBeenApplied' in error && error.mayHaveBeenApplied === true) || ('name' in error && error.name === 'TimeoutError'))) {
     return { key: 'failMaybe', stale: true };
   }
@@ -60,7 +61,7 @@ function download(name: string, text: string): void {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => { URL.revokeObjectURL(url); }, 0);
+  setTimeout(() => { URL.revokeObjectURL(url); }, 1000);
 }
 
 /** The screen N3. `source` is the explicit parameter of the API (tests and demo bring a fake). */
@@ -98,7 +99,6 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   const [failure, setFailure] = useState<MessageKey | null>(null);
   const [notice, setNotice] = useState('');
   const [showErrors, setShowErrors] = useState(false);
-  const [aiShown, setAiShown] = useState(false);
   const [focusHeading, setFocusHeading] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const mounted = useRef(true);
@@ -113,6 +113,8 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   useEffect(() => {
     if (focusHeading > 0) heading.current?.focus();
   }, [focusHeading]);
+
+  const openDialog = (kind: Exclude<DialogKind, null>): void => { setFailure(null); setDialog(kind); };
 
   const refresh = (): void => { void client.invalidateQueries({ queryKey: pmKey }); void client.invalidateQueries({ queryKey: ctxKey }); };
 
@@ -150,7 +152,6 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
       client.setQueryData(pmKey, saved);
       setEdit(null);
       setDialog(null);
-      setAiShown(false);
       setNotice(done);
       setFocusHeading((n) => n + 1);
     });
@@ -174,9 +175,8 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
     send(cleanInput(next, pm.sections, pm.tasks), t(next === 'review' ? 'savedReview' : next === 'published' ? 'savedPublished' : 'savedDraft'));
   };
 
-  const startEmpty = (): void => {
-    send(cleanInput('draft', EMPTY_SECTIONS, []), t('savedDraft'));
-  };
+  /** Opens an empty editor; nothing is stored until Save (the contract has no version, so an early PUT would only create a lost-update window). */
+  const startEmpty = (): void => { startEdit(null); };
 
   const toggleTask = (index: number): void => {
     const known = knownStatus(status);
@@ -191,8 +191,9 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
       (rec) => {
         aiAction.settle();
         setDialog(null);
-        startEdit(rec, true);
-        setAiShown(true);
+        // the suggestion carries no tasks (and must not wipe the ones the person has): keep the editor's, or the saved ones
+        const keep = edit !== null ? edit.tasks.map((x) => ({ title: x.title, ownerId: x.ownerId, done: x.done })) : (pm?.tasks ?? []);
+        startEdit({ ...rec, tasks: keep }, true);
         setNotice(t('aiFilled'));
       },
       (error) => {
@@ -203,8 +204,10 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   };
 
   const askAi = (): void => {
-    const hasText = edit !== null ? SECTION_KEYS.some((k) => edit.sections[k].trim() !== '') : pm !== null && SECTION_KEYS.some((k) => pm.sections[k].trim() !== '');
-    if (hasText) setDialog('ai');
+    const sections = edit?.sections ?? pm?.sections;
+    const taskCount = edit?.tasks.length ?? pm?.tasks.length ?? 0;
+    const hasText = taskCount > 0 || (sections !== undefined && SECTION_KEYS.some((k) => sections[k].trim() !== ''));
+    if (hasText) openDialog('ai');
     else runAi();
   };
 
@@ -230,7 +233,8 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   };
 
   if (!valid) return <ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />;
-  const fatal = ctxQ.isError ? ctxQ.error : pmQ.isError ? pmQ.error : null;
+  const fatal = ctxQ.isError && ctxQ.data === undefined ? ctxQ.error : pmQ.isError && pmQ.data === undefined ? pmQ.error : null;
+  const refreshFailed = (ctxQ.isError && ctxQ.data !== undefined) || (pmQ.isError && pmQ.data !== undefined);
   if (fatal !== null) {
     if (notFoundLike(fatal)) return <ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />;
     if (forbiddenLike(fatal)) return <ErrorScreen kind="forbidden" />;
@@ -257,12 +261,11 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   let body;
   if (editing) {
     body = (
-      <form className="pm-form" onSubmit={(e) => { e.preventDefault(); saveEdit(); }} aria-label={t('edit')}>
+      <form className="pm-form" onSubmit={(e) => { e.preventDefault(); }} aria-label={t('edit')}>
         {pm === null && <p className="pm-quiet">{t('notStored')}</p>}
         {dirty && <p className="pm-quiet" role="status">{t('unsaved')}</p>}
-        <SectionsEdit sections={edit.sections} disabled={busy} onChange={changeSection} />
+        <SectionsEdit sections={edit.sections} ai={edit.ai} disabled={busy} onChange={changeSection} />
         <TasksEdit tasks={edit.tasks} people={people} ownerName={ownerName} showErrors={showErrors} disabled={busy} onChange={changeTasks} nextKey={nextKey} />
-        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
       </form>
     );
   } else if (pm === null) {
@@ -274,7 +277,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
         description={manage ? t('emptyText') : t('emptyTextReadOnly')}
         action={manage ? (
           <div className="pm-empty-actions">
-            <Button variant="secondary" loading={busy} onClick={startEmpty}>{t('emptyStart')}</Button>
+            <Button variant="secondary" onClick={startEmpty}>{t('emptyStart')}</Button>
             <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} onClick={askAi}>{t('aiDraft')}</Button>
           </div>
         ) : undefined}
@@ -283,7 +286,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   } else {
     body = (
       <>
-        <SectionsView sections={pm.sections} ai={aiShown} />
+        <SectionsView sections={pm.sections} />
         <TasksView tasks={pm.tasks} ownerName={ownerName} canToggle={manage && editable} busy={busy} onToggle={toggleTask} />
         {hasOwners && peopleQ.isError && <p className="pm-quiet">{t('peopleFailed')}</p>}
       </>
@@ -306,6 +309,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
             ))}
           </dl>
           <p role="status" className="dz-sr-only pm-notice">{notice}</p>
+          {refreshFailed && <Banner tone="problem" announce="polite" title={t('failRefresh')} action={<Button variant="ghost" onClick={() => { void ctxQ.refetch(); void pmQ.refetch(); }}>{t('retry')}</Button>} />}
           {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure)} />}
           {body}
         </div>
@@ -314,7 +318,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
           {editing ? (
             <>
               <Button variant="primary" loading={busy} onClick={saveEdit}>{t('save')}</Button>
-              <Button variant="ghost" disabled={busy} onClick={() => { if (dirty) setDialog('discard'); else { setEdit(null); setFocusHeading((n) => n + 1); } }}>{t('cancel')}</Button>
+              <Button variant="ghost" disabled={busy} onClick={() => { if (dirty) openDialog('discard'); else { setEdit(null); setFocusHeading((n) => n + 1); } }}>{t('cancel')}</Button>
               {editable || pm === null ? <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} disabled={busy} onClick={askAi}>{t('aiDraft')}</Button> : null}
               <p className="pm-quiet">{t('aiDraftNote')}</p>
             </>
@@ -323,7 +327,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
               <>
                 {editable && <Button variant="secondary" onClick={() => { startEdit(pm); }}>{t('edit')}</Button>}
                 {next.includes('review') && <Button variant="secondary" loading={busy} onClick={() => { move('review'); }}>{t('toReview')}</Button>}
-                {next.includes('published') && <Button variant="primary" disabled={busy} onClick={() => { setDialog('publish'); }}>{t('publish')}</Button>}
+                {next.includes('published') && <Button variant="primary" disabled={busy} onClick={() => { openDialog('publish'); }}>{t('publish')}</Button>}
                 {next.includes('draft') && <Button variant="ghost" loading={busy} onClick={() => { move('draft'); }}>{t('toDraft')}</Button>}
                 {editable && <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} disabled={busy} onClick={askAi}>{t('aiDraft')}</Button>}
                 {known === 'published' && <p className="pm-quiet">{t('readOnlyPublished')}</p>}
@@ -340,7 +344,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
         </div>
 
         <aside className="pm-side" aria-label={t('timelineTitle')}>
-          <Timeline events={ctx.events} />
+          <Timeline events={ctx.events} startedAt={ctx.startedAt} />
         </aside>
       </div>
 

@@ -92,8 +92,8 @@ export function createFakePostmortemSource(options: FakeOptions = {}): FakePostm
       return record;
     },
     async draft(incidentId, key) {
-      await enter('draft');
       draftKeys.push(key);
+      await enter('draft');
       return { id: SAMPLE_POSTMORTEM.id, incidentId, status: 'draft', sections: AI_SECTIONS, tasks: [], updatedAt: new Date().toISOString() };
     },
     async people() {

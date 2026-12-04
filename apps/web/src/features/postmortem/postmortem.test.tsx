@@ -1,10 +1,12 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
-import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { NetworkError, TimeoutError } from '../../app/api/errors';
+import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakePostmortemSource, SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM, type FakeOptions } from './fake';
-import { exportFileName, parseBlocks, renderInline, safeHref, toMarkdown } from './markdown';
+import feature from './feature';
+import { clean, exportFileName, parseBlocks, renderInline, safeHref, toMarkdown } from './markdown';
 import { PostmortemView } from './PostmortemPage';
 import { isEditable, mayManage, transitions } from './rules';
 import { EMPTY_SECTIONS, parseContext, parsePostmortem, putBodyIsValid, toPutBody, type PostmortemRecord } from './source';
@@ -23,7 +25,6 @@ afterEach(() => {
 });
 
 const loaders = { ...probeLoaders, '/src/features/postmortem/feature.ts': () => import('./feature') };
-void loaders;
 
 async function mount(options: FakeOptions = {}, role: RoleOptions = ENGINEER) {
   const source = createFakePostmortemSource(options);
@@ -144,6 +145,14 @@ describe('editing', () => {
     expect(notice()).toBe('Изменения сохранены.');
   });
 
+  it('submitting the form (Enter in a task title) does not save', async () => {
+    const { source } = await mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Редактировать' }));
+    const form = screen.getByRole('form', { name: 'Редактировать' });
+    fireEvent.submit(form);
+    expect(source.saves).toHaveLength(0);
+  });
+
   it('a task without a title is not sent', async () => {
     const { source } = await mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Редактировать' }));
@@ -209,6 +218,26 @@ describe('editing', () => {
   });
 });
 
+describe('an unknown outcome of a save', () => {
+  const cases: readonly [string, () => Error][] = [
+    ['408', () => new ApiError({ code: 'unknown_code', status: 408, message: 'x' })],
+    ['a network error that may have been applied', () => new NetworkError(new Error('x'), true)],
+    ['a timeout', () => new TimeoutError(1000, true)],
+    ['an unreadable 2xx', () => new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true })],
+    ['idempotency_in_progress (a 409)', () => new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' })],
+  ];
+  it.each(cases)('%s says "may already be saved", not "somebody else changed it"', async (_name, make) => {
+    const { source } = await mount({ fail: (a) => (a === 'save' ? make() : null) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Редактировать' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /^Что случилось/ }), { target: { value: 'a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('возможно, изменение уже сохранено');
+    expect(alert.textContent).not.toContain('кто-то другой');
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'get').length).toBeGreaterThanOrEqual(2); });
+  });
+});
+
 describe('AI draft', () => {
   it('asks before replacing text, fills the editor, and stores nothing until Save', async () => {
     const { source } = await mount();
@@ -232,6 +261,63 @@ describe('AI draft', () => {
     await waitFor(() => { expect(screen.getByText('Постмортем ещё не сохранён.')).toBeTruthy(); });
     expect(source.draftKeys).toHaveLength(1);
     expect(source.saves).toHaveLength(0);
+    // the filled sections carry the mark, the empty ones do not, and the first edit removes it
+    expect(screen.getAllByText('черновик ИИ')).toHaveLength(2);
+    fireEvent.change(screen.getByRole('textbox', { name: /^Что случилось/ }), { target: { value: 'Мой текст' } });
+    expect(screen.queryByText('черновик ИИ')).toBeNull();
+  });
+
+  it('keeps the tasks: 5 tasks, AI draft, replace, save, the 5 tasks are still there', async () => {
+    const tasks = [1, 2, 3, 4, 5].map((n) => ({ title: `Задача ${String(n)}`, ownerId: null, done: n === 2 }));
+    const { source } = await mount({ postmortem: withBody({ sections: EMPTY_SECTIONS, tasks }) });
+    // only tasks, no text: the confirm still appears
+    fireEvent.click(await screen.findByRole('button', { name: 'Черновик ИИ' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Заменить текст черновиком ИИ?' });
+    expect(dialog.textContent).toContain('Задачи останутся');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Заменить' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^Что случилось/ }).value).toBe('Черновик ИИ: что случилось.'); });
+    expect(screen.getAllByLabelText(/^Название задачи/)).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.saves).toHaveLength(1); });
+    expect(source.saves[0]?.tasks).toEqual(tasks);
+  });
+
+  it('keeps the tasks of an editor in progress too', async () => {
+    const { source } = await mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Редактировать' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить задачу' }));
+    fireEvent.change(screen.getByLabelText('Название задачи 3'), { target: { value: 'Новая' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Черновик ИИ' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Заменить' }));
+    await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^Что случилось/ }).value).toBe('Черновик ИИ: что случилось.'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.saves).toHaveLength(1); });
+    expect(source.saves[0]?.tasks.map((x) => x.title)).toEqual([SAMPLE_POSTMORTEM.tasks[0]?.title, SAMPLE_POSTMORTEM.tasks[1]?.title, 'Новая']);
+  });
+
+  it('the key of the action repeats after an unknown outcome and renews after success or a definite refusal', async () => {
+    let step = 0;
+    const answers = [new ApiError({ code: 'unknown_code', status: 503, message: 'x' }), null, new ApiError({ code: 'validation_failed', status: 400, message: 'x' }), null];
+    const { source } = await mount({ postmortem: null, fail: (a) => (a === 'draft' ? (answers[step++] ?? null) : null) });
+    const press = async (): Promise<void> => { fireEvent.click(await screen.findByRole('button', { name: 'Черновик ИИ' })); };
+    await press();
+    await screen.findByRole('alert');
+    await new Promise((r) => setTimeout(r, 50));
+    // unknown outcome: the same key on the retry
+    await press();
+    await waitFor(() => { expect(source.draftKeys).toHaveLength(2); });
+    expect(source.draftKeys[1]).toBe(source.draftKeys[0]);
+    // success: the editor opens, a replace asks first, and that is a NEW action with a new key
+    await waitFor(() => { expect(screen.getByRole('textbox', { name: /^Что случилось/ })).toBeTruthy(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Черновик ИИ' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Заменить' }));
+    await screen.findAllByRole('alert');
+    expect(source.draftKeys).toHaveLength(3);
+    expect(source.draftKeys[2]).not.toBe(source.draftKeys[1]);
+    // a definite 4xx renews it as well
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Заменить' }));
+    await waitFor(() => { expect(source.draftKeys).toHaveLength(4); });
+    expect(source.draftKeys[3]).not.toBe(source.draftKeys[2]);
   });
 
   it('AI turned off: its own message, the form is untouched', async () => {
@@ -247,6 +333,11 @@ describe('empty, loading and error', () => {
     const { source } = await mount({ postmortem: null });
     expect(await screen.findByRole('heading', { level: 2, name: 'Постмортема ещё нет' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Начать черновик' }));
+    // an empty editor, nothing stored yet
+    expect(await screen.findByRole('textbox', { name: /^Что случилось/ })).toBeTruthy();
+    expect(source.saves).toHaveLength(0);
+    expect(screen.getByText('Постмортем ещё не сохранён.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(source.saves).toHaveLength(1); });
     expect(source.saves[0]?.status).toBe('draft');
     expect(putBodyIsValid(source.saves[0] ?? { status: 'draft', sections: EMPTY_SECTIONS, tasks: [] })).toBe(true);
@@ -275,10 +366,38 @@ describe('empty, loading and error', () => {
     expect(source.calls.filter((c) => c === 'get').length).toBeGreaterThanOrEqual(2);
   });
 
-  it('a missing incident and a forbidden one', async () => {
+  it('a missing incident gets the not-found screen', async () => {
     await mount({ fail: (a) => (a === 'context' ? new ApiError({ code: 'not_found', status: 404, message: 'x' }) : null) });
-    expect(await screen.findByRole('heading', { level: 2 })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Такого инцидента нет или у вас нет доступа' })).toBeTruthy();
     expect(screen.queryByRole('heading', { level: 1, name: 'Постмортем' })).toBeNull();
+  });
+
+  it('a 403 gets the forbidden screen', async () => {
+    await mount({ fail: (a) => (a === 'get' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    expect(await screen.findByRole('heading', { level: 2, name: 'Нет доступа' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Постмортем' })).toBeNull();
+  });
+
+  it('a failed refresh with data on screen is a banner, and the editor with its edits stays', async () => {
+    let broken = false;
+    const { app } = await mount({ fail: (a) => (broken && a === 'get' ? new ApiError({ code: 'validation_failed', status: 400, message: 'x' }) : null) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Редактировать' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /^Что случилось/ }), { target: { value: 'Мои правки' } });
+    broken = true;
+    await app.app.queryClient.invalidateQueries();
+    expect(await screen.findByText(/Не удалось обновить данные/)).toBeTruthy();
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^Что случилось/ }).value).toBe('Мои правки');
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    await waitFor(() => { expect(screen.queryByText(/Не удалось обновить данные/)).toBeNull(); });
+  });
+
+  it('the route is registered through the loaders and open to a viewer', async () => {
+    expect(feature.routes?.map((r) => [r.path, r.access])).toEqual([['/incidents/$incidentId/postmortem', { kind: 'role', minRole: 'viewer' }]]);
+    const app = await renderApp({ path: `/incidents/${SAMPLE_INCIDENT_ID}/postmortem`, fake: { snapshot: snapshotWithRole('viewer', { unrestrictedScope: true }) }, boot: { loaders } });
+    await waitFor(() => { expect(document.title).toContain('Постмортем'); });
+    expect(screen.queryByRole('heading', { name: 'Нет доступа' })).toBeNull();
+    app.unmount();
   });
 
   it('the names of members failing to load do not break the screen', async () => {
@@ -312,6 +431,29 @@ describe('text is never HTML', () => {
     await screen.findByRole('heading', { level: 1, name: 'Постмортем' });
     expect(document.querySelector('.pm-page img, .pm-page svg[onload]')).toBeNull();
     expect(document.querySelector('.pm-page')?.textContent).toContain('<svg onload=alert(1)>');
+  });
+
+  it('safeHref refuses mixed-case and other schemes, userinfo and whitespace', () => {
+    for (const bad of ['JaVaScRiPt:alert(1)', 'vbscript:msgbox(1)', 'https://user:pw@example.org/', 'https://user@example.org/', ' https://example.org/', 'https://example.org/ ', 'https://exa mple.org/', 'ftp://example.org/', 'https://example.org/\u202Ex']) expect(safeHref(bad)).toBeNull();
+    expect(safeHref('HTTPS://Example.org/Path')).toBe('https://example.org/Path');
+  });
+
+  it('clean drops invisible and bidi characters and keeps joiners, tabs and line breaks', () => {
+    expect(clean('a\u00ADb\u061Cc\u180Ed\uFFF9e\uFFFBf\u{E0041}g\u{E007F}h\u200Bi')).toBe('abcdefghi');
+    expect(clean('क\u200Dष \u200C\tx\ny')).toBe('क\u200Dष \u200C\tx\ny');
+  });
+
+  it('a 20 000 character line of "[" is parsed fast', () => {
+    const line = '['.repeat(20_000);
+    const start = performance.now();
+    parseBlocks(line);
+    void renderInline(line);
+    void renderInline(`[${'a'.repeat(20_000)}](${'b'.repeat(20_000)}`);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
+  it('parseBlocks is memoised per text', () => {
+    expect(parseBlocks('same text')).toBe(parseBlocks('same text'));
   });
 
   it('unit: links, control characters, blocks', () => {

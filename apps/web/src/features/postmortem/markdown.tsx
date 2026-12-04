@@ -1,3 +1,4 @@
+import { isStrictHttpUrl } from '@dozor/contracts/common';
 import type { ReactNode } from 'react';
 import type { IncidentContext, PostmortemRecord, SectionKey } from './source';
 import { SECTION_KEYS } from './source';
@@ -9,17 +10,26 @@ import { SECTION_KEYS } from './source';
  */
 type Block = { kind: 'p' | 'h'; text: string } | { kind: 'ul'; items: string[] };
 
+/** Control, invisible and bidi-spoofing characters (ZWNJ and ZWJ stay: scripts need them). Written as escapes on purpose. */
+const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B\u200E\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/gu;
+
 export function clean(value: string): string {
-  let out = '';
-  for (const ch of value) {
-    const cp = ch.codePointAt(0) ?? 0;
-    const bad = (cp <= 0x1f && cp !== 0x0a && cp !== 0x09) || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0x200b && cp <= 0x200f) || cp === 0x2028 || cp === 0x2029 || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f) || cp === 0xfeff;
-    if (!bad) out += ch;
-  }
-  return out;
+  return value.replace(HIDDEN, '');
 }
 
+const blockCache = new Map<string, Block[]>();
+
+/** Memoised (a section is re-rendered on every keystroke elsewhere); the cache is small and keyed by the text. */
 export function parseBlocks(source: string): Block[] {
+  const hit = blockCache.get(source);
+  if (hit !== undefined) return hit;
+  const blocks = parseBlocksUncached(source);
+  if (blockCache.size >= 50) blockCache.clear();
+  blockCache.set(source, blocks);
+  return blocks;
+}
+
+function parseBlocksUncached(source: string): Block[] {
   const blocks: Block[] = [];
   let para: string[] = [];
   let items: string[] | null = null;
@@ -41,22 +51,25 @@ export function parseBlocks(source: string): Block[] {
 }
 
 export function safeHref(value: string): string | null {
+  const raw = value.trim();
+  if (raw !== value || !isStrictHttpUrl(raw)) return null;
   try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+    const url = new URL(raw);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.username === '' && url.password === '' ? url.href : null;
   } catch {
     return null;
   }
 }
 
-const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\))/;
+const INLINE = /(\*\*[^*\n]{1,500}\*\*|`[^`\n]{1,500}`|\[[^\]\n]{1,500}\]\([^)\s]{1,2048}\))/;
+const LINK = /^\[([^\]\n]{1,500})\]\(([^)\s]{1,2048})\)$/;
 
 export function renderInline(text: string): ReactNode[] {
   return text.split(INLINE).map((part, i) => {
     if (part === '') return null;
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return <strong key={i}>{part.slice(2, -2)}</strong>;
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) return <code key={i}>{part.slice(1, -1)}</code>;
-    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
+    const link = LINK.exec(part);
     if (link?.[1] !== undefined && link[2] !== undefined) {
       const href = safeHref(link[2]);
       return href === null ? part : <a key={i} href={href} target="_blank" rel="noopener noreferrer nofollow">{link[1]}</a>;

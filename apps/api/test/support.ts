@@ -141,6 +141,12 @@ export const signUp = defineEndpoint({
 /** How often each handler really ran (a replay of an Idempotency-Key does not run it). */
 export const runs = { createEnv: 0, note: 0, secret: 0, org: 0 };
 
+/**
+ * One entry per `ctx.afterCommit` callback that ran, pushed by the callback itself: the object and what another connection reads of it
+ * at that moment (1: the change is committed; READ COMMITTED would show 0 before the COMMIT).
+ */
+export const committed: Promise<{ kind: string; id: string; visible: number }>[] = [];
+
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
   readonly kind = 'session' as const;
@@ -149,6 +155,17 @@ class HeaderAuthenticator implements Authenticator {
     if (typeof user !== 'string') return Promise.resolve(null);
     return Promise.resolve({ kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' });
   }
+}
+
+/** The database of the running test API, for callbacks that look from another connection. */
+let current: ApiDatabase | null = null;
+
+function afterCommitRecord(ctx: RequestContext, kind: string, id: string, read: (db: ApiDatabase) => Promise<number>): void {
+  ctx.afterCommit(() => {
+    const db = current;
+    if (db === null) throw new Error('no database');
+    committed.push(read(db).then((visible) => ({ kind, id, visible })));
+  });
 }
 
 @Controller()
@@ -174,6 +191,7 @@ class ItController {
       await ctx.audit.record({ objectType: 'environment', objectId: row.id, envId: row.id, after: auditSnapshot(row, ['id', 'name', 'key']) });
     }
     if (ctx.body.fail === true) throw new ApiError('invalid_state', 'asked to fail after writing');
+    afterCommitRecord(ctx, 'env', row.id, (db) => db.tenant(tenant.orgId, ({ models, transaction }) => models.Environment.count({ where: { id: row.id }, transaction })));
     return { id: row.id, name: row.name, run: runs.createEnv };
   }
 
@@ -241,6 +259,8 @@ class ItController {
     await models.Org.create({ id: orgId, name: ctx.body.name, slug, region: 'eu', timezone: 'Europe/Berlin' }, { transaction });
     await models.Membership.create({ orgId, userId: ctx.principal.userId, role: 'owner', scopeKind: 'all', envScope: [] }, { transaction });
     await ctx.audit.record({ objectType: 'org', objectId: orgId, after: { name: ctx.body.name, slug } });
+    const founder = ctx.principal.userId;
+    afterCommitRecord(ctx, 'org', orgId, (db) => db.user(founder, ({ models, transaction }) => models.Org.count({ where: { id: orgId }, transaction })));
     return { id: orgId, slug, run: runs.org };
   }
 
@@ -253,6 +273,7 @@ class ItController {
       await scope.models.User.create({ id: userId, email, locale: 'ru', timezone: 'Europe/Moscow', name: 'Signed Up' }, { transaction: scope.transaction });
       if (ctx.body.skipAudit !== true) await ctx.audit.recordIn(scope, { objectType: 'user', objectId: userId, after: { email: 'redacted' } });
     });
+    afterCommitRecord(ctx, 'user', userId, (db) => db.user(userId, ({ models, transaction }) => models.User.count({ where: { id: userId }, transaction })));
     return ctx.body.offContract === true ? { id: 'not-a-uuid' } : { id: userId };
   }
 
@@ -283,6 +304,7 @@ export function appDatabase(): ApiDatabase {
 }
 
 export async function startTestApi(database: ApiDatabase): Promise<{ app: INestApplication; base: string }> {
+  current = database;
   const app = await createApi({
     database,
     keyring: parseKeyring(KEY),

@@ -8,10 +8,9 @@ const logger = createLogger();
 // import.meta.dirname exists in the source tree (tsx); a CommonJS bundle has none and refuses to start without its module list.
 const here: unknown = import.meta.dirname;
 
-// allowNoModules: src/modules does not exist until the first module (T-030) lands; remove the option then, so that a lost directory
-// fails the start.
+// A missing src/modules fails the start: a lost directory never runs an API without its modules.
 const modulesDir = typeof here === 'string' ? join(here, 'modules') : undefined;
-startFromEnvironment(process.env, { modulesDir, allowNoModules: true, logger }).then(
+startFromEnvironment(process.env, { modulesDir, logger }).then(
   (api) => {
     let stopping = false;
     const stop = (): void => {

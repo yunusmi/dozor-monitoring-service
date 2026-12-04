@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import { type DynamicModule, type INestApplication, type InjectionToken, type LoggerService, Module, type Type } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
+import { WsAdapter } from '@nestjs/platform-ws';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { createAppDatabase } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
@@ -81,26 +82,33 @@ export function createLimiters(limits: ApiDependencies['limits']): RequestLimite
   return { address: new RateLimiter(limits?.address ?? ADDRESS_LIMIT), caller: new RateLimiter(limits?.caller ?? CALLER_LIMIT) };
 }
 
+/**
+ * The root module: the global foundation module and every module. The foundation provides and exports to every module DATABASE,
+ * KEYRING, LOGGER, CLOCK, LIMITERS and AUTHENTICATORS (the Authenticator providers that the modules export and list in
+ * `authenticators`; to collect them it imports exactly those modules).
+ */
 export function createRootModule(deps: ApiDependencies, limiters: RequestLimiters = createLimiters(deps.limits)): DynamicModule {
   const clock: Clock = deps.clock ?? (() => new Date());
+  const withAuthenticators = deps.modules.filter((m) => (m.authenticators ?? []).length > 0);
+  const authenticatorTokens: InjectionToken[] = withAuthenticators.flatMap((m) => [...(m.authenticators ?? [])]);
   const foundation: DynamicModule = {
     module: FoundationModule,
     global: true,
+    imports: withAuthenticators.map((m) => m.module),
     providers: [
       { provide: DATABASE, useValue: deps.database },
       { provide: KEYRING, useValue: deps.keyring },
       { provide: LOGGER, useValue: deps.logger },
       { provide: CLOCK, useValue: clock },
       { provide: LIMITERS, useValue: limiters },
+      { provide: AUTHENTICATORS, useFactory: (...found: unknown[]) => found, inject: authenticatorTokens },
     ],
-    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS],
+    exports: [DATABASE, KEYRING, LOGGER, CLOCK, LIMITERS, AUTHENTICATORS],
   };
-  const authenticatorTokens: InjectionToken[] = deps.modules.flatMap((m) => [...(m.authenticators ?? [])]);
   return {
     module: ApiRootModule,
     imports: [foundation, ...deps.modules.map((m) => m.module)],
     providers: [
-      { provide: AUTHENTICATORS, useFactory: (...found: unknown[]) => found, inject: authenticatorTokens },
       { provide: APP_GUARD, useClass: AuthGuard },
       { provide: APP_INTERCEPTOR, useClass: RequestPipeline },
       { provide: APP_FILTER, useClass: ErrorFilter },
@@ -133,6 +141,10 @@ export async function createApi(deps: ApiDependencies): Promise<INestApplication
     }
     sendError(response, mapError(new ApiError('rate_limited', 'too many requests, try again later', { headers: { 'retry-after': String(retryAfter) } })));
   });
+  // WebSocket gateways of the modules (T-056) run on the ws adapter, on the HTTP server of the API. It must be set before init:
+  // without it Nest would load socket.io, which is not a dependency, and the start would fail. Upgrades do not pass the Express
+  // middleware above: a gateway applies the address limit itself (`addressKey`, LIMITERS).
+  app.useWebSocketAdapter(new WsAdapter(app));
   await app.init();
   return app;
 }
@@ -145,10 +157,8 @@ export function boundServer(server: Server): void {
 }
 
 export interface StartOptions {
-  /** `src/modules` of the source tree; undefined in a bundle, which has no directory to discover (see README). */
+  /** `src/modules` of the source tree; undefined in a bundle, which has no directory to discover (see README). A missing one fails. */
   readonly modulesDir: string | undefined;
-  /** A missing modules directory is no modules (only while the API has none, see modules.ts). */
-  readonly allowNoModules?: boolean;
   readonly logger?: Logger;
 }
 
@@ -166,7 +176,7 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
   if (options.modulesDir === undefined) {
     throw new ConfigError('modules are discovered from src/modules; this build has no module directory (T-025 report, bundle follow-up)');
   }
-  const modules = await discoverModules(options.modulesDir, { allowMissing: options.allowNoModules === true });
+  const modules = await discoverModules(options.modulesDir);
   const database = createAppDatabase(config.database, defineCoreModels);
   try {
     // Connection, role and settings are checked once before anything is served.

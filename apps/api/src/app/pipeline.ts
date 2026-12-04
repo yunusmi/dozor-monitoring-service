@@ -5,7 +5,8 @@
 //      company id with app.user_id (`newOrg` routes), or none for public routes (they get request-owned scopes, public-scopes.ts);
 //   4. in it: the member is read (share lock for a change), the role is checked against the action (core), fieldRoles, Idempotency-Key;
 //   5. the handler; an audited endpoint must have recorded audit_log; the answer is checked against the contract and stored for the key;
-//   6. COMMIT, then the answer is sent. Any error rolls everything back, also the audit entry and the key.
+//   6. COMMIT, then the callbacks of `ctx.afterCommit`, then the answer is sent. Any error rolls everything back, also the audit entry
+//      and the key, and drops the callbacks.
 // The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
 // another status of the descriptor, and the replay of a stored answer, keep their own status.
 import type { IncomingMessage } from 'node:http';
@@ -18,15 +19,17 @@ import { from, lastValueFrom, type Observable } from 'rxjs';
 import { checkMember, enforceFieldRoles } from './access.ts';
 import { type AuditActor, AuditRecorder } from './audit.ts';
 import { authRequestOf, type Principal } from './auth.ts';
-import { type Member, Reply, type RequestContext } from './context.ts';
+import { CommitCallbacks, type Member, Reply, type RequestContext } from './context.ts';
+import { summaryOf } from './error-filter.ts';
 import { ApiError, FoundationError } from './errors.ts';
 import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, requestHash, type StoredAnswer } from './idempotency.ts';
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
 import { DEFAULT_BODY_LIMITS, readJsonBody } from './json-body.ts';
+import type { Logger } from './logger.ts';
 import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
-import { type ApiDatabase, type ApiModels, CLOCK, type Clock, DATABASE } from './tokens.ts';
+import { type ApiDatabase, type ApiModels, CLOCK, type Clock, DATABASE, LOGGER } from './tokens.ts';
 
 /**
  * Q-46 (open): how a request on a path without `{org}` names its company. Until it is answered the client sends the id or the slug of
@@ -134,6 +137,7 @@ export class RequestPipeline implements NestInterceptor {
   constructor(
     @Inject(DATABASE) private readonly database: ApiDatabase,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
@@ -156,6 +160,7 @@ export class RequestPipeline implements NestInterceptor {
     const input = new ContractPipe(route.endpoint).transform(raw);
     const key = route.endpoint.idempotent ? readIdempotencyKey(request.headers['idempotency-key']) : undefined;
     const target = await this.#target(route, principal, input, request.headers[ORG_HEADER]);
+    const commits = new CommitCallbacks();
 
     const run = (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes: PublicScopes | null = null): Promise<Outcome> =>
       this.#inScope({
@@ -169,13 +174,35 @@ export class RequestPipeline implements NestInterceptor {
         scopes,
         next,
         requestId: state.requestId,
+        commits,
         setContext: (c) => (state.context = c),
       });
     let outcome: Outcome;
+    try {
+      outcome = await this.#commit(target, route.accountRows ? personOf(principal) : null, run, commits);
+    } catch (error) {
+      commits.discard();
+      throw error;
+    }
+    // Committed: what the handler left for afterwards runs now; its failure is logged, the answer stays the committed one.
+    commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
+    return toResponse(outcome, principal.kind !== 'anonymous');
+  }
+
+  /**
+   * The request in its scope; resolves only after the COMMIT of that scope (on a public route: of the request-owned one). `person`:
+   * app.user_id beside app.org_id for a route that reads rows of the account (`accountRows`).
+   */
+  async #commit(
+    target: Target,
+    person: string | null,
+    run: (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes?: PublicScopes | null) => Promise<Outcome>,
+    commits: CommitCallbacks,
+  ): Promise<Outcome> {
+    let outcome: Outcome;
     switch (target.kind) {
       case 'tenant': {
-        const person = personOf(principal);
-        const options = route.accountRows && person !== null ? { userId: person } : {};
+        const options = person !== null ? { userId: person } : {};
         outcome = await this.database.tenant(target.orgId, options, async (scope) => {
           if (target.orgRef !== undefined) await this.#checkOrgRef(scope, target.orgRef);
           return run(scope);
@@ -196,10 +223,11 @@ export class RequestPipeline implements NestInterceptor {
           await scopes.finish(false);
           throw error;
         }
-        await scopes.finish(true);
+        // A writing scope that rolled back while the handler went on (it caught the error) leaves nothing to follow.
+        if (!(await scopes.finish(true))) commits.discard();
       }
     }
-    return toResponse(outcome, principal.kind !== 'anonymous');
+    return outcome;
   }
 
   /** Which scope the request runs in. A company named by a caller who is not in it is `not_found`, never `forbidden`. */
@@ -254,6 +282,7 @@ export class RequestPipeline implements NestInterceptor {
     readonly scopes: PublicScopes | null;
     readonly next: CallHandler;
     readonly requestId: string;
+    readonly commits: CommitCallbacks;
     readonly setContext: (context: RequestContext) => void;
   }): Promise<Outcome> {
     const { route, principal, scope } = call;
@@ -305,6 +334,7 @@ export class RequestPipeline implements NestInterceptor {
       member,
       audit,
       scopes: scope === null ? call.scopes : null,
+      afterCommit: (callback) => call.commits.add(callback),
     };
     call.setContext(context);
     const value: unknown = await lastValueFrom(call.next.handle(), { defaultValue: undefined });

@@ -234,7 +234,11 @@ interface Place {
   readonly own: Envs;
   /** Those of its service; `'all'` when there is none to set a limit. */
   readonly home: Envs;
-  /** The list was missing (`null`) and is taken over from the service; read once, together with the list itself. */
+  /**
+   * The list was missing (`null`) and is taken over from the service; read once, together with the list itself.
+   * For a rule a null list is not taken over from anything: it means every environment (`own: 'all'`), so `inherited` only says
+   * that the list was null.
+   */
   readonly inherited: boolean;
   /** An incident that says it has no service. */
   readonly alone: boolean;

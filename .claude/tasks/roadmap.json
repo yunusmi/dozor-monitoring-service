@@ -7516,7 +7516,7 @@
         "apps/worker/README.md",
         "apps/worker/src/incidents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a running worker fires due escalation timers",
         "shutdown stops the timer before the databases close",
@@ -7775,7 +7775,9 @@
         "apps/worker/src/escalation/timer.ts",
         "apps/worker/src/notifier/core/payload.ts",
         "apps/worker/src/notifier/core/fanout.ts",
-        "apps/worker/src/incidents/notifications.ts"
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/notifier/core/README.md",
+        "apps/worker/src/notifier/core/fanout.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -7987,15 +7989,15 @@
         "apps/worker/src/checks/heartbeat/evaluate.ts",
         "apps/worker/src/checks/heartbeat/evaluate.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
         "unit test with a ping just after fire L and a /fail 10 s later"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: the lastFire+1 bump also fires for a stale /fail older than lastFire (new early round after an old fail); the dedup test cannot fail without the fix; pin exact L+1 and add the next-grid boundary",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:29.967Z"
     },

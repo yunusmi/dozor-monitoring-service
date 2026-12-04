@@ -80,7 +80,7 @@ module.exports = migration(__filename, {
        opened_round_at ${TIME},
        closed_round_at ${TIME},
        escalation_policy_snapshot jsonb NOT NULL CONSTRAINT incidents_escalation_policy_snapshot_check
-         CHECK (octet_length(escalation_policy_snapshot::text) <= 65536),
+         CHECK (jsonb_typeof(escalation_policy_snapshot) = 'object' AND octet_length(escalation_policy_snapshot::text) <= 65536),
        escalation_plan_base integer NOT NULL DEFAULT 0 CONSTRAINT incidents_escalation_plan_base_check CHECK (escalation_plan_base >= 0),
        ai_summary jsonb CONSTRAINT incidents_ai_summary_check CHECK (octet_length(ai_summary::text) <= 1048576),
        ${pkey('incidents')},

@@ -8,6 +8,16 @@ const pkey = (table) => `CONSTRAINT ${table}_pkey PRIMARY KEY (org_id, id)`;
 const json = (column, type, max) => `jsonb_typeof(${column}) = '${type}' AND octet_length(${column}::text) <= ${max}`;
 const EVENTS = "'warning', 'critical', 'escalation', 'recovery', 'digest'";
 const CHANNEL_TYPES = "'telegram', 'email', 'webhook', 'push'";
+/**
+ * A key at any depth whose name speaks of a secret holds a reference, never a value: either the reference object itself,
+ * `{"secret": "<name>"}` and nothing else, or the `secret` string inside one. A `secret` key at the top level is refused apart.
+ * A second line behind the contracts (SecretRef), which are the real guard: a value under an innocent key passes here.
+ */
+const SECRET_KEYS = 'secret|token|password|hmac|api_?key|authorization';
+const SECRET_VALUE =
+  `$.** ? (@.type() == "object").keyvalue() ? (@.key like_regex "${SECRET_KEYS}" flag "i" && !(` +
+  '(@.key == "secret" && @.value.type() == "string") || ' +
+  '(@.value.type() == "object" && @.value.secret.type() == "string" && !exists(@.value.keyvalue() ? (@.key != "secret")))))';
 /** Rows of an account: the account itself, and every company the person is a member of reads them (the notifier works per company). */
 const accountPolicies = (table) =>
   `${rls(table)}
@@ -16,14 +26,14 @@ const accountPolicies = (table) =>
 
 module.exports = migration(__filename, {
   up: [
-    // A secret of a channel (bot token, HMAC key) is a reference to `secrets`, never a value: config has no key that holds one.
+    // A secret of a channel (bot token, HMAC key) is a reference to `secrets`, never a value (SECRET_VALUE above).
     `CREATE TABLE public.notification_channels (
        ${orgId('notification_channels')},
        id uuid NOT NULL,
        type text NOT NULL CONSTRAINT notification_channels_type_check CHECK (type IN (${CHANNEL_TYPES})),
        name text NOT NULL CONSTRAINT notification_channels_name_check CHECK (${label('name', 120)}),
        config jsonb NOT NULL CONSTRAINT notification_channels_config_check
-         CHECK (${json('config', 'object', 65536)} AND NOT config ?| ARRAY['token', 'secret', 'password']),
+         CHECK (${json('config', 'object', 65536)} AND NOT config ? 'secret' AND NOT config @? '${SECRET_VALUE}'),
        enabled boolean NOT NULL DEFAULT true,
        created_at ${NOW},
        updated_at ${NOW},

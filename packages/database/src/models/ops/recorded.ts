@@ -142,12 +142,15 @@ export const recorded: Recorded = {
   },
   "functions": {
     "public.check_layer_members()": "b925203d1ce6a99dbfb683c4808541ce4d940d1ea6ca2ee14bf9cc10b5eaf24b",
+    "public.check_round_verdict_once()": "b13504a13087dc20b280a1c772abd41462e12dfdd10b09759e690178b09fade7",
     "public.check_service_ids()": "69c090ec3863483d8b7492b61ce69ab598867fe2816328e499b7e132b8026212",
-    "public.check_subscriber_components()": "026fc759f2d0ce96368c0ff7c970fde58b50911e795d5bc15b820d2d08d2b9a8"
+    "public.check_subscriber_components()": "026fc759f2d0ce96368c0ff7c970fde58b50911e795d5bc15b820d2d08d2b9a8",
+    "public.reset_domain_verification()": "f08de7f756c2c21a4894bbae505e2656b8ad6847b01fb34aef2ba44b26a98cdf"
   },
   "triggers": {
     "check_results.ts_cagg_invalidation_trigger": "CREATE TRIGGER ts_cagg_invalidation_trigger AFTER INSERT OR DELETE OR UPDATE ON public.check_results FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.continuous_agg_invalidation_trigger(N)",
     "check_results.ts_insert_blocker": "CREATE TRIGGER ts_insert_blocker BEFORE INSERT ON public.check_results FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.insert_blocker()",
+    "check_rounds.check_rounds_verdict_once": "CREATE TRIGGER check_rounds_verdict_once BEFORE UPDATE OF verdict ON public.check_rounds FOR EACH ROW EXECUTE FUNCTION check_round_verdict_once()",
     "escalation_policies.escalation_policies_touch": "CREATE TRIGGER escalation_policies_touch BEFORE UPDATE ON public.escalation_policies FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "maintenance_windows.maintenance_windows_refs": "CREATE TRIGGER maintenance_windows_refs BEFORE INSERT OR UPDATE OF org_id, service_ids ON public.maintenance_windows FOR EACH ROW EXECUTE FUNCTION check_service_ids()",
     "message_templates.message_templates_touch": "CREATE TRIGGER message_templates_touch BEFORE UPDATE ON public.message_templates FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
@@ -158,6 +161,7 @@ export const recorded: Recorded = {
     "slos.slos_refs": "CREATE TRIGGER slos_refs BEFORE INSERT OR UPDATE OF org_id, service_ids ON public.slos FOR EACH ROW EXECUTE FUNCTION check_service_ids()",
     "slos.slos_touch": "CREATE TRIGGER slos_touch BEFORE UPDATE ON public.slos FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "status_components.status_components_refs": "CREATE TRIGGER status_components_refs BEFORE INSERT OR UPDATE OF org_id, service_ids ON public.status_components FOR EACH ROW EXECUTE FUNCTION check_service_ids()",
+    "status_pages.status_pages_domain": "CREATE TRIGGER status_pages_domain BEFORE UPDATE OF custom_domain ON public.status_pages FOR EACH ROW EXECUTE FUNCTION reset_domain_verification()",
     "status_pages.status_pages_touch": "CREATE TRIGGER status_pages_touch BEFORE UPDATE ON public.status_pages FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "subscribers.subscribers_refs": "CREATE TRIGGER subscribers_refs BEFORE INSERT OR UPDATE OF org_id, page_id, component_ids ON public.subscribers FOR EACH ROW EXECUTE FUNCTION check_subscriber_components()",
     "user_rules.user_rules_touch": "CREATE TRIGGER user_rules_touch BEFORE UPDATE ON public.user_rules FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
@@ -174,9 +178,10 @@ export const recorded: Recorded = {
 };
 
 export const migrations: Readonly<Record<string, string>> = {
-  "0002-01-results.cjs": "755e391f879a0583e22adb7248cac3e0b7dd37cf48f4834e687abecda1207bf5",
+  "0002-01-results.cjs": "98b6226a09ddc482a0b2dd9223027782190da6ff350909018d87747e1792f83d",
   "0002-02-oncall.cjs": "3c9b902470ea78fcd1d9e740451a3c6104fd25304e6afb384f42bc0c1491665d",
-  "0002-03-incidents.cjs": "8ceaabf01429267dc602358f71a324e439f70738db6de7f5100c9b38a625a96d",
-  "0002-04-notifications.cjs": "cd3cdd8b0b0443309c75075d2d081d2786b9051b804dc93f318346e4e1eb3c78",
-  "0002-05-pages.cjs": "8e8db413b5f32572991869841cfc174471ba29d981042619825e758728a73f4c"
+  "0002-03-incidents.cjs": "b98fda68c707796aa988111d6e7a8a1161d7e4511ee7e569b173e1fda527bbcf",
+  "0002-04-notifications.cjs": "6ab05f4aa9622b8c44d5a80a46bda9d613a86dd7f578cc54d58ff15a17753c82",
+  "0002-05-pages.cjs": "c3a63329ff7aa555c561fd167be35ddf57d67eb1d0755941dc6a4826366a1800",
+  "0002-06-environments.cjs": "3f5d8f0973f8c0f87a511052ff45df49c14692c2b4727a9bd7b525ffddf08d76"
 };

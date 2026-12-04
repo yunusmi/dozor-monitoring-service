@@ -204,6 +204,16 @@ beforeAll(() => {
   writeFileSync(path.join(database, 'src', 'models', 'extra', 'area.ts'), AREA);
 });
 
+/**
+ * The teardown is relaxed on purpose, and still cannot end green on a broken slot:
+ * - the migration 9000 is known only to the copy, so it is taken back there, with the sequelize-cli of the copy, at most twice and only
+ *   while `db:migrate:status` still lists it as up. The result of those undo runs is not asserted: a test above may have stopped before 9000
+ *   was applied, or after a half run, and the teardown must still clean up the copy and the slots;
+ * - the junctions go first (rmdirSync, never recursive), then the copy, so nothing behind them is ever deleted;
+ * - then the package resets each slot with its own migrations (undoAll, then db:migrate, both through cliOk). If 9000 were still applied,
+ *   the package could not undo it (the file is not in its migrations), cliOk throws and the run is red: a slot is never left with an
+ *   unknown migration silently. Any later run resets the slots again in its global setup.
+ */
 afterAll(() => {
   // The migration 9000 is known only to the copy, and it is the last one: take it back there, the package does the rest.
   const extraApplied = new RegExp(`^up ${EXTRA_MIGRATION.replace('.', '[.]')}`, 'm');

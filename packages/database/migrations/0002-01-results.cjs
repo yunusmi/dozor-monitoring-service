@@ -49,7 +49,9 @@ module.exports = migration(__filename, {
      GRANT SELECT, INSERT (org_id, check_id, due_at), UPDATE (due_at) ON public.check_due TO dozor_system;`,
 
     // A round is one scheduled run of a check in one environment (core/incidents Round). The verdict is written once, in the same
-    // transaction as the cursor; null while the round is not decided.
+    // transaction as the cursor; null while the round is not decided. A decided verdict never changes (check_round_verdict_once), on top of
+    // the compare-and-set of the engine. The deadline sweep of the worker (dozor_system) finds the undecided rounds past their deadline in
+    // all companies by check_rounds_deadline_idx; it reads the keys of a round, never what was expected.
     `CREATE TABLE public.check_rounds (
        ${orgId('check_rounds')},
        check_id uuid NOT NULL,
@@ -65,10 +67,23 @@ module.exports = migration(__filename, {
        CONSTRAINT check_rounds_deadline_check CHECK (deadline_at >= at)
      );
      CREATE INDEX check_rounds_env_idx ON public.check_rounds (org_id, env_id);
+     CREATE INDEX check_rounds_deadline_idx ON public.check_rounds (deadline_at) WHERE verdict IS NULL;
+     CREATE FUNCTION public.check_round_verdict_once() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+     BEGIN
+       IF OLD.verdict IS NOT NULL AND NEW.verdict IS DISTINCT FROM OLD.verdict THEN
+         RAISE EXCEPTION USING ERRCODE = 'check_violation', MESSAGE = 'the verdict of a round is written once', TABLE = 'check_rounds',
+           CONSTRAINT = 'check_rounds_verdict_once';
+       END IF;
+       RETURN NEW;
+     END $fn$;
+     REVOKE ALL ON FUNCTION public.check_round_verdict_once() FROM PUBLIC;
+     CREATE TRIGGER check_rounds_verdict_once BEFORE UPDATE OF verdict ON public.check_rounds
+       FOR EACH ROW EXECUTE FUNCTION public.check_round_verdict_once();
      ${rls('check_rounds')}
      ${tenantPolicy('check_rounds')}
      GRANT SELECT, INSERT (org_id, check_id, env_id, at, deadline_at, expected, verdict), UPDATE (verdict), DELETE
-       ON public.check_rounds TO dozor_app;`,
+       ON public.check_rounds TO dozor_app;
+     GRANT SELECT (org_id, check_id, env_id, at, deadline_at, verdict) ON public.check_rounds TO dozor_system;`,
 
     // The newest decided round of a check in an environment (core/incidents RoundCursor.lastRoundAt), moved by compare-and-set.
     `CREATE TABLE public.round_cursors (
@@ -150,6 +165,7 @@ module.exports = migration(__filename, {
      DROP MATERIALIZED VIEW public.check_results_1h;
      DROP MATERIALIZED VIEW public.check_results_1m;
      DROP TABLE public.check_results;
-     DROP TABLE public.heartbeat_runs, public.round_cursors, public.check_rounds, public.check_due;`,
+     DROP TABLE public.heartbeat_runs, public.round_cursors, public.check_rounds, public.check_due;
+     DROP FUNCTION public.check_round_verdict_once();`,
   ],
 });

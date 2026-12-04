@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { PolicySnapshot, Target } from '@dozor/core/oncall';
 import type { Sequelize } from 'sequelize';
 import type { Area, CompanyIds, Query } from '../../client/area.ts';
 import { uuidv7 } from '../../client/uuid.ts';
@@ -9,6 +10,28 @@ import { insertResults } from './results.ts';
 import { COLUMN_VALUES, FILLED_BY_DATABASE } from './values.ts';
 
 const json = (value: unknown): string => JSON.stringify(value);
+
+/** A copy of a policy as core/oncall snapshotPolicy makes it when an incident opens (Q-56 A): one level, its targets, the pause (Q-19). */
+export const policySnapshot = (policyId: string, targets: readonly Target[], repeatPauseMin = 15): PolicySnapshot => ({
+  policyId,
+  version: 1,
+  repeatTimes: 1,
+  repeatPauseMin,
+  levels: [{ delayMin: 0, targets }],
+});
+
+/**
+ * What an incident stores when no policy matches it: when nobody is on call the alert goes to the company admins (Q-40), so the copy is
+ * one level with the admins as targets, under the fixed id `admins`; policy_id stays null. The column is never empty: core/oncall
+ * readSnapshot refuses `{}`. A proposal of T-023 for T-050, which builds it.
+ */
+export const adminsSnapshot = (adminIds: readonly string[]): PolicySnapshot => ({
+  policyId: 'admins',
+  version: 0,
+  repeatTimes: 0,
+  repeatPauseMin: 15,
+  levels: [{ delayMin: 0, targets: adminIds.map((userId): Target => ({ type: 'user', userId })) }],
+});
 
 /** At least one row in every tenant table of the area, for the isolation and model tests. Small and bounded. */
 async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
@@ -59,7 +82,7 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
     orgId,
     uuidv7(),
     policyId,
-    json([{ type: 'schedule', id: scheduleId, layer: 'primary' }]),
+    json([{ type: 'schedule', scheduleId, layer: 'primary' }]),
   ]);
   await run(`INSERT INTO policy_bindings (org_id, id, policy_id, service_id, check_kind, severity) VALUES ($1, $2, $3, $4, 'http', 'critical')`, [
     orgId,
@@ -74,13 +97,13 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
     `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, title, started_at, policy_id,
        escalation_policy_snapshot, escalation_plan_base, opened_round_at, escalate_at, last_step_at, last_notified_at)
      VALUES ($1, $2, 1, 'check', $3, $4, $5, 'critical', 'gateway is down', $6, $7, $9, 0, $6, $8, $6, $6)`,
-    [orgId, incidentId, envId, checkId, serviceId, now, policyId, later, json({ id: policyId, version: 1, repeatTimes: 1, levels: [{ delayMin: 5, targets: [] }] })],
+    [orgId, incidentId, envId, checkId, serviceId, now, policyId, later, json(policySnapshot(policyId, [{ type: 'schedule', scheduleId, layer: 'primary' }], 5))],
   );
   await run(
     `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, title, started_at, status, acked_at, acked_by,
        escalation_policy_snapshot)
-     VALUES ($1, $2, 2, 'agent_offline', $3, $4, 'warning', 'agent-1 is offline', $5, 'acknowledged', $5, $6, '{}')`,
-    [orgId, uuidv7(), envId, agentId, now, userId],
+     VALUES ($1, $2, 2, 'agent_offline', $3, $4, 'warning', 'agent-1 is offline', $5, 'acknowledged', $5, $6, $7)`,
+    [orgId, uuidv7(), envId, agentId, now, userId, json(adminsSnapshot([userId]))],
   );
   await run(
     `INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at, count, wake) VALUES ($1, $2, $3, $4, $4, 1, 'owed')`,
@@ -114,7 +137,7 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
   await run(`INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'telegram', 'On call', $3)`, [
     orgId,
     channelId,
-    json({ chat_id: '-100123' }),
+    json({ chat_id: '-100123', bot_token: { secret: 'telegram-bot' } }),
   ]);
   await run(`INSERT INTO routes (org_id, event, channel_id) VALUES ($1, 'critical', $2)`, [orgId, channelId]);
   await run(`INSERT INTO message_templates (org_id, event, channel, body) VALUES ($1, 'critical', 'telegram', 'Down: {{title}}')`, [orgId]);

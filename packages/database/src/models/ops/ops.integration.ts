@@ -19,6 +19,7 @@ import {
 } from '../../client/integration/support.ts';
 import { uuidv7 } from '../../client/uuid.ts';
 import { RESULT_VIEWS } from './access.ts';
+import { adminsSnapshot, policySnapshot } from './area.ts';
 import { TIMESCALE_PUBLIC_READ } from './timescale-public.ts';
 
 let db: App;
@@ -46,6 +47,16 @@ const tryIn = (orgId: string, sql: string, values: unknown[] = []): Promise<stri
 /** One statement through the product client, committed. */
 const commit = (orgId: string, sql: string, values: unknown[] = []): Promise<unknown> => db.tenant(orgId, ({ query }) => query(sql, values));
 const rows = async <T extends object>(client: pg.Client, sql: string, values: unknown[] = []): Promise<T[]> => (await client.query<T>(sql, values)).rows;
+/** The plan of a query when a sequential scan is not an option: an index that cannot serve it does not appear. Rolled back. */
+async function planOf(client: pg.Client, sql: string): Promise<string> {
+  await client.query('BEGIN');
+  try {
+    await client.query('SET LOCAL enable_seqscan = off');
+    return (await rows<{ 'QUERY PLAN': string }>(client, `EXPLAIN ${sql}`)).map((r) => r['QUERY PLAN']).join('\n');
+  } finally {
+    await client.query('ROLLBACK');
+  }
+}
 
 // ---- real privileges -------------------------------------------------------------------------------------------------------------
 
@@ -348,11 +359,57 @@ describe('the scheduler and the outbox relay (dozor_system)', () => {
       );
       expect(due.map((r) => r.org_id).sort()).toEqual([a.orgId, b.orgId].sort());
       expect(await stateOf(() => system.query('SELECT title FROM public.incidents LIMIT 1'))).toBe('42501');
-      const plan = await rows<{ 'QUERY PLAN': string }>(system, `EXPLAIN SELECT id FROM public.incidents WHERE escalate_at < now() AND status <> 'resolved'`);
-      expect(plan.map((r) => r['QUERY PLAN']).join('\n')).toMatch(/incidents_escalate_at_idx|Seq Scan/);
+      expect(await planOf(system, `SELECT id FROM public.incidents WHERE escalate_at < now() AND status <> 'resolved'`)).toMatch(/incidents_escalate_at_idx/);
     });
     const indexes = await rows<{ def: string }>(owner, `SELECT pg_get_indexdef('public.incidents_escalate_at_idx'::regclass) AS def`);
     expect(indexes[0]?.def).toMatch(/\(escalate_at\) WHERE \(\(escalate_at IS NOT NULL\) AND \(status <> 'resolved'::text\)\)/);
+  });
+
+  it('the deadline sweep reads the undecided rounds of all companies by their deadline, never what was expected, and writes nothing', async () => {
+    const at = new Date(Date.now() - 120_000);
+    const deadline = new Date(Date.now() - 60_000);
+    for (const c of [a, b]) {
+      await commit(c.orgId, `INSERT INTO check_rounds (org_id, check_id, env_id, at, deadline_at, expected) VALUES ($1, $2, $3, $4, $5, '[]')`, [
+        c.orgId,
+        c.checkId,
+        c.envId,
+        at,
+        deadline,
+      ]);
+    }
+    await withClient('dozor_system', async (system) => {
+      const late = await rows<{ org_id: string }>(
+        system,
+        `SELECT org_id FROM public.check_rounds WHERE verdict IS NULL AND deadline_at < now() AND at = $1 AND org_id = ANY ($2)`,
+        [at, [a.orgId, b.orgId]],
+      );
+      expect(late.map((r) => r.org_id).sort()).toEqual([a.orgId, b.orgId].sort());
+      expect(await planOf(system, 'SELECT org_id, check_id, env_id, at FROM public.check_rounds WHERE verdict IS NULL AND deadline_at < now()')).toMatch(
+        /check_rounds_deadline_idx/,
+      );
+      expect(await stateOf(() => system.query('SELECT expected FROM public.check_rounds LIMIT 1'))).toBe('42501');
+      expect(await stateOf(() => system.query(`UPDATE public.check_rounds SET verdict = 'blind'`))).toBe('42501');
+    });
+    const indexes = await rows<{ def: string }>(owner, `SELECT pg_get_indexdef('public.check_rounds_deadline_idx'::regclass) AS def`);
+    expect(indexes[0]?.def).toMatch(/\(deadline_at\) WHERE \(verdict IS NULL\)$/);
+  });
+
+  it('the verdict of a round is written once (check_rounds_verdict_once)', async () => {
+    const at = new Date(Date.now() - 300_000);
+    await commit(a.orgId, `INSERT INTO check_rounds (org_id, check_id, env_id, at, deadline_at, expected) VALUES ($1, $2, $3, $4, $4, '[]')`, [
+      a.orgId,
+      a.checkId,
+      a.otherEnvId,
+      at,
+    ]);
+    const verdict = (value: string | null): Promise<string | null> =>
+      tryIn(a.orgId, 'UPDATE public.check_rounds SET verdict = $1 WHERE env_id = $2 AND at = $3', [value, a.otherEnvId, at]);
+    expect(await verdict('fail')).toBeNull();
+    await commit(a.orgId, `UPDATE check_rounds SET verdict = 'fail' WHERE env_id = $1 AND at = $2`, [a.otherEnvId, at]);
+    expect(await verdict('fail')).toBeNull();
+    expect(await verdict('ok')).toBe('23514');
+    expect(await verdict(null)).toBe('23514');
+    expect(await tryIn(a.orgId, `UPDATE public.check_rounds SET deadline_at = deadline_at WHERE env_id = $1`, [a.otherEnvId])).toBe('42501');
   });
 
   it('a new outbox row has no next_retry_at and the app cannot write the delivery state; the relay moves it', async () => {
@@ -402,7 +459,7 @@ describe('incidents', () => {
       severity: 'critical',
       title: 'x',
       started_at: new Date(),
-      escalation_policy_snapshot: JSON.stringify({ id: uuidv7(), version: 3, repeatTimes: 0, levels: [] }),
+      escalation_policy_snapshot: JSON.stringify(policySnapshot(uuidv7(), [{ type: 'user', userId: c.owner.userId }])),
       ...extra,
     };
     const columns = Object.keys(row);
@@ -446,12 +503,16 @@ describe('incidents', () => {
       c.orgId,
       `INSERT INTO incidents (org_id, id, number, kind, env_id, severity, title, started_at, status, resolved_at, escalation_policy_snapshot)
        VALUES ($1, $2, 42, 'check', $3, 'warning', 'manual', now(), 'resolved', now(), $4)`,
-      [c.orgId, uuidv7(), c.otherEnvId, JSON.stringify({ id: uuidv7(), version: 3, repeatTimes: 0, levels: [] })],
+      [c.orgId, uuidv7(), c.otherEnvId, JSON.stringify(adminsSnapshot([c.owner.userId]))],
     );
     const [made] = await db.tenant(c.orgId, ({ query }) => query('SELECT escalation_plan_base, escalation_policy_snapshot FROM incidents WHERE number = 42'));
-    expect(made).toMatchObject({ escalation_plan_base: 0, escalation_policy_snapshot: { version: 3, levels: [] } });
+    expect(made).toEqual({ escalation_plan_base: 0, escalation_policy_snapshot: adminsSnapshot([c.owner.userId]) });
     expect(await open(c, 38, { ...resolved, escalation_policy_snapshot: null })).toBe('23502');
     expect(await open(c, 39, { ...resolved, escalation_policy_snapshot: JSON.stringify({ levels: ['x'.repeat(65_536)] }) })).toBe('23514');
+    // Only an object: a list, a string or a JSON null is no copy of a policy.
+    for (const [n, copy] of [[43, '[]'], [44, '"admins"'], [45, 'null'], [46, '1']] as const) {
+      expect(await open(c, n, { ...resolved, escalation_policy_snapshot: copy }), copy).toBe('23514');
+    }
     expect(await open(c, 40, { ...resolved, escalation_plan_base: -1 })).toBe('23514');
     expect(await open(c, 41, { ...resolved, escalation_plan_base: 4 })).toBeNull();
     // Copied at the opening: the app cannot change it afterwards, only the plan base.
@@ -474,7 +535,7 @@ describe('on-call', () => {
     return inOrg(c.orgId, () => stateOf(() => app.query(`INSERT INTO public.schedules (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(row))));
   };
 
-  it('the anchor date falls on the handoff day, ISO 1..7 (Q-32); one person in both layers is refused by default (Q-40)', async () => {
+  it('the anchor date falls on the handoff day, ISO 1..7 (Q-32); same_person_both_layers is a flag, false by default (Q-40)', async () => {
     expect(await schedule(a, {})).toBeNull();
     expect(await schedule(a, { handoff_dow: 7, anchor_date: '2026-01-11' })).toBeNull();
     expect(await schedule(a, { anchor_date: '2026-01-06' })).toBe('23514');
@@ -606,5 +667,106 @@ describe('lists of ids, lookups', () => {
       expect((await app.query(`UPDATE public.status_pages SET name = 'x'`)).rowCount).toBe(0);
       expect((await rows(app, 'SELECT 1 FROM public.status_components')).length).toBe(0);
     });
+  });
+
+  it('a verification belongs to its domain: another domain is unverified unless the same change verifies it (status_pages_domain)', async () => {
+    const claimer = await createCompany(db);
+    const realOwner = await createCompany(db);
+    const own = `a-${uuidv7().slice(-12)}.example.com`;
+    const victim = `status-${uuidv7().slice(-12)}.victim.example`;
+    const page = async (c: Company): Promise<Record<string, unknown> | undefined> =>
+      (await db.tenant(c.orgId, ({ query }) => query('SELECT custom_domain, domain_verified_at FROM status_pages')))[0];
+    const visible = (key: string): Promise<string[]> =>
+      asContext(app, { 'app.lookup_public': key }, async () => (await rows<{ org_id: string }>(app, 'SELECT org_id FROM public.status_pages')).map((r) => r.org_id));
+
+    // The claimer verifies its own domain, then switches the page to a domain of somebody else: the page is unverified again.
+    await commit(claimer.orgId, 'UPDATE status_pages SET custom_domain = $1, domain_verified_at = now()', [own]);
+    expect((await page(claimer))?.['domain_verified_at']).toBeInstanceOf(Date);
+    await commit(claimer.orgId, 'UPDATE status_pages SET custom_domain = $1', [victim]);
+    expect(await page(claimer)).toEqual({ custom_domain: victim, domain_verified_at: null });
+    expect(await visible(victim)).toEqual([]);
+    expect(await visible(own)).toEqual([]);
+    // The real owner of the domain claims and verifies it; the page of the claimer stays unverified and blocks nothing.
+    await commit(realOwner.orgId, 'UPDATE status_pages SET custom_domain = $1', [victim]);
+    await commit(realOwner.orgId, 'UPDATE status_pages SET domain_verified_at = now()');
+    expect(await visible(victim)).toEqual([realOwner.orgId]);
+    // Repeating the old time is no new verification; a change of both columns keeps the new one; other changes keep it too.
+    const when = new Date(Date.now() - 1_000);
+    await commit(claimer.orgId, 'UPDATE status_pages SET custom_domain = $1, domain_verified_at = $2', [own, when]);
+    expect(await page(claimer)).toEqual({ custom_domain: own, domain_verified_at: when });
+    await commit(claimer.orgId, `UPDATE status_pages SET name = 'Renamed', custom_domain = custom_domain`);
+    expect(await page(claimer)).toEqual({ custom_domain: own, domain_verified_at: when });
+    await commit(claimer.orgId, 'UPDATE status_pages SET custom_domain = $1, domain_verified_at = domain_verified_at', [`b-${own}`]);
+    expect(await page(claimer)).toEqual({ custom_domain: `b-${own}`, domain_verified_at: null });
+    await commit(claimer.orgId, 'UPDATE status_pages SET custom_domain = NULL');
+    expect(await page(claimer)).toEqual({ custom_domain: null, domain_verified_at: null });
+  });
+});
+
+describe('notification channels', () => {
+  it('a config holds references to secrets at any depth, never a value', async () => {
+    const config = (value: unknown): Promise<string | null> =>
+      tryIn(a.orgId, `INSERT INTO public.notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'webhook', 'W', $3)`, [
+        a.orgId,
+        uuidv7(),
+        JSON.stringify(value),
+      ]);
+    const good = [
+      { url: 'https://hooks.example.com/x' },
+      { url: 'https://hooks.example.com/x', hmac_secret: { secret: 'hook-key' } },
+      { chat_id: '-100', topic_id: 3, bot_token: { secret: 'telegram-bot' } },
+      { addresses: ['ops@example.invalid'] },
+    ];
+    for (const value of good) expect(await config(value), JSON.stringify(value)).toBeNull();
+    const bad = [
+      { token: 'x' },
+      { secret: 'x' },
+      { bot_token: '123:abc' },
+      { bot_token: null },
+      { bot_token: { secret: 5 } },
+      { hmac_secret: { value: 'x' } },
+      { hmac_secret: { secret: 'hook-key', value: 'x' } },
+      { headers: { Authorization: 'Bearer x' } },
+      { auth: { apiKey: 'x' } },
+      { auth: { API_KEY: 'x' } },
+      { list: [{ password: 'x' }] },
+      { a: { b: { c: { client_secret: 'x' } } } },
+      { hmac: 5 },
+    ];
+    for (const value of bad) expect(await config(value), JSON.stringify(value)).toBe('23514');
+  });
+});
+
+describe('archived environments (Q-65)', () => {
+  it('the app archives and restores, the scheduler and the janitor read only the time, the janitor by environments_archived_at_idx', async () => {
+    const c = await createCompany(db);
+    const live = async (): Promise<unknown[]> =>
+      (await db.tenant(c.orgId, ({ query }) => query('SELECT id FROM environments WHERE archived_at IS NULL ORDER BY id'))).map((r) => r['id']);
+    const archived = (): Promise<string[]> =>
+      withClient('dozor_system', async (system) =>
+        (await rows<{ id: string }>(system, 'SELECT id FROM public.environments WHERE archived_at IS NOT NULL AND org_id = $1', [c.orgId])).map((r) => r.id),
+      );
+    await commit(c.orgId, 'UPDATE environments SET archived_at = now() WHERE id = $1', [c.otherEnvId]);
+    expect(await live()).toEqual([c.envId]);
+    expect(await archived()).toEqual([c.otherEnvId]);
+    await withClient('dozor_system', async (system) => {
+      expect(await planOf(system, `SELECT org_id, id FROM public.environments WHERE archived_at < now() - interval '30 days'`)).toMatch(
+        /environments_archived_at_idx/,
+      );
+      expect(await stateOf(() => system.query('SELECT name FROM public.environments LIMIT 1'))).toBe('42501');
+      expect(await stateOf(() => system.query('UPDATE public.environments SET archived_at = NULL'))).toBe('42501');
+    });
+    await commit(c.orgId, 'UPDATE environments SET archived_at = NULL WHERE id = $1', [c.otherEnvId]);
+    expect(await archived()).toEqual([]);
+    expect((await live()).length).toBe(2);
+    // A new environment is never archived: the app cannot insert the time.
+    expect(
+      await tryIn(c.orgId, `INSERT INTO public.environments (org_id, id, name, key, oncall_enabled, archived_at) VALUES ($1, $2, 'Z', 'z', false, now())`, [
+        c.orgId,
+        uuidv7(),
+      ]),
+    ).toBe('42501');
+    const indexes = await rows<{ def: string }>(owner, `SELECT pg_get_indexdef('public.environments_archived_at_idx'::regclass) AS def`);
+    expect(indexes[0]?.def).toMatch(/\(archived_at\) WHERE \(archived_at IS NOT NULL\)$/);
   });
 });

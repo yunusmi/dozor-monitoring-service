@@ -3,7 +3,7 @@
 import type { EscalationWait, EventType, IncidentKind, IncidentStatus } from '@dozor/core/incidents';
 import type { RoundVerdict, RunOutcome } from '@dozor/core/incidents';
 import type { OutboxStatus } from '@dozor/core/notify';
-import type { LayerKind, SwapStatus } from '@dozor/core/oncall';
+import { type LayerKind, MAX_SNAPSHOT_JSON_BYTES, readSnapshot, snapshotBytes, type SwapStatus } from '@dozor/core/oncall';
 import * as common from '@dozor/contracts/common';
 import { DEPLOY_SOURCES as CONTRACT_DEPLOY_SOURCES } from '@dozor/contracts/deploys';
 import { INCIDENT_EVENT_TYPES, POSTMORTEM_STATUSES as CONTRACT_POSTMORTEM } from '@dozor/contracts/incidents';
@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { EXTENSION_FUNCTIONS } from '../../client/extension-functions.ts';
 import { statementProblem } from '../../client/sql-guard.ts';
 import { access, RESULT_VIEWS } from './access.ts';
+import { adminsSnapshot, policySnapshot } from './area.ts';
 import { toCoreOutboxMessage } from './notifications.ts';
 import { toCoreOverride, toCoreSwap } from './oncall.ts';
 import { MAX_RESULTS_PER_INSERT, type NewResult, resultsInsert } from './results.ts';
@@ -99,6 +100,20 @@ describe('a bulk insert of results', () => {
 
 describe('rows for core', () => {
   const at = (iso: string): Date => new Date(iso);
+
+  it('the policy copies of the fixture are what core/oncall readSnapshot accepts, within the bound of the column (Q-56 A)', () => {
+    const copies = [
+      policySnapshot('0190a0b1-7c2d-7e3f-8a4b-5c6d7e8f9a0b', [{ type: 'schedule', scheduleId: '0190a0b1-7c2d-7e3f-8a4b-5c6d7e8f9a0c', layer: 'primary' }], 5),
+      adminsSnapshot(['0190a0b1-7c2d-7e3f-8a4b-5c6d7e8f9a0d', '0190a0b1-7c2d-7e3f-8a4b-5c6d7e8f9a0e']),
+    ];
+    for (const copy of copies) {
+      expect(readSnapshot(JSON.parse(JSON.stringify(copy)))).toEqual(copy);
+      expect(snapshotBytes(copy)).toBeLessThanOrEqual(MAX_SNAPSHOT_JSON_BYTES);
+    }
+    // The column takes 65536 bytes of jsonb text, the bound of core.
+    expect(MAX_SNAPSHOT_JSON_BYTES).toBe(65_536);
+    expect(() => readSnapshot({})).toThrow();
+  });
 
   it('an override reaches core/oncall with integer epoch milliseconds, without a creator who left', () => {
     const row = { id: 'o1', kind: 'swap' as const, createdAt: at('2026-01-01T00:00:00.123Z'), userId: 'u1', startsAt: at('2026-01-02T00:00:00Z'), endsAt: at('2026-01-03T00:00:00Z') };

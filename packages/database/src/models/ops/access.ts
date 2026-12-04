@@ -66,7 +66,10 @@ export const access: AreaAccess = {
   tables: {
     // ---- results and rounds ----
     check_due: tenant(siu(['org_id', 'check_id', 'due_at'], ['due_at']), { select: 'all', insert: ['org_id', 'check_id', 'due_at'], update: ['due_at'] }),
-    check_rounds: tenant(siud(['org_id', 'check_id', 'env_id', 'at', 'deadline_at', 'expected', 'verdict'], ['verdict'])),
+    // The deadline sweep (dozor_system) reads the keys of undecided rounds of all companies, never what was expected.
+    check_rounds: tenant(siud(['org_id', 'check_id', 'env_id', 'at', 'deadline_at', 'expected', 'verdict'], ['verdict']), {
+      select: ['org_id', 'check_id', 'env_id', 'at', 'deadline_at', 'verdict'],
+    }),
     round_cursors: tenant(siud(['org_id', 'check_id', 'env_id', 'last_round_at'], ['last_round_at'])),
     heartbeat_runs: tenant(sid(['org_id', 'id', 'check_id', 'event'])),
     check_results: { policies: {}, app: {}, system: {} },
@@ -165,7 +168,13 @@ export const access: AreaAccess = {
     status_pages_slug_key: 'public address of a status page',
     status_pages_custom_domain_key: 'a verified domain belongs to one page; an unverified claim blocks nobody',
   },
-  functions: ['public.check_layer_members()', 'public.check_service_ids()', 'public.check_subscriber_components()'],
+  functions: [
+    'public.check_round_verdict_once()',
+    'public.check_layer_members()',
+    'public.check_service_ids()',
+    'public.check_subscriber_components()',
+    'public.reset_domain_verification()',
+  ],
   // Chunks, compressed chunks, materialization tables and the partial and direct views of the aggregates. No grant at all is declared
   // there: any grant in this schema is red.
   otherSchemas: ['_timescaledb_internal'],

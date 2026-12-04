@@ -12,8 +12,9 @@ const DOMAIN = "'^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$'";
 module.exports = migration(__filename, {
   up: [
     // The public address: a slug, unique across companies like the slug of a company, and a custom domain, unique only once verified (an
-    // unverified claim must not block the real owner of the domain). A visitor finds the page before the company is known
-    // (app.lookup_public), the rest is read in the scope of the company.
+    // unverified claim must not block the real owner of the domain). A verification belongs to the domain it was made for: another domain
+    // is unverified again unless the same change sets a new verification time (status_pages_domain). A visitor finds the page before the
+    // company is known (app.lookup_public), the rest is read in the scope of the company.
     `CREATE TABLE public.status_pages (
        ${orgId('status_pages')},
        id uuid NOT NULL,
@@ -30,6 +31,16 @@ module.exports = migration(__filename, {
      );
      CREATE UNIQUE INDEX status_pages_custom_domain_key ON public.status_pages (custom_domain) WHERE domain_verified_at IS NOT NULL;
      CREATE TRIGGER status_pages_touch BEFORE UPDATE ON public.status_pages FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+     CREATE FUNCTION public.reset_domain_verification() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+     BEGIN
+       IF NEW.custom_domain IS DISTINCT FROM OLD.custom_domain AND NEW.domain_verified_at IS NOT DISTINCT FROM OLD.domain_verified_at THEN
+         NEW.domain_verified_at := NULL;
+       END IF;
+       RETURN NEW;
+     END $fn$;
+     REVOKE ALL ON FUNCTION public.reset_domain_verification() FROM PUBLIC;
+     CREATE TRIGGER status_pages_domain BEFORE UPDATE OF custom_domain ON public.status_pages
+       FOR EACH ROW EXECUTE FUNCTION public.reset_domain_verification();
      ${rls('status_pages')}
      ${tenantPolicy('status_pages')}
      ${policy('status_pages', 'lookup_public', 'SELECT', `slug = ${PUBLIC_KEY} OR (custom_domain = ${PUBLIC_KEY} AND domain_verified_at IS NOT NULL)`)}
@@ -158,6 +169,6 @@ module.exports = migration(__filename, {
   ],
   down: [
     `DROP TABLE public.deploys, public.slos, public.subscribers, public.status_updates, public.status_components, public.status_pages;
-     DROP FUNCTION public.check_subscriber_components();`,
+     DROP FUNCTION public.check_subscriber_components(), public.reset_domain_verification();`,
   ],
 });

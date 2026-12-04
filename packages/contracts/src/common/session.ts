@@ -23,3 +23,6 @@ export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 256;
 /** New password: at least 12 characters (BUSINESS_LOGIC 1). The leaked-password and "not the email" checks are the server's. */
 export const NewPassword = text(PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH);
+/** Existing password at login: not length-checked beyond the bound, so an old account is not locked out by a rule change. */
+export const LoginPassword = text(PASSWORD_MAX_LENGTH, 1);
+export const BackupCode = text(32, 6);

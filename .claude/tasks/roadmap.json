@@ -6549,7 +6549,9 @@
         "T-032"
       ],
       "owns": [
-        "apps/web/src/features/incidents/Events.tsx"
+        "apps/web/src/features/incidents/Events.tsx",
+        "apps/web/src/features/incidents/messages.ts",
+        "apps/web/src/features/incidents/Events.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

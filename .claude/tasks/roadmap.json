@@ -2639,7 +2639,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",

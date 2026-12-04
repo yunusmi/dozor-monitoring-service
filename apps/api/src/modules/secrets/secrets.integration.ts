@@ -1,4 +1,4 @@
-// The secrets endpoints over HTTP against the real database of a slot (vitest.integration.config.ts here).
+// The secrets endpoints over HTTP against the real database of a slot (the shared test/vitest.integration.config.ts collects it).
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';

@@ -107,9 +107,10 @@ export class SecretsController {
     const { name, type } = ctx.body;
     const values = normalised(ctx.body.values);
     if (!mayWriteValues(reader.envScope, values.map((v) => v.env_id))) throw scopeDenied('body.values');
-    checkPlaces(values, await companyEnvIds(tenant, true), []);
     // Creations of one company one after the other: the count and the name check below cannot both pass for two requests.
+    // The company row first, then its environments (parent before child).
     await lockCompany(tenant);
+    checkPlaces(values, await companyEnvIds(tenant, true), []);
     if ((await countSecrets(tenant)) >= MAX_SECRETS) throw new ApiError('limit_reached', `a company has at most ${String(MAX_SECRETS)} secrets`);
     if (await secretNameTaken(tenant, name)) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
     // A check may already name the secret (a reference saved before, or a secret deleted and created again).

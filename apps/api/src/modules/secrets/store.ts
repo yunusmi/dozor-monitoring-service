@@ -80,7 +80,7 @@ export async function countSecrets(tenant: Tenant): Promise<number> {
 
 /** A stored value that cannot be read: said in the log by its place and the kind of failure, never with the value. */
 function unreadable(logger: Logger, secretId: string, envId: string | null, error: unknown): void {
-  logger.warn('secrets.value_unreadable', { object: 'secret', id: secretId, envId: envId ?? 'default', reason: error instanceof DecryptError ? 'decrypt_failed' : 'not_a_ca_bundle' });
+  logger.warn('secrets.value_unreadable', { object: 'secret', id: secretId, envId: envId ?? 'default', reason: error === null ? 'not_a_ca_bundle' : error instanceof DecryptError ? 'decrypt_failed' : 'read_failed' });
 }
 
 const contextOf = (orgId: string, secretId: string, envId: string | null) =>

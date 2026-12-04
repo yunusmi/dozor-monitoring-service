@@ -488,7 +488,7 @@
     {
       "id": "Q-87",
       "status": "open",
-      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check."
+      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check. Also (T-166 review): may POST /checks/test send a secret value to a host that no saved check uses (today: allowed for engineers who may save the check, audited as checks.test)? Interim test run timeout cap lowered to 10 s until probes run outside the transaction (T-202)."
     }
   ],
   "tasks": [
@@ -6016,7 +6016,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6047,7 +6047,9 @@
         "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
       ],
       "claimedBy": "backend",
-      "claimedAt": "2026-12-04T19:01:08.147Z"
+      "claimedAt": "2026-12-04T19:01:08.147Z",
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 test run holds a pooled connection up to 30 s (pool 10 vs 16 in flight); M2 test run sends secret values to a caller-chosen host unaudited; m3 secret names/types probeable before authorization; m4 API resolver for test runs, DENY_CIDRS empty (follow-up T-203); m5 not-running N+1 (T-201); m6 test gaps. SSRF paths, objectView, locks, heartbeat token found sound.",
+      "retries": 1
     },
     {
       "status": "TODO",
@@ -7097,7 +7099,8 @@
       "acceptance": [
         "reviewed endpoint table rows",
         "api uses the contract schemas",
-        "GET /checks/{id}/results built with environment filtering"
+        "GET /checks/{id}/results built with environment filtering",
+        "GET /checks/not-running loads services in one query and selects only the columns the reasons need (T-166 review m5)"
       ],
       "evidence": [],
       "review": null,

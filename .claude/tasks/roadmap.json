@@ -7147,7 +7147,9 @@
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",
-        "integration test with a blackhole target and concurrent requests from another company"
+        "integration test with a blackhole target and concurrent requests from another company",
+        "the checks.test audit record is committed before the probe sends a secret (T-166 review round 2)",
+        "test runs and domain probes get a per-company cap so two callers cannot keep the process cap busy for every company (T-166 review round 2)"
       ],
       "evidence": [],
       "review": null,

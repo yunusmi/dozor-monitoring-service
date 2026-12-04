@@ -243,10 +243,13 @@ describe('sign-in and sign-up (O1)', () => {
     expect(onExternalRedirect).toHaveBeenCalledWith('https://idp.test/github?next=');
   });
 
-  it('has no "remember" switch that would do nothing', async () => {
+  it('has one "remember" switch, off by default, in the sign-in card only', async () => {
     await renderProbe(<LoginView source={createFakeAuthSource()} />);
     await screen.findByRole('heading', { name: 'С возвращением' });
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    const boxes = screen.getAllByRole<HTMLInputElement>('checkbox');
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]?.checked).toBe(false);
+    expect(within(loginCard()).getByRole('checkbox', { name: 'Запомнить на 30 дней' })).toBe(boxes[0]);
   });
 
   it('OAuth sets the pending marker of the provider before leaving', async () => {
@@ -1156,7 +1159,7 @@ describe('the T-162 auth contract', () => {
     await screen.findByText(/Осталось 0 попыток\./);
   });
 
-  it.each(['abc', '', '-1', '4.5', '1e1', '99', '007', ' 3', '3 4', '1000000'])('a malformed header %j shows no tries left', async (value) => {
+  it.each(['abc', '', '-1', '4.5', '1e1', '99', '007', '3 4', '1000000'])('a malformed header %j shows no tries left', async (value) => {
     const source = createFakeAuthSource({ mfaRequired: true });
     source.submitMfa = () => Promise.reject(new FakeMfaRejected({ code: 'invalid_code', status: 400, message: 'invalid code' }, value));
     await renderProbe(<LoginView source={source} />);

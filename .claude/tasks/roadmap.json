@@ -4575,7 +4575,8 @@
       ],
       "owns": [
         "packages/core/src/checks/cron.ts",
-        "packages/core/src/checks/cron-dst.test.ts"
+        "packages/core/src/checks/cron-dst.test.ts",
+        "packages/core/src/checks/index.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

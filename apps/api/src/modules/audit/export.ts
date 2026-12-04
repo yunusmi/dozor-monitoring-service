@@ -11,6 +11,8 @@ import { ZipWriter } from './zip.ts';
 /** Uncompressed JSON of one export at most, all files together. */
 export const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
 export const EXPORT_BATCH = 1_000;
+/** Rows of the audit log per batch: a diff may be 64 KiB, so a batch stays below about 13 MiB. */
+export const AUDIT_EXPORT_BATCH = 200;
 export const EXPORT_FORMAT = 'dozor-export/1';
 
 const OR = Symbol.for('or');
@@ -56,6 +58,7 @@ async function* table<R extends object>(
   keys: readonly (keyof R & string)[],
   fetch: (query: Query) => Promise<R[]>,
   map: (rows: R[]) => Promise<readonly unknown[]> | readonly unknown[],
+  batch: number = EXPORT_BATCH,
 ): AsyncGenerator<Buffer> {
   let last: R | null = null;
   let first = true;
@@ -63,7 +66,7 @@ async function* table<R extends object>(
   budget.take(open.length);
   yield open;
   for (;;) {
-    const rows: R[] = await fetch({ where: after(keys, last as Record<string, unknown> | null), order: keys.map((k) => [k, 'ASC']), limit: EXPORT_BATCH });
+    const rows: R[] = await fetch({ where: after(keys, last as Record<string, unknown> | null), order: keys.map((k) => [k, 'ASC']), limit: batch });
     if (rows.length > 0) {
       const lines = (await map(rows)).map((row) => JSON.stringify(row));
       const chunk = Buffer.from(`${first ? '\n' : ',\n'}${lines.join(',\n')}`, 'utf8');
@@ -71,7 +74,7 @@ async function* table<R extends object>(
       first = false;
       yield chunk;
     }
-    if (rows.length < EXPORT_BATCH) break;
+    if (rows.length < batch) break;
     last = rows[rows.length - 1] ?? null;
   }
   const close = Buffer.from(first ? ']\n' : '\n]\n');
@@ -324,6 +327,7 @@ export async function exportCompany(scope: Scope, now: Date, budget: Budget = ne
           env_id: r.envId,
           diff: r.diff,
         })),
+      AUDIT_EXPORT_BATCH,
     ),
   );
 

@@ -174,14 +174,40 @@ describe('at most 500 tokens per company', () => {
         { transaction },
       ),
     );
-    const [one, two] = await Promise.all([createToken(boss, company, { name: 'race 1' }), createToken(boss, company, { name: 'race 2' })]);
-    expect([one.status, two.status].sort()).toEqual([201, 409]);
+    const race = (name: string) =>
+      call(api, tokensPath(company), { method: 'POST', user: boss.userId, key: randomUUID(), body: { name, scopes: ['deploys:write'], env_scope: null, expires_at: null } });
+    const answers = await Promise.all([race('race 1'), race('race 2')]);
+    expect(answers.map((x) => x.status).sort()).toEqual([201, 409]);
+    // A deadlock is mapped to 409 conflict as well: the loser must say limit_reached.
+    expect(answers.find((x) => x.status === 409)?.body.error?.code).toBe('limit_reached');
     const third = await call(api, tokensPath(company), { method: 'POST', user: boss.userId, key: randomUUID(), body: { name: 'x', scopes: ['deploys:write'], env_scope: null, expires_at: null } });
     expect(third.status).toBe(409);
     expect(third.body.error?.code).toBe('limit_reached');
     const count = await db.tenant(company.orgId, ({ models, transaction }) => models.ApiToken.count({ transaction }));
     expect(count).toBe(500);
     expect(ApiToken.array().parse((await call(api, tokensPath(company), { user: boss.userId })).body)).toHaveLength(500);
+  });
+});
+
+describe('locks of a token creation', () => {
+  it('two creates at once both succeed, without a deadlock', async () => {
+    const answers = await Promise.all([createToken(admin, a, { name: 'parallel 1' }), createToken(admin, a, { name: 'parallel 2' })]);
+    expect(answers.map((x) => x.status)).toEqual([201, 201]);
+  });
+
+  it('a create while another transaction holds the company key share and changes the creator: both finish (no 40P01)', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    let pending: Promise<{ status: number }> | undefined;
+    // Like a PATCH of the member: an audit_log insert (FOR KEY SHARE on the company row by its foreign key), then the membership.
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      await models.AuditLog.create({ orgId, actorType: 'system', action: 'it150.member.update', objectType: 'member', source: 'web' }, { transaction });
+      pending = createToken(creator, a, { name: 'during a change' });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await models.Membership.update({ teams: ['ops'] }, { where: { userId: creator.userId }, transaction });
+    });
+    const created = await pending;
+    expect(created?.status).toBe(201);
   });
 });
 

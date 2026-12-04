@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { Transform } from 'node:stream';
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { collectRoutes } from '../../app/bootstrap.ts';
@@ -7,7 +8,8 @@ import { AUDIT_CSV_COLUMNS, auditCsvLine, BOM, csvField, csvLine } from './csv.t
 import { auditWhere } from './filters.ts';
 import { apiModule as audit } from './module.ts';
 import { orgsUsage, UsageResponse } from './usage.ts';
-import { after, Budget } from './export.ts';
+import { after, AUDIT_EXPORT_BATCH, Budget, EXPORT_BATCH, exportCompany } from './export.ts';
+import { ApiError } from '../../app/index.ts';
 import { HeavyReads } from './gate.ts';
 import { unzip, zip, ZipWriter } from './zip.ts';
 
@@ -109,6 +111,36 @@ describe('zip', () => {
     await expect(new ZipWriter(at).add('a.json', broken())).rejects.toThrow('read failed');
   });
 
+  it('a compressor that fails while the source is still being read rejects the entry once, nothing left unhandled', async () => {
+    let calls = 0;
+    const failing = (): Transform =>
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback): void {
+          calls += 1;
+          if (calls === 2) callback(new Error('zlib failed'));
+          else callback(null, chunk);
+        },
+      });
+    async function* slow(): AsyncGenerator<Buffer> {
+      for (let i = 0; i < 5; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        yield Buffer.from(`chunk ${i}`);
+      }
+    }
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', listener);
+    try {
+      await expect(new ZipWriter(at, failing).add('a.json', slow())).rejects.toThrow('zlib failed');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+    expect(unhandled).toEqual([]);
+  });
+
   it('an empty archive is only the end record', async () => {
     expect(await zip([], at)).toHaveLength(22);
     expect(unzip(await zip([], at))).toEqual([]);
@@ -143,6 +175,31 @@ describe('export helpers', () => {
   });
 });
 
+describe('exportCompany batches', () => {
+  it('reads every table in keyset batches; the audit log in batches of 200 rows', async () => {
+    const limits: Record<string, number[]> = {};
+    const models = new Proxy(
+      {},
+      {
+        get: (_target, name: string) => ({
+          findOne: () => Promise.resolve(name === 'Org' ? { id: 'org', name: 'Org', slug: 'org', region: 'eu', timezone: 'UTC', aiEnabled: true, deletionRequestedAt: null, createdAt: at0, updatedAt: at0 } : null),
+          findAll: (query: { limit?: number }) => {
+            (limits[name] ??= []).push(query.limit ?? -1);
+            return Promise.resolve([]);
+          },
+        }),
+      },
+    );
+    const at0 = new Date('2026-12-04T00:00:00.000Z');
+    const scope = { models, transaction: {}, orgId: 'org' } as unknown as Parameters<typeof exportCompany>[0];
+    const { files } = await exportCompany(scope, at0);
+    expect(limits['AuditLog']).toEqual([AUDIT_EXPORT_BATCH]);
+    expect(AUDIT_EXPORT_BATCH).toBe(200);
+    expect(limits['Environment']).toEqual([EXPORT_BATCH]);
+    expect(files).toContain('audit_log.json');
+  });
+});
+
 describe('heavy reads gate', () => {
   const now = new Date('2026-12-04T12:00:00.000Z');
   const deferred = (): { promise: Promise<void>; resolve: () => void } => {
@@ -170,6 +227,13 @@ describe('heavy reads gate', () => {
     const refused = gate.run('export', 'a', new Date(now.getTime() + 999), () => Promise.resolve());
     await expect(refused).rejects.toMatchObject({ code: 'rate_limited', headers: { 'retry-after': '1' } });
     await expect(gate.run('export', 'a', new Date(now.getTime() + 1000), () => Promise.resolve(1))).resolves.toBe(1);
+  });
+
+  it('an export refused as too large (limit_reached) starts the cooldown as well', async () => {
+    const gate = new HeavyReads({ exports: 1, csv: 2, exportCooldownMs: 1000 });
+    await expect(gate.run('export', 'a', now, () => Promise.reject(new ApiError('limit_reached', 'too large')))).rejects.toMatchObject({ code: 'limit_reached' });
+    await expect(gate.run('export', 'a', new Date(now.getTime() + 500), () => Promise.resolve())).rejects.toMatchObject({ code: 'rate_limited' });
+    await expect(gate.run('export', 'b', now, () => Promise.resolve(1))).resolves.toBe(1);
   });
 
   it('CSV exports have their own small limit and no cooldown', async () => {

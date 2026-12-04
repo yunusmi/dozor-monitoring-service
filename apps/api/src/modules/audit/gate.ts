@@ -1,5 +1,5 @@
 // Heavy reads of a company (the zip export, the audit CSV) are bounded per process: each holds a database connection and up to tens of
-// MiB for seconds. One export at a time and a cooldown per company after a finished one; a few CSV exports at a time. A refusal is
+// MiB for seconds. One export at a time and a cooldown per company after a finished one (or one refused as too large); a few CSV exports at a time. A refusal is
 // 429 rate_limited with Retry-After, never a queue (a queue would hold the connection of the request meanwhile).
 import { ApiError } from '../../app/index.ts';
 
@@ -45,6 +45,10 @@ export class HeavyReads {
       const result = await fn();
       if (kind === 'export') this.#remember(orgId, now.getTime());
       return result;
+    } catch (error) {
+      // A company too large for one export did all the work of one: it waits like after a finished export.
+      if (kind === 'export' && error instanceof ApiError && error.code === 'limit_reached') this.#remember(orgId, now.getTime());
+      throw error;
     } finally {
       this.#running[kind] -= 1;
     }

@@ -58,9 +58,10 @@ export class TokensController {
     const { models, transaction, orgId } = tenant;
     const creator = ctx.member;
     if (creator === null) throw new ApiError('forbidden', 'only a member of the company creates tokens');
-    // Creations of one company run one after another (the company row is locked), so the count below cannot be passed by a
-    // concurrent request.
-    await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE });
+    // Creations of one company run one after another, so the count below cannot be passed by a concurrent request. FOR NO KEY UPDATE,
+    // never FOR UPDATE: every request already holds FOR KEY SHARE on this row (the foreign keys of its idempotency_keys and audit_log
+    // inserts), which FOR UPDATE waits for; two creates, or a create and a change of the creator's membership, would deadlock.
+    await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
     if ((await models.ApiToken.count({ transaction })) >= MAX_TOKENS) {
       throw new ApiError('limit_reached', `a company has at most ${MAX_TOKENS} API tokens; revoke one first`);
     }

@@ -1,8 +1,9 @@
 // A minimal ZIP writer (PKWARE APPNOTE 6.3, no ZIP64, deflate) for the export of a company: no dependency, only node:zlib. Each entry
-// is fed as chunks into an asynchronous deflate stream (CRC and size counted on the way), so the uncompressed file is never held whole
+// is fed as chunks through an asynchronous deflate stream in one pipeline (CRC and size counted on the way), so the uncompressed file is never held whole
 // and the event loop is not blocked by compression. Only the compressed output is kept until `finish`. Names are UTF-8 (flag bit 11);
 // times are written in UTC.
-import { once } from 'node:events';
+import type { Duplex } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { crc32, createDeflateRaw, inflateRawSync } from 'node:zlib';
 
 const NAME = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
@@ -28,26 +29,28 @@ interface Deflated {
   readonly crc: number;
 }
 
-async function deflate(chunks: Chunks): Promise<Deflated> {
-  const stream = createDeflateRaw();
-  const out: Buffer[] = [];
-  stream.on('data', (chunk: Buffer) => out.push(chunk));
-  const ended = once(stream, 'end');
+/** Makes the compressor of one entry; tests pass a failing one. */
+export type Compressor = () => Duplex;
+
+/**
+ * Source, compressor and collector as one `pipeline`: an error of any of them (a failed read, zlib) rejects this call once and
+ * destroys the others; nothing is left waiting or rejecting unhandled.
+ */
+async function deflate(chunks: Chunks, compressor: Compressor): Promise<Deflated> {
   let crc = 0;
   let size = 0;
-  try {
+  async function* counted(): AsyncGenerator<Buffer> {
     for await (const chunk of chunks) {
       crc = crc32(chunk, crc);
       size += chunk.length;
       if (size > MAX_SIZE) throw new RangeError('zip: entry too large');
-      if (!stream.write(chunk)) await once(stream, 'drain');
+      yield chunk;
     }
-    stream.end();
-    await ended;
-  } catch (error) {
-    stream.destroy();
-    throw error;
   }
+  const out: Buffer[] = [];
+  await pipeline(counted(), compressor(), async (compressed: AsyncIterable<Buffer>) => {
+    for await (const chunk of compressed) out.push(chunk);
+  });
   return { compressed: Buffer.concat(out), size, crc: crc >>> 0 };
 }
 
@@ -57,10 +60,12 @@ export class ZipWriter {
   readonly #parts: Buffer[] = [];
   readonly #central: Buffer[] = [];
   readonly #names = new Set<string>();
+  readonly #compressor: Compressor;
   #offset = 0;
 
-  constructor(at: Date) {
+  constructor(at: Date, compressor: Compressor = () => createDeflateRaw()) {
     ({ time: this.#time, date: this.#date } = dosTime(at));
+    this.#compressor = compressor;
   }
 
   /** Bytes of the archive so far (compressed). */
@@ -75,7 +80,7 @@ export class ZipWriter {
     }
     this.#names.add(name);
     const encoded = Buffer.from(name, 'utf8');
-    const { compressed, size, crc } = await deflate(chunks);
+    const { compressed, size, crc } = await deflate(chunks, this.#compressor);
 
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);

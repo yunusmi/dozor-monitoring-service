@@ -18,7 +18,7 @@ const PAIRS: TokenPair[] = [
   { name: 'text on bg', fg: '--color-text', bg: '--color-bg', min: T },
   { name: 'text on surface', fg: '--color-text', bg: '--color-surface', min: T },
   { name: 'text on neutral-800 (active menu item, toast, tooltip)', fg: '--color-text', bg: '--color-neutral-800', min: T },
-  { name: 'accent text on bg (ghost/primary button, links)', fg: '--color-accent-text', bg: '--color-bg', min: T },
+  { name: 'accent text on bg (ghost/primary button, links, outline tag)', fg: '--color-accent-text', bg: '--color-bg', min: T },
   { name: 'accent text on surface (card kicker, primary button on a card)', fg: '--color-accent-text', bg: '--color-surface', min: T },
   { name: 'accent-300 on bg (links)', fg: '--color-accent-300', bg: '--color-bg', min: T },
   { name: 'accent-200 on bg (text on a problem, open-incident KPI)', fg: '--color-accent-200', bg: '--color-bg', min: T },
@@ -47,8 +47,8 @@ const PAIRS: TokenPair[] = [
   // text on hover and active backgrounds (the tint is mixed over the ground the button sits on)
   { name: 'primary button hover (accent 12%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.12 }, min: T },
   { name: 'primary button hover (accent 12%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.12 }, min: T },
-  { name: 'primary button active (accent 22%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
-  { name: 'primary button active (accent 22%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
+  { name: 'primary button active (accent 22%, light 18%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
+  { name: 'primary button active (accent 22%, light 18%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.22 }, min: T },
   { name: 'ghost button hover (accent 10%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.1 }, min: T },
   { name: 'ghost button hover (accent 10%): accent text on bg', fg: '--color-accent-text', bg: '--color-bg', bgTint: { token: '--color-accent', alpha: 0.1 }, min: T },
   { name: 'ghost button active (accent 18%): accent text on surface', fg: '--color-accent-text', bg: '--color-surface', bgTint: { token: '--color-accent', alpha: 0.18 }, min: T },
@@ -81,8 +81,8 @@ const KNOWN_FAILURES: Record<'dark' | 'light', string[]> = {
   dark: [
     'card meta, 11px (text 50%) on surface',
     'primary button hover (accent 12%): accent text on surface',
-    'primary button active (accent 22%): accent text on surface',
-    'primary button active (accent 22%): accent text on bg',
+    'primary button active (accent 22%, light 18%): accent text on surface',
+    'primary button active (accent 22%, light 18%): accent text on bg',
     'ghost button hover (accent 10%): accent text on surface',
     'ghost button active (accent 18%): accent text on surface',
     'ghost button active (accent 18%): accent text on bg',
@@ -105,7 +105,6 @@ const KNOWN_FAILURES: Record<'dark' | 'light', string[]> = {
     'placeholder (text 55%) on the input surface',
     'card meta, 11px (text 50%) on surface',
     'table header (text 60%) on bg',
-    'primary button active (accent 22%): accent text on bg',
     'input border (divider) on the input surface (non-text)',
     'segmented / secondary button border (divider) on bg (non-text)',
     'healthy bar neutral-600 on bg (non-text)',
@@ -123,8 +122,13 @@ const KNOWN_FAILURES: Record<'dark' | 'light', string[]> = {
   ],
 };
 
-function failing(theme: Readonly<Record<string, string>>): string[] {
-  return PAIRS.filter((p) => tokenRatio(theme, p) < p.min).map((p) => p.name);
+/** The primary button pressed tint is 22% in dark and 18% in light (button.css): 22% over the light bg was 4.32:1, 18% reaches AA. */
+function forTheme(p: TokenPair, light: boolean): TokenPair {
+  return light && p.bgTint !== undefined && p.name.startsWith('primary button active') ? { ...p, bgTint: { ...p.bgTint, alpha: 0.18 } } : p;
+}
+
+function failing(theme: Readonly<Record<string, string>>, light = false): string[] {
+  return PAIRS.filter((p) => tokenRatio(theme, forTheme(p, light)) < p.min).map((p) => p.name);
 }
 
 describe('WCAG AA contrast of the handoff pairs', () => {
@@ -137,7 +141,7 @@ describe('WCAG AA contrast of the handoff pairs', () => {
   });
 
   it('light: failing pairs are exactly the reported ones', () => {
-    expect(failing(LIGHT_KIT).sort()).toEqual([...KNOWN_FAILURES.light].sort());
+    expect(failing(LIGHT_KIT, true).sort()).toEqual([...KNOWN_FAILURES.light].sort());
   });
 
   it('a misspelled token throws instead of being read as black', () => {
@@ -171,7 +175,7 @@ describe('WCAG AA contrast of the handoff pairs', () => {
   it('prints the table (set DZ_CONTRAST_TABLE=1)', () => {
     const lines: string[] = [];
     for (const [name, theme] of [['dark', DARK_KIT], ['light', LIGHT_KIT]] as const) {
-      for (const p of PAIRS) lines.push(`${name}\t${tokenRatio(theme, p).toFixed(2)}\t${p.min}\t${p.name}`);
+      for (const p of PAIRS) lines.push(`${name}\t${tokenRatio(theme, forTheme(p, theme === LIGHT_KIT)).toFixed(2)}\t${p.min}\t${p.name}`);
     }
     if (process.env['DZ_CONTRAST_TABLE'] === '1') process.stdout.write(`${lines.join('\n')}\n`);
     expect(lines).toHaveLength(PAIRS.length * 2);

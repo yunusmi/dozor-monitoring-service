@@ -16,6 +16,7 @@
 .dz-btn-secondary { border-color: var(--color-divider); }
 .dz-btn-secondary:not(:disabled):not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
 .dz-btn-secondary:not(:disabled):not([aria-disabled="true"]):active { background: color-mix(in srgb, var(--color-text) 14%, transparent); }
+:root[data-theme="light"] .dz-btn-primary:not(:disabled):not([aria-disabled="true"]):active { background: color-mix(in srgb, var(--color-accent) 18%, transparent); } /* 22% over the light bg is 4.32:1, 18% is AA */
 .dz-btn-ghost { color: var(--color-accent-text); padding-inline: var(--space-1); }
 .dz-btn-ghost:not(:disabled):not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
 .dz-btn-ghost:not(:disabled):not([aria-disabled="true"]):active { background: color-mix(in srgb, var(--color-accent) 18%, transparent); }

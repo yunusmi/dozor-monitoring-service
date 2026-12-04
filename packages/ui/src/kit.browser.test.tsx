@@ -51,6 +51,9 @@ const PROBE_SCRIPT = `${PAGE_HELPERS}
   o.btnGhost = css(probe('btn-ghost'), ['color', 'padding-left', 'background-color']);
   o.btnIcon = box(probe('btn-icon'));
   o.tagAccent = css(probe('tag-accent'), ['background-color', 'color', 'padding-left', 'font-size', 'flex-shrink']);
+  o.tagOutline = css(probe('tag-outline'), ['color', 'border-top-color']);
+  o.link = css(probe('link'), ['color']);
+  o.cardKicker = css(document.querySelector('.dz-card-kicker'), ['color']);
   o.tagNeutral = css(probe('tag-neutral'), ['background-color', 'color']);
   o.kpi = css(probe('kpi'), ['padding-left', 'row-gap', 'background-color', 'border-top-left-radius']);
   o.kpiLabel = css(probe('kpi').children[0], ['font-size', 'color']);
@@ -193,6 +196,13 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
     expect(r('btnGhost', 'padding-left')).toBe('2.8px');
     expect(r('btnIcon', 'w')).toBe(36);
     expect(r('btnIcon', 'h')).toBe(36);
+  });
+
+  it('accent text (AA in light): outline tag, card kicker and links use accent-text, the outline border stays the accent', () => {
+    expect(r('tagOutline', 'color')).toBe(rgb(c['accentText'] ?? ''));
+    expect(r('tagOutline', 'border-top-color')).toBe(rgb(c['accent'] ?? ''));
+    expect(r('cardKicker', 'color')).toBe(rgb(c['accentText'] ?? ''));
+    expect(r('link', 'color')).toBe(rgb(c['accentText'] ?? ''));
   });
 
   it('tags: accent-800 ground with accent-100 text, neutral-800 with neutral-100; they do not shrink', () => {

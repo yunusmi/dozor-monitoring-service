@@ -4253,7 +4253,8 @@
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
-        "a lint rule (or test) enforces the chosen boundary"
+        "a lint rule (or test) enforces the chosen boundary",
+        "keyIsSettled is exported through app/public for features (found during T-132 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4848,7 +4849,7 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
         "test"
@@ -4857,8 +4858,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:09:37.860Z"
     },
     {
       "id": "T-138",
@@ -4965,12 +4966,41 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "checks outcomeUnknown matches keyIsSettled exactly: an unreadable 4xx (invalid_response, mayHaveBeenApplied false) is a definite refusal with a new key, tested",
         "the checks race test waits for the test request to start instead of a fixed sleep",
         "postmortem blockCache is cleared on session reset or company switch, tested",
         "lone surrogates in postmortem text are replaced or reported before save, tested"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:09:38.910Z"
+    },
+    {
+      "id": "T-142",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web environments: review round 2 minors (found during T-132)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-132",
+        "T-114"
+      ],
+      "owns": [
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
+        "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
+        "readServerProblem starts with keyIsSettled from app/public, so any unknown outcome is checked before conflict/not_found/forbidden, tested",
+        "DeleteDialog already-gone path closes before the refresh",
+        "the restore test asserts the reload has not answered yet"
       ],
       "evidence": [],
       "review": null,

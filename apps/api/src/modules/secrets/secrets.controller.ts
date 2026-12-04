@@ -122,7 +122,7 @@ export class SecretsController {
     const tenant = tenantOf(ctx);
     const reader = readerOf(ctx);
     const { models, transaction } = tenant;
-    const [stored] = await loadSecrets(tenant, ctx.params.id, 'update');
+    const [stored] = await loadSecrets(tenant, ctx.params.id, 'change');
     if (stored === undefined || !seesSecret(reader.envScope, envsOf(stored))) throw new ApiError('not_found', 'no such secret');
     const writes = normalised(ctx.body.values ?? []);
     const name = ctx.body.name ?? stored.name;
@@ -176,7 +176,7 @@ export class SecretsController {
     const tenant = tenantOf(ctx);
     const reader = readerOf(ctx);
     const { models, transaction } = tenant;
-    const [stored] = await loadSecrets(tenant, ctx.params.id, 'update');
+    const [stored] = await loadSecrets(tenant, ctx.params.id, 'delete');
     if (stored === undefined || !seesSecret(reader.envScope, envsOf(stored))) throw new ApiError('not_found', 'no such secret');
     if (!mayChangeWhole(reader.envScope, envsOf(stored))) throw scopeDenied();
     // Allowed while checks use it (the screen of T-042 warns); those checks then fail with a missing secret.

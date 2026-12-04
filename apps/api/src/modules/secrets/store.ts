@@ -9,7 +9,17 @@ import { earliestExpiry, readCaBundle } from './ca.ts';
 import type { StoredSecret } from './view.ts';
 
 type Tenant = TenantScope<ApiModels>;
-export type Lock = 'none' | 'update';
+/**
+ * `change`: FOR NO KEY UPDATE, for a PATCH. It serialises writers of the secret without conflicting with the FOR KEY SHARE that the
+ * inserts of the request take on it (secret_values, audit). `delete`: FOR UPDATE, only for the row that is deleted (rule of backend.md).
+ */
+export type Lock = 'none' | 'change' | 'delete';
+
+function lockOf(tenant: Tenant, lock: Lock) {
+  const { LOCK } = tenant.transaction;
+  if (lock === 'none') return {};
+  return { lock: lock === 'change' ? LOCK.NO_KEY_UPDATE : LOCK.UPDATE };
+}
 
 const SECRET_ATTRIBUTES = ['id', 'name', 'type', 'updatedAt'] as const;
 
@@ -21,7 +31,7 @@ export async function loadSecrets(tenant: Tenant, id?: string, lock: Lock = 'non
     ...(id === undefined ? {} : { where: { id } }),
     order: [['name', 'ASC']],
     transaction,
-    ...(lock === 'update' ? { lock: transaction.LOCK.UPDATE } : {}),
+    ...lockOf(tenant, lock),
   });
   if (rows.length === 0) return [];
   const values = await models.SecretValue.findAll({
@@ -29,7 +39,7 @@ export async function loadSecrets(tenant: Tenant, id?: string, lock: Lock = 'non
     // An array is IN for Sequelize.
     where: { secretId: rows.map((row) => row.id) },
     transaction,
-    ...(lock === 'update' ? { lock: transaction.LOCK.UPDATE } : {}),
+    ...lockOf(tenant, lock),
   });
   const bySecret = new Map<string, { envId: string | null; updatedAt: Date }[]>();
   for (const value of values) {
@@ -40,10 +50,10 @@ export async function loadSecrets(tenant: Tenant, id?: string, lock: Lock = 'non
   return rows.map((row) => ({ id: row.id, name: row.name, type: row.type, updatedAt: row.updatedAt, values: bySecret.get(row.id) ?? [] }));
 }
 
-/** The environments of the company, locked against deletion while a value for one of them is written. */
+/** The environments of the company; `lock`: FOR KEY SHARE, so none is deleted while a value for one of them is written. */
 export async function companyEnvIds(tenant: Tenant, lock: boolean): Promise<string[]> {
   const { models, transaction } = tenant;
-  const rows = await models.Environment.findAll({ attributes: ['id'], transaction, ...(lock ? { lock: transaction.LOCK.SHARE } : {}) });
+  const rows = await models.Environment.findAll({ attributes: ['id'], transaction, ...(lock ? { lock: transaction.LOCK.KEY_SHARE } : {}) });
   return rows.map((row) => row.id);
 }
 

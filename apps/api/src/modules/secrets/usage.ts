@@ -8,13 +8,14 @@ import type { HeaderUse } from './values.ts';
 
 type Tenant = TenantScope<ApiModels>;
 
+// Aliases without a column list (`AS ref`, not `AS ref(v)`): the statement guard reads `name(` as a call of a function.
 // `lax $.**.secret`: every member named "secret" at any depth (arrays included); lax mode may report one twice, so DISTINCT.
 // The environments of the service are all its rows of service_envs, also the switched off ones (core/config: never null).
 const USES_SQL = `
-  SELECT DISTINCT ref.v #>> '{}' AS name, c.id::text AS check_id, c.env_ids::text[] AS env_ids,
+  SELECT DISTINCT ref #>> '{}' AS name, c.id::text AS check_id, c.env_ids::text[] AS env_ids,
     coalesce((SELECT array_agg(se.env_id::text) FROM service_envs se WHERE se.org_id = c.org_id AND se.service_id = c.service_id), '{}') AS service_env_ids
-  FROM checks c CROSS JOIN LATERAL jsonb_path_query(c.config, 'lax $.**.secret') AS ref(v)
-  WHERE c.org_id = $1 AND jsonb_typeof(ref.v) = 'string'`;
+  FROM checks c CROSS JOIN LATERAL jsonb_path_query(c.config, 'lax $.**.secret') AS ref
+  WHERE c.org_id = $1 AND jsonb_typeof(ref) = 'string'`;
 
 const stringList = (value: unknown): string[] | null => (Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null);
 
@@ -23,7 +24,7 @@ export async function checkUses(tenant: Tenant, name?: string): Promise<Map<stri
   const rows =
     name === undefined
       ? await tenant.query(USES_SQL, [tenant.orgId])
-      : await tenant.query(`${USES_SQL} AND ref.v = to_jsonb($2::text)`, [tenant.orgId, name]);
+      : await tenant.query(`${USES_SQL} AND ref = to_jsonb($2::text)`, [tenant.orgId, name]);
   const uses = new Map<string, CheckUse[]>();
   for (const row of rows) {
     const refName = row['name'];
@@ -40,9 +41,9 @@ export async function checkUses(tenant: Tenant, name?: string): Promise<Map<stri
 /** The headers of HTTP checks that send the secret of this name, with their prefixes. */
 export async function headerUses(tenant: Tenant, name: string): Promise<HeaderUse[]> {
   const rows = await tenant.query(
-    `SELECT c.id::text AS check_id, coalesce(h.item ->> 'prefix', '') AS prefix
-     FROM checks c CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(c.config -> 'headers') = 'array' THEN c.config -> 'headers' ELSE '[]'::jsonb END) AS h(item)
-     WHERE c.org_id = $1 AND c.kind = 'http' AND h.item ->> 'secret' = $2`,
+    `SELECT c.id::text AS check_id, coalesce(h.value ->> 'prefix', '') AS prefix
+     FROM checks c CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(c.config -> 'headers') = 'array' THEN c.config -> 'headers' ELSE '[]'::jsonb END) AS h
+     WHERE c.org_id = $1 AND c.kind = 'http' AND h.value ->> 'secret' = $2`,
     [tenant.orgId, name],
   );
   return rows.flatMap((row) => {

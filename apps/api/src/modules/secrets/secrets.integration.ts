@@ -1,0 +1,339 @@
+// The secrets endpoints over HTTP against the real database of a slot (vitest.integration.config.ts here).
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { Secret } from '@dozor/contracts/secrets';
+import { decrypt } from '@dozor/crypto/envelope';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createAuthority } from '../../../../../packages/checkers/src/data-shared/testing/pki.ts';
+import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import type { JsonObject } from '@dozor/database/models/core';
+import { createApi } from '../../app/bootstrap.ts';
+import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { createLogger } from '../../app/logger.ts';
+import { apiModule as secrets } from './module.ts';
+
+const USER_HEADER = 'x-test-user';
+
+@Injectable()
+class HeaderAuthenticator implements Authenticator {
+  readonly kind = 'session' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const user = request.headers[USER_HEADER];
+    if (typeof user !== 'string') return Promise.resolve(null);
+    return Promise.resolve({ kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' });
+  }
+}
+
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+class AuthModule {}
+
+interface Answer {
+  readonly status: number;
+  readonly text: string;
+  readonly body: Record<string, unknown> & { error?: { code: string; field?: string } };
+}
+
+let db: ApiDatabase;
+let app: INestApplication;
+let base: string;
+let owner: Person;
+let admin: Person;
+let engineer: Person;
+let limitedAdmin: Person;
+let stranger: Person;
+let a: Company;
+let b: Company;
+let devEnv: string;
+let serviceId: string;
+const keyring = parseKeyring(KEY);
+/** Every log line of the API during the run. */
+const logged: string[] = [];
+const authority = createAuthority('T-033 integration CA');
+const CA_PEM = authority.issue({ name: 'db', notAfter: new Date(Date.UTC(2028, 1, 1)) }).certPem;
+
+interface CallOptions {
+  readonly method?: string;
+  readonly body?: unknown;
+  readonly key?: string;
+  readonly user?: Person;
+  readonly company?: Company | null;
+}
+
+async function call(path: string, options: CallOptions = {}): Promise<Answer> {
+  const headers: Record<string, string> = {};
+  const company = options.company === undefined ? a : options.company;
+  if (company !== null) headers['x-dozor-org'] = company.slug;
+  headers[USER_HEADER] = (options.user ?? admin).userId;
+  if (options.key !== undefined) headers['idempotency-key'] = options.key;
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`${base}/api/v1${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  });
+  const text = await response.text();
+  return { status: response.status, text, body: text === '' ? {} : (JSON.parse(text) as Answer['body']) };
+}
+
+const create = (body: unknown, options: CallOptions = {}): Promise<Answer> => call('/secrets', { method: 'POST', key: randomUUID(), body, ...options });
+const patch = (id: string, body: unknown, options: CallOptions = {}): Promise<Answer> => call(`/secrets/${id}`, { method: 'PATCH', body, ...options });
+
+async function addCheck(company: Company, kind: string, config: JsonObject): Promise<string> {
+  return db.tenant(company.orgId, async ({ models, transaction, orgId }) => {
+    const row = await models.Check.create({ orgId, serviceId, kind: kind as 'http', config, runFrom: ['fra'] }, { transaction });
+    return row.id;
+  });
+}
+
+async function storedValues(company: Company, secretId: string): Promise<Map<string | null, string>> {
+  return db.tenant(company.orgId, async ({ models, transaction, orgId }) => {
+    const rows = await models.SecretValue.findAll({ where: { secretId }, transaction });
+    return new Map(rows.map((row) => [row.envId, decrypt(keyring, { purpose: 'secret-value', orgId, secretId, environmentId: row.envId }, row.valueEnc).expose()]));
+  });
+}
+
+async function auditOf(company: Company, objectId: string): Promise<{ action: string; diff: unknown; envId: string | null }[]> {
+  return db.tenant(company.orgId, async ({ models, transaction }) => {
+    const rows = await models.AuditLog.findAll({ where: { objectId }, order: [['at', 'ASC']], transaction });
+    return rows.map((row) => ({ action: row.action, diff: row.diff, envId: row.envId }));
+  });
+}
+
+beforeAll(async () => {
+  db = appDatabase();
+  owner = await createPerson(db);
+  admin = await createPerson(db);
+  engineer = await createPerson(db);
+  limitedAdmin = await createPerson(db);
+  stranger = await createPerson(db);
+  a = await createCompany(db, owner);
+  b = await createCompany(db, stranger);
+  await addMember(db, a, admin, 'admin');
+  await addMember(db, a, engineer, 'engineer');
+  await addMember(db, a, limitedAdmin, 'admin', [a.envId]);
+  ({ devEnv, serviceId } = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+    const env = await models.Environment.create({ orgId, name: 'Dev', key: 'dev', oncallEnabled: false }, { transaction });
+    const service = await models.Service.create({ orgId, name: 'gateway', type: 'http' }, { transaction });
+    await models.ServiceEnv.create({ orgId, serviceId: service.id, envId: a.envId, baseUrl: 'https://gw.example.com' }, { transaction });
+    return { devEnv: env.id, serviceId: service.id };
+  }));
+  app = await createApi({
+    database: db,
+    keyring,
+    logger: createLogger((_level, line) => {
+      logged.push(line);
+      if (process.env['T033_DEBUG'] === '1') process.stderr.write(`${line}
+`);
+    }),
+    modules: [secrets, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
+  });
+  await app.listen(0, '127.0.0.1');
+  base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+});
+
+afterAll(async () => {
+  await app.close();
+  await db.close();
+});
+
+describe('values are write-only and per environment', () => {
+  it('create encrypts each value for its place; the answer, a replay and the audit hold no value', async () => {
+    const key = randomUUID();
+    const body = { name: 'pg-password', type: 'password', values: [{ env_id: null, value: 'default-pass-1' }, { env_id: devEnv.toUpperCase(), value: 'dev-pass-1' }] };
+    const created = await create(body, { key });
+    expect(created.status).toBe(201);
+    const secret = Secret.parse(created.body);
+    expect(secret).toMatchObject({ name: 'pg-password', type: 'password', used_by: [], value_env_ids: [null, devEnv] });
+    expect(created.text).not.toMatch(/pass-1/);
+
+    const values = await storedValues(a, secret.id);
+    expect(values.get(null)).toBe('default-pass-1');
+    expect(values.get(devEnv)).toBe('dev-pass-1');
+
+    const replay = await create(body, { key });
+    expect(replay.status).toBe(201);
+    expect(replay.body).toEqual(created.body);
+    expect(replay.text).not.toMatch(/pass-1/);
+
+    const audit = await auditOf(a, secret.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.action).toBe('secrets.create');
+    const diff = JSON.stringify(audit[0]?.diff);
+    expect(diff).toContain('pg-password');
+    expect(diff).toContain(devEnv);
+    expect(diff).not.toMatch(/pass-1|value_enc/);
+  });
+
+  it('a rotation replaces one value, keeps the others, moves updated_at and audits the environment', async () => {
+    const created = Secret.parse((await create({ name: 'rotated', type: 'token', values: [{ env_id: null, value: 'tok-default' }, { env_id: a.envId, value: 'tok-prod-1' }] })).body);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const rotated = await patch(created.id, { values: [{ env_id: a.envId, value: 'tok-prod-2' }] });
+    expect(rotated.status).toBe(200);
+    const after = Secret.parse(rotated.body);
+    expect(after.value_env_ids).toEqual([null, a.envId]);
+    expect(Date.parse(after.updated_at)).toBeGreaterThan(Date.parse(created.updated_at));
+    expect(rotated.text).not.toContain('tok-');
+    const values = await storedValues(a, created.id);
+    expect(values.get(a.envId)).toBe('tok-prod-2');
+    expect(values.get(null)).toBe('tok-default');
+    const audit = await auditOf(a, created.id);
+    expect(audit[1]).toMatchObject({ action: 'secrets.update', envId: a.envId, diff: { before: {}, after: { rotated: [a.envId] } } });
+    expect(JSON.stringify(audit)).not.toContain('tok-');
+  });
+
+  it('a new environment value is added; environments of another company or named twice are refused', async () => {
+    const created = Secret.parse((await create({ name: 'per-env', type: 'password', values: [{ env_id: a.envId, value: 'p1' }] })).body);
+    const added = await patch(created.id, { values: [{ env_id: devEnv, value: 'p2' }] });
+    expect(Secret.parse(added.body).value_env_ids).toEqual([a.envId, devEnv].sort());
+    const foreign = await patch(created.id, { values: [{ env_id: b.envId, value: 'p3' }] });
+    expect(foreign.status).toBe(400);
+    expect(foreign.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.env_id' });
+    const twice = await create({ name: 'twice', type: 'password', values: [{ env_id: null, value: 'x' }, { env_id: null, value: 'y' }] });
+    expect(twice.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.1.env_id' });
+  });
+
+  it('a name is unique in the company, not across companies', async () => {
+    const first = await create({ name: 'shared-name', type: 'token', values: [{ env_id: null, value: 'v' }] });
+    expect(first.status).toBe(201);
+    const again = await create({ name: 'shared-name', type: 'token', values: [{ env_id: null, value: 'v' }] });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatchObject({ code: 'conflict', field: 'body.name' });
+    const other = await create({ name: 'shared-name', type: 'token', values: [{ env_id: null, value: 'v' }] }, { user: stranger, company: b });
+    expect(other.status).toBe(201);
+  });
+});
+
+describe('types', () => {
+  it('PATCH judges values by the STORED type when the body does not repeat it', async () => {
+    const login = Secret.parse((await create({ name: 'rmq-login', type: 'login', values: [{ env_id: null, value: 'monitor:secret' }] })).body);
+    const bad = await patch(login.id, { values: [{ env_id: null, value: 'no-colon' }] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    expect(bad.text).not.toContain('no-colon');
+    expect((await patch(login.id, { values: [{ env_id: null, value: 'monitor:other' }] })).status).toBe(200);
+  });
+
+  it('a type change re-reads the values that stay', async () => {
+    const plain = Secret.parse((await create({ name: 'to-login', type: 'password', values: [{ env_id: null, value: 'no-colon' }] })).body);
+    const refused = await patch(plain.id, { type: 'login' });
+    expect(refused.body.error).toMatchObject({ code: 'validation_failed', field: 'body.type' });
+    const withValue = await patch(plain.id, { type: 'login', values: [{ env_id: null, value: 'user:pw' }] });
+    expect(Secret.parse(withValue.body).type).toBe('login');
+  });
+
+  it('a CA is read as certificates once when it is saved', async () => {
+    const broken = await create({ name: 'broken-ca', type: 'ca_cert', values: [{ env_id: null, value: `# comment\n${CA_PEM}` }] });
+    expect(broken.status).toBe(400);
+    expect(broken.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    const good = await create({ name: 'db-ca', type: 'ca_cert', values: [{ env_id: null, value: CA_PEM }] });
+    expect(good.status).toBe(201);
+    const listed = await call('/secrets');
+    expect(listed.status).toBe(200);
+    expect(listed.text).not.toContain('BEGIN');
+  });
+});
+
+describe('used_by and the uses of a secret', () => {
+  let tokenId: string;
+  let headerCheck: string;
+  let pgCheck: string;
+
+  beforeAll(async () => {
+    tokenId = Secret.parse((await create({ name: 'gw-token', type: 'token', values: [{ env_id: null, value: 'abc' }] })).body).id;
+    headerCheck = await addCheck(a, 'http', { method: 'GET', path: '/health', headers: [{ k: 'Authorization', secret: 'gw-token', prefix: 'Bearer ' }], expect: { status: 200 } });
+    pgCheck = await addCheck(a, 'postgres', { host: 'db.example.com', port: 5432, db: 'app', user: 'monitor', password: { secret: 'pg-password' }, ssl: true, reject_unauthorized: true, ca: { secret: 'db-ca' } });
+  });
+
+  it('used_by lists the checks that reference each secret, at any depth of the config', async () => {
+    const rows = Secret.array().parse((await call('/secrets')).body);
+    const byName = new Map(rows.map((row) => [row.name, row]));
+    expect(byName.get('gw-token')?.used_by).toEqual([headerCheck]);
+    expect(byName.get('pg-password')?.used_by).toEqual([pgCheck]);
+    expect(byName.get('db-ca')?.used_by).toEqual([pgCheck]);
+    expect(byName.get('rotated')?.used_by).toEqual([]);
+    expect(rows.map((row) => row.name)).toEqual([...rows.map((row) => row.name)].sort());
+  });
+
+  it('a rotation that a header could not carry is refused (secretHeaderIssues), a fitting one passes', async () => {
+    const refused = await patch(tokenId, { values: [{ env_id: null, value: 'pasted\n' }] });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    expect((await storedValues(a, tokenId)).get(null)).toBe('abc');
+    expect((await patch(tokenId, { values: [{ env_id: null, value: 'def.ghi' }] })).status).toBe(200);
+  });
+
+  it('a secret created under a name a header already uses is checked the same way', async () => {
+    await addCheck(a, 'http', { method: 'GET', path: '/ready', headers: [{ k: 'X-Api-Key', secret: 'later-key' }], expect: { status: 200 } });
+    const refused = await create({ name: 'later-key', type: 'token', values: [{ env_id: null, value: 'two\nlines' }] });
+    expect(refused.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+  });
+
+  it('a used secret keeps its name and type; deleting it is allowed', async () => {
+    const renamed = await patch(tokenId, { name: 'gw-token-2' });
+    expect(renamed.status).toBe(409);
+    expect(renamed.body.error).toMatchObject({ code: 'conflict', field: 'body.name' });
+    const retyped = await patch(tokenId, { type: 'password' });
+    expect(retyped.body.error).toMatchObject({ code: 'conflict', field: 'body.type' });
+    const unused = Secret.parse((await create({ name: 'free', type: 'token', values: [{ env_id: null, value: 'v' }] })).body);
+    expect(Secret.parse((await patch(unused.id, { name: 'free-2' })).body).name).toBe('free-2');
+
+    const removed = await call(`/secrets/${tokenId}`, { method: 'DELETE' });
+    expect(removed.status).toBe(204);
+    expect((await storedValues(a, tokenId)).size).toBe(0);
+    const audit = await auditOf(a, tokenId);
+    expect(audit.at(-1)).toMatchObject({ action: 'secrets.delete' });
+    expect((await call(`/secrets/${tokenId}`, { method: 'DELETE' })).status).toBe(404);
+  });
+});
+
+describe('who', () => {
+  it('admin only (Q-54 provisional); a limited admin is refused by the central check until T-147', async () => {
+    expect((await call('/secrets', { user: owner })).status).toBe(200);
+    const engineerList = await call('/secrets', { user: engineer });
+    expect(engineerList.status).toBe(403);
+    expect(engineerList.body.error?.code).toBe('forbidden');
+    const limited = await call('/secrets', { user: limitedAdmin });
+    expect(limited.status).toBe(403);
+    expect(limited.body.error?.code).toBe('env_scope_denied');
+  });
+
+  it('another company never sees or changes them', async () => {
+    const mine = Secret.parse((await create({ name: 'private', type: 'token', values: [{ env_id: null, value: 'v' }] })).body);
+    const theirs = Secret.array().parse((await call('/secrets', { user: stranger, company: b })).body);
+    expect(theirs.map((row) => row.id)).not.toContain(mine.id);
+    expect((await patch(mine.id, { values: [{ env_id: null, value: 'w' }] }, { user: stranger, company: b })).status).toBe(404);
+    expect((await call(`/secrets/${mine.id}`, { method: 'DELETE', user: stranger, company: b })).status).toBe(404);
+    // Not a member: the foundation does not even tell that the company exists.
+    expect((await call('/secrets', { user: stranger, company: a })).status).toBe(404);
+  });
+
+  it('the company is named by X-Dozor-Org (Q-46)', async () => {
+    const answer = await call('/secrets', { company: null });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error?.field).toBe('header.x-dozor-org');
+  });
+});
+
+describe('concurrency and logs', () => {
+  it('a type change and a rotation at once never store a value that does not fit the type (FOR NO KEY UPDATE)', async () => {
+    // Without the row lock both requests can read the old state and both succeed: a login secret holding "nocolon".
+    for (let round = 0; round < 5; round += 1) {
+      const id = Secret.parse((await create({ name: `race-${String(round)}`, type: 'password', values: [{ env_id: null, value: 'user:pw' }] })).body).id;
+      const [retype, rotate] = await Promise.all([patch(id, { type: 'login' }), patch(id, { values: [{ env_id: null, value: 'nocolon' }] })]);
+      const statuses = [retype.status, rotate.status].sort();
+      expect(statuses).toEqual([200, 400]);
+      const refused = retype.status === 400 ? retype : rotate;
+      expect(refused.body.error?.code).toBe('validation_failed');
+      const stored = (await storedValues(a, id)).get(null);
+      const type = Secret.array().parse((await call('/secrets')).body).find((row) => row.id === id)?.type;
+      expect(type === 'login' ? stored === 'user:pw' : stored === 'nocolon').toBe(true);
+    }
+  });
+
+  it('no value sent in this run reached a log line', () => {
+    const text = logged.join('\n');
+    for (const value of ['pass-1', 'tok-prod', 'monitor:', 'nocolon', 'pasted', 'BEGIN']) expect(text).not.toContain(value);
+  });
+});

@@ -39,6 +39,7 @@ function cspPlugin(): Plugin {
     name: 'dozor-admin-csp',
     apply: 'build',
     configResolved(config) {
+      assertProductionBuild({ command: config.command, isProduction: config.isProduction });
       outDir = resolve(config.root, config.build.outDir);
     },
     transformIndexHtml: {
@@ -77,9 +78,7 @@ const apiProxy: ProxyOptions = {
   },
 };
 
-export default defineConfig(({ command, mode }) => {
-  assertProductionBuild({ command, mode, nodeEnv: process.env['NODE_ENV'] });
-  return {
+export default defineConfig({
   plugins: [react(), cspPlugin()],
   server: {
     host: '127.0.0.1',
@@ -90,5 +89,4 @@ export default defineConfig(({ command, mode }) => {
   },
   preview: { host: '127.0.0.1', port: 4174, strictPort: true, headers: securityHeaders },
   build: { sourcemap: false, cssCodeSplit: true, chunkSizeWarningLimit: 400 },
-  };
 });

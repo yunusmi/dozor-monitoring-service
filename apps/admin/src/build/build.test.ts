@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assertNoInlineScript, buildCsp } from './csp';
-import { assertProductionBuild, devBuildProblem } from './guards';
+import { assertProductionBuild, productionBuildProblem } from './guards';
 
 describe('buildCsp', () => {
   it('meta form: exact policy, no inline allowance, no hash, no frame-ancestors', () => {
@@ -34,14 +34,13 @@ describe('assertNoInlineScript', () => {
 });
 
 describe('assertProductionBuild', () => {
-  it('refuses a build under NODE_ENV=development or mode development', () => {
-    expect(() => assertProductionBuild({ command: 'build', mode: 'production', nodeEnv: 'development' })).toThrow(/NODE_ENV=development/);
-    expect(() => assertProductionBuild({ command: 'build', mode: 'development', nodeEnv: undefined })).toThrow(/mode "development"/);
+  it('refuses a build that vite resolved as non-production (NODE_ENV test, staging, development, from a file or the shell)', () => {
+    expect(() => assertProductionBuild({ command: 'build', isProduction: false })).toThrow(/refusing to build/);
+    expect(productionBuildProblem({ command: 'build', isProduction: false })).toMatch(/NODE_ENV/);
   });
 
   it('allows a production build and the dev server', () => {
-    expect(devBuildProblem({ command: 'build', mode: 'production', nodeEnv: 'production' })).toBeNull();
-    expect(devBuildProblem({ command: 'build', mode: 'production', nodeEnv: undefined })).toBeNull();
-    expect(devBuildProblem({ command: 'serve', mode: 'development', nodeEnv: 'development' })).toBeNull();
+    expect(productionBuildProblem({ command: 'build', isProduction: true })).toBeNull();
+    expect(productionBuildProblem({ command: 'serve', isProduction: false })).toBeNull();
   });
 });

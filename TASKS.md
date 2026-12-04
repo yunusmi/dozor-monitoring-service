@@ -75,7 +75,7 @@
 | T-155 | Crypto: password test refuses digits from the worktree path in the stack (found during T-124) | backend |  | ⚙️ CONFIGURED | review ACCEPT (a50ae51b0fccfa33a); merged 0a29c46; crypto 1430/1430 on main |  |
 | T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | ⚙️ CONFIGURED | review ACCEPT (acb443606f07b3581); merged 57a0da8; policies + contracts-boundary 49/49 after main merge, web tsc clean; check-diff OK 9 files |  |
 | T-157 | Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124) | backend | T-023, T-124 | ⚙️ CONFIGURED | review ACCEPT (afa8dc1fc48aa0b3c); merged; after main merge contracts 253/253, core fail 0, web policies 40/41 under load with the 20-level editing test passing alone (load flake); check-diff OK 10 f… |  |
-| T-158 | Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members | backend | T-031, T-030, T-147, T-056, T-151 | 🟡 IN_PROGRESS |  |  |
+| T-158 | Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members | backend | T-031, T-030, T-147, T-056, T-151 | 🔍 IN_REVIEW |  |  |
 | T-159 | Secrets follow-ups (found during T-033): checkers export the header rule, contract ca_expires_at, secret_values not_after, used_by column decision | backend | T-033 | ⚙️ CONFIGURED | review ACCEPT (ae5cc02c16c53baa7); merged b744294; after main merge api 277/277, contracts 253/253, tc clean; checkers 3187/3187 (implementer); check-diff OK 7 files; item 4 moved to T-169 |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⚙️ CONFIGURED | security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
@@ -161,6 +161,9 @@
 | T-246 | Agent last_seen_at on the database clock and offline realtime from the worker (found during the T-216 review): API seen()/connected() stamp last_seen_at with statement_timestamp(); an agent judged of… | backend | T-216, T-218 | ⬜ TODO |  |  |
 | T-247 | api modules.test.ts builds every module in about 30 s against a 60 s timeout and times out under load (found during T-055): make it cheaper (shared app, fewer rebuilds) or give it a documented budget | backend | T-202 | ⬜ TODO |  |  |
 | T-248 | TokenAccess exposes the creator user id (found during T-055): the incidents module reads api_tokens.created_by itself; the tokens module should hand it over with the access it already loads under the… | backend | T-177, T-055 | ⬜ TODO |  |  |
+| T-249 | Teams on invites (found during T-158, Q-62 point 9): invites.teams column and grant (migration), InviteRequest.teams in the contract, accept puts the member into the teams | backend | T-158 | ⬜ TODO |  |  |
+| T-250 | Invite preview GET /invites/{token} (found during T-158): the web A5 screen expects org_name, email, role, inviter; contract + route answering token_invalid identically for every unusable link, rate-… | backend | T-158 | ⬜ TODO |  |  |
+| T-251 | Invite mail through the outbox with retries (found during T-158): an outbox kind for invite mail so a failed letter is retried; one SMTP mailer per process shared by auth and invites | backend | T-158, T-221 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

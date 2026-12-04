@@ -92,7 +92,7 @@ export function SloDialog({ source, existing = null, onClose, onDone, onStale }:
     const services = new Set<string>();
     for (const id of picked) { const s = known.get(id); if (s !== undefined) services.add(s); }
     if (picked.some((id) => !known.has(id))) for (const s of existing?.serviceIds ?? []) services.add(s);
-    const input: SloInput = { name: trimmed, kind, checkIds: picked, serviceIds: [...services], thresholdMs: ms, target: goal, windowDays: days };
+    const input: SloInput = { name: trimmed, kind, checkIds: picked, serviceIds: [...services], thresholdMs: ms, route: existing?.sli.route ?? null, target: goal, windowDays: days };
     setFailure(null);
     setBusy(true);
     try {

@@ -1,6 +1,5 @@
 import { Table, Td, Th } from '@dozor/ui/table';
 import { useFormat } from '../../app/public';
-import { sampleRows } from '../slo/model';
 import { messages } from './messages';
 import type { DeployRow, MetricPoint } from './source';
 
@@ -9,7 +8,11 @@ const H = 200;
 const PAD = { left: 40, right: 6, top: 14, bottom: 22 };
 /** The limit of the mockup ("порог 2 с"): a p95 above it is drawn in the accent. One place to change until alert rules carry it. */
 export const P95_LIMIT_MS = 2000;
-const TABLE_ROWS = 30;
+/** At most this many version labels on the chart (marks are all drawn); a label needs this much room (viewBox units) after the previous one. */
+const MAX_LABELS = 6;
+const LABEL_GAP = 56;
+const LABEL_CHARS = 10;
+const short = (v: string): string => (v.length > LABEL_CHARS ? `${v.slice(0, LABEL_CHARS - 1)}…` : v);
 
 export function msText(t: ReturnType<typeof messages.useT>, ms: number | null, fmt: (n: number) => string): string {
   if (ms === null) return t('noValue');
@@ -28,13 +31,20 @@ export function LatencyChart({ points, deploys, fromMs, toMs }: { points: readon
   const max = Math.max(...points.map((p) => p.p99), P95_LIMIT_MS);
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
-  const slot = plotW / points.length;
-  const barW = Math.max(1, slot - (points.length > 60 ? 1 : 2));
+  // bars and deploy marks share ONE scale: the time. A bar is as wide as the step of the points (the smallest gap), less a hairline.
+  let step = toMs - fromMs;
+  for (let i = 1; i < points.length; i++) step = Math.min(step, (points[i] as MetricPoint).atMs - (points[i - 1] as MetricPoint).atMs);
+  const barW = Math.max(1, (step / (toMs - fromMs)) * plotW - (points.length > 60 ? 1 : 2));
   const y = (ms: number): number => PAD.top + plotH - (ms / max) * plotH;
-  const x = (ms: number): number => PAD.left + ((ms - fromMs) / (toMs - fromMs)) * plotW;
+  const x = (ms: number): number => PAD.left + (Math.min(toMs, Math.max(fromMs, ms)) - fromMs) / (toMs - fromMs) * plotW;
   const fmt = (n: number): string => format.number(n, { maximumFractionDigits: 1 });
   const p95s = points.map((p) => p.p95);
-  const inRange = deploys.filter((d) => d.atMs >= fromMs && d.atMs <= toMs);
+  const inRange = deploys.filter((d) => d.atMs >= fromMs && d.atMs <= toMs).sort((a, b) => a.atMs - b.atMs);
+  const labelled = new Set<string>();
+  let lastLabelX = -Infinity;
+  for (const d of inRange) {
+    if (labelled.size < MAX_LABELS && x(d.atMs) - lastLabelX >= LABEL_GAP) { labelled.add(d.id); lastLabelX = x(d.atMs); }
+  }
   const over = points.filter((p) => p.p95 > P95_LIMIT_MS).length;
   const last = points[points.length - 1] as MetricPoint;
   const summary = t('chartSummary', { min: msText(t, Math.min(...p95s), fmt), max: msText(t, Math.max(...p95s), fmt), last: msText(t, last.p95, fmt), limit: msText(t, P95_LIMIT_MS, fmt), over, deploys: inRange.length });
@@ -48,8 +58,9 @@ export function LatencyChart({ points, deploys, fromMs, toMs }: { points: readon
             <text className="dv-axis" x={PAD.left - 5} y={y(tick) + 4} textAnchor="end">{msText(t, tick, fmt)}</text>
           </g>
         ))}
-        {points.map((p, i) => {
-          const bx = PAD.left + i * slot + (slot - barW) / 2;
+        {points.map((p) => {
+          // a point at `atMs` closes its step: the bar ends at its time
+          const bx = Math.min(W - PAD.right - barW, Math.max(PAD.left, x(p.atMs) - barW));
           return (
             <g key={p.atMs}>
               <rect className="dv-bar-soft" x={bx} y={y(p.p99)} width={barW} height={y(0) - y(p.p99)} rx={1} />
@@ -61,7 +72,7 @@ export function LatencyChart({ points, deploys, fromMs, toMs }: { points: readon
         {inRange.map((d) => (
           <g key={d.id}>
             <line className="dv-mark" x1={x(d.atMs)} x2={x(d.atMs)} y1={PAD.top - 4} y2={y(0)} />
-            <text className="dv-axis" x={Math.min(x(d.atMs) + 3, W - 60)} y={PAD.top - 4}>{d.version}</text>
+            {labelled.has(d.id) && <text className="dv-axis" x={Math.min(x(d.atMs) + 3, W - 60)} y={PAD.top - 4}>{short(d.version)}</text>}
           </g>
         ))}
         <text className="dv-axis" x={PAD.left} y={H - 4}>{axis(fromMs)}</text>
@@ -69,11 +80,11 @@ export function LatencyChart({ points, deploys, fromMs, toMs }: { points: readon
       </svg>
       <details className="dv-details">
         <summary>{t('tableToggle')}</summary>
-        <div className="dv-table-wrap dp-table-scroll">
+        <div className="dv-table-wrap dv-table-scroll">
           <Table caption={t('tableCaption')}>
             <thead><tr><Th>{t('colTime')}</Th><Th numeric>{t('legendP50')}</Th><Th numeric>{t('legendP95')}</Th><Th numeric>{t('legendP99')}</Th><Th numeric>{t('colRps')}</Th><Th numeric>{t('colErr')}</Th></tr></thead>
             <tbody>
-              {sampleRows(points, TABLE_ROWS).map((p) => (
+              {points.map((p) => (
                 <tr key={p.atMs}>
                   <Td>{format.dateTime(p.atMs)}</Td>
                   <Td numeric>{msText(t, p.p50, fmt)}</Td>

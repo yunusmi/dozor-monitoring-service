@@ -15,7 +15,7 @@ import { useMemo, useState } from 'react';
 import { queryKey, useApi, useFormat, useSession } from '../../app/public';
 import { BudgetChart } from './BudgetChart';
 import { SloDialog } from './SloDialog';
-import { buildDetail, rowSliPercent, rowVerdict, type SloDetail } from './model';
+import { buildDetail, rowLeftShare, rowSliPercent, rowVerdict, type SloDetail } from './model';
 import { messages, type MessageKey } from './messages';
 import { QueryState, retryOnce, useDemoOrHttp } from './shared';
 import { createHttpSloSource, type SloRow, type SloSource } from './source';
@@ -69,7 +69,8 @@ function List({ rows, selected, onSelect, onAdd, mayManage }: { rows: readonly S
       <ul className="slo-items" aria-label={t('listLabel')}>
         {rows.map((row) => {
           const verdict = rowVerdict(row);
-          const left = row.budget === null ? null : Math.max(0, Math.min(100, row.budget.leftPct));
+          const share = rowLeftShare(row);
+          const left = share === null ? null : share * 100;
           const sli = rowSliPercent(row);
           const problem = verdict === 'warning' || verdict === 'exhausted';
           return (
@@ -154,11 +155,11 @@ function Detail({ row, source, mayManage, onEdit }: { row: SloRow; source: SloSo
         <div className="dv-chart-head">
           <span className="dv-sub">{t('chartWindow', { days: row.windowDays })}</span>
           <span className="dv-legend">
-            <span className="dv-legend-item"><span className="dv-swatch dv-swatch-accent" aria-hidden="true" />{t('legendLeft')}</span>
+            <span className="dv-legend-item"><span className={`dv-swatch ${problem ? 'dv-swatch-accent' : 'dv-swatch-neutral'}`} aria-hidden="true" />{t('legendLeft')}</span>
             <span className="dv-legend-item"><span className="dv-swatch dv-swatch-dash" aria-hidden="true" />{t('legendIdeal')}</span>
           </span>
         </div>
-        <BudgetChart points={detail.points} windowStartMs={detail.windowStartMs} windowMs={detail.windowMs} windowDays={row.windowDays} />
+        <BudgetChart problem={problem} points={detail.points} windowStartMs={detail.windowStartMs} windowMs={detail.windowMs} windowDays={row.windowDays} />
       </Card>
       <div className="slo-bottom">
         {burning && detail.rate1h !== null && (
@@ -205,9 +206,16 @@ export function SloView({ source }: { source: SloSource }) {
   const texts = { loading: t('loading'), errorTitle: t('errorTitle'), errorText: t('errorText'), retry: t('retry') };
 
   const state = QueryState({ query: list, texts });
-  if (state !== null) return <div className="dv-page"><h1 className="dv-title">{t('title')}</h1>{state}</div>;
-  if (rows.length === 0) {
-    return (
+  const add = (): void => { setDialog('create'); };
+  const done = (name: string): void => { setDialog(null); setNotice(t('saved', { name })); stale(); };
+  const dialogEl = dialog === null ? null : (
+    <SloDialog source={source} existing={dialog === 'edit' ? selected : null} onStale={stale} onClose={() => { setDialog(null); }} onDone={done} />
+  );
+
+  let content;
+  if (state !== null) content = <div className="dv-page"><h1 className="dv-title">{t('title')}</h1>{state}</div>;
+  else if (rows.length === 0) {
+    content = (
       <div className="dv-page">
         <h1 className="dv-title">{t('title')}</h1>
         <EmptyState
@@ -215,30 +223,28 @@ export function SloView({ source }: { source: SloSource }) {
           titleLevel={2}
           title={t('emptyTitle')}
           description={mayManage ? t('emptyText') : `${t('emptyText')} ${t('emptyViewer')}`}
-          {...(mayManage ? { action: <Button variant="secondary" onClick={() => { setDialog('create'); }}>{t('emptyCta')}</Button> } : {})}
+          {...(mayManage ? { action: <Button variant="secondary" onClick={add}>{t('emptyCta')}</Button> } : {})}
         />
-        {dialog === 'create' && <SloDialog source={source} onStale={stale} onClose={() => { setDialog(null); }} onDone={(name) => { setDialog(null); setNotice(t('saved', { name })); stale(); }} />}
+      </div>
+    );
+  } else {
+    content = (
+      <div className="slo-page">
+        <List rows={rows} selected={selected?.id ?? null} onSelect={setPicked} onAdd={add} mayManage={mayManage} />
+        <div className="slo-detail">
+          {selected === null ? <p className="dv-quiet">{t('select')}</p> : <Detail key={selected.id} row={selected} source={source} mayManage={mayManage} onEdit={() => { setDialog('edit'); }} />}
+        </div>
       </div>
     );
   }
 
+  // the notice region is one element in every branch, so a save made from the empty state is still announced after the list appears
   return (
-    <div className="slo-page">
+    <>
       <p role="status" className="dz-sr-only slo-notice">{notice}</p>
-      <List rows={rows} selected={selected?.id ?? null} onSelect={setPicked} onAdd={() => { setDialog('create'); }} mayManage={mayManage} />
-      <div className="slo-detail">
-        {selected === null ? <p className="dv-quiet">{t('select')}</p> : <Detail key={selected.id} row={selected} source={source} mayManage={mayManage} onEdit={() => { setDialog('edit'); }} />}
-      </div>
-      {dialog !== null && (
-        <SloDialog
-          source={source}
-          existing={dialog === 'edit' ? selected : null}
-          onStale={stale}
-          onClose={() => { setDialog(null); }}
-          onDone={(name) => { setDialog(null); setNotice(t('saved', { name })); stale(); }}
-        />
-      )}
-    </div>
+      {content}
+      {dialogEl}
+    </>
   );
 }
 

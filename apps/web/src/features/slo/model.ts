@@ -45,17 +45,37 @@ export function buildDetail(row: SloRow, series: SloSeries): SloDetail {
 
 export type RowVerdict = 'normal' | 'warning' | 'exhausted' | 'unknown';
 
-/** Row of the list: verdict from the server's left_pct with the same 20% edge as core (strictly less than 20% is a warning). */
-export function rowVerdict(row: SloRow): RowVerdict {
-  if (row.budget === null || !Number.isFinite(row.budget.leftPct)) return 'unknown';
-  if (row.budget.leftPct <= 0) return 'exhausted';
-  return row.budget.leftPct < 20 ? 'warning' : 'normal';
-}
+const MIN_MS = 60_000;
 
-export function rowSliPercent(row: SloRow): number | null {
+/** The budget of a list row through core (`errorBudget`), on the observed time when the server says it, else on the whole window. */
+function rowBudget(row: SloRow): ErrorBudget | null {
   if (row.budget === null) return null;
   const windowMin = row.windowDays * 1440;
-  return floorPercent(Math.max(0, 1 - row.budget.usedMin / windowMin), 2);
+  const observedMin = Math.min(windowMin, row.budget.observedMin ?? windowMin);
+  const usedMin = Math.min(row.budget.usedMin, observedMin);
+  try {
+    return errorBudget({ targetMilli: parseTargetMilli(row.target.toFixed(3)), windowDays: row.windowDays, usedMs: usedMin * MIN_MS, observedMs: observedMin * MIN_MS });
+  } catch {
+    return null;
+  }
+}
+
+/** Verdict of a list row: the one of core, so the 20% edge is core's and not a copy. */
+export function rowVerdict(row: SloRow): RowVerdict {
+  const b = rowBudget(row);
+  return b === null || b.status === 'no_data' ? 'unknown' : b.verdict;
+}
+
+/** Share of the budget left (0..1) of a list row, from core; null without a reading. */
+export function rowLeftShare(row: SloRow): number | null {
+  const b = rowBudget(row);
+  return b === null || b.status === 'no_data' ? null : b.leftShare;
+}
+
+/** SLI of a list row on the OBSERVED time, as the detail page has it; without `observed_min` there is no honest number, so none. */
+export function rowSliPercent(row: SloRow): number | null {
+  if (row.budget === null || row.budget.observedMin === null || row.budget.observedMin <= 0) return null;
+  return floorPercent(Math.max(0, 1 - Math.min(row.budget.usedMin, row.budget.observedMin) / row.budget.observedMin), 2);
 }
 
 /** Even rows for the table alternative of the chart: at most `max`, always the first and the last point. */

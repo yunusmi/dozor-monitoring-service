@@ -4,7 +4,7 @@ import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeSloSource, FAKE_NOW, SAMPLE_SLOS } from './fake';
-import { buildDetail, rowVerdict, sampleRows } from './model';
+import { buildDetail, rowSliPercent, rowVerdict, sampleRows } from './model';
 import { SloView, canManageSlo } from './SloPage';
 import { parseTarget } from './SloDialog';
 import { parseSeries, parseSlo, type SloSource } from './source';
@@ -77,13 +77,25 @@ describe('rules', () => {
     expect(() => parseSeries({ now: new Date(FAKE_NOW).toISOString(), buckets: [{ start: 'bad' }], windows: [] })).toThrow();
   });
 
-  it('verdict of a row: strictly under 20% is a warning, a missing budget is unknown', () => {
+  it('verdict of a row comes from core: strictly under 20% left is a warning, exactly 20% is normal, a missing budget is unknown', () => {
     const base = SAMPLE_SLOS[0];
     if (base?.budget === null || base === undefined) throw new Error('fixture');
-    expect(rowVerdict({ ...base, budget: { ...base.budget, leftPct: 20 } })).toBe('normal');
-    expect(rowVerdict({ ...base, budget: { ...base.budget, leftPct: 19.9 } })).toBe('warning');
-    expect(rowVerdict({ ...base, budget: { ...base.budget, leftPct: 0 } })).toBe('exhausted');
+    // 99.5% over 30 days: 216 minutes of budget
+    const at = (usedMin: number, observedMin: number | null = null) => rowVerdict({ ...base, budget: { ...base.budget as NonNullable<typeof base.budget>, usedMin, observedMin } });
+    expect(at(172.8)).toBe('normal');
+    expect(at(172.9)).toBe('warning');
+    expect(at(216)).toBe('exhausted');
+    expect(at(300, 43200)).toBe('exhausted');
     expect(rowVerdict({ ...base, budget: null })).toBe('unknown');
+  });
+
+  it('the SLI of a row is on observed time, like the detail; without observed time there is none', () => {
+    const base = SAMPLE_SLOS[0];
+    if (base?.budget === null || base === undefined) throw new Error('fixture');
+    const b = base.budget;
+    expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 10, observedMin: 100 } })).toBe(90);
+    expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 10, observedMin: null } })).toBeNull();
+    expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 0, observedMin: 0 } })).toBeNull();
   });
 
   it('samples rows evenly and keeps the first and the last', () => {
@@ -157,12 +169,25 @@ describe('the screen N1', () => {
     expect(await screen.findByRole('button', { name: 'Создать SLO' })).toBeTruthy();
   });
 
-  it('a series that fails shows a retry in the detail, the list stays', async () => {
-    const source = createFakeSloSource(SAMPLE_SLOS, { fail: (a) => (a === 'series' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+  it('a series that fails (5xx) shows the notice and a retry that works in the detail, the list stays', async () => {
+    let failing = true;
+    const source = createFakeSloSource(SAMPLE_SLOS, { fail: (a) => (a === 'series' && failing ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) });
     await mount(source);
     await screen.findByRole('heading', { level: 2, name: 'Push-уведомления доходят' });
-    expect(await screen.findByText(/нет доступа|Недоступно|доступ/i)).toBeTruthy();
-    expect(screen.getAllByRole('listitem').length).toBeGreaterThan(0);
+    expect(await screen.findByText('Не удалось получить ряд данных этого SLO. Остальные данные ниже могут быть неполными.', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getAllByRole('listitem').length).toBeGreaterThanOrEqual(5);
+    expect(screen.queryByRole('img', { name: /График остатка/ })).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByRole('img', { name: /График остатка/ })).toBeTruthy();
+  });
+
+  it('a series that is forbidden (403) is the forbidden screen, not a chart', async () => {
+    await mount(createFakeSloSource(SAMPLE_SLOS, { fail: (a) => (a === 'series' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) }));
+    await screen.findByRole('heading', { level: 2, name: 'Push-уведомления доходят' });
+    await waitFor(() => { expect(screen.queryByText('Сейчас')).toBeNull(); });
+    expect(screen.queryByRole('img', { name: /График остатка/ })).toBeNull();
+    expect(screen.queryByText(/Не удалось получить ряд данных/)).toBeNull();
   });
 
   it('a viewer sees no write buttons, a limited engineer neither', async () => {
@@ -219,5 +244,54 @@ describe('the screen N1', () => {
     expect(within(dialog).getByLabelText<HTMLInputElement>(/^Название/).value).toBe('Push-уведомления доходят');
     expect(within(dialog).getByLabelText<HTMLInputElement>(/^Цель/).value).toBe('99,5');
     expect(within(dialog).getByLabelText<HTMLInputElement>(/^Окно/).value).toBe('30');
+  });
+});
+
+describe('edit and markup', () => {
+  it('the update path is saved: the new name reaches the source, the list shows it and the notice says so', async () => {
+    const source = createFakeSloSource(SAMPLE_SLOS);
+    await mount(source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Изменить SLO' });
+    fireEvent.change(within(dialog).getByLabelText(/^Название/), { target: { value: 'Push доходят' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Цель/), { target: { value: '99,9' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.updated).toHaveLength(1);
+    expect(source.updated[0]).toMatchObject({ name: 'Push доходят', target: 99.9, windowDays: 30, kind: 'availability', checkIds: ['chk-gw-http'] });
+    expect(document.querySelector('.slo-notice')?.textContent).toContain('SLO «Push доходят» сохранён.');
+    expect((await screen.findAllByText('Push доходят')).length).toBeGreaterThan(0);
+  });
+
+  it('an edit keeps the route of the SLI', async () => {
+    const withRoute = SAMPLE_SLOS.map((r, i) => (i === 0 ? { ...r, sli: { ...r.sli, route: 'POST /push-api/send' } } : r));
+    const source = createFakeSloSource(withRoute);
+    await mount(source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Изменить SLO' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.updated).toHaveLength(1); });
+    expect(source.updated[0]?.route).toBe('POST /push-api/send');
+  });
+
+  it('the notice of a save from the empty state is announced by a region that was mounted before', async () => {
+    await mount(createFakeSloSource([]));
+    const region = document.querySelector('.slo-notice');
+    expect(region).not.toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать SLO' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Новый SLO' });
+    fireEvent.change(within(dialog).getByLabelText(/^Название/), { target: { value: 'Первый' } });
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /gateway · http/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(document.querySelector('.slo-notice')).toBe(region);
+    expect(region?.textContent).toContain('SLO «Первый» сохранён.');
+  });
+
+  it('markup in the name of an SLO is text', async () => {
+    const evil = SAMPLE_SLOS.map((r, i) => (i === 0 ? { ...r, name: '<img src=x onerror=alert(1)>Evil' } : r));
+    await mount(createFakeSloSource(evil));
+    expect((await screen.findAllByText('<img src=x onerror=alert(1)>Evil')).length).toBeGreaterThan(0);
+    expect(document.querySelector('img')).toBeNull();
   });
 });

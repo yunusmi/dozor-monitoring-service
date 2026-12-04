@@ -3,6 +3,7 @@ import type { BurnWindow, CheckOption, SeriesBucket, SloInput, SloRow, SloSeries
 
 export interface FakeSlo extends SloSource {
   readonly calls: string[];
+  readonly updated: SloInput[];
 }
 
 export interface FakeOptions {
@@ -21,13 +22,14 @@ export const FAKE_NOW = Date.parse('2026-12-03T12:00:00Z');
 function budgetOf(target: number, windowDays: number, usedMin: number): NonNullable<SloRow['budget']> {
   const budgetMin = (windowDays * 1440 * (100 - target)) / 100;
   const leftPct = Math.max(0, ((budgetMin - usedMin) / budgetMin) * 100);
-  return { budgetMin, usedMin, leftPct, burn1h: 0, burn6h: 0 };
+  return { budgetMin, usedMin, leftPct, burn1h: 0, burn6h: 0, observedMin: windowDays * 1440 };
 }
 
 /** Stand-in for the missing API (tests, demo mode). */
 export function createFakeSloSource(initial: readonly SloRow[], options: FakeOptions = {}): FakeSlo {
   let rows = [...initial];
   const calls: string[] = [];
+  const updated: SloInput[] = [];
   let next = 1;
   const now = options.nowMs ?? FAKE_NOW;
   const enter = async (action: string): Promise<void> => {
@@ -40,13 +42,14 @@ export function createFakeSloSource(initial: readonly SloRow[], options: FakeOpt
     id,
     name: input.name,
     serviceIds: input.serviceIds,
-    sli: { kind: input.kind, checkIds: input.checkIds, route: null, thresholdMs: input.thresholdMs },
+    sli: { kind: input.kind, checkIds: input.checkIds, route: input.route, thresholdMs: input.thresholdMs },
     target: input.target,
     windowDays: input.windowDays,
     budget: budgetOf(input.target, input.windowDays, 0),
   });
   return {
     calls,
+    updated,
     async list() {
       await enter('list');
       return rows;
@@ -78,6 +81,7 @@ export function createFakeSloSource(initial: readonly SloRow[], options: FakeOpt
     },
     async update(id, input) {
       await enter('update');
+      updated.push(input);
       const row = toRow(id, input);
       rows = rows.map((r) => (r.id === id ? { ...row, budget: r.budget } : r));
       return row;

@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
-import { takeUnexpectedErrors } from '../../app/test/helpers';
-import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
+import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
+import type { ReactNode } from 'react';
+import { probe, probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeMaintenanceSource, SAMPLE_WINDOWS } from './fake';
-import { canPlanMaintenance, MaintenanceView, sectionOf } from './MaintenancePage';
+import { canPlanMaintenance, MaintenanceView, occurrenceAt, sectionOf } from './MaintenancePage';
 import { parseWindow, type MaintenanceSource } from './source';
 import { instantToWall, wallToInstant } from './time';
 
@@ -78,10 +79,13 @@ describe('the screen X4', () => {
     expect(within(running).getByText('Миграция PostgreSQL')).toBeTruthy();
     expect(await within(running).findByText('сейчас приглушены')).toBeTruthy();
     const past = screen.getByRole('table', { name: 'Плановые работы: Прошли' });
-    expect(within(past).getByText('каждую неделю')).toBeTruthy();
+    expect(within(past).getByText('Замена сертификата')).toBeTruthy();
     expect(within(past).getByText('не приглушены')).toBeTruthy();
     const planned = screen.getByRole('table', { name: 'Плановые работы: Запланированы' });
-    expect(await within(planned).findByText('gateway')).toBeTruthy();
+    // a weekly window that ended 9 days ago is listed by its NEXT occurrence, not as past
+    expect(within(planned).getByText('Профилактика кластера')).toBeTruthy();
+    expect(within(planned).getByText('каждую неделю')).toBeTruthy();
+    expect((await within(planned).findAllByText('gateway')).length).toBeGreaterThan(0);
     expect(screen.getByText(/Время указано в часовом поясе компании: Europe\/Moscow/)).toBeTruthy();
   });
 
@@ -174,5 +178,68 @@ describe('the screen X4', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Запланировать' }));
     expect(await within(dialog).findByText(/возможно, работы уже запланированы/)).toBeTruthy();
     await waitFor(() => { expect(source.calls.filter((c) => c === 'list').length).toBeGreaterThan(before); });
+  });
+});
+
+/** The real app with a company in `zone` and a profile in another zone. */
+async function mountInZones(node: ReactNode, company: string, profile: string, role = 'engineer') {
+  probe.node = node;
+  const base = snapshotWithRole(role, { unrestrictedScope: true, timezone: company });
+  const snapshot = { ...base, user: { ...base.user, timezone: profile } };
+  return renderApp({ path: '/probe', fake: { snapshot }, boot: { loaders: probeLoaders } });
+}
+
+describe('time zones, DST, weekly windows and markup', () => {
+  it('the list is in the zone of the company, not the one of the profile', async () => {
+    // 2026-12-03 23:00Z: 08:00 on 4 Dec in Tokyo (company), 18:00 on 3 Dec in New York (profile)
+    await mountInZones(<MaintenanceView source={createFakeMaintenanceSource(SAMPLE_WINDOWS)} now={() => NOW} />, 'Asia/Tokyo', 'America/New_York');
+    const planned = await screen.findByRole('table', { name: 'Плановые работы: Запланированы' });
+    expect(within(planned).getByText(/4 дек\. 2026 г?\.?, 08:00 – 08:30/)).toBeTruthy();
+    expect(screen.getByText(/Время указано в часовом поясе компании: Asia\/Tokyo/)).toBeTruthy();
+    expect(within(planned).queryByText(/18:00/)).toBeNull();
+  });
+
+  it('a time skipped by the clock change is refused in the dialog', async () => {
+    const source = createFakeMaintenanceSource([]);
+    await mountInZones(<MaintenanceView source={source} now={() => NOW} />, 'Europe/Berlin', 'Europe/Moscow');
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Запланировать работы' }))[0] as HTMLElement);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/^Заголовок/), { target: { value: 'Весна' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Дата/), { target: { value: '2027-03-28' } });
+    fireEvent.change(within(dialog).getByLabelText(/^С(?![а-яё])/), { target: { value: '02:30' } });
+    fireEvent.change(within(dialog).getByLabelText(/^До/), { target: { value: '03:30' } });
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'gateway' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Запланировать' }));
+    // 2027-03-28 is the Sunday the clocks go forward in Berlin: 02:30 does not exist
+    expect(await within(dialog).findByText('Такого времени в этот день нет (переход часов)')).toBeTruthy();
+    expect(source.calls).not.toContain('create');
+  });
+
+  it('a shift of 30 minutes is handled too (Lord Howe), a repeated time is the first one', () => {
+    expect(wallToInstant('2026-10-04', '02:15', 'Australia/Lord_Howe')).toBeNull();
+    expect(wallToInstant('2026-10-04', '02:45', 'Australia/Lord_Howe')).toBe(Date.parse('2026-10-03T15:45:00Z'));
+    expect(wallToInstant('2026-04-05', '01:45', 'Australia/Lord_Howe')).toBe(Date.parse('2026-04-04T14:45:00Z'));
+    expect(wallToInstant('2026-04-05', '03:00', 'Australia/Lord_Howe')).not.toBeNull();
+  });
+
+  it('a weekly window is muted now when an occurrence runs now, and listed by it', async () => {
+    const week = 7 * 86_400_000;
+    // started 2 weeks and 30 minutes ago, one hour long: the occurrence of this week is running
+    const weekly = { id: 'mw-w', title: 'Еженедельные', startsAtMs: NOW - 2 * week - 30 * 60_000, endsAtMs: NOW - 2 * week + 30 * 60_000, serviceIds: ['svc-gateway'], message: '', suppressAlerts: true, repeat: 'weekly' };
+    expect(sectionOf(occurrenceAt(weekly, NOW), NOW)).toBe('now');
+    expect(occurrenceAt(weekly, NOW).startsAtMs).toBe(weekly.startsAtMs + 2 * week);
+    expect(sectionOf(weekly, NOW)).toBe('past');
+    await mount(createFakeMaintenanceSource([weekly]));
+    const running = await screen.findByRole('table', { name: 'Плановые работы: Идут сейчас' });
+    expect(await within(running).findByText('сейчас приглушены')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Прошли' })).toBeNull();
+  });
+
+  it('markup in a title, a message and a service name is text', async () => {
+    const evil = { ...(SAMPLE_WINDOWS[0] as (typeof SAMPLE_WINDOWS)[number]), title: '<b>bold</b><img src=x onerror=alert(1)>', message: '<script>alert(1)</script>' };
+    await mount(createFakeMaintenanceSource([evil]));
+    expect(await screen.findByText('<b>bold</b><img src=x onerror=alert(1)>')).toBeTruthy();
+    expect(screen.getByText('<script>alert(1)</script>')).toBeTruthy();
+    expect(document.querySelector('img, script, b')).toBeNull();
   });
 });

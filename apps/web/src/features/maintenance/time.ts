@@ -4,8 +4,11 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME = /^(\d{2}):(\d{2})$/;
 
 /**
+ * LIMITATION: the form takes ONE date and two times, so a window must start and end on the same local date; one that runs past midnight is
+ * planned as two windows (the dialog says so).
+ *
  * A date and a time typed in the time zone of the company to the instant (ms). null for a malformed value or a time that does not
- * exist on that day (the hour skipped by a clock change). An hour that happens twice is read as its first occurrence.
+ * exist on that day (the hour skipped by a clock change). A time that happens twice (clocks set back, by 30 min or 1 h) is read as its first occurrence.
  */
 export function wallToInstant(date: string, time: string, timeZone: string): number | null {
   const d = DATE.exec(date);
@@ -16,13 +19,13 @@ export function wallToInstant(date: string, time: string, timeZone: string): num
   const wall = Date.UTC(y, mo - 1, da, h, mi);
   if (new Date(wall).getUTCDate() !== da) return null;
   try {
-    // two rounds: the offset at the guess may differ from the offset at the answer around a clock change
-    let guess = wall - zoneOffsetMs(wall, timeZone);
-    guess = wall - zoneOffsetMs(guess, timeZone);
-    // take the earlier of two readings when the hour repeats
-    const earlier = guess - 3_600_000;
-    if (wallClockMs(earlier, timeZone) === wall) guess = earlier;
-    return wallClockMs(guess, timeZone) === wall ? guess : null;
+    // Every instant that reads as `wall` in the zone is `wall - offset` for the offset in force at that time. Around a clock change the
+    // offsets of the day before and the day after bracket all the offsets of the day (any size of shift: 30 min, 1 h), so each of them is
+    // tried and kept when the zone really reads `wall` at the result. None: the time was skipped. Two: it repeats, the first one wins.
+    const day = 86_400_000;
+    const offsets = new Set([zoneOffsetMs(wall - day, timeZone), zoneOffsetMs(wall, timeZone), zoneOffsetMs(wall + day, timeZone)]);
+    const hits = [...offsets].map((o) => wall - o).filter((c) => wallClockMs(c, timeZone) === wall);
+    return hits.length === 0 ? null : Math.min(...hits);
   } catch {
     return null;
   }

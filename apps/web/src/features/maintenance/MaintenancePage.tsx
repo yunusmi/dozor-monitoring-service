@@ -8,11 +8,11 @@ import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Wrench } from '@phosphor-icons/react/dist/ssr/Wrench';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { queryKey, useApi, useFormat, useSession } from '../../app/public';
+import { queryKey, useApi, useI18n, useSession } from '../../app/public';
 import { QueryState, retryOnce, useDemoOrHttp } from '../slo/shared';
 import { MaintenanceDialog } from './MaintenanceDialog';
 import { messages } from './messages';
-import { createHttpMaintenanceSource, type MaintenanceSource, type WindowRow } from './source';
+import { createHttpMaintenanceSource, REPEAT_WEEKLY, type MaintenanceSource, type WindowRow } from './source';
 import './maintenance.css';
 
 const DAY = 86_400_000;
@@ -26,6 +26,20 @@ export function canPlanMaintenance(role: string | undefined, unrestrictedScope: 
 
 type Section = 'now' | 'next' | 'past';
 
+const WEEK = 7 * DAY;
+
+/**
+ * The occurrence of a window that matters at `nowMs`: the window itself, or for a weekly one the occurrence running now, else the next one.
+ * Weeks are 7 x 24 h from the stored window (a clock change shifts the local time of a later occurrence by the size of the shift: the server
+ * expands the real occurrences, this only decides what the list shows and whether "muted now" is true).
+ */
+export function occurrenceAt(w: WindowRow, nowMs: number): WindowRow {
+  if (w.repeat !== REPEAT_WEEKLY || w.endsAtMs - w.startsAtMs <= 0 || w.endsAtMs - w.startsAtMs >= WEEK) return w;
+  let k = Math.max(0, Math.floor((nowMs - w.startsAtMs) / WEEK));
+  if (w.endsAtMs + k * WEEK <= nowMs) k += 1;
+  return k === 0 ? w : { ...w, startsAtMs: w.startsAtMs + k * WEEK, endsAtMs: w.endsAtMs + k * WEEK };
+}
+
 export function sectionOf(w: WindowRow, nowMs: number): Section {
   if (w.endsAtMs <= nowMs) return 'past';
   return w.startsAtMs <= nowMs ? 'now' : 'next';
@@ -33,13 +47,19 @@ export function sectionOf(w: WindowRow, nowMs: number): Section {
 
 function WindowTable({ section, rows, names, nowMs }: { section: Section; rows: readonly WindowRow[]; names: ReadonlyMap<string, string>; nowMs: number }) {
   const t = messages.useT();
-  const format = useFormat();
+  const { locale } = useI18n();
+  const { company } = useSession();
+  // the times of the list are in the time zone of the company, like the form and the note above the list (not the zone of the profile)
+  const zone = company?.timezone ?? 'UTC';
+  const formatIn = (ms: number, options: Intl.DateTimeFormatOptions): string => new Intl.DateTimeFormat(locale, { timeZone: zone, ...options }).format(ms);
   const heading = section === 'now' ? t('sectionNow') : section === 'next' ? t('sectionNext') : t('sectionPast');
+  const dayOpts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
+  const timeOpts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
   const range = (w: WindowRow): string => {
-    const sameDay = format.date(w.startsAtMs, { day: 'numeric', month: 'short', year: 'numeric' }) === format.date(w.endsAtMs, { day: 'numeric', month: 'short', year: 'numeric' });
+    const sameDay = formatIn(w.startsAtMs, dayOpts) === formatIn(w.endsAtMs, dayOpts);
     return sameDay
-      ? `${format.date(w.startsAtMs, { day: 'numeric', month: 'short', year: 'numeric' })}, ${format.time(w.startsAtMs)} – ${format.time(w.endsAtMs)}`
-      : `${format.dateTime(w.startsAtMs)} – ${format.dateTime(w.endsAtMs)}`;
+      ? `${formatIn(w.startsAtMs, dayOpts)}, ${formatIn(w.startsAtMs, timeOpts)} – ${formatIn(w.endsAtMs, timeOpts)}`
+      : `${formatIn(w.startsAtMs, { ...dayOpts, ...timeOpts })} – ${formatIn(w.endsAtMs, { ...dayOpts, ...timeOpts })}`;
   };
   return (
     <section className="mw-section" aria-labelledby={`mw-${section}`}>
@@ -50,12 +70,13 @@ function WindowTable({ section, rows, names, nowMs }: { section: Section; rows: 
             <tr><Th>{t('colTitle')}</Th><Th>{t('colWhen')}</Th><Th>{t('colServices')}</Th><Th>{t('colAlerts')}</Th></tr>
           </thead>
           <tbody>
-            {rows.map((w) => {
+            {rows.map((stored) => {
+              const w = occurrenceAt(stored, nowMs);
               const known = w.serviceIds.map((id) => names.get(id) ?? t('serviceUnknown'));
               const shown = known.slice(0, 3);
               const muted = w.suppressAlerts && w.serviceIds.some((id) => isSuppressedByMaintenance([{ startsAt: w.startsAtMs, endsAt: w.endsAtMs, serviceIds: w.serviceIds, suppressAlerts: w.suppressAlerts }], id, nowMs));
               return (
-                <tr key={w.id}>
+                <tr key={stored.id}>
                   <Td>
                     <span className="mw-title">{w.title}</span>
                     {w.message !== '' && <span className="mw-msg">{w.message}</span>}
@@ -97,9 +118,9 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
   const rows = useMemo(() => list.data ?? [], [list.data]);
   const groups = useMemo(() => {
     const by: Record<Section, WindowRow[]> = { now: [], next: [], past: [] };
-    for (const w of rows) by[sectionOf(w, clock)].push(w);
-    by.now.sort((a, b) => a.endsAtMs - b.endsAtMs);
-    by.next.sort((a, b) => a.startsAtMs - b.startsAtMs);
+    for (const w of rows) by[sectionOf(occurrenceAt(w, clock), clock)].push(w);
+    by.now.sort((a, b) => occurrenceAt(a, clock).endsAtMs - occurrenceAt(b, clock).endsAtMs);
+    by.next.sort((a, b) => occurrenceAt(a, clock).startsAtMs - occurrenceAt(b, clock).startsAtMs);
     by.past.sort((a, b) => b.startsAtMs - a.startsAtMs);
     return by;
   }, [rows, clock]);

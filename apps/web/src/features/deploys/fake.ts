@@ -10,6 +10,7 @@ export interface FakeOptions {
   delayMs?: number;
   fail?: (action: string) => Error | null;
   metrics?: MetricsSnapshot;
+  serviceName?: string;
 }
 
 export const FAKE_NOW = Date.parse('2026-12-03T12:00:00Z');
@@ -69,7 +70,7 @@ export function createFakeServiceOpsSource(initial: readonly DeployRow[] = SAMPL
     async service(id) {
       await enter('service');
       if (id === 'missing') throw new ApiError({ code: 'not_found', status: 404, message: 'x' });
-      return { id, name: 'gateway' };
+      return { id, name: options.serviceName ?? 'gateway' };
     },
     async deploys(_serviceId, envId) {
       await enter('deploys');

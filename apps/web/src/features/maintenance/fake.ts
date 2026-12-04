@@ -59,5 +59,6 @@ const H = 3_600_000;
 export const SAMPLE_WINDOWS: readonly WindowRow[] = [
   { id: 'mw-1', title: 'Обновление API-шлюза', startsAtMs: Date.parse('2026-12-03T23:00:00Z'), endsAtMs: Date.parse('2026-12-03T23:30:00Z'), serviceIds: ['svc-gateway', 'svc-push', 'svc-user'], message: 'Возможны кратковременные ошибки push-уведомлений. Данные не пострадают.', suppressAlerts: true, repeat: null },
   { id: 'mw-2', title: 'Миграция PostgreSQL', startsAtMs: NOW - H, endsAtMs: NOW + H, serviceIds: ['svc-pg'], message: '', suppressAlerts: true, repeat: null },
+  { id: 'mw-4', title: 'Замена сертификата', startsAtMs: NOW - 3 * 24 * H, endsAtMs: NOW - 3 * 24 * H + H, serviceIds: ['svc-gateway'], message: '', suppressAlerts: false, repeat: null },
   { id: 'mw-3', title: 'Профилактика кластера', startsAtMs: NOW - 9 * 24 * H, endsAtMs: NOW - 9 * 24 * H + 2 * H, serviceIds: ['svc-gateway'], message: 'Работы по расписанию.', suppressAlerts: false, repeat: 'weekly' },
 ];

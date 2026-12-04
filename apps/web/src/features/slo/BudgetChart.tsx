@@ -7,7 +7,8 @@ import { messages } from './messages';
 const W = 600;
 const H = 200;
 const PAD = { left: 38, right: 8, top: 8, bottom: 22 };
-const TABLE_ROWS = 31;
+/** The table has the points of the chart (a long window is thinned to this many, first and last kept) and scrolls. */
+const TABLE_ROWS = 400;
 
 type Ok = Extract<BurnDownPoint, { status: 'ok' }>;
 
@@ -16,7 +17,7 @@ type Ok = Extract<BurnDownPoint, { status: 'ok' }>;
  * A stretch with no data is a gap, never a full budget. The text alternative is the summary of the figure and a table of the same
  * points under it. Colours are the tokens of the theme, so it reads in both; one series, so the legend names the two lines.
  */
-export function BudgetChart({ points, windowStartMs, windowMs, windowDays }: { points: readonly BurnDownPoint[]; windowStartMs: number; windowMs: number; windowDays: number }) {
+export function BudgetChart({ problem, points, windowStartMs, windowMs, windowDays }: { problem: boolean; points: readonly BurnDownPoint[]; windowStartMs: number; windowMs: number; windowDays: number }) {
   const t = messages.useT();
   const format = useFormat();
   const x = (ms: number): number => PAD.left + ((ms - windowStartMs) / windowMs) * (W - PAD.left - PAD.right);
@@ -50,14 +51,14 @@ export function BudgetChart({ points, windowStartMs, windowMs, windowDays }: { p
           </g>
         ))}
         <line className="dv-line-ideal" x1={x(windowStartMs)} y1={y(1)} x2={x(windowStartMs + windowMs)} y2={y(0)} />
-        <path className="dv-line-accent" d={d} />
-        <circle cx={x(last.atMs)} cy={y(last.leftShare)} r={4} fill="var(--color-accent)" stroke="var(--color-surface)" strokeWidth={2} />
+        <path className={problem ? 'dv-line-accent' : 'dv-line-neutral'} d={d} />
+        <circle cx={x(last.atMs)} cy={y(last.leftShare)} r={4} fill={problem ? 'var(--color-accent)' : 'var(--color-neutral-300)'} stroke="var(--color-surface)" strokeWidth={2} />
         <text className="dv-axis" x={PAD.left} y={H - 4}>{day(windowStartMs)}</text>
         <text className="dv-axis" x={W - PAD.right} y={H - 4} textAnchor="end">{day(windowStartMs + windowMs)}</text>
       </svg>
       <details className="dv-details">
         <summary>{t('tableToggle')}</summary>
-        <div className="dv-table-wrap">
+        <div className="dv-table-wrap dv-table-scroll">
           <Table caption={t('tableCaption')}>
             <thead>
               <tr><Th>{t('colWhen')}</Th><Th>{t('colLeft')}</Th><Th>{t('colIdeal')}</Th><Th>{t('colUsed')}</Th></tr>

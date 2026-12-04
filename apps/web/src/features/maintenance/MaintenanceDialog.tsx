@@ -135,6 +135,7 @@ export function MaintenanceDialog({ source, now, onClose, onDone, onStale }: { s
             {(c) => <Input {...c} type="time" value={to} disabled={busy} onChange={(e) => { setTo(e.target.value); }} />}
           </Field>
         </div>
+        <p className="dv-sub">{t('sameDayNote')}</p>
         <Field label={t('fieldServices')} hint={t('hintServices')} error={err(errors.services)} required>
           {(c) => (
             <div role="group" aria-labelledby={c['aria-labelledby']} aria-describedby={c['aria-describedby']} className="mw-services">

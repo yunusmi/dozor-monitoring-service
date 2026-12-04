@@ -5,7 +5,7 @@ import { Segmented } from '@dozor/ui/segmented';
 import { Table, Td, Th } from '@dozor/ui/table';
 import { ChartLineUp } from '@phosphor-icons/react/dist/ssr/ChartLineUp';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { queryKey, useApi, useFormat, useSession } from '../../app/public';
 import { QueryState, retryOnce, useDemoOrHttp } from '../slo/shared';
 import { LatencyChart, msText, P95_LIMIT_MS } from './LatencyChart';
@@ -24,10 +24,12 @@ export function MetricsView({ source, serviceId, now = Date.now }: { source: Ser
   const envId = environment?.id ?? null;
   const orgId = company?.id ?? '';
   const [range, setRange] = useState<MetricsRange>('24h');
-  const [clock] = useState(() => now());
   const metrics = useQuery({ queryKey: queryKey({ orgId, envId }, 'service-ops', 'metrics', serviceId, range), queryFn: ({ signal }) => source.metrics(serviceId, envId, range, signal), retry: retryOnce });
   // the deploys only mark the chart: a failed list leaves the chart without marks, it does not hide the metrics
   const deploys = useQuery({ queryKey: queryKey({ orgId, envId }, 'service-ops', 'deploys', serviceId), queryFn: ({ signal }) => source.deploys(serviceId, envId, signal), retry: retryOnce });
+  // the right edge of the chart is the moment the data was fetched, so a refetch moves the window with it (not a clock frozen at mount)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const toMs = useMemo(() => now(), [metrics.dataUpdatedAt]);
   const fmt = (n: number): string => format.number(n, { maximumFractionDigits: 1 });
   const texts = { loading: t('loading'), errorTitle: t('errorTitle'), errorText: t('errorText'), retry: t('retry') };
 
@@ -60,12 +62,13 @@ export function MetricsView({ source, serviceId, now = Date.now }: { source: Ser
                 <Card kicker={t('chartTitle')}>
                   <div className="dv-chart-head">
                     <span className="dv-legend">
+                      <span className="dv-legend-item"><span className="dv-swatch dv-swatch-mid" aria-hidden="true" />{t('legendP50')}</span>
                       <span className="dv-legend-item"><span className="dv-swatch dv-swatch-neutral" aria-hidden="true" />{t('legendP95')}</span>
                       <span className="dv-legend-item"><span className="dv-swatch dv-swatch-soft" aria-hidden="true" />{t('legendP99')}</span>
                       <span className="dv-legend-item"><span className="dv-swatch dv-swatch-accent" aria-hidden="true" />{t('legendOver')}</span>
                     </span>
                   </div>
-                  <LatencyChart points={m.points} deploys={deploys.data ?? []} fromMs={clock - RANGE_MS[range]} toMs={clock} />
+                  <LatencyChart points={m.points} deploys={deploys.data ?? []} fromMs={toMs - RANGE_MS[range]} toMs={toMs} />
                 </Card>
                 <Card kicker={t('routesTitle')}>
                   {m.routes.length === 0 ? (

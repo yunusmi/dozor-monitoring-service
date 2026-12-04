@@ -54,6 +54,23 @@ export async function readPages<T>(api: Api, path: string, signal: AbortSignal, 
   return rows;
 }
 
+/** Runs `fn` over `items` with at most `limit` calls in flight; the results keep the order of the items. The first failure rejects. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/** At most this many per-row requests at a time (the budget of every SLO, the checks of every service). */
+export const REQUEST_CONCURRENCY = 6;
+
 export interface ServiceRef {
   readonly id: string;
   readonly name: string;

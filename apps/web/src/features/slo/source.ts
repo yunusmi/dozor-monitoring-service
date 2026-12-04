@@ -1,11 +1,13 @@
 import { CreateSloRequest, Slo, SloBudget, UpdateSloRequest } from '@dozor/contracts/slo';
 import { toClient } from '@dozor/contracts/common';
-import { listServiceRefs, isRecord, num, readPages, str, time, whole, type Api, type ServiceRef } from './shared';
+import { isRecord, listServiceRefs, mapLimit, num, readPages, REQUEST_CONCURRENCY, str, time, whole, type Api, type ServiceRef } from './shared';
 
 /**
  * API of N1 = `packages/contracts/src/slo`: GET/POST /slos, PATCH /slos/{id}, GET /slos/{id}/budget (paths are relative to the api base).
  * ASSUMPTIONS, one place to change:
- *  - The list screen reads `GET /slos/{id}/budget` for every row (left_pct, burn rates); a budget that fails is shown as "no reading", not as full.
+ *  - The list screen reads `GET /slos/{id}/budget` for every row (left_pct, burn rates), six requests at a time; a budget that fails is shown as "no reading", not as full.
+ *    NOT in the contract: the answer MAY carry `observed_min` (minutes of the window that had data). The list SLI and verdict are computed from it, as the detail page
+ *    does from the series; without it the list shows no SLI (it never guesses a fully observed window) and judges the budget by the whole window.
  *  - NOT in the contract (gap, to raise with the backend): `GET /slos/{id}/series` -> `{now, buckets[{start, end, down_ms, observed_ms}], windows[{window_ms, bad, total}]}`.
  *    `buckets` cover [now - window_days, now) without holes (daily, hourly for the last day: the server chooses; aggregates are
  *    kept 400 days, Q-62) and `uptime_daily` is in UTC, so the day buckets start at 00:00 UTC. `windows` are the counts of the look-back
@@ -25,7 +27,7 @@ export interface SloRow {
   readonly target: number;
   readonly windowDays: number;
   /** null: the budget could not be read. */
-  readonly budget: { readonly budgetMin: number; readonly usedMin: number; readonly leftPct: number; readonly burn1h: number; readonly burn6h: number } | null;
+  readonly budget: { readonly budgetMin: number; readonly usedMin: number; readonly leftPct: number; readonly burn1h: number; readonly burn6h: number; readonly observedMin: number | null } | null;
 }
 
 export interface SeriesBucket {
@@ -60,6 +62,8 @@ export interface SloInput {
   readonly checkIds: readonly string[];
   readonly serviceIds: readonly string[];
   readonly thresholdMs: number | null;
+  /** The route of the SLI (set when the SLO has one); an edit must send it back, or the server drops it. */
+  readonly route: string | null;
   readonly target: number;
   readonly windowDays: number;
 }
@@ -74,6 +78,8 @@ export interface SloSource {
 
 const CLIENT_SLO = toClient(Slo);
 const CLIENT_BUDGET = toClient(SloBudget);
+
+const nonNeg = (v: unknown): number | null => { const n = num(v); return n !== null && n >= 0 ? n : null; };
 
 export function parseSlo(raw: unknown, budget: unknown = undefined): SloRow | null {
   const parsed = CLIENT_SLO.safeParse(raw);
@@ -94,7 +100,7 @@ export function parseSlo(raw: unknown, budget: unknown = undefined): SloRow | nu
     sli: { kind, checkIds: (checkIds as unknown[]).filter((c): c is string => typeof c === 'string'), route: str(sli['route']), thresholdMs: kind === 'latency' ? threshold : null },
     target: s.target,
     windowDays: s.window_days,
-    budget: b?.success === true ? { budgetMin: b.data.budget_min, usedMin: b.data.used_min, leftPct: b.data.left_pct, burn1h: b.data.burn_rate_1h, burn6h: b.data.burn_rate_6h } : null,
+    budget: b?.success === true ? { budgetMin: b.data.budget_min, usedMin: b.data.used_min, leftPct: b.data.left_pct, burn1h: b.data.burn_rate_1h, burn6h: b.data.burn_rate_6h, observedMin: isRecord(budget) ? nonNeg(budget['observed_min']) : null } : null,
   };
 }
 
@@ -123,11 +129,17 @@ export function parseSeries(raw: unknown): SloSeries {
   return { nowMs, buckets, windows };
 }
 
-function toBody(input: SloInput) {
+/** Exposed for the tests: the body of a create and of an update. */
+export function toBody(input: SloInput) {
   return {
     name: input.name,
     service_ids: [...input.serviceIds],
-    sli: input.kind === 'latency' ? { kind: 'latency', check_ids: [...input.checkIds], threshold_ms: input.thresholdMs } : { kind: 'availability', check_ids: [...input.checkIds] },
+    sli: {
+      kind: input.kind,
+      check_ids: [...input.checkIds],
+      ...(input.route === null ? {} : { route: input.route }),
+      ...(input.kind === 'latency' ? { threshold_ms: input.thresholdMs } : {}),
+    },
     target: input.target,
     window_days: input.windowDays,
   };
@@ -152,7 +164,7 @@ export function createHttpSloSource(api: Api): SloSource {
   return {
     async list(signal) {
       const slos = await readPages(api, '/slos', signal, (raw) => raw);
-      const rows = await Promise.all(slos.map(async (raw) => {
+      const rows = await mapLimit(slos, REQUEST_CONCURRENCY, async (raw) => {
         const id = isRecord(raw) ? str(raw['id']) : null;
         if (id === null) return null;
         const budget = await api.request({ path: `/slos/${encodeURIComponent(id)}/budget`, signal, parse: (r) => r }).catch((error: unknown) => {
@@ -161,13 +173,13 @@ export function createHttpSloSource(api: Api): SloSource {
           return undefined;
         });
         return parseSlo(raw, budget);
-      }));
+      });
       return rows.filter((r): r is SloRow => r !== null);
     },
     series: (id, signal) => api.request({ path: `/slos/${encodeURIComponent(id)}/series`, signal, parse: parseSeries }),
     async checks(signal) {
       const services = await listServiceRefs(api, signal);
-      const lists = await Promise.all(services.map((s) => readPages(api, `/services/${encodeURIComponent(s.id)}/checks`, signal, (raw) => readCheck(raw, s))));
+      const lists = await mapLimit(services, REQUEST_CONCURRENCY, (s) => readPages(api, `/services/${encodeURIComponent(s.id)}/checks`, signal, (raw) => readCheck(raw, s)));
       return lists.flat();
     },
     create: (input, idempotencyKey) => api.request({ method: 'POST', path: '/slos', idempotencyKey, body: toBody(input), parse: one }),

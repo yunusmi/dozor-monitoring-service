@@ -4,7 +4,7 @@ import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { canMarkDeploy, DeploysView, spanText } from './DeploysPage';
-import { createFakeServiceOpsSource, FAKE_NOW, sampleMetrics } from './fake';
+import { createFakeServiceOpsSource, FAKE_NOW, sampleMetrics, SAMPLE_DEPLOYS } from './fake';
 import { P95_LIMIT_MS } from './LatencyChart';
 import type { messages } from './messages';
 import { MetricsView } from './MetricsPage';
@@ -153,7 +153,7 @@ describe('the screen K3', () => {
   it('shows the numbers, the chart with its text alternative and the routes', async () => {
     await metrics();
     expect(await screen.findByText('Запросов/с')).toBeTruthy();
-    expect(screen.getByText('412')).toBeTruthy();
+    expect(screen.getAllByText('412').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('180 мс')).toBeTruthy();
     expect(screen.getByText('после деплоя было 2,1%')).toBeTruthy();
     expect(screen.getByText('+8% к предыдущему периоду')).toBeTruthy();
@@ -203,5 +203,68 @@ describe('the screen K3', () => {
     await renderProbe(<MetricsView source={createFakeServiceOpsSource()} serviceId="svc-gateway" now={() => FAKE_NOW} />, { ...VIEWER, locale: 'en' });
     expect(await screen.findByText('Requests/s')).toBeTruthy();
     expect(screen.getByText('Slow and failing routes')).toBeTruthy();
+  });
+});
+
+describe('chart axes, labels and markup', () => {
+  it('bars and deploy marks are placed on the same time scale', async () => {
+    await metrics();
+    const svg = await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    // the deploy of 1.4.2 is two hours before the right edge of a 24 h chart: 22/24 of the plot (left 40, width 554)
+    const mark = svg.querySelector('line.dv-mark');
+    const x = Number(mark?.getAttribute('x1'));
+    expect(x).toBeCloseTo(40 + (22 / 24) * 554, 1);
+    // the bar of the point of that same instant ends at the mark
+    const ends = [...svg.querySelectorAll('rect.dv-bar-neutral, rect.dv-bar-accent')].map((r) => Number(r.getAttribute('x')) + Number(r.getAttribute('width')));
+    expect(ends.some((e) => Math.abs(e - x) < 0.01)).toBe(true);
+    // the last bar ends at the right edge, the first starts after the left one: the points fill the plot, not a slot count
+    expect(Math.max(...ends)).toBeCloseTo(40 + 554, 1);
+  });
+
+  it('a refetch moves the right edge: the chart takes the time of the data, not of the mount', async () => {
+    let t = FAKE_NOW;
+    await renderProbe(<MetricsView source={createFakeServiceOpsSource()} serviceId="svc-gateway" now={() => t} />, VIEWER);
+    await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    t = FAKE_NOW + 3_600_000;
+    fireEvent.click(screen.getByRole('radio', { name: '7 дн' }));
+    await waitFor(() => {
+      const labels = [...document.querySelectorAll('svg text.dv-axis')].map((n) => n.textContent ?? '');
+      expect(labels.join('|')).toContain('3 дек., 16:00');
+    });
+  });
+
+  it('many deploys do not bury the chart in labels, and long versions are cut', async () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...(SAMPLE_DEPLOYS[0] as (typeof SAMPLE_DEPLOYS)[number]), id: `d-${String(i)}`, version: `release-candidate-${String(i)}`, atMs: FAKE_NOW - (i + 1) * 30 * 60_000 }));
+    await metrics(createFakeServiceOpsSource(many));
+    const svg = await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    expect(svg.querySelectorAll('line.dv-mark').length).toBe(40);
+    const labels = [...svg.querySelectorAll('text.dv-axis')].map((n) => n.textContent ?? '').filter((x) => x.startsWith('release'));
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels.length).toBeLessThanOrEqual(6);
+    expect(labels.every((l) => l.length <= 10)).toBe(true);
+  });
+
+  it('the table has every point and the over-limit ones are in it', async () => {
+    await metrics();
+    await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    fireEvent.click(screen.getByText('Показать таблицу'));
+    const table = await screen.findByRole('table', { name: 'Задержка и ошибки по времени' });
+    expect(within(table).getAllByRole('row')).toHaveLength(48 + 1);
+    expect(table.querySelectorAll('td.dv-problem').length).toBe(3);
+  });
+
+  it('the legend names p50, p95 and p99', async () => {
+    await metrics();
+    await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    for (const name of ['p50', 'p95', 'p99']) expect(document.querySelector('.dv-legend')?.textContent).toContain(name);
+  });
+
+  it('markup in a deploy message, a version, an author and the name of the service is text', async () => {
+    const evil = [{ ...(SAMPLE_DEPLOYS[0] as (typeof SAMPLE_DEPLOYS)[number]), message: '<img src=x onerror=alert(1)>msg', deployedBy: '<b>who</b>', version: '<i>v</i>' }];
+    await renderProbe(<DeploysView source={createFakeServiceOpsSource(evil, { serviceName: '<script>alert(1)</script>svc' })} serviceId="svc-gateway" />, ENGINEER);
+    expect(await screen.findByText('<img src=x onerror=alert(1)>msg')).toBeTruthy();
+    expect(screen.getByText(/<b>who<\/b>/)).toBeTruthy();
+    expect((await screen.findAllByText('<script>alert(1)</script>svc')).length).toBeGreaterThan(0);
+    expect(document.querySelector('main img, main script, main b, main i')).toBeNull();
   });
 });

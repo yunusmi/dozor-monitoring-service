@@ -1772,7 +1772,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -2728,7 +2728,7 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "draft, review, published",
         "export",
@@ -4380,7 +4380,7 @@
       ],
       "status": "IN_REVIEW",
       "acceptance": [
-        "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
+        "unknown outcomes (mayHaveBeenApplied on ApiError, NetworkError or TimeoutError, 5xx, 408, idempotency_in_progress) say \"may already be done\"; only invalid_response of a 4xx answer is a definite refusal (corrected after the T-118 review)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
         "ScopeDialog compares scopes as sets"
       ],
@@ -4575,7 +4575,8 @@
       ],
       "owns": [
         "packages/core/src/checks/cron.ts",
-        "packages/core/src/checks/cron-dst.test.ts"
+        "packages/core/src/checks/cron-dst.test.ts",
+        "packages/core/src/checks/index.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -4636,7 +4637,8 @@
       "deps": [
         "T-081",
         "T-076",
-        "T-126"
+        "T-126",
+        "T-040"
       ],
       "owns": [
         "apps/web/src/features/services/**"
@@ -4644,7 +4646,8 @@
       "status": "TODO",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
-        "tests"
+        "tests",
+        "the endpoints tab links to /services/{id}/checks/new (\"Add endpoint\", T-040) for roles that may create checks"
       ]
     },
     {
@@ -4798,7 +4801,33 @@
         "the incidents store and AppExtrasBridge.attach are created at session restore (App/SessionManager level), not in MainTabView, so a watch \"Беру\" works when iOS launches the app in the background (T-104 review, major 2)",
         "widget/watch publishing does not reload timelines or update the watch context when nothing visible changed (WidgetKit reload budget); the open count comes from an open-filter request, not from loaded pages (T-104 review, minor 5)",
         "DozorTests cover PhoneWatchBridge outcome mapping (signedOut vs unavailable) and AppExtrasBridge wipe on sign-out and on account switch (T-104 review, minor 11)",
-        "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104"
+        "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104",
+        "the on-call caller passes merged back-to-back shifts to WidgetLogic.onCallDecision (as Android OnCallLogic.mineCurrentOrNext); ackRefusal answers .queued when the incident is ownedByMe only through a queued ack of the phone (T-104 round 2 minors)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-137",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web incident page: link to the postmortem N3 (found during T-083)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-083"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
+        "test"
       ],
       "evidence": [],
       "review": null,

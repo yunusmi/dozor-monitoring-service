@@ -24,6 +24,9 @@ async function reloadEnvironment(tenant: Tenant, id: string): Promise<StoredEnvi
   return env;
 }
 
+/** The same boundary as the restore: exactly 30 days after archiving it still works. */
+export const isRestorable = (archivedAt: Date, now: Date): boolean => now.getTime() - archivedAt.getTime() <= RESTORE_MS;
+
 @Controller()
 export class EnvironmentsController {
   constructor(
@@ -45,7 +48,7 @@ export class EnvironmentsController {
     return all.flatMap((env) => {
       if (env.archivedAt === null) return [];
       const until = env.archivedAt.getTime() + RESTORE_MS;
-      if (ctx.now.getTime() > until) return [];
+      if (!isRestorable(env.archivedAt, ctx.now)) return [];
       return [{ ...environmentView(env), archived_at: env.archivedAt.toISOString(), restorable_until: new Date(until).toISOString() }];
     });
   }
@@ -185,7 +188,7 @@ export class EnvironmentsController {
     const env = await loadEnvironment(tenant, ctx.params.id, 'change', 'all');
     if (env === null) throw envNotFound();
     if (env.archivedAt === null) throw new ApiError('invalid_state', 'the environment is not archived');
-    if (ctx.now.getTime() - env.archivedAt.getTime() > RESTORE_MS) throw new ApiError('invalid_state', 'the environment was archived more than 30 days ago');
+    if (!isRestorable(env.archivedAt, ctx.now)) throw new ApiError('invalid_state', 'the environment was archived more than 30 days ago');
     if ((await loadEnvironments(tenant)).length >= LIMITS.environments) throw tooMany();
     await models.Environment.update({ archivedAt: null }, { where: { id: env.id }, transaction });
     const after = await reloadEnvironment(tenant, env.id);

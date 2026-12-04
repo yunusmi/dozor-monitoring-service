@@ -6947,14 +6947,20 @@
       ],
       "owns": [
         "apps/worker/src/runner/state-store.ts",
-        "apps/worker/src/runner/state-store.test.ts"
+        "apps/worker/src/runner/state-store.test.ts",
+        "apps/worker/src/runner/isolated.ts",
+        "apps/worker/src/runner/isolated.test.ts",
+        "apps/worker/src/runner/index.ts",
+        "apps/worker/src/runner/state-store.integration.ts",
+        "apps/worker/src/runner/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",
         "size bound kept, drops logged",
-        "tests"
+        "tests",
+        "the runner uses the store: IsolatedRunner takes states (default memory), checkRunner builds a dedicated fail-fast Redis client and closes it; integration test of the Lua script against the slot Redis"
       ],
       "evidence": [],
       "review": null,

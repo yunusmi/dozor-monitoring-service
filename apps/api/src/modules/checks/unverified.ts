@@ -17,7 +17,9 @@ import { viaOf } from './validate.ts';
 export const AGENT_CHECKS_EXEMPT = true;
 
 /** At most this many checks of a company are looked at when counting; more and the count is treated as over the limit (fail closed). */
-const COUNT_SCAN = 20_000;
+export const COUNT_SCAN = 20_000;
+/** Injection token of that number (tests lower it). */
+export const COUNT_SCAN_LIMIT = Symbol('dozor.checks.count-scan');
 
 /** The part of a check the limits look at. */
 export interface Target {
@@ -99,18 +101,18 @@ export function hostsOf(check: Target, envs: readonly StoredEnv[], runEnvIds: re
 const firstUnverified = (verified: readonly VerifiedDomain[], hosts: readonly string[]): string | undefined => hosts.find((host) => !isHostVerified(verified, host, DOMAIN_RULES));
 
 /** How many of the OTHER checks of the company are subject to the limits and reach a host no confirmed domain covers. */
-async function countOthers(tenant: Tenant, verified: readonly VerifiedDomain[], excludeId: string | null, companyEnvIds: readonly string[]): Promise<number> {
-  const checks = (await loadAllChecks(tenant, COUNT_SCAN + 1)).filter((check: StoredCheck) => check.id !== excludeId && subjectToLimits(check));
+async function countOthers(tenant: Tenant, verified: readonly VerifiedDomain[], excludeId: string | null, companyEnvIds: readonly string[], scan: number): Promise<number> {
+  const checks = (await loadAllChecks(tenant, scan + 1)).filter((check: StoredCheck) => check.id !== excludeId && subjectToLimits(check));
   const services = new Map<string, StoredService>();
   for (const service of await loadServices(tenant, [...new Set(checks.map((check) => check.serviceId))])) services.set(service.id, service);
   let count = 0;
-  for (const check of checks.slice(0, COUNT_SCAN)) {
+  for (const check of checks.slice(0, scan)) {
     const service = services.get(check.serviceId);
     if (service === undefined) continue;
     if (firstUnverified(verified, hostsOf(check, service.envs, runEnvIdsOf(check, service, companyEnvIds))) !== undefined) count += 1;
   }
   // More checks than looked at: the rest is unknown, so the company counts as being at the limit.
-  return checks.length > COUNT_SCAN ? Math.max(count, UNVERIFIED_DOMAIN_LIMITS.maxChecksPerCompany) : count;
+  return checks.length > scan ? Math.max(count, UNVERIFIED_DOMAIN_LIMITS.maxChecksPerCompany) : count;
 }
 
 /**
@@ -118,11 +120,11 @@ async function countOthers(tenant: Tenant, verified: readonly VerifiedDomain[], 
  * limits and one of its hosts no confirmed domain covers. `excludeId` is the stored check being changed. The caller holds the
  * company row (NO KEY UPDATE) so that two saves of one company cannot both pass the count.
  */
-export async function enforceLimits(tenant: Tenant, check: Target, service: StoredService, companyEnvIds: readonly string[], excludeId: string | null): Promise<void> {
+export async function enforceLimits(tenant: Tenant, check: Target, service: StoredService, companyEnvIds: readonly string[], excludeId: string | null, scan: number = COUNT_SCAN): Promise<void> {
   if (!subjectToLimits(check)) return;
   const verified = await loadVerifiedDomains(tenant);
   const host = firstUnverified(verified, hostsOf(check, service.envs, runEnvIdsOf(check, service, companyEnvIds)));
   if (host === undefined) return;
-  const existingUnverifiedChecks = await countOthers(tenant, verified, excludeId, companyEnvIds);
+  const existingUnverifiedChecks = await countOthers(tenant, verified, excludeId, companyEnvIds, scan);
   await enforceUnverifiedDomainLimits(tenant, { host, intervalSeconds: check.intervalS, existingUnverifiedChecks });
 }

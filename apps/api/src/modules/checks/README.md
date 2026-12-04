@@ -68,3 +68,9 @@ check reaches a host no confirmed domain covers (every host: one per environment
 of address, interval, locations or environments is judged again). The other unconfirmed checks of the company are counted in the
 transaction under the company row (NO KEY UPDATE, taken before the service). `AGENT_CHECKS_EXEMPT = true` (Q-06, placeholder):
 agent-only checks and heartbeats are exempt. Gap: an address change in the services module does not re-judge its checks.
+
+Lock order (T-199 review): the company row is taken BEFORE `canChange` (`assertMayChangeCheck`), not after it. The authorization needs
+the service and the stored check, which are read and locked in the transaction (service first); taking the company row after them
+would invert the order of backend.md (company, then service) that the services module keeps. So a caller who may not save the check
+waits on the company lock before it is refused (it learns nothing from the wait). An update that changes neither the address, the
+interval, the locations nor the environments takes no company lock, is not judged, and adds no SSL checks.

@@ -4,6 +4,7 @@ import type { ApiDatabase, Logger } from '../../app/index.ts';
 import { DATABASE, LOGGER } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { AgentsController, INSTALL_SETTINGS } from './agents.controller.ts';
+import { AGENT_COMMANDS, AgentCommands } from './commands.ts';
 import { AGENT_PARAMS, AGENT_STATUS, AGENT_STORE, defineAgentGateway, type StatusListener } from './gateway.ts';
 import { installSettingsFrom } from './install.ts';
 import { type AgentParams, INTERIM_AGENT_PARAMS } from './params.ts';
@@ -30,6 +31,7 @@ export function defineAgentsModule(options: AgentsModuleOptions = {}): Type<unkn
       // The environment is read when the application is created, not when this file is imported.
       { provide: INSTALL_SETTINGS, useFactory: () => installSettingsFrom(process.env) },
       { provide: AGENT_REGISTRY, useFactory: () => new AgentRegistry() },
+      { provide: AGENT_COMMANDS, useFactory: (registry: AgentRegistry) => new AgentCommands(registry), inject: [AGENT_REGISTRY] },
       { provide: AGENT_STORE, useFactory: (db: ApiDatabase) => new AgentStore(db, params, engine), inject: [DATABASE] },
       {
         provide: AGENT_STATUS,
@@ -46,6 +48,8 @@ export function defineAgentsModule(options: AgentsModuleOptions = {}): Type<unkn
       },
       defineAgentGateway(),
     ],
+    // check.run_now for other modules (commands.ts).
+    exports: [AGENT_COMMANDS],
   })(AgentsModule);
   return AgentsModule;
 }

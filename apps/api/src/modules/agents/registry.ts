@@ -1,10 +1,31 @@
 // The connections of agents in this process: one per agent (a new one replaces the old one), and the timers that judge an agent
 // offline after its connection ended. Several API processes: each knows its own connections only; the offline judgement reads the
 // stored last_seen_at, which the process holding the connection keeps fresh, so a timer of a process the agent left changes nothing.
+//
+// The registry also keeps the bytes of frames that wait to be handled in ALL sessions of the process (T-070 review 2 m3): one session
+// is bounded (session.ts, 8 MiB pause, 16 MiB hard cap), but a thousand agents replaying after an outage are not. Above the global
+// high-water mark every session stops reading (TCP pushes back on every agent) until the total is below the low-water mark.
+import type { AgentPrincipal } from './store.ts';
+
 export const AGENT_REGISTRY = Symbol('dozor.agents.registry');
 
+/** What `check.run_now` came to (commands.ts). */
+export type RunNowOutcome =
+  /** Sent on the live connection, after a config.sync that contains the check. */
+  | 'sent'
+  /** No live connection of this agent (of this company) in this process, or it closed meanwhile. */
+  | 'not_connected'
+  /** Not a check of this agent as its config.sync has it (other agent, other company, disabled, archived, malformed id). */
+  | 'not_assigned'
+  /** The connection has as many messages waiting as it may: try later. */
+  | 'busy';
+
 export interface LiveConnection {
+  readonly agent: AgentPrincipal;
   close(code: number, reason: string): void;
+  /** The global backlog crossed a mark: the connection pauses or resumes its reading. */
+  pressureChanged(): void;
+  runNow(checkId: string): Promise<RunNowOutcome>;
 }
 
 /** Close codes of the gateway towards an agent. */
@@ -13,19 +34,41 @@ export const AGENT_CLOSE = Object.freeze({
   removed: 4401,
   /** Another connection of the same agent took over. */
   replaced: 4409,
-  /** A message that does not pass the protocol, or too many messages. */
+  /** A message that does not pass the protocol. */
   policy: 1008,
   /** The server could not store a result: the agent sends what was not acknowledged again after reconnecting. */
   serverError: 1011,
-  /** Too much waiting to be handled; shutdown. */
+  /** Beyond a hard cap of a connection (it did not respect the pause); shutdown. */
   tryLater: 1013,
   goingAway: 1001,
 });
+
+/**
+ * Bytes of waiting frames of all sessions of the process above which every session pauses, and below which they read again.
+ * 256 MiB: 32 sessions at their own pause mark (8 MiB), or 16 at their hard cap; a waiting frame costs about two to three times its
+ * bytes once parsed, so the process holds below about 768 MiB of agent messages, well inside the default heap of Node 22 on a host
+ * with 4 GiB or more. 128 MiB to resume: half, so a process at the mark does not pause and resume on every frame.
+ */
+export const GLOBAL_PAUSE_BYTES = 256 * 1024 * 1024;
+export const GLOBAL_RESUME_BYTES = 128 * 1024 * 1024;
+
+export interface RegistryLimits {
+  readonly pauseBytes: number;
+  readonly resumeBytes: number;
+}
 
 export class AgentRegistry {
   private readonly live = new Map<string, LiveConnection>();
   private readonly timers = new Set<NodeJS.Timeout>();
   private stopped = false;
+  private waitingBytes = 0;
+  private overloadedNow = false;
+
+  constructor(private readonly limits: RegistryLimits = { pauseBytes: GLOBAL_PAUSE_BYTES, resumeBytes: GLOBAL_RESUME_BYTES }) {
+    if (!(Number.isFinite(limits.pauseBytes) && Number.isFinite(limits.resumeBytes) && limits.resumeBytes > 0 && limits.resumeBytes < limits.pauseBytes)) {
+      throw new RangeError('registry limits: 0 < resumeBytes < pauseBytes');
+    }
+  }
 
   /** Registers the connection of an agent; an older one of the same agent is closed. */
   add(agentId: string, connection: LiveConnection): void {
@@ -42,8 +85,40 @@ export class AgentRegistry {
     return this.live.has(agentId);
   }
 
+  /** The live connection of the agent in this process. */
+  get(agentId: string): LiveConnection | undefined {
+    return this.live.get(agentId);
+  }
+
   get size(): number {
     return this.live.size;
+  }
+
+  /** Every session of the process must stop reading (the global backlog is above the mark and not yet below the low mark). */
+  get overloaded(): boolean {
+    return this.overloadedNow;
+  }
+
+  /** Bytes of frames waiting in all sessions of the process (tests, metrics). */
+  get backlogBytes(): number {
+    return this.waitingBytes;
+  }
+
+  /** A session queued a frame of `bytes`. */
+  reserve(bytes: number): void {
+    this.waitingBytes += bytes;
+    if (!this.overloadedNow && this.waitingBytes > this.limits.pauseBytes) this.pressure(true);
+  }
+
+  /** A queued frame of `bytes` was handled (or dropped). */
+  release(bytes: number): void {
+    this.waitingBytes = Math.max(0, this.waitingBytes - bytes);
+    if (this.overloadedNow && this.waitingBytes < this.limits.resumeBytes) this.pressure(false);
+  }
+
+  private pressure(overloaded: boolean): void {
+    this.overloadedNow = overloaded;
+    for (const connection of [...this.live.values()]) connection.pressureChanged();
   }
 
   /** Closes the live connection of the agent, if this process has one. */

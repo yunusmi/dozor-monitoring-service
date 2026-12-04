@@ -19,6 +19,7 @@ import {
   type IncidentChange,
   type IncidentEventDraft,
   type MaintenanceWindow,
+  resolve,
 } from '@dozor/core/incidents';
 import { DEFAULT_REPEAT_PAUSE_MIN, lookupStep, MAX_TARGETS_PER_LEVEL, OnCallError, snapshotPolicy, type Target } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
@@ -299,4 +300,33 @@ export async function closeOnline(query: Query, orgId: string, agentId: string, 
     }
   }
   return decision.closed.length;
+}
+
+export interface RemovedReport {
+  /** Open offline incidents of the agent closed by its removal. */
+  readonly closed: number;
+  /** Rows core refused to read (a broken column): they stay open, as core keeps them (closing.ts closeIncident "corrupt"). */
+  readonly corrupt: number;
+}
+
+/**
+ * The agent is removed (DELETE, in the caller's transaction, after its row was locked): its open offline incidents close through core
+ * `resolve` with reason `orphaned`, exactly as core closes the records of a removed check (decideOrphanClosures): a `resolved` event,
+ * every timer cancelled, and NO recovery message, because the agent did not come back. `actorId` is the person who removed it.
+ */
+export async function closeRemoved(query: Query, orgId: string, agentId: string, now: number, actorId: string | null, params: AgentParams): Promise<RemovedReport> {
+  const open = await openAgentIncidents(query, orgId, agentId);
+  let closed = 0;
+  let corrupt = 0;
+  for (const incident of open) {
+    const change = resolve(incident, { at: now, actorId, reason: 'orphaned', ackOnResolve: params.ackOnResolve, roundAt: null });
+    if (change.kind === 'no_change') continue;
+    if (change.kind === 'error') {
+      corrupt += 1;
+      continue;
+    }
+    await applyChange(query, orgId, change);
+    closed += 1;
+  }
+  return { closed, corrupt };
 }

@@ -24,7 +24,7 @@
 |---|---|---|---|---|---|---|
 | T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | 2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait |  |
 | T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | ♻️ CHANGES_REQUESTED | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
-| T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | 🔍 IN_REVIEW |  |  |
+| T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⚙️ CONFIGURED | review round 2 ACCEPT (a259e3eb341b5aeaa); harness tests 2290 (2288 pass, 0 fail, 2 skipped) at d1432bf; main since then only tracker/docs; check-diff OK |  |
 | T-097 | Data checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | merged together with T-024 and T-098 |  |
 | T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9 |  |
 | T-096 | Data checkers: follow-ups of the T-097 review | backend | T-097 | ⚙️ CONFIGURED | merged; checkers tests on main after the merge |  |

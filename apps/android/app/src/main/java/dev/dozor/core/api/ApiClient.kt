@@ -28,6 +28,8 @@ class ApiClient(
     private val accessToken: suspend () -> String? = { null },
     /** Called with the token that was rejected; true means "the session now has a newer token, re-send". */
     private val onUnauthorized: suspend (rejectedToken: String?) -> Boolean = { false },
+    /** Config for an explicit region (a sign-out revoke goes to the region of the session that is ending, not to the picker's). */
+    private val regionConfig: (Region) -> ApiConfig = { ApiConfig.forRegion(it) },
 ) {
 
     suspend fun <T> get(
@@ -48,6 +50,15 @@ class ApiClient(
         send("POST", path, json.encodeToString(bodySerializer, body), emptyMap(), authenticated, idempotencyKey),
         response,
     )
+
+    /** PATCH with a JSON body and a JSON answer (`PATCH /me`). */
+    suspend fun <B, T> patch(
+        path: String,
+        body: B,
+        bodySerializer: SerializationStrategy<B>,
+        response: DeserializationStrategy<T>,
+        idempotencyKey: String? = null,
+    ): T = decode(send("PATCH", path, json.encodeToString(bodySerializer, body), emptyMap(), true, idempotencyKey), response)
 
     /** POST without a body, JSON answer. */
     suspend fun <T> postEmpty(
@@ -75,15 +86,25 @@ class ApiClient(
         }
     }
 
-    /** POST, answer ignored (204 or a body we do not need). */
+    /** POST, answer ignored (204 or a body we do not need). [region] overrides the session's region for this call. */
     suspend fun <B> postUnit(
         path: String,
         body: B,
         bodySerializer: SerializationStrategy<B>,
         authenticated: Boolean = true,
         idempotencyKey: String? = null,
+        region: Region? = null,
     ) {
-        send("POST", path, json.encodeToString(bodySerializer, body), emptyMap(), authenticated, idempotencyKey)
+        send("POST", path, json.encodeToString(bodySerializer, body), emptyMap(), authenticated, idempotencyKey, region)
+    }
+
+    /** POST without a body, answer ignored: a 2xx is success whatever the body holds (an undecodable answer must not look like a failure). */
+    suspend fun postEmptyUnit(
+        path: String,
+        authenticated: Boolean = true,
+        idempotencyKey: String? = null,
+    ) {
+        send("POST", path, null, emptyMap(), authenticated, idempotencyKey)
     }
 
     fun <T> decodeElement(element: JsonElement, strategy: DeserializationStrategy<T>): T =
@@ -114,9 +135,10 @@ class ApiClient(
         query: Map<String, String>,
         authenticated: Boolean,
         idempotencyKey: String?,
+        region: Region? = null,
     ): HttpResponse {
         val url = try {
-            config().url(path, query)
+            (if (region != null) regionConfig(region) else config()).url(path, query)
         } catch (e: IllegalArgumentException) {
             throw ApiException(ApiErrorCode.UNKNOWN, cause = e)
         }

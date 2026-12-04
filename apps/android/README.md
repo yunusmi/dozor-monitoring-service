@@ -1,8 +1,10 @@
 # Dozor for Android
 
-Native app (Kotlin, Jetpack Compose, Material 3). This is the T-110 foundation: design tokens, API client, auth
+Native app (Kotlin, Jetpack Compose, Material 3). T-110 is the foundation: design tokens, API client, auth
 (email + password, email code, TOTP and backup-code second factor, sign-out), the app shell with bottom navigation.
-Everything except auth is a placeholder.
+T-111 adds the incidents tab: the list (D3), one incident with its bottom sheet of actions (D4), the escalation
+countdown and the offline action queue. T-113 adds the Services, On call and Profile tabs and the D6 home-screen widgets (see
+"Services, on call, profile, widgets (T-113)" below).
 
 Demo code never ships in release: the `live` flavor contains no `FakeAuthSource` (it exists only in `src/demo`).
 `AppContainer` gets its source and token store from the flavor-specific `SourceFactory`.
@@ -76,7 +78,12 @@ cd apps/android
 ./gradlew :app:testDemoDebugUnitTest      # shared tests + the fake source and session manager tests (src/testDemo)
 ```
 
-JUnit 4 only (no Android runtime needed). What they cover: API error mapping (`ErrorMapperTest`), the API client
+JUnit 4 only (no Android runtime needed). T-111 adds: `OfflineQueueTest` (owner binding, late writes, idempotency keys,
+bound, rejection reported once, attempt cap, age cap, FIFO per incident, classification), `CountdownTest` (rounding,
+format, the injectable clock, ages), `IncidentMappingTest` (wire to types, unknown enum values, paths, bodies, the
+`android` action source, 2xx with a garbage body, the Q-40 action rules), and in `testDemo` `IncidentsRepositoryTest`
+(send or queue, same key on retry, enqueue behind, refusal returned at once) plus the new session manager tests (observer,
+region of the revoke, a really concurrent refresh). `OkHttpTransportTest` is `@Ignore`d (see the T-110 notes below). What the T-110 tests cover: API error mapping (`ErrorMapperTest`), the API client
 (`ApiClientTest`: idempotency keys, refresh on 401, timeouts, oversize, malformed answers), the base URL rules
 (`ApiConfigTest`), token storage and its encryption wrapper (`SessionCodecTest`), the session manager (refresh,
 sign-out), validation rules (`AuthValidationTest`), the fake source (`FakeAuthSourceTest`), the HTTP auth source
@@ -92,14 +99,21 @@ app/src/main/java/dev/dozor/
   core/storage   TokenStore, SecretBox, SessionCodec, EncryptedTokenStore (DataStore + Tink + Keystore)
   core/log       Redactor, DozorLog
   auth           AuthSource (+ HttpAuthSource, FakeAuthSource), SessionManager, validation, view models, screens
-  shell          DozorApp (root), MainShell (top bar, bottom navigation, placeholders, profile)
+  services       M3/M4: ServicesSource (+ Http), view model, list and detail screens, health states
+  oncall         schedules, the pure rules (OnCallLogic), java.time formatting (OnCallTime), view model, screen, swap sheet
+  profile        /me: ProfileSource (+ Http), validation (name, language, time zone), ViewerProfile, view model, screen
+  widgets        D6: WidgetStore (data per session owner), WidgetSink, RemoteViews renderers and AppWidgetProviders
+  core/session   CompositeSessionObserver (queue + viewer + widgets follow one session)
+  incidents      D3/D4 screens and view models, IncidentsRepository (send or queue), HttpIncidentsSource, Countdown,
+                 QueueSessionObserver; incidents/queue: OfflineQueue, QueuedAction, FileQueueStorage
+  shell          DozorApp (root), MainShell (top bar, bottom navigation, incidents tab, placeholders, profile)
   AppContainer, DozorApplication, MainActivity
 app/src/main/res        strings (values = Russian, values-en = English), Phosphor icons, Inter font
 app/src/debug/res/xml   debug-only network security config
-app/src/demo            demo flavor only: FakeAuthSource, DemoHint, SourceFactory (fake + in-memory tokens), demo strings
+app/src/demo            demo flavor only: FakeAuthSource, FakeIncidentsSource, FakeServicesSource, FakeOnCallSource, FakeProfileSource, DemoHint, SourceFactory (fakes + in-memory tokens), demo strings
 app/src/live            live flavor only: SourceFactory (HTTP source + Keystore tokens), empty DemoHint
 app/src/test            shared unit tests
-app/src/testDemo        unit tests that need the fake (FakeAuthSourceTest, SessionManagerTest)
+app/src/testDemo        unit tests that need the fakes (FakeAuthSourceTest, SessionManagerTest, IncidentsRepositoryTest, FakeOnCallSourceTest, FakeServicesSourceTest, FakeProfileSourceTest)
 ```
 
 ## Design notes
@@ -138,13 +152,148 @@ The contracts (`packages/contracts`) do not describe everything the app needs. T
 9. Sign-up answers 2xx and sends the email code; there is no "resend code" endpoint in the contracts (the web screens
    assume `POST /auth/verify-email/resend`), so the app has no resend button yet.
 
+## Incidents (T-111)
+
+Contracts: `packages/contracts/src/incidents`. All paths are under `/api/v1/incidents`; `ApiPaths.incident(id, suffix)` refuses any id
+that is not `[A-Za-z0-9-]{1,64}`. Assumptions (each is a guess to check against the real API):
+
+1. `GET /incidents` takes one `status`, so the "Open" chip is two queries (triggered, acknowledged; first 100 of each) merged newest
+   first, with no cursor. "Mine" is `assignee=<my user id>`, "All" has no filter; both page with `cursor` (50 per page).
+2. `GET /incidents/{id}`: the first page of events (up to 200, oldest first); `events_next_cursor` is not followed yet.
+3. A `note` event keeps its text in `data.text` (the contract calls `data` an opaque payload).
+4. The contract has no names, only ids: "taken by you" is `acked_by == my user id`; someone else's is just "taken".
+5. `ack` sends `{source: "android"}`; `escalate` and `resolve` send no body; `snooze` sends `{minutes}` (1..1440, the sheet offers 15, 30,
+   60, 240, 1440); `note` sends `{text}` (1..4000) to `/notes`. The answers are ignored on purpose: a 2xx is success, so a body the app
+   cannot read never looks like a failure. The screen re-reads the incident afterwards.
+6. Only a TRIGGERED incident with `escalate_at` shows the countdown. The countdown uses this phone's clock against the server's
+   `escalate_at`, so a skewed phone clock shifts it; at zero it says "escalating now" and the server stays the authority.
+7. Q-40 (decisions log): an acknowledged incident can still be escalated by hand (the sheet offers "Escalate now" for any open
+   incident); snooze mutes only the non-critical notifications of that person, which the sheet says in its hint. Both are enforced by
+   the server; the app only offers the actions (`IncidentRules.available`).
+8. Not in this task: "update the status page" and "call for help" of the D4 sheet (they need a status-page state picker and the
+   on-call directory), pagination of events, the incident search of D3.
+
+### Offline queue
+
+`incidents/queue/OfflineQueue.kt`, one file `files/dozor_action_queue.json` (app-private, no secrets: ids, kinds, minutes, note text).
+
+- Owner: `QueueOwner(region, userId)`, set by `QueueSessionObserver` from `SessionManager` (a new `SessionObserver`: `started` on sign-in
+  and restore, `ended` on sign-out and on a dead refresh token). A file of another owner is deleted on load. `close()` clears memory and
+  file, cannot be cancelled, and bumps a generation: a send that was in flight when the user signed out finds a different generation under
+  the lock and writes nothing, so a late result never revives the queue.
+- Sending: `IncidentsRepository.perform` sends at once; a transient failure (no connection, 429, 5xx) queues the SAME action with the SAME
+  `Idempotency-Key`; a refusal (403, 404, 409, 422, ...) is returned to the screen at once and not queued. If the incident already has
+  queued actions the new one is queued behind them even when online (FIFO per incident). A background retry (15 s, doubling to 2 min)
+  runs while anything is queued, and a successful list or detail load flushes it at once.
+- Flush: head of each incident first; a transient failure holds back only that incident. 2xx with an unreadable body counts as sent. A 401-type
+  error stops the flush and keeps the queue (the session owner closes it).
+- Caps: 50 actions (a full queue refuses and the screen says so); 8 failed sends with a server answer per action; no-answer failures (offline)
+  do not count but an action older than 24 h is dropped as stale.
+- Dropped actions (refused, too many attempts, stale) are listed once in a dialog with the note text, so a lost note can be copied.
+- Review round: an action remembers the session generation it started in (`OfflineQueue.session()`); `enqueue(action, expectedGeneration)`
+  refuses it after a sign-out or an account change, so a late send never lands in the next user's queue. Actions of one incident run
+  one at a time (per-incident mutex). A 408 is transient. A 401-type answer ends the queue only when the session is really over
+  (`sessionActive`); otherwise it counts as an attempt for that action. `kick()` runs one loop (atomic flag) and re-checks after it
+  releases the flag; "connection is back" hints respect the backoff. On close the file is deleted, or overwritten with an empty
+  snapshot if deleting fails. The file is decoded action by action: an unreadable one is skipped and reported once. The note draft
+  lives in the view model and is cleared only when the note was sent or queued. View models drop their data when the session
+  generation moves (sign-out), so nothing of the old user stays in memory.
+- No connectivity callback: it needs `ACCESS_NETWORK_STATE`, and the manifest belongs to another task. The retry timer stands in.
+
+## Services, on call, profile, widgets (T-113)
+
+Contracts: `packages/contracts/src/{services,environments,oncall,me}`. Read models are tolerant (every field but the id has a
+default, enums are strings mapped with a safe fallback, unknown keys ignored); a segment whose times cannot be read is dropped.
+Assumptions, each a guess to check against the real API:
+
+1. Services tab: `GET /environments` for the pills, then `GET /services?env=<id>&limit=200` (up to 5 pages by `next_cursor`) and
+   `GET /services/graph?env=<id>` for the state of each service (`ServiceState` lives on graph nodes only). If only the graph call
+   fails the list still shows, every state "no data". An unknown state is "no data", never healthy. The service screen (M4) is
+   reduced to what the contracts give: addresses per environment and dependencies (unconfirmed edges marked, Q-39). The endpoints
+   list, "check now" and "silence 1 h" of the mockup need check and silence endpoints that are not part of T-113.
+2. On call tab: `GET /schedules`, then `GET /schedules/{id}/timeline?from=now-1h&to=now+28d` (ISO UTC, whole seconds). The server
+   decides who is on call (Q-32 `anchor_date` plus the ISO `handoff_dow`; Q-40 never both layers, a vacation does not shift the
+   rotation, nobody on call alerts the company admins; Q-44 newer override wins). The app only presents it: neighbours of one layer
+   with the same person are merged, the same person in both layers is shown once (defensive), and "nobody" shows the reason and
+   says that the administrators are alerted.
+3. Times are shown in the schedule zone with its UTC offset and, when it reads differently, a second line in the viewer's zone
+   (`OnCallTime`, java.time, the offset is taken at the instant, so a clock change is right; unknown zone names fall back to UTC).
+   The viewer's zone is the profile zone (`ViewerProfile`, so an edit applies at once), else the one stored at sign-in.
+4. Names: the contracts list members only under `GET /orgs/{org}/members` and the app does not know the company reference, so the
+   live source returns no names: the viewer is "You", others "Member abcd" (short id). `OnCallSource.names()` is the one place to
+   change when the session carries the company. The demo fake has names.
+5. Swap (M6): `POST /schedules/{id}/swap-requests` with `{to_user_id, starts_at, ends_at}` (exactly the contract); the sheet offers
+   my next five shifts and the other members of the layers; the answer is ignored (a 2xx is success). Accepting a request is for
+   the other person's device; there is no list of swap requests in the contracts.
+6. Profile (Q-62): `GET /me` (knows `mfa_enabled`), `PATCH /me` with only the changed keys (`name`, `timezone`, `locale`; never a
+   null, the contract rejects one). Language is the account's (emails, notifications, and the `Accept-Language` header once known);
+   the app itself follows the device language. Time zone is picked from the JDK's region zones (searchable). The form keeps what was
+   typed until a save succeeds. The session store (`StoredSession`) is not updated by a profile edit (the auth package belongs to
+   another task): after a restart the profile screen reads `GET /me` again and `ViewerProfile` is refilled from it.
+7. Not here: sessions list and revoke, notification rules (`/me/notification-rules`), device registration, the pairing code.
+
+### Widgets (D6) and the manifest
+
+Plain `RemoteViews` and `AppWidgetProvider`, no Glance, no new dependency. Three widgets: status ("15 of 16 healthy", 16 bars, the
+worst open incident), on call ("in 2 days", the next shift), and a "take the open incident" tile (it opens the app; an action from
+a widget would need a session outside the app). A widget never calls the API: it draws what the app stored after its last
+successful load (`WidgetStore`, app-private preferences, no secrets). The store belongs to the session: sign-in adopts the user,
+sign-out wipes it and redraws the widgets, a late write for anybody else is refused, an older answer never replaces a newer one.
+`updatePeriodMillis` is 30 minutes so relative times ("in 2 days") are redrawn without the app. Light and dark follow the system.
+
+The three receivers are registered in `AndroidManifest.xml` with `android:exported="true"` (the system sends `APPWIDGET_UPDATE`
+to a provider from outside the app, so `false` would block updates), an intent filter with that one action only, and the
+`android.appwidget.provider` meta-data pointing at `res/xml/widget_*_info.xml`. No permission was added.
+
+Review fixes: the bar views are `ImageView` (a plain `View` cannot be inflated by RemoteViews); relative times round like the mockup
+("in 2 days", plurals in both languages, "soon" under a minute); the on-call line is `пт 10:00` (the offset only when the schedule
+zone differs from the phone's); the take tile uses `ph_hand` (a stroke outline on the Phosphor grid, not the exact export); the
+on-call widget looks at every schedule that lists the user; an acknowledge on the detail screen refreshes the incident widget data
+(`IncidentsListViewModel.refreshWidgets`); the info files have `previewLayout`.
+
+### View-model tests (not written)
+
+`ServicesViewModel`, `OnCallViewModel`, `ProfileViewModel` and the incident view models use `viewModelScope`, which needs
+`Dispatchers.Main`; testing them needs `kotlinx-coroutines-test` (not in the version catalog, a new dependency). Cases to add once it
+is approved: a failed schedule switch shows the error and not "nobody"; a save cancels an older GET; the generation reset wipes the
+state; the widget publish for a user in two schedules; `ensureLoaded` after a sign-out. The pure rules under them are tested.
+
+### Session-owned state
+
+`ServicesViewModel`, `OnCallViewModel` and `ProfileViewModel` listen to `IncidentsRepository.sessionGeneration` (the queue's
+generation, bumped on every sign-in and sign-out) and reset when it moves; a load that was in flight publishes nothing to the
+widgets when the generation moved. `ViewerProfile` and `WidgetStore` are `SessionObserver`s next to the offline queue
+(`CompositeSessionObserver`: one failing observer never stops the others).
+
+### T-111 round-2 minors (done in T-113)
+
+`IncidentDetailViewModel.ensureLoaded()` reloads a view model that a sign-out wiped when its screen opens again;
+`OfflineQueue.session()` reads the generation before the owner; `IncidentsRepository.kick` launches with `CoroutineStart.ATOMIC`, so
+its `finally` always resets the flag; actions dropped when the file is loaded (empty key or id, duplicate key, over the cap) are
+reported once like the unreadable ones; the per-incident order test now gates the first send (`aGatedFirstSendLetsNothingOvertakeIt`);
+the unused `Job` import of the repository is gone.
+
 ## Token encryption: fail closed (Tink 1.18)
 
 - `AndroidKeysetManager` stores the keyset in the clear only when no master key URI is set or the device is below API 23. The app sets the URI and its minSdk is 26, so this should not happen. This is from memory of the Tink source, not checked here: verify on the Mac.
 - Independent of that, `TinkSecretBox` refuses to run unless `AndroidKeyStore` really contains the master key after the keyset was built.
 - If the keyset cannot be built (key lost or invalidated, corrupt prefs), it deletes the keyset prefs and the Keystore alias and builds once more. The old blob is then unreadable and is dropped, so the user signs in again and sign-in works. If the second build fails too, nothing is stored (sign-in shows an error); tokens are never written unencrypted. Covered by `ResilientSecretBoxTest` and `EncryptedTokenStoreTest`.
+- If the keyset cannot be built twice in a row, the box resets once more before it rethrows, so no half-built key material stays.
+- A one-off keyset failure signs the user out: the first failure wipes the keyset and the Keystore alias, the old token blob can no
+  longer be decrypted, and the app treats it as "signed out". The user signs in again once; nothing is ever written unencrypted. This is
+  the intended behaviour (to be recorded in the decisions log by the orchestrator: this task does not own `docs/`).
 - Keystore, Tink and DataStore work runs on `Dispatchers.IO`.
 - The `demoRelease` variant is disabled in `app/build.gradle.kts`; the fake backend can only be built as debug.
+
+## Sign-out region, wrapper, one ignored test
+
+- Sign-out revokes on the region of the session that ended (captured with the refresh token before the local clear), not on the
+  sign-in picker's region: `AuthSource.logout(refreshToken, region)`.
+- `gradle/wrapper/gradle-wrapper.properties` carries `distributionSha256Sum` of `gradle-8.13-bin.zip` (fetched from
+  `https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256`, the official checksum file). Change it together with the version.
+- `OkHttpTransportTest` is `@Ignore`d: it was never run and may not work on the plain JVM unit-test classpath with OkHttp 5. Moving it
+  to `androidTest` needs the AndroidX test libraries (a new dependency), so that waits for the owner. Try it on the Mac, remove the
+  annotation if it passes.
 
 ## What was never compiled
 
@@ -157,8 +306,17 @@ Everything. The riskiest spots, in the order they are likely to break:
 3. `core/api/HttpTransport.kt`: OkHttp 5 API (`response.body` non-null, `source.buffer`).
 4. `core/design/Type.kt`: variable font with `FontVariation` (needs API 26+, which is the minSdk).
 5. `core/design/Components.kt`: Material 3 `OutlinedTextField` colors, `KeyboardOptions(autoCorrectEnabled)`.
-6. Compose screens in `auth/` and `shell/` (imports, experimental opt-ins such as `ModalBottomSheet`).
-7. R8 rules for release (`proguard-rules.pro`): a release build has not been tried.
+6. Compose screens in `auth/`, `shell/` and `incidents/` (imports, experimental opt-ins such as `ModalBottomSheet`; whether a
+   `BackHandler` inside the sheet's window is called, otherwise Back just closes the sheet).
+7. R8 rules for release (`proguard-rules.pro`): a release build has not been tried. The new `@Serializable` types
+   (`ApiIncident...`, `QueuedAction`, `QueueSnapshot`) are read by kotlinx.serialization: check them on a release build too.
+8. `incidents/queue/OfflineQueue.kt`: nested `withLock` lambdas with labelled returns (`return@withLock`), non-local `return` from
+   `lock.withLock` in `open`.
+9. `widgets/` (RemoteViews, `AppWidgetManager`, the `layout/widget_*.xml` files, the vector tint through `setInt("setColorFilter")`),
+   `profile/ProfileScreen.kt` (zone dialog, `Settings.ACTION_APP_NOTIFICATION_SETTINGS`), `oncall/OnCallScreen.kt` (`return@Column`
+   inside the sheet's column), `services/ServicesScreen.kt`.
+10. New icons `ph_check`, `ph_warning`, `ph_check_circle`, `ph_arrow_up`, `ph_clock`, `ph_chat_text`, `ph_list` are stroke outlines drawn on
+   the Phosphor grid, not the exact Phosphor exports; swap them for the real files when convenient.
 
 ## What the owner must check first on the Mac
 

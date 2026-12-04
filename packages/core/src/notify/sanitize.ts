@@ -18,6 +18,11 @@ export function isBlank(text: string): boolean {
   return /^[\s\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u.test(text);
 }
 
+/** Removes the invisible characters at the start of the text (see isBlank). */
+export function stripLeadingBlank(text: string): string {
+  return text.replace(/^[\s\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}⠀]+/u, '');
+}
+
 /** Cuts to `max` code points (an ellipsis counts), never inside a surrogate pair. */
 export function capCodePoints(text: string, max: number): string {
   if (text.length <= max) return text;

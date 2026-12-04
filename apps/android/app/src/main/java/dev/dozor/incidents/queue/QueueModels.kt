@@ -1,0 +1,93 @@
+package dev.dozor.incidents.queue
+
+import dev.dozor.core.api.ApiErrorCode
+import dev.dozor.incidents.IncidentAction
+import kotlinx.serialization.Serializable
+
+/**
+ * Who the queue belongs to: the region of the session and the user id. A queue file written for one owner is never
+ * read by another (sign-out, a different account, a different region).
+ */
+@Serializable
+data class QueueOwner(val region: String, val userId: String) {
+    override fun toString(): String = "QueueOwner($region)"
+}
+
+/**
+ * One action the user took that could not be sent yet. [key] is its `Idempotency-Key` and never changes, so a send that
+ * reached the server but whose answer was lost is de-duplicated when it is sent again.
+ * Holds the user's own words (a note) but no secrets: no tokens, no passwords.
+ */
+@Serializable
+data class QueuedAction(
+    val key: String,
+    val incidentId: String,
+    val kind: IncidentAction,
+    val minutes: Int? = null,
+    val text: String? = null,
+    val createdAtMillis: Long,
+    /** Failed sends that count against the cap (the server answered with a transient error). */
+    val attempts: Int = 0,
+) {
+    override fun toString(): String = "QueuedAction($kind, attempts=$attempts)"
+}
+
+/** What is written to the file. [v] lets a later version change the shape. */
+@Serializable
+data class QueueSnapshot(val v: Int = 1, val owner: QueueOwner, val actions: List<QueuedAction>)
+
+enum class RejectReason { SERVER_REFUSED, TOO_MANY_ATTEMPTS, EXPIRED, INVALID }
+
+/** An action the queue gave up on. Shown to the user once, with the note text so a long note is not lost silently. */
+data class QueueRejection(
+    val key: String,
+    val incidentId: String,
+    /** Null when the stored action was too damaged to tell. */
+    val kind: IncidentAction?,
+    val reason: RejectReason,
+    val code: ApiErrorCode?,
+    val noteText: String?,
+) {
+    override fun toString(): String = "QueueRejection($kind, $reason)"
+}
+
+sealed interface EnqueueResult {
+    data object Queued : EnqueueResult
+
+    /** The queue holds its maximum: the action was NOT saved and the user must be told. */
+    data object Full : EnqueueResult
+
+    /** No session owns the queue (signed out): nothing is saved. */
+    data object Closed : EnqueueResult
+
+    /** The file could not be written: the action was NOT saved. */
+    data object StorageFailed : EnqueueResult
+}
+
+sealed interface FlushResult {
+    /** Everything that could be sent was; [remaining] are still queued (a transient failure, or none). */
+    data class Done(val sent: Int, val remaining: Int) : FlushResult
+
+    /** The session is no longer accepted by the server; the queue was left alone. */
+    data object AuthEnded : FlushResult
+
+    /** The queue is closed (signed out), or it was closed while flushing. */
+    data object Closed : FlushResult
+}
+
+/** What a failed send means for the action. Pure mapping, see [classify]. */
+sealed interface SendOutcome {
+    data object Sent : SendOutcome
+
+    /** The server will never accept this action: drop it and tell the user. */
+    data class Rejected(val code: ApiErrorCode) : SendOutcome
+
+    /** The stored action itself is damaged and can never be sent. */
+    data object Invalid : SendOutcome
+
+    /** Try again later. [countsAsAttempt] is false when no answer came at all (offline). */
+    data class Transient(val countsAsAttempt: Boolean) : SendOutcome
+
+    /** Not signed in any more: keep the queue, the session owner closes it. */
+    data object AuthEnded : SendOutcome
+}

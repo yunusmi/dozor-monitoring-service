@@ -120,4 +120,18 @@ class HttpAuthSourceTest {
         assertEquals("""{"refresh_token":"r1"}""", t.requests.single().body)
         assertFalse(t.requests.single().headers.containsKey("Authorization")) // local tokens are already gone
     }
+
+    @Test
+    fun logoutGoesToTheRegionOfTheEndedSessionNotTheDefaultOne() = runBlocking {
+        val t = FakeTransport { reply(204) }
+        source(t).logout("r1", "eu") // the source's default config is RU
+        assertEquals("https://eu.dozor.dev/api/v1/auth/logout", t.requests.single().url)
+    }
+
+    @Test
+    fun logoutWithoutARegionUsesTheDefaultConfig() = runBlocking {
+        val t = FakeTransport { reply(204) }
+        source(t).logout("r1")
+        assertEquals("https://ru.dozor.dev/api/v1/auth/logout", t.requests.single().url)
+    }
 }

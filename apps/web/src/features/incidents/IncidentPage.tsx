@@ -150,6 +150,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
           <EscalationCard
             incident={detail}
             onDue={onDue}
+            canEscalate={allowed.escalate}
             escalate={narrow && allowed.escalate ? { onClick: () => { setConfirmProblem(null); setDialog({ kind: 'escalate' }); }, busy: actions.busy === 'escalate' } : undefined}
           />
           <Card kicker={t('spTitle')} className="inc-card">

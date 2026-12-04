@@ -292,9 +292,31 @@ function assertPolicy(dst: DstPolicy): void {
   if (!isDstPolicy(dst)) throw new RangeError('unknown DST policy');
 }
 
+const MAX_DATE_MS = 8.64e15;
+// The search walks the horizon from the instant and looks one day (plus a zone offset) behind it, in either direction:
+// an instant nearer to the edge of the Date range than this has a search that would leave the range.
+const INSTANT_MARGIN_MS = (HORIZON_DAYS + 3) * DAY_MS;
+
+/** A stable machine-readable code of CronInstantRangeError, for the API to map. */
+export const CRON_INSTANT_OUT_OF_RANGE = 'CRON_INSTANT_OUT_OF_RANGE';
+
+/** The instant is not an integer number of ms, or the search from it would leave the Date range. */
+export class CronInstantRangeError extends RangeError {
+  readonly code = CRON_INSTANT_OUT_OF_RANGE;
+  constructor() {
+    super('cron instant must be an integer number of ms within the Date range');
+    this.name = 'CronInstantRangeError';
+  }
+}
+
+function assertInstant(ms: unknown): asserts ms is number {
+  if (typeof ms !== 'number' || !Number.isInteger(ms) || Math.abs(ms) > MAX_DATE_MS - INSTANT_MARGIN_MS) throw new CronInstantRangeError();
+}
+
 // First fire strictly after `afterMs` (epoch ms), or null if the schedule never fires.
 export function nextFire(schedule: CronSchedule, timeZone: string, afterMs: number, dst: DstPolicy): number | null {
   assertPolicy(dst);
+  assertInstant(afterMs);
   if (!canEverFire(schedule)) return null;
   const day0 = startOfLocalDay(timeZone, afterMs);
   const limit = day0 + HORIZON_DAYS * DAY_MS;
@@ -323,6 +345,7 @@ export function nextFire(schedule: CronSchedule, timeZone: string, afterMs: numb
 // Last fire at or before `atOrBeforeMs`, or null.
 export function previousFire(schedule: CronSchedule, timeZone: string, atOrBeforeMs: number, dst: DstPolicy): number | null {
   assertPolicy(dst);
+  assertInstant(atOrBeforeMs);
   if (!canEverFire(schedule)) return null;
   const day0 = startOfLocalDay(timeZone, atOrBeforeMs);
   const limit = day0 - HORIZON_DAYS * DAY_MS;

@@ -2155,7 +2155,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
@@ -2169,8 +2169,10 @@
         "a mail result `unknown` is never retried automatically and is shown as such; a refusal for one recipient never stops the mail of others (scope of the mailer is only a hint); checkSubject(safeSubject(title)) is null for every title (the fixtures of the mailer are copies of core); an empty subject gets a fallback title",
         "a round whose input is invalid (incident.round_invalid from T-050) pages the company admins through a notifier message kind"
       ],
-      "evidence": [],
-      "review": "round 1 (opus, security): CHANGES_REQUESTED - M1 https webhook path untested (servername, SNI, cert name mismatch, redirect, body cap, mapped literals); m2 take does not re-check expiry; m3 no_sender uses attempts and fan-out drops channels without a local sender; m4 handler timeouts not bounded by the take lease; m5 receiver contract README missing. SSRF, HMAC, claim/take, isolation, templates, logs sound.",
+      "evidence": [
+        "after merging main: worker 380/380, tc and lint clean, notifier integration 5/5 on slot t052 (two instances, expiry, clock step back, broker loss, engine to mail), https tests with a run-time self-signed certificate, check-diff OK 25 files; DECISIONS row"
+      ],
+      "review": "round 1 (opus, security): CHANGES_REQUESTED (M1 https path untested, m2 take expiry, m3 no_sender, m4 handler deadline, m5 receiver contract); round 2: ACCEPT (minors -> T-229; admins audience -> T-219)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

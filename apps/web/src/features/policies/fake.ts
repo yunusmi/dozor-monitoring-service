@@ -7,6 +7,8 @@ export interface FakePolicies extends PoliciesSource {
   readonly calls: string[];
   /** What the "server" got in the last create or update. */
   readonly writes: PolicyWrite[];
+  /** The Idempotency-Key of every create, also of a failed one. */
+  readonly keys: string[];
 }
 
 export interface FakeOptions {
@@ -22,6 +24,7 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
   let rows = [...initial];
   const calls: string[] = [];
   const writes: PolicyWrite[] = [];
+  const keys: string[] = [];
   let next = 1;
   const enter = async (action: string): Promise<void> => {
     calls.push(action);
@@ -32,6 +35,7 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
   return {
     calls,
     writes,
+    keys,
     async list() {
       await enter('list');
       return rows;
@@ -40,7 +44,8 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
       await enter('directory');
       return directory;
     },
-    async create(input) {
+    async create(input, idempotencyKey) {
+      keys.push(idempotencyKey);
       await enter('create');
       if (rows.some((r) => r.name === input.name)) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict' });
       writes.push(input);

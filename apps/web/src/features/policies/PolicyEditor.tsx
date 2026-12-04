@@ -23,13 +23,13 @@ type ServerProblem = 'conflict' | 'forbidden' | 'unknown' | 'other';
 
 /** What a failed write means. The code decides, never the message text. An unknown outcome is never called "not saved". */
 export function readServerProblem(error: unknown): ServerProblem {
-  if (error instanceof ApiError) {
-    if (error.code === 'conflict') return 'conflict';
-    if (error.status === 403 || error.code === 'forbidden') return 'forbidden';
-    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408) return 'unknown';
-    return 'other';
-  }
-  return 'unknown';
+  // the outcome first: while the key is not settled (no answer, 5xx, 408, an unreadable 2xx, idempotency_in_progress, mayHaveBeenApplied)
+  // the first request may still create the policy, whatever the code says. Same condition as keyIsSettled and features/incidents.
+  if (!(error instanceof ApiError)) return 'unknown';
+  if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response' || error.code === 'idempotency_in_progress') return 'unknown';
+  if (error.code === 'conflict') return 'conflict';
+  if (error.status === 403 || error.code === 'forbidden') return 'forbidden';
+  return 'other';
 }
 
 export interface PolicyEditorProps {

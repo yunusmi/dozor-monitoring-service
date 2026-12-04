@@ -504,6 +504,51 @@ describe('leaving, focus and the rest of the review', () => {
   });
 });
 
+describe('what a failed save means', () => {
+  async function fillNew(s: ReturnType<typeof source>): Promise<void> {
+    await mount(s);
+    fireEvent.click(await screen.findByRole('button', { name: 'Политика' }));
+    await screen.findByLabelText('Добавить получателя на уровень 1');
+    type(screen.getByLabelText('Название'), 'Новая');
+    fireEvent.change(screen.getByLabelText('Добавить получателя на уровень 1'), { target: { value: 'channel:ch-tg' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
+  }
+
+  it('409 idempotency_in_progress is an unknown outcome: "may already be saved", and the retry reuses the key', async () => {
+    let failure: Error | null = new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' });
+    const s = source({ fail: (a) => (a === 'create' ? failure : null) });
+    await fillNew(s);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByText('Возможно, политика уже сохранена')).toBeTruthy();
+    expect(screen.queryByText('Политика не сохранена')).toBeNull();
+    failure = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(s.keys).toHaveLength(2); });
+    expect(s.keys[1]).toBe(s.keys[0]);
+  });
+
+  it('a conflict or a refusal that may have been applied is not shown as definite; a plain conflict is the name', async () => {
+    const maybe = new ApiError({ code: 'conflict', status: 409, message: 'x', mayHaveBeenApplied: true });
+    const s = source({ fail: (a) => (a === 'create' ? maybe : null) });
+    await fillNew(s);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByText('Возможно, политика уже сохранена')).toBeTruthy();
+    expect(screen.queryByText('Политика с таким названием уже есть.')).toBeNull();
+    cleanup();
+    const plain = source({ fail: (a) => (a === 'create' ? new ApiError({ code: 'conflict', status: 409, message: 'x' }) : null) });
+    await fillNew(plain);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByText('Политика с таким названием уже есть.')).toBeTruthy();
+    expect(screen.queryByText('Возможно, политика уже сохранена')).toBeNull();
+    const forbidden = new ApiError({ code: 'forbidden', status: 403, message: 'x', mayHaveBeenApplied: true });
+    cleanup();
+    const f = source({ fail: (a) => (a === 'create' ? forbidden : null) });
+    await fillNew(f);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByText('Возможно, политика уже сохранена')).toBeTruthy();
+  });
+});
+
 describe('English', () => {
   it('shows the editor and the simulation in English', async () => {
     await renderProbe(<PoliciesView source={source()} now={clock} />, { ...ENGINEER, locale: 'en' }, { boot: { loaders } });

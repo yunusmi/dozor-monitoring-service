@@ -410,7 +410,8 @@ describe('review round 1', () => {
     await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
       for (const secretId of [ca, token]) {
         const valueEnc = encrypt(other, { purpose: 'secret-value', orgId, secretId, environmentId: null }, new Hidden('replaced'));
-        await models.SecretValue.update({ valueEnc }, { where: { secretId }, transaction });
+        // not_after NULL as for a value saved before the column (T-169): only then does a list decrypt the CA value.
+        await models.SecretValue.update({ valueEnc, notAfter: null }, { where: { secretId }, transaction });
       }
     });
     const before = logged.length;
@@ -421,5 +422,122 @@ describe('review round 1', () => {
     expect(lines.some((line) => line.includes(ca) && line.includes('decrypt_failed'))).toBe(true);
     expect(lines.some((line) => line.includes(token) && line.includes('decrypt_failed'))).toBe(true);
     expect(lines.join('\n')).not.toMatch(/replaced|kept-token|BEGIN/);
+  });
+});
+
+interface StoredRow {
+  readonly envId: string | null;
+  readonly notAfter: Date | null;
+  readonly updatedAt: Date;
+}
+
+async function storedRows(company: Company, secretId: string): Promise<Map<string | null, StoredRow>> {
+  return db.tenant(company.orgId, async ({ models, transaction }) => {
+    const rows = await models.SecretValue.findAll({ attributes: ['envId', 'notAfter', 'updatedAt'], where: { secretId }, transaction });
+    return new Map(rows.map((row) => [row.envId, { envId: row.envId, notAfter: row.notAfter, updatedAt: row.updatedAt }]));
+  });
+}
+
+/** Takes the stored expiry away, as for a CA value saved before migration 0003-03. */
+async function forgetExpiry(company: Company, secretId: string): Promise<void> {
+  await db.tenant(company.orgId, ({ models, transaction }) => models.SecretValue.update({ notAfter: null }, { where: { secretId }, transaction }));
+}
+
+const expiryOf = async (id: string): Promise<string | null | undefined> =>
+  Secret.array().parse((await call('/secrets')).body).find((row) => row.id === id)?.ca_expires_at;
+
+describe('secret_values.not_after (T-169)', () => {
+  const SOON = new Date(Date.UTC(2027, 2, 1));
+  const LATER = new Date(Date.UTC(2029, 2, 1));
+  const soonPem = authority.issue({ name: 'soon', notAfter: SOON }).certPem;
+  const laterPem = authority.issue({ name: 'later', notAfter: LATER }).certPem;
+
+  it('a write stores the earliest expiry of each CA bundle, null for the other types', async () => {
+    const ca = Secret.parse((await create({ name: 'na-ca', type: 'ca_cert', values: [{ env_id: null, value: `${laterPem}${soonPem}` }, { env_id: devEnv, value: laterPem }] })).body);
+    expect(ca.ca_expires_at).toBe(SOON.toISOString());
+    const rows = await storedRows(a, ca.id);
+    expect(rows.get(null)?.notAfter).toEqual(SOON);
+    expect(rows.get(devEnv)?.notAfter).toEqual(LATER);
+    const token = Secret.parse((await create({ name: 'na-token', type: 'token', values: [{ env_id: null, value: 'tok' }] })).body);
+    expect((await storedRows(a, token.id)).get(null)?.notAfter).toBeNull();
+
+    // A rotation replaces the expiry with that of the new bundle.
+    const rotated = Secret.parse((await patch(ca.id, { values: [{ env_id: null, value: laterPem }] })).body);
+    expect(rotated.ca_expires_at).toBe(LATER.toISOString());
+    expect((await storedRows(a, ca.id)).get(null)?.notAfter).toEqual(LATER);
+  });
+
+  it('a type change sets the expiry of the values that stay: null away from ca_cert, the reading into it', async () => {
+    const id = Secret.parse((await create({ name: 'na-retype', type: 'ca_cert', values: [{ env_id: null, value: soonPem }] })).body).id;
+    const asPassword = await patch(id, { type: 'password' });
+    expect(asPassword.status).toBe(200);
+    expect(Secret.parse(asPassword.body).ca_expires_at).toBeNull();
+    expect((await storedRows(a, id)).get(null)?.notAfter).toBeNull();
+    const back = await patch(id, { type: 'ca_cert' });
+    expect(Secret.parse(back.body).ca_expires_at).toBe(SOON.toISOString());
+    expect((await storedRows(a, id)).get(null)?.notAfter).toEqual(SOON);
+  });
+
+  it('a CA value without a stored expiry is read once by a list and written back, without moving updated_at', async () => {
+    const id = Secret.parse((await create({ name: 'na-legacy', type: 'ca_cert', values: [{ env_id: null, value: soonPem }, { env_id: devEnv, value: laterPem }] })).body).id;
+    await forgetExpiry(a, id);
+    const before = await storedRows(a, id);
+    const audits = (await auditOf(a, id)).length;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await expiryOf(id)).toBe(SOON.toISOString());
+    const after = await storedRows(a, id);
+    expect(after.get(null)).toEqual({ ...before.get(null), notAfter: SOON });
+    expect(after.get(devEnv)).toEqual({ ...before.get(devEnv), notAfter: LATER });
+    expect((await auditOf(a, id)).length).toBe(audits);
+
+    // From now on the list reads the column: an envelope that no longer decrypts is not even opened.
+    const other = parseKeyring(`k8:active:${randomBytes(32).toString('base64')}`);
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      const valueEnc = encrypt(other, { purpose: 'secret-value', orgId, secretId: id, environmentId: null }, new Hidden('replaced'));
+      await models.SecretValue.update({ valueEnc }, { where: { secretId: id, envId: null }, transaction });
+    });
+    const lines = logged.length;
+    expect(await expiryOf(id)).toBe(SOON.toISOString());
+    expect(logged.slice(lines).filter((line) => line.includes(id))).toEqual([]);
+  });
+
+  it('the envelope moves updated_at, not_after alone does not (trigger of 0003-03)', async () => {
+    const id = Secret.parse((await create({ name: 'na-touch', type: 'ca_cert', values: [{ env_id: null, value: soonPem }] })).body).id;
+    const first = (await storedRows(a, id)).get(null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await db.tenant(a.orgId, ({ models, transaction }) => models.SecretValue.update({ notAfter: LATER }, { where: { secretId: id }, transaction }));
+    expect((await storedRows(a, id)).get(null)?.updatedAt).toEqual(first?.updatedAt);
+    await patch(id, { values: [{ env_id: null, value: laterPem }] });
+    expect((await storedRows(a, id)).get(null)?.updatedAt.getTime()).toBeGreaterThan(first?.updatedAt.getTime() ?? Infinity);
+  });
+
+  it('a list never waits for a writer of the secret: it answers the date and leaves the write to a later list', async () => {
+    const id = Secret.parse((await create({ name: 'na-busy', type: 'ca_cert', values: [{ env_id: null, value: soonPem }] })).body).id;
+    await forgetExpiry(a, id);
+    // A PATCH in flight holds the secret row (FOR NO KEY UPDATE); a FOR SHARE without SKIP LOCKED would wait for it.
+    const held = await holding(a.orgId, ({ models, transaction }) => models.Secret.findOne({ where: { id }, transaction, lock: transaction.LOCK.NO_KEY_UPDATE }));
+    try {
+      const listed = call('/secrets').then((answer) => Secret.array().parse(answer.body).find((row) => row.id === id)?.ca_expires_at);
+      expect(await Promise.race([listed, pause(5000)])).toBe(SOON.toISOString());
+    } finally {
+      held.release();
+      await held.done;
+    }
+    expect((await storedRows(a, id)).get(null)?.notAfter).toBeNull();
+    expect(await expiryOf(id)).toBe(SOON.toISOString());
+    expect((await storedRows(a, id)).get(null)?.notAfter).toEqual(SOON);
+  });
+
+  it('a list never waits for a writer of the value row either', async () => {
+    const id = Secret.parse((await create({ name: 'na-busy-row', type: 'ca_cert', values: [{ env_id: null, value: soonPem }] })).body).id;
+    await forgetExpiry(a, id);
+    const held = await holding(a.orgId, ({ models, transaction }) => models.SecretValue.findAll({ where: { secretId: id }, transaction, lock: transaction.LOCK.NO_KEY_UPDATE }));
+    try {
+      expect(await Promise.race([expiryOf(id), pause(5000)])).toBe(SOON.toISOString());
+    } finally {
+      held.release();
+      await held.done;
+    }
+    expect((await storedRows(a, id)).get(null)?.notAfter).toBeNull();
   });
 });

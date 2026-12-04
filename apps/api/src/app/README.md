@@ -141,9 +141,8 @@ A member (or an API token) limited to some environments (`envScope` a list) gets
 - API tokens: the guard authenticates a token with the rights of its creator as read at that moment, in a scope of its own. When the
   `api_token` authenticator implements `reread(tenant, principal, lock)`, the pipeline reads the token again in the transaction of the
   request (`share` for a change, `none` for reading), repeats the scope check and the refusal of company-wide actions to a limited
-  token on what it read, and gives that principal to the handler as `ctx.principal`. Until the tokens module implements it, a handler
-  that CHANGES data for an `api_token` principal reads the token and its creator itself with a share lock,
-  `loadTokenAccess(ctx.tenant!, ctx.principal, 'share')` of the tokens module, and decides with those rights.
+  token on what it read, and gives that principal to the handler as `ctx.principal`. The tokens module implements it
+  (T-165): the pipeline re-reads token principals via `Authenticator.reread`, so `ctx.principal` of a handler is already the fresh one.
 - Authenticators: a module may export a provider implementing `Authenticator` (`kind`: session, bearer, api_token, agent, path_token,
   action_token) and list its token in `apiModule.authenticators`. One per kind. Until one exists, every endpoint of that kind answers 401.
   The global foundation module imports exactly the modules that list authenticators, to provide `AUTHENTICATORS` to every module; so

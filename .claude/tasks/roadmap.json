@@ -2155,7 +2155,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
@@ -2639,7 +2639,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
@@ -2655,8 +2655,10 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "agent results are written with the incident engine afterResult in the same transaction as the result (T-050)"
       ],
-      "evidence": [],
-      "review": "round 1 (opus, security): CHANGES_REQUESTED - B1 per-connection backlog bounded by count only (2000 x 512 KiB, sliced strings keep frames alive): one free tenant can OOM the API; no bytes/min budget; m2 seen() sets online without closing offline incidents; m3 skipped offline judgement never re-armed; m4 delete closes live socket only on the same process (README) and no 4401 integration test; m5 no concurrent dedupe test; m6 one info log per dropped result. Auth, isolation, parser, results, offline numbering sound.",
+      "evidence": [
+        "after merging main: api 657/657, lint clean, agents integration 8/8 on dozor_t070, check-diff OK 16 files; api typecheck error only in services/copy.ts inherited from main (T-169 writeValue signature) -> T-227; DECISIONS row"
+      ],
+      "review": "round 1 (opus, security): CHANGES_REQUESTED (B1 unbounded backlog; m2 seen() online; m3 re-arm; m4 README; m6 log per drop); round 2: ACCEPT (minors 1-4 -> T-218)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -2794,7 +2796,7 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
@@ -2803,8 +2805,10 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "heartbeat results reach the incident engine (afterResult) in the result transaction (T-050, see T-191) - the worker heartbeat sweep writes these results, so the engine call is done in T-191; T-074 only writes the runs the sweep reads"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 heartbeat_runs insert without the org KEY SHARE lock (deadlock with company deletion, rule violation); m2 log test cannot fail; m3 wrong comment on refused pings; m4 body limits per endpoint (T-211); m5 per-company cap (Q-72); m6 proxy log redaction (deploy checklist). No existence/company oracle, RLS and constant-time compare sound.",
+      "evidence": [
+        "after merging main: api 621/621, tc and lint clean, heartbeat integration 15/15 on dozor_t074, check-diff OK 8 files"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (M1 org lock order, m2 log test, m3 comment); round 2 (opus): ACCEPT (minor: pending() 500 ms may flake under load, comment at heartbeat.integration.ts:315, test name 263)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -5780,9 +5784,11 @@
         "packages/contracts/src/orgs/**",
         "apps/api/src/modules/orgs/**",
         "packages/core/src/config/rbac.ts",
-        "packages/core/src/config/rbac.test.ts"
+        "packages/core/src/config/rbac.test.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
         "InviteRequest may name teams (Q-62 answer 9)",
@@ -5801,8 +5807,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T21:59:23.640Z"
     },
     {
       "id": "T-159",
@@ -5984,7 +5990,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",
@@ -5992,8 +5998,10 @@
         "tests",
         "README line about handlers calling loadTokenAccess updated: the pipeline re-reads token principals via Authenticator.reread (T-165)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after merging main: auth+me integration 32/32 on dozor_t162; contracts 270/270, api 617/617, lint and tc clean (implementer); check-diff OK 15 files; DECISIONS row on the attempts-left header"
+      ],
+      "review": "round 1 (opus): ACCEPT - endpoint-table rows justified, nothing loosened; one-time secrets in ONE_TIME and neverStore; no open redirect; minors -> T-224/T-225",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -6210,7 +6218,7 @@
         "packages/database/src/models/core/**",
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration, up-down-up on a disposable DB (skill database-migration)",
         "backfill or lazy fill decided and recorded",
@@ -6219,8 +6227,10 @@
         "the readCaBundle double parse goes",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "database integration 196/196 on fresh slots dozor_t169d/e; catalog line counts 1576/1575/1574 up/down; catalog check clean; database unit 536/536; lint OK; check-diff OK 10 files"
+      ],
+      "review": "round 1 (opus): ACCEPT (evidence gap: DB integration); round 2 delta (sonnet): ACCEPT - partial index secret_values_not_after_idx correct, reversible, serves the CA expiry warning",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -6912,7 +6922,7 @@
         "apps/worker/src/checks/heartbeat/sweep.ts",
         "apps/worker/src/integration/heartbeat-incidents.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
         "shutdown calls runner.close()",
@@ -6926,8 +6936,10 @@
         "runner README notes that without a cgroup memory limit the pool budget is the whole machine",
         "ENCRYPTION_KEY documented and required by the worker (check runner decrypts secret references)"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 heartbeat no_data results at now move the engine cursor past unjudged fires (missed job never pages; also writeOnce collision on the 30 s grid); m2 repeated round_refused logs; m3 thread count computed twice (-> T-208); m4 config.keyring unused; m5 sweep stop not checked between batches; m6 engine.failed not reset per attempt; m7 tests (conflict retry, disabled env, built worker start evidence); m8 cgroup note in worker README accepted",
+      "evidence": [
+        "after merging main: worker 311/311, tc and lint clean, worker integration 70/70 on slot t191 (10 files), built worker smoke (dist/main.cjs with WORKER_LOCATIONS=fra ran checks through check-child), check-diff OK 18 files; DECISIONS rows"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (M1 heartbeat no_data moved the engine cursor past unjudged fires, m2-m7); round 2: ACCEPT (minor: early /fail after an ok fire -> T-226; broken config gives only no_data, documented)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -7001,17 +7013,21 @@
         "T-050"
       ],
       "owns": [
-        "apps/worker/src/integration/load.integration.ts"
+        "apps/worker/src/integration/load.integration.ts",
+        "apps/worker/src/integration/load.loadtest.ts",
+        "apps/worker/vitest.load.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "500 checks of one company fail in the same round: all incidents open within the round, no result lost, deadlock retries counted and bounded, openings do not exceed the 10 s scope",
         "report timings"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "500 checks x 2 locations, 5 writers: all openings in 73-104 s (10-14 results/s), 0 conflicts, 0 gave up, numbering 1..500, one opened outbox row each; 10 s bound NOT met -> T-222; runs only via vitest.load.config.ts (159 s); worker lint and tc clean; check-diff OK 3 files"
+      ],
+      "review": "round 1 (sonnet): CHANGES_REQUESTED (opt-in, writer abort, timeout, wording); round 2: ACCEPT (optional: test:load script, long comment lines)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T21:29:54.770Z"
     },
@@ -7151,7 +7167,7 @@
       "owns": [
         "apps/api/src/modules/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",
@@ -7353,15 +7369,17 @@
         "apps/admin/public/**",
         "apps/admin/src/build/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "vite dev and vite build serve the panel",
         "CSP as strict as the web app's",
         "no tenant cookies or storage shared with apps/web (separate origin documented)",
         "qa-live smoke of sign-in, health and companies (deferred to the final qa-live pass; steps in the T-206 report and STATUS)"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 ws cookie, m2 dev-build guard, m3 tests, m4 prod headers, m5 DECISIONS, m6 qa-live deferred. round 2: CHANGES_REQUESTED - I1 dev-build guard bypassed by a dotenv file setting NODE_ENV (applied after config()) and by NODE_ENV=test or staging; check config.isProduction in configResolved. Round 1 items 1, 3, 4 confirmed.",
+      "evidence": [
+        "admin lint, typecheck, 56/56 tests; build with meta CSP and dist/csp.txt; NODE_ENV=test build refused with no dist; dev server on 5174 served headers; check-diff OK 5 files; DECISIONS row; qa-live smoke deferred to the final pass"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (ws cookie, dev-build guard, tests, prod headers); round 2: CHANGES_REQUESTED (guard bypass via a dotenv NODE_ENV or NODE_ENV=test); round 3: ACCEPT (configResolved runs before output; applied to every build)",
       "blockers": [],
       "retries": 2,
       "claimedBy": "frontend",
@@ -7447,7 +7465,8 @@
         "the list and get of checks no longer carry the token",
         "web X5 uses the new endpoint (note for T-167)",
         "tests",
-        "the X5 snippet uses curl -fsS -X POST without -d (T-074 review)"
+        "the X5 snippet uses curl -fsS -X POST without -d (T-074 review)",
+        "T-074 review 2 minors: heartbeat.integration.ts pending() treats done-within-500 ms as proof (await the DELETE with a longer timeout instead), the comment at :315 and the 429/404 test name at :263; signals.ts header mentions the org lock"
       ],
       "evidence": [],
       "review": null,
@@ -7587,14 +7606,16 @@
         "apps/web/src/features/slo/SloDialog.tsx",
         "apps/web/src/features/slo/contract.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "src/app/api/contracts-boundary.test.ts green",
         "no behaviour change",
         "web slo and analytics tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after merging main: web typecheck and lint clean; contracts-boundary test, slo and analytics 55/55 (implementer) and boundary 8/8 (reviewer); the full web run printed no summary (investigated separately); check-diff OK 4 files"
+      ],
+      "review": "round 1 (sonnet): ACCEPT (minor: features/slo/source.ts and the TO_MIGRATE list remain direct importers, allowed by the boundary test)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -7699,7 +7720,11 @@
       "status": "TODO",
       "acceptance": [
         "each item tested",
-        "deleting an agent resolves its offline incidents with a recovery or cancel event per core"
+        "deleting an agent resolves its offline incidents with a recovery or cancel event per core",
+        "T-070 review 2 m1: when the per-minute frame or byte budget is exhausted, pause() until the window resets instead of closing with 1013 (keep 1013 for the hard caps); replay after an outage must not churn connections",
+        "m2: closing a paused socket calls terminate() or resume() first so it does not wait 30 s for the close frame",
+        "m3: a process-wide pending-bytes budget in AgentRegistry pauses all sessions above a global high-water mark",
+        "m4: detached() uses a latin1 path for one-byte strings or documents the doubled memory"
       ],
       "evidence": [],
       "review": null,
@@ -7798,6 +7823,232 @@
         "interim NotifierPolicy values (Q-21, Q-30, withoutRule, recoveryPeople) in one params file and DECISIONS",
         "the children lookup uses an index (EXPLAIN in the PR)",
         "shutdown order relay -> consumers -> broker"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-222",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Result writer and engine throughput (found during T-194): a 500-check outage (1000 results, 5 writers) opens all incidents in 104 s at ~10 results/s on the dev stand, the warm-up round without openings is as slow; target the 10 s scope (~100 results/s)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-194",
+        "T-191"
+      ],
+      "owns": [
+        "apps/worker/src/results/**",
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/incidents/rounds.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "profile statements per result (count round trips, EXPLAIN the hot ones)",
+        "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
+        "the T-194 load test meets the 10 s bound for 500 checks on the dev stand or the report explains the remaining gap with numbers",
+        "no change to verdicts (all engine integration tests green)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-223",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Migration step test compares catalog contents, not line counts (found during T-169): a column-only migration leaves the dump line count unchanged because Postgres keeps dropped-column entries",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-169"
+      ],
+      "owns": [
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the step test compares a normalised dump (hash or diff) per step",
+        "a column-only migration passes without an artificial catalog change",
+        "existing migrations still pass up/down/up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-224",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code expires_at; remove the stale comments that say the contract lacks them",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "web sign-in sends remember",
+        "the MFA card shows tries left from the header",
+        "the OAuth callback follows next",
+        "the pairing code shows its expiry",
+        "comments at auth/source.ts:70-82, profile/source.ts:7 and MfaChallengeCard.tsx:63 updated",
+        "tests",
+        "mobile counterparts listed as follow-ups if not done"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T21:59:24.983Z"
+    },
+    {
+      "id": "T-225",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword moved to contracts common, a stray blank line in respond.ts (the endpoint-table.ts blank line goes with T-158), status asserted before expires_at in auth.integration.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "packages/contracts/src/common/**",
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/me/**",
+        "apps/api/src/modules/auth/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "both next branches tested",
+        "one definition of the backup code bounds",
+        "endpoint-table hashes unchanged",
+        "tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T21:59:25.957Z"
+    },
+    {
+      "id": "T-226",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 30 s of L, so the judged ok refuses the fail and the engine makes no round",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-191"
+      ],
+      "owns": [
+        "apps/worker/src/checks/heartbeat/evaluate.ts",
+        "apps/worker/src/checks/heartbeat/evaluate.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
+        "unit test with a ping just after fire L and a /fail 10 s later"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-227",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-169"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/copy.ts",
+        "apps/api/src/modules/services/services.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "api typecheck green on main",
+        "environment copy keeps not_after of copied CA certificate values (integration test)",
+        "no other caller left with the old signature"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-228",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web API client keeps response headers on ApiError (found during T-224): app/api errors.ts and client.ts attach headers so features can read x-dozor-attempts-left from a real server",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-224"
+      ],
+      "owns": [
+        "apps/web/src/app/api/errors.ts",
+        "apps/web/src/app/api/client.ts",
+        "apps/web/src/app/api/client.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ApiError carries headers (Headers) from the failed response",
+        "the MFA card shows tries left against the real API shape",
+        "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-229",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier follow-ups (found during the T-052 review round 2): take-time expiry runs decideSend (includes restartCost) or the README states the difference; README notes the no-sender misconfiguration (rows cycle each minute, expire after 60 min); the deadline test uses fake timers or an injectable margin and asserts the result is written after the abort",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-052"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/consumer.test.ts",
+        "apps/worker/src/notifier/core/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each item done and tested",
+        "the deadline test runs in under 2 s"
       ],
       "evidence": [],
       "review": null,

@@ -79,6 +79,19 @@ object ApiPaths {
     const val REFRESH = "/api/v1/auth/refresh"
 
     const val INCIDENTS = "/api/v1/incidents"
+    const val ENVIRONMENTS = "/api/v1/environments"
+    const val SERVICES = "/api/v1/services"
+    const val SERVICES_GRAPH = "/api/v1/services/graph"
+    const val SCHEDULES = "/api/v1/schedules"
+    const val ME = "/api/v1/me"
+
+    private val SAFE_ID = Regex("^[A-Za-z0-9-]{1,64}$")
+
+    /** `/api/v1/schedules/{id}[/suffix]`: ids come from the server, anything but a plain id is refused. */
+    fun schedule(id: String, suffix: String = ""): String {
+        require(SAFE_ID.matches(id)) { "bad schedule id" }
+        return "$SCHEDULES/$id$suffix"
+    }
 
     /** `/api/v1/incidents/{id}[/suffix]`. The id comes from the server (or a stored queue file): anything but a plain id is refused. */
     fun incident(id: String, suffix: String = ""): String {

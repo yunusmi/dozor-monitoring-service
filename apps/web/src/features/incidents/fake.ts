@@ -26,7 +26,7 @@ export interface FakeOptions {
 }
 
 export const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-export const ACTOR = 'u-1';
+export const ACTOR = '00000000-0000-4000-8000-0000000000c1';
 const ENV = uuid(900);
 const CHECK_A = uuid(801);
 const CHECK_B = uuid(802);

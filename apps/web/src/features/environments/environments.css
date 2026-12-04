@@ -43,3 +43,6 @@
   .env-rule { grid-template-columns: 1fr; }
   .env-preview-name { flex-basis: 100%; }
 }
+
+.env-archive { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.env-archive-title { margin: 0; font-size: 16px; font-weight: 500; }

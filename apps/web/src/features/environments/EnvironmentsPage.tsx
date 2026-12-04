@@ -10,6 +10,7 @@ import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApi, useSession } from '../../app/public';
+import { ArchiveSection } from './ArchiveSection';
 import { CopyDialog } from './CopyDialog';
 import { DeleteDialog } from './DeleteDialog';
 import { NameDialog } from './NameDialog';
@@ -130,6 +131,8 @@ export function EnvironmentsView({ source }: { source: EnvironmentsSource }) {
           })}
         </ul>
       )}
+
+      {rights.canManage && !loading && !failed && <ArchiveSection source={source} onRestored={(env) => { setNotice(t('restored', { name: env.name })); }} />}
 
       {/* every dialog is mounted only while open: each opening is a fresh form and a fresh Idempotency-Key */}
       {rights.canManage && dialog?.kind === 'create' && (

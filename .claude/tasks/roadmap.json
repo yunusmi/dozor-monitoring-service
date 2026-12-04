@@ -3,7 +3,7 @@
   "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
-    "maxConcurrentAgents": 12,
+    "maxConcurrentAgents": 16,
     "retryBudget": 2
   },
   "statuses": [
@@ -1213,7 +1213,6 @@
       "deps": [
         "T-022",
         "T-024",
-        "T-023",
         "T-019"
       ],
       "owns": [
@@ -1221,7 +1220,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -1241,8 +1240,9 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.725Z",
+      "notes": "2026-12-04: dep on T-023 relaxed by the orchestrator: the foundation needs only the T-022 tables (tenants, audit, idempotency); T-023 (ops tables) is in final review and is merged into the branch when it lands."
     },
     {
       "id": "T-026",
@@ -1762,7 +1762,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -1774,8 +1774,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:56.960Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-032, T-033, T-070 (owner: speed up)"
     },
     {
@@ -2718,7 +2718,7 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "draft, review, published",
         "export",
@@ -2729,8 +2729,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:23:57.293Z",
       "notes": "2026-12-03: built UI-first against packages/contracts with a fake source, without waiting for T-082 (owner: speed up)"
     },
     {
@@ -2918,14 +2918,16 @@
       "owns": [
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "live preview",
         "CNAME state",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT; merged ea35815; main web: 906/906 tests, tsc 0, lint and build ok"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2947,7 +2949,7 @@
       "owns": [
         "apps/site/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "adaptive",
         "no pricing",
@@ -2958,8 +2960,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:27:55.573Z"
     },
     {
       "id": "T-094",
@@ -3137,7 +3139,7 @@
         "apps/ios/Watch/**",
         "apps/ios/Pad/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match the mockups"
       ],
@@ -3145,8 +3147,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:25:32.615Z"
     },
     {
       "id": "T-110",
@@ -3283,14 +3285,16 @@
         "apps/android/README.md",
         "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match the mockups",
         "T-111 review round 2 minors: the incident detail screen reloads when a reset VM is reopened after signing in again; the per-incident order test uses a gated first send; OfflineQueue.session reads generation before owner; kick resets its flag even when the launch is cancelled; actions dropped on load (empty key, duplicate, over the cap) are reported; unused Job import",
         "UI-first against packages/contracts (services, oncall, me) with the demo fake; RU and EN; light and dark; never compiled here, the owner builds on the Mac",
         "widgets only if they need no new dependency (Glance is not approved: plain RemoteViews AppWidgetProvider or leave widgets as a follow-up)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a1e4a6c0a11c8d799, fb1b40f); merged cd68681; build on the owner's Mac pending (manualCheck)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4122,19 +4126,21 @@
       "owns": [
         "apps/web/src/app/build/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
         ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
         "tests for decodeSource with a Uint8Array source and for a base-prefixed href",
         "the comment says any linked stylesheet outside the bundle fails the build on purpose"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a554dbc67018e0ef8) + minors 1-2 fixed in ddcc905; build/build tests 28/28, lint, typecheck, web build; merged c2edab5"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:19.884Z"
     },
     {
       "id": "T-108",
@@ -4186,7 +4192,7 @@
         "eslint.config.mjs",
         "packages/core/package.json"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
@@ -4197,8 +4203,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:29:25.152Z"
     },
     {
       "id": "T-114",
@@ -4255,7 +4261,7 @@
         "apps/web/src/features/overview/overview.test.tsx",
         "apps/web/src/features/search/search.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "app/public offers a supported session refresh",
         "environments calls it after create, copy, rename and delete",
@@ -4268,7 +4274,9 @@
         "the demo session fake (app/session/fake.ts) uses UUIDs for companies and environments, so feature code can run the contract request schemas in demo mode (T-039 review)",
         "the shell nav badge accepts a capped count and shows N+ (T-057: open incidents above 400)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ac8f37fa9f30809c9): lint, typecheck, 879/880 twice with a different unrelated timing flake each run (T-133); merged eb4a4b2; major 1 and minors moved to T-132"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4325,7 +4333,7 @@
         "apps/web/src/features/company/**",
         "apps/web/src/features/audit/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "X2 company and plan per the screen map",
         "X3 audit log with filters, the source column (web, api, telegram, push, system",
@@ -4334,7 +4342,9 @@
         "UI-first against packages/contracts with a fake source",
         "RU and EN, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a72edee34a7e63855, 050c921): lint, typecheck, 40/40 tests; merged c32d112"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4355,7 +4365,7 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
@@ -4365,8 +4375,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:51:08.919Z"
     },
     {
       "id": "T-119",
@@ -4381,7 +4391,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
         "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
@@ -4391,8 +4401,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:39.668Z"
     },
     {
       "id": "T-123",
@@ -4588,13 +4598,15 @@
         "packages/core/src/time/time.test.ts",
         "packages/core/src/config/rbac.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "U+2800 written as ⠀ from one shared character-class constant for isBlank and stripLeadingBlank",
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
         "value_cut is not reported when a filter output replaces the raw value",
         "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
-      ]
+      ],
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:19.204Z"
     },
     {
       "id": "T-131",
@@ -4613,6 +4625,127 @@
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests"
       ]
+    },
+    {
+      "id": "T-132",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-115"
+      ],
+      "owns": [
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/app/session/**",
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the snapshot effect in App.tsx removes ['dozor', company, envId, ...] keys for environments that leave the snapshot (as it does for companies), so a superseded refresh() load or another tab's archive also clears the cache",
+        "refresh() only loads",
+        "a test for a superseded load and for a cross-tab archive",
+        "the restore deadline shows date and time",
+        "the failed-reload test asserts the report",
+        "rename and copy refresh on 404 gone",
+        "restore announces before the session reload finishes",
+        "the archive button gets a non-trash icon",
+        "the demo archive stamps Date.now()"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:37:56.601Z"
+    },
+    {
+      "id": "T-133",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-115"
+      ],
+      "owns": [
+        "apps/web/src/features/services/services.test.tsx",
+        "apps/web/src/features/alerting/alerting.test.tsx",
+        "apps/web/src/features/team/team.test.tsx",
+        "apps/web/vitest.config.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
+        "the full web suite passes 3 times in a row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-134",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-109"
+      ],
+      "owns": [
+        "packages/core/src/slo/**",
+        "packages/core/src/time/**",
+        "eslint.config.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "slo/day.ts uses a formatter from src/time",
+        "the coreProductConfig.ignores entry for slo/day.ts is gone",
+        "core lint and tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-135",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-081"
+      ],
+      "owns": [
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/maintenance/**",
+        "apps/web/src/features/deploys/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "maintenance/source.ts comment and contract note say the list returns stored windows (client expands weekly ones), and the list query does not drop weekly windows stored more than 30 days ago",
+        "occurrenceAt follows local wall time across DST",
+        "MetricsPage uses metrics.dataUpdatedAt as the right edge",
+        "LatencyChart dedupes atMs, drops out-of-range points, caps bar width, unique keys",
+        "mapLimit handles limit<=0, stops starting work after a failure, tests for failure and abort",
+        "observed_min on SloBudget listed in the T-080 contract follow-ups"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

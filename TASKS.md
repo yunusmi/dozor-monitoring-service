@@ -9,8 +9,8 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | 🔍 IN_REVIEW |  |  |
-| T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | 🟡 IN_PROGRESS |  |  |
+| T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a9a325de45d74615e): core 1125/1125, lint, typecheck, check-diff OK; merged |  |
+| T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | 🔍 IN_REVIEW |  |  |
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⬜ TODO |  |  |
 
@@ -37,23 +37,31 @@
 | T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | ⚙️ CONFIGURED | review ACCEPT (a554dbc67018e0ef8) + minors 1-2 fixed in ddcc905; build/build tests 28/28, lint, typecheck, web build; merged c2edab5 |  |
 | T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | ⚙️ CONFIGURED | e |  |
 | T-109 | Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review) | backend | T-019 | ⚙️ CONFIGURED | review round 2 ACCEPT (a93f6911a97937210, ad3da78); repo-wide lint 15/15; merged 590d9c3 |  |
-| T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | ⬜ TODO |  |  |
+| T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | 🟡 IN_PROGRESS |  |  |
 | T-115 | Web: session and environment switcher refresh after an environment is created, copied, renamed or deleted (found during the T-041 review) | frontend | T-041 | ⚙️ CONFIGURED | review ACCEPT (ac8f37fa9f30809c9): lint, typecheck, 879/880 twice with a different unrelated timing flake each run (T-133); merged eb4a4b2; major 1 and minors moved to T-132 |  |
 | T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | ⚙️ CONFIGURED | merged; on main core 1112 tests green, typecheck clean |  |
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a72edee34a7e63855, 050c921): lint, typecheck, 40/40 tests; merged c32d112 |  |
-| T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | 🔍 IN_REVIEW |  |  |
-| T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | 🟡 IN_PROGRESS |  |  |
+| T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a12ab131ad99eac88, b00758b): team 71/71, lint, typecheck, check-diff OK; merged; the team item of T-133 done here |  |
+| T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | 🔍 IN_REVIEW |  |  |
 | T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⚙️ CONFIGURED | n |  |
 | T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | ⬜ TODO |  |  |
 | T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | ⬜ TODO |  |  |
 | T-126 | Web services: review round 2 minors (found during the T-039 review) | frontend | T-039 | ⚙️ CONFIGURED | n |  |
-| T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | 🟡 IN_PROGRESS |  |  |
-| T-132 | Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review) | frontend | T-115 | 🟡 IN_PROGRESS |  |  |
-| T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | ⬜ TODO |  |  |
-| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | ⬜ TODO |  |  |
+| T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | ⚙️ CONFIGURED | review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged |  |
+| T-132 | Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review) | frontend | T-115 | ⚙️ CONFIGURED | review round 2 ACCEPT (adc3f356201aaea32) at 245192a; merged 03bc7d6; on main web lint/typecheck OK, environments+session+shell 208/208; minors moved to T-142 |  |
+| T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | 🔍 IN_REVIEW |  |  |
+| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | ⚙️ CONFIGURED | review ACCEPT (a781a1800d672a87e) + fixes c190d16; merged ffaa3be; core on main lint/typecheck OK, tests 1130/1130 |  |
 | T-135 | Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review) | frontend | T-081 | ⬜ TODO |  |  |
 | T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | ⬜ TODO |  |  |
-| T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⬜ TODO |  |  |
+| T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | 🔍 IN_REVIEW |  |  |
+| T-138 | Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests) | frontend | T-115, T-117 | 🟡 IN_PROGRESS |  |  |
+| T-139 | core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review) | backend | T-128 | ⚙️ CONFIGURED | review round 2 ACCEPT (a2c4033c2e3d485a2) at 885ce85; merged 15e6099; core on main lint/typecheck OK, tests 1134/1134; validateHeartbeatConfig now rejects nowMs < 0 (same bound as evaluateHeartbeat) |  |
+| T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | ⬜ TODO |  |  |
+| T-141 | Web checks and postmortem: review minors (found during T-040 and T-083) | frontend | T-040, T-083 | 🔍 IN_REVIEW |  |  |
+| T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | ⬜ TODO |  |  |
+| T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
+| T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
+| T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -70,7 +78,7 @@
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⚙️ CONFIGURED | merged b877b83; orchestrator full integration on 7fa5d1c 1152/1152; implementer 808/808 on the touched files at 96467da; on main 434 unit tests green, tsc clean |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | 🟡 IN_PROGRESS |  | Q-49 proof (2026-12-02): everything the owner asked holds (no rights of dozor_app on the hypertable, chunks, aggregates, internal tables; views by app.org_id isolate; compression, retention, aggregat… |
 | T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner |
-| T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-019 | 🟡 IN_PROGRESS |  |  |
+| T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-019 | 🔍 IN_REVIEW |  |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⚙️ CONFIGURED | merged 582b7c7; demo mode served at 127.0.0.1:5199 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⚙️ CONFIGURED | cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
@@ -84,7 +92,7 @@
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
-| T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | 🔍 IN_REVIEW |  |  |
+| T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a5626fa1a1c7a3f33) at 61d1a43; merged e6cc423; checks 95/95, build OK, dist grep 0 fake hits; web lint/typecheck on main OK; full web suite red only in T-138 areas |  |
 | T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | ⚙️ CONFIGURED | merged 390035f; on main 23 web files, 518 tests green, tsc clean |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer) |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-014, T-015, T-016, T-020, T-017 | ⚙️ CONFIGURED | merged 493b2ba; on main core 1087 tests, lint and typecheck green; orchestrator confirmed the Kelvin fix with a run |  |
@@ -129,7 +137,7 @@
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |
 | T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | ⬜ TODO |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⚙️ CONFIGURED | merged; orchestrator: docker run --read-only --cap-drop ALL --help exit 0, user 65532, no ports; on main agent tests green, tsc clean; main gate GREEN before the merge |  |
-| T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review ACCEPT + install fixes e3459e9; merged 9714b4d; main full web run: agents, heartbeat and graph tests green (the red files on main are audit/company/deploys/states, T-138) |  |
 | T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | ⚙️ CONFIGURED | merged 104fe19; lint, typecheck and 761 tests of @dozor/checkers green on main; VERIFIED waits for a full gate on main |  |
 
 ## Phase 6 — Reliability and platform
@@ -137,9 +145,9 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-080 | API SLO, deploys, analytics, maintenance | backend | T-025, T-015 | ⬜ TODO |  |  |
-| T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135 |  |
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
-| T-083 | Web postmortem N3 | frontend | T-027, T-024 | 🔍 IN_REVIEW |  |  |
+| T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⬜ TODO |  |  |
@@ -235,3 +243,4 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-67** Custom domains of status pages (T-092 review): only subdomains (status.example.com, CNAME to pages.dozor.dev), or also apex domains (example.com) through ALIAS/ANAME or A records? Should Cyrillic domains (.рф, punycode TLDs like xn--p1ai) be accepted (the contract DomainName refuses them today)?
 - **Q-68** Public status API prefix (T-093 review): /api/public/v1/{page}/... as mockup Q2 and the landing docs show, or /public/v1/... under base https://dozor.dev/api/v1 as API.md says? The answer goes into T-090 acceptance and the docs page.
 - **Q-69** Landing and app addresses (T-093): where does the app live (app.dozor.dev?) so the site links Sign in / Create account to it (today https://dozor.dev/login and /signup, which would collide with the site at /)? App Store / Google Play links: none yet, the site shows "About the app". Inter font on the site needs @dozor/ui and @fontsource/inter as dependencies of apps/site (both already in the repo)…
+- **Q-70** Postmortems (T-083 review): (1) should PUT /incidents/{id}/postmortem carry a version (updated_at or If-Match) so concurrent edits get a 409 instead of a lost update? (2) who may unpublish a published postmortem, and may its follow-up tasks still be ticked off after publication (today published is read-only)? (3) AI draft: does it propose tasks, and does it keep or replace the existing ones? Does…

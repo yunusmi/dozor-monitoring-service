@@ -8,21 +8,13 @@ import { UptimeBars } from '@dozor/ui/uptime-bars';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ErrorScreen, hasRole, isApiError, ListEmpty, OfflineBanner, useApi, useFormat, useLayout, useOpenPalette, useSession } from '../../app/public';
+import { useEffect, useMemo, useState } from 'react';
+import { ErrorScreen, hasRole, isApiError, ListEmpty, OfflineBanner, useApi, useFormat, useLayout, useOnline, useOpenPalette, useSession } from '../../app/public';
 import { messages } from './messages';
 import { countDays, dotOf, floorPct, incidentPath, primaryIncident, sortServices, STATE_LABEL } from './present';
 import { createHttpOverviewSource, type OverviewIncident, type OverviewService, type OverviewSource } from './source';
 import { useOverview } from './useOverview';
 import './overview.css';
-
-function useBrowserOnline(): boolean {
-  return useSyncExternalStore(
-    (cb) => { window.addEventListener('online', cb); window.addEventListener('offline', cb); return () => { window.removeEventListener('online', cb); window.removeEventListener('offline', cb); }; },
-    () => navigator.onLine,
-    () => true,
-  );
-}
 
 type T = ReturnType<typeof messages.useT>;
 
@@ -153,7 +145,7 @@ export function OverviewView({ source, now }: { source: OverviewSource; now?: ()
   const openPalette = useOpenPalette();
   const uptime = useUptimeText();
   const query = useOverview(source);
-  const online = useBrowserOnline();
+  const online = useOnline();
   // the duration of the incident is recomputed on every refresh of the data, not every second (no live region reads it)
   const clock = now ?? Date.now;
 

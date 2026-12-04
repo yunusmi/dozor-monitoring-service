@@ -399,6 +399,11 @@
       "id": "Q-69",
       "status": "open",
       "text": "Landing and app addresses (T-093): where does the app live (app.dozor.dev?) so the site links Sign in / Create account to it (today https://dozor.dev/login and /signup, which would collide with the site at /)? App Store / Google Play links: none yet, the site shows \"About the app\". Inter font on the site needs @dozor/ui and @fontsource/inter as dependencies of apps/site (both already in the repo): allowed? Should the site go public only at launch, since it describes the public API, Terraform/OpenAPI and mobile apps that are not built yet? Keep the headline \"break through Do Not Disturb\" before Apple grants the Critical Alerts entitlement (Q-15)?"
+    },
+    {
+      "id": "Q-70",
+      "status": "open",
+      "text": "Postmortems (T-083 review): (1) should PUT /incidents/{id}/postmortem carry a version (updated_at or If-Match) so concurrent edits get a 409 instead of a lost update? (2) who may unpublish a published postmortem, and may its follow-up tasks still be ticked off after publication (today published is read-only)? (3) AI draft: does it propose tasks, and does it keep or replace the existing ones? Does the server store the draft before Save? (4) may a viewer list company members to see task owner names (Q-57)?"
     }
   ],
   "tasks": [
@@ -1230,7 +1235,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -1772,7 +1777,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -1780,7 +1785,9 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a5626fa1a1c7a3f33) at 61d1a43; merged e6cc423; checks 95/95, build OK, dist grep 0 fake hits; web lint/typecheck on main OK; full web suite red only in T-138 areas"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2607,14 +2614,16 @@
         "apps/web/src/features/heartbeat/**",
         "apps/web/src/features/graph/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "graph has a list alternative for screen readers",
         "unconfirmed traffic edges are dashed and can be confirmed",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT + install fixes e3459e9; merged 9714b4d; main full web run: agents, heartbeat and graph tests green (the red files on main are audit/company/deploys/states, T-138)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2671,13 +2680,15 @@
         "apps/web/src/features/deploys/**",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "charts readable in both themes with text alternatives",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2728,14 +2739,16 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "draft, review, published",
         "export",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tracked in T-138"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4227,7 +4240,7 @@
       "priority": "P2",
       "title": "Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review)",
       "agent": "frontend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-042"
       ],
@@ -4236,18 +4249,19 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
-        "a lint rule (or test) enforces the chosen boundary"
+        "a lint rule (or test) enforces the chosen boundary",
+        "keyIsSettled is exported through app/public for features (found during T-132 review)"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:03:28.035Z"
     },
     {
       "id": "T-115",
@@ -4380,13 +4394,15 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "unknown outcomes (mayHaveBeenApplied on ApiError, NetworkError or TimeoutError, 5xx, 408, idempotency_in_progress) say \"may already be done\"; only invalid_response of a 4xx answer is a definite refusal (corrected after the T-118 review)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
         "ScopeDialog compares scopes as sets"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a12ab131ad99eac88, b00758b): team 71/71, lint, typecheck, check-diff OK; merged; the team item of T-133 done here"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4406,7 +4422,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
         "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
@@ -4553,7 +4569,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/public.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
         "the unknown-role and CTA tests assert exact names",
@@ -4561,7 +4577,9 @@
         "EN durations compact like MTTA",
         "the search test name fixed"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4580,12 +4598,15 @@
         "packages/core/src/checks/cron-dst.test.ts",
         "packages/core/src/checks/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
       ],
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T11:08:28.761Z"
+      "claimedAt": "2026-12-04T11:08:28.761Z",
+      "evidence": [
+        "review ACCEPT (a9a325de45d74615e): core 1125/1125, lint, typecheck, check-diff OK; merged"
+      ]
     },
     {
       "id": "T-129",
@@ -4597,7 +4618,7 @@
       "owns": [
         "packages/core/src/config/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
         "checks.test flow is update (not any) (T-108 review)"
@@ -4667,7 +4688,7 @@
         "apps/web/src/app/session/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the snapshot effect in App.tsx removes ['dozor', company, envId, ...] keys for environments that leave the snapshot (as it does for companies), so a superseded refresh() load or another tab's archive also clears the cache",
         "refresh() only loads",
@@ -4679,7 +4700,9 @@
         "the archive button gets a non-trash icon",
         "the demo archive stamps Date.now()"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (adc3f356201aaea32) at 245192a; merged 03bc7d6; on main web lint/typecheck OK, environments+session+shell 208/208; minors moved to T-142"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4702,7 +4725,7 @@
         "apps/web/src/features/team/team.test.tsx",
         "apps/web/vitest.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
@@ -4711,8 +4734,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:36:09.198Z"
     },
     {
       "id": "T-134",
@@ -4729,18 +4752,20 @@
         "packages/core/src/time/**",
         "eslint.config.mjs"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "slo/day.ts uses a formatter from src/time",
         "the coreProductConfig.ignores entry for slo/day.ts is gone",
         "core lint and tests green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a781a1800d672a87e) + fixes c190d16; merged ffaa3be; core on main lint/typecheck OK, tests 1130/1130"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:29:52.655Z"
     },
     {
       "id": "T-135",
@@ -4826,10 +4851,246 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
-        "test"
+        "test",
+        "incidents.test I1 (open incidents first) waits for the rows (findAllByRole/waitFor) instead of reading them right after the table appears (flake found during T-133)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:09:37.860Z"
+    },
+    {
+      "id": "T-138",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-115",
+        "T-117"
+      ],
+      "owns": [
+        "apps/web/src/features/audit/**",
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/deploys/**",
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/status/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the 17-18 failing tests in audit, company, deploys and states pass on main",
+        "root cause named (env id fixtures, session snapshot changes of T-115, or code)",
+        "product code fixed where the feature is wrong, tests fixed where the fixture is stale",
+        "no assertion weakened",
+        "full web suite green once"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:24:39.195Z",
+      "notes": "T-081 and T-076 are merged into main but stay IN_PROGRESS until main is green again (T-138)."
+    },
+    {
+      "id": "T-139",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-128"
+      ],
+      "owns": [
+        "packages/core/src/checks/heartbeat.ts",
+        "packages/core/src/checks/config.ts",
+        "packages/core/src/checks/cron-dst.test.ts",
+        "packages/core/src/checks/heartbeat.test.ts",
+        "packages/core/src/checks/index.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
+        "the cron-dst.test.ts:402 comment no longer says cron does not validate",
+        "a test at the largest accepted instant walks the horizon without an untyped error"
+      ],
+      "evidence": [
+        "review round 2 ACCEPT (a2c4033c2e3d485a2) at 885ce85; merged 15e6099; core on main lint/typecheck OK, tests 1134/1134; validateHeartbeatConfig now rejects nowMs < 0 (same bound as evaluateHeartbeat)"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:36:08.106Z"
+    },
+    {
+      "id": "T-140",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-119"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
+        "the :empty rule still hides it",
+        "shell and incident tests that use the group role still pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-141",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web checks and postmortem: review minors (found during T-040 and T-083)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-040",
+        "T-083"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/postmortem/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "checks outcomeUnknown matches keyIsSettled exactly: an unreadable 4xx (invalid_response, mayHaveBeenApplied false) is a definite refusal with a new key, tested",
+        "the checks race test waits for the test request to start instead of a fixed sleep",
+        "postmortem blockCache is cleared on session reset or company switch, tested",
+        "lone surrogates in postmortem text are replaced or reported before save, tested"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:09:38.910Z"
+    },
+    {
+      "id": "T-142",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web environments: review round 2 minors (found during T-132)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-132",
+        "T-114"
+      ],
+      "owns": [
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
+        "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
+        "readServerProblem starts with keyIsSettled from app/public, so any unknown outcome is checked before conflict/not_found/forbidden, tested",
+        "DeleteDialog already-gone path closes before the refresh",
+        "the restore test asserts the reload has not answered yet"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-143",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API: production bundle lists the modules (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/package.json",
+        "apps/api/build/**",
+        "apps/api/esbuild.config.*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
+        "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
+        "a test or build check fails when a module directory is missing from the bundle"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-144",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Contracts: endpoint descriptor carries the core action (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "packages/contracts/src/**",
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/access.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each endpoint descriptor declares its core action",
+        "RouteDefinition reads it from the descriptor",
+        "the start still fails when the derived role differs from minRole",
+        "existing routes and tests pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-145",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Database: re-export Op for modules, README audit diff line (found during T-025)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "packages/database/src/index.ts",
+        "packages/database/README.md",
+        "apps/api/src/app/pagination.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "@dozor/database re-exports Sequelize Op",
+        "apps/api pagination uses it instead of Symbol.for",
+        "the README no longer says audit diffs come from toJSON"
       ],
       "evidence": [],
       "review": null,

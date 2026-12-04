@@ -45,6 +45,8 @@ import {
  *      400; the shell's badge takes a number only) when a next cursor exists. A `GET /incidents/count?status=` (or a `total` in the page) would make it exact.
  *  11. No endpoint for "was this summary useful" (thumbs of N2), snooze from the web (a push action), or the service of a manual
  *      incident (the form offers none: service_id = null). Members list for the "assignee" filter: only "me" is offered.
+ *  12. POSTMORTEM LINK. `IncidentDetail` has no "has a postmortem" flag, so the link to /incidents/{id}/postmortem is shown when the incident is
+ *      resolved, for every role (the postmortem route is viewer-readable). An open incident that already has a postmortem shows no link.
  */
 export const INCIDENTS_PATH = '/incidents';
 /** How often an open list and an open incident are re-read when no event arrives. */

@@ -4,7 +4,6 @@
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import type { TLSSocket } from 'node:tls';
 import { createNetworkPolicy, type DnsTransport } from '@dozor/checkers/cloud';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { postJson, type WebhookHttpSettings } from './http.ts';
@@ -15,7 +14,7 @@ const good = makeTlsMaterial({ commonName: NAME, altNames: [{ dns: NAME }] });
 const other = makeTlsMaterial({ commonName: 'other.example.test', altNames: [{ dns: 'other.example.test' }] });
 
 interface Seen {
-  readonly servername: string | false | undefined;
+  readonly servername: unknown;
   readonly host: string | undefined;
   readonly body: string;
 }
@@ -41,7 +40,7 @@ beforeAll(async () => {
     request.setEncoding('utf8');
     request.on('data', (chunk: string) => (body += chunk));
     request.on('end', () => {
-      seen.push({ servername: (request.socket as TLSSocket).servername, host: request.headers.host, body });
+      seen.push({ servername: Reflect.get(request.socket, 'servername'), host: request.headers.host, body });
       if (mode === 'redirect') {
         response.writeHead(302, { location: `http://127.0.0.1:${portOf(target)}/stolen` });
         response.end();

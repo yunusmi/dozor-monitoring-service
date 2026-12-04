@@ -2,12 +2,12 @@ import { test } from 'node:test';
 process.env.HARNESS_ALLOW_CONFIG_OVERRIDE = '1'; // tests set HARNESS_CONFIG ad hoc (honoured only with this flag)
 process.env.GATE_MIN_FREE_MB = '0'; // real runs must not depend on the free space of the test machine (the disk test sets its own)
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { join, dirname, delimiter } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { classify, plan, changedFiles, repoRoot, fingerprint, spawnable, stopHookDecision as decideStop, parseRunArgs, diskTooLow, isEntry, minFreeMb } from '../gate.mjs';
+import { classify, plan, changedFiles, repoRoot, resolveBase, fingerprint, spawnable, stopHookDecision as decideStop, parseRunArgs, diskTooLow, isEntry, minFreeMb, watchDisk, diskPaths, diskTooLowAny, diskPollMs } from '../gate.mjs';
 
 const changedFilesOf = (dir) => changedFiles(repoRoot(dir));
 const GATE = join(dirname(fileURLToPath(import.meta.url)), '..', 'gate.mjs');
@@ -1006,13 +1006,13 @@ test('I6: npm workspaces without turbo: a changed workspace deeper than the walk
   });
 });
 
-test('N2: a git failure other than "not a repository" is a git failure, not a silent release', () => {
+test('N2: a git failure other than "not a repository" is a git failure, not a silent release', (t) => {
   const { dir, w } = repo('dubious');
   w('apps/api/a.ts', '1');
   // git's own switch for "the repository belongs to another user" (safe.directory refusal)
   const env = { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' };
   const probe = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', env });
-  if (probe.status === 0) return; // safe.directory=* on this machine: nothing to provoke
+  if (probe.status === 0) { t.skip('safe.directory=* on this machine: nothing to provoke'); return; }
   assert.match(probe.stderr, /dubious ownership/);
   const r = spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env, input: JSON.stringify({ cwd: dir, session_id: 'n2b' }) });
   assert.equal(r.status, 0, r.stderr);
@@ -1082,6 +1082,49 @@ test('checks run with a closed stdin and CI=1: a question nobody answers cannot 
   });
 });
 
+/** Wait up to 10 s until a process no longer exists. */
+async function gone(pid) {
+  for (let i = 0; i < 100; i++) {
+    try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') return true; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+test('disk space during a check: the watcher kills the running process tree and reports why (T-176)', async () => {
+  // a child that would run for a minute, with a grandchild of its own that writes its pid
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'gate-tree-')), 'grandchild.pid');
+  const grand = `require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setTimeout(()=>{},60000)`;
+  const child = spawn(NODE, ['-e', `require('child_process').spawn(process.execPath,['-e',${JSON.stringify(grand)}],{stdio:'ignore'});setTimeout(()=>{},60000)`], { stdio: 'ignore', detached: process.platform !== 'win32' });
+  for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
+  const grandPid = Number(readFileSync(pidFile, 'utf8'));
+  let calls = 0;
+  const statfs = () => (++calls < 3 ? { bavail: 1e6, bsize: 1024 * 1024 } : { bavail: 1, bsize: 1024 * 1024 });
+  let why = null;
+  const t0 = Date.now();
+  const stop = watchDisk(child, ['x'], (w) => { why = w; }, { minMb: 100, statfs, intervalMs: 50 });
+  const code = await new Promise((resolve) => child.once('close', (c, s) => resolve(c ?? s)));
+  stop();
+  assert.ok(Date.now() - t0 < 20000, 'killed long before its minute was over');
+  assert.notEqual(code, 0);
+  assert.match(why, /^stopped: 1 MB free/);
+  assert.equal(await gone(grandPid), true, 'the grandchild is killed with the tree, not only the direct child');
+  // limit off: nothing is watched
+  const off = watchDisk(child, ['x'], () => assert.fail('must not fire'), { minMb: 0, statfs: () => ({ bavail: 0, bsize: 1 }), intervalMs: 10 });
+  off();
+});
+
+test('disk paths: the repository, the temp directory and GATE_DISK_PATHS; the first low one is named', () => {
+  const p = diskPaths('/repo', { GATE_DISK_PATHS: ['D:/docker', ' ', 'E:/x'].join(delimiter) });
+  assert.equal(p[0], '/repo');
+  assert.ok(p.includes(tmpdir()));
+  assert.ok(p.includes('D:/docker') && p.includes('E:/x'));
+  assert.equal(p.filter((x) => x === '').length, 0);
+  const statfs = (path) => (path === 'D:/docker' ? { bavail: 10, bsize: 1024 * 1024 } : { bavail: 1e6, bsize: 1024 * 1024 });
+  assert.match(diskTooLowAny(['/repo', 'D:/docker'], 100, statfs), /10 MB free on the disk of D:\/docker/);
+  assert.equal(diskTooLowAny(['/repo'], 100, statfs), null);
+});
+
 test('disk space: below the limit the checks do not run and the gate is red', () => {
   assert.equal(diskTooLow('x', 2, () => ({ bavail: 1, bsize: 1024 * 1024 })).startsWith('not run: 1 MB free'), true);
   assert.equal(diskTooLow('x', 1, () => ({ bavail: 4, bsize: 1024 * 1024 })), null);
@@ -1094,4 +1137,180 @@ test('disk space: below the limit the checks do not run and the gate is red', ()
   const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env });
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stdout, /below the limit/);
+});
+
+// ---------- T-176: N3-N8 of the T-005 review ----------
+
+test('N3: no integration branch, main or master and no other reference point -> the whole content, not HEAD~1', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  w('src/b.ts', '1');
+  commit('two');
+  assert.equal(sh(dir, 'branch', '-m', 'main', 'feature').status, 0);
+  assert.deepEqual(changedFilesOf(dir), ['src/a.ts', 'src/b.ts']);
+  assert.match(resolveBase(repoRoot(dir)).warning, /base not determined \(no integration branch, main or master\)/);
+  // on the base itself HEAD~1 stays
+  sh(dir, 'branch', 'main');
+  assert.equal(resolveBase(repoRoot(dir)).base, 'HEAD~1');
+});
+
+test('N4: an unrelated integration branch is not cancelled by a lower candidate equal to HEAD', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  w('src/b.ts', '1');
+  commit('two');
+  sh(dir, 'branch', 'master');
+  assert.equal(sh(dir, 'switch', '-q', '--orphan', 'development').status, 0);
+  w('src/dev.ts', '1');
+  commit('dev');
+  assert.equal(sh(dir, 'switch', '-q', 'main').status, 0);
+  assert.deepEqual(changedFilesOf(dir), ['src/a.ts', 'src/b.ts']);
+  assert.match(resolveBase(repoRoot(dir)).warning, /no common history/);
+});
+
+test('N5: a rev-parse that dies (128) is a git failure, not an unknown base', () => {
+  const { dir, w } = repo('n5');
+  w('apps/api/a.ts', '1');
+  assert.equal(sh(dir, 'rev-parse', '--verify', '--quiet', 'HEAD@{999}^{commit}').status, 128); // HEAD itself resolves
+  const r = run(dir, 'pass', ['--base', 'HEAD@{999}']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /git rev-parse failed/);
+  assert.doesNotMatch(r.stderr, /unknown base/);
+});
+
+test('a broken ref store is a git failure in run and a block in the Stop hook, not "no base"', () => {
+  const { dir, w } = repo('packed');
+  w('apps/api/a.ts', '1');
+  assert.equal(sh(dir, 'pack-refs', '--all').status, 0);
+  const packed = join(dir, '.git', 'packed-refs');
+  writeFileSync(packed, readFileSync(packed, 'utf8') + 'garbage line\n');
+  assert.equal(sh(dir, 'rev-parse', '--verify', '--quiet', 'development^{commit}').status, 128);
+  const r = run(dir, 'pass');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /packed-refs/);
+  assert.doesNotMatch(r.stdout, /GREEN/);
+  const s = stop(dir, 'n5');
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /could not read the changes: .*packed-refs/);
+});
+
+// N6 itself (a failing ^{tree} rev-parse is a git failure) cannot be provoked apart from N5; this covers the tree path.
+test('a tree id as --base is diffed against HEAD', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  const tree = sh(dir, 'rev-parse', 'HEAD^{tree}').stdout.trim();
+  w('src/b.ts', '1');
+  commit('two');
+  assert.deepEqual(changedFiles(repoRoot(dir), tree), ['src/b.ts']);
+});
+
+test('N7: on a git failure a subagent in the main checkout is released visibly; the main session is blocked', () => {
+  const { dir, w } = repo('n7');
+  w('apps/web/package.json', '{"name":"@x/web","x":1}'); // tracked: git reads diff.orderFile only when there is something to print
+  const env = { ...process.env, ...brokenDiff, CLAUDE_PROJECT_DIR: dir };
+  const go = (extra) => spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env, input: JSON.stringify({ cwd: dir, session_id: 'n7', ...extra }) });
+  const sub = go({ agent_id: 'sub-1', agent_type: 'implementer' });
+  assert.equal(sub.status, 0, sub.stderr);
+  assert.match(JSON.parse(sub.stdout).systemMessage, /could not read the changes: git diff failed/);
+  assert.equal(go({}).status, 2);
+});
+
+test('N8: each distinct git failure has its own retry budget', () => {
+  const { dir, w } = repo('n8');
+  w('apps/web/package.json', '{"name":"@x/web","x":1}');
+  const env = { ...process.env };
+  delete env.CLAUDE_PROJECT_DIR;
+  const go = (file) => spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env: { ...env, ...brokenDiff, GIT_CONFIG_VALUE_0: file }, input: JSON.stringify({ cwd: dir, session_id: 'n8' }) });
+  assert.equal(go('/no/such/a').status, 2);
+  assert.equal(go('/no/such/a').status, 2);
+  const third = go('/no/such/a');
+  assert.equal(third.status, 0);
+  assert.match(third.stdout, /retry budget/);
+  const other = go('/no/such/b');
+  assert.equal(other.status, 2);
+  assert.match(other.stderr, /no\/such\/b/);
+});
+
+test('a detached HEAD without main/master/integration branch -> the whole content, no git failure', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  w('src/b.ts', '1');
+  commit('two');
+  assert.equal(sh(dir, 'checkout', '-q', '--detach').status, 0);
+  assert.equal(sh(dir, 'branch', '-D', 'main').status, 0);
+  assert.deepEqual(changedFilesOf(dir), ['src/a.ts', 'src/b.ts']);
+});
+
+test('GATE_DISK_POLL_MS: default 2000, at least 100, a typo or a negative value is the default', () => {
+  assert.equal(diskPollMs({}), 2000);
+  assert.equal(diskPollMs({ GATE_DISK_POLL_MS: '500' }), 500);
+  assert.equal(diskPollMs({ GATE_DISK_POLL_MS: '5' }), 100);
+  assert.equal(diskPollMs({ GATE_DISK_POLL_MS: '-5' }), 2000);
+  assert.equal(diskPollMs({ GATE_DISK_POLL_MS: 'x' }), 2000);
+});
+
+test('isEntry: a start path that cannot be resolved prints a note, not a silent no-op', () => {
+  const orig = process.stderr.write;
+  let out = '';
+  process.stderr.write = (c) => { out += c; return true; };
+  try { assert.equal(isEntry(join(tmpdir(), 'no-such-dir-gate', 'gate.mjs')), false); } finally { process.stderr.write = orig; }
+  assert.match(out, /cannot compare the start path/);
+});
+
+test('git messages are parsed in English whatever the locale (LC_ALL=C for git)', (t) => {
+  const outside = mkdtempSync(join(tmpdir(), 'gate-locale-'));
+  const env = { ...process.env, LANGUAGE: 'de', LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8' };
+  const probe = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: outside, encoding: 'utf8', env });
+  if (/not a git repository/.test(probe.stderr)) { t.skip('git has no German translation here: nothing to provoke'); return; }
+  const r = spawnSync(NODE, [GATE, 'stop-hook'], { cwd: outside, encoding: 'utf8', env, input: JSON.stringify({ cwd: outside, session_id: 'loc' }) });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '', 'outside a repository the Stop hook releases silently, not as "git is not available"');
+});
+
+// A driver that runs runGate in its own process and then interrupts it (process.emit behaves the same on every platform).
+function driver(dir, action) {
+  const f = join(mkdtempSync(join(tmpdir(), 'gate-drv-')), 'drv.mjs');
+  writeFileSync(f, `import { runGate } from ${JSON.stringify(pathToFileURL(GATE).href)};
+setTimeout(() => { ${action} }, 1500);
+const { result } = await runGate(process.cwd(), {});
+process.stdout.write(JSON.stringify(result));`);
+  const env = { ...process.env };
+  delete env.GATE_FAKE_RUNNER;
+  return spawnSync(NODE, [f], { cwd: dir, encoding: 'utf8', env, timeout: 60000 });
+}
+
+test('a signal stops the running check and the gate: later checks are not started, the result is red and says why', () => {
+  const { dir, w } = repo('sig');
+  w('apps/mobile/a.txt', '1');
+  const slow = [NODE, '-e', 'setTimeout(()=>{},20000)'];
+  withConfig({ gate: { extraChecks: [{ name: 'slow one', paths: ['apps/mobile/**'], cmd: slow }, { name: 'slow two', paths: ['apps/mobile/**'], cmd: slow }] } }, () => {
+    const t0 = Date.now();
+    const r = driver(dir, "process.emit('SIGTERM', 'SIGTERM');");
+    assert.ok(Date.now() - t0 < 15000, 'the gate did not wait for its checks');
+    const result = JSON.parse(r.stdout);
+    assert.equal(result.ok, false);
+    assert.equal(result.interrupted, 'SIGTERM');
+    const [one, two] = result.checks;
+    assert.equal(one.note, 'interrupted (SIGTERM)');
+    assert.equal(two.note, 'not run: interrupted (SIGTERM)');
+    assert.equal(JSON.parse(readFileSync(join(dir, '.claude/state/gate.json'), 'utf8')).ok, false);
+  });
+});
+
+test('the gate exiting while a check runs takes the check with it', async () => {
+  const { dir, w } = repo('exit');
+  w('apps/mobile/a.txt', '1');
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'gate-exit-')), 'check.pid');
+  const check = [NODE, '-e', `require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setTimeout(()=>{},30000)`];
+  const prev = process.env.HARNESS_CONFIG;
+  useConfig({ gate: { extraChecks: [{ name: 'long', paths: ['apps/mobile/**'], cmd: check }] } });
+  try {
+    const r = driver(dir, 'process.exit(5);');
+    assert.equal(r.status, 5);
+    assert.equal(await gone(Number(readFileSync(pidFile, 'utf8'))), true);
+  } finally { process.env.HARNESS_CONFIG = prev; }
 });

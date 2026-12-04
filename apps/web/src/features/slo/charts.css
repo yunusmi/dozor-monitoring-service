@@ -1,0 +1,44 @@
+/* Shared by the screens of T-081. Nocturne tokens only: they swap with the theme, so both themes read. Healthy is neutral, accent is for a problem. */
+.dv-page { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.dv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.dv-title { margin: 0; font-size: 24px; font-weight: 500; letter-spacing: normal; }
+.dv-sub { margin: 0; font-size: 13px; color: var(--color-neutral-400); }
+.dv-quiet { margin: 0; padding: 8px; font-size: 13px; color: var(--color-neutral-400); }
+.dv-push { margin-left: auto; }
+.dv-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.dv-chart { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dv-chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.dv-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; font-size: 12px; color: var(--color-neutral-400); }
+.dv-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.dv-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.dv-swatch-accent { background: var(--color-accent); }
+.dv-swatch-neutral { background: var(--color-neutral-600); }
+.dv-swatch-soft { background: var(--color-neutral-800); }
+.dv-swatch-dash { height: 0; width: 14px; border-top: 2px dashed var(--color-neutral-500); border-radius: 0; }
+.dv-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.dv-grid { stroke: var(--color-divider); stroke-width: 1; }
+.dv-axis { fill: var(--color-neutral-400); font-size: 11px; }
+.dv-line-accent { fill: none; stroke: var(--color-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dv-line-neutral { fill: none; stroke: var(--color-neutral-300); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dv-line-ideal { fill: none; stroke: var(--color-neutral-500); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.dv-area { fill: var(--color-neutral-800); opacity: .5; }
+.dv-bar-neutral { fill: var(--color-neutral-600); }
+.dv-bar-accent { fill: var(--color-accent); }
+.dv-bar-soft { fill: var(--color-neutral-800); }
+.dv-bar-mid { fill: var(--color-neutral-500); }
+.dv-mark { stroke: var(--color-accent-300); stroke-width: 1; }
+.dv-table-wrap { overflow-x: auto; }
+.dv-table-scroll { max-height: 320px; overflow-y: auto; }
+.dv-swatch-mid { background: var(--color-neutral-500); }
+.dv-details > summary { cursor: pointer; font-size: 12px; color: var(--color-neutral-400); width: fit-content; border-radius: var(--radius-sm); }
+.dv-details > summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.dv-details[open] > summary { margin-bottom: 8px; }
+.dv-num { font-variant-numeric: tabular-nums; }
+.dv-mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.dv-bar-track { height: 6px; border-radius: 3px; background: var(--color-neutral-800); position: relative; }
+.dv-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--color-neutral-500); }
+.dv-bar-fill-problem { background: var(--color-accent); }
+.dv-problem { color: var(--color-accent-200); }
+.dv-form { display: flex; flex-direction: column; gap: 14px; }
+@media (max-width: 1023px) { .dv-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) { .dv-push { margin-left: 0; } .dv-legend { margin-left: 0; } .dv-title { font-size: 22px; } }

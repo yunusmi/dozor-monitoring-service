@@ -1,5 +1,5 @@
-import { SecretName, SecretValue, hasControl, parseLoginSecret } from '@dozor/contracts/common';
 import { useCallback, useState } from 'react';
+import { SecretName, SecretValue, hasControl, parseLoginSecret } from '../../app/public';
 import type { messages } from './messages';
 
 export type MessageKey = Parameters<ReturnType<typeof messages.useT>>[0];

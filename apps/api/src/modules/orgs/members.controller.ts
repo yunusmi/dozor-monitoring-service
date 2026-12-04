@@ -42,7 +42,7 @@ export class MembersController {
   async update(@Ctx() ctx: RequestContext<typeof orgsMembersUpdate>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const actor = memberOf(ctx);
-    const target = await findMembership(scope, ctx.params.user, true);
+    const target = await findMembership(scope, ctx.params.user, 'change');
     if (target === null) throw noSuchMember();
     const stored = { role: target.role, envScope: toEnvScope(target) };
     const { role, env_scope: envScope, teams } = ctx.body;
@@ -57,7 +57,7 @@ export class MembersController {
       { role: newRole, ...fromEnvScope(newScope), ...(teams === undefined ? {} : { teams: uniqueTeams(teams) }) },
       { where: { userId: target.userId }, transaction: scope.transaction },
     );
-    const after = await findMembership(scope, target.userId, false);
+    const after = await findMembership(scope, target.userId, 'none');
     if (after === null) throw noSuchMember();
     await ctx.audit.record({ objectType: 'member', objectId: target.userId, before, after: memberSnapshot(after) });
     // Teams alone give no access; a role or a scope does.
@@ -72,7 +72,7 @@ export class MembersController {
   async remove(@Ctx() ctx: RequestContext<typeof orgsMembersRemove>): Promise<undefined> {
     const scope = tenantOf(ctx);
     const actor = memberOf(ctx);
-    const target = await findMembership(scope, ctx.params.user, true);
+    const target = await findMembership(scope, ctx.params.user, 'delete');
     if (target === null) throw noSuchMember();
     const stored = { role: target.role, envScope: toEnvScope(target) };
     const owners = await ownerCount(scope, stored.role === 'owner');

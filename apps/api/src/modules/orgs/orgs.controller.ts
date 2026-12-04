@@ -32,7 +32,7 @@ export class OrgsController {
     await withFreeSlug(scope, name, (slug) => models.Org.create({ id: orgId, name, slug, region, timezone }, { transaction }));
     await models.OrgSettings.create({ orgId }, { transaction });
     const owner = await models.Membership.create({ orgId, userId, role: 'owner', ...fromEnvScope(null) }, { transaction });
-    const org = await loadOrg(scope, false);
+    const org = await loadOrg(scope, 'none');
     await ctx.audit.record({ objectType: 'org', objectId: orgId, after: auditSnapshot(org, ORG_AUDIT) });
     for (const env of environments) {
       // On-call is on for production only; the others are switched on in the environment settings (T-032).
@@ -45,7 +45,7 @@ export class OrgsController {
 
   @Route(orgsGet, { action: 'view' })
   async get(@Ctx() ctx: RequestContext<typeof orgsGet>): Promise<unknown> {
-    return orgResponse(await loadOrg(tenantOf(ctx), false));
+    return orgResponse(await loadOrg(tenantOf(ctx), 'none'));
   }
 
   /** Name and time zone: org.settings; the AI switch also needs org.ai (both owner and admin today, checked apart all the same). */
@@ -58,14 +58,14 @@ export class OrgsController {
       throw new ApiError('forbidden', 'your role does not allow changing this field', { field: 'body.ai_enabled' });
     }
     const { models, transaction, orgId } = scope;
-    const before = auditSnapshot(await loadOrg(scope, true), ORG_AUDIT);
+    const before = auditSnapshot(await loadOrg(scope, 'change'), ORG_AUDIT);
     const changes = {
       ...(name === undefined ? {} : { name }),
       ...(timezone === undefined ? {} : { timezone }),
       ...(aiEnabled === undefined ? {} : { aiEnabled }),
     };
     if (Object.keys(changes).length > 0) await models.Org.update(changes, { where: { id: orgId }, transaction });
-    const org = await loadOrg(scope, false);
+    const org = await loadOrg(scope, 'none');
     await ctx.audit.record({ objectType: 'org', objectId: orgId, before, after: auditSnapshot(org, ORG_AUDIT) });
     return orgResponse(org);
   }
@@ -78,7 +78,7 @@ export class OrgsController {
   async leave(@Ctx() ctx: RequestContext<typeof orgsLeave>): Promise<undefined> {
     const scope = tenantOf(ctx);
     const { userId } = memberOf(ctx);
-    const row = await findMembership(scope, userId, true);
+    const row = await findMembership(scope, userId, 'delete');
     if (row === null) throw new ApiError('not_found', 'no such company');
     const owners = await ownerCount(scope, row.role === 'owner');
     refuse(validateMemberLeave({ role: row.role, envScope: toEnvScope(row) }, owners));

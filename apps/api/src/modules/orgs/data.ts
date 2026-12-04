@@ -34,9 +34,23 @@ export async function companyEnvIds(scope: ModelScope): Promise<string[]> {
 }
 
 /**
- * The number of owners, read in the transaction that writes the change. `lock`: the owner rows are locked FOR UPDATE (in the order of
- * their ids), so no other transaction can demote or remove an owner until this one ends; needed whenever the change takes an owner
- * away. Two owners demoting each other at once: one of them waits, or Postgres ends one with a deadlock (409, try again).
+ * Row locks of this module. NO KEY UPDATE for a change of columns that are no key: it serialises the writers of the row exactly like
+ * FOR UPDATE, but does not conflict with the FOR KEY SHARE that every foreign-key insert takes (audit_log, idempotency_keys and
+ * invites reference orgs and memberships), so the other writes of the company do not queue behind it. FOR UPDATE only for a DELETE.
+ */
+export type RowLock = 'none' | 'change' | 'delete';
+
+type LockMode = ModelScope['transaction']['LOCK'][keyof ModelScope['transaction']['LOCK']];
+
+function lockOf(scope: ModelScope, lock: RowLock): { lock?: LockMode } {
+  if (lock === 'none') return {};
+  return { lock: lock === 'delete' ? scope.transaction.LOCK.UPDATE : scope.transaction.LOCK.NO_KEY_UPDATE };
+}
+
+/**
+ * The number of owners, read in the transaction that writes the change. `lock`: the owner rows are locked FOR NO KEY UPDATE (in the
+ * order of their ids), so no other transaction can demote or remove an owner until this one ends; needed whenever the change takes an
+ * owner away. Two owners changing at once: one of them waits, or Postgres ends one with a deadlock (409, try again).
  */
 export async function ownerCount(scope: ModelScope, lock: boolean): Promise<number> {
   const { models, transaction } = scope;
@@ -45,7 +59,7 @@ export async function ownerCount(scope: ModelScope, lock: boolean): Promise<numb
     where: { role: 'owner' },
     attributes: ['userId'],
     order: [['userId', 'ASC']],
-    lock: transaction.LOCK.UPDATE,
+    lock: transaction.LOCK.NO_KEY_UPDATE,
     transaction,
   });
   return rows.length;
@@ -64,23 +78,15 @@ export function orgResponse(row: OrgRow): z.input<typeof OrgResponse> {
 }
 
 /** The company of the scope; a missing row inside its own tenant scope is a defect (the pipeline resolved it). */
-export async function loadOrg(scope: TenantScope<ApiModels>, lock: boolean): Promise<OrgRow> {
-  const row = await scope.models.Org.findOne({
-    where: { id: scope.orgId },
-    transaction: scope.transaction,
-    ...(lock ? { lock: scope.transaction.LOCK.UPDATE } : {}),
-  });
+export async function loadOrg(scope: TenantScope<ApiModels>, lock: Exclude<RowLock, 'delete'>): Promise<OrgRow> {
+  const row = await scope.models.Org.findOne({ where: { id: scope.orgId }, transaction: scope.transaction, ...lockOf(scope, lock) });
   if (row === null) throw new FoundationError('the company of the scope has no row');
   return row;
 }
 
-/** A membership row of this company, optionally locked FOR UPDATE; null when the person is not a member. */
-export function findMembership(scope: ModelScope, userId: string, lock: boolean): Promise<MembershipRow | null> {
-  return scope.models.Membership.findOne({
-    where: { userId },
-    transaction: scope.transaction,
-    ...(lock ? { lock: scope.transaction.LOCK.UPDATE } : {}),
-  });
+/** A membership row of this company, locked for a change or a deletion; null when the person is not a member. */
+export function findMembership(scope: ModelScope, userId: string, lock: RowLock): Promise<MembershipRow | null> {
+  return scope.models.Membership.findOne({ where: { userId }, transaction: scope.transaction, ...lockOf(scope, lock) });
 }
 
 /** What the audit log keeps of a membership: no name, no address (the user id says who). */

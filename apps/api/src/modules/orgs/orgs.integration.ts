@@ -1,7 +1,7 @@
 // The orgs module against the real database of the slot (vitest.integration.config.ts here): roles from core, env_scope, owners counted in
 // the writing transaction, invites checked against the sender's rights of the moment, conditional accepted_at, audit of every change.
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { ErrorResponse } from '@dozor/contracts/common';
 import { Invite, Member, Org } from '@dozor/contracts/orgs';
@@ -195,6 +195,34 @@ describe('GET and PATCH /orgs/{org}', () => {
     // The region cannot be changed: it is not in the body.
     expect(errorOf(await call(t.org, t.admin, { method: 'PATCH', body: { region: 'ru' } }))).toMatchObject({ code: 'validation_failed' });
   });
+
+  it('a change of the company or of a role does not wait for an open transaction that inserted rows referencing them', async () => {
+    const t = await team();
+    let release: () => void = () => undefined;
+    let inserted: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => (inserted = resolve));
+    // Foreign-key inserts take FOR KEY SHARE on the company row (audit_log) and on the sender's membership (invites).
+    const held = db.tenant(t.company.orgId, async ({ models, transaction }) => {
+      await models.AuditLog.create({ orgId: t.company.orgId, actorType: 'system', actorId: null, action: 'it.hold', objectType: 'it', source: 'api' }, { transaction });
+      await models.Invite.create(
+        { orgId: t.company.orgId, email: 'held@example.invalid', role: 'viewer', scopeKind: 'all', envScope: [], invitedBy: t.admin.userId, tokenHash: randomBytes(32), expiresAt: new Date(Date.now() + 60_000) },
+        { transaction },
+      );
+      inserted();
+      await new Promise<void>((resolve) => (release = resolve));
+    });
+    await ready;
+    const blocked = (ms: number) => new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), ms));
+    try {
+      const org = await Promise.race([call(t.org, t.owner, { method: 'PATCH', body: { name: 'Not blocked' } }), blocked(5_000)]);
+      expect(org === 'blocked' ? org : org.status).toBe(200);
+      const member = await Promise.race([call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'PATCH', body: { role: 'engineer' } }), blocked(5_000)]);
+      expect(member === 'blocked' ? member : member.status).toBe(200);
+    } finally {
+      release();
+      await held;
+    }
+  });
 });
 
 describe('members', () => {
@@ -261,6 +289,19 @@ describe('members', () => {
     ]);
     expect(answers.filter((a) => a.status === 200)).toHaveLength(1);
     expect(await owners(t.company)).toBe(1);
+  });
+
+  it('two owners each demoting THEMSELVES at once: exactly one goes, one owner stays (the owner rows are locked)', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const t = await team();
+      const second = await createPerson(db);
+      await makeOwner(t.company, second);
+      const answers = await Promise.all(
+        [t.owner, second].map((p) => call(`${t.org}/members/${p.userId}`, p, { method: 'PATCH', body: { role: 'admin' } })),
+      );
+      expect(answers.filter((a) => a.status === 200)).toHaveLength(1);
+      expect(await owners(t.company)).toBe(1);
+    }
   });
 });
 
@@ -348,6 +389,17 @@ describe('invites', () => {
     expect(await accept(t.company, tokenOf(second.id))).toMatchObject({ role: 'engineer', envScope: null });
   });
 
+  it('two invites to the same new address at once: one pending invite stays', async () => {
+    const t = await team();
+    const address = email();
+    const answers = await Promise.all([invite(t, t.admin, { email: address, role: 'viewer' }), invite(t, t.owner, { email: address, role: 'engineer' })]);
+    expect(answers.map((a) => a.status)).toEqual([201, 201]);
+    const pending = await db.tenant(t.company.orgId, async ({ models, transaction }) =>
+      (await models.Invite.findAll({ where: { email: address, acceptedAt: null }, transaction })).filter((row) => row.expiresAt.getTime() > Date.now()),
+    );
+    expect(pending).toHaveLength(1);
+  });
+
   it('without a mail delivery the invite is refused and nothing is kept', async () => {
     const t = await team();
     const address = email();
@@ -386,6 +438,12 @@ describe('invites', () => {
     await expect(accept(t.company, tokenOf(byAdmin.id))).rejects.toMatchObject({ code: 'invalid_state' });
     await call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'DELETE' });
     await expect(accept(t.company, tokenOf(byEngineerLater.id))).rejects.toMatchObject({ code: 'invalid_state' });
+    // A second admin removed while still an admin (never demoted): the invite has no sender any more.
+    const second = await createPerson(db);
+    await addMember(db, t.company, second, 'admin');
+    const bySecond = Invite.parse((await invite(t, second, { email: email(), role: 'viewer' })).body);
+    expect((await call(`${t.org}/members/${second.userId}`, t.owner, { method: 'DELETE' })).status).toBe(204);
+    await expect(accept(t.company, tokenOf(bySecond.id))).rejects.toMatchObject({ code: 'invalid_state' });
     // A sender limited to some environments since then has no right to invite either.
     const other = await team();
     const byLimitedLater = Invite.parse((await invite(other, other.admin, { email: email(), role: 'viewer' })).body);

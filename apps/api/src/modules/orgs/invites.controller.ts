@@ -7,7 +7,7 @@ import { issueToken } from '@dozor/crypto/tokens';
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import type { z } from 'zod';
 import { type ApiModels, Ctx, findMemberByEmail, Route, type RequestContext } from '../../app/index.ts';
-import { companyEnvIds, envScopeOf, memberOf, tenantOf } from './data.ts';
+import { companyEnvIds, envScopeOf, loadOrg, memberOf, tenantOf } from './data.ts';
 import { refuse } from './errors.ts';
 import { INVITE_DELIVERY, type InviteDelivery } from './invite-delivery.ts';
 
@@ -39,6 +39,10 @@ export class InvitesController {
     const actor = memberOf(ctx);
     const { email, role } = ctx.body;
     const envScope = ctx.body.env_scope ?? null;
+    // Invites of a company are serialised on its row (NO KEY UPDATE: foreign-key inserts are not blocked). A lock on the pending rows
+    // below locks nothing when there are none, so two invites to the same new address at once would both stay pending. An advisory
+    // lock per (company, address) would be narrower, but the statement filter of @dozor/database refuses advisory locks.
+    await loadOrg(scope, 'change');
     const existing = await findMemberByEmail(scope, email);
     refuse(validateInvite(actor, role, envScope, existing?.role ?? null, await companyEnvIds(scope)));
 

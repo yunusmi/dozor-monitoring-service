@@ -480,6 +480,7 @@ describe('invitation (A5)', () => {
       [new TimeoutError(15_000), /отвечает слишком долго/],
       [new ApiError({ code: 'internal', status: 503, message: 'x' }), /Сервер не смог ответить/],
       [new ApiError({ code: 'invalid_response', status: 200, message: 'x' }), /Сервер не смог ответить/],
+      [new ApiError({ code: 'rate_limited', status: 429, message: 'x' }), /Слишком много запросов/],
     ];
     for (const [error, text] of cases) {
       const source = createFakeAuthSource();

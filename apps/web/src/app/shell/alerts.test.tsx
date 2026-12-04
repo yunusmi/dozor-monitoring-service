@@ -58,13 +58,17 @@ async function open(s: Server) {
   return renderApp({ boot: { fetch: fetchFn } });
 }
 
-/** What the WebSocket handler does on an `incident.opened` event (app/api/realtime.ts): invalidate the `incidents` resource. */
-function incidentOpened(app: Awaited<ReturnType<typeof open>>): void {
+/** What the WebSocket handler does on an event (app/api/realtime.ts): invalidate the resources of its type. */
+function event(app: Awaited<ReturnType<typeof open>>, type: string): void {
   const batcher = new InvalidationBatcher(app.app.queryClient, DEMO_COMPANY_ID);
-  batcher.add({ resources: new Set(resourcesForEvent('incident.opened')), envId: DEMO_ENV_PROD_ID });
+  batcher.add({ resources: new Set(resourcesForEvent(type)), envId: DEMO_ENV_PROD_ID });
   batcher.flush();
   batcher.dispose();
 }
+const incidentOpened = (app: Awaited<ReturnType<typeof open>>): void => { event(app, 'incident.opened'); };
+const shiftCalls = (s: Server): number => s.calls.filter((c) => c.includes('/me/shift')).length;
+const ON = (): Response => json({ on_shift: true, until: null });
+const OFF = (): Response => json({ on_shift: false, until: null });
 
 const switchOn = (snoozedUntil: number | null = null): void => { writePrefs(DEMO_USER_ID, { enabled: true, snoozedUntil }); };
 const iconLink = (): HTMLLinkElement | null => document.head.querySelector('link[rel="icon"][data-dozor-alert]');
@@ -147,6 +151,62 @@ describe('M13: incident events reach shouldNotify', () => {
   });
 });
 
+describe('M13: cached answers of an earlier period never alert (review)', () => {
+  it('off shift, a new incident, back on shift: the incident opened in the gap is the baseline, not an alert', async () => {
+    const s = server([row(1, 'critical')]);
+    switchOn();
+    const app = await open(s);
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
+    s.shift = OFF;
+    event(app, 'schedule.changed');
+    await waitFor(() => { expect(document.title).not.toMatch(/^\(/); });
+    s.incidents = [row(2, 'critical'), row(1, 'critical')];
+    s.shift = ON;
+    const before = watched(s).length;
+    event(app, 'schedule.changed');
+    await waitFor(() => { expect(document.title).toMatch(/^\(2\) /); });
+    expect(watched(s).length).toBeGreaterThan(before);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(FakeNotification.shown).toEqual([]);
+  });
+
+  it('the switch turned on again: a cached "on shift" does not alert before /me/shift is read again', async () => {
+    const s = server([row(1, 'critical')]);
+    switchOn();
+    await open(s);
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
+    writePrefs(DEMO_USER_ID, { enabled: false, snoozedUntil: null });
+    await waitFor(() => { expect(document.title).not.toMatch(/^\(/); });
+    s.shift = OFF;
+    s.incidents = [row(2, 'critical'), row(1, 'critical')];
+    const before = shiftCalls(s);
+    const incidentsBefore = watched(s).length;
+    switchOn();
+    await waitFor(() => { expect(shiftCalls(s)).toBeGreaterThan(before); });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(FakeNotification.shown).toEqual([]);
+    expect(watched(s).length).toBe(incidentsBefore);
+    expect(document.title).not.toMatch(/^\(/);
+    expect(iconLink()).toBeNull();
+  });
+
+  it('a shift read well, then a 500 on the refetch: the counter and the icon go, nothing is shown', async () => {
+    const s = server([row(1, 'critical')]);
+    switchOn();
+    const app = await open(s);
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
+    expect(iconLink()).not.toBeNull();
+    s.shift = () => json({ error: { code: 'internal', message: 'x' } }, 500);
+    s.incidents = [row(2, 'critical'), row(1, 'critical')];
+    event(app, 'schedule.changed');
+    await waitFor(() => { expect(document.title).not.toMatch(/^\(/); });
+    expect(iconLink()).toBeNull();
+    incidentOpened(app);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(FakeNotification.shown).toEqual([]);
+  });
+});
+
 describe('M13: deny by default', () => {
   it('switch off: nothing is read, nothing is shown', async () => {
     const s = server([row(1, 'critical')]);
@@ -196,7 +256,7 @@ describe('M13: deny by default', () => {
 describe('alerts helpers', () => {
   it('reads only complete triggered items; a non-page is an error', () => {
     const good = row(1, 'critical');
-    expect(readTriggeredPage({ items: [good, { ...good, id: '' }, { ...good, severity: 'info' }, { ...good, status: 'resolved' }, { ...good, number: 0 }, null] })).toEqual([
+    expect(readTriggeredPage({ items: [good, { ...good, id: '' }, { ...good, id: 'not-a-uuid' }, { ...good, id: `${good.id}/../x` }, { ...good, severity: 'info' }, { ...good, status: 'resolved' }, { ...good, number: 0 }, null] })).toEqual([
       { id: good.id, number: 1, envId: DEMO_ENV_PROD_ID, severity: 'critical', title: 'incident 1' },
     ]);
     expect(() => readTriggeredPage({})).toThrow();

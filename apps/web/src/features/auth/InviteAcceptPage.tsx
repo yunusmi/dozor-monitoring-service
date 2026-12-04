@@ -115,8 +115,8 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
   }
 
   if (preview === null) {
-    // the link may be fine: only the network or the server failed, so the heading must not call the invitation invalid
-    const unreachable = previewError === 'errNetwork' || previewError === 'errTimeout' || previewError === 'errServer';
+    // the link may be fine: only the network or the server failed (or asked to wait), so the heading must not call the invitation invalid
+    const unreachable = previewError === 'errNetwork' || previewError === 'errTimeout' || previewError === 'errServer' || previewError === 'errRateLimited';
     return (
       <div className="auth-bare-wrap">
         <section className="auth-card-shell" aria-labelledby="invite-heading">

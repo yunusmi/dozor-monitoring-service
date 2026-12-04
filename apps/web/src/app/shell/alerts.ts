@@ -23,12 +23,14 @@ export interface WatchedIncident {
 }
 
 const TITLE_MAX = 300;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function readItem(raw: unknown): WatchedIncident | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const r = raw as Record<string, unknown>;
   const { id, number, env_id: envId, severity, title, status } = r;
-  if (typeof id !== 'string' || id === '' || id.length > 64) return null;
+  // ids are UUIDs (contract Incident.id); anything else goes into a URL and a notification tag, so it is dropped
+  if (typeof id !== 'string' || !UUID.test(id)) return null;
   if (typeof number !== 'number' || !Number.isInteger(number) || number < 1) return null;
   if (severity !== 'warning' && severity !== 'critical') return null;
   if (typeof title !== 'string' || title.trim() === '') return null;

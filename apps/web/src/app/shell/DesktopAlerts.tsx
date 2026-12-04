@@ -91,21 +91,34 @@ export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
   const permission = browser.permission();
   const listening = !DEMO && orgId !== '' && prefs.enabled && permission === 'granted';
 
+  // Only answers read AFTER listening started count: a cached answer from an earlier period (the switch was off, the person was off
+  // shift) must neither say "on shift" nor become the baseline, or everything opened in the gap would be announced at once.
+  // Set during render so that the very render that starts listening already ignores the cache. staleTime 0: a restart always reads again.
+  const listeningSince = useRef<number | null>(null);
+  if (!listening) listeningSince.current = null;
+  else listeningSince.current ??= Date.now();
   const shift = useQuery({
     queryKey: queryKey({ orgId, envId: null }, 'oncall', 'me-shift'),
     queryFn: ({ signal }) => api.request({ path: '/me/shift', signal, parse: parseShift }),
     enabled: listening,
+    staleTime: 0,
     refetchInterval: SHIFT_POLL_MS,
     retry: retryOnce,
   });
   // an error, also after a good answer (the data of before is kept by the query), is OFF shift: fails closed
-  const onShift = listening && shift.status === 'success' && shift.data.onShift;
+  const onShift = listening && listeningSince.current !== null && shift.status === 'success' && shift.dataUpdatedAt >= listeningSince.current && shift.data.onShift;
+  const onShiftSince = useRef<number | null>(null);
+  if (!onShift) onShiftSince.current = null;
+  else onShiftSince.current ??= Date.now();
 
   const watch = useQuery({
     queryKey: queryKey({ orgId, envId: null }, 'incidents', 'watch'),
     queryFn: ({ signal }) => api.request({ path: '/incidents', query: { status: 'triggered', limit: WATCH_LIMIT }, signal, parse: readTriggeredPage }),
     enabled: onShift,
+    staleTime: 0,
     refetchInterval: WATCH_POLL_MS,
+    // the fallback poll must also run in a hidden tab: that is where an alert matters most
+    refetchIntervalInBackground: true,
     retry: retryOnce,
   });
 
@@ -115,7 +128,7 @@ export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
   // What was seen in THIS listening period (person, company). Off shift, the switch off, another company: start over with a baseline.
   const seen = useRef<{ scope: string; ids: Set<string> } | null>(null);
   const scope = `${userId}:${orgId}`;
-  const data = onShift ? watch.data : undefined;
+  const data = onShift && onShiftSince.current !== null && watch.status === 'success' && watch.dataUpdatedAt >= onShiftSince.current ? watch.data : undefined;
   const latest = useRef({ decide, t, environments: company?.environments ?? [], router, browser });
   latest.current = { decide, t, environments: company?.environments ?? [], router, browser };
 

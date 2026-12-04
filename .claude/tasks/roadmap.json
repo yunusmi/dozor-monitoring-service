@@ -5524,7 +5524,8 @@
         "apps/api/src/modules/slo/**",
         "apps/api/src/modules/analytics/**",
         "apps/web/src/features/slo/**",
-        "apps/web/src/features/analytics/**"
+        "apps/web/src/features/analytics/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

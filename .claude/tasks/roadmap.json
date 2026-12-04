@@ -7013,13 +7013,15 @@
         "apps/worker/src/integration/load.loadtest.ts",
         "apps/worker/vitest.load.config.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "500 checks of one company fail in the same round: all incidents open within the round, no result lost, deadlock retries counted and bounded, openings do not exceed the 10 s scope",
         "report timings"
       ],
-      "evidence": [],
-      "review": "round 1 (sonnet): CHANGES_REQUESTED - I1 4-minute test runs in every integration run (make it opt-in: own file and config, owns widened); m2 a failing writer leaves the others running into afterAll; m3 timeout margin; m4 title/comment claim 10 s and 17 results/s, TODO must name T-222. Counting and no-loss proof sound.",
+      "evidence": [
+        "500 checks x 2 locations, 5 writers: all openings in 73-104 s (10-14 results/s), 0 conflicts, 0 gave up, numbering 1..500, one opened outbox row each; 10 s bound NOT met -> T-222; runs only via vitest.load.config.ts (159 s); worker lint and tc clean; check-diff OK 3 files"
+      ],
+      "review": "round 1 (sonnet): CHANGES_REQUESTED (opt-in, writer abort, timeout, wording); round 2: ACCEPT (optional: test:load script, long comment lines)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

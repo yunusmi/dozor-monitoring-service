@@ -27,7 +27,7 @@ export { sslDaysLeft, evaluateSsl } from './ssl.ts';
 export type { CronSchedule, CronParseResult, DstPolicy } from './cron.ts';
 export { parseCron, nextFire, previousFire, firesInZone, isDstPolicy, isValidTimeZone, canonicalTimeZone, canEverFire, CronInstantRangeError, CRON_INSTANT_OUT_OF_RANGE } from './cron.ts';
 export type { HeartbeatState, HeartbeatEvents, StartedRunRules, HeartbeatInput, HeartbeatEvaluation } from './heartbeat.ts';
-export { evaluateHeartbeat } from './heartbeat.ts';
+export { evaluateHeartbeat, HeartbeatInputError } from './heartbeat.ts';
 export type { TimeoutBounds, HeartbeatConfig } from './config.ts';
 export {
   MIN_INTERVAL_S,

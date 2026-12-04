@@ -26,7 +26,6 @@ export interface FakeOptions {
 }
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const DEMO_NOW = Date.UTC(2026, 10, 24, 10, 0, 0);
 const STAMP = '2026-11-01T10:00:00.000Z';
 
 export const SAMPLE_ENVIRONMENTS: readonly EnvironmentRow[] = [
@@ -35,7 +34,7 @@ export const SAMPLE_ENVIRONMENTS: readonly EnvironmentRow[] = [
   { id: uuid(3), name: 'development', key: 'development', oncall_enabled: false, copied_from: null, created_at: STAMP, summary: { services: 4, checks: 6, openIncidents: 0 }, archivedAt: null },
 ];
 
-/** Archived four days before the fixed demo "now"; the restore window of Q-65 is 30 days from it. */
+/** Archived on a fixed date; the restore window of Q-65 is 30 days from it. */
 export const SAMPLE_ARCHIVED: readonly EnvironmentRow[] = [
   { id: uuid(4), name: 'sandbox', key: 'sandbox', oncall_enabled: false, copied_from: null, created_at: STAMP, summary: null, archivedAt: '2026-11-20T10:00:00.000Z' },
 ];
@@ -121,7 +120,7 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
       await gate('remove');
       const row = sourceOf(id);
       rows = rows.filter((r) => r.id !== id);
-      archived = [{ ...row, archivedAt: new Date(DEMO_NOW).toISOString() }, ...archived];
+      archived = [{ ...row, archivedAt: new Date().toISOString() }, ...archived];
     },
     async listArchived() {
       await gate('archived');

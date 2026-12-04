@@ -7,7 +7,7 @@
 - 132 tasks CONFIGURED (reviewed, merged, package tests green on main). Merged since the last checkpoint: T-007 gate fixes, T-035 worker
   foundation, T-032 services/environments, T-172 realtime, T-174, T-175, T-176 gate follow-ups, T-180, T-181, T-183, T-184, T-187, T-189,
   T-154 deploys list/metrics, T-153 SLO/analytics gaps, T-030 API auth (security round 3: takeover closed), T-171 cloud check runner
-  (worker_threads), T-050 incident engine, T-193.
+  (worker_threads), T-050 incident engine, T-193, T-086 domains (admin routes wait for T-197/T-198).
 - iOS and Android code was never compiled here (no Xcode/JDK): the first Mac build is a manual check of the owner (T-100, T-102, T-110, T-136, T-161).
 - The full gate on `main` and the qa-live/e2e pass are deferred to the end (owner's decision).
 - CI has never run on GitHub.
@@ -16,7 +16,6 @@
 ## In progress
 | Task | State |
 |---|---|
-
 | T-166 API checks + SSRF | review round 1 CHANGES_REQUESTED (test run holds a DB connection up to 30 s; secrets sent to a chosen host unaudited); fixing |
 | T-169 secret_values.not_after | migrations/catalog integration fails (45) after merging main; implementer diagnosing |
 | T-051 escalation, T-052 notifier, T-070 agent gateway, T-074 heartbeat receiver, T-191 runner wiring | implementing (unblocked by T-050/T-171) |

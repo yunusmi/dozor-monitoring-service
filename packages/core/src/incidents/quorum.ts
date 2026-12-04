@@ -1,4 +1,4 @@
-import { DAY_MS, isBool, isCount, isFiniteNumber, isId, isNullOr, MAX_CLOCK_SKEW_MS, oneOf } from './types.ts';
+import { DAY_MS, isBool, isCount, isFiniteNumber, isId, isNullOr, MAX_CLOCK_SKEW_MS, MINUTE_MS, oneOf } from './types.ts';
 
 export type RunOutcome = 'ok' | 'fail' | 'no_data';
 export type LocationSource = 'cloud' | 'agent';
@@ -34,10 +34,26 @@ export interface Round {
   readonly verdict: RoundVerdict | null;
 }
 
-// A heartbeat round is created at the instant the job should have run and waits for its grace time: Round.at = the fire
-// instant, deadlineAt = fire + grace. The longest grace (contracts check-config grace_min) is 1440 minutes, plus the clock
-// skew. A round open longer than this is broken.
+// A heartbeat round is created at the instant the job should have run and waits for its grace time and for the result of
+// the heartbeat sweep: Round.at = the fire instant, deadlineAt = heartbeatRoundDeadline(fire, grace). The longest grace
+// (contracts check-config grace_min) is 1440 minutes, plus the clock skew. A round open longer than this is broken.
 export const MAX_ROUND_SPAN_MS = DAY_MS + MAX_CLOCK_SKEW_MS;
+
+// The heartbeat sweep judges fire F only HEARTBEAT_SETTLE_MS after F + grace (a signal stamped before the deadline may commit
+// just after it), then needs its tick, its claim and the evaluation to write the result. A round with deadlineAt = F + grace
+// would be judged blind before its result can exist, so the deadline waits for both. The settle time must not be shorter than
+// the sweep's own (apps/worker checks/heartbeat/rules.ts SETTLE_MS).
+export const HEARTBEAT_SETTLE_MS = 5_000;
+export const HEARTBEAT_SWEEP_MARGIN_MS = 60_000;
+export const MAX_HEARTBEAT_GRACE_MIN = 1440;
+
+// The deadline of the heartbeat round of fire `fireAt`: fire + grace + settle + sweep margin (F + grace + 65 s), within
+// MAX_ROUND_SPAN_MS for every grace up to MAX_HEARTBEAT_GRACE_MIN. Null for a fire instant that is not a finite number or a
+// grace outside 0..MAX_HEARTBEAT_GRACE_MIN minutes: the caller has no valid round to create (nothing here guesses one).
+export function heartbeatRoundDeadline(fireAt: number, graceMin: number): number | null {
+  if (!isFiniteNumber(fireAt) || !isFiniteNumber(graceMin) || graceMin < 0 || graceMin > MAX_HEARTBEAT_GRACE_MIN) return null;
+  return fireAt + graceMin * MINUTE_MS + HEARTBEAT_SETTLE_MS + HEARTBEAT_SWEEP_MARGIN_MS;
+}
 
 // Q-55, open: what a location that did not report says when the round did not confirm the failure. Under every reading a
 // round is also blind when nobody reported, and when a blocked quorum (fewer locations than min_locations) has a failure.

@@ -5526,7 +5526,7 @@
         "apps/web/src/features/deploys/**",
         "packages/database/migrations/0003-02-deploy-note-unique.cjs"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
         "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
@@ -5539,8 +5539,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:30:14.856Z"
     },
     {
       "id": "T-155",

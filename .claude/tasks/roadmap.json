@@ -7137,6 +7137,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-203",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-166"
+      ],
+      "owns": [
+        "apps/api/src/modules/checks/probe.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
+        "Dozor's own public and load-balancer addresses are refused",
+        "configuration documented for deploy"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

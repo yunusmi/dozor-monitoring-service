@@ -8,8 +8,8 @@ import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, Ctx, FoundationError, type RequestContext, Route } from '../../app/index.ts';
 import { grantError, normaliseEnvScope, normaliseScopes, type StoredToken, tokenAudit, tokenKindFor, tokenView } from './rights.ts';
 
-/** The contract lists at most this many tokens. */
-const MAX_LISTED = 500;
+/** The contract lists at most this many tokens, so a company has at most this many: the 501st is refused. */
+export const MAX_TOKENS = 500;
 
 const LISTED = ['id', 'name', 'mask', 'scopes', 'scopeKind', 'envScope', 'createdBy', 'expiresAt', 'lastUsedAt'] as const;
 
@@ -48,7 +48,7 @@ export class TokensController {
   @Route(orgsApiTokensList, { action: 'tokens.manage' })
   async list(@Ctx() ctx: RequestContext<typeof orgsApiTokensList>): Promise<unknown> {
     const { models, transaction } = tenantOf(ctx);
-    const rows = await models.ApiToken.findAll({ attributes: [...LISTED], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit: MAX_LISTED, transaction });
+    const rows = await models.ApiToken.findAll({ attributes: [...LISTED], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit: MAX_TOKENS, transaction });
     return rows.map((row) => tokenView(stored(row)));
   }
 
@@ -58,6 +58,12 @@ export class TokensController {
     const { models, transaction, orgId } = tenant;
     const creator = ctx.member;
     if (creator === null) throw new ApiError('forbidden', 'only a member of the company creates tokens');
+    // Creations of one company run one after another (the company row is locked), so the count below cannot be passed by a
+    // concurrent request.
+    await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE });
+    if ((await models.ApiToken.count({ transaction })) >= MAX_TOKENS) {
+      throw new ApiError('limit_reached', `a company has at most ${MAX_TOKENS} API tokens; revoke one first`);
+    }
     const now = ctx.now.getTime();
     const scopes = normaliseScopes(ctx.body.scopes);
     const envScope = normaliseEnvScope(ctx.body.env_scope);

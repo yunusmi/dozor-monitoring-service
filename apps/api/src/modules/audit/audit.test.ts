@@ -7,9 +7,12 @@ import { AUDIT_CSV_COLUMNS, auditCsvLine, BOM, csvField, csvLine } from './csv.t
 import { auditWhere } from './filters.ts';
 import { apiModule as audit } from './module.ts';
 import { orgsUsage, UsageResponse } from './usage.ts';
-import { unzip, zip } from './zip.ts';
+import { after, Budget } from './export.ts';
+import { HeavyReads } from './gate.ts';
+import { unzip, zip, ZipWriter } from './zip.ts';
 
 const OR = Symbol.for('or');
+const GT = Symbol.for('gt');
 const GTE = Symbol.for('gte');
 const LTE = Symbol.for('lte');
 
@@ -56,6 +59,12 @@ describe('auditWhere', () => {
     expect(where[OR]).toEqual([{ objectType: 'api_token' }, { objectId: 'api_token' }]);
   });
 
+  it('an object id that looks like a uuid is compared in lower case; a type stays as it is', () => {
+    const where = auditWhere({ object: '0190A5B0-0000-7000-8000-0000000000AA' }) as Record<string | symbol, unknown>;
+    expect(where[OR]).toEqual([{ objectType: '0190A5B0-0000-7000-8000-0000000000AA' }, { objectId: '0190a5b0-0000-7000-8000-0000000000aa' }]);
+    expect((auditWhere({ object: 'Api_Token' }) as Record<string | symbol, unknown>)[OR]).toEqual([{ objectType: 'Api_Token' }, { objectId: 'Api_Token' }]);
+  });
+
   it('from and to are inclusive bounds; from after to is refused', () => {
     const where = auditWhere({ from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z' }) as Record<string, Record<symbol, Date>>;
     expect(where['at']?.[GTE]).toEqual(new Date('2026-12-01T00:00:00Z'));
@@ -67,13 +76,13 @@ describe('auditWhere', () => {
 describe('zip', () => {
   const at = new Date('2026-12-04T12:34:56.000Z');
 
-  it('writes an archive that reads back with every byte and name', () => {
+  it('writes an archive that reads back with every byte and name', async () => {
     const entries = [
       { name: 'org.json', data: Buffer.from('{"name":"Компания"}\n') },
       { name: 'dir/empty.json', data: Buffer.alloc(0) },
       { name: 'big.json', data: Buffer.from('x'.repeat(100_000)) },
     ];
-    const archive = zip(entries, at);
+    const archive = await zip(entries, at);
     expect(archive.readUInt32LE(0)).toBe(0x04034b50);
     const read = unzip(archive);
     expect(read.map((e) => e.name)).toEqual(entries.map((e) => e.name));
@@ -82,24 +91,97 @@ describe('zip', () => {
     expect(archive.length).toBeLessThan(10_000);
   });
 
-  it('an empty archive is only the end record', () => {
-    expect(zip([], at)).toHaveLength(22);
-    expect(unzip(zip([], at))).toEqual([]);
-  });
-
-  it('refuses names that could leave the target directory, and repeated names', () => {
-    for (const name of ['../x', '/abs', 'a/../b', 'a\\b', '', 'a//b', './x', 'C:x']) {
-      expect(() => zip([{ name, data: Buffer.alloc(1) }], at)).toThrow(RangeError);
+  it('an entry fed as many asynchronous chunks equals the whole file', async () => {
+    async function* chunks(): AsyncGenerator<Buffer> {
+      for (let i = 0; i < 200; i++) yield await Promise.resolve(Buffer.from(`line ${i} ${'y'.repeat(i)}\n`));
     }
-    expect(() => zip([{ name: 'a', data: Buffer.alloc(1) }, { name: 'a', data: Buffer.alloc(1) }], at)).toThrow(RangeError);
+    const writer = new ZipWriter(at);
+    await writer.add('a.json', chunks());
+    const whole = Buffer.concat(Array.from({ length: 200 }, (_, i) => Buffer.from(`line ${i} ${'y'.repeat(i)}\n`)));
+    expect(unzip(writer.finish())[0]?.data.equals(whole)).toBe(true);
   });
 
-  it('unzip notices a damaged entry', () => {
-    const archive = zip([{ name: 'a.json', data: Buffer.from('hello hello hello') }], at);
+  it('an error of the source fails the entry', async () => {
+    async function* broken(): AsyncGenerator<Buffer> {
+      yield await Promise.resolve(Buffer.from('a'));
+      throw new Error('read failed');
+    }
+    await expect(new ZipWriter(at).add('a.json', broken())).rejects.toThrow('read failed');
+  });
+
+  it('an empty archive is only the end record', async () => {
+    expect(await zip([], at)).toHaveLength(22);
+    expect(unzip(await zip([], at))).toEqual([]);
+  });
+
+  it('refuses names that could leave the target directory, and repeated names', async () => {
+    for (const name of ['../x', '/abs', 'a/../b', 'a\\b', '', 'a//b', './x', 'C:x']) {
+      await expect(zip([{ name, data: Buffer.alloc(1) }], at)).rejects.toThrow(RangeError);
+    }
+    await expect(zip([{ name: 'a', data: Buffer.alloc(1) }, { name: 'a', data: Buffer.alloc(1) }], at)).rejects.toThrow(RangeError);
+  });
+
+  it('unzip notices a damaged entry', async () => {
+    const archive = await zip([{ name: 'a.json', data: Buffer.from('hello hello hello') }], at);
     const bad = Buffer.from(archive);
     const body = deflateRawSync(Buffer.from('HELLO hello hello'));
     body.copy(bad, 30 + 'a.json'.length);
     expect(() => unzip(bad)).toThrow();
+  });
+});
+
+describe('export helpers', () => {
+  it('the keyset condition is (k1, k2) > (v1, v2)', () => {
+    expect(after(['id'], null)).toEqual({});
+    expect(after(['at', 'id'], { at: 1, id: 'x' })).toEqual({ [OR]: [{ at: { [GT]: 1 } }, { at: 1, id: { [GT]: 'x' } }] });
+  });
+
+  it('one budget for all files: refused as soon as the total passes it', () => {
+    const budget = new Budget(10);
+    budget.take(6);
+    expect(() => budget.take(5)).toThrow(expect.objectContaining({ code: 'limit_reached' }));
+  });
+});
+
+describe('heavy reads gate', () => {
+  const now = new Date('2026-12-04T12:00:00.000Z');
+  const deferred = (): { promise: Promise<void>; resolve: () => void } => {
+    let resolve = (): void => undefined;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  it('a second export while one runs is refused with 429, also for another company', async () => {
+    const gate = new HeavyReads({ exports: 1, csv: 2, exportCooldownMs: 1000 });
+    const hold = deferred();
+    const first = gate.run('export', 'a', now, () => hold.promise);
+    await expect(gate.run('export', 'b', now, () => Promise.resolve())).rejects.toMatchObject({ code: 'rate_limited', status: 429 });
+    hold.resolve();
+    await first;
+    await expect(gate.run('export', 'b', now, () => Promise.resolve('ok'))).resolves.toBe('ok');
+  });
+
+  it('after a finished export the company waits for the cooldown; a failed one does not count', async () => {
+    const gate = new HeavyReads({ exports: 1, csv: 2, exportCooldownMs: 1000 });
+    await expect(gate.run('export', 'a', now, () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
+    await gate.run('export', 'a', now, () => Promise.resolve());
+    const refused = gate.run('export', 'a', new Date(now.getTime() + 999), () => Promise.resolve());
+    await expect(refused).rejects.toMatchObject({ code: 'rate_limited', headers: { 'retry-after': '1' } });
+    await expect(gate.run('export', 'a', new Date(now.getTime() + 1000), () => Promise.resolve(1))).resolves.toBe(1);
+  });
+
+  it('CSV exports have their own small limit and no cooldown', async () => {
+    const gate = new HeavyReads({ exports: 1, csv: 2, exportCooldownMs: 1000 });
+    const hold = deferred();
+    const running = [gate.run('csv', 'a', now, () => hold.promise), gate.run('csv', 'a', now, () => hold.promise)];
+    await expect(gate.run('csv', 'b', now, () => Promise.resolve())).rejects.toMatchObject({ code: 'rate_limited' });
+    // an export is not blocked by CSV exports
+    await expect(gate.run('export', 'b', now, () => Promise.resolve(2))).resolves.toBe(2);
+    hold.resolve();
+    await Promise.all(running);
+    await expect(gate.run('csv', 'a', now, () => Promise.resolve(3))).resolves.toBe(3);
   });
 });
 

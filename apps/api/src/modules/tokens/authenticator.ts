@@ -36,7 +36,9 @@ export class ApiTokenAuthenticator implements Authenticator {
       if (access.expiresAt !== null && now.getTime() >= access.expiresAt.getTime()) throw new ApiError('token_expired', 'the API token has expired');
       const rights = currentRights(access);
       if (shouldTouch(access.lastUsedAt, now)) {
-        await scope.models.ApiToken.update({ lastUsedAt: now }, { where: { id: access.tokenId }, transaction: scope.transaction });
+        const [updated] = await scope.models.ApiToken.update({ lastUsedAt: now }, { where: { id: access.tokenId }, transaction: scope.transaction });
+        // Revoked between the read and the write.
+        if (updated !== 1) throw invalid();
       }
       return { kind: 'token', tokenId: access.tokenId, orgId: scope.orgId, scopes: [...rights.scopes], envScope: rights.envScope === null ? null : [...rights.envScope] };
     });

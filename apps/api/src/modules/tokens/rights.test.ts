@@ -112,6 +112,8 @@ describe('normalise', () => {
     expect(normaliseScopes(['services:write', 'checks:write', 'services:write'])).toEqual(['checks:write', 'services:write']);
     expect(normaliseScopes([...API_TOKEN_SCOPES].reverse())).toEqual([...API_TOKEN_SCOPES]);
     for (const scope of API_TOKEN_SCOPES) expect(ApiTokenScope.parse(scope)).toBe(scope);
+    // The order is that of the contract list, not the alphabet (they agree today; the list decides).
+    expect(normaliseScopes(['metrics:read', 'checks:write', 'deploys:write'])).toEqual(API_TOKEN_SCOPES.filter((s) => ['metrics:read', 'checks:write', 'deploys:write'].includes(s)));
   });
 
   it('environment ids once each in lower case; null stays null', () => {

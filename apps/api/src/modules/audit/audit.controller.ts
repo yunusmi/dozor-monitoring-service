@@ -2,7 +2,7 @@
 // the request (RLS: this company only). Who: the audit log owner and admin (Q-34 8, `audit.view`), the export the owner (Q-34 6,
 // `org.export`), the usage any member without a limited scope (`view`). All of them are company-wide: a limited member is refused
 // by the pipeline before a handler runs.
-import { Controller } from '@nestjs/common';
+import { Controller, Inject } from '@nestjs/common';
 import { orgsAudit, orgsExport } from '@dozor/contracts/orgs';
 import { MAX_PAGE_LIMIT } from '@dozor/contracts/common';
 import {
@@ -20,6 +20,7 @@ import {
 } from '../../app/index.ts';
 import { AUDIT_CSV_COLUMNS, auditCsvLine, BOM, csvLine } from './csv.ts';
 import { exportCompany } from './export.ts';
+import { HEAVY_READS, type HeavyReads } from './gate.ts';
 import { auditWhere } from './filters.ts';
 import { orgsUsage } from './usage.ts';
 
@@ -41,13 +42,17 @@ function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
 
 @Controller()
 export class AuditController {
+  constructor(@Inject(HEAVY_READS) private readonly heavy: HeavyReads) {}
+
   @Route(orgsAudit, { action: 'audit.view' })
   async list(@Ctx() ctx: RequestContext<typeof orgsAudit>): Promise<unknown> {
     const { models, transaction } = tenantOf(ctx);
     const filters = auditWhere(ctx.query);
     if (ctx.query.format === 'csv') {
       if (ctx.query.cursor !== undefined) throw new ApiError('validation_failed', 'the CSV export has no pages', { field: 'query.cursor' });
-      return new Reply(200, await this.#csv(ctx, filters), 'text/csv');
+      const tenant = tenantOf(ctx);
+      const csv = await this.heavy.run('csv', tenant.orgId, ctx.now, () => this.#csv(ctx, filters));
+      return new Reply(200, csv, 'text/csv');
     }
     const page = keysetQuery(decodeCursor(ctx.query.cursor), ctx.query.limit);
     const rows = await models.AuditLog.findAll({ where: page.where(filters), order: page.order, limit: page.limit, attributes: [...ATTRIBUTES], transaction });
@@ -130,7 +135,8 @@ export class AuditController {
   @Route(orgsExport, { action: 'org.export' })
   async export(@Ctx() ctx: RequestContext<typeof orgsExport>): Promise<Buffer> {
     const tenant = tenantOf(ctx);
-    const { archive, files } = await exportCompany(tenant, ctx.now);
+    // One export per process at a time, and a cooldown per company (gate.ts).
+    const { archive, files } = await this.heavy.run('export', tenant.orgId, ctx.now, () => exportCompany(tenant, ctx.now));
     // A read, but of everything the company has: the log says who took it and when.
     await ctx.audit.record({ action: 'orgs.export', objectType: 'org', objectId: tenant.orgId, after: { files: [...files], bytes: archive.length } });
     return archive;

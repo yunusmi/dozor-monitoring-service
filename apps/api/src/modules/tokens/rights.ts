@@ -1,6 +1,7 @@
 // Pure parts of the API tokens (T2): which kind of token a set of scopes gets, how a stored row is shown, how the refusals of core
 // become API errors, and how a bearer value is recognised. No database, no Nest: unit tests cover all of it.
 import type { TokenGrantError } from '@dozor/core/config';
+import { API_TOKEN_SCOPES } from '@dozor/contracts/common';
 import { TOKEN_PREFIXES, type TokenKind } from '@dozor/crypto/tokens';
 import { ApiError } from '../../app/index.ts';
 
@@ -114,9 +115,13 @@ export function tokenAudit(token: StoredToken): Record<string, unknown> {
   };
 }
 
-/** Scopes once each, in the order of the contract list, as the CHECK of the table wants them (each scope at most once). */
+/** Scopes once each, in the order of the contract list (API_TOKEN_SCOPES); the CHECK of the table wants each scope at most once. */
 export function normaliseScopes<S extends string>(scopes: readonly S[]): S[] {
-  return [...new Set(scopes)].sort();
+  const rank = (scope: string): number => {
+    const at = (API_TOKEN_SCOPES as readonly string[]).indexOf(scope);
+    return at === -1 ? API_TOKEN_SCOPES.length : at;
+  };
+  return [...new Set(scopes)].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /** Environment ids once each, lower case (a uuid in another case is the same environment). */

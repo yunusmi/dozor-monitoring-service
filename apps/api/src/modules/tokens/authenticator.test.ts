@@ -35,6 +35,7 @@ interface MemberRow {
 let rows: Row[];
 let members: MemberRow[];
 let touched: Date[];
+let updatedRows: number;
 
 const issued = issueToken('ci');
 const value = issued.token.expose();
@@ -52,7 +53,7 @@ const models = {
     },
     update: (values: { lastUsedAt: Date }) => {
       touched.push(values.lastUsedAt);
-      return Promise.resolve([1]);
+      return Promise.resolve([updatedRows]);
     },
   },
   Membership: {
@@ -79,6 +80,7 @@ beforeEach(() => {
   rows = [{ id: TOKEN_ID, tokenHash: issued.hash, scopes: [...ALL], scopeKind: 'all', envScope: [], createdBy: CREATOR, expiresAt: null, lastUsedAt: null }];
   members = [{ userId: CREATOR, role: 'admin', scopeKind: 'all', envScope: [], teams: [] }];
   touched = [];
+  updatedRows = 1;
 });
 
 describe('ApiTokenAuthenticator', () => {
@@ -145,6 +147,11 @@ describe('ApiTokenAuthenticator', () => {
     rows[0]!.scopeKind = 'all';
     rows[0]!.envScope = [DEV];
     await expect(principal()).rejects.toThrow();
+  });
+
+  it('a token revoked between the read and the last_used_at write is refused', async () => {
+    updatedRows = 0;
+    await expect(principal()).rejects.toMatchObject({ code: 'token_invalid' });
   });
 
   it('writes last_used_at at most once a minute', async () => {

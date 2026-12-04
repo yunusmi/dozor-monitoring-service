@@ -7350,19 +7350,20 @@
         "apps/admin/index.html",
         "apps/admin/vite.config.ts",
         "apps/admin/package.json",
-        "apps/admin/public/**"
+        "apps/admin/public/**",
+        "apps/admin/src/build/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "vite dev and vite build serve the panel",
         "CSP as strict as the web app's",
         "no tenant cookies or storage shared with apps/web (separate origin documented)",
-        "qa-live smoke of sign-in, health and companies"
+        "qa-live smoke of sign-in, health and companies (deferred to the final qa-live pass; steps in the T-206 report and STATUS)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 /ws proxy forwards the tenant Cookie (vite fires only proxyReqWs on upgrade; 101 Set-Cookie not filtered); m2 no guard against a dev-mode build shipping the fake API; m3 buildCsp untested (owns widened to apps/admin/src/build/**); m4 production must also send nosniff and Referrer-Policy; m5 separate origin to DECISIONS (orchestrator); m6 qa-live deferred (acceptance amended). CSP equal or stricter than web; no env leak; no storage.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T21:29:56.532Z"
     },

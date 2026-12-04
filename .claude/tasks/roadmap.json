@@ -408,7 +408,7 @@
     {
       "id": "Q-71",
       "status": "open",
-      "text": "API tokens (T-129): may a CI token with the incidents:write scope write postmortems (postmortems.manage)? Today the scope covers every incident-kind action: create, ack, escalate, resolve, note and postmortems.manage. Also: should an incident with a postmortem expose has_postmortem in IncidentDetail, so the incident page can link to it before resolution (T-137)?"
+      "text": "API tokens (T-129): may a CI token with the incidents:write scope write postmortems (postmortems.manage)? Today the scope covers every incident-kind action: create, ack, escalate, resolve, note and postmortems.manage. Also: should an incident with a postmortem expose has_postmortem in IncidentDetail, so the incident page can link to it before resolution (T-137)? Also: may a CI token with incidents:write ask for an AI postmortem draft (POST .../postmortem/draft, spends AI)?"
     },
     {
       "id": "Q-72",
@@ -4639,7 +4639,8 @@
       "status": "IN_REVIEW",
       "acceptance": [
         "tokenCanChange knows the action as well as the scope, so a token cannot delete an incident or turn a deploy into something else outside the ACTION_FLOW table; token tests updated; the API passes the action",
-        "checks.test flow is update (not any) (T-108 review)"
+        "checks.test uses a create-shaped flow (before must be new, after is the draft, never delete, a stored before is refused), because POST /checks/test runs an unsaved draft; comments fixed (corrected after the T-129 review I1; the earlier wording update was wrong)",
+        "a test fails if a write scope's minimum role is ever lower than the minimum role of an action of its kind (T-129 review M1)"
       ],
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-04T11:08:31.589Z"

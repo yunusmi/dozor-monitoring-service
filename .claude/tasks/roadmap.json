@@ -544,6 +544,21 @@
       "id": "Q-98",
       "status": "open",
       "text": "Operator (admin panel) database access (T-197 blocked). The current database checks allow only three roles (dozor_owner, dozor_app, dozor_system) and forbid SECURITY DEFINER functions; FORCE RLS hides all rows from the owner, so cross-company aggregates cannot be built without a new security design. Recommendation: (1) a new login role dozor_operator (NOBYPASSRLS, no grants on tenant tables) used only by the admin API; (2) a non-login role dozor_stats that owns reviewed SECURITY DEFINER aggregate functions (search_path pinned, EXECUTE only for dozor_operator, only counts/aggregates and company id/name/slug returned) and gets SELECT-only RLS policies TO dozor_stats on exactly the tables those functions read; (3) catalog checks extended to allow exactly these declared functions and policies; (4) operators, operator_audit_log (append-only, trigger refuses UPDATE/DELETE) and abuse_flags readable only by dozor_operator; (5) the sign-up IP in a separate table org_signups (inet, deleted after 90 days) instead of orgs.created_from_ip, because tenants can SELECT every orgs column. Also needs Q-24 (operator registry: interim a table of hashed operator credentials separate from users). Changes infra/dev roles and packages/database client checks, so it needs the owner yes."
+    },
+    {
+      "id": "Q-99",
+      "status": "open",
+      "text": "Incident to status page (T-055): POST /incidents/{id}/status-page - which of the company status pages gets the update (all pages showing an affected service, a chosen page, the default page)? Not built."
+    },
+    {
+      "id": "Q-100",
+      "status": "open",
+      "text": "API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id. Review finding: incidents.acked_by has a foreign key to memberships(org_id,user_id), so a token id cannot be written there; the interim changes to the token creator for acked_by (actor_id in events stays the token id) until answered."
+    },
+    {
+      "id": "Q-101",
+      "status": "open",
+      "text": "Incident assignee filter (T-055): the web sends a member id as assignee; the interim matches it against acked_by (who acknowledged). Should assignee mean the person who acked, the person currently paged (on-call at the current step), or an explicit assignment (new field)?"
     }
   ],
   "tasks": [
@@ -2155,7 +2170,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
@@ -2169,8 +2184,10 @@
         "a mail result `unknown` is never retried automatically and is shown as such; a refusal for one recipient never stops the mail of others (scope of the mailer is only a hint); checkSubject(safeSubject(title)) is null for every title (the fixtures of the mailer are copies of core); an empty subject gets a fallback title",
         "a round whose input is invalid (incident.round_invalid from T-050) pages the company admins through a notifier message kind"
       ],
-      "evidence": [],
-      "review": "round 1 (opus, security): CHANGES_REQUESTED - M1 https webhook path untested (servername, SNI, cert name mismatch, redirect, body cap, mapped literals); m2 take does not re-check expiry; m3 no_sender uses attempts and fan-out drops channels without a local sender; m4 handler timeouts not bounded by the take lease; m5 receiver contract README missing. SSRF, HMAC, claim/take, isolation, templates, logs sound.",
+      "evidence": [
+        "after merging main: worker 380/380, tc and lint clean, notifier integration 5/5 on slot t052 (two instances, expiry, clock step back, broker loss, engine to mail), https tests with a run-time self-signed certificate, check-diff OK 25 files; DECISIONS row"
+      ],
+      "review": "round 1 (opus, security): CHANGES_REQUESTED (M1 https path untested, m2 take expiry, m3 no_sender, m4 handler deadline, m5 receiver contract); round 2: ACCEPT (minors -> T-229; admins audience -> T-219)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -2268,9 +2285,9 @@
         "manual escalation from the API behaves exactly like the worker Escalator.manual of T-051 (shared code in a package, or the same rules with shared tests); the T-057 screens work against the real endpoints"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: token ack violates incidents_acked_by_fkey (409); list vs GET disagree on service_envs; empty-scope member gets 404 on writes not env_scope_denied; refused token answered invalid_state; eventsStatement differs (RETURNING id), stale rows.test.ts comment; wrong file ref; ack/resolve drop notified events silently; invalid log lacks ids; postmortem audit stores full text; 200 ms sleep",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T21:36:05.859Z"
     },
@@ -6475,23 +6492,27 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/ws/access.ts",
         "apps/api/src/modules/secrets/**",
-        "apps/api/src/modules/slo/**"
+        "apps/api/src/modules/slo/**",
+        "apps/api/src/modules/analytics/**",
+        "packages/database/migrations/0003-04-*",
+        "packages/database/src/models/core/recorded.ts",
+        "apps/worker/src/janitor/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "pipeline companyEnvIdsOf, orgs/data.ts companyEnvIds, tokens.controller, ws/access, slo, analytics, secrets and the env-refs trigger ignore archived environments (a member PATCH, invite, token or agent cannot name only an archived environment)",
+        "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
-        "the worker does not open incidents in an archived environment",
-        "a janitor removes archived ids from env scopes 30 days after the archive (needs an UPDATE(env_scope) grant migration for invites and api_tokens, database-migration skill)",
-        "widen owns at claim time to the exact files (pipeline.ts, orgs/data.ts, the worker) once their current owners are done",
-        "tests per reader"
+        "a reversible migration 0003-04 grants UPDATE(env_scope) on invites and api_tokens to the role the janitor uses and fixes the env-refs trigger to ignore archived environments; catalog recorded; up/down/up on slot t177 (database-migration skill)",
+        "a janitor module in apps/worker/src/janitor removes archived ids from env scopes 30 days after the archive (one statement per table, idempotent, bounded batch); wiring into worker.ts goes to T-238",
+        "tests per reader",
+        "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:27:18.521Z"
     },
     {
       "id": "T-178",
@@ -7431,7 +7452,7 @@
         "apps/worker/src/runner/index.ts",
         "apps/worker/src/main.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one place sizes the pool",
         "the prefetch cap uses the runner's real thread count",
@@ -7695,7 +7716,7 @@
         "packages/contracts/src/protocols.test.ts",
         "infra/agent/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the invariant test fails on a sample with a non-identifier key",
         "the README states which checks read the hosts file and search domains"
@@ -7756,7 +7777,7 @@
         "apps/worker/src/notifier/core/fanout.ts",
         "apps/worker/src/incidents/notifications.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
         "the shape is one zod schema shared by writer and reader",
@@ -7768,8 +7789,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:17:46.286Z"
     },
     {
       "id": "T-220",
@@ -7878,7 +7899,7 @@
       "owns": [
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",
@@ -7888,8 +7909,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:27:19.956Z"
     },
     {
       "id": "T-224",
@@ -7916,9 +7937,9 @@
         "mobile counterparts listed as follow-ups if not done"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: pairing expiry vs client clock skew (fast clock breaks pairing; slow clock shows 60 min); OAuth next through the real HTTP parser untested (with/without next, MFA, >2048); remember in the login body via HTTP; minor: remember checkbox not disabled while loading, ?tab=open not asserted, fake.ts comment",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T21:59:24.983Z"
     },
@@ -7938,7 +7959,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "both next branches tested",
         "one definition of the backup code bounds",
@@ -7966,7 +7987,7 @@
         "apps/worker/src/checks/heartbeat/evaluate.ts",
         "apps/worker/src/checks/heartbeat/evaluate.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
         "unit test with a ping just after fire L and a /fail 10 s later"
@@ -8025,7 +8046,8 @@
       "acceptance": [
         "ApiError carries headers (Headers) from the failed response",
         "the MFA card shows tries left against the real API shape",
-        "test"
+        "test",
+        "the property is named headers (Headers), as features/auth/validation.ts attemptsLeftOf reads it (T-224)"
       ],
       "evidence": [],
       "review": null,
@@ -8053,6 +8075,283 @@
       "acceptance": [
         "each item done and tested",
         "the deadline test runs in under 2 s"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-230",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Mobile apps use the T-162 auth contract (found during T-224): iOS and Android read x-dozor-attempts-left after a wrong second factor, use the pairing expires_at for the QR life, read next from the OAuth callback if they use OAuth; they do not send remember",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "apps/ios/**/Auth/**",
+        "apps/android/**/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "both apps show tries left from the header",
+        "pairing QR life follows expires_at",
+        "unit tests",
+        "iOS build needs a Mac (note in STATUS)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-231",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Flaky under load: auth security.integration concurrent refresh answered 503 instead of 401 once (found during T-225); find whether it is pool exhaustion (acquire timeout mapped to 503) or a real race in refresh rotation",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-162"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/security.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "root cause stated with evidence (logs or a reproduction under a small pool)",
+        "if a real race, a task for the fix",
+        "if load, the test asserts the documented behaviour (401 or 503 with Retry-After) deterministically"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-232",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incidents contract: escalate body {expect_level?} and Incident.escalation_level (found during T-055): lets a client send the level it saw so one press pages at most one level (T-051 guarantee over HTTP)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055",
+        "T-158"
+      ],
+      "owns": [
+        "packages/contracts/src/incidents/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "additive contract change with reviewed endpoint-table rows",
+        "the API passes expect_level to manualEscalate",
+        "already_applied answers 200 with nothing sent",
+        "web and mobile fakes listed for follow-up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-233",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API incidents remaining (found during T-055): POST /incidents manual creation (number under the company lock, policy copy Q-56, step 0 message, same rules as the engine), resolving a root incident and its grouped incidents per spec, HTTP tests for API tokens and action tokens on incident routes",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "manual creation behaves like an engine opening (shared vectors with the worker)",
+        "grouped incidents follow the spec on root resolve",
+        "token and action-token tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-234",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Per-person incident snooze (found during T-055): table for a person's mute of one incident (migration), POST /incidents/{id}/snooze, notifier skips snoozed people",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055",
+        "T-052"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-3*",
+        "packages/database/src/models/incidents/**",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "up/down/up",
+        "snooze per person with an end time",
+        "the notifier fan-out skips a snoozed person (follow-up in notifier if outside owns)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-235",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident status-page update and postmortem draft (found during T-055): POST /incidents/{id}/status-page and POST /incidents/{id}/postmortem/draft",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "blocked by Q-99 (which page) and the AI provider decision for the draft"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-237",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web incidents against the real API (found during T-055): escalated events carry data.index (not data.level); the postmortem link shows only when one exists (GET 404 otherwise); assignee filter semantics per Q-101",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the escalation level shows from data.index",
+        "no dead postmortem link",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-238",
+      "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
+      "status": "TODO",
+      "agent": "backend",
+      "deps": [
+        "T-177",
+        "T-158",
+        "T-202",
+        "T-222",
+        "T-210"
+      ],
+      "owns": [
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/access.ts",
+        "apps/api/src/modules/orgs/data.ts",
+        "apps/api/src/modules/checks/access.ts",
+        "apps/api/src/modules/deploys/access.ts",
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/checks/load.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/worker.ts"
+      ],
+      "acceptance": [
+        "every listed reader ignores archived environments with a test each",
+        "the worker neither schedules checks nor opens incidents in an archived environment",
+        "the T-177 janitor runs from worker.ts on the scheduler instance"
+      ]
+    },
+    {
+      "id": "T-239",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Action tokens are tied to their incident (found during the T-055 review): the action_token principal carries the incident id and incident routes compare it with params.id, so a push or Telegram token acts only on its own incident",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "principal carries incident id",
+        "mismatch answers 404",
+        "test per route"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-240",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imported by apps/api and apps/worker, so drift is impossible",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-055",
+        "T-222",
+        "T-219"
+      ],
+      "owns": [
+        "packages/core/src/incidents/sql/**",
+        "apps/api/src/modules/incidents/rows.ts",
+        "apps/worker/src/incidents/rows.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "both apps import the same statements",
+        "no behaviour change",
+        "worker and api incident tests green"
       ],
       "evidence": [],
       "review": null,

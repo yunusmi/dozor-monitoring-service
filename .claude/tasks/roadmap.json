@@ -5675,7 +5675,7 @@
         "apps/api/src/modules/secrets/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",

@@ -36,7 +36,7 @@ the endpoint table) · T-177, T-199, T-200, T-201, T-203 after T-166 · T-186 �
 - Deletion, only on a yes:
   - stray databases and slots (dozor_t0xx/t1xx of finished tasks);
   - `dozor-sequelize-*` folders in `%TEMP%`;
-  - merged worktrees and branches.
+  - merged worktrees and branches; the stale worktree `.claude/worktrees/T-087` (branch feat/T-087-tooling-test, no own commits; T-087 now works in `T-087-panel`).
 - T-075: who holds the signing key, the registry name, self-update of the agent.
 
 ## Harness

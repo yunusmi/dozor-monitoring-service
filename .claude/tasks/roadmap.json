@@ -488,7 +488,7 @@
     {
       "id": "Q-87",
       "status": "open",
-      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check. Also (T-166 review): may POST /checks/test send a secret value to a host that no saved check uses (today: allowed for engineers who may save the check, audited as checks.test)? Interim test run timeout cap lowered to 10 s until probes run outside the transaction (T-202)."
+      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 10 s (interim; 30 s before the T-166 review); cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check. Also (T-166 review): may POST /checks/test send a secret value to a host that no saved check uses (today: allowed for engineers who may save the check, audited as checks.test)? Interim limits until probes run outside the transaction (T-202): 1 test run per caller and 2 per API process, 429 with Retry-After 10 s; per process, so N replicas allow 2xN. The audit record of a test with secrets lists their names under \"references\" (a name containing a sensitive word may show as [redacted])."
     },
     {
       "id": "Q-88",
@@ -3074,7 +3074,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "separate app, no tenant session reuse"
       ],
@@ -5982,7 +5982,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reset page reads #token and strips it from history",
         "old ?token links still work once or show expired, per DECISIONS",
@@ -5990,9 +5990,9 @@
         "verify-email sends the password typed in the signup form (optional body field from T-030 round 2); without it the server confirms the address, clears the password and asks to set a new one - the web shows that outcome"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 the email-match test can never fail (cleanup clears the password); m2 mismatched password cleared silently (T-205); m3 stale captured reset token across history entries; m4 strip-before-request not proven. No token or password leak found; fragment format matches the API.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T19:59:00.904Z"
     },
@@ -6028,7 +6028,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6741,7 +6741,7 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a logout or revoke on API instance A closes or rechecks sockets on instance B within seconds, not after the 120 s recheck",
         "an event published through the API on instance A reaches subscribers on B",
@@ -6947,14 +6947,20 @@
       ],
       "owns": [
         "apps/worker/src/runner/state-store.ts",
-        "apps/worker/src/runner/state-store.test.ts"
+        "apps/worker/src/runner/state-store.test.ts",
+        "apps/worker/src/runner/isolated.ts",
+        "apps/worker/src/runner/isolated.test.ts",
+        "apps/worker/src/runner/index.ts",
+        "apps/worker/src/runner/state-store.integration.ts",
+        "apps/worker/src/runner/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",
         "size bound kept, drops logged",
-        "tests"
+        "tests",
+        "the runner uses the store: IsolatedRunner takes states (default memory), checkRunner builds a dedicated fail-fast Redis client and closes it; integration test of the Lua script against the slot Redis"
       ],
       "evidence": [],
       "review": null,
@@ -7037,7 +7043,8 @@
       "acceptance": [
         "a user with any company role or an API token gets not_found on every admin route",
         "every admin action lands in operator_audit_log",
-        "flagSignup thresholds supplied in one place"
+        "flagSignup thresholds supplied in one place",
+        "routes match the panel assumptions of T-087 (apps/admin/src/api/types.ts ASSUMED_ENDPOINTS: GET /api/admin/v1/health, GET /api/admin/v1/companies?region=; Bearer dz_op_; errors unauthenticated/not_found/unavailable) or the differences are listed for T-207"
       ],
       "evidence": [],
       "review": null,
@@ -7147,7 +7154,9 @@
       "acceptance": [
         "no pooled connection or row lock is held while a probe runs",
         "a slow target cannot exhaust the pool",
-        "integration test with a blackhole target and concurrent requests from another company"
+        "integration test with a blackhole target and concurrent requests from another company",
+        "the checks.test audit record is committed before the probe sends a secret (T-166 review round 2)",
+        "test runs and domain probes get a per-company cap so two callers cannot keep the process cap busy for every company (T-166 review round 2)"
       ],
       "evidence": [],
       "review": null,
@@ -7233,6 +7242,65 @@
         "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
         "the web shows the set-a-new-password notice from it",
         "endpoint table row reviewed",
+        "tests",
+        "a password that was sent but did not match (someone else registered the address first) is shown to the person, not passed over silently (T-164 review m2)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-206",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-087"
+      ],
+      "owns": [
+        "apps/admin/index.html",
+        "apps/admin/vite.config.ts",
+        "apps/admin/package.json",
+        "apps/admin/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "vite dev and vite build serve the panel",
+        "CSP as strict as the web app's",
+        "no tenant cookies or storage shared with apps/web (separate origin documented)",
+        "qa-live smoke of sign-in, health and companies"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-207",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-087",
+        "T-198"
+      ],
+      "owns": [
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every section reads the real admin routes",
+        "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
+        "write actions are confirmed and audited server-side",
         "tests"
       ],
       "evidence": [],

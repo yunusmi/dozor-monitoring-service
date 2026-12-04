@@ -13,7 +13,7 @@
 | T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | ⚙️ CONFIGURED | review round 2 ACCEPT (a05dc404105550061) at 6515ae9; merged fe00975; core on main lint/typecheck OK, tests 1139/1139; checks.test is a create-shaped draft probe (API guide at rbac.ts:412) |  |
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⚙️ CONFIGURED | round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents) |  |
-| T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | 🟡 IN_PROGRESS |  |  |
+| T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | 🔍 IN_REVIEW |  |  |
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
 | T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | ⚙️ CONFIGURED | merged; worker unit 149/149 after merging main, typecheck 0, lint 0; worker integration src/checks on t171 11/11; check-diff OK 31 files |  |
 | T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⚙️ CONFIGURED | merged a3b75cd; api vitest 403/403 (28 files), typecheck 0, lint 0; check-diff OK 9 files; no live broker test (fake amqplib) |  |
@@ -81,7 +81,7 @@
 | T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | ⚙️ CONFIGURED | review ACCEPT (a8ed33fd78f97bbde) at 3cd3a2c; merged; not compiled (no Xcode): build, XCTest and the cold-start widget check PENDING the owner's Mac; minors: sheet vs critical-alert cover, iPad split… |  |
 | T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | 🟡 IN_PROGRESS |  |  |
 | T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | ⚙️ CONFIGURED | orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged |  |
-| T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | 🔍 IN_REVIEW |  |  |
+| T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | 🟡 IN_PROGRESS |  |  |
 | T-165 | Tokens: implement Authenticator.reread, fix the token/membership lock order, drop route-level actions (found during T-144) | backend | T-144 | ⚙️ CONFIGURED | review ACCEPT (ae2afba48d1aa4f25), minors fixed in 7036d19; merged 6b41c50; after main merge api 275/275, tc clean; integration 97/97 on t150 (implementer); check-diff OK 8 files |  |
 | T-168 | Web: move helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, list error state) into app/public or a shared helper (found during T-076 review, left by T-125) | frontend | T-125 | ⚙️ CONFIGURED | review ACCEPT (a526c9a245c93156b); merged 277130a; after main merge web agents/heartbeat/graph/profile/app 496/496, tc clean; check-diff OK 12 files; follow-up to T-167 |  |
 | T-169 | secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159) | backend | T-023, T-159 | 🔍 IN_REVIEW |  |  |
@@ -101,7 +101,7 @@
 | T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | 🟡 IN_PROGRESS |  |  |
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
 | T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | ⚙️ CONFIGURED | merged; worker vitest 63/63, typecheck 0, lint 0; check-diff OK 2 files |  |
-| T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | 🟡 IN_PROGRESS |  |  |
+| T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | 🔍 IN_REVIEW |  |  |
 | T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | ⚙️ CONFIGURED | merged; database unit 535/535 (main red test fixed), typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | 🟡 IN_PROGRESS |  |  |
@@ -119,6 +119,8 @@
 | T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
 | T-204 | Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history | backend | T-158, T-164 | ⬜ TODO |  |  |
 | T-205 | verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it | backend | T-162, T-164 | ⬜ TODO |  |  |
+| T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | ⬜ TODO |  |  |
+| T-207 | Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist | frontend | T-087, T-198 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -210,7 +212,7 @@
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⚙️ CONFIGURED | merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files |  |
-| T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | 🟡 IN_PROGRESS |  |  |
+| T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | 🔍 IN_REVIEW |  |  |
 
 ## Phase 7 — Public: status page, landing, docs
 
@@ -319,5 +321,5 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-84** T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reas…
 - **Q-85** Incident engine choices made as interim in T-050 (to confirm): (1) policy binding precedence when several bindings match: service beats kind beats severity, ties by policy id; (2) grouping through a healthy service (A depends on B depends on C, C fails, B healthy): A is grouped under C (transitive); (3) repeating maintenance windows: the repeat format is not specified, only the stored occurrence …
 - **Q-86** Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man i…
-- **Q-87** T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; …
+- **Q-87** T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 10 s (…
 - **Q-88** Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows "link expired, request a new one" and never sends the query token. Accept, or honour them once?

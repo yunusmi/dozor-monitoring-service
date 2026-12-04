@@ -24,9 +24,9 @@ export const RANGES: Readonly<Record<Range, { readonly windowMs: number; readonl
   '7d': { windowMs: 7 * 24 * 3_600_000, bucketS: 3600 },
 };
 const MAX_ROUTES = 50;
-const MAX_CHECKS = 200;
-/** Rows of the hourly aggregate read for one answer: 168 buckets of 100 checks. */
-const MAX_AGGREGATE_ROWS = 20_000;
+export const MAX_CHECKS = 200;
+/** Rows of the hourly aggregate read for one answer: every bucket of 7 days for every check. Newest first: a service in several environments that exceeds it loses the OLDEST hours, never the newest. */
+export const MAX_AGGREGATE_ROWS = 168 * MAX_CHECKS;
 /** timescale `histogram(latency_ms, 0, 10000, 100)`: below the minimum, 100 bins, at or above the maximum. */
 const BINS = 100;
 const BIN_MS = 100;
@@ -215,7 +215,7 @@ async function readAggregated(tenant: Tenant, input: MetricsInput, from: Date, t
   const rows = await tenant.query(
     `SELECT r.bucket AS at, r.check_id AS id, r.total, r.failed, r.no_data, r.latency_histogram AS histogram
        FROM check_results_1h_of_org AS r WHERE r.env_id = ANY ($1::uuid[]) AND ${OWN} AND r.bucket >= $4 AND r.bucket < $5
-      ORDER BY r.bucket, r.check_id LIMIT ${String(MAX_AGGREGATE_ROWS)}`,
+      ORDER BY r.bucket DESC, r.check_id LIMIT ${String(MAX_AGGREGATE_ROWS)}`,
     args(tenant, input, start, to),
   );
   const byBucket = new Map<number, Sum>();
@@ -255,9 +255,9 @@ async function readAggregated(tenant: Tenant, input: MetricsInput, from: Date, t
   };
 }
 
-/** Counts of the whole buckets of a view inside [a, b), and the seconds they cover. */
-async function countsBetween(tenant: Tenant, input: MetricsInput, view: 'check_results_1m_of_org' | 'check_results_1h_of_org', widthS: number, a: Date, b: Date): Promise<{ valid: number | null; failed: number | null; seconds: number }> {
-  const [start, end] = [ceilTo(a.getTime(), widthS * 1000), floorTo(b.getTime(), widthS * 1000)];
+/** Counts of the whole buckets of a view inside [a, b), and the seconds they cover. A window of a fixed length rounds its start up (no partial bucket); "since a deploy" rounds down so that nothing right after the deploy is lost. */
+async function countsBetween(tenant: Tenant, input: MetricsInput, view: 'check_results_1m_of_org' | 'check_results_1h_of_org', widthS: number, a: Date, b: Date, startRounding: 'up' | 'down' = 'up'): Promise<{ valid: number | null; failed: number | null; seconds: number }> {
+  const [start, end] = [(startRounding === 'up' ? ceilTo : floorTo)(a.getTime(), widthS * 1000), floorTo(b.getTime(), widthS * 1000)];
   if (end <= start) return { valid: null, failed: null, seconds: 0 };
   const [row] = await tenant.query(
     `SELECT (coalesce(sum(r.total), 0) - coalesce(sum(r.no_data), 0))::bigint AS valid, coalesce(sum(r.failed), 0)::bigint AS failed
@@ -271,6 +271,6 @@ async function countsBetween(tenant: Tenant, input: MetricsInput, view: 'check_r
 async function afterDeploy(tenant: Tenant, input: MetricsInput, to: Date): Promise<number | null> {
   if (input.lastDeployAt === null) return null;
   const fresh = to.getTime() - input.lastDeployAt.getTime() <= FRESH_DEPLOY_MS;
-  const counted = await countsBetween(tenant, input, fresh ? 'check_results_1m_of_org' : 'check_results_1h_of_org', fresh ? 60 : 3600, input.lastDeployAt, new Date(to.getTime() + (fresh ? 60 : 3600) * 1000));
+  const counted = await countsBetween(tenant, input, fresh ? 'check_results_1m_of_org' : 'check_results_1h_of_org', fresh ? 60 : 3600, input.lastDeployAt, new Date(to.getTime() + (fresh ? 60 : 3600) * 1000), 'down');
   return percent(counted.failed, counted.valid);
 }

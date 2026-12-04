@@ -3074,7 +3074,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "separate app, no tenant session reuse"
       ],
@@ -7043,7 +7043,8 @@
       "acceptance": [
         "a user with any company role or an API token gets not_found on every admin route",
         "every admin action lands in operator_audit_log",
-        "flagSignup thresholds supplied in one place"
+        "flagSignup thresholds supplied in one place",
+        "routes match the panel assumptions of T-087 (apps/admin/src/api/types.ts ASSUMED_ENDPOINTS: GET /api/admin/v1/health, GET /api/admin/v1/companies?region=; Bearer dz_op_; errors unauthenticated/not_found/unavailable) or the differences are listed for T-207"
       ],
       "evidence": [],
       "review": null,
@@ -7243,6 +7244,64 @@
         "endpoint table row reviewed",
         "tests",
         "a password that was sent but did not match (someone else registered the address first) is shown to the person, not passed over silently (T-164 review m2)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-206",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-087"
+      ],
+      "owns": [
+        "apps/admin/index.html",
+        "apps/admin/vite.config.ts",
+        "apps/admin/package.json",
+        "apps/admin/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "vite dev and vite build serve the panel",
+        "CSP as strict as the web app's",
+        "no tenant cookies or storage shared with apps/web (separate origin documented)",
+        "qa-live smoke of sign-in, health and companies"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-207",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-087",
+        "T-198"
+      ],
+      "owns": [
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every section reads the real admin routes",
+        "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
+        "write actions are confirmed and audited server-side",
+        "tests"
       ],
       "evidence": [],
       "review": null,

@@ -8081,7 +8081,7 @@
         "apps/web/src/app/api/client.ts",
         "apps/web/src/app/api/client.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ApiError carries headers (Headers) from the failed response",
         "the MFA card shows tries left against the real API shape",
@@ -8092,8 +8092,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:21:41.717Z"
     },
     {
       "id": "T-229",
@@ -8166,7 +8166,7 @@
       "owns": [
         "apps/api/src/modules/auth/security.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "root cause stated with evidence (logs or a reproduction under a small pool)",
         "if a real race, a task for the fix",
@@ -8176,8 +8176,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:21:57.556Z"
     },
     {
       "id": "T-232",
@@ -8541,7 +8541,7 @@
         "apps/worker/src/escalation/timer.test.ts",
         "apps/worker/src/incidents/notifications.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "admins read a clear text",
         "no company channel gets an escalation for it",
@@ -8553,8 +8553,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T23:21:24.370Z"
     },
     {
       "id": "T-246",

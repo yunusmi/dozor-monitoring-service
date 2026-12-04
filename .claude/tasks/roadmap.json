@@ -419,6 +419,26 @@
       "id": "Q-73",
       "status": "open",
       "text": "Sign-up with an existing email (T-036 review): today the web shows \"Could not create an account with this email. Try signing in or resetting your password.\", which confirms that the account exists, while forgot-password and resend hide it. Hide it on sign-up too (always \"check your email\", and the existing owner gets a notice), or keep the clear message? Also: login lockout and rate limit must answer the same for unknown emails (T-030)."
+    },
+    {
+      "id": "Q-74",
+      "status": "open",
+      "text": "Realtime (T-056): do members limited to some environments receive on-call schedule changes (schedule.changed has no environment)? The gateway assumes yes."
+    },
+    {
+      "id": "Q-75",
+      "status": "open",
+      "text": "Realtime (T-056): which origins may open /ws with the cookie session: only the API host itself (current default) or a configured list for proxy/CDN setups? Also the cookie must not be Path=/api/v1 (T-030)."
+    },
+    {
+      "id": "Q-76",
+      "status": "open",
+      "text": "Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?"
+    },
+    {
+      "id": "Q-77",
+      "status": "open",
+      "text": "Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?"
     }
   ],
   "tasks": [
@@ -1252,7 +1272,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -1268,7 +1288,9 @@
         "idempotency uses the table of T-022; the audit diff is built without secret columns and truncated before the insert; T-025 does not use raw toJSON of a model",
         "lists page by (at, id) at the precision of the column; looking up an e-mail address never tells a signed-in member whether an account exists nor shows its name"
       ],
-      "evidence": [],
+      "evidence": [
+        "round 2 ACCEPT general (a23b06433797638f3) and security (aef8f002175c828db); integration 23/23 on dozor_t251/t252; merged a52e8dc; check-diff OK 42 files; api unit 68/68 on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1425,14 +1447,13 @@
         "T-025",
         "T-028",
         "T-029",
-        "T-009",
-        "T-144"
+        "T-009"
       ],
       "owns": [
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1456,14 +1477,18 @@
         "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)",
         "the mobile session carries the company reference (or GET /orgs lists the member companies) so the iOS and Android apps can load /orgs/{org}/members and show colleague names on the on-call screens (T-102 review: today they show placeholders)",
         "CSRF for cookie sessions: SameSite cookies plus an Origin or Sec-Fetch-Site check in the central guard, also for bodyless POSTs on {org} paths (T-025 security review)",
-        "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)"
+        "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)",
+        "main.ts allowNoModules:true is removed once modules exist (T-025 security round 2 F5)",
+        "logout, sign out everywhere, password change and session revoke call realtime.sessionEnded(userId) (T-056); the session cookie is sent on GET /ws (no Path=/api/v1) and cookie rotation does not break the ws recheck (coordinate with T-056)",
+        "the bearer (session) authenticator returns null for Bearer values that are not dz_at_ so API tokens reach the api_token authenticator of T-150",
+        "started before T-144 (speculative): adapt the route declarations when T-144 lands"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:54:26.887Z"
     },
     {
       "id": "T-031",
@@ -1480,7 +1505,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
@@ -1488,9 +1513,12 @@
         "an invite is checked against the current rights of the inviter at acceptance (Q-51)",
         "the web screens of T-065 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
-        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**",
+        "membership removal, role change and environment-scope change call realtime.accessChanged(hook, orgId, userId) after commit (T-056 gateway; see apps/api/src/modules/ws/README.md)"
       ],
-      "evidence": [],
+      "evidence": [
+        "b847ad4,e3085ef,c945ea8,97f93e1 (main merged); lint/typecheck green; orgs 35/35; integration 21/21 on dozor_t031; check-diff OK 14 files; follow-ups in T-158"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1502,11 +1530,17 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_PROGRESS",
-      "evidence": [],
+      "status": "CHANGES_REQUESTED",
+      "evidence": [
+        "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151",
+        "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152",
+        "fixing review findings",
+        "fixes 5fe7171+7d67440 after main merge 8ac5e81; lint/typecheck green; module 47/47; integration 24/24; check-diff OK 20 files; round 2 review requested",
+        "round 2 (ab550edca0449f599): FOR UPDATE on orgs deadlocks with FK KEY SHARE; use NO_KEY_UPDATE, assert limit_reached; zip unhandled rejection; cooldown on limit_reached"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T12:58:27.041Z",
       "title": "API tokens, token authenticator, audit log, usage and exports (split from T-031)",
@@ -1527,7 +1561,8 @@
         "API token authenticator narrows scopes and environments to the creator's current rights, also after the creator is demoted or removed (T-025 security review)",
         "action tokens (push, Telegram) get their own audit source, not api (T-025 security review)",
         "token hash and scopes; the token authenticator is registered through apiModule.authenticators",
-        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**",
+        "the Q-62 AuditSource values and the action-token audit source moved to T-152 (orchestrator, 2026-12-04)"
       ],
       "id": "T-150"
     },
@@ -1587,16 +1622,15 @@
       "priority": "P0",
       "title": "API secrets",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-025",
-        "T-028",
-        "T-147"
+        "T-028"
       ],
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1605,14 +1639,15 @@
         "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
         "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
         "the web screens of T-042 (built against a fake) work against the real endpoints",
-        "the screens of T-040 (built against a fake) work against the real endpoints"
+        "the screens of T-040 (built against a fake) work against the real endpoints",
+        "started before T-147 (speculative): viewer list/get routes adopt the object-scoped mode of T-147 when it lands"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:54:28.270Z"
     },
     {
       "id": "T-034",
@@ -1685,7 +1720,8 @@
         "a message redelivered or delivered twice does not run a check or write a result twice",
         "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
         "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
-        "the screens of T-038 (built against a fake) work against the real endpoints"
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)"
       ],
       "evidence": [],
       "review": null,
@@ -1717,10 +1753,14 @@
         "data goes through a source interface: HTTP source typed by packages/contracts auth schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "round-2 fixes aaf1ddc; round 3 review requested",
+        "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome",
+        "fixing round 3 findings"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "codex",
       "claimedAt": "2026-12-02T13:47:40.694Z",
       "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-030, T-031; the API task checks the HTTP source against the real endpoints"
@@ -1962,7 +2002,8 @@
         "restart-safe",
         "race tests",
         "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction",
-        "the screens of T-057 (built against a fake) work against the real endpoints"
+        "the screens of T-057 (built against a fake) work against the real endpoints",
+        "incident opening snapshots the stored repeat_pause_min; escalation passes onNobody notify_admins with the owner/admin user ids (Q-40, T-124)"
       ],
       "evidence": [],
       "review": null,
@@ -2109,20 +2150,27 @@
       "title": "WebSocket gateway",
       "agent": "backend",
       "model": "sonnet",
-      "deps": [],
+      "deps": [
+        "T-151"
+      ],
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "all events of API.md",
         "org and env isolation tests",
         "Nest WebSocket gateway on the ws adapter",
         "the screens of T-038 (built against a fake) work against the real endpoints",
         "the screens of T-057 (built against a fake) work against the real endpoints",
-        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
+        "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**",
+        "after T-151: publish from HTTP handlers through ctx.afterCommit, read AUTHENTICATORS/LIMITERS from the foundation exports, isolation integration test on a real database"
       ],
-      "evidence": [],
+      "evidence": [
+        "ca3d6cb+8d22bed on T-025 base; api lint/typecheck green; ws 53/53 (x4); check-diff OK 14 files vs T-025 branch; security review running",
+        "security fixes bc60139: ws 63/63 x2, tsc and eslint clean; security round 2 requested",
+        "security round 2 ACCEPT (a208ea289d2633cc1), ws 63/63 x3; L1-L4 follow-ups in progress; merge after T-151"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2215,7 +2263,8 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-062 (built against a fake) work against the real endpoints",
         "the screens of T-063 (built against a fake) work against the real endpoints",
-        "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)"
+        "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)",
+        "policies bump version on every update; the server simulate response carries recipients with the fallback marker if the web shows it (T-124)"
       ],
       "evidence": [],
       "review": null,
@@ -2699,7 +2748,7 @@
         "apps/api/src/modules/deploys/**",
         "apps/api/src/modules/maintenance/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "deploy linked to incidents within 30 min",
         "the screens of T-081 (built against a fake) work against the real endpoints",
@@ -2707,7 +2756,10 @@
         "maintenance windows per the contracts, with audit",
         "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
       ],
-      "evidence": [],
+      "evidence": [
+        "dc74514..b4fd435 on T-025 base; lint/typecheck green; modules 37/37; integration 3/3 on dozor_t080 with T-023 merged locally; check-diff OK 14 files",
+        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2719,8 +2771,11 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_PROGRESS",
-      "evidence": [],
+      "status": "IN_REVIEW",
+      "evidence": [
+        "2c2e2b5,0bc966e,22388ea on T-025 base; lint/typecheck green; modules 27/27; integration 8/8 on dozor_t149/t149b with T-023 schema",
+        "review ACCEPT (a7bc8624decbcd507), 27/27 module tests; merge after T-023 and T-151, rerun slo.integration on merged migrations"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -3054,14 +3109,16 @@
         "apps/site/src/**",
         "turbo.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "adaptive",
         "no pricing",
         "no invented claims",
         "the .astro typecheck is proven to run (T-020) before the first page"
       ],
-      "evidence": [],
+      "evidence": [
+        "review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4330,14 +4387,16 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
         "a lint rule (or test) enforces the chosen boundary",
         "keyIsSettled is exported through app/public for features (found during T-132 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a20589587829c0ed1) at 8168441; merged 33a2d66; on main app/api+secrets 160/160; rule per DECISIONS 2026-12-04 (contract.ts adapters); Secret stays in app/api/contracts.ts as intended (shared by checks and secrets)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4561,9 +4620,10 @@
         "packages/contracts/src/policies/**",
         "packages/contracts/src/oncall/**",
         "packages/core/src/oncall/**",
-        "apps/web/src/features/policies/source.ts"
+        "apps/web/src/features/policies/source.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
         "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
@@ -4571,7 +4631,9 @@
         "contract and core tests",
         "the web policies source drops its assumption"
       ],
-      "evidence": [],
+      "evidence": [
+        "87495cb; contracts 248/248, core 1145+29, web policies 38/38, typecheck/lint green; endpoint-table.ts added to owns; gate red only on crypto path flake (T-155) and a shell load flake"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4754,7 +4816,7 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests",
@@ -4763,7 +4825,10 @@
       ],
       "model": "sonnet",
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-04T12:36:09.539Z"
+      "claimedAt": "2026-12-04T12:36:09.539Z",
+      "evidence": [
+        "round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents)"
+      ]
     },
     {
       "id": "T-132",
@@ -4876,7 +4941,7 @@
         "apps/web/src/features/maintenance/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "maintenance/source.ts comment and contract note say the list returns stored windows (client expands weekly ones), and the list query does not drop weekly windows stored more than 30 days ago",
         "occurrenceAt follows local wall time across DST",
@@ -4886,7 +4951,9 @@
         "observed_min on SloBudget listed in the T-080 contract follow-ups",
         "deploys/fake.ts uses the shared demoEnv from app/session/fake.ts once T-148 exports it (T-138 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "final review ACCEPT (ae38a2af0269540de); merged 9194c6c; web suites on main 726/726"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5042,13 +5109,16 @@
       "owns": [
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
         "the :empty rule still hides it",
         "shell and incident tests that use the group role still pass"
       ],
-      "evidence": [],
+      "evidence": [
+        "1510fff+e5c0333; lint/typecheck green; shell+incidents 167/168 (I1 known flake); check-diff OK 3 files",
+        "review ACCEPT (a37932adc9f886452); merged 8dbafa6; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5100,7 +5170,7 @@
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
         "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
@@ -5108,12 +5178,15 @@
         "DeleteDialog already-gone path closes before the refresh",
         "the restore test asserts the reload has not answered yet"
       ],
-      "evidence": [],
+      "evidence": [
+        "f19c0f1; lint/typecheck green; environments+app/api 188/188; check-diff OK 4 files",
+        "review ACCEPT (a7384d31d1bdfa1d0); merged 1a0de76; environments 71/71 in review run"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T13:26:50.234Z"
     },
     {
       "id": "T-143",
@@ -5130,18 +5203,20 @@
         "apps/api/build/**",
         "apps/api/esbuild.config.*"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
         "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
         "a test or build check fails when a module directory is missing from the bundle"
       ],
-      "evidence": [],
+      "evidence": [
+        "1a2a4e6; api 71/71 incl. 3 bundle tests; lint/typecheck green; node dist/main.cjs answers 404 JSON with a fixture module; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:52:42.505Z"
     },
     {
       "id": "T-144",
@@ -5208,19 +5283,300 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-025"
+        "T-025",
+        "T-151"
       ],
       "owns": [
         "apps/api/src/app/rate-limit.ts",
         "apps/api/src/app/config.ts",
-        "apps/api/src/app/bootstrap.ts"
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/errors.ts",
+        "apps/api/src/app/access.ts",
+        "apps/api/src/app/public-scopes.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/app/access.test.ts",
+        "apps/api/src/app/route.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
         "optional custom CA for a remote database, tested",
-        "numbers per Q-72"
+        "numbers per Q-72",
+        "T-025 security round 2 F1: errors.ts clientErrorOf maps a thrown 4xx status to a client error only before routing or for http-errors with expose===true; an upstream 401 inside a handler is logged and is a 502/500, not unauthenticated (test)",
+        "T-025 security round 2 F2: access.ts checkAuthRoles allows minRole user only with session and bearer auth (not action_token, agent, path_token); test over all descriptors",
+        "T-025 security round 2 F4: document in public-scopes.ts that a lookup goes before the writing scope (a second pool connection otherwise)",
+        "T-025 general round 2 m2: the client-abort test in http.test.ts proves the request reached readJsonBody before the abort",
+        "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
+        "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
+        "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-151",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/context.ts",
+        "apps/api/src/app/index.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/public-scopes.ts",
+        "apps/api/src/app/modules.ts",
+        "apps/api/src/app/modules.test.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/main.ts",
+        "apps/api/test/**",
+        "apps/api/src/app/README.md"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "createApi installs the ws adapter (app.useWebSocketAdapter(new WsAdapter(app))) before app.init(), so a discovered gateway never falls back to socket.io; test that the API starts with a gateway module",
+        "RequestContext.afterCommit(cb): callbacks run only after the request scope commits, never after a rollback, errors in a callback are logged and do not change the answer; tests for commit, rollback and the public-scope path",
+        "the global foundation module exports AUTHENTICATORS and LIMITERS; app/index.ts exports RequestLimiters, addressKey and readCookie",
+        "modules.test.ts no longer asserts that src/modules is missing; main.ts drops allowNoModules once a module exists",
+        "the integration config also collects apps/api/src/modules/**/*.integration.ts so module tasks can add database tests",
+        "lint, typecheck, unit and integration suites green",
+        "optional from T-150: the pipeline re-reads an api_token creator membership inside the request transaction (closes the gap between authentication and the request)",
+        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)",
+        "apps/api/src/app/README.md drops the known gap \"bundle cannot discover modules\" (solved by T-143) and the stale bootstrap.ts message; if discoverModules changes shape, keep the T-143 generated stand-in in apps/api/build/bundle.mjs in step"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:52:40.164Z"
+    },
+    {
+      "id": "T-152",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-151",
+        "T-023",
+        "T-150",
+        "T-146"
+      ],
+      "owns": [
+        "packages/contracts/src/common/primitives.ts",
+        "packages/contracts/src/orgs/**",
+        "packages/database/src/models/core/values.ts",
+        "packages/database/src/models/core/core.test.ts",
+        "packages/database/migrations/0003-01-audit-sources.cjs",
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/modules/audit/usage.ts",
+        "apps/api/src/app/tokens.ts",
+        "apps/api/src/app/bootstrap.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "AUDIT_SOURCES in contracts and the database values add telegram, push and system (Q-62 answer 5), keeping web, ios, android, api",
+        "a reversible migration 0003-01-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
+        "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
+        "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
+        "lint, typecheck, unit and integration suites green",
+        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-153",
+      "phase": 1,
+      "priority": "P2",
+      "title": "SLO and analytics contract gaps (found during T-149): observed_min, series, analytics records, no-data burn rates, analytics.view for limited members",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-149",
+        "T-147"
+      ],
+      "owns": [
+        "packages/contracts/src/slo/**",
+        "packages/contracts/src/analytics/**",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/slo/**",
+        "apps/api/src/modules/analytics/**",
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/analytics/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
+        "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
+        "a burn window or budget with no data is expressed in the contract (nullable rates or a status) instead of 0 or 409; core no_data maps to it",
+        "core gets analytics.view (viewer, reach shown) so limited members see analytics of their environments only; the analytics module uses it",
+        "the web fakes and HTTP sources follow the new contract; tests in contracts, core, api and web",
+        "a latency SLO threshold above 10 000 ms is either capped in the contract or read from raw rows (the hourly histogram ends at 10 s; T-149 review)",
+        "oncall_load counted per page needs a paging record (T-149 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-154",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-080",
+        "T-023"
+      ],
+      "owns": [
+        "packages/contracts/src/deploys/**",
+        "packages/contracts/src/services/metrics.ts",
+        "apps/api/src/modules/deploys/**",
+        "apps/web/src/features/deploys/**",
+        "packages/database/migrations/0003-02-deploy-note-unique.cjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
+        "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
+        "the deploys and maintenance models.ts accessors are replaced by tenant.models once ApiModels includes the ops models (T-152)",
+        "tests in contracts, api and web",
+        "possible_deploy notes: a later deploy supersedes the older note instead of adding a second one, and a partial unique index on (incident_id, data->>deployId) for type note closes the concurrent duplicate (reversible migration 0003-02-deploy-note-unique.cjs) (T-080 review)",
+        "linkIncidentsTo batches its lookups instead of one query set per incident (T-080 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-155",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Crypto: password test refuses digits from the worktree path in the stack (found during T-124)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/crypto/src/password/password.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "password.test.ts:140 checks the error message and its own fields, not the stack, so a path containing the secret digits cannot fail it; the test still fails if the secret leaks into the message",
+        "pnpm --filter @dozor/crypto test green from a worktree whose path contains 12"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T14:27:05.044Z"
+    },
+    {
+      "id": "T-156",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-124"
+      ],
+      "owns": [
+        "apps/web/src/features/policies/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "simulationContext uses onNobody notify_admins with the admin user ids of the directory (Q-40)",
+        "PolicyRow carries version; model imports DEFAULT_REPEAT_PAUSE_MIN from the contract",
+        "SimulationPanel shows recipient.fallback (to admins or members, with the reason) in RU and EN",
+        "tests in policies.test.tsx"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-157",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023",
+        "T-124"
+      ],
+      "owns": [
+        "packages/contracts/src/policies/**",
+        "packages/core/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "T-023 already stores repeat_pause_min (0..1440, default 15) and version (>=1, default 1); the contract Policy.version (min 0) and core follow the database (min 1), or a reasoned alternative is recorded in DECISIONS",
+        "tests in contracts and core"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-158",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-031",
+        "T-030",
+        "T-147"
+      ],
+      "owns": [
+        "packages/contracts/src/orgs/**",
+        "apps/api/src/modules/orgs/**",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
+        "InviteRequest may name teams (Q-62 answer 9)",
+        "POST /invites/{token}/accept is bound using T-030 account creation and session issue (cookie or mobile tokens); accepting as an existing signed-in account is supported",
+        "invite mail goes through the outbox or the mailer port instead of 503",
+        "core gets org.leave (viewer, any reach) so a limited member may leave (Q-39 16)",
+        "the members list for limited members follows Q-57 when answered",
+        "ACCESS_CHANGES is provided by REALTIME once T-056 is merged"
       ],
       "evidence": [],
       "review": null,
@@ -5245,19 +5601,20 @@
         "apps/api/src/app/access.ts",
         "apps/api/src/app/route.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a member limited to some environments can call viewer-level list/get routes of services, checks and incidents, seeing only objects of their environments (objectView), while company-wide actions stay refused",
         "the route declares the object-scoped mode explicitly and the start check enforces it",
         "tests in core and api",
-        "BUSINESS_LOGIC 1.16"
+        "BUSINESS_LOGIC 1.16",
+        "T-025 general round 2 m5: checkMember for shown actions passes companyEnvIds so the core check that one of the member environments still exists runs (or the handler covers it)"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:52:41.321Z"
     },
     {
       "id": "T-148",
@@ -5279,14 +5636,17 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/team/fake.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
         "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
         "oncall focus tests pass 3 runs under full-suite load",
         "app/session/fake.ts exports demoEnv(key); audit fake uses it instead of its copy; postmortem fake SAMPLE_ENV_ID and team fake ME come from the shared session fake; status.test explicit 4000 ms waits removed (T-138 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files",
+        "review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

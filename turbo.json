@@ -35,7 +35,7 @@
       "dependsOn": ["^build", "transit"],
       "inputs": ["$TURBO_DEFAULT$", "!**/*.md", "!**/*.{test,spec}.*", "!e2e/**"],
       "outputs": ["dist/**"],
-      "env": ["DOZOR_*"]
+      "env": ["DOZOR_*", "PUBLIC_APP_URL", "PUBLIC_SITE_URL"]
     },
     "dev": {
       "cache": false,

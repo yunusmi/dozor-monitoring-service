@@ -1,4 +1,4 @@
-import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -8,10 +8,6 @@ import { StatusView, canManageDomain, canManagePage } from './StatusPage';
 import { domainState } from './domain';
 import { draftFromPage, patchOf, validate } from './draft';
 import { CNAME_TARGET, parsePage, parsePreview, readToggles, writeToggles, type PageRow } from './source';
-
-// The editor re-renders the form and the live preview on every change: alone a test of this file takes up to 3 s, and under the
-// full web suite on a loaded machine one step after a refetch outlasted the default 1 s wait of findBy (T-138). Same assertions, longer wait.
-configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();
@@ -305,7 +301,7 @@ describe('P1 states and languages', () => {
     let failing = true;
     const source = createFakeStatusPages(SAMPLE_PAGES, { fail: (a) => (a === 'list' && failing ? new ApiError({ code: 'unknown_code', status: 500, message: 'x' }) : null) });
     await mount(<StatusView source={source} />, OWNER);
-    const retry = await screen.findByRole('button', { name: 'Повторить' }, { timeout: 4000 });
+    const retry = await screen.findByRole('button', { name: 'Повторить' });
     failing = false;
     click(retry);
     await screen.findByRole('heading', { level: 1, name: 'Статус-страница' });
@@ -316,7 +312,7 @@ describe('P1 states and languages', () => {
     let failing = true;
     await open(SAMPLE_PAGES, OWNER, { fail: (a) => (a === 'preview' && failing ? new ApiError({ code: 'unknown_code', status: 500, message: 'x' }) : null) });
     const frame = await screen.findByTestId('status-preview');
-    await within(frame).findByText(/Не удалось загрузить состояние/, undefined, { timeout: 4000 });
+    await within(frame).findByText(/Не удалось загрузить состояние/, undefined);
     expect(within(frame).getByText('Почта')).toBeTruthy();
     failing = false;
     click(within(frame).getByRole('button', { name: 'Повторить' }));

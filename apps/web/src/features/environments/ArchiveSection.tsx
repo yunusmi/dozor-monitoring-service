@@ -1,14 +1,14 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { ArrowCounterClockwise } from '@phosphor-icons/react/dist/ssr/ArrowCounterClockwise';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useState } from 'react';
-import { useFormat } from '../../app/public';
+import { queryKey, useFormat } from '../../app/public';
 import { messages } from './messages';
 import type { EnvironmentRecord } from './contract';
 import type { EnvironmentRow, EnvironmentsSource } from './source';
-import { readServerProblem, useArchivedList, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
+import { readServerProblem, useArchivedList, useEnvironmentsScope, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
 
 /** Q-65: the restore window after archiving. */
 export const RESTORE_DAYS = 30;
@@ -19,6 +19,14 @@ export function restoreDeadline(row: EnvironmentRow): Date | null {
   if (row.archivedAt === null) return null;
   const at = Date.parse(row.archivedAt);
   return Number.isNaN(at) ? null : new Date(at + RESTORE_DAYS * DAY_MS);
+}
+
+const yearOf = (zone: string, at: Date): string => new Intl.DateTimeFormat('en', { timeZone: zone, year: 'numeric' }).format(at);
+
+/** The deadline as one formatted string in the configured zone; the year appears only when it is not the current one (compared in the same zone). */
+export function formatRestoreDeadline(f: { timeZone: string; date: (value: Date, options?: Intl.DateTimeFormatOptions) => string }, deadline: Date, now: Date = new Date()): string {
+  const withYear = yearOf(f.timeZone, deadline) !== yearOf(f.timeZone, now);
+  return f.date(deadline, { day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' as const } : {}), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
 export interface ArchiveSectionProps {
@@ -33,6 +41,8 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
   const f = useFormat();
   const list = useArchivedList(source, true);
   const refresh = useRefreshEnvironments();
+  const client = useQueryClient();
+  const scope = useEnvironmentsScope();
   const [problem, setProblem] = useState<ServerProblem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -40,6 +50,8 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
     mutationFn: (id: string) => source.restore(id),
     onMutate: (id) => { setProblem(null); setBusyId(id); },
     onSuccess: async (env) => {
+      // the restored row leaves the archived list at once: a second click on it would only meet a 404 and a false "expired"
+      client.setQueryData<readonly EnvironmentRow[]>(queryKey(scope, 'environments', 'archived'), (rows) => rows?.filter((r) => r.id !== env.id));
       // the news first: the write is done, the reload of the session may take long (or fail) and must not hold it back
       onRestored(env);
       setBusyId(null);
@@ -83,7 +95,7 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
               <div className="env-row-main">
                 <span className="env-row-name">{env.name}</span>
                 <span className="env-row-key env-mono">{t('keyPrefix')}: {env.key}</span>
-                {deadline !== null && <span className="env-quiet">{t('restoreUntil', { date: f.dateTime(deadline) + (deadline.getFullYear() === new Date().getFullYear() ? '' : ` ${f.date(deadline, { year: 'numeric' })}`) })}</span>}
+                {deadline !== null && <span className="env-quiet">{t('restoreUntil', { date: formatRestoreDeadline(f, deadline) })}</span>}
               </div>
               <div className="env-row-actions">
                 <Button

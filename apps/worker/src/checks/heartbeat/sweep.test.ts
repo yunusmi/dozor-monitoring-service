@@ -23,9 +23,10 @@ function fakes(options: { readonly failSnapshotOf?: string } = {}) {
   const errors: string[] = [];
   const scope = (query: Scope<unknown>['query']): Scope<unknown> => ({ query }) as unknown as Scope<unknown>;
   const app = {
-    tenant: async (_org: string, _options: unknown, fn: (scope: Scope<unknown>) => Promise<unknown>) =>
+    tenant: (_org: string, _options: unknown, fn: (scope: Scope<unknown>) => Promise<unknown>) =>
       fn(
         scope(async (sql, values = []) => {
+          await Promise.resolve();
           calls.push({ checkId: values[1] ?? values[0], sql, values });
           if (sql.includes('FROM check_due WHERE') && sql.includes('FOR NO KEY UPDATE')) return [{ found: 1 }];
           if (sql.startsWith('WITH c AS')) {
@@ -54,9 +55,10 @@ function fakes(options: { readonly failSnapshotOf?: string } = {}) {
       ),
   } as unknown as AppDatabase<unknown>;
   const system = {
-    system: async (fn: (scope: Scope<unknown>) => Promise<unknown>) =>
+    system: (fn: (scope: Scope<unknown>) => Promise<unknown>) =>
       fn(
         scope(async (sql) => {
+          await Promise.resolve();
           if (sql.includes('FOR NO KEY UPDATE OF d SKIP LOCKED')) {
             return [
               { org_id: ORG, check_id: BAD, interval_s: 30 },

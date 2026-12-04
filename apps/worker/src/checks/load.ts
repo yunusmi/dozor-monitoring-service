@@ -82,7 +82,7 @@ export class CheckLoader {
       const values = await query(SECRETS_SQL, [names, job.envId, job.orgId]);
       for (const value of values) {
         const name = String(value['name']);
-        const envId = value['env_id'] === null ? null : String(value['env_id']);
+        const envId = typeof value['env_id'] === 'string' ? value['env_id'] : null;
         const secretId = String(value['id']);
         try {
           const plain = decrypt(this.#o.keyring, { purpose: 'secret-value', orgId: job.orgId, secretId, environmentId: envId }, value['value_enc'] as Uint8Array);

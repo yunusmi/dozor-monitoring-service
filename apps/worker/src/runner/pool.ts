@@ -165,12 +165,12 @@ export class ThreadPool {
         thread.listener = null;
         if (reuse) this.#release(thread);
         else this.#retire(thread);
-        if ('error' in outcome) reject(outcome.error);
+        if ('error' in outcome) reject(outcome.error instanceof Error ? outcome.error : new Error('the run could not start'));
         else if (this.#closed && outcome.kind !== 'done') reject(new PoolClosedError());
         else resolve(outcome);
       };
       const timer = setTimeout(() => finish({ kind: 'killed' }, false), limitMs);
-      const onAbort = (): void => finish({ error: signal.reason }, false);
+      const onAbort = (): void => finish({ error: abortReason(signal) }, false);
       signal.addEventListener('abort', onAbort, { once: true });
       thread.listener = (event) => {
         if (event.type === 'death') finish({ kind: 'crashed', reason: event.reason }, false);
@@ -221,7 +221,7 @@ export class ThreadPool {
       const onAbort = (): void => {
         const index = this.#waiters.indexOf(waiter);
         if (index >= 0) this.#waiters.splice(index, 1);
-        reject(signal.reason);
+        reject(abortReason(signal));
       };
       const waiter: Waiter = { resolve, reject, signal, onAbort };
       signal.addEventListener('abort', onAbort, { once: true });
@@ -272,9 +272,9 @@ export class ThreadPool {
 }
 
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) return Promise.reject(abortReason(signal));
   return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason);
+    const onAbort = (): void => reject(abortReason(signal));
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (value) => {
@@ -283,8 +283,14 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       },
       (error: unknown) => {
         signal.removeEventListener('abort', onAbort);
-        reject(error);
+        reject(error instanceof Error ? error : new Error('the run was aborted'));
       },
     );
   });
+}
+
+/** The reason of an abort as an Error (AbortSignal.reason may be anything). */
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : new Error('the run was aborted');
 }

@@ -34,7 +34,7 @@ const LOOPBACK: NetworkProfile = {
   dnsResolver: '127.0.0.1',
 };
 
-const loaderOf = (task: PreparedTask): { prepare: () => Promise<Prepared> } => ({ prepare: async () => ({ kind: 'task', task }) });
+const loaderOf = (task: PreparedTask): { prepare: () => Promise<Prepared> } => ({ prepare: () => Promise.resolve<Prepared>({ kind: 'task', task }) });
 
 const httpTask = (port: number, secret: string): PreparedTask => ({
   kind: 'http',
@@ -136,13 +136,12 @@ describe('IsolatedRunner: how a thread ends', () => {
       tasks,
       limits,
       pool: {
-        run: async (sent: unknown, limitMs: number) => {
+        run: (sent: unknown, limitMs: number): Promise<PoolOutcome> => {
           tasks.push(sent as CheckTask);
           limits.push(limitMs);
-          if (outcome instanceof Error) throw outcome;
-          return outcome;
+          return outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome);
         },
-        close: async () => undefined,
+        close: () => Promise.resolve(),
       },
     };
   };
@@ -186,12 +185,12 @@ describe('IsolatedRunner: how a thread ends', () => {
     const tasks: CheckTask[] = [];
     let n = 0;
     const pool = {
-      run: async (sent: unknown) => {
+      run: (sent: unknown) => {
         tasks.push(sent as CheckTask);
         n += 1;
-        return { kind: 'done' as const, value: { result: { outcome: 'ok', latencyMs: 1, status: null, error: null, payload: null }, state: n === 1 ? { seen: 1 } : null } };
+        return Promise.resolve({ kind: 'done' as const, value: { result: { outcome: 'ok', latencyMs: 1, status: null, error: null, payload: null }, state: n === 1 ? { seen: 1 } : null } });
       },
-      close: async () => undefined,
+      close: () => Promise.resolve(),
     };
     const runner = new IsolatedRunner({ loader: loaderOf(task), pool, logger: silentLogger });
     await runner.run(job, never);
@@ -203,7 +202,7 @@ describe('IsolatedRunner: how a thread ends', () => {
   it('a result decided by the loader does not start a thread', async () => {
     const fake = fakePool({ kind: 'killed' });
     const decided: Prepared = { kind: 'result', result: { outcome: 'no_data', latencyMs: null, status: null, error: 'secret_missing', payload: null } };
-    const runner = new IsolatedRunner({ loader: { prepare: async () => decided }, pool: fake.pool, logger: silentLogger });
+    const runner = new IsolatedRunner({ loader: { prepare: () => Promise.resolve(decided) }, pool: fake.pool, logger: silentLogger });
     await expect(runner.run(job, never)).resolves.toBe(decided.result);
     expect(fake.tasks).toHaveLength(0);
   });

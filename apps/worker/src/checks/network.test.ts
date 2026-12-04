@@ -7,11 +7,11 @@ const never = new AbortController().signal;
 
 function dns(answers: Partial<Record<'A' | 'AAAA', readonly string[] | string>>): DnsTransport {
   return {
-    query: async ({ type }: DnsQuery) => {
+    query: ({ type }: DnsQuery) => {
       const answer = answers[type as 'A' | 'AAAA'];
-      if (answer === undefined) throw Object.assign(new Error('no data'), { code: 'ENODATA' });
-      if (typeof answer === 'string') throw Object.assign(new Error('resolver'), { code: answer });
-      return answer;
+      if (answer === undefined) return Promise.reject(Object.assign(new Error('no data'), { code: 'ENODATA' }));
+      if (typeof answer === 'string') return Promise.reject(Object.assign(new Error('resolver'), { code: answer }));
+      return Promise.resolve(answer);
     },
   };
 }

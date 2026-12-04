@@ -374,7 +374,7 @@ export function toRunResult(raw: RawRun, dial: DialReason | null = null): RunRes
     latencyMs: latencyOf(reading.latencyMs),
     status: reading.status ?? null,
     error: reading.outcome === 'ok' ? null : (reading.errorText ?? reading.code ?? 'failed'),
-    payload: payload as RunResult['payload'],
+    payload,
   };
 }
 

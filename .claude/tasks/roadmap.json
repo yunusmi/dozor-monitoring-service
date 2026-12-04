@@ -5517,7 +5517,7 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "simulationContext uses onNobody notify_admins with the admin user ids of the directory (Q-40)",
         "PolicyRow carries version; model imports DEFAULT_REPEAT_PAUSE_MIN from the contract",
@@ -5528,8 +5528,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T14:48:25.287Z"
     },
     {
       "id": "T-157",

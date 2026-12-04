@@ -68,7 +68,7 @@
 | T-153 | SLO and analytics contract gaps (found during T-149): observed_min, series, analytics records, no-data burn rates, analytics.view for limited members | backend | T-149, T-147 | ⬜ TODO |  |  |
 | T-154 | Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080) | backend | T-080, T-023 | ⬜ TODO |  |  |
 | T-155 | Crypto: password test refuses digits from the worktree path in the stack (found during T-124) | backend |  | ⚙️ CONFIGURED | review ACCEPT (a50ae51b0fccfa33a); merged 0a29c46; crypto 1430/1430 on main |  |
-| T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | ⬜ TODO |  |  |
+| T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | 🟡 IN_PROGRESS |  |  |
 | T-157 | Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124) | backend | T-023, T-124 | ⬜ TODO |  |  |
 | T-158 | Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members | backend | T-031, T-030, T-147, T-056, T-151 | ⬜ TODO |  |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | 🟡 IN_PROGRESS |  |  |

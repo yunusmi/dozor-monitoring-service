@@ -2,6 +2,7 @@
 import { Controller, Module } from '@nestjs/common';
 import { type Deploy, deploysCreate } from '@dozor/contracts/deploys';
 import { isUuid } from '@dozor/database/client';
+import { loadServiceEnvIds } from '@dozor/database/models/core';
 import type { z } from 'zod';
 import { ApiError, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
 import { decideDeploy, deployCaller, refusal, seesService, stampedBy } from './access.ts';
@@ -47,7 +48,8 @@ class DeploysController {
     // One statement at a time: the queries share the transaction of the request.
     const serviceId = await findService(tenant, ctx.body.service);
     if (serviceId === null) throw refusal('service_not_visible');
-    const serviceEnvIds = (await tenant.models.ServiceEnv.findAll({ where: { serviceId }, attributes: ['envId'], transaction })).map((row) => row.envId);
+    // Read with a share lock: the environments of the service cannot change before this deploy is stored (core canChange).
+    const serviceEnvIds = await loadServiceEnvIds(tenant, serviceId, 'share');
     const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], transaction })).map((row) => row.id);
     // A service the caller cannot see is answered like a missing one before anything else is said (also about the environment).
     if (!seesService(caller.subject, serviceEnvIds, companyEnvIds)) throw refusal('service_not_visible');

@@ -1,0 +1,245 @@
+// One escalation decision of one incident, in the transaction of the caller (the timer sweep, or a person's action): the row is locked,
+// the step is looked up in the copy of the policy the incident opened with (Q-56 A, core/oncall lookupStep), core/incidents `escalate`
+// decides, and the result is applied as ONE conditional UPDATE with its events and its outbox rows (core escalation.ts, contract
+// item 8). All rules are core's; this file loads their input and writes their output.
+//
+// - The timer IS the column incidents.escalate_at: arming, moving and cancelling a timer are values of that column in the same UPDATE
+//   (core TimerCommand only says what the column becomes, see timerProblem). There is no delayed message anywhere: an ack, which clears
+//   the column in its own UPDATE, cancels every timer in the same transaction as the status.
+// - `escalated`, the level and last_notified_at are written by the UPDATE before the outbox row is inserted, and the notifier only sees
+//   committed outbox rows: the flag is always set before anything is sent (BUSINESS_LOGIC 4).
+// - A conflict (zero rows, a deadlock) throws EngineConflict: the caller rolls back and runs the whole transaction again.
+import {
+  brokenColumn,
+  escalate,
+  type EscalateInput,
+  type EscalateNoChange,
+  type EscalationSends,
+  type EscalationStep,
+  type Incident,
+  type IncidentChange,
+  type IncidentEventDraft,
+  type RearmReason,
+  SPEAKING,
+} from '@dozor/core/incidents';
+import { lookupStep, OnCallError } from '@dozor/core/oncall';
+import { uuidv7 } from '@dozor/database/client';
+import { notificationsOf } from '../incidents/notifications.ts';
+import { IncidentStore, type Query } from '../incidents/store.ts';
+import type { Logger } from '../logger.ts';
+import { silentLogger } from '../logger.ts';
+import { type EscalationParams, escalationParamsProblem } from './params.ts';
+import { checkState, lockIncident } from './store.ts';
+
+export interface EscalationScope {
+  readonly query: Query;
+  readonly orgId: string;
+}
+
+export interface EscalatorOptions {
+  /** No default: every value is an answer to a product question (params.ts INTERIM_ESCALATION_PARAMS until they are answered). */
+  readonly params: EscalationParams;
+  readonly logger?: Logger;
+  readonly newId?: () => string;
+}
+
+/** What one timer run did with one incident. */
+export type FireOutcome =
+  | { readonly kind: 'sent'; readonly index: number; readonly sends: EscalationSends; readonly messages: number }
+  | { readonly kind: 'rearmed'; readonly reason: RearmReason; readonly at: number }
+  | { readonly kind: 'stopped'; readonly reason: 'exhausted' | 'label_kept' }
+  | { readonly kind: 'unchanged'; readonly reason: EscalateNoChange | 'not_due' }
+  /** Another transaction holds the row (an ack, a person, another timer), or the row is gone: the next tick looks again. */
+  | { readonly kind: 'skipped' }
+  /** A broken row, copy or input: nothing is written, the timer stays due and the problem is logged at error level. */
+  | { readonly kind: 'invalid'; readonly field: string };
+
+/** What a person's escalation did (the API maps it to its answer). */
+export type ManualOutcome =
+  | {
+      readonly kind: 'escalated';
+      readonly index: number;
+      /** The plan had ended and was started again from its first level (Q-56: a manual step may start the copied plan again). */
+      readonly restart: boolean;
+      /** Step 0 went out as well (Q-85 (4), `first_notice_and_step`). */
+      readonly firstNotice: boolean;
+      readonly messages: number;
+    }
+  | { readonly kind: 'unchanged'; readonly reason: EscalateNoChange }
+  | { readonly kind: 'not_found' }
+  | { readonly kind: 'refused'; readonly code: 'illegal_transition' | 'index_mismatch' }
+  | { readonly kind: 'invalid'; readonly field: string };
+
+type Lookup = { readonly step: EscalationStep | null } | { readonly field: string };
+
+/**
+ * The timer commands of a decision are only what escalate_at becomes; nothing else stores a timer. A command that the column does not
+ * say (a schedule at another instant, a cancel that leaves the column set, a timer of another incident) is a defect: nothing is written.
+ */
+export function timerProblem(change: Pick<IncidentChange, 'incidentId' | 'patch' | 'timers'>): string | null {
+  if (change.timers.some((t) => t.incidentId !== change.incidentId)) return 'timer of another incident';
+  const scheduled = change.timers.filter((t) => t.kind === 'schedule');
+  if (scheduled.length > 1) return 'several timers';
+  const at = change.patch.escalateAt;
+  if (scheduled.length === 1) return scheduled[0]?.at === at ? null : 'timer differs from escalate_at';
+  if (change.timers.length > 0 && at !== null) return 'cancel keeps escalate_at';
+  return null;
+}
+
+/** core/oncall lookupStep as core/incidents reads it; a copy that cannot be used is a field to report, never "the plan ended". */
+export function lookupFor(snapshot: unknown, index: number, planBase: number): Lookup {
+  try {
+    const found = lookupStep(snapshot, index, { planBase });
+    return { step: found === null ? null : { index: found.index, afterMs: found.afterMs, gapMs: found.gapMs } };
+  } catch (error) {
+    if (error instanceof OnCallError) return { field: `policy.${error.code}.${error.field}` };
+    throw error;
+  }
+}
+
+export class Escalator {
+  readonly #params: EscalationParams;
+  readonly #logger: Logger;
+  readonly #newId: () => string;
+
+  constructor(options: EscalatorOptions) {
+    const problem = escalationParamsProblem(options.params);
+    if (problem !== null) throw new Error(`invalid escalation parameter: ${problem}`);
+    this.#params = options.params;
+    this.#logger = options.logger ?? silentLogger;
+    this.#newId = options.newId ?? (() => uuidv7());
+  }
+
+  /**
+   * The timer of one incident whose escalate_at was found due. A row another transaction holds is skipped (SKIP LOCKED), not waited
+   * for: the ack of a person never waits for a timer, and two sweeps never decide the same incident at once.
+   */
+  async fire(scope: EscalationScope, incidentId: string, now: number): Promise<FireOutcome> {
+    const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
+    if (!(await store.shareCompany())) return { kind: 'skipped' };
+    const locked = await lockIncident(scope.query, scope.orgId, incidentId, 'skip');
+    if (locked === null) return { kind: 'skipped' };
+    const { incident } = locked;
+    const where = { orgId: scope.orgId, incidentId };
+    const broken = brokenColumn(incident, ...SPEAKING);
+    if (broken !== null) return this.#invalid(where, broken);
+    // Nothing to look up for an incident that has no running timer (core answers the same; a broken copy would only make noise).
+    if (incident.status !== 'triggered' || incident.escalateAt === null) {
+      return { kind: 'unchanged', reason: incident.status === 'triggered' ? 'not_scheduled' : incident.status };
+    }
+    const looked = lookupFor(locked.snapshot, incident.escalationLevel + 1, incident.planBase);
+    if ('field' in looked) return this.#invalid(where, looked.field);
+    const result = escalate(incident, {
+      ...(await this.#context(store, scope, incident, now)),
+      at: now,
+      trigger: { kind: 'timer' },
+      step: looked.step,
+    });
+    if (result.kind !== 'error' && result.warnings.length > 0) this.#logger.warn('escalation.warnings', { ...where, warnings: result.warnings });
+    switch (result.kind) {
+      case 'error':
+        return this.#invalid(where, result.error.field ?? result.error.code);
+      case 'no_change':
+        return { kind: 'unchanged', reason: result.reason };
+      case 'rearm':
+        // The timer of a step that is not due yet stays as it is: nothing to write.
+        if (result.reason === 'not_due' && result.rearmAt === incident.escalateAt) return { kind: 'unchanged', reason: 'not_due' };
+        await this.#write(store, result, false);
+        return { kind: 'rearmed', reason: result.reason, at: result.rearmAt };
+      case 'stop':
+        await this.#write(store, result, false);
+        return { kind: 'stopped', reason: result.reason };
+      case 'changed': {
+        const messages = await this.#write(store, result, true);
+        return { kind: 'sent', index: result.incident.escalationLevel, sends: result.sends, messages };
+      }
+    }
+  }
+
+  /**
+   * A person escalates (API POST /incidents/{id}/escalate, a push or Telegram ESCALATE button): the next step of the plan now, whatever
+   * its due time (Q-40). A plan that has ended starts again from its first level (Q-56). Waits for a row another transaction holds.
+   * The caller writes the audit entry of the person's action in the same transaction.
+   */
+  async manual(scope: EscalationScope, incidentId: string, actorId: string, now: number): Promise<ManualOutcome> {
+    const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
+    if (!(await store.shareCompany())) return { kind: 'not_found' };
+    const locked = await lockIncident(scope.query, scope.orgId, incidentId, 'wait');
+    if (locked === null) return { kind: 'not_found' };
+    const { incident } = locked;
+    const where = { orgId: scope.orgId, incidentId };
+    const broken = brokenColumn(incident, ...SPEAKING);
+    if (broken !== null) return this.#invalid(where, broken);
+    if (incident.status === 'resolved') return { kind: 'refused', code: 'illegal_transition' };
+    let looked = lookupFor(locked.snapshot, incident.escalationLevel + 1, incident.planBase);
+    // core escalation.ts item 6: a finished plan (the lookup gives null) is asked again as a new plan that begins at the next index.
+    const restart = !('field' in looked) && looked.step === null;
+    if (restart) looked = lookupFor(locked.snapshot, incident.escalationLevel + 1, incident.escalationLevel + 1);
+    if ('field' in looked) return this.#invalid(where, looked.field);
+    const neverTold = incident.lastStepAt === null && incident.lastNotifiedAt === null;
+    const input: EscalateInput = {
+      ...(await this.#context(store, scope, incident, now)),
+      at: now,
+      trigger: { kind: 'manual', actorId },
+      step: looked.step,
+      ...(restart ? { restart: true } : {}),
+    };
+    const result = escalate(incident, input);
+    if (result.kind !== 'error' && result.warnings.length > 0) this.#logger.warn('escalation.warnings', { ...where, warnings: result.warnings });
+    switch (result.kind) {
+      case 'error':
+        if (result.error.code === 'invalid_input') return this.#invalid(where, result.error.field ?? result.error.code);
+        return { kind: 'refused', code: result.error.code };
+      case 'no_change':
+        return { kind: 'unchanged', reason: result.reason };
+      case 'rearm':
+      case 'stop':
+        // core byPerson takes a step or changes nothing; a timer result here is a defect, and nothing is written.
+        throw new Error(`manual escalation got a timer result: ${result.kind}`);
+      case 'changed': {
+        const firstNotice = neverTold && this.#params.manualNeverTold === 'first_notice_and_step';
+        const step0: IncidentEventDraft = { type: 'notified', at: now, actorId: null, data: { reason: 'first_notice' } };
+        const change = firstNotice ? { ...result, events: [step0, ...result.events] } : result;
+        const messages = await this.#write(store, change, true);
+        return { kind: 'escalated', index: result.incident.escalationLevel, restart, firstNotice, messages };
+      }
+    }
+  }
+
+  /** The input of core `escalate` that the database gives: the root incident, the windows and the state of the check. */
+  async #context(store: IncidentStore, scope: EscalationScope, incident: Incident, now: number) {
+    const root = incident.groupedInto === null ? null : await store.incident(incident.groupedInto);
+    const windows = await store.windows(now);
+    const state = await checkState(scope.query, scope.orgId, incident);
+    return {
+      mute: {
+        windows,
+        serviceIds: incident.rootServiceId === null ? [] : [incident.rootServiceId],
+        suppressWhen: this.#params.suppressWhen,
+      },
+      root,
+      checkDeleted: state.deleted,
+      checkNoData: state.noData,
+      params: this.#params.escalate,
+    };
+  }
+
+  /** The conditional UPDATE with its events, then (only when `send`) one outbox row per "notified" event. Returns the rows written. */
+  async #write(store: IncidentStore, change: IncidentChange, send: boolean): Promise<number> {
+    const problem = timerProblem(change);
+    if (problem !== null) throw new Error(`escalation timer defect: ${problem}`);
+    await store.applyChange(change);
+    if (!send) return 0;
+    const payloads = notificationsOf(
+      { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events },
+      (reason) => this.#logger.warn('escalation.unknown_notify_reason', { reason }),
+    );
+    await store.notify(payloads);
+    return payloads.length;
+  }
+
+  #invalid(where: Readonly<Record<string, unknown>>, field: string): { readonly kind: 'invalid'; readonly field: string } {
+    this.#logger.error('escalation.invalid', new Error('escalation input is invalid'), { ...where, field });
+    return { kind: 'invalid', field };
+  }
+}

@@ -7710,7 +7710,11 @@
       "status": "TODO",
       "acceptance": [
         "each item tested",
-        "deleting an agent resolves its offline incidents with a recovery or cancel event per core"
+        "deleting an agent resolves its offline incidents with a recovery or cancel event per core",
+        "T-070 review 2 m1: when the per-minute frame or byte budget is exhausted, pause() until the window resets instead of closing with 1013 (keep 1013 for the hard caps); replay after an outage must not churn connections",
+        "m2: closing a paused socket calls terminate() or resume() first so it does not wait 30 s for the close frame",
+        "m3: a process-wide pending-bytes budget in AgentRegistry pauses all sessions above a global high-water mark",
+        "m4: detached() uses a latin1 path for one-byte strings or documents the doubled memory"
       ],
       "evidence": [],
       "review": null,

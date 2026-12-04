@@ -7022,7 +7022,7 @@
         "apps/worker/src/runner/state-store.integration.ts",
         "apps/worker/src/runner/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",
@@ -7030,8 +7030,10 @@
         "tests",
         "the runner uses the store: IsolatedRunner takes states (default memory), checkRunner builds a dedicated fail-fast Redis client and closes it; integration test of the Lua script against the slot Redis"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after merging main: worker 247/247, tc and lint clean, runner + state-store integration 14/14 on slot t195, check-diff OK 7 files; merged 0235f23; DECISIONS row added"
+      ],
+      "review": "round 1 (opus): ACCEPT; minors fixed in bcf61c2",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

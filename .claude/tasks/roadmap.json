@@ -1456,7 +1456,8 @@
         "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)",
         "the mobile session carries the company reference (or GET /orgs lists the member companies) so the iOS and Android apps can load /orgs/{org}/members and show colleague names on the on-call screens (T-102 review: today they show placeholders)",
         "CSRF for cookie sessions: SameSite cookies plus an Origin or Sec-Fetch-Site check in the central guard, also for bodyless POSTs on {org} paths (T-025 security review)",
-        "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)"
+        "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)",
+        "main.ts allowNoModules:true is removed once modules exist (T-025 security round 2 F5)"
       ],
       "evidence": [],
       "review": null,
@@ -5224,14 +5225,22 @@
       "owns": [
         "apps/api/src/app/rate-limit.ts",
         "apps/api/src/app/config.ts",
-        "apps/api/src/app/bootstrap.ts"
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/errors.ts",
+        "apps/api/src/app/access.ts",
+        "apps/api/src/app/public-scopes.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/app/access.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
         "optional custom CA for a remote database, tested",
-        "numbers per Q-72"
+        "numbers per Q-72",
+        "T-025 security round 2 F1: errors.ts clientErrorOf maps a thrown 4xx status to a client error only before routing or for http-errors with expose===true; an upstream 401 inside a handler is logged and is a 502/500, not unauthenticated (test)",
+        "T-025 security round 2 F2: access.ts checkAuthRoles allows minRole user only with session and bearer auth (not action_token, agent, path_token); test over all descriptors",
+        "T-025 security round 2 F4: document in public-scopes.ts that a lookup goes before the writing scope (a second pool connection otherwise)"
       ],
       "evidence": [],
       "review": null,

@@ -5541,14 +5541,16 @@
         "T-124"
       ],
       "owns": [
-        "apps/web/src/features/policies/**"
+        "apps/web/src/features/policies/**",
+        "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "simulationContext uses onNobody notify_admins with the admin user ids of the directory (Q-40)",
         "PolicyRow carries version; model imports DEFAULT_REPEAT_PAUSE_MIN from the contract",
         "SimulationPanel shows recipient.fallback (to admins or members, with the reason) in RU and EN",
-        "tests in policies.test.tsx"
+        "tests in policies.test.tsx",
+        "policies source.ts imports @dozor/contracts only through features/policies/contract.ts; its line is removed from TO_MIGRATE in contracts-boundary.test.ts"
       ],
       "evidence": [],
       "review": null,

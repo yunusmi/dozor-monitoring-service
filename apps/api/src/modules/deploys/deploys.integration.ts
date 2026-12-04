@@ -50,25 +50,26 @@ beforeAll(async () => {
     await models.Environment!.create({ orgId: ORG, id: PROD, name: 'Production', key: 'production', oncallEnabled: true }, t);
     await models.Environment!.create({ orgId: ORG, id: STAGE, name: 'Staging', key: 'staging', oncallEnabled: false }, t);
     await models.Membership!.create({ orgId: ORG, userId: ENGINEER, role: 'owner', scopeKind: 'all', envScope: [] }, t);
-    await models.Membership!.create({ orgId: ORG, userId: LIMITED, role: 'engineer', scopeKind: 'list', envScope: [STAGE] }, t);
     await models.Service!.create({ orgId: ORG, id: GATEWAY, name: 'gateway', type: 'http' }, t);
     await models.Service!.create({ orgId: ORG, id: PG, name: 'postgresql', type: 'postgres' }, t);
     await models.ServiceEnv!.create({ orgId: ORG, serviceId: GATEWAY, envId: PROD }, t);
     await models.ServiceEnv!.create({ orgId: ORG, serviceId: GATEWAY, envId: STAGE }, t);
     await models.ServiceEnv!.create({ orgId: ORG, serviceId: PG, envId: PROD }, t);
-    await models.ServiceDep!.create({ orgId: ORG, serviceId: GATEWAY, dependsOnId: PG, source: 'manual' }, t);
+    await models.ServiceDep!.create({ orgId: ORG, serviceId: GATEWAY, dependsOnId: PG, source: 'traffic' }, t);
     // An incident of gateway that the incident engine opened a few minutes "after" the deploy below (clocks of two hosts).
     await models.Incident!.create(
       { orgId: ORG, id: INCIDENT, number: 1, kind: 'check', envId: PROD, rootServiceId: GATEWAY, severity: 'critical', title: 'gateway down', startedAt: new Date(Date.now() + 5 * 60_000), escalationPolicySnapshot: {} },
       t,
     );
   });
+  // A membership is written in a scope of its own person (as test/support.ts addMember does).
+  await inOrg(LIMITED, (models, transaction) => models.Membership!.create({ orgId: ORG, userId: LIMITED, role: 'engineer', scopeKind: 'list', envScope: [STAGE] }, { transaction }));
   ({ app, base } = await startApi(db, [deploysModule, maintenanceModule]));
 });
 
 afterAll(async () => {
-  await app.close();
-  await db.close();
+  await app?.close();
+  await db?.close();
 });
 
 describe('POST /deploys', () => {

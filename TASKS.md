@@ -104,7 +104,7 @@
 | T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | ⚙️ CONFIGURED | merged; api unit 617/617 after merging main, typecheck 0, lint 0; ws integration on t188 4/4 (two app instances over the slot broker); check-diff OK 13 files |  |
 | T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | ⚙️ CONFIGURED | merged; database unit 535/535 (main red test fixed), typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
-| T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | 🔍 IN_REVIEW |  |  |
+| T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | ⚙️ CONFIGURED | after merging main: worker 311/311, tc and lint clean, worker integration 70/70 on slot t191 (10 files), built worker smoke (dist/main.cjs with WORKER_LOCATIONS=fra ran checks through check-child), c… |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⚙️ CONFIGURED | merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⚙️ CONFIGURED | 500 checks x 2 locations, 5 writers: all openings in 73-104 s (10-14 results/s), 0 conflicts, 0 gave up, numbering 1..500, one opened outbox row each; 10 s bound NOT met -> T-222; runs only via vites… |  |
@@ -140,6 +140,9 @@
 | T-224 | Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code… | frontend | T-162 | 🟡 IN_PROGRESS |  |  |
 | T-225 | Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword m… | backend | T-162 | 🟡 IN_PROGRESS |  |  |
 | T-226 | Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 3… | backend | T-191 | ⬜ TODO |  |  |
+| T-227 | Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after | backend | T-169 | ⬜ TODO |  |  |
+| T-228 | Web API client keeps response headers on ApiError (found during T-224): app/api errors.ts and client.ts attach headers so features can read x-dozor-attempts-left from a real server | frontend | T-224 | ⬜ TODO |  |  |
+| T-229 | Notifier follow-ups (found during the T-052 review round 2): take-time expiry runs decideSend (includes restartCost) or the README states the difference; README notes the no-sender misconfiguration (… | backend | T-052 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -211,7 +214,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | 🔍 IN_REVIEW |  |  |
+| T-070 | Agent gateway: WSS, tokens, config.sync, offline incident | backend | T-025, T-033, T-032, T-050 | ⚙️ CONFIGURED | after merging main: api 657/657, lint clean, agents integration 8/8 on dozor_t070, check-diff OK 16 files; api typecheck error only in services/copy.ts inherited from main (T-169 writeValue signature… |  |
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⚙️ CONFIGURED | merged; on main 86 agent tests green, tsc clean, build and --help ok (orchestrator); main gate GREEN before the merge |  |
 | T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |

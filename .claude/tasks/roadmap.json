@@ -2639,7 +2639,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "agent receives only its checks and secrets",
         "60 s offline gives one incident and no_data",
@@ -2655,8 +2655,10 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "agent results are written with the incident engine afterResult in the same transaction as the result (T-050)"
       ],
-      "evidence": [],
-      "review": "round 1 (opus, security): CHANGES_REQUESTED - B1 per-connection backlog bounded by count only (2000 x 512 KiB, sliced strings keep frames alive): one free tenant can OOM the API; no bytes/min budget; m2 seen() sets online without closing offline incidents; m3 skipped offline judgement never re-armed; m4 delete closes live socket only on the same process (README) and no 4401 integration test; m5 no concurrent dedupe test; m6 one info log per dropped result. Auth, isolation, parser, results, offline numbering sound.",
+      "evidence": [
+        "after merging main: api 657/657, lint clean, agents integration 8/8 on dozor_t070, check-diff OK 16 files; api typecheck error only in services/copy.ts inherited from main (T-169 writeValue signature) -> T-227; DECISIONS row"
+      ],
+      "review": "round 1 (opus, security): CHANGES_REQUESTED (B1 unbounded backlog; m2 seen() online; m3 re-arm; m4 README; m6 log per drop); round 2: ACCEPT (minors 1-4 -> T-218)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -6920,7 +6922,7 @@
         "apps/worker/src/checks/heartbeat/sweep.ts",
         "apps/worker/src/integration/heartbeat-incidents.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
         "shutdown calls runner.close()",
@@ -6934,8 +6936,10 @@
         "runner README notes that without a cgroup memory limit the pool budget is the whole machine",
         "ENCRYPTION_KEY documented and required by the worker (check runner decrypts secret references)"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 heartbeat no_data results at now move the engine cursor past unjudged fires (missed job never pages; also writeOnce collision on the 30 s grid); m2 repeated round_refused logs; m3 thread count computed twice (-> T-208); m4 config.keyring unused; m5 sweep stop not checked between batches; m6 engine.failed not reset per attempt; m7 tests (conflict retry, disabled env, built worker start evidence); m8 cgroup note in worker README accepted",
+      "evidence": [
+        "after merging main: worker 311/311, tc and lint clean, worker integration 70/70 on slot t191 (10 files), built worker smoke (dist/main.cjs with WORKER_LOCATIONS=fra ran checks through check-child), check-diff OK 18 files; DECISIONS rows"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (M1 heartbeat no_data moved the engine cursor past unjudged fires, m2-m7); round 2: ACCEPT (minor: early /fail after an ok fire -> T-226; broken config gives only no_data, documented)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -7963,6 +7967,88 @@
       "acceptance": [
         "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
         "unit test with a ping just after fire L and a /fail 10 s later"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-227",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-169"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/copy.ts",
+        "apps/api/src/modules/services/services.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "api typecheck green on main",
+        "environment copy keeps not_after of copied CA certificate values (integration test)",
+        "no other caller left with the old signature"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-228",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web API client keeps response headers on ApiError (found during T-224): app/api errors.ts and client.ts attach headers so features can read x-dozor-attempts-left from a real server",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-224"
+      ],
+      "owns": [
+        "apps/web/src/app/api/errors.ts",
+        "apps/web/src/app/api/client.ts",
+        "apps/web/src/app/api/client.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ApiError carries headers (Headers) from the failed response",
+        "the MFA card shows tries left against the real API shape",
+        "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-229",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier follow-ups (found during the T-052 review round 2): take-time expiry runs decideSend (includes restartCost) or the README states the difference; README notes the no-sender misconfiguration (rows cycle each minute, expire after 60 min); the deadline test uses fake timers or an injectable margin and asserts the result is written after the abort",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-052"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/notifier/core/consumer.test.ts",
+        "apps/worker/src/notifier/core/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each item done and tested",
+        "the deadline test runs in under 2 s"
       ],
       "evidence": [],
       "review": null,

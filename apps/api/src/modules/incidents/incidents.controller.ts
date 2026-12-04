@@ -22,7 +22,7 @@ import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContex
 import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { actorOf, assertMayChange, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf } from './access.ts';
+import { type Actor, assertMayChange, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
 import { listIncidents, readAlerts, readEvents, readIncident } from './reads.ts';
@@ -35,6 +35,7 @@ const iso = (value: unknown): string | null => (value instanceof Date ? value.to
 interface Locked {
   readonly incident: Incident;
   readonly before: Row;
+  readonly actor: Actor;
 }
 
 @Controller()
@@ -83,23 +84,23 @@ export class IncidentsController {
 
   @Route(incidentsAck)
   async ack(@Ctx() ctx: RequestContext<typeof incidentsAck>): Promise<unknown> {
-    return this.transition(ctx, 'incidents.ack', (q, orgId, incident, actor, now) => applyAck(q, orgId, incident, actor, now, uuidv7));
+    return this.transition(ctx, 'incidents.ack', (q, orgId, incident, actor, now) => applyAck(q, orgId, incident, userOf(actor), now, uuidv7, actor.eventActorId));
   }
 
   @Route(incidentsResolve)
   async resolve(@Ctx() ctx: RequestContext<typeof incidentsResolve>): Promise<unknown> {
-    return this.transition(ctx, 'incidents.resolve', (q, orgId, incident, actor, now) => applyResolve(q, orgId, incident, actor, now, uuidv7));
+    return this.transition(ctx, 'incidents.resolve', (q, orgId, incident, actor, now) => applyResolve(q, orgId, incident, actor.eventActorId, now, uuidv7));
   }
 
   @Route(incidentsEscalate)
   async escalate(@Ctx() ctx: RequestContext<typeof incidentsEscalate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { before } = await this.lockedForChange(ctx, tenant, 'incidents.escalate');
+    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.escalate');
     const outcome: ManualOutcome = await manualEscalate({
       query: tenant.query,
       orgId: tenant.orgId,
       incidentId: String(before['id']),
-      actorId: actorOf(ctx),
+      actorId: actor.eventActorId,
       now: ctx.now.getTime(),
       params: INTERIM_MANUAL_PARAMS,
       newId: uuidv7,
@@ -117,19 +118,19 @@ export class IncidentsController {
       case 'refused':
         throw new ApiError('invalid_state', 'the incident cannot be escalated in its state');
       case 'invalid':
-        return this.broken(outcome.field);
+        return this.broken(outcome.field, tenant.orgId, String(before['id']));
     }
   }
 
   @Route(incidentsNote)
   async note(@Ctx() ctx: RequestContext<typeof incidentsNote>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { before } = await this.lockedForChange(ctx, tenant, 'incidents.note');
+    const { before, actor } = await this.lockedForChange(ctx, tenant, 'incidents.note');
     const id = uuidv7();
     const rows = await tenant.query(
       `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', $4, $5::jsonb)
         RETURNING id, at, type, actor_id, data`,
-      [tenant.orgId, id, String(before['id']), actorOf(ctx), JSON.stringify({ text: ctx.body.text })],
+      [tenant.orgId, id, String(before['id']), actor.eventActorId, JSON.stringify({ text: ctx.body.text })],
     );
     const row = rows[0];
     if (row === undefined) throw new FoundationError('an insert returns its row');
@@ -175,7 +176,7 @@ export class IncidentsController {
           ]);
     const saved = rows[0];
     if (saved === undefined) throw new FoundationError('a postmortem write returns its row');
-    const snapshot = (row: Row): Record<string, unknown> => ({ status: row['status'], body: row['body'], tasks: row['tasks'] });
+    const snapshot = postmortemAudit;
     await ctx.audit.record({ objectType: 'postmortem', objectId: String(saved['id']), envId: String(before['env_id']), before: stored === null ? null : snapshot(stored), after: snapshot(saved) });
     return postmortemView(saved);
   }
@@ -197,24 +198,25 @@ export class IncidentsController {
     const id = ctx.params.id.toLowerCase();
     if (!(await shareCompany(tenant.query, tenant.orgId))) throw incidentNotFound();
     const envIds = await companyEnvIds(tenant);
+    assertScopeAlive(ctx, envIds);
     const locked = await lockIncident(tenant.query, tenant.orgId, id);
     if (locked === null) throw incidentNotFound();
     const before = await readIncident(tenant.query, tenant.orgId, id);
     if (before === null) throw incidentNotFound();
     const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
     if (!seeIncident(ctx, place, envIds).visible) throw incidentNotFound();
-    await assertMayChange(ctx, action, place, envIds);
-    return { incident: locked.incident, before };
+    const actor = await assertMayChange(ctx, action, place, envIds);
+    return { incident: locked.incident, before, actor };
   }
 
   private async transition(
     ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve>,
     action: 'incidents.ack' | 'incidents.resolve',
-    decide: (q: Query, orgId: string, incident: Incident, actorId: string, now: number) => Promise<ActionOutcome>,
+    decide: (q: Query, orgId: string, incident: Incident, actor: Actor, now: number) => Promise<ActionOutcome>,
   ): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const { incident, before } = await this.lockedForChange(ctx, tenant, action);
-    const outcome = await decide(tenant.query, tenant.orgId, incident, actorOf(ctx), ctx.now.getTime());
+    const { incident, before, actor } = await this.lockedForChange(ctx, tenant, action);
+    const outcome = await decide(tenant.query, tenant.orgId, incident, actor, ctx.now.getTime());
     switch (outcome.kind) {
       case 'changed':
       case 'unchanged':
@@ -224,7 +226,7 @@ export class IncidentsController {
       case 'refused':
         throw new ApiError('invalid_state', action === 'incidents.ack' ? 'a resolved incident cannot be acknowledged' : 'the incident cannot be resolved in its state');
       case 'invalid':
-        return this.broken(outcome.field);
+        return this.broken(outcome.field, tenant.orgId, String(before['id']));
     }
   }
 
@@ -242,8 +244,9 @@ export class IncidentsController {
   }
 
   /** A stored row or policy copy core cannot use: a server fault, logged without values, and the request rolls back. */
-  private broken(field: string): never {
-    const error = new FoundationError(`incident input is invalid: ${field}`);
+  private broken(field: string, orgId: string, incidentId: string): never {
+    // Keys only (the worker logs orgId, incidentId and the field): never a value of the row or of the policy copy.
+    const error = new FoundationError(`incident input is invalid: field=${field} orgId=${orgId} incidentId=${incidentId}`);
     this.logger.error('incident.invalid', error);
     throw error;
   }
@@ -254,6 +257,17 @@ const PM_COLUMNS = 'id, incident_id, status, body, tasks, updated_at';
 async function readPostmortem(query: Query, orgId: string, incidentId: string): Promise<Row | null> {
   const rows = await query(`SELECT ${PM_COLUMNS} FROM postmortems WHERE org_id = $1 AND incident_id = $2`, [orgId, incidentId]);
   return rows[0] ?? null;
+}
+
+/** The audit of a postmortem keeps its status and the sizes of its texts, never the texts (as notes keep only their length). */
+export function postmortemAudit(row: Row): Record<string, unknown> {
+  const body = row['body'];
+  const sections: Record<string, number> = {};
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+    for (const [key, value] of Object.entries(body)) if (typeof value === 'string') sections[key] = value.length;
+  }
+  const tasks = row['tasks'];
+  return { status: row['status'], section_lengths: sections, tasks: Array.isArray(tasks) ? tasks.length : 0 };
 }
 
 function postmortemView(row: Row): Record<string, unknown> {

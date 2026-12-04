@@ -2,15 +2,18 @@
 // against a step of the escalation timer written the way the worker writes it (SQL shape of apps/worker/src/escalation, not imported).
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as services } from '../services/module.ts';
+import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { applyAck } from './actions.ts';
 import { lockIncident, shareCompany } from './escalate.ts';
@@ -61,9 +64,10 @@ let a: Company;
 let devEnv: string;
 let serviceId: string;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person; key?: string } = {}): Promise<Answer> {
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; key?: string; token?: string } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId };
+  const headers: Record<string, string> =
+    options.token === undefined ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
   if (method !== 'GET') headers['idempotency-key'] = options.key ?? randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -135,6 +139,37 @@ async function timerStep(id: string, now: number, signals: { hold?: Promise<void
   });
 }
 
+// The sql guard of the database client refuses pg_* relations, so a plain connection of the same role (pg of the database package; the
+// app role sees the wait events of its own backends) polls pg_stat_activity, as tokens.integration.ts does. Bounded by a deadline.
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
+
+async function waitForLockWait(): Promise<void> {
+  const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+  const client = new Client({ connectionString: url('dozor_app') });
+  await client.connect();
+  try {
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'");
+      if ((rows[0]?.n ?? 0) > 0) return;
+      if (Date.now() > until) throw new Error('the ack never waited for a lock');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+async function createToken(by: Person, scopes: string[]): Promise<{ id: string; token: string }> {
+  const answer = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', user: by, body: { name: 'CI', scopes, env_scope: null, expires_at: null } });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return { id: String(answer.body['id']), token: String(answer.body['token']) };
+}
+
 function gate(): { readonly open: () => void; readonly wait: Promise<void> } {
   let open = (): void => undefined;
   const wait = new Promise<void>((resolve) => {
@@ -164,7 +199,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [services, ws, incidents, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
+    modules: [services, ws, tokens, incidents, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -309,6 +344,58 @@ describe('changing', () => {
     expect(await q('SELECT id FROM postmortems WHERE incident_id = $1', [id])).toHaveLength(1);
     const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectId: id }, attributes: ['diff'], transaction }));
     expect(JSON.stringify(audit.map((r) => r.diff))).not.toContain('rolled back');
+    // The postmortem audit keeps the status and the sizes, never the texts.
+    const pm = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectType: 'postmortem' }, attributes: ['diff'], transaction }));
+    expect(pm.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(pm.map((r) => r.diff))).not.toMatch(/add index|"db"/);
+    expect(JSON.stringify(pm.map((r) => r.diff))).toContain('section_lengths');
+  });
+});
+
+describe('review round 1', () => {
+  it('an API token acks: acked_by is its creator, the event actor is the token; a creator demoted to viewer is forbidden, not 409', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    const { id: tokenId, token } = await createToken(creator, ['incidents:read', 'incidents:write']);
+    const id = await newIncident();
+    const acked = await call(`/incidents/${id}/ack`, { method: 'POST', body: { source: 'web' }, token });
+    expect(acked.status, JSON.stringify(acked.body)).toBe(200);
+    expect(acked.body).toMatchObject({ status: 'acknowledged', acked_by: creator.userId, escalate_at: null });
+    const [event] = await q("SELECT actor_id FROM incident_events WHERE incident_id = $1 AND type = 'acked'", [id]);
+    expect(event?.['actor_id']).toBe(tokenId);
+    await q('UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2', [a.orgId, creator.userId, 'viewer']);
+    const refused = await call(`/incidents/${await newIncident()}/ack`, { method: 'POST', body: { source: 'web' }, token });
+    expect([refused.status, refused.body.error?.code]).toEqual([403, expect.stringMatching(/^(forbidden|insufficient_scope)$/)]);
+  });
+
+  it('a member whose environments were all deleted gets env_scope_denied on a POST, not 404', async () => {
+    const id = await newIncident();
+    const ack = await call(`/incidents/${id}/ack`, { method: 'POST', body: { source: 'web' }, user: orphan });
+    expect([ack.status, ack.body.error?.code]).toEqual([403, 'env_scope_denied']);
+  });
+
+  it('a limited member writes no note and no postmortem on an incident outside its scope (404), and nothing is stored', async () => {
+    const prod = await newIncident();
+    expect((await call(`/incidents/${prod}/notes`, { method: 'POST', body: { text: 'x' }, user: devOnly })).status).toBe(404);
+    const pm = await call(`/incidents/${prod}/postmortem`, { method: 'PUT', body: { status: 'draft', body: {}, tasks: [] }, user: devOnly });
+    expect(pm.status).toBe(404);
+    expect(await eventTypes(prod)).toEqual([]);
+    expect(await q('SELECT id FROM postmortems WHERE incident_id = $1', [prod])).toEqual([]);
+  });
+
+  it('the list agrees with objectView: an incident whose environment is no longer one of its service is not listed to a limited member', async () => {
+    const id = await newIncident({ env: devEnv, startedAt: T + 20 * MIN });
+    expect((await call(`/incidents/${id}`, { user: devOnly })).status).toBe(200);
+    await q('DELETE FROM service_envs WHERE org_id = $1 AND service_id = $2 AND env_id = $3', [a.orgId, serviceId, devEnv]);
+    try {
+      expect((await call(`/incidents/${id}`, { user: devOnly })).status).toBe(404);
+      const listed = await call('/incidents?limit=200', { user: devOnly });
+      expect((listed.body['items'] as { id: string }[]).map((i) => i.id)).not.toContain(id);
+      // An unlimited member still sees it.
+      expect((await call(`/incidents/${id}`)).status).toBe(200);
+    } finally {
+      await q("INSERT INTO service_envs (org_id, service_id, env_id, base_url, enabled) VALUES ($1, $2, $3, 'https://dev.example.com', true)", [a.orgId, serviceId, devEnv]);
+    }
   });
 });
 
@@ -342,8 +429,8 @@ describe('ack against the escalation timer (T-051 "Timers are rows")', () => {
     const stepping = timerStep(id, T + 5 * MIN, { hold: held.wait, afterUpdate: stepped.open });
     await stepped.wait;
     const acking = call(`/incidents/${id}/ack`, { method: 'POST', body: { source: 'web' } });
-    // The ack waits for the row; give it time to reach the lock, then let the step commit.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The ack waits for the row lock the step holds (seen in pg_stat_activity), then the step commits.
+    await waitForLockWait();
     expect(await stateOf(id)).toMatchObject({ status: 'triggered', level: 0 });
     held.open();
     expect(await stepping).toBe('sent');

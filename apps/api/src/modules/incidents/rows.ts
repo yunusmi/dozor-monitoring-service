@@ -1,6 +1,6 @@
 // Rows of the incident tables as core/incidents reads them, and the statements that write its decisions. The API cannot import
 // apps/worker, so this is the SAME shape as apps/worker/src/incidents/rows.ts and notifications.ts (T-050, T-051): both writers of an
-// incident row write it alike (rows.test.ts pins the statements). Pure: no database here.
+// incident row write it alike (escalate.test.ts pins the statements; moving them into a shared package is T-240). Pure: no database here.
 import type { ExpectKey, Incident, IncidentChange, IncidentEventDraft, PatchKey, Severity } from '@dozor/core/incidents';
 
 /** The columns of core Incident (the copy of the policy is read apart: only the escalation needs it). */
@@ -114,7 +114,7 @@ export function eventsStatement(orgId: string, incidentId: string, events: reado
     const n = values.length;
     return `($1, $${n - 3}, $2, $${n - 2}, $${n - 1}, $${n}::jsonb)`;
   });
-  return { sql: `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ${tuples.join(', ')} RETURNING id`, values };
+  return { sql: `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ${tuples.join(', ')}`, values };
 }
 
 // ---- notifications (the same table as apps/worker/src/incidents/notifications.ts) -------------------------------------------

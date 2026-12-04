@@ -44,7 +44,7 @@ Not built here: `POST /incidents` (manual creation), `/snooze`, `/status-page`, 
 ## Interim values and open questions
 
 - `assignee` of the list = `acked_by` (the contract does not define it).
-- `TOKEN_ACTOR = 'token_id'`: an API token that acks, resolves, escalates or writes a note is stored as actor by its token id.
+- API token actor (orchestrator interim until Q-100): acked_by = the creator of the token (refused `forbidden` when the creator left); incident_events.actor_id = the token id.
 - Escalation parameters: `INTERIM_MANUAL_PARAMS` (Q-29, Q-85 (4), Q-89), equal to the worker's; change both places together.
 
 ## Not done

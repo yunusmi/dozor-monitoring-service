@@ -29,7 +29,13 @@ export async function listIncidents(query: Query, orgId: string, f: ListFilters)
     return `$${values.length}`;
   };
   const where = ['org_id = $1'];
-  if (f.envIds !== null) where.push(`env_id = ANY (${param([...f.envIds])}::uuid[])`);
+  if (f.envIds !== null) {
+    // As objectView: the environment in scope, and (for an incident of a service that still exists) one of that service's environments.
+    where.push(`env_id = ANY (${param([...f.envIds])}::uuid[])`);
+    where.push(`(root_service_id IS NULL
+      OR NOT EXISTS (SELECT 1 FROM services s WHERE s.org_id = incidents.org_id AND s.id = incidents.root_service_id)
+      OR EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = incidents.org_id AND se.service_id = incidents.root_service_id AND se.env_id = incidents.env_id))`);
+  }
   if (f.status !== undefined) where.push(`status = ${param(f.status)}`);
   if (f.env !== undefined) where.push(`env_id = ${param(f.env.toLowerCase())}`);
   if (f.service !== undefined) where.push(`root_service_id = ${param(f.service.toLowerCase())}`);

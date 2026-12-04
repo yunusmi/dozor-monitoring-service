@@ -74,34 +74,51 @@ function isLimited(ctx: RequestContext): boolean {
 }
 
 /**
- * Every change of a stored incident (an update in core's terms: before and after are the same incident, nothing moves it). A token is
- * read again with a share lock. A limited caller that is refused gets `env_scope_denied`.
+ * Who acts on an incident.
+ *  - `eventActorId`: actor_id of the events written (a person: the user; an API token: the token id).
+ *  - `userId`: the user an incident column may name (acked_by references memberships). A person: the user. An API token: the user who
+ *    created it, while still a member (orchestrator interim until Q-100 is answered); null when the creator left.
  */
-export async function assertMayChange(ctx: RequestContext, action: IncidentAction, place: IncidentPlace, companyEnvIds: readonly string[]): Promise<void> {
-  const object = incidentObject(place, companyEnvIds);
-  const change = { before: object, after: object };
-  let allowed = false;
-  if (ctx.member !== null) allowed = canChange(ctx.member, action, change, companyEnvIds);
-  else if (ctx.principal.kind === 'token' && ctx.tenant !== null) {
-    const access = await loadTokenAccess(ctx.tenant, ctx.principal, 'share');
-    allowed = tokenCanChange(access.token, TOKEN_SCOPE, action, ctx.now.getTime(), change, companyEnvIds, access.creator);
-  }
-  if (allowed) return;
-  if (isLimited(ctx)) throw scopeDenied();
-  if (ctx.member === null && ctx.principal.kind !== 'token') throw new ApiError('forbidden', 'not a member of the company');
-  // An unlimited caller is refused only for an incident whose environment is archived or gone (Q-65): nothing to change there.
-  throw new ApiError('invalid_state', 'the environment of this incident is archived');
+export interface Actor {
+  readonly eventActorId: string;
+  readonly userId: string | null;
+}
+
+/** A limited caller none of whose environments still exists: refused before any incident is looked at (as on the viewing routes). */
+export function assertScopeAlive(ctx: RequestContext, companyEnvIds: readonly string[]): void {
+  const scope = ctx.member !== null ? ctx.member.envScope : ctx.principal.kind === 'token' ? ctx.principal.envScope : null;
+  if (scope !== null && !scope.some((id) => companyEnvIds.includes(id))) throw scopeDenied();
 }
 
 /**
- * Who acts. A person (session, bearer, push/Telegram action): the user. An API token: OPEN (reported with T-055) - the incident
- * columns acked_by / actor_id name a user and a token is not one; TOKEN_ACTOR = 'token_id' writes the id of the token there (the audit
- * entry names the token as actor anyway). A product decision, one place.
+ * Every change of a stored incident (an update in core's terms: before and after are the same incident, nothing moves it). A token is
+ * read again with a share lock. Refused: a limited caller gets `env_scope_denied`; an unlimited one `forbidden` (its role, or the
+ * rights of the creator of a token), or `invalid_state` when the environment of the incident is archived or gone (Q-65).
  */
-export const TOKEN_ACTOR = 'token_id' as const;
+export async function assertMayChange(ctx: RequestContext, action: IncidentAction, place: IncidentPlace, companyEnvIds: readonly string[]): Promise<Actor> {
+  const object = incidentObject(place, companyEnvIds);
+  const change = { before: object, after: object };
+  let actor: Actor | null = null;
+  if (ctx.member !== null) {
+    if (canChange(ctx.member, action, change, companyEnvIds)) actor = { eventActorId: ctx.member.userId, userId: ctx.member.userId };
+  } else if (ctx.principal.kind === 'token' && ctx.tenant !== null) {
+    const access = await loadTokenAccess(ctx.tenant, ctx.principal, 'share');
+    if (tokenCanChange(access.token, TOKEN_SCOPE, action, ctx.now.getTime(), change, companyEnvIds, access.creator)) {
+      // The membership of the creator is share-locked by loadTokenAccess: it stays while this transaction runs.
+      const rows = await ctx.tenant.query('SELECT created_by FROM api_tokens WHERE org_id = $1 AND id = $2', [ctx.tenant.orgId, access.tokenId]);
+      const createdBy = rows[0]?.['created_by'];
+      actor = { eventActorId: access.tokenId, userId: access.creator !== null && typeof createdBy === 'string' ? createdBy : null };
+    }
+  }
+  if (actor !== null) return actor;
+  if (isLimited(ctx)) throw scopeDenied();
+  if (ctx.member === null && ctx.principal.kind !== 'token') throw new ApiError('forbidden', 'not a member of the company');
+  if (companyEnvIds.includes(place.envId)) throw new ApiError('forbidden', 'your role does not allow this');
+  throw new ApiError('invalid_state', 'the environment of this incident is archived');
+}
 
-export function actorOf(ctx: RequestContext): string {
-  if (ctx.member !== null) return ctx.member.userId;
-  if (ctx.principal.kind === 'token') return ctx.principal.tokenId;
-  throw new ApiError('forbidden', 'not a member of the company');
+/** The user an incident column names (acked_by): refused clearly when an API token's creator is no longer a member. */
+export function userOf(actor: Actor): string {
+  if (actor.userId === null) throw new ApiError('forbidden', 'the creator of this API token is no longer a member of the company');
+  return actor.userId;
 }

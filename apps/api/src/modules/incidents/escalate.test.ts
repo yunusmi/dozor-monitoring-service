@@ -5,7 +5,7 @@
 import type { PolicySnapshot } from '@dozor/core/oncall';
 import { acknowledge, resolve } from '@dozor/core/incidents';
 import { describe, expect, it } from 'vitest';
-import { applyAck, applyResolve, INTERIM_ACK_ON_RESOLVE } from './actions.ts';
+import { applyAck, applyDecision, applyResolve, INTERIM_ACK_ON_RESOLVE } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, type ManualParams, manualEscalate, manualParamsProblem, type Query } from './escalate.ts';
 import { changeStatement, incidentView, notificationsOf, type Row, toIncident } from './rows.ts';
 
@@ -284,5 +284,35 @@ describe('rows', () => {
     const view = incidentView({ ...incidentRow(), number: 7, title: 'gateway', policy_id: null, ai_summary: null });
     expect(view).toMatchObject({ id: INCIDENT, number: 7, started_at: new Date(T0).toISOString(), escalate_at: new Date(T0 + 5 * MIN).toISOString(), acked_at: null });
     expect(Object.keys(view)).not.toContain('escalation_policy_snapshot');
+  });
+});
+
+describe('review round 1', () => {
+  it('an ack or resolve decision that wants a message throws instead of being dropped silently (no statement runs)', async () => {
+    const decision = acknowledge(toIncident(incidentRow()), { at: T0, actorId: ACTOR });
+    if (decision.kind !== 'changed') throw new Error('core acknowledges a triggered incident');
+    const notified = { ...decision, events: [...decision.events, { type: 'notified' as const, at: T0, actorId: null, data: { reason: 'repeat' } }] };
+    const d = db();
+    await expect(applyDecision(d.query, ORG, notified, () => 'x')).rejects.toThrow(/wants a message/);
+    await expect(applyDecision(d.query, ORG, { ...decision, notify: true }, () => 'x')).rejects.toThrow(/wants a message/);
+    expect(d.calls).toHaveLength(0);
+  });
+
+  it('an ack for an API token: acked_by names the creator, the event names the token (Q-100 interim)', async () => {
+    const TOKEN = '0190a1b2-c3d4-7e5f-8a9b-00000000cafe';
+    const d = db();
+    expect(await applyAck(d.query, ORG, toIncident(incidentRow()), ACTOR, T0, () => '0190a1b2-c3d4-7e5f-8a9b-00000000ee03', TOKEN)).toEqual({ kind: 'changed' });
+    expect(updateOf(d.calls)?.values).toContain(ACTOR);
+    const events = d.calls.find((c) => c.sql.startsWith('INSERT INTO incident_events'));
+    expect(events?.values).toContain(TOKEN);
+    expect(events?.values).not.toContain(ACTOR);
+  });
+
+  it('eventsStatement is the worker text: no RETURNING', async () => {
+    const d = db();
+    await applyAck(d.query, ORG, toIncident(incidentRow()), ACTOR, T0, () => '0190a1b2-c3d4-7e5f-8a9b-00000000ee04');
+    expect(d.calls.find((c) => c.sql.startsWith('INSERT INTO incident_events'))?.sql).toBe(
+      'INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $3, $2, $4, $5, $6::jsonb)',
+    );
   });
 });

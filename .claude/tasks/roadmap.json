@@ -4591,12 +4591,15 @@
         "packages/core/src/checks/cron-dst.test.ts",
         "packages/core/src/checks/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "nextFire, previousFire and firesInZone throw a typed RangeError for NaN, Infinity, out-of-range instants, fractions and non-numbers (previousFire(8.64e15) and nextFire(-8.64e15) included); tests"
       ],
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T11:08:28.761Z"
+      "claimedAt": "2026-12-04T11:08:28.761Z",
+      "evidence": [
+        "review ACCEPT (a9a325de45d74615e): core 1125/1125, lint, typecheck, check-diff OK; merged"
+      ]
     },
     {
       "id": "T-129",
@@ -4678,7 +4681,7 @@
         "apps/web/src/app/session/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the snapshot effect in App.tsx removes ['dozor', company, envId, ...] keys for environments that leave the snapshot (as it does for companies), so a superseded refresh() load or another tab's archive also clears the cache",
         "refresh() only loads",
@@ -4882,6 +4885,35 @@
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-04T11:24:39.195Z",
       "notes": "T-081 and T-076 are merged into main but stay IN_PROGRESS until main is green again (T-138)."
+    },
+    {
+      "id": "T-139",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-128"
+      ],
+      "owns": [
+        "packages/core/src/checks/heartbeat.ts",
+        "packages/core/src/checks/config.ts",
+        "packages/core/src/checks/cron-dst.test.ts",
+        "packages/core/src/checks/heartbeat.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
+        "the cron-dst.test.ts:402 comment no longer says cron does not validate",
+        "a test at the largest accepted instant walks the horizon without an untyped error"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

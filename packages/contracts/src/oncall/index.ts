@@ -54,8 +54,11 @@ export const TimelineQuery = z
   );
 /** The names of @dozor/core/oncall: a segment comes from an override or from the layer rotation. */
 export const SEGMENT_SOURCES = ['override', 'layer'] as const;
-/** Why nobody is on call in a segment (NobodyReason of @dozor/core/oncall). */
-export const NOBODY_REASONS = ['no_layer', 'invalid_layer', 'invalid_schedule', 'all_on_vacation'] as const;
+/**
+ * Why nobody is on call in a segment (NobodyReason of @dozor/core/oncall; the tests compare them). `same_as_primary`: the
+ * reserve would be the primary person at that moment, which Q-40 forbids, so the reserve layer has nobody there.
+ */
+export const NOBODY_REASONS = ['no_layer', 'invalid_layer', 'invalid_schedule', 'all_on_vacation', 'same_as_primary'] as const;
 export const TimelineSegment = z.object({
   /** Null when nobody is on call; then `nobody` says why. */
   user_id: Uuid.nullable(),

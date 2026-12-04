@@ -1,0 +1,31 @@
+/* Dozor watch (M11). English; same keys as ru.lproj. */
+
+"watch.kicker.critical" = "CRITICAL";
+"watch.kicker.warning" = "WARNING";
+"watch.take" = "Take it";
+"watch.openOnPhone" = "Open on iPhone";
+"watch.owned.title" = "You lead it";
+"watch.owned.escalationStopped" = "escalation stopped";
+"watch.taken" = "taken";
+"watch.escalated" = "escalated";
+"watch.queued" = "waiting for network on iPhone";
+
+"watch.calm.title" = "All quiet";
+"watch.calm.text" = "No open incidents.";
+"watch.signedOut.title" = "Sign in on iPhone";
+"watch.signedOut.text" = "The watch shows incidents from the Dozor app on your iPhone.";
+"watch.notSynced.title" = "Open Dozor on iPhone";
+"watch.notSynced.text" = "Data arrives once the iPhone app has loaded incidents.";
+
+"watch.ok" = "OK";
+"watch.notice.phoneUnreachable" = "iPhone is not reachable. Take the incident on the phone.";
+"watch.notice.queued" = "No network on iPhone: the action goes out when it is back.";
+"watch.notice.failed" = "That did not work: the incident has changed. Check on iPhone.";
+"watch.notice.signedOut" = "Sign in to Dozor on iPhone.";
+"watch.notice.unavailable" = "Open Dozor on iPhone and try again.";
+"watch.notice.openOnPhone" = "Open Dozor on iPhone: the app icon shows up in the app switcher.";
+
+"watch.time.lessThanMinute" = "<1 min";
+"watch.time.minutes" = "%ld min";
+"watch.time.hours" = "%ld h";
+"watch.time.days" = "%ld d";

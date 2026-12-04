@@ -1,0 +1,48 @@
+# XcodeGen include (T-104): the home-screen widget extension (M10) and the unit tests of the widget and watch logic.
+# Included from apps/ios/project.yml with relative paths ON (the default), so `path:` values below are relative to apps/ios/Widgets.
+# Build settings are NOT rewritten by XcodeGen: INFOPLIST_FILE and CODE_SIGN_ENTITLEMENTS are relative to apps/ios (the project dir).
+targets:
+  DozorWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Extension
+      - path: Shared
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app.widgets
+        PRODUCT_NAME: DozorWidgets
+        INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widgets/DozorWidgets.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_PREVIEWS: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+
+  # Pure logic only (no host app): WidgetLogic, WidgetSnapshotStore (on a throwaway UserDefaults suite), WatchLogic, WatchCodec.
+  DozorExtrasTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Shared
+      - path: Tests
+      - path: ../Watch/Shared
+      - path: ../Watch/Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app.extras-tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  DozorExtras:
+    build:
+      targets:
+        DozorExtrasTests: [test]
+    test:
+      config: Debug
+      targets:
+        - DozorExtrasTests

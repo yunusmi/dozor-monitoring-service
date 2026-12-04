@@ -1,0 +1,31 @@
+/* Часы Dozor (M11). Русский: основной язык. Ключи английские; те же ключи в en.lproj. */
+
+"watch.kicker.critical" = "КРИТИЧНО";
+"watch.kicker.warning" = "ПРЕДУПРЕЖДЕНИЕ";
+"watch.take" = "Беру";
+"watch.openOnPhone" = "Открыть на iPhone";
+"watch.owned.title" = "Вы ведёте";
+"watch.owned.escalationStopped" = "эскалация остановлена";
+"watch.taken" = "взят в работу";
+"watch.escalated" = "эскалирован";
+"watch.queued" = "ждёт сети на iPhone";
+
+"watch.calm.title" = "Всё спокойно";
+"watch.calm.text" = "Открытых инцидентов нет.";
+"watch.signedOut.title" = "Войдите на iPhone";
+"watch.signedOut.text" = "Часы показывают инциденты из приложения Dozor на iPhone.";
+"watch.notSynced.title" = "Откройте Dozor на iPhone";
+"watch.notSynced.text" = "Данные придут, когда приложение на iPhone загрузит инциденты.";
+
+"watch.ok" = "Понятно";
+"watch.notice.phoneUnreachable" = "iPhone недоступен. Возьмите инцидент на телефоне.";
+"watch.notice.queued" = "Нет сети на iPhone: действие уйдёт, когда она появится.";
+"watch.notice.failed" = "Не получилось: инцидент уже изменился. Проверьте на iPhone.";
+"watch.notice.signedOut" = "На iPhone нужно войти в Dozor.";
+"watch.notice.unavailable" = "Откройте Dozor на iPhone и повторите.";
+"watch.notice.openOnPhone" = "Откройте Dozor на iPhone: значок приложения появится в переключателе приложений.";
+
+"watch.time.lessThanMinute" = "<1 мин";
+"watch.time.minutes" = "%ld мин";
+"watch.time.hours" = "%ld ч";
+"watch.time.days" = "%ld дн";

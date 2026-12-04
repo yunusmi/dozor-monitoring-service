@@ -1,0 +1,125 @@
+import Combine
+import Foundation
+
+/// The app's side of the extras: home-screen widgets (M10) and the watch (M11). App target only.
+///
+/// Wiring (done in Core):
+/// - signed in, once the incidents store exists: `attach(store:owner:)`;
+/// - signed out, session expired, or launched without a session: `signedOut()`;
+/// - the services and on-call screens: `publishServices(_:)`, `publishOnCall(_:)` after each successful load.
+/// Incidents are published here from the store itself (its list, queue and load time), so no screen has to remember to do it.
+@MainActor
+final class AppExtrasBridge {
+    static let shared: AppExtrasBridge = AppExtrasBridge(widgets: WidgetSnapshotStore.shared, watch: PhoneWatchBridge.shared)
+
+    private let widgets: WidgetSnapshotStore
+    private let watch: PhoneWatchBridge
+    private weak var store: IncidentsStore?
+    private var owner: String? = nil
+    private var subscription: AnyCancellable? = nil
+
+    init(widgets: WidgetSnapshotStore, watch: PhoneWatchBridge) {
+        self.widgets = widgets
+        self.watch = watch
+    }
+
+    /// `owner`: a stable per-account string, the same one the offline queue uses (`QueueOwner.make(targetStorage:userID:)`).
+    func attach(store: IncidentsStore, owner: String) {
+        if self.store === store && self.owner == owner { return }
+        self.store = store
+        self.owner = owner
+        widgets.startSession(owner: owner)
+        watch.activate()
+        watch.setHandler({ [weak self] (command: WatchCommand) async -> WatchReply in
+            guard let bridge: AppExtrasBridge = self else { return WatchReply(outcome: .unavailable) }
+            return await bridge.handle(command)
+        }, signedIn: true)
+        subscription = store.$incidents
+            .combineLatest(store.$pending, store.$lastLoadedAt)
+            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.publishIncidents()
+                }
+            }
+    }
+
+    /// Wipes the widget data and tells the watch. Safe to call when nothing is attached.
+    func signedOut() {
+        subscription = nil
+        store = nil
+        owner = nil
+        widgets.endSession()
+        watch.setHandler(nil, signedIn: false)
+        watch.activate()
+        watch.publish(WatchContext.signedOut(at: Date()))
+    }
+
+    /// Services of the environment on screen. Nil removes the tile's data (the widget then asks to open the app).
+    func publishServices(_ data: WidgetServicesData?) {
+        guard let owner: String = owner else { return }
+        widgets.publishServices(owner: owner, data)
+    }
+
+    /// The signed-in person's shift (now or next) across all schedules that list them.
+    func publishOnCall(_ data: WidgetOnCallData?) {
+        guard let owner: String = owner else { return }
+        widgets.publishOnCall(owner: owner, data)
+    }
+
+    // MARK: incidents
+
+    private func publishIncidents() {
+        guard let store: IncidentsStore = store, let owner: String = owner else { return }
+        // Nothing loaded yet in this session: keep what the widgets and the watch have.
+        guard let loadedAt: Date = store.lastLoadedAt else { return }
+        let open: [Incident] = store.displayedIncidents.filter { (item: Incident) -> Bool in item.isOpen }
+        let candidates: [WidgetIncidentCandidate] = open.map { (item: Incident) -> WidgetIncidentCandidate in
+            WidgetIncidentCandidate(
+                number: item.number,
+                title: item.title,
+                critical: item.severity == .critical,
+                untaken: item.status == .triggered,
+                startedAt: item.startedAt
+            )
+        }
+        widgets.publishIncidents(owner: owner, WidgetLogic.incidentsData(open: candidates, updatedAt: loadedAt))
+        let watchItems: [WatchIncident] = open.map { (item: Incident) -> WatchIncident in
+            WatchIncident(
+                id: item.id,
+                number: item.number,
+                title: item.title,
+                critical: item.severity == .critical,
+                state: AppExtrasBridge.watchState(item.status),
+                ownedByMe: item.ackedBy == store.userID,
+                escalated: item.escalated,
+                queued: store.hasQueuedActions(for: item.id),
+                startedAt: item.startedAt,
+                escalateAt: item.escalateAt
+            )
+        }
+        watch.publish(WatchLogic.context(incidents: watchItems, updatedAt: loadedAt))
+    }
+
+    private static func watchState(_ status: IncidentStatus) -> WatchIncidentState {
+        switch status {
+        case .triggered: return .triggered
+        case .acknowledged: return .acknowledged
+        case .resolved: return .resolved
+        }
+    }
+
+    /// "Беру" from the watch goes through the same store as the phone's button: same idempotency key, same offline queue.
+    private func handle(_ command: WatchCommand) async -> WatchReply {
+        guard let store: IncidentsStore = store else { return WatchReply(outcome: .unavailable) }
+        switch command.kind {
+        case .ack:
+            let result: IncidentsStore.ActionResult = await store.perform(.ack, incidentID: command.incidentID)
+            switch result {
+            case .done: return WatchReply(outcome: .done)
+            case .queued: return WatchReply(outcome: .queued)
+            case .failed: return WatchReply(outcome: .failed)
+            }
+        }
+    }
+}

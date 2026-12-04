@@ -1,0 +1,30 @@
+# XcodeGen include (T-104): the watchOS app (M11), a single-target watch app (watchOS 10+) embedded in the iPhone app.
+# Included from apps/ios/project.yml with relative paths ON (the default), so `path:` values below are relative to apps/ios/Watch.
+# Build settings are NOT rewritten by XcodeGen: INFOPLIST_FILE is relative to apps/ios (the project dir).
+# The watch never holds a token: it gets incidents from the phone over WatchConnectivity (Watch/Phone is compiled into the iPhone app).
+targets:
+  DozorWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources:
+      - path: App
+      - path: Shared
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app.watchkitapp
+        PRODUCT_NAME: DozorWatch
+        INFOPLIST_FILE: Watch/Info.plist
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+        ENABLE_PREVIEWS: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+
+schemes:
+  DozorWatch:
+    build:
+      targets:
+        DozorWatch: all
+    run:
+      config: Debug

@@ -4,10 +4,11 @@
 //   node scripts/harness/gate.mjs stop-hook        (Stop/SubagentStop, JSON on stdin)
 //   node scripts/harness/gate.mjs subagent-start   (SubagentStart, JSON on stdin)
 // Behaviour is driven by the "gate" and "git" sections of .claude/harness.config.json (see lib/config.mjs).
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, statfsSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname, join, posix } from 'node:path';
+import { tmpdir } from 'node:os';
+import { delimiter as pathDelimiter, dirname, join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig, configHash, overrideActive, ConfigError } from './lib/config.mjs';
 import { matchGlob, markdownPathProblem } from './lib/tasks-core.mjs';
@@ -22,7 +23,10 @@ const TASKS_CLI = fileURLToPath(new URL('./tasks.mjs', import.meta.url));
 // (its own git/node calls run with cwd inside the repository) and, through the inherited env, for every check.
 if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1';
 
-const git = (root, args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+// git's messages in English whatever the locale: "not a git repository" is recognised from stderr (repoRoot).
+// LANGUAGE would win over LC_ALL in gettext, so it is dropped.
+const gitEnv = () => { const e = { ...process.env, LC_ALL: 'C' }; delete e.LANGUAGE; return e; };
+const git = (root, args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: gitEnv() });
 
 export function repoRoot(cwd) {
   const r = git(cwd, ['rev-parse', '--show-toplevel']);
@@ -35,7 +39,7 @@ export function repoRoot(cwd) {
 }
 
 // Asked from git, not hard-coded: the id depends on the repository's object format (sha1/sha256).
-const emptyTree = (root) => must(spawnSync('git', ['hash-object', '-t', 'tree', '--stdin'], { cwd: root, encoding: 'utf8', input: '' }), 'git hash-object').trim();
+const emptyTree = (root) => must(spawnSync('git', ['hash-object', '-t', 'tree', '--stdin'], { cwd: root, encoding: 'utf8', input: '', env: gitEnv() }), 'git hash-object').trim();
 /** Git itself failed: neither "no changes" nor "not a repository". */
 export class GitFailure extends Error {}
 /** stdout of a git call that has to succeed: a git failure must never look like "no changes". */
@@ -43,9 +47,11 @@ function must(r, what) {
   if (r.status !== 0) throw new GitFailure(`${what} failed: ${String(r.stderr || r.error?.message || '').trim() || `exit ${r.status}`}`);
   return r.stdout;
 }
-const revOk = (root, ref) => {
-  const r = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-  if (r.status === null) must(r, 'git rev-parse'); // git did not start: that is not "no such ref"
+// `rev-parse --verify --quiet` exits 1 for a missing ref (also @{upstream} without an upstream and on a detached HEAD);
+// anything else but 0 and 1 (128: a broken repository or config, null: git did not start) is a git failure (N5).
+const revOk = (root, ref, kind = 'commit') => {
+  const r = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{${kind}}`]);
+  if (r.status !== 0 && r.status !== 1) must(r, 'git rev-parse');
   return r.status === 0;
 };
 /** Merge base of HEAD and ref; '' when the histories are unrelated. Any other exit code is a git failure. */
@@ -71,21 +77,33 @@ export function resolveBase(root, explicit, cfg = loadConfig(root)) {
   cands.push(`origin/${integ}`, integ);
   if (road && typeof road.branch === 'string' && road.branch) cands.push(road.branch);
   cands.push('origin/main', 'main', 'origin/master', 'master');
-  let onBase = false, unrelated = false;
+  const whole = (why) => ({ base: emptyTree(root), warning: `gate: ${why} — checking the whole content` });
+  let onBase = false;
   for (const ref of head ? cands : []) {
     if (!revOk(root, ref)) continue;
     const mb = mergeBase(root, ref);
     if (mb && mb !== head) return { base: mb };
-    if (mb) onBase = true; else unrelated = true;
+    if (mb) { onBase = true; continue; }
+    // The base exists but shares no history with us (also a shallow clone): nothing proves that older commits were
+    // checked. Candidates are in priority order: a lower one equal to HEAD (a leftover master) does not cancel this (N4).
+    if (!onBase) return whole('no common history with the base');
   }
-  // The base exists but shares no history with us (also a shallow clone): nothing proves that older commits were checked.
-  if (unrelated && !onBase) return { base: emptyTree(root), warning: 'gate: no common history with the base — checking the whole content' };
   // We are on the base itself (or there is none): look for another reference point. An upstream equal to HEAD is not one.
-  if (head && revOk(root, '@{upstream}') && mergeBase(root, '@{upstream}') !== head) return { base: '@{upstream}' };
-  const gate = readJson(join(root, '.claude', 'state', 'gate.json'), null);
-  if (gate && typeof gate.head === 'string' && /^[0-9a-f]{40,64}$/.test(gate.head) && revOk(root, gate.head)) return { base: gate.head };
+  if (head && hasUpstream(root) && mergeBase(root, '@{upstream}') !== head) return { base: '@{upstream}' };
+  const green = greenHead(root);
+  if (green) return { base: green };
+  // No integration branch, main or master at all (a single-branch clone) and no other reference point: HEAD~1 alone
+  // would prove nothing about the older commits (N3). HEAD~1 stays only for "we are on the base itself".
+  if (head && !onBase) return whole('base not determined (no integration branch, main or master)');
   if (revOk(root, 'HEAD~1')) return { base: 'HEAD~1', warning: 'gate: base not determined (no integration branch/upstream/green run) — checking only HEAD~1..HEAD' };
-  return { base: emptyTree(root), warning: 'gate: base not determined, single commit — checking the whole content' };
+  return whole('base not determined, single commit');
+}
+
+const hasUpstream = (root) => revOk(root, '@{upstream}');
+/** The head of the last green run from gate.json, if it still exists. */
+function greenHead(root) {
+  const gate = readJson(join(root, '.claude', 'state', 'gate.json'), null);
+  return gate && typeof gate.head === 'string' && /^[0-9a-f]{40,64}$/.test(gate.head) && revOk(root, gate.head) ? gate.head : null;
 }
 
 // Gate state is not a code change (otherwise gate.json would break the fingerprint).
@@ -103,7 +121,7 @@ export function changedFiles(root, base, cfg) {
       // Unrelated histories have no merge base: check the whole content rather than nothing.
       if (mergeBase(root, b)) diff(`${b}...HEAD`);
       else diff(emptyTree(root), 'HEAD');
-    } else if (git(root, ['rev-parse', '--verify', '--quiet', `${b}^{tree}`]).status === 0) diff(b, 'HEAD');
+    } else if (revOk(root, b, 'tree')) diff(b, 'HEAD'); // a failing rev-parse is a git failure, not "unknown base" (N6)
     else throw new Error(`unknown base "${b}"`);
     diff('HEAD');
   } else {
@@ -443,7 +461,33 @@ export function plan(root, files, opts = {}) {
   return { classification: c, checks };
 }
 
-function execCheck(ch, fake) {
+/** Kill a process and everything it started (a check is a tree: pnpm → turbo → vitest workers). */
+export function killTree(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+  else { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } } }
+}
+
+/**
+ * Watch the free space while a check runs: every `intervalMs` each path is asked; below the limit the check's process
+ * tree is killed and onLow(reason) is called once. Returns stop().
+ */
+export function watchDisk(child, paths, onLow, { minMb = minFreeMb(), statfs = statfsSync, intervalMs = Number(process.env.GATE_DISK_POLL_MS) || 2000 } = {}) {
+  if (!(minMb > 0)) return () => {};
+  let fired = false;
+  const timer = setInterval(() => {
+    if (fired) return;
+    const why = diskTooLowAny(paths, minMb, statfs);
+    if (!why) return;
+    fired = true;
+    clearInterval(timer);
+    onLow(why.replace(/^not run:/, 'stopped:'));
+    killTree(child);
+  }, intervalMs);
+  return () => clearInterval(timer);
+}
+
+async function execCheck(ch, fake, diskPaths) {
   const shown = (ch.cmd || []).join(' ');
   const t0 = Date.now();
   if (ch.skipped) return { name: ch.name, cmd: shown, ok: true, skipped: true, note: ch.note, durationMs: 0 };
@@ -459,9 +503,42 @@ function execCheck(ch, fake) {
   let call;
   try { call = spawnable(full); } catch (e) { return { name: ch.name, cmd: shown, ok: false, note: e.message, durationMs: Date.now() - t0 }; }
   const [file, args, o] = call;
-  const r = spawnSync(file, args, { cwd: ch.cwd, env, stdio: ['ignore', 'inherit', 'inherit'], ...o });
+  // Asynchronous, so the disk can be watched while the check runs (a runaway test can fill a disk within one check).
+  // detached on POSIX: the check gets its own process group, so killTree reaches its children.
+  const child = spawn(file, args, { cwd: ch.cwd, env, stdio: ['ignore', 'inherit', 'inherit'], detached: process.platform !== 'win32', ...o });
+  let low = null;
+  const stop = watchDisk(child, diskPaths, (why) => { low = why; });
+  const onSignal = () => killTree(child);
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  const r = await new Promise((resolve) => {
+    child.once('error', (error) => resolve({ status: null, error }));
+    child.once('close', (status) => resolve({ status }));
+  });
+  stop();
+  process.removeListener('SIGINT', onSignal);
+  process.removeListener('SIGTERM', onSignal);
+  if (low) return { name: ch.name, cmd: shown, ok: false, note: low, durationMs: Date.now() - t0 };
   // A command that could not start is a failure with a reason, not a silent one.
   return { name: ch.name, cmd: shown, ok: r.status === 0, ...(r.error ? { note: `cannot start ${full[0]}: ${r.error.code || r.error.message}` } : {}), durationMs: Date.now() - t0 };
+}
+
+/**
+ * Paths whose disks are watched: the repository, the temp directory, and GATE_DISK_PATHS (path-delimiter separated,
+ * e.g. the Docker data root on another drive).
+ */
+export function diskPaths(root, env = process.env) {
+  const extra = String(env.GATE_DISK_PATHS || '').split(pathDelimiter).map((s) => s.trim()).filter(Boolean);
+  return [...new Set([root, tmpdir(), ...extra])];
+}
+
+/** The first path whose disk is below the limit: its reason, else null. */
+export function diskTooLowAny(paths, minMb = minFreeMb(), statfs = statfsSync) {
+  for (const p of paths) {
+    const why = diskTooLow(p, minMb, statfs);
+    if (why) return paths.length > 1 ? why.replace('on the disk', `on the disk of ${p}`) : why;
+  }
+  return null;
 }
 
 /** GATE_MIN_FREE_MB: unset → 2048; '0' or '' → off; anything else that is not a number ≥ 0 → the default (a typo must not switch the guard off). */
@@ -474,8 +551,8 @@ export function minFreeMb(env = process.env) {
 }
 
 /**
- * Free space below the limit: a reason string, else null. Checked before each check, on the repository's disk (watching
- * during a check and other drives: T-176). A filesystem that cannot be asked is not "full".
+ * Free space of the disk of `root` below the limit: a reason string, else null. Asked before each check and while it runs
+ * (watchDisk), for every path of diskPaths. A filesystem that cannot be asked is not "full".
  */
 export function diskTooLow(root, minMb = minFreeMb(), statfs = statfsSync) {
   if (!(minMb > 0)) return null;
@@ -487,7 +564,7 @@ export function diskTooLow(root, minMb = minFreeMb(), statfs = statfsSync) {
 const stateDir = (root) => join(root, '.claude', 'state');
 function writeJson(p, v) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, JSON.stringify(v, null, 2) + '\n'); }
 
-export function runGate(cwd, opts = {}) {
+export async function runGate(cwd, opts = {}) {
   const root = repoRoot(cwd);
   const cfg = loadConfig(root);
   const rb = resolveBase(root, opts.base, cfg);
@@ -499,11 +576,15 @@ export function runGate(cwd, opts = {}) {
   const fakeMode = fake === 'pass' || fake === 'fail';
   // Low disk space: stop before the next check instead of filling the disk (builds and test DBs write a lot).
   const results = [];
+  const paths = diskPaths(root);
   let lowDisk = null;
   for (const ch of checks) {
-    if (!lowDisk && !ch.skipped && !ch.uncovered && !fakeMode) lowDisk = diskTooLow(root);
-    if (lowDisk && !ch.skipped && !ch.uncovered) results.push({ name: ch.name, cmd: (ch.cmd || []).join(' '), ok: false, note: lowDisk, durationMs: 0 });
-    else results.push(execCheck(ch, fakeMode ? fake : null));
+    if (!lowDisk && !ch.skipped && !ch.uncovered && !fakeMode) lowDisk = diskTooLowAny(paths);
+    if (lowDisk && !ch.skipped && !ch.uncovered) { results.push({ name: ch.name, cmd: (ch.cmd || []).join(' '), ok: false, note: lowDisk, durationMs: 0 }); continue; }
+    const r = await execCheck(ch, fakeMode ? fake : null, paths);
+    results.push(r);
+    // A check stopped for disk space: do not start the next one either.
+    if (!r.ok && typeof r.note === 'string' && r.note.startsWith('stopped:')) lowDisk = r.note.replace(/^stopped:/, 'not run:');
   }
   const ok = results.every((r) => r.ok);
   const result = { fingerprint: fp, base: rb.base, configHash: configHash(root), ...(overrideActive() ? { configOverride: true } : {}), ok, checks: results, at: new Date().toISOString(), ...(fakeMode ? { fake: true } : {}) };
@@ -557,7 +638,12 @@ export function stopHookDecision(input) {
   } catch (e) {
     // Unknown is not "no changes": block within the same budget, so a broken git cannot lock the session either.
     if (!(e instanceof GitFailure)) throw e;
-    return block(root, input, 'git-failure', () => `The quality gate could not read the changes: ${e.message}. Fix git, then run \`node scripts/harness/gate.mjs run\`.`);
+    const msg = `The quality gate could not read the changes: ${e.message}. Fix git, then run \`node scripts/harness/gate.mjs run\`.`;
+    // A subagent without a worktree works next to other people's edits and its start snapshot cannot be compared:
+    // release it visibly; the main session's Stop is blocked for the same failure (N7).
+    if (input.agent_id && inMainCheckout(root)) return { code: 0, message: `gate: ${msg}` };
+    // One budget per distinct failure: a second, different git failure later in the session gets its own blocks (N8).
+    return block(root, input, `git-failure:${createHash('sha256').update(e.message).digest('hex').slice(0, 16)}`, () => msg);
   }
   // A subagent without a worktree in the main checkout is released only if the code has not changed since its start
   // (snapshot taken by `gate.mjs subagent-start` on SubagentStart). No snapshot — checked as usual.
@@ -653,7 +739,7 @@ export function parseRunArgs(rest) {
   return opts;
 }
 
-function main(argv) {
+async function main(argv) {
   const [mode, ...rest] = argv;
   if (mode === 'stop-hook') {
     // Deliberate fail-open: a Stop hook must not lock the session forever because of its own error.
@@ -685,7 +771,7 @@ function main(argv) {
     let opts;
     try { opts = parseRunArgs(rest); } catch (e) { console.error(`gate: ${e.message}`); return 1; }
     try {
-      const { result, files } = runGate(process.cwd(), opts);
+      const { result, files } = await runGate(process.cwd(), opts);
       printTable(result, files);
       return result.ok ? 0 : 1;
     } catch (e) {
@@ -708,5 +794,5 @@ export function isEntry(argv1, moduleUrl = import.meta.url) {
 }
 
 if (isEntry(process.argv[1])) {
-  process.exitCode = main(process.argv.slice(2));
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { process.stderr.write(`gate: ${e && e.message}\n`); process.exitCode = 1; });
 }

@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { classify, plan, changedFiles, repoRoot, fingerprint, spawnable, stopHookDecision as decideStop, parseRunArgs, diskTooLow, isEntry, minFreeMb } from '../gate.mjs';
+import { classify, plan, changedFiles, repoRoot, resolveBase, fingerprint, spawnable, stopHookDecision as decideStop, parseRunArgs, diskTooLow, isEntry, minFreeMb, watchDisk, diskPaths, diskTooLowAny } from '../gate.mjs';
+import { spawn } from 'node:child_process';
+import { delimiter } from 'node:path';
 
 const changedFilesOf = (dir) => changedFiles(repoRoot(dir));
 const GATE = join(dirname(fileURLToPath(import.meta.url)), '..', 'gate.mjs');
@@ -1006,13 +1008,13 @@ test('I6: npm workspaces without turbo: a changed workspace deeper than the walk
   });
 });
 
-test('N2: a git failure other than "not a repository" is a git failure, not a silent release', () => {
+test('N2: a git failure other than "not a repository" is a git failure, not a silent release', (t) => {
   const { dir, w } = repo('dubious');
   w('apps/api/a.ts', '1');
   // git's own switch for "the repository belongs to another user" (safe.directory refusal)
   const env = { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' };
   const probe = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', env });
-  if (probe.status === 0) return; // safe.directory=* on this machine: nothing to provoke
+  if (probe.status === 0) { t.skip('safe.directory=* on this machine: nothing to provoke'); return; }
   assert.match(probe.stderr, /dubious ownership/);
   const r = spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env, input: JSON.stringify({ cwd: dir, session_id: 'n2b' }) });
   assert.equal(r.status, 0, r.stderr);
@@ -1082,6 +1084,35 @@ test('checks run with a closed stdin and CI=1: a question nobody answers cannot 
   });
 });
 
+test('disk space during a check: the watcher kills the running process tree and reports why (T-176)', async () => {
+  // a child that would run for a minute, with a grandchild of its own
+  const child = spawn(NODE, ['-e', "require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});setTimeout(()=>{},60000)"], { stdio: 'ignore', detached: process.platform !== 'win32' });
+  let calls = 0;
+  const statfs = () => (++calls < 3 ? { bavail: 1e6, bsize: 1024 * 1024 } : { bavail: 1, bsize: 1024 * 1024 });
+  let why = null;
+  const t0 = Date.now();
+  const stop = watchDisk(child, ['x'], (w) => { why = w; }, { minMb: 100, statfs, intervalMs: 50 });
+  const code = await new Promise((resolve) => child.once('close', (c, s) => resolve(c ?? s)));
+  stop();
+  assert.ok(Date.now() - t0 < 20000, 'killed long before its minute was over');
+  assert.notEqual(code, 0);
+  assert.match(why, /^stopped: 1 MB free/);
+  // limit off: nothing is watched
+  const off = watchDisk(child, ['x'], () => assert.fail('must not fire'), { minMb: 0, statfs: () => ({ bavail: 0, bsize: 1 }), intervalMs: 10 });
+  off();
+});
+
+test('disk paths: the repository, the temp directory and GATE_DISK_PATHS; the first low one is named', () => {
+  const p = diskPaths('/repo', { GATE_DISK_PATHS: ['D:/docker', ' ', 'E:/x'].join(delimiter) });
+  assert.equal(p[0], '/repo');
+  assert.ok(p.includes(tmpdir()));
+  assert.ok(p.includes('D:/docker') && p.includes('E:/x'));
+  assert.equal(p.filter((x) => x === '').length, 0);
+  const statfs = (path) => (path === 'D:/docker' ? { bavail: 10, bsize: 1024 * 1024 } : { bavail: 1e6, bsize: 1024 * 1024 });
+  assert.match(diskTooLowAny(['/repo', 'D:/docker'], 100, statfs), /10 MB free on the disk of D:\/docker/);
+  assert.equal(diskTooLowAny(['/repo'], 100, statfs), null);
+});
+
 test('disk space: below the limit the checks do not run and the gate is red', () => {
   assert.equal(diskTooLow('x', 2, () => ({ bavail: 1, bsize: 1024 * 1024 })).startsWith('not run: 1 MB free'), true);
   assert.equal(diskTooLow('x', 1, () => ({ bavail: 4, bsize: 1024 * 1024 })), null);
@@ -1094,4 +1125,88 @@ test('disk space: below the limit the checks do not run and the gate is red', ()
   const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env });
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stdout, /below the limit/);
+});
+
+// ---------- T-176: N3-N8 of the T-005 review ----------
+
+test('N3: no integration branch, main or master and no other reference point -> the whole content, not HEAD~1', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  w('src/b.ts', '1');
+  commit('two');
+  assert.equal(sh(dir, 'branch', '-m', 'main', 'feature').status, 0);
+  assert.deepEqual(changedFilesOf(dir), ['src/a.ts', 'src/b.ts']);
+  assert.match(resolveBase(repoRoot(dir)).warning, /base not determined \(no integration branch, main or master\)/);
+  // on the base itself HEAD~1 stays
+  sh(dir, 'branch', 'main');
+  assert.equal(resolveBase(repoRoot(dir)).base, 'HEAD~1');
+});
+
+test('N4: an unrelated integration branch is not cancelled by a lower candidate equal to HEAD', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  w('src/b.ts', '1');
+  commit('two');
+  sh(dir, 'branch', 'master');
+  assert.equal(sh(dir, 'switch', '-q', '--orphan', 'development').status, 0);
+  w('src/dev.ts', '1');
+  commit('dev');
+  assert.equal(sh(dir, 'switch', '-q', 'main').status, 0);
+  assert.deepEqual(changedFilesOf(dir), ['src/a.ts', 'src/b.ts']);
+  assert.match(resolveBase(repoRoot(dir)).warning, /no common history/);
+});
+
+test('N5: a broken ref store is a git failure in run and a block in the Stop hook, not "no base"', () => {
+  const { dir, w } = repo('packed');
+  w('apps/api/a.ts', '1');
+  assert.equal(sh(dir, 'pack-refs', '--all').status, 0);
+  const packed = join(dir, '.git', 'packed-refs');
+  writeFileSync(packed, readFileSync(packed, 'utf8') + 'garbage line\n');
+  assert.equal(sh(dir, 'rev-parse', '--verify', '--quiet', 'development^{commit}').status, 128);
+  const r = run(dir, 'pass');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /packed-refs/);
+  assert.doesNotMatch(r.stdout, /GREEN/);
+  const s = stop(dir, 'n5');
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /could not read the changes: .*packed-refs/);
+});
+
+test('N6: a tree id as --base is diffed against HEAD', () => {
+  const { dir, w, commit } = bare();
+  w('src/a.ts', '1');
+  commit('one');
+  const tree = sh(dir, 'rev-parse', 'HEAD^{tree}').stdout.trim();
+  w('src/b.ts', '1');
+  commit('two');
+  assert.deepEqual(changedFiles(repoRoot(dir), tree), ['src/b.ts']);
+});
+
+test('N7: on a git failure a subagent in the main checkout is released visibly; the main session is blocked', () => {
+  const { dir, w } = repo('n7');
+  w('apps/web/package.json', '{"name":"@x/web","x":1}'); // tracked: git reads diff.orderFile only when there is something to print
+  const env = { ...process.env, ...brokenDiff, CLAUDE_PROJECT_DIR: dir };
+  const go = (extra) => spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env, input: JSON.stringify({ cwd: dir, session_id: 'n7', ...extra }) });
+  const sub = go({ agent_id: 'sub-1', agent_type: 'implementer' });
+  assert.equal(sub.status, 0, sub.stderr);
+  assert.match(JSON.parse(sub.stdout).systemMessage, /could not read the changes: git diff failed/);
+  assert.equal(go({}).status, 2);
+});
+
+test('N8: each distinct git failure has its own retry budget', () => {
+  const { dir, w } = repo('n8');
+  w('apps/web/package.json', '{"name":"@x/web","x":1}');
+  const env = { ...process.env };
+  delete env.CLAUDE_PROJECT_DIR;
+  const go = (file) => spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env: { ...env, ...brokenDiff, GIT_CONFIG_VALUE_0: file }, input: JSON.stringify({ cwd: dir, session_id: 'n8' }) });
+  assert.equal(go('/no/such/a').status, 2);
+  assert.equal(go('/no/such/a').status, 2);
+  const third = go('/no/such/a');
+  assert.equal(third.status, 0);
+  assert.match(third.stdout, /retry budget/);
+  const other = go('/no/such/b');
+  assert.equal(other.status, 2);
+  assert.match(other.stderr, /no\/such\/b/);
 });

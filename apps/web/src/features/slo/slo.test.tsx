@@ -90,7 +90,7 @@ describe('rules', () => {
     // used_min is over the whole window: a sparse window does not cut the overspend down to its observed minutes
     expect(at(300, 100)).toBe('exhausted');
     expect(rowVerdict({ ...base, budget: null })).toBe('unknown');
-    expect(rowVerdict({ ...base, budget: { ...base.budget as NonNullable<typeof base.budget>, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBe('unknown');
+    expect(rowVerdict({ ...base, budget: { ...base.budget, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBe('unknown');
   });
 
   it('the SLI of a row is the good share of the events (used over the whole window); without observed time there is none', () => {

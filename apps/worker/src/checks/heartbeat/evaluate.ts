@@ -175,7 +175,10 @@ function writesOf(evaluation: HeartbeatEvaluation, j: Judging, events: Heartbeat
       // would refuse the fail (same round) and the engine makes no round that is not after its cursor, so the failure would wait
       // for the next fire plus grace. L + 1 ms (not failAt itself) keeps repeated /fail calls within one period on ONE round,
       // which the writer de-duplicates (EXISTING_SQL); once the grid period of the /fail is past L, the grid is used as before.
-      const roundAt = lastFireMs === null ? gridOf(failAt, recheckMs) : Math.max(gridOf(failAt, recheckMs), lastFireMs + 1);
+      // Only for a /fail at or after L: a stale /fail from before L (the failed state lasts until a ping) must not make a failure
+      // round at the later fire, so it keeps its own grid round. Known and accepted: a /fail, a ping and another /fail within one
+      // period share the round L + 1, so the second fail is refused by EXISTING_SQL (the same as with grid rounds before).
+      const roundAt = lastFireMs === null || failAt < lastFireMs ? gridOf(failAt, recheckMs) : Math.max(gridOf(failAt, recheckMs), lastFireMs + 1);
       return [{ roundAt, result: judged('fail', state, error, evaluation) }];
     }
     case 'ok':

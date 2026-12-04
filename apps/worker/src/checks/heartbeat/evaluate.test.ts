@@ -93,13 +93,26 @@ describe('decideHeartbeat', () => {
     expect(decision.evaluation?.state).toBe('failed');
     const write = one(decision);
     expect(write.result).toMatchObject({ outcome: 'fail', payload: { code: 'heartbeat_failed' } });
-    expect(write.roundAt).toBeGreaterThan(at(12));
+    expect(write.roundAt).toBe(at(12) + 1);
   });
 
-  it('two /fail calls within one period of that case give the same single round', () => {
+  it('two /fail calls within one period of that case give the same single round, L + 1 ms', () => {
     const first = one(decideHeartbeat(snapshot(at(12, 0, 40), { ping: at(12, 0, 5), fail: at(12, 0, 10) }), RECHECK));
     const second = one(decideHeartbeat(snapshot(at(12, 0, 50), { ping: at(12, 0, 5), fail: at(12, 0, 20) }), RECHECK));
-    expect(second.roundAt).toBe(first.roundAt);
+    expect(first.roundAt).toBe(at(12) + 1);
+    expect(second.roundAt).toBe(at(12) + 1);
+  });
+
+  it('a /fail at or past the next grid line of the period uses that grid round, not L + 1 ms', () => {
+    const write = one(decideHeartbeat(snapshot(at(12, 1), { ping: at(12, 0, 5), fail: at(12, 0, 35) }), RECHECK));
+    expect(write.roundAt).toBe(at(12, 0, 30));
+  });
+
+  it('a stale /fail from before the last fire does not fail that fire: it keeps its own grid round', () => {
+    // fire 13:00 is inside its grace; the /fail of 12:00:15 still holds the failed state (no ping since)
+    const decision = decideHeartbeat(snapshot(at(13, 5), { ping: at(12, 0, 5), fail: at(12, 0, 15) }), RECHECK);
+    expect(decision.evaluation?.state).toBe('failed');
+    expect(one(decision).roundAt).toBe(at(12));
   });
 
   it('a fire after the /fail is not failed before its own deadline (the job may still succeed)', () => {

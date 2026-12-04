@@ -343,7 +343,7 @@ export class SchedulesController {
   /** The ignored_entries warning of core: logged (paths only, never values) and given to the caller. */
   #warn(t: Tenant, converted: CoreScheduleOf) {
     const warning = ignoredWarning(converted);
-    if (warning !== null && warning.code === 'ignored_entries') {
+    if (warning !== null) {
       this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: warning.schedule_id, paths: warning.paths });
     }
     return warning;

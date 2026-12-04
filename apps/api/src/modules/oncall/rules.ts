@@ -115,8 +115,11 @@ export function coreScheduleOf(rec: ScheduleRecord, overrides: readonly Override
   };
 }
 
+/** The warning core gives when it skipped stored entries (paths only, never values). */
+export type IgnoredEntries = Extract<OnCallWarningAnswer, { code: 'ignored_entries' }>;
+
 /** The ignored_entries warning of a schedule (core ignoredEntries plus what core cannot see), or null when nothing was skipped. */
-export function ignoredWarning(converted: CoreScheduleOf): OnCallWarningAnswer | null {
+export function ignoredWarning(converted: CoreScheduleOf): IgnoredEntries | null {
   const paths = [...converted.problems, ...ignoredEntries(converted.schedule)].slice(0, MAX_REPORTED_PATHS);
   return paths.length === 0 ? null : { code: 'ignored_entries', schedule_id: converted.schedule.id, paths };
 }

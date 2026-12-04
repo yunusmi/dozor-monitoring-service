@@ -180,7 +180,7 @@ export class PoliciesController {
     for (const rec of recs) {
       const converted = coreScheduleOf(rec, overrides.filter((o) => o.scheduleId === rec.id), departedOf(rec, members), { from, to });
       const warning = ignoredWarning(converted);
-      if (warning !== null && warning.code === 'ignored_entries') this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: rec.id, paths: warning.paths });
+      if (warning !== null) this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: rec.id, paths: warning.paths });
       out[rec.id] = converted.schedule;
     }
     return out;

@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|---|
 | T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | ⬜ TODO |  |  |
 | T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | ⬜ TODO |  |  |
-| T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⬜ TODO |  |  |
+| T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | 🟡 IN_PROGRESS |  |  |
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126 | ⬜ TODO |  |  |
 
 ## Phase 1 — Harness and preparation
@@ -34,7 +34,7 @@
 | T-107 | Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name) | frontend | T-105 | ⚙️ CONFIGURED | merged; branch: lint, typecheck, 427 web tests, production build green (orchestrator); main gate GREEN before the merge |  |
 | T-068 | Agent self-update: signed release manifest, no downgrade, real version in version.ts (found during T-075) | backend | T-075, T-070 | ⬜ TODO |  |  |
 | T-069 | Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review) | backend | T-071 | ⚙️ CONFIGURED | merged 0eed5e3; on main 103 agent tests green; 20 runs under load green (implementer) |  |
-| T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | ⬜ TODO |  |  |
+| T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | 🟡 IN_PROGRESS |  |  |
 | T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | ⚙️ CONFIGURED | e |  |
 | T-109 | Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review) | backend | T-019 | ⬜ TODO |  |  |
 | T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | ⬜ TODO |  |  |

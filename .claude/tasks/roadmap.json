@@ -4124,7 +4124,7 @@
       "owns": [
         "apps/web/src/app/build/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
         ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
@@ -4135,8 +4135,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:19.884Z"
     },
     {
       "id": "T-108",
@@ -4592,13 +4592,15 @@
         "packages/core/src/time/time.test.ts",
         "packages/core/src/config/rbac.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "U+2800 written as ⠀ from one shared character-class constant for isBlank and stripLeadingBlank",
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
         "value_cut is not reported when a filter output replaces the raw value",
         "the read-once test checks rule too; the cron late assertion can fail; the time.test comment fixed; Place.inherited renamed or documented for rules with null lists"
-      ]
+      ],
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:28:19.204Z"
     },
     {
       "id": "T-131",

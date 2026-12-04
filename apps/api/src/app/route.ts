@@ -14,6 +14,10 @@ export interface RouteOptions {
   /**
    * The action of core/config the route performs; its role must equal `minRole` of the descriptor. `null` exactly for descriptors
    * without a company role (public, agent, token in the path, `minRole: 'user'`).
+   * The action also says whether a member limited to some environments may call the route. An object-scoped action
+   * (`services.view`, `checks.view`, `incidents.view`) is the explicit mode "viewer access, filtered per object by environment": the
+   * limited member gets through, and the handler filters with `viewScope` (lists) and `objectView` (a single object, 404 when not
+   * visible). The start refuses it on anything but a viewer-level reading route (see `checkRouteAccess`).
    */
   readonly action: Action | null;
   /** Open the tenant scope with the acting user as well (`app.user_id`), for handlers that write rows of the account. */

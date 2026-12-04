@@ -92,7 +92,7 @@
 | T-033 | API secrets | backend | T-025, T-028, T-147 | ⬜ TODO |  |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
-| T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🔍 IN_REVIEW | round-2 fixes aaf1ddc; round 3 review requested |  |
+| T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | ♻️ CHANGES_REQUESTED | round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |

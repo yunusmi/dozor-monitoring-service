@@ -1709,7 +1709,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1719,7 +1719,8 @@
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
       "evidence": [
-        "round-2 fixes aaf1ddc; round 3 review requested"
+        "round-2 fixes aaf1ddc; round 3 review requested",
+        "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome"
       ],
       "review": null,
       "blockers": [],

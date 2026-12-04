@@ -7,7 +7,7 @@ import { EnvelopeOpen } from '@phosphor-icons/react/dist/ssr/EnvelopeOpen';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { isApiError, safeNextPath, useActionKey, useSessionActions } from '../../app/public';
+import { isApiError, safeNextPath, useActionKey, useSessionActions, useSessionState } from '../../app/public';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
@@ -17,6 +17,7 @@ import {
   formatCountdown,
   clearPendingEmail,
   fieldErrorFrom,
+  isUnknownOutcome,
   readPendingEmail,
   mapAuthError,
   validateEmail,
@@ -28,6 +29,7 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
   const t = messages.useT();
   const navigate = useNavigate();
   const sessionActions = useSessionActions();
+  const sessionState = useSessionState();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
   const params = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
@@ -49,10 +51,19 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
   const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
+  // After an unknown outcome the session is read again: if the server did confirm the address, the user is signed in and goes on.
+  const [recheck, setRecheck] = useState(false);
   const [cooldown, setCooldown] = useState(resendCooldownSeconds);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const codeFieldIdRef = useRef<string>('');
+
+  useEffect(() => {
+    if (recheck && sessionState.status === 'authenticated') {
+      clearPendingEmail();
+      void navigate({ href: safeNext ?? '/' });
+    }
+  }, [recheck, sessionState.status, navigate, safeNext]);
 
   useEffect(() => {
     if (cooldown <= 0) return undefined;
@@ -93,6 +104,15 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
       void navigate({ href: safeNext ?? '/' });
     } catch (error) {
       verifyKey.settle(error);
+      if (isUnknownOutcome(error)) {
+        // the code is kept: a retry replays the same body under the same Idempotency-Key
+        setFormError(t(mapAuthError(error, 'verify')));
+        if (sessionState.status !== 'authenticated') {
+          setRecheck(true);
+          try { await sessionActions.signedIn(); } catch { /* still signed out: the message above stands */ }
+        }
+        return;
+      }
       setCode('');
       const msgKey = mapAuthError(error, 'verify');
       if (isApiError(error, 'invalid_code') || isApiError(error, 'code_expired')) {

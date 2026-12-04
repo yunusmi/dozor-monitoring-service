@@ -1,22 +1,43 @@
 import {
-  Accepted,
-  LoginResponse,
-  MfaRequiredResponse,
-  type LoginRequest,
-  type MfaRequest,
-  type OAUTH_PROVIDERS,
-  type OAuthCallbackRequest,
-  type ResetPasswordRequest,
-  type SignupRequest,
-  type VerifyEmailRequest,
-} from '@dozor/contracts/auth';
-import { SessionResponse, list, toClient } from '@dozor/contracts/common';
-import { Me, MfaEnableResponse, MfaSetupResponse, SessionInfo } from '@dozor/contracts/me';
-import { type AcceptInviteRequest } from '@dozor/contracts/orgs';
+  CLIENT_ACCEPTED,
+  CLIENT_LOGIN,
+  CLIENT_ME,
+  CLIENT_MFA_ENABLE,
+  CLIENT_MFA_REQUIRED,
+  CLIENT_MFA_SETUP,
+  CLIENT_SESSION,
+  CLIENT_SESSIONS,
+  type AcceptInvitePayload,
+  type AuthProvider,
+  type AuthSessionDevice,
+  type AuthUser,
+  type LoginPayload,
+  type MeProfile,
+  type MfaEnableData,
+  type MfaPayload,
+  type MfaSetupData,
+  type OAuthCallbackPayload,
+  type ResetPasswordPayload,
+  type SignupPayload,
+  type VerifyEmailPayload,
+} from './contract';
 import type { useApi } from '../../app/public';
 
-/** The output type of a contract schema (zod is not a dependency of the web app: `_output` is the same as `z.infer`). */
-type Out<S extends { readonly _output: unknown }> = S['_output'];
+export type {
+  AcceptInvitePayload,
+  AuthProvider,
+  AuthSessionDevice,
+  AuthUser,
+  LoginPayload,
+  MeProfile,
+  MfaEnableData,
+  MfaPayload,
+  MfaSetupData,
+  OAuthCallbackPayload,
+  ResetPasswordPayload,
+  SignupPayload,
+  VerifyEmailPayload,
+};
 
 /**
  * Contract assumptions where packages/contracts currently lacks an endpoint or field needed by O1 / A1-A6:
@@ -64,30 +85,6 @@ type Out<S extends { readonly _output: unknown }> = S['_output'];
  *    the codes are gone, and the contract has no way to issue new ones. GAP for T-030: an endpoint to regenerate the backup codes.
  *    The security screen then says so (securityCodesLost).
  */
-
-export type AuthProvider = (typeof OAUTH_PROVIDERS)[number];
-const CLIENT_ACCEPTED = toClient(Accepted);
-const CLIENT_LOGIN = toClient(LoginResponse);
-const CLIENT_MFA_REQUIRED = toClient(MfaRequiredResponse);
-const CLIENT_SESSION = toClient(SessionResponse);
-const CLIENT_ME = toClient(Me);
-const CLIENT_MFA_SETUP = toClient(MfaSetupResponse);
-const CLIENT_MFA_ENABLE = toClient(MfaEnableResponse);
-const CLIENT_SESSIONS = toClient(list(SessionInfo, 200));
-
-export type SignupPayload = Out<typeof SignupRequest>;
-export type VerifyEmailPayload = Out<typeof VerifyEmailRequest>;
-export type LoginPayload = Out<typeof LoginRequest>;
-export type MfaPayload = Out<typeof MfaRequest>;
-export type ResetPasswordPayload = Out<typeof ResetPasswordRequest>;
-export type OAuthCallbackPayload = Out<typeof OAuthCallbackRequest>;
-export type AcceptInvitePayload = Out<typeof AcceptInviteRequest>;
-
-export type AuthUser = ReturnType<typeof CLIENT_SESSION.parse>['user'];
-export type MeProfile = ReturnType<typeof CLIENT_ME.parse>;
-export type MfaSetupData = ReturnType<typeof CLIENT_MFA_SETUP.parse>;
-export type MfaEnableData = ReturnType<typeof CLIENT_MFA_ENABLE.parse>;
-export type AuthSessionDevice = ReturnType<typeof CLIENT_SESSIONS.parse>[number];
 
 export type LoginOutcome =
   | { readonly kind: 'session'; readonly user: AuthUser }

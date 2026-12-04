@@ -7,12 +7,12 @@ import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isAbort, isApiError, useActionKey, useSessionActions } from '../../app/public';
+import { isAbort, isApiError, useActionKey, useSessionActions, useSessionState } from '../../app/public';
 import { PasswordRequirements } from './PasswordRequirements';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthSource, InvitePreview } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, mapAuthError, readTokenOnce, validateName, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, mapAuthError, readTokenOnce, validateName, validateNewPassword } from './validation';
 import './auth.css';
 
 function roleLabelKey(role: string): AuthMessageKey {
@@ -28,6 +28,12 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
   const t = messages.useT();
   const navigate = useNavigate();
   const sessionActions = useSessionActions();
+  const sessionState = useSessionState();
+  // After an unknown outcome the session is read again: if the server did apply it, the user is signed in and goes on.
+  const [recheck, setRecheck] = useState(false);
+  useEffect(() => {
+    if (recheck && sessionState.status === 'authenticated') void navigate({ to: '/' });
+  }, [recheck, sessionState.status, navigate]);
   const actionKey = useActionKey();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
@@ -154,6 +160,15 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
       void navigate({ to: '/' });
     } catch (error) {
       actionKey.settle(error);
+      if (isUnknownOutcome(error)) {
+        // the form is kept: a retry replays the same body under the same Idempotency-Key
+        setFormError(t(mapAuthError(error, 'invite')));
+        if (sessionState.status !== 'authenticated') {
+          setRecheck(true);
+          try { await sessionActions.signedIn(); } catch { /* still signed out: the message above stands */ }
+        }
+        return;
+      }
       setPassword('');
       const msgKey = mapAuthError(error, 'invite');
       if (isApiError(error, 'password_leaked')) {

@@ -170,7 +170,7 @@ describe('sign-in and sign-up (O1)', () => {
     offline.name = 'NetworkError';
     await renderProbe(<LoginView source={createFakeAuthSource({ failWith: () => offline })} />);
     fireEvent.click((await fillLogin()).getByRole('button', { name: 'Войти' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Нет ответа от сервера');
+    expect((await screen.findByRole('alert')).textContent).toContain('могло уже примениться');
   });
 
   it('after sign-in the user goes to the safe return address, and never to a foreign one', async () => {
@@ -502,7 +502,7 @@ describe('OAuth callback', () => {
     const source = createFakeAuthSource({ failWith: () => (failing ? offline : null) });
     markOAuthPending('google');
     await renderProbe(<OAuthCallbackView source={source} provider="google" />, { path: '/probe?code=abc&state=xyz' });
-    expect((await screen.findByRole('alert')).textContent).toContain('Нет ответа от сервера');
+    expect((await screen.findByRole('alert')).textContent).toContain('могло уже примениться');
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await waitFor(() => { expect(source.state.calls.filter((c) => c.startsWith('oauth:'))).toHaveLength(2); });
@@ -865,5 +865,79 @@ describe('round 2 details', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Скачать' }));
     expect(revoke).not.toHaveBeenCalled();
     await waitFor(() => { expect(revoke).toHaveBeenCalledWith('blob:x'); });
+  });
+});
+
+describe('unknown outcome of invitation and email code (round 3)', () => {
+  const U = 'Не удалось получить ответ: действие могло уже примениться. Проверьте состояние и повторите, повтор безопасен.';
+
+  it('invitation: the form is kept, the same key is replayed, and if the server did apply it the user goes on', async () => {
+    const source = createFakeAuthSource();
+    const original = source.acceptInvite.bind(source);
+    const keys: string[] = [];
+    let first = true;
+    source.acceptInvite = (token, payload, key, signal) => {
+      keys.push(key);
+      if (first) { first = false; return Promise.reject(boom()); }
+      return original(token, payload, key, signal);
+    };
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo', fake: { signedOut: true } });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    fireEvent.change(input(/^Имя/), { target: { value: 'Дима' } });
+    fireEvent.change(input(/Пароль/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.click(screen.getByRole('button', { name: 'Присоединиться' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(U);
+    expect(input(/Пароль/).value).toBe(SECRET_PASSWORD);
+    expect(input(/^Имя/).value).toBe('Дима');
+    // the server had applied it after all: the session read again now succeeds
+    app.fake.state = { ...app.fake.state, signedOut: false };
+    fireEvent.click(screen.getByRole('button', { name: 'Присоединиться' }));
+    await waitFor(() => { expect(path(app)).not.toBe('/probe'); });
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('invitation: when the session is still absent the user stays and can retry', async () => {
+    const source = createFakeAuthSource();
+    source.acceptInvite = () => Promise.reject(boom());
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo', fake: { signedOut: true } });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    fireEvent.change(input(/^Имя/), { target: { value: 'Дима' } });
+    fireEvent.change(input(/Пароль/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.click(screen.getByRole('button', { name: 'Присоединиться' }));
+    await screen.findByRole('alert');
+    await waitFor(() => { expect(app.fake.loads).toBeGreaterThanOrEqual(2); });
+    expect(path(app)).toBe('/probe');
+  });
+
+  it('email code: the code is kept, the same key is replayed, and the session is read again', async () => {
+    rememberPendingEmail('you@company.ru');
+    const source = createFakeAuthSource();
+    const original = source.verifyEmail.bind(source);
+    const keys: string[] = [];
+    let first = true;
+    source.verifyEmail = (payload, key, signal) => {
+      keys.push(key);
+      if (first) { first = false; return Promise.reject(boom()); }
+      return original(payload, key, signal);
+    };
+    const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe', fake: { signedOut: true } });
+    await pasteCode('482913');
+    expect((await screen.findByRole('alert')).textContent).toBe(U);
+    expect(screen.getAllByRole<HTMLInputElement>('textbox').map((c) => c.value).join('')).toBe('482913');
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Подтвердить' }).getAttribute('aria-busy')).toBeNull(); });
+    expect(app.fake.loads).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }));
+    await waitFor(() => { expect(keys).toHaveLength(2); });
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('email code: if the server had confirmed it, the re-read session takes the user on', async () => {
+    rememberPendingEmail('you@company.ru');
+    const source = createFakeAuthSource({ failWith: boom });
+    const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices', fake: { signedOut: true } });
+    app.fake.state = { ...app.fake.state, signedOut: false };
+    await pasteCode('482913');
+    await waitFor(() => { expect(path(app)).not.toBe('/probe'); });
   });
 });

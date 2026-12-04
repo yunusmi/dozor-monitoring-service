@@ -1,4 +1,4 @@
-import { isApiError } from '../../app/public';
+import { isAbort, isApiError, keyIsSettled } from '../../app/public';
 import type { AuthMessageKey } from './messages';
 
 /** Email pattern from product README ("Формы и валидация"). */
@@ -97,15 +97,13 @@ export type AuthErrorContext = 'enable' | 'oauth' | 'login' | 'signup' | 'verify
  * an open owner question (enumeration on sign-up), not a decision made here.
  */
 /**
- * The request may have been applied on the server although the answer is an error: a 5xx, a 408, `idempotency_in_progress`, a 2xx
- * that did not parse (`invalid_response`), or anything the client marked `mayHaveBeenApplied`. The Idempotency-Key is kept for these
- * (useActionKey.settle), so a retry with the same body is safe; the user must be told, and the state read again.
+ * The outcome of the request is unknown: the Idempotency-Key was NOT settled (the app's `keyIsSettled`), so the action may have been
+ * applied although the answer is an error: a 5xx, a 408, `idempotency_in_progress`, `mayHaveBeenApplied` (a 2xx that did not parse, a
+ * lost connection on a POST), or an error that is not an ApiError at all. A 4xx that is not an API answer (a proxy page) is settled.
+ * The key is kept for these, so a retry with the same body is safe; the user must be told, and the state read again.
  */
 export function isUnknownOutcome(error: unknown): boolean {
-  if (isApiError(error)) {
-    return error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'idempotency_in_progress' || error.code === 'invalid_response';
-  }
-  return error instanceof Error && 'mayHaveBeenApplied' in error && error.mayHaveBeenApplied === true;
+  return error !== undefined && !isAbort(error) && !keyIsSettled(error);
 }
 
 export function mapAuthError(error: unknown, context: AuthErrorContext): AuthMessageKey {

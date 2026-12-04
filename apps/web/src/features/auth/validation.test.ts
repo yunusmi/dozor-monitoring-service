@@ -107,7 +107,8 @@ describe('server errors', () => {
   it('an OAuth failure is never "wrong password"', () => {
     expect(mapAuthError(api('invalid_credentials', 401), 'oauth')).toBe('errOAuthFailed');
     expect(mapAuthError(api('token_invalid'), 'oauth')).toBe('errOAuthState');
-    expect(mapAuthError(new TypeError('x'), 'oauth')).toBe('errOAuthFailed');
+    expect(mapAuthError(api('forbidden', 403), 'oauth')).toBe('errOAuthFailed');
+    expect(mapAuthError(new TypeError('x'), 'oauth')).toBe('errUnknownOutcome');
   });
 
   it('validation_failed with a field maps to that form field', () => {
@@ -125,9 +126,10 @@ describe('server errors', () => {
     net.name = 'NetworkError';
     const slow = new Error('x');
     slow.name = 'TimeoutError';
-    expect(mapAuthError(net, 'login')).toBe('errNetwork');
-    expect(mapAuthError(slow, 'login')).toBe('errTimeout');
-    expect(mapAuthError(new TypeError('boom'), 'login')).toBe('errGeneric');
+    // an error that is not an ApiError leaves the Idempotency-Key unsettled, so it is an unknown outcome
+    expect(mapAuthError(net, 'login')).toBe('errUnknownOutcome');
+    expect(mapAuthError(slow, 'login')).toBe('errUnknownOutcome');
+    expect(mapAuthError(new TypeError('boom'), 'login')).toBe('errUnknownOutcome');
     expect(mapAuthError(api('internal', 500), 'login')).toBe('errUnknownOutcome');
     expect(mapAuthError(api('forbidden', 403), 'login')).toBe('errGeneric');
   });
@@ -139,12 +141,15 @@ describe('unknown outcomes', () => {
     expect(isUnknownOutcome(api('unavailable', 503))).toBe(true);
     expect(isUnknownOutcome(api('internal', 408))).toBe(true);
     expect(isUnknownOutcome(api('idempotency_in_progress', 409))).toBe(true);
-    expect(isUnknownOutcome(api('invalid_response', 200))).toBe(true);
+    expect(isUnknownOutcome(api('invalid_response', 502))).toBe(true);
+    // a 4xx that is not an API answer (a proxy or WAF page) is settled, not "maybe applied"
+    expect(isUnknownOutcome(api('invalid_response', 403))).toBe(false);
     expect(isUnknownOutcome(new ApiError({ code: 'invalid_code', status: 400, message: 'x', mayHaveBeenApplied: true }))).toBe(true);
     expect(isUnknownOutcome(Object.assign(new Error('x'), { mayHaveBeenApplied: true }))).toBe(true);
     expect(isUnknownOutcome(api('invalid_code'))).toBe(false);
     expect(isUnknownOutcome(api('conflict', 409))).toBe(false);
-    expect(isUnknownOutcome(new Error('x'))).toBe(false);
+    expect(isUnknownOutcome(new Error('x'))).toBe(true);
+    expect(isUnknownOutcome(undefined)).toBe(false);
   });
 
   it('are mapped first, before the 409 and the network branches, with a text that fits the action', () => {

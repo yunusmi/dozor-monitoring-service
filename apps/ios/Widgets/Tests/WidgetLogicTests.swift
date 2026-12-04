@@ -149,4 +149,69 @@ final class WidgetLogicTests: XCTestCase {
         XCTAssertEqual(dates, [base, base.addingTimeInterval(600), base.addingTimeInterval(1200)])
         XCTAssertEqual(WidgetLogic.entryDates(from: base, step: 600, count: 0), [base])
     }
+    // MARK: on call across schedules
+
+    private func shift(_ startHours: Double, _ endHours: Double) -> WidgetShiftInput {
+        return WidgetShiftInput(startsAt: base.addingTimeInterval(startHours * 3600), endsAt: base.addingTimeInterval(endHours * 3600))
+    }
+
+    private func schedule(_ zone: String, listsMe: Bool = true, _ shifts: [WidgetShiftInput]?) -> WidgetScheduleInput {
+        return WidgetScheduleInput(timeZone: zone, listsMe: listsMe, myShifts: shifts)
+    }
+
+    func testOnCallDecisionWithoutSchedulesRemovesThePart() {
+        XCTAssertEqual(WidgetLogic.onCallDecision(schedules: [], now: base), .publish(nil))
+    }
+
+    func testOnCallDecisionWhenNoScheduleListsMe() {
+        let decision: WidgetOnCallDecision = WidgetLogic.onCallDecision(schedules: [schedule("Europe/Moscow", listsMe: false, [shift(1, 2)])], now: base)
+        XCTAssertEqual(decision, .publish(WidgetOnCallData(onCallNow: false, at: nil, timeZone: "Europe/Moscow", updatedAt: base)))
+    }
+
+    func testOnCallDecisionPicksTheEarliestNextShiftAcrossSchedules() {
+        let decision: WidgetOnCallDecision = WidgetLogic.onCallDecision(schedules: [
+            schedule("Europe/Moscow", [shift(48, 56)]),
+            schedule("Asia/Almaty", [shift(-10, -2), shift(20, 28)]),
+            schedule("UTC", listsMe: false, [shift(1, 2)]),
+        ], now: base)
+        XCTAssertEqual(decision, .publish(WidgetOnCallData(onCallNow: false, at: base.addingTimeInterval(20 * 3600), timeZone: "Asia/Almaty", updatedAt: base)))
+    }
+
+    func testOnCallDecisionPrefersTheRunningShift() {
+        let decision: WidgetOnCallDecision = WidgetLogic.onCallDecision(schedules: [
+            schedule("UTC", [shift(1, 2)]),
+            schedule("Europe/Moscow", [shift(-1, 7)]),
+        ], now: base)
+        XCTAssertEqual(decision, .publish(WidgetOnCallData(onCallNow: true, at: base.addingTimeInterval(7 * 3600), timeZone: "Europe/Moscow", updatedAt: base)))
+    }
+
+    func testOnCallDecisionShiftBoundaries() {
+        XCTAssertTrue(WidgetLogic.isRunning(shift(0, 1), now: base))
+        XCTAssertFalse(WidgetLogic.isRunning(shift(-1, 0), now: base))
+        XCTAssertNil(WidgetLogic.currentOrNext([shift(-2, 0)], now: base))
+    }
+
+    func testOnCallDecisionNeverClaimsNoShiftWhenAScheduleFailed() {
+        let decision: WidgetOnCallDecision = WidgetLogic.onCallDecision(schedules: [
+            schedule("UTC", []),
+            schedule("Europe/Moscow", nil),
+        ], now: base)
+        XCTAssertEqual(decision, .keep)
+    }
+
+    func testOnCallDecisionUsesALoadedShiftEvenWhenAnotherScheduleFailed() {
+        let decision: WidgetOnCallDecision = WidgetLogic.onCallDecision(schedules: [
+            schedule("UTC", nil),
+            schedule("Europe/Moscow", [shift(3, 9)]),
+        ], now: base)
+        XCTAssertEqual(decision, .publish(WidgetOnCallData(onCallNow: false, at: base.addingTimeInterval(3 * 3600), timeZone: "Europe/Moscow", updatedAt: base)))
+    }
+
+    func testOnCallDecisionNoShiftWhenEverythingLoaded() {
+        let decision: WidgetOnCallDecision = WidgetLogic.onCallDecision(schedules: [
+            schedule("Europe/Moscow", [shift(-5, -1)]),
+            schedule("UTC", []),
+        ], now: base)
+        XCTAssertEqual(decision, .publish(WidgetOnCallData(onCallNow: false, at: nil, timeZone: "Europe/Moscow", updatedAt: base)))
+    }
 }

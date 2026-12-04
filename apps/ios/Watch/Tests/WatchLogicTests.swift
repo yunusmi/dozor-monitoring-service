@@ -121,4 +121,50 @@ final class WatchLogicTests: XCTestCase {
         XCTAssertEqual(decoded?.state, .triggered)
         XCTAssertNil(decoded?.escalateAt)
     }
+    // MARK: screens and account switch
+
+    func testScreens() {
+        XCTAssertEqual(WatchLogic.screen(nil, localAcks: []), .notSynced)
+        XCTAssertEqual(WatchLogic.screen(WatchContext.signedOut(at: base), localAcks: []), .signedOut)
+        XCTAssertEqual(WatchLogic.screen(WatchContext.awaiting(at: base), localAcks: []), .notSynced)
+        XCTAssertEqual(WatchLogic.screen(WatchLogic.context(incidents: [], updatedAt: base), localAcks: []), .calm)
+        let context: WatchContext = WatchLogic.context(incidents: [incident("a", critical: true)], updatedAt: base)
+        XCTAssertEqual(WatchLogic.screen(context, localAcks: []), .cards(WatchLogic.cards(context, localAcks: [])))
+    }
+
+    func testAwaitingContextHidesThePreviousAccount() {
+        let awaiting: WatchContext = WatchContext.awaiting(at: base)
+        XCTAssertTrue(awaiting.signedIn)
+        XCTAssertTrue(awaiting.incidents.isEmpty)
+        XCTAssertTrue(WatchLogic.cards(awaiting, localAcks: []).isEmpty)
+        // Local acks of the previous account are dropped.
+        XCTAssertEqual(WatchLogic.pendingAcks(["a"], after: awaiting), [])
+        let message: [String: Any] = WatchCodec.message(awaiting, key: WatchCodec.contextKey)
+        XCTAssertEqual(WatchCodec.decode(WatchContext.self, from: message, key: WatchCodec.contextKey), awaiting)
+    }
+
+    func testContextWithoutTheAwaitingFieldStillDecodes() {
+        let json: String = """
+        {"signedIn":true,"incidents":[],"openCount":0,"updatedAt":1800000000}
+        """
+        let decoder: JSONDecoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        let decoded: WatchContext? = try? decoder.decode(WatchContext.self, from: Data(json.utf8))
+        XCTAssertNotNil(decoded)
+        XCTAssertNil(decoded?.awaitingFirstLoad)
+    }
+
+    func testAckIsRefusedUnlessTheIncidentIsAnUntakenOneOfThisAccount() {
+        let current: [WatchIncident] = [
+            incident("open", critical: true),
+            incident("taken", state: .acknowledged),
+            incident("done", state: .resolved),
+        ]
+        XCTAssertNil(WatchLogic.ackRefusal(incidentID: "open", current: current))
+        XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "taken", current: current), .failed)
+        XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "done", current: current), .failed)
+        // An id from another account (or a list not loaded yet) is not acted on.
+        XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "other-account", current: current), .unavailable)
+        XCTAssertEqual(WatchLogic.ackRefusal(incidentID: "open", current: []), .unavailable)
+    }
 }

@@ -86,3 +86,26 @@ struct WidgetIncidentCandidate: Equatable, Sendable {
     var untaken: Bool
     var startedAt: Date
 }
+
+/// One shift of the signed-in person, as the app reads it from a schedule timeline. `endsAt` is exclusive.
+struct WidgetShiftInput: Equatable, Sendable {
+    var startsAt: Date
+    var endsAt: Date
+}
+
+/// One schedule, as the on-call screen knows it. `myShifts` holds only the person's own shifts; nil means the timeline of
+/// this schedule could not be loaded (it might hold an earlier shift).
+struct WidgetScheduleInput: Equatable, Sendable {
+    var timeZone: String
+    /// The schedule lists the person as a member.
+    var listsMe: Bool
+    var myShifts: [WidgetShiftInput]?
+}
+
+/// What the app should do with the on-call tile after reading the schedules.
+enum WidgetOnCallDecision: Equatable, Sendable {
+    /// Write this (nil removes the part: no schedules at all).
+    case publish(WidgetOnCallData?)
+    /// Keep what the widget has: a schedule failed to load and nothing else gave a shift.
+    case keep
+}

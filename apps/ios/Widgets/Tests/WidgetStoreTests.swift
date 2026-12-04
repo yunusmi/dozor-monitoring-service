@@ -137,4 +137,11 @@ final class WidgetStoreTests: XCTestCase {
         XCTAssertTrue(store.publishOnCall(owner: "a", data))
         XCTAssertEqual(store.read().onCall, data)
     }
+    func testStartSessionTellsWhetherTheOwnerChanged() {
+        XCTAssertTrue(store.startSession(owner: "a"))
+        XCTAssertFalse(store.startSession(owner: "a"))
+        XCTAssertTrue(store.startSession(owner: "b"))
+        store.endSession()
+        XCTAssertTrue(store.startSession(owner: "b"))
+    }
 }

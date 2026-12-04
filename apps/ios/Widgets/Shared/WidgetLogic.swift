@@ -57,6 +57,58 @@ enum WidgetLogic {
         return data.onCallNow ? .now(until: at) : .next(at: at)
     }
 
+    // MARK: on call across schedules (same rule as Android OnCallViewModel.publish)
+
+    /// The widget is about the PERSON, not the schedule on screen: every schedule that lists them is looked at, and the tile gets
+    /// the shift running now, else the one that starts first (with the zone of its schedule). A schedule that failed to load
+    /// might hold an earlier shift: then "no shift" is never claimed and the tile keeps what it has.
+    static func onCallDecision(schedules: [WidgetScheduleInput], now: Date) -> WidgetOnCallDecision {
+        guard let first: WidgetScheduleInput = schedules.first else { return .publish(nil) }
+        let mine: [WidgetScheduleInput] = schedules.filter { (item: WidgetScheduleInput) -> Bool in item.listsMe }
+        guard let firstMine: WidgetScheduleInput = mine.first else {
+            return .publish(WidgetOnCallData(onCallNow: false, at: nil, timeZone: first.timeZone, updatedAt: now))
+        }
+        var bestShift: WidgetShiftInput? = nil
+        var bestZone: String = firstMine.timeZone
+        var complete: Bool = true
+        for schedule in mine {
+            guard let shifts: [WidgetShiftInput] = schedule.myShifts else {
+                complete = false
+                continue
+            }
+            guard let shift: WidgetShiftInput = currentOrNext(shifts, now: now) else { continue }
+            if let current: WidgetShiftInput = bestShift, shiftRank(current, now: now) <= shiftRank(shift, now: now) { continue }
+            bestShift = shift
+            bestZone = schedule.timeZone
+        }
+        guard let shift: WidgetShiftInput = bestShift else {
+            if !complete { return .keep }
+            return .publish(WidgetOnCallData(onCallNow: false, at: nil, timeZone: firstMine.timeZone, updatedAt: now))
+        }
+        let running: Bool = isRunning(shift, now: now)
+        return .publish(WidgetOnCallData(onCallNow: running, at: running ? shift.endsAt : shift.startsAt, timeZone: bestZone, updatedAt: now))
+    }
+
+    static func isRunning(_ shift: WidgetShiftInput, now: Date) -> Bool {
+        return shift.startsAt <= now && now < shift.endsAt
+    }
+
+    /// The running shift (the earliest started if several), else the next one to start; past shifts are ignored.
+    static func currentOrNext(_ shifts: [WidgetShiftInput], now: Date) -> WidgetShiftInput? {
+        var best: WidgetShiftInput? = nil
+        for shift in shifts where shift.endsAt > now {
+            if let current: WidgetShiftInput = best, shiftRank(current, now: now) <= shiftRank(shift, now: now) { continue }
+            best = shift
+        }
+        return best
+    }
+
+    /// Running sorts before anything that starts later; then the earlier start (running ones among themselves: earlier start).
+    private static func shiftRank(_ shift: WidgetShiftInput, now: Date) -> TimeInterval {
+        let start: TimeInterval = shift.startsAt.timeIntervalSince1970
+        return isRunning(shift, now: now) ? start - 1e12 : start
+    }
+
     /// Counts and the incident the tile names: the worst untaken one (critical first, then the newest), else the newest open one.
     static func incidentsData(open: [WidgetIncidentCandidate], updatedAt: Date) -> WidgetIncidentsData {
         let newestFirst: [WidgetIncidentCandidate] = open.sorted { (a: WidgetIncidentCandidate, b: WidgetIncidentCandidate) -> Bool in

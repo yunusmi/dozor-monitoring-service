@@ -97,6 +97,8 @@ struct StatusWidgetView: View {
             }
         }
         .font(WidgetFont.inter(13, relativeTo: .footnote))
+        // Hidden on a locked phone (StandBy, lock-screen previews): service names say what the company runs.
+        .privacySensitive()
     }
 
     private func loaded(_ data: WidgetServicesData, _ palette: WidgetPalette) -> some View {
@@ -108,6 +110,7 @@ struct StatusWidgetView: View {
                     .foregroundColor(palette.accent)
                 Text(header(data))
                     .lineLimit(1)
+                    .privacySensitive()
                 Spacer(minLength: 4)
                 if stale {
                     Text(WidgetText.format("widget.updatedAgo", WidgetText.age(WidgetLogic.age(seconds: entry.date.timeIntervalSince(data.updatedAt)))))
@@ -262,6 +265,7 @@ struct IncidentsWidgetView: View {
                 .font(WidgetFont.inter(11, relativeTo: .caption2))
                 .foregroundColor(palette.neutral400)
                 .lineLimit(1)
+                .privacySensitive()
             if stale {
                 Text(WidgetText.format("widget.updatedAgo", WidgetText.age(WidgetLogic.age(seconds: entry.date.timeIntervalSince(data.updatedAt)))))
                     .font(WidgetFont.inter(10, relativeTo: .caption2))

@@ -2,12 +2,19 @@ import SwiftUI
 
 @main
 struct DozorWatchApp: App {
-    @StateObject private var store: WatchStore = WatchStore()
+    @StateObject private var store: WatchStore
+
+    /// The session is activated at launch (Apple's advice), not when a view appears: a context sent while the app was
+    /// in the background is read as soon as the app starts.
+    init() {
+        let created: WatchStore = WatchStore()
+        created.activate()
+        _store = StateObject(wrappedValue: created)
+    }
 
     var body: some Scene {
         WindowGroup {
             WatchRootView(store: store)
-                .onAppear { store.activate() }
         }
     }
 }
@@ -53,24 +60,22 @@ struct WatchRootView: View {
     @ObservedObject var store: WatchStore
 
     var body: some View {
-        let cards: [WatchCard] = store.cards
         NavigationStack {
             Group {
-                if let context: WatchContext = store.context {
-                    if !context.signedIn {
-                        WatchMessageView(title: WatchText.string("watch.signedOut.title"), text: WatchText.string("watch.signedOut.text"))
-                    } else if cards.isEmpty {
-                        WatchMessageView(title: WatchText.string("watch.calm.title"), text: WatchText.string("watch.calm.text"))
-                    } else {
-                        TabView {
-                            ForEach(cards) { (card: WatchCard) in
-                                WatchIncidentCard(card: card, isSending: store.sending.contains(card.id), store: store)
-                            }
-                        }
-                        .tabViewStyle(.verticalPage)
-                    }
-                } else {
+                switch store.screen {
+                case .notSynced:
                     WatchMessageView(title: WatchText.string("watch.notSynced.title"), text: WatchText.string("watch.notSynced.text"))
+                case .signedOut:
+                    WatchMessageView(title: WatchText.string("watch.signedOut.title"), text: WatchText.string("watch.signedOut.text"))
+                case .calm:
+                    WatchMessageView(title: WatchText.string("watch.calm.title"), text: WatchText.string("watch.calm.text"))
+                case .cards(let cards):
+                    TabView {
+                        ForEach(cards) { (card: WatchCard) in
+                            WatchIncidentCard(card: card, isSending: store.sending.contains(card.id), store: store)
+                        }
+                    }
+                    .tabViewStyle(.verticalPage)
                 }
             }
             .background(WatchColor.bg.ignoresSafeArea())

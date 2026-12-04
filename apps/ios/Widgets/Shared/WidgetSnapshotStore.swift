@@ -14,9 +14,25 @@ final class WidgetSnapshotStore: @unchecked Sendable {
     static let appGroupID: String = "group.dev.dozor.app"
 
     static let shared: WidgetSnapshotStore = WidgetSnapshotStore(
-        defaults: UserDefaults(suiteName: WidgetSnapshotStore.appGroupID) ?? UserDefaults.standard,
+        defaults: WidgetSnapshotStore.groupDefaults(),
         onChange: WidgetSnapshotStore.reloadWidgets
     )
+
+    /// True when this process has the App Group (the entitlement is signed in). Without it the app and the widget
+    /// extension each read their own private defaults and the widgets never see the app's data.
+    static var isAppGroupAvailable: Bool {
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) != nil
+    }
+
+    private static func groupDefaults() -> UserDefaults {
+        #if DEBUG
+        if !isAppGroupAvailable {
+            // Not fatal (the app works without widgets), but loud: the entitlement is missing from this target.
+            NSLog("Dozor widgets: App Group %@ is not available in this process; widget data is not shared.", appGroupID)
+        }
+        #endif
+        return UserDefaults(suiteName: appGroupID) ?? UserDefaults.standard
+    }
 
     enum Key {
         static let owner: String = "dozor.widget.owner"
@@ -50,7 +66,9 @@ final class WidgetSnapshotStore: @unchecked Sendable {
     // MARK: session
 
     /// Signed in as `owner` (any stable per-account string, e.g. `QueueOwner.make(targetStorage:userID:)`).
-    func startSession(owner: String) {
+    /// Returns true when the stored owner was another account or none (the old data was wiped).
+    @discardableResult
+    func startSession(owner: String) -> Bool {
         let tag: String = WidgetSnapshotStore.ownerTag(owner)
         lock.lock()
         let changed: Bool = defaults.string(forKey: Key.owner) != tag
@@ -60,6 +78,7 @@ final class WidgetSnapshotStore: @unchecked Sendable {
         }
         lock.unlock()
         if changed { onChange() }
+        return changed
     }
 
     /// Signed out or the session expired: everything goes.

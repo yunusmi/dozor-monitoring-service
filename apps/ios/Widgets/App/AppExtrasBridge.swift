@@ -26,10 +26,18 @@ final class AppExtrasBridge {
     /// `owner`: a stable per-account string, the same one the offline queue uses (`QueueOwner.make(targetStorage:userID:)`).
     func attach(store: IncidentsStore, owner: String) {
         if self.store === store && self.owner == owner { return }
+        let previousOwner: String? = self.owner
         self.store = store
         self.owner = owner
-        widgets.startSession(owner: owner)
+        // True when the stored widget owner was another account (or none): that data is wiped now.
+        let storedOwnerChanged: Bool = widgets.startSession(owner: owner)
         watch.activate()
+        if storedOwnerChanged || (previousOwner != nil && previousOwner != owner) {
+            // The watch may still show the previous account's incidents: clear them BEFORE this account accepts commands.
+            // Until the first load of this account the watch says "open Dozor on iPhone".
+            watch.setHandler(nil, signedIn: true)
+            watch.publish(WatchContext.awaiting(at: Date()))
+        }
         watch.setHandler({ [weak self] (command: WatchCommand) async -> WatchReply in
             guard let bridge: AppExtrasBridge = self else { return WatchReply(outcome: .unavailable) }
             return await bridge.handle(command)
@@ -84,7 +92,11 @@ final class AppExtrasBridge {
             )
         }
         widgets.publishIncidents(owner: owner, WidgetLogic.incidentsData(open: candidates, updatedAt: loadedAt))
-        let watchItems: [WatchIncident] = open.map { (item: Incident) -> WatchIncident in
+        watch.publish(WatchLogic.context(incidents: AppExtrasBridge.watchItems(open, store: store), updatedAt: loadedAt))
+    }
+
+    private static func watchItems(_ incidents: [Incident], store: IncidentsStore) -> [WatchIncident] {
+        return incidents.map { (item: Incident) -> WatchIncident in
             WatchIncident(
                 id: item.id,
                 number: item.number,
@@ -98,7 +110,6 @@ final class AppExtrasBridge {
                 escalateAt: item.escalateAt
             )
         }
-        watch.publish(WatchLogic.context(incidents: watchItems, updatedAt: loadedAt))
     }
 
     private static func watchState(_ status: IncidentStatus) -> WatchIncidentState {
@@ -111,9 +122,14 @@ final class AppExtrasBridge {
 
     /// "Беру" from the watch goes through the same store as the phone's button: same idempotency key, same offline queue.
     private func handle(_ command: WatchCommand) async -> WatchReply {
-        guard let store: IncidentsStore = store else { return WatchReply(outcome: .unavailable) }
+        guard let store: IncidentsStore = store, owner != nil else { return WatchReply(outcome: .unavailable) }
         switch command.kind {
         case .ack:
+            // Only an untaken incident of THIS account, as the phone shows it now (queued actions applied).
+            let current: [WatchIncident] = AppExtrasBridge.watchItems(store.displayedIncidents, store: store)
+            if let refusal: WatchOutcome = WatchLogic.ackRefusal(incidentID: command.incidentID, current: current) {
+                return WatchReply(outcome: refusal)
+            }
             let result: IncidentsStore.ActionResult = await store.perform(.ack, incidentID: command.incidentID)
             switch result {
             case .done: return WatchReply(outcome: .done)

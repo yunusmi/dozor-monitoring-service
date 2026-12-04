@@ -43,11 +43,20 @@ struct WatchContext: Codable, Equatable, Sendable {
     var openCount: Int
     /// When the phone loaded the data from the server.
     var updatedAt: Date
+    /// True right after a sign-in (or an account switch) until the first load of this account: the watch shows
+    /// "open Dozor on iPhone" instead of the previous account's incidents or a false "all quiet".
+    /// Optional so an older watch app still reads the context (it then shows an empty list).
+    var awaitingFirstLoad: Bool? = nil
 
     static let maxIncidents: Int = 8
 
     static func signedOut(at date: Date) -> WatchContext {
         return WatchContext(signedIn: false, incidents: [], openCount: 0, updatedAt: date)
+    }
+
+    /// Signed in, nothing of this account loaded yet. Sent on every owner change, before the phone accepts commands.
+    static func awaiting(at date: Date) -> WatchContext {
+        return WatchContext(signedIn: true, incidents: [], openCount: 0, updatedAt: date, awaitingFirstLoad: true)
     }
 }
 
@@ -123,6 +132,16 @@ struct WatchCard: Equatable, Identifiable, Sendable {
     var id: String { return incident.id }
 }
 
+/// What the watch root shows.
+enum WatchScreen: Equatable, Sendable {
+    /// Nothing from the phone yet, or the phone has not loaded the current account yet.
+    case notSynced
+    case signedOut
+    /// Signed in, nothing open.
+    case calm
+    case cards([WatchCard])
+}
+
 /// Pure rules of the watch screens. Order: untaken critical, untaken warning, mine, taken by others; newest first inside a group.
 enum WatchLogic {
     private static func rank(_ incident: WatchIncident) -> Int {
@@ -148,6 +167,24 @@ enum WatchLogic {
         let open: [WatchIncident] = incidents.filter { (item: WatchIncident) -> Bool in item.state != .resolved }
         let list: [WatchIncident] = Array(sorted(open).prefix(WatchContext.maxIncidents))
         return WatchContext(signedIn: true, incidents: list, openCount: open.count, updatedAt: updatedAt)
+    }
+
+    static func screen(_ context: WatchContext?, localAcks: Set<String>) -> WatchScreen {
+        guard let context: WatchContext = context else { return .notSynced }
+        if !context.signedIn { return .signedOut }
+        if context.awaitingFirstLoad == true { return .notSynced }
+        let list: [WatchCard] = cards(context, localAcks: localAcks)
+        return list.isEmpty ? .calm : .cards(list)
+    }
+
+    /// Phone side: may the watch take this incident? Nil = go ahead. The id must be one of the CURRENT account's incidents
+    /// as the phone shows them (queued actions applied) and still untaken: a command from a stale watch screen (another
+    /// account, an incident taken meanwhile) is refused instead of acting on the wrong thing.
+    static func ackRefusal(incidentID: String, current: [WatchIncident]) -> WatchOutcome? {
+        guard let incident: WatchIncident = current.first(where: { (item: WatchIncident) -> Bool in item.id == incidentID }) else {
+            return .unavailable
+        }
+        return incident.state == .triggered ? nil : .failed
     }
 
     /// Cards to show. `localAcks` are incidents taken from this watch that the next context has not confirmed yet.

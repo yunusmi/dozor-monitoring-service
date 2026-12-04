@@ -20,7 +20,8 @@
 "watch.ok" = "OK";
 "watch.notice.phoneUnreachable" = "iPhone is not reachable. Take the incident on the phone.";
 "watch.notice.queued" = "No network on iPhone: the action goes out when it is back.";
-"watch.notice.failed" = "That did not work: the incident has changed. Check on iPhone.";
+"watch.notice.failed" = "Could not take the incident. Check on iPhone.";
+"watch.notice.noReply" = "No answer from iPhone in time. The incident may already be taken: check on iPhone.";
 "watch.notice.signedOut" = "Sign in to Dozor on iPhone.";
 "watch.notice.unavailable" = "Open Dozor on iPhone and try again.";
 "watch.notice.openOnPhone" = "Open Dozor on iPhone: the app icon shows up in the app switcher.";

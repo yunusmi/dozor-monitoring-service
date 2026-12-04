@@ -62,12 +62,13 @@ enum WidgetText {
         return NSLocalizedString(key, comment: "")
     }
 
-    /// Also resolves plural rules from Localizable.stringsdict.
+    /// Also resolves plural rules from Localizable.stringsdict. Same locale as the dates: the one of the shown language.
     static func format(_ key: String, _ args: CVarArg...) -> String {
-        return String(format: NSLocalizedString(key, comment: ""), locale: Locale.current, arguments: args)
+        return String(format: NSLocalizedString(key, comment: ""), locale: locale, arguments: args)
     }
 
-    /// Locale of the language the extension actually shows (so dates match the strings).
+    /// The single locale source of the extension: the language it actually shows (its .lproj), so plural forms,
+    /// numbers and dates all match the strings even when the device region is another language.
     static var locale: Locale {
         let code: String = Bundle.main.preferredLocalizations.first ?? "ru"
         return Locale(identifier: code)

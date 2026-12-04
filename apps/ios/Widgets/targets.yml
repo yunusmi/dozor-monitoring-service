@@ -21,6 +21,9 @@ targets:
         SKIP_INSTALL: YES
         ENABLE_PREVIEWS: YES
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
 
   # Pure logic only (no host app): WidgetLogic, WidgetSnapshotStore (on a throwaway UserDefaults suite), WatchLogic, WatchCodec.
   DozorExtrasTests:

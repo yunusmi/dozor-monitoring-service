@@ -59,7 +59,7 @@ const UNSCHEDULED_SQL = `SELECT c.org_id, c.id, c.interval_s FROM checks c
 
 const SEED_SQL = `INSERT INTO check_due (org_id, check_id, due_at)
   SELECT unnest($1::uuid[]), unnest($2::uuid[]), unnest($3::timestamptz[])
-  ON CONFLICT DO NOTHING`;
+  ON CONFLICT DO NOTHING RETURNING check_id`;
 
 const ClaimedRow = z.object({
   org_id: z.string(),
@@ -158,8 +158,9 @@ export class Scheduler {
         const rows = (await query(UNSCHEDULED_SQL, [this.#seedBatch])).map((row) => Unscheduled.parse(row));
         if (rows.length === 0) return 0;
         const dues = rows.map((row) => new Date(firstDueAt(row.id, row.interval_s, now)));
-        await query(SEED_SQL, [rows.map((row) => row.org_id), rows.map((row) => row.id), dues]);
-        return rows.length;
+        const inserted = await query(SEED_SQL, [rows.map((row) => row.org_id), rows.map((row) => row.id), dues]);
+        // Only the rows this transaction inserted: another instance may have seeded the same checks at the same time.
+        return inserted.length;
       },
       { timeoutMs: this.#scopeTimeoutMs },
     );

@@ -29,7 +29,7 @@ export default defineConfig({
     fileParallelism: false,
     sequence: { concurrent: false, shuffle: false },
     testTimeout: 60_000,
-    hookTimeout: 300_000,
+    hookTimeout: 120_000,
     teardownTimeout: 30_000,
     reporters: ['default', noSkippedTests],
   },

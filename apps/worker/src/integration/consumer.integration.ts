@@ -94,6 +94,17 @@ function jobFor(company: Company, location: 'fra' | 'hel' = 'fra'): RunJob {
   };
 }
 
+/** The due row the scheduler would have made: the writer drops results of a check without one (deleted). */
+async function scheduled(company: Company): Promise<void> {
+  await app.tenant(company.orgId, async ({ query }) => {
+    await query('INSERT INTO check_due (org_id, check_id, due_at) VALUES ($1, $2, $3)', [
+      company.orgId,
+      company.checkIds[0],
+      new Date(Date.now() + 60_000),
+    ]);
+  });
+}
+
 async function publishRaw(job: RunJob, copies: number): Promise<void> {
   await withAmqp(async (model) => {
     const channel = await model.createConfirmChannel();
@@ -140,6 +151,7 @@ describe('run consumer and result writer', () => {
   it('a job delivered twice runs once and is written once', async () => {
     const company = await createCompany(app, 1);
     const job = jobFor(company);
+    await scheduled(company);
     const counting = countingRunner(500);
     const prefix = redisPrefix();
     const brokers = [broker('it-a'), broker('it-b')];
@@ -163,6 +175,7 @@ describe('run consumer and result writer', () => {
   it('a job redelivered after its consumer died between the write and the ack is not written again', async () => {
     const company = await createCompany(app, 1);
     const job = jobFor(company, 'hel');
+    await scheduled(company);
     const counting = countingRunner();
     const prefix = redisPrefix();
     const dying = broker('it-dying');

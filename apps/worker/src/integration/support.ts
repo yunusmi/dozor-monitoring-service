@@ -13,7 +13,7 @@ import {
 import { connect, type ChannelModel } from 'amqplib';
 import { Redis } from 'ioredis';
 import { Broker } from '../amqp/broker.ts';
-import { DEAD_QUEUE, DELAY_QUEUE, runQueue } from '../amqp/topology.ts';
+import { assertTopology, DEAD_QUEUE, DELAY_QUEUE, runQueue } from '../amqp/topology.ts';
 import { decodeJob, type RunJob } from '../jobs/job.ts';
 import { silentLogger } from '../logger.ts';
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
@@ -63,6 +63,8 @@ export function broker(name = 'worker-it'): Broker {
 /** Opens and closes a plain connection for inspection. */
 export async function withAmqp<T>(fn: (model: ChannelModel) => Promise<T>): Promise<T> {
   const model = await connect(AMQP_URL);
+  // A channel error without a listener is re-emitted on the connection and would end the test thread.
+  model.on('error', () => undefined);
   try {
     return await fn(model);
   } finally {
@@ -73,6 +75,7 @@ export async function withAmqp<T>(fn: (model: ChannelModel) => Promise<T>): Prom
 export async function purgeQueues(): Promise<void> {
   await withAmqp(async (model) => {
     const channel = await model.createChannel();
+    await assertTopology(channel);
     for (const queue of [...CLOUD_REGIONS.map(runQueue), DELAY_QUEUE, DEAD_QUEUE]) {
       await channel.purgeQueue(queue).catch(() => undefined);
     }

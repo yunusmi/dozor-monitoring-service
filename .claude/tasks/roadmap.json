@@ -1505,7 +1505,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
@@ -1516,7 +1516,10 @@
         "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**",
         "membership removal, role change and environment-scope change call realtime.accessChanged(hook, orgId, userId) after commit (T-056 gateway; see apps/api/src/modules/ws/README.md)"
       ],
-      "evidence": [],
+      "evidence": [
+        "b847ad4,e3085ef,c945ea8,97f93e1 (main merged); lint/typecheck green; orgs 35/35; integration 21/21 on dozor_t031; check-diff OK 14 files; follow-ups in T-158",
+        "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5201,13 +5204,15 @@
         "apps/api/build/**",
         "apps/api/esbuild.config.*"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
         "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
         "a test or build check fails when a module directory is missing from the bundle"
       ],
-      "evidence": [],
+      "evidence": [
+        "1a2a4e6; api 71/71 incl. 3 bundle tests; lint/typecheck green; node dist/main.cjs answers 404 JSON with a fixture module; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5334,7 +5339,8 @@
         "apps/api/src/app/modules.test.ts",
         "apps/api/src/app/http.test.ts",
         "apps/api/src/main.ts",
-        "apps/api/test/**"
+        "apps/api/test/**",
+        "apps/api/src/app/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -5345,7 +5351,8 @@
         "the integration config also collects apps/api/src/modules/**/*.integration.ts so module tasks can add database tests",
         "lint, typecheck, unit and integration suites green",
         "optional from T-150: the pipeline re-reads an api_token creator membership inside the request transaction (closes the gap between authentication and the request)",
-        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)"
+        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)",
+        "apps/api/src/app/README.md drops the known gap \"bundle cannot discover modules\" (solved by T-143) and the stale bootstrap.ts message; if discoverModules changes shape, keep the T-143 generated stand-in in apps/api/build/bundle.mjs in step"
       ],
       "evidence": [],
       "review": null,
@@ -5478,12 +5485,14 @@
       "owns": [
         "packages/crypto/src/password/password.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "password.test.ts:140 checks the error message and its own fields, not the stack, so a path containing the secret digits cannot fail it; the test still fails if the secret leaks into the message",
         "pnpm --filter @dozor/crypto test green from a worktree whose path contains 12"
       ],
-      "evidence": [],
+      "evidence": [
+        "43c8216; crypto 1430/1430, lint/typecheck green; check-diff OK 1 file"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5521,7 +5530,7 @@
       "id": "T-157",
       "phase": 1,
       "priority": "P2",
-      "title": "Database: escalation policies get repeat_pause_min and version (found during T-124)",
+      "title": "Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124)",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -5529,13 +5538,52 @@
         "T-124"
       ],
       "owns": [
-        "packages/database/migrations/0003-03-policy-pause.cjs",
-        "packages/database/src/models/ops/**"
+        "packages/contracts/src/policies/**",
+        "packages/core/src/oncall/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "reversible migration: escalation policy table gets repeat_pause_min int NOT NULL DEFAULT 15 CHECK 0..1440 and version int NOT NULL DEFAULT 0 (skip any column T-023 already has)",
-        "model fields and integration test; up, down, up on a slot (database-migration skill)"
+        "T-023 already stores repeat_pause_min (0..1440, default 15) and version (>=1, default 1); the contract Policy.version (min 0) and core follow the database (min 1), or a reasoned alternative is recorded in DECISIONS",
+        "tests in contracts and core"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-158",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-031",
+        "T-030",
+        "T-147",
+        "T-056",
+        "T-151"
+      ],
+      "owns": [
+        "packages/contracts/src/orgs/**",
+        "apps/api/src/modules/orgs/**",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "contracts get GET /orgs/{org}/invites, POST .../invites/{id}/resend, DELETE .../invites/{id}; the API implements them; the web team screen (T-065) works against them",
+        "InviteRequest may name teams (Q-62 answer 9)",
+        "POST /invites/{token}/accept is bound using T-030 account creation and session issue (cookie or mobile tokens); accepting as an existing signed-in account is supported",
+        "invite mail goes through the outbox or the mailer port instead of 503",
+        "core gets org.leave (viewer, any reach) so a limited member may leave (Q-39 16)",
+        "the members list for limited members follows Q-57 when answered",
+        "ACCESS_CHANGES is provided by REALTIME once T-056 is merged",
+        "invite accept racing the sender leaving can deadlock (409, safe); note it in the accept binding (T-031 review)",
+        "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)"
       ],
       "evidence": [],
       "review": null,

@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DAY,
+  DEFAULT_REPEAT_PAUSE_MIN,
+  MAX_ADMINS,
   MAX_DELAY_MIN,
   MAX_LEVELS,
   MAX_MEMBERS,
@@ -322,8 +324,8 @@ test('targets resolve to explicit "nobody" results, or page every member when th
   ]);
   const all = resolveTargets([{ type: 'schedule', scheduleId: 'v', layer: 'primary' }], t0, { ...c, onNobody: 'notify_members' });
   assert.deepEqual(all.recipients, [
-    { type: 'user', userId: 'p1', via: { scheduleId: 'v', layer: 'primary' }, muted: false },
-    { type: 'user', userId: 'p2', via: { scheduleId: 'v', layer: 'primary' }, muted: false },
+    { type: 'user', userId: 'p1', via: { scheduleId: 'v', layer: 'primary' }, muted: false, fallback: { to: 'members', reason: 'all_on_vacation' } },
+    { type: 'user', userId: 'p2', via: { scheduleId: 'v', layer: 'primary' }, muted: false, fallback: { to: 'members', reason: 'all_on_vacation' } },
   ]);
 });
 
@@ -512,6 +514,124 @@ test('notify_members pages at most the members two full layers may have, and say
   assert.deepEqual(run(2 * MAX_MEMBERS).warnings, []);
 });
 
+// ---- Q-40: nobody on call -> the company admins
+
+const adminsCtx: ResolveContext = { ...ctx, onNobody: 'notify_admins', admins: ['boss', 'cto'] };
+const toAdmins = (userId: string, scheduleId: string, layer: 'primary' | 'secondary', reason: string) => ({ type: 'user', userId, via: { scheduleId, layer }, muted: false, fallback: { to: 'admins', reason } });
+
+test('Q-40: notify_admins pages the company admins where nobody is on call, with the reason, and only there', () => {
+  const empty: Schedule = { ...schedule, layers: [] };
+  const vac: Schedule = { ...schedule, vacations: [{ userId: 'p1', startsAt: 0, endsAt: at(1e6) }, { userId: 'p2', startsAt: 0, endsAt: at(1e6) }] };
+  const c: ResolveContext = { ...adminsCtx, schedules: { s1: schedule, e: empty, v: vac } };
+  const r = resolveTargets(
+    [
+      { type: 'schedule', scheduleId: 's1', layer: 'primary' },
+      { type: 'schedule', scheduleId: 'v', layer: 'primary' },
+      { type: 'schedule', scheduleId: 'e', layer: 'secondary' },
+      { type: 'channel', channelId: 'c' },
+    ],
+    t0,
+    c,
+  );
+  // the on-call person of s1 is paged as usual; the admins once, for the first schedule without anybody (duplicates collapse)
+  assert.deepEqual(r.recipients, [
+    { type: 'user', userId: 'p1', via: { scheduleId: 's1', layer: 'primary' }, muted: false },
+    toAdmins('boss', 'v', 'primary', 'all_on_vacation'),
+    toAdmins('cto', 'v', 'primary', 'all_on_vacation'),
+    { type: 'channel', channelId: 'c' },
+  ]);
+  assert.deepEqual(r.warnings, []);
+  // the same targets under 'skip' keep the explicit nobody entries
+  assert.deepEqual(
+    resolveTargets([{ type: 'schedule', scheduleId: 'v', layer: 'primary' }], t0, { ...c, onNobody: 'skip' }).recipients,
+    [{ type: 'nobody', scheduleId: 'v', layer: 'primary', reason: 'all_on_vacation' }],
+  );
+  // a schedule that is gone has nobody on call either
+  assert.deepEqual(resolveTargets([{ type: 'schedule', scheduleId: 'gone', layer: 'secondary' }], t0, c).recipients, [
+    toAdmins('boss', 'gone', 'secondary', 'unknown_schedule'),
+    toAdmins('cto', 'gone', 'secondary', 'unknown_schedule'),
+  ]);
+});
+
+test('Q-40: notify_admins without admins leaves the explicit nobody; a missing list is a caller bug; bad and repeated ids are skipped', () => {
+  const target = [{ type: 'schedule', scheduleId: 's1', layer: 'secondary' }] as const;
+  const nobody = { type: 'nobody', scheduleId: 's1', layer: 'secondary', reason: 'no_layer' };
+  assert.deepEqual(resolveTargets(target, t0, { ...adminsCtx, admins: [] }).recipients, [nobody]);
+  assert.deepEqual(resolveTargets(target, t0, { ...adminsCtx, admins: ['', ''] }).recipients, [nobody]);
+  const odd: unknown[] = ['boss', '', 7, null, 'boss', 'cto'];
+  assert.deepEqual(
+    resolveTargets(target, t0, { ...adminsCtx, admins: odd as string[] }).recipients.map((x) => (x.type === 'user' ? x.userId : x.type)),
+    ['boss', 'cto'],
+  );
+  const withoutAdmins: ResolveContext = { schedules: adminsCtx.schedules, severity: adminsCtx.severity, onNobody: 'notify_admins' };
+  for (const broken of [withoutAdmins, { ...adminsCtx, admins: 'boss' as unknown as string[] }, { ...adminsCtx, admins: null as unknown as string[] }]) {
+    assert.throws(() => resolveTargets(target, t0, broken), { name: 'OnCallError', code: 'bad_option', field: 'admins' });
+    assert.throws(() => simulate(policy, t0, opts, broken), { name: 'OnCallError', code: 'bad_option', field: 'admins' });
+    assert.throws(() => policyWarnings(policy, t0, broken), { name: 'OnCallError', code: 'bad_option', field: 'admins' });
+  }
+  // the other modes do not need the list
+  assert.doesNotThrow(() => resolveTargets(target, t0, { ...withoutAdmins, onNobody: 'notify_members' }));
+});
+
+test('Q-40: at most MAX_ADMINS admins are paged, and the cut is reported once per resolution', () => {
+  const many = Array.from({ length: MAX_ADMINS + 5 }, (_, i) => `a${i}`);
+  const targets = [
+    { type: 'schedule', scheduleId: 's1', layer: 'secondary' },
+    { type: 'schedule', scheduleId: 'gone', layer: 'primary' },
+  ] as const;
+  const cut = resolveTargets(targets, t0, { ...adminsCtx, admins: many });
+  assert.equal(cut.recipients.length, MAX_ADMINS);
+  assert.deepEqual(cut.warnings, [{ code: 'admins_truncated' }]);
+  const exact = resolveTargets(targets, t0, { ...adminsCtx, admins: many.slice(0, MAX_ADMINS) });
+  assert.equal(exact.recipients.length, MAX_ADMINS);
+  assert.deepEqual(exact.warnings, []);
+  assert.equal(MAX_ADMINS, 2 * MAX_MEMBERS);
+});
+
+test('Q-40: a direct route to an admin is shown over the fallback, unless a restriction mutes it', () => {
+  const noReserve = [{ type: 'schedule', scheduleId: 's1', layer: 'secondary' }] as const;
+  const p1 = [{ type: 'schedule', scheduleId: 's1', layer: 'primary' }] as const;
+  const c: ResolveContext = { ...adminsCtx, admins: ['p1'] };
+  const direct = { type: 'user', userId: 'p1', via: { scheduleId: 's1', layer: 'primary' }, muted: false };
+  // fallback first, then the direct route: the direct one is shown
+  assert.deepEqual(resolveTargets([...noReserve, ...p1], t0 - MINUTE, c).recipients, [direct]);
+  // direct first, then the fallback: still the direct one
+  assert.deepEqual(resolveTargets([...p1, ...noReserve], t0 - MINUTE, c).recipients, [direct]);
+  // 12:05 a warning is muted on the primary layer (critical-only window): the person is paged through the fallback, either order
+  const warn: ResolveContext = { ...c, severity: 'warning' };
+  const viaFallback = toAdmins('p1', 's1', 'secondary', 'no_layer');
+  assert.deepEqual(resolveTargets([...p1, ...noReserve], at(5), warn).recipients, [viaFallback]);
+  assert.deepEqual(resolveTargets([...noReserve, ...p1], at(5), warn).recipients, [viaFallback]);
+  // a direct unmuted user target beats a fallback as well
+  assert.deepEqual(resolveTargets([...noReserve, { type: 'user', userId: 'p1' }], at(5), warn).recipients, [{ type: 'user', userId: 'p1', via: null, muted: false }]);
+});
+
+test('Q-40: simulate shows the admins on the rows where nobody is on call', () => {
+  const reserveless: Schedule = { ...schedule, layers: [{ kind: 'primary', rotationDays: 7, members: ['ann'], offsetDays: 0 }] };
+  const c: ResolveContext = { ...adminsCtx, schedules: { s1: reserveless } };
+  const sim = simulate(twoLevels, t0, opts, c);
+  assert.equal(sim.rows.length, 6);
+  for (const row of sim.rows) {
+    if (row.level === 1) assert.deepEqual(row.recipients, [{ type: 'user', userId: 'ann', via: { scheduleId: 's1', layer: 'primary' }, muted: false }]);
+    if (row.level === 2) assert.deepEqual(row.recipients, [{ type: 'user', userId: 'lead', via: null, muted: false }]);
+    if (row.level === 3) assert.deepEqual(row.recipients, [toAdmins('boss', 's1', 'secondary', 'no_layer'), toAdmins('cto', 's1', 'secondary', 'no_layer')]);
+  }
+  // the same simulation under 'skip' shows the explicit nobody on those rows
+  const skipped = simulate(twoLevels, t0, opts, { ...c, onNobody: 'skip' });
+  assert.deepEqual(skipped.rows.filter((r) => r.level === 3).map((r) => r.recipients), [
+    [{ type: 'nobody', scheduleId: 's1', layer: 'secondary', reason: 'no_layer' }],
+    [{ type: 'nobody', scheduleId: 's1', layer: 'secondary', reason: 'no_layer' }],
+  ]);
+  // the admins are not "primary equals reserve": only real on-call assignments count
+  assert.deepEqual(simulate(twoLevels, t0, opts, { ...c, admins: ['ann'] }).warnings, []);
+});
+
+test('Q-19: the default pause of a new policy is 15 minutes, inside the allowed range', () => {
+  assert.equal(DEFAULT_REPEAT_PAUSE_MIN, 15);
+  assert.ok(DEFAULT_REPEAT_PAUSE_MIN >= 0 && DEFAULT_REPEAT_PAUSE_MIN <= MAX_REPEAT_PAUSE_MIN);
+  assert.equal(buildPlan({ ...policy, repeatTimes: 1 }, t0, { repeatPauseMin: DEFAULT_REPEAT_PAUSE_MIN })[3]?.at, at(5 + 10 + 15));
+});
+
 const twoLevels: Policy = {
   id: 'r2',
   version: 1,
@@ -562,7 +682,7 @@ test('I11: where the schedule forbids it, the reserve level is an explicit nobod
   assert.deepEqual(sim.rows[2]?.recipients, [{ type: 'nobody', scheduleId: 's1', layer: 'secondary', reason: 'same_as_primary' }]);
   assert.deepEqual(sim.warnings, []);
   const all = simulate(twoLevels, t0, opts, { ...ctx, onNobody: 'notify_members', schedules: { s1: same } });
-  assert.deepEqual(all.rows[2]?.recipients, [{ type: 'user', userId: 'ann', via: { scheduleId: 's1', layer: 'secondary' }, muted: false }]);
+  assert.deepEqual(all.rows[2]?.recipients, [{ type: 'user', userId: 'ann', via: { scheduleId: 's1', layer: 'secondary' }, muted: false, fallback: { to: 'members', reason: 'same_as_primary' } }]);
 });
 
 test('the largest policy that is allowed can be planned', () => {

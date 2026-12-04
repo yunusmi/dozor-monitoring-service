@@ -371,9 +371,9 @@ test('Q-51: seeing a part gives no right to change, and a change needs the envir
 });
 
 // What an action does with the transitions of an object (T-108): `create` and `mark` need a new object, the others one on both
-// sides. A test runs a stored check (T-129): it neither creates nor deletes one.
+// sides. A test runs an unsaved draft (T-129 review I1): it is shaped as a creation, never with a stored object before it.
 const FLOW: Record<string, 'any' | 'create' | 'update'> = {
-  'services.manage': 'any', 'checks.manage': 'any', 'checks.test': 'update', 'rules.manage': 'any', 'incidents.create': 'create',
+  'services.manage': 'any', 'checks.manage': 'any', 'checks.test': 'create', 'rules.manage': 'any', 'incidents.create': 'create',
   'incidents.ack': 'update', 'incidents.escalate': 'update', 'incidents.resolve': 'update', 'incidents.note': 'update',
   'postmortems.manage': 'update', 'deploys.mark': 'create',
 };
@@ -661,7 +661,7 @@ const TRANSITIONS: Record<string, readonly boolean[]> = {
   'incidents.create': [true, false, false, false], 'deploys.mark': [true, false, false, false],
   'incidents.ack': [false, true, false, false], 'incidents.escalate': [false, true, false, false], 'incidents.resolve': [false, true, false, false],
   'incidents.note': [false, true, false, false], 'postmortems.manage': [false, true, false, false],
-  'services.manage': [true, true, true, false], 'checks.manage': [true, true, true, false], 'checks.test': [false, true, false, false], 'rules.manage': [true, true, true, false],
+  'services.manage': [true, true, true, false], 'checks.manage': [true, true, true, false], 'checks.test': [true, false, false, false], 'rules.manage': [true, true, true, false],
 };
 
 test('T-108: a transition table per action, exactly', () => {
@@ -673,13 +673,36 @@ test('T-108: a transition table per action, exactly', () => {
   }
 });
 
-test('T-129: checks.test runs a stored check: it neither creates one nor deletes one', () => {
-  const stored = check(['dev'], ['dev']);
-  for (const subject of [all('owner'), all('engineer'), limited('engineer', ['dev'])]) {
-    assert.equal(canChange(subject, 'checks.test', { before: stored, after: stored }), true);
-    assert.equal(canChange(subject, 'checks.test', { before: 'new', after: stored }), false);
-    assert.equal(canChange(subject, 'checks.test', { before: stored, after: 'deleted' }), false);
+test('T-129 I1: checks.test runs an unsaved draft: new -> draft only, every environment in the company and the service', () => {
+  const token: TokenSubject = { scopes: ['checks:write'], envScope: null, expiresAt: null };
+  // A person and a token of an unlimited admin are asked the same.
+  const asks = (who: Subject, change: ObjectChange): boolean[] => [canChange(who, 'checks.test', change), tokenCanChange(token, 'checks:write', 'checks.test', 0, change, who)];
+  const admin = all('admin');
+  // Inside the company: a draft of a stored service, a wizard draft without a service yet (serviceEnvIds = [env_id]),
+  // and a stored check tested the same way.
+  for (const draft of [check(['dev'], ['dev', 'prod']), check(['dev'], ['dev']), check(['prod'], ['prod'])]) {
+    assert.deepEqual(asks(admin, { before: 'new', after: draft }), [true, true], JSON.stringify(draft));
   }
+  // The env_id of another company: refused also without a limit (cross-tenant run through the agent of that company).
+  for (const draft of [check(['foreign'], ['foreign']), check(['foreign'], ['dev', 'foreign']), check(['dev'], ['dev', 'foreign']), check(['dev', 'foreign'], ['dev', 'foreign']), check(null, ['foreign'])]) {
+    assert.deepEqual(asks(admin, { before: 'new', after: draft }), [false, false], JSON.stringify(draft));
+    // The draft passed on both sides would make its environments "known": a stored `before` is refused, whatever it is.
+    assert.deepEqual(asks(admin, { before: draft, after: draft }), [false, false], JSON.stringify(draft));
+  }
+  // An environment the service is not in (T1).
+  assert.deepEqual(asks(admin, { before: 'new', after: check(['prod'], ['dev']) }), [false, false]);
+  const stored = check(['dev'], ['dev']);
+  for (const who of [all('owner'), admin, all('engineer'), limited('engineer', ['dev'])]) {
+    assert.deepEqual(asks(who, { before: 'new', after: stored }), [true, true], JSON.stringify(who));
+    for (const change of [{ before: stored, after: stored }, { before: stored, after: check(['dev'], ['dev', 'prod']) }, { before: stored, after: 'deleted' }, { before: 'new', after: 'deleted' }] as ObjectChange[]) {
+      assert.deepEqual(asks(who, change), [false, false], `${JSON.stringify(who)} ${JSON.stringify(change)}`);
+    }
+  }
+  // A limited subject tests only in its environments.
+  const dev = limited('engineer', ['dev']);
+  assert.deepEqual(asks(dev, { before: 'new', after: check(['prod'], ['prod']) }), [false, false]);
+  assert.deepEqual(asks(dev, { before: 'new', after: check(['dev'], ['dev', 'prod']) }), [true, true]);
+  assert.deepEqual(asks(all('viewer'), { before: 'new', after: stored }), [false, false]);
 });
 
 test('T-108: an incident has an environment list of its own, it does not take that of the service', () => {
@@ -1226,12 +1249,33 @@ test('T-129: an incident token deletes no incident, a deploy token rewrites no d
   for (const change of [{ before: marked, after: marked }, { before: marked, after: deploy(['prod'], ['prod']) }, { before: marked, after: 'deleted' }, { before: 'new', after: 'deleted' }] as ObjectChange[]) {
     assert.equal(tokenCanChange(deploys, 'deploys:write', 'deploys.mark', 0, change, admin), false, JSON.stringify(change));
   }
-  // A test through a token runs a stored check, as checks.test of a person does.
+  // A test through a token runs a draft, as checks.test of a person does: new -> draft, nothing stored before it, no deletion.
   const checks: TokenSubject = { scopes: ['checks:write'], envScope: null, expiresAt: null };
   const probe = check(['dev'], ['dev']);
-  assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: probe, after: probe }, admin), true);
-  assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: 'new', after: probe }, admin), false);
+  assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: 'new', after: probe }, admin), true);
+  assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: probe, after: probe }, admin), false);
   assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: probe, after: 'deleted' }, admin), false);
+});
+
+test('T-129 M1: whoever keeps a write scope of a token may do every action of its kind in person', () => {
+  // The minimum role of a scope is never below that of an action of its kind: otherwise a token would do what its creator
+  // may not, and only the role check inside tokenCanChange would stop it.
+  const t: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope: null, expiresAt: null };
+  let pairs = 0;
+  for (const scope of TOKEN_SCOPES) {
+    const kind = TOKEN_CHANGES[scope];
+    if (kind === null) continue;
+    const actions = IN_ENVIRONMENTS.filter((action) => KIND_OF[action] === kind);
+    assert.ok(actions.length > 0, scope);
+    for (const role of ROLES) {
+      if (!tokenRights(t, all(role)).scopes.includes(scope)) continue;
+      for (const action of actions) {
+        assert.equal(can(all(role), action, { envIds: ['dev'] }), true, `${role} keeps ${scope} but may not ${action}`);
+        pairs++;
+      }
+    }
+  }
+  assert.ok(pairs >= 30, String(pairs));
 });
 
 test('T-129: deny by default: an action without a row, of another group or not an action at all', () => {

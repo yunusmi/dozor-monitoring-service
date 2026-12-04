@@ -409,8 +409,14 @@ const ACTION_KIND: Readonly<Record<EnvironmentAction, ObjectKind>> = {
 const ACTION_FLOW: Readonly<Record<EnvironmentAction, Flow>> = {
   'services.manage': 'any',
   'checks.manage': 'any',
-  // A test runs a stored check: it neither creates nor deletes one (T-108 review).
-  'checks.test': 'update',
+  // POST /checks/test runs an unsaved draft once (T-129 review I1): create-shaped, so the API passes
+  // `{ before: 'new', after: draft }` and every environment of the draft is checked against the company (T2) and its service
+  // (T1). Never the draft on both sides: a `before` makes its environments "known" and skips the company check (a foreign
+  // env_id would run through the agent of another company). A stored `before` and a deletion are refused. The draft is
+  // `{ kind: 'check', envIds: [env_id], serviceEnvIds }`: the stored environments of its service, read from the database in
+  // the company of the request; for a wizard draft whose service does not exist yet, `[env_id]`. A stored check is tested
+  // the same way, as `{ before: 'new', after: stored }` with `envIds: [env_id]`.
+  'checks.test': 'create',
   'rules.manage': 'any',
   'incidents.create': 'create',
   'incidents.ack': 'update',

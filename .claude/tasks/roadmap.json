@@ -4864,7 +4864,8 @@
         "apps/web/src/features/audit/**",
         "apps/web/src/features/company/**",
         "apps/web/src/features/deploys/**",
-        "apps/web/src/features/states/**"
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/status/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

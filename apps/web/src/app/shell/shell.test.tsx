@@ -261,6 +261,9 @@ describe('sticky bottom slot for incident actions (W4)', () => {
     expect(group.className).toContain('dz-bottom-actions');
     expect(group.closest('.app-bottom-slot')).not.toBeNull();
     expect(group.closest('main')).toBeNull();
+    // landmark outside <main>: axe `region` rule
+    expect(group.closest('aside')?.getAttribute('aria-label')).toBe('Действия');
+    expect(screen.getByRole('complementary', { name: 'Действия' })).toBe(group.closest('.app-bottom-slot'));
     expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Статус', 'Счётчик 0']);
   });
 

@@ -298,6 +298,60 @@ describe('S3 a service and its tabs', () => {
   });
 });
 
+describe('S3 links to the other screens of the service', () => {
+  const id = GATEWAY.id;
+  const hrefOf = (name: string): string | null => screen.getByRole('link', { name }).getAttribute('href');
+
+  it('links to metrics, deploys and heartbeat in the order of the screen map, with the service id', async () => {
+    await renderServices(make(), { role: 'viewer' }, `/probe/${id}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    const nav = screen.getByRole('navigation', { name: 'Связанные разделы сервиса' });
+    expect(within(nav).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Метрики', `/services/${id}/metrics`],
+      ['Деплои', `/services/${id}/deploys`],
+      ['Heartbeat', `/services/${id}/heartbeat`],
+    ]);
+  });
+
+  it('has English messages', async () => {
+    await renderServices(make(), { role: 'viewer', locale: 'en' }, `/probe/${id}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    expect(hrefOf('Metrics')).toBe(`/services/${id}/metrics`);
+    expect(hrefOf('Deploys')).toBe(`/services/${id}/deploys`);
+    expect(hrefOf('Heartbeat')).toBe(`/services/${id}/heartbeat`);
+  });
+
+  it.each(['owner', 'admin', 'engineer'])('%s may add an endpoint: the link goes to the check form', async (role) => {
+    await renderServices(make(), { role }, `/probe/${id}`);
+    await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(hrefOf('Добавить эндпоинт')).toBe(`/services/${id}/checks/new`);
+  });
+
+  it('a viewer sees the table but no add-endpoint link', async () => {
+    await renderServices(make(), { role: 'viewer' }, `/probe/${id}`);
+    await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(screen.queryByRole('link', { name: 'Добавить эндпоинт' })).toBeNull();
+  });
+
+  it('a limited engineer who does not cover every environment of the service gets no add-endpoint link (Q-51)', async () => {
+    await renderServices(make(), { role: 'engineer', unrestrictedScope: false, environments: [{ id: PROD.id, key: 'production', name: 'production' }] }, `/probe/${id}`);
+    await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(screen.queryByRole('link', { name: 'Добавить эндпоинт' })).toBeNull();
+  });
+
+  it('a limited engineer who covers all environments of the service gets the link', async () => {
+    await renderServices(make(), { role: 'engineer', unrestrictedScope: false, environments: [{ id: PROD.id, key: 'production', name: 'production' }, { id: STAGE.id, key: 'staging', name: 'staging' }] }, `/probe/${id}`);
+    await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(hrefOf('Добавить эндпоинт')).toBe(`/services/${id}/checks/new`);
+  });
+
+  it('the add-endpoint link is also there when there are no endpoints yet, and in English', async () => {
+    await renderServices(make({ checks: { [id]: [] } }), { role: 'engineer', locale: 'en' }, `/probe/${id}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    expect((await screen.findByRole('link', { name: 'Add endpoint' })).getAttribute('href')).toBe(`/services/${id}/checks/new`);
+  });
+});
+
 describe('S5 the wizard', () => {
   async function openWizard(member: Member = OWNER, options: FakeOptions = {}) {
     const source = make(options);
@@ -363,6 +417,27 @@ describe('S5 the wizard', () => {
     type(nameBox(), 'push');
     submit();
     await vi.waitFor(() => { expect(source.calls.creates).toHaveLength(1); });
+  });
+
+  it('live check: no probe right after typing, none one ms early, exactly one at the delay', async () => {
+    const { source } = await openWizard();
+    probeClock();
+    type(addr('production'), 'push.padelapp.club');
+    expect(source.calls.probes).toHaveLength(0);
+    await elapse(PROBE_DELAY_MS - 1);
+    expect(source.calls.probes).toHaveLength(0);
+    await elapse(1);
+    expect(source.calls.probes).toHaveLength(1);
+    await shown('доступен · 24 мс');
+    expect(source.calls.probes).toHaveLength(1);
+  });
+
+  it('live check: an internal address is not probed even after the full delay', async () => {
+    const { source } = await openWizard();
+    probeClock();
+    type(addr('production'), 'db.internal:5432');
+    await elapse(PROBE_DELAY_MS);
+    expect(source.calls.probes).toHaveLength(0);
   });
 
   it('live check: typing does not fire a probe per key', async () => {

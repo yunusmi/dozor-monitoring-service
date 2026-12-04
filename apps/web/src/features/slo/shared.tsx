@@ -29,9 +29,9 @@ const PAGE_LIMIT = 100;
 
 /**
  * Reads a cursor list of the API (`{items, next_cursor}`, packages/contracts/common/pagination). A row that does not read is
- * dropped; an answer that is not a page is an error. At most MAX_PAGES pages: a longer list is cut (the server paginates).
+ * dropped; an answer that is not a page is an error. At most MAX_PAGES pages: a longer list is cut (the server paginates) and `onCapped` is told.
  */
-export async function readPages<T>(api: Api, path: string, signal: AbortSignal, item: (raw: unknown) => T | null, query: Readonly<Record<string, string | number>> = {}): Promise<T[]> {
+export async function readPages<T>(api: Api, path: string, signal: AbortSignal, item: (raw: unknown) => T | null, query: Readonly<Record<string, string | number>> = {}, onCapped?: () => void): Promise<T[]> {
   const rows: T[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -49,22 +49,33 @@ export async function readPages<T>(api: Api, path: string, signal: AbortSignal, 
       if (row !== null) rows.push(row);
     }
     if (got.next === null) break;
+    if (page === MAX_PAGES - 1) onCapped?.();
     cursor = got.next;
   }
   return rows;
 }
 
-/** Runs `fn` over `items` with at most `limit` calls in flight; the results keep the order of the items. The first failure rejects. */
+/**
+ * Runs `fn` over `items` with at most `limit` calls in flight (a limit below 1 is read as 1); the results keep the order of the items.
+ * The first failure rejects, and no new call is started after it (those already in flight finish, their results are dropped).
+ */
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
+  const width = Number.isNaN(limit) ? 1 : Math.max(1, Math.min(items.length, Math.floor(limit)));
   let next = 0;
+  let failed = false;
   const worker = async (): Promise<void> => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i] as T);
+      try {
+        out[i] = await fn(items[i] as T);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, worker));
   return out;
 }
 

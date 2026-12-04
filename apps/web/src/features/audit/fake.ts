@@ -1,5 +1,6 @@
 import type { AuditFilters, AuditItem, AuditMember, AuditPageData, AuditSource } from './source';
 import { PAGE_SIZE } from './source';
+import { demoEnv } from '../../app/session/fake';
 
 export interface FakeAudit extends AuditSource {
   readonly calls: { filters: AuditFilters; cursor: string | null }[];
@@ -21,9 +22,9 @@ const ago = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOSt
 export const U_YOU = uuid(1);
 export const U_ALEX = uuid(2);
 export const U_GONE = uuid(99);
-/** The ids of the environments of the demo session (app/session/fake.ts). */
-export const ENV_PROD = 'e-prod';
-export const ENV_STAGING = 'e-stage';
+/** The ids come from the demo session (app/session/fake.ts), the one source. */
+export const ENV_PROD = demoEnv('production');
+export const ENV_STAGING = demoEnv('staging');
 
 const member = (id: string, name: string, role: string): AuditMember => ({ user_id: id, email: `${name.length}@padelapp.club`, name, role, env_scope: null, teams: [] });
 export const SAMPLE_MEMBERS: readonly AuditMember[] = [member(U_YOU, 'Вы', 'owner'), member(U_ALEX, 'Алексей Кузнецов', 'admin')];

@@ -1,5 +1,6 @@
 import { ApiError } from '../../app/public';
 import type { DeployMark, DeployRow, MetricPoint, MetricsRange, MetricsSnapshot, ServiceOpsSource } from './source';
+import { FAKE_SNAPSHOT } from '../../app/session/fake';
 
 export interface FakeServiceOps extends ServiceOpsSource {
   readonly calls: string[];
@@ -44,12 +45,21 @@ export function sampleMetrics(range: MetricsRange = '24h'): MetricsSnapshot {
   };
 }
 
+/** The ids come from the demo session (app/session/fake.ts), the one source: its first company's production and staging. */
+function demoEnv(key: string): string {
+  const env = FAKE_SNAPSHOT.companies[0]?.environments.find((e) => e.key === key);
+  if (env === undefined) throw new Error(`the demo session has no ${key} environment`);
+  return env.id;
+}
+export const ENV_PROD = demoEnv('production');
+export const ENV_STAGING = demoEnv('staging');
+
 export const SAMPLE_DEPLOYS: readonly DeployRow[] = [
-  { id: 'd-5', envId: 'e-prod', version: '1.4.2', deployedBy: 'GitLab CI · Аня К.', source: 'ci', atMs: FAKE_NOW - 2 * H, message: 'push: батчинг отправки в FCM', firstIncident: { title: 'INC-147 · /push-api/health → 503', afterS: 120 * 60 } },
-  { id: 'd-4', envId: 'e-prod', version: '1.4.1', deployedBy: 'GitLab CI', source: 'ci', atMs: FAKE_NOW - 26 * H, message: 'fix: таймаут notifications-api', firstIncident: null },
-  { id: 'd-3', envId: 'e-prod', version: '1.4.0', deployedBy: 'GitLab CI', source: 'ci', atMs: FAKE_NOW - 6 * 24 * H, message: 'новый роутинг /api/v1', firstIncident: { title: 'INC-144', afterS: 240 } },
-  { id: 'd-2', envId: 'e-prod', version: '1.3.9', deployedBy: 'Михаил О.', source: 'manual', atMs: FAKE_NOW - 9 * 24 * H, message: 'обновление зависимостей', firstIncident: null },
-  { id: 'd-1', envId: 'e-stage', version: '1.5.0-rc1', deployedBy: 'GitLab CI', source: 'ci', atMs: FAKE_NOW - 3 * H, message: null, firstIncident: undefined },
+  { id: 'd-5', envId: ENV_PROD, version: '1.4.2', deployedBy: 'GitLab CI · Аня К.', source: 'ci', atMs: FAKE_NOW - 2 * H, message: 'push: батчинг отправки в FCM', firstIncident: { title: 'INC-147 · /push-api/health → 503', afterS: 120 * 60 } },
+  { id: 'd-4', envId: ENV_PROD, version: '1.4.1', deployedBy: 'GitLab CI', source: 'ci', atMs: FAKE_NOW - 26 * H, message: 'fix: таймаут notifications-api', firstIncident: null },
+  { id: 'd-3', envId: ENV_PROD, version: '1.4.0', deployedBy: 'GitLab CI', source: 'ci', atMs: FAKE_NOW - 6 * 24 * H, message: 'новый роутинг /api/v1', firstIncident: { title: 'INC-144', afterS: 240 } },
+  { id: 'd-2', envId: ENV_PROD, version: '1.3.9', deployedBy: 'Михаил О.', source: 'manual', atMs: FAKE_NOW - 9 * 24 * H, message: 'обновление зависимостей', firstIncident: null },
+  { id: 'd-1', envId: ENV_STAGING, version: '1.5.0-rc1', deployedBy: 'GitLab CI', source: 'ci', atMs: FAKE_NOW - 3 * H, message: null, firstIncident: undefined },
 ];
 
 /** Stand-in for the missing API (tests, demo mode). */

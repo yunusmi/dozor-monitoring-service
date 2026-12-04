@@ -46,7 +46,7 @@ export const Policy = z.object({
    * Bumped by the server on every change of the policy. An open incident keeps the copy of the version it started with
    * (Q-56 A); the version tells that copy from the live policy.
    */
-  version: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+  version: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
   name: Name,
   repeat_times: repeatTimes,
   /** Minutes between the last step of a cycle and the first step of the repeat (Q-19). */

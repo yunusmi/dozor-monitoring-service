@@ -4688,7 +4688,7 @@
         "apps/web/src/app/session/**",
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the snapshot effect in App.tsx removes ['dozor', company, envId, ...] keys for environments that leave the snapshot (as it does for companies), so a superseded refresh() load or another tab's archive also clears the cache",
         "refresh() only loads",
@@ -4700,7 +4700,9 @@
         "the archive button gets a non-trash icon",
         "the demo archive stamps Date.now()"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (adc3f356201aaea32) at 245192a; merged 03bc7d6; on main web lint/typecheck OK, environments+session+shell 208/208; minors moved to T-142"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4913,13 +4915,15 @@
         "packages/core/src/checks/heartbeat.test.ts",
         "packages/core/src/checks/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
         "the cron-dst.test.ts:402 comment no longer says cron does not validate",
         "a test at the largest accepted instant walks the horizon without an untyped error"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a2c4033c2e3d485a2) at 885ce85; merged 15e6099; core on main lint/typecheck OK, tests 1134/1134; validateHeartbeatConfig now rejects nowMs < 0 (same bound as evaluateHeartbeat)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

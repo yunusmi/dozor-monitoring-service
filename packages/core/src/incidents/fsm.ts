@@ -84,7 +84,8 @@ export function acknowledge(incident: Incident, input: { at: number; actorId: st
   );
 }
 
-export type ResolveReason = 'auto' | 'manual' | 'orphaned';
+// `environment_archived`: the environment of the incident was archived (Q-65 (4)); the person who archived it is the actor.
+export type ResolveReason = 'auto' | 'manual' | 'orphaned' | 'environment_archived';
 
 // MTTA of an incident resolved straight from "triggered" is not specified: leave acked_at empty,
 // or treat the resolution as the acknowledgement.
@@ -109,7 +110,7 @@ export function resolve(incident: Incident, input: ResolveInput): TransitionResu
     brokenColumn(incident) ??
     firstInvalid([
       ['at', isFiniteNumber(input.at)],
-      ['reason', oneOf(input.reason, 'auto', 'manual', 'orphaned')],
+      ['reason', oneOf(input.reason, 'auto', 'manual', 'orphaned', 'environment_archived')],
       ['actorId', isId(input.actorId) || (input.actorId === null && input.reason !== 'manual')],
       ['ackOnResolve', isAckOnResolve(input.ackOnResolve)],
       ['roundAt', isNullOr(input.roundAt, isFiniteNumber)],

@@ -142,3 +142,22 @@ test('N11: a row with a missing column, a NaN or an unknown value is not an inci
     for (const v of values) assert.equal(isValidIncident(incident({ [key]: v })), false, `${key} = ${String(v)}`);
   }
 });
+
+test('Q-65: archiving the environment resolves an open incident with its own reason, the archiving person as actor', () => {
+  const archived: ResolveInput = { at: 1_600_000, actorId: 'u9', reason: 'environment_archived', ackOnResolve: 'leave_null', roundAt: 1_500_000 };
+  const r = resolve(incident({ escalateAt: 5 }), archived);
+  assert.equal(r.kind, 'changed');
+  assert.deepEqual(r.kind === 'changed' && [r.patch, r.expect, r.events, r.timers], [
+    { status: 'resolved', resolvedAt: 1_600_000, escalateAt: null, closedRoundAt: 1_500_000 },
+    { status: 'triggered' },
+    [{ type: 'resolved', at: 1_600_000, actorId: 'u9', data: { reason: 'environment_archived', mttrMs: 1_600_000 - incident().startedAt } }],
+    [{ kind: 'cancel_all', incidentId: 'inc-1' }],
+  ]);
+  // Also without a person, and with the resolution counted as the acknowledgement.
+  const quiet = resolve(incident(), { ...archived, actorId: null, ackOnResolve: 'set_resolved_at', roundAt: null });
+  assert.deepEqual(quiet.kind === 'changed' && quiet.patch, { status: 'resolved', resolvedAt: 1_600_000, escalateAt: null, closedRoundAt: null, ackedAt: 1_600_000 });
+  // An acknowledged incident keeps its acknowledgement; a resolved one does not change.
+  assert.equal(resolve(incident({ status: 'acknowledged', ackedAt: 1_200_000, ackedBy: 'u1' }), archived).kind, 'changed');
+  assert.equal(resolve(incident({ status: 'resolved', resolvedAt: 1_400_000 }), archived).kind, 'no_change');
+  assert.deepEqual(resolve(incident(), { ...archived, reason: 'archived' as 'auto' }), error('invalid_input', 'resolve', 'triggered', 'reason'));
+});

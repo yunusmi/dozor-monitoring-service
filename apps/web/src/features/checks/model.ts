@@ -1,0 +1,514 @@
+// The form as data: what each kind of check asks, how a draft becomes the body of the contract and where it is wrong.
+// Pure functions, no React; the rules of core (`@dozor/core/checks`) are called, not copied.
+import {
+  validateHeartbeatConfig,
+  validateHttpExpect,
+  validateHttpPath,
+  validateInterval,
+  validateThresholds,
+  type HttpRules,
+  type Issue,
+} from '@dozor/core/checks';
+import {
+  DNS_TYPES,
+  HTTP_CHECK_METHODS,
+  KAFKA_SASL,
+  SENSITIVE_HEADERS,
+  createBodyIsValid,
+  firstIssuePath,
+  testBodyIsValid,
+  type CheckKind,
+  type CreateBody,
+  type SecretType,
+  type ServiceInfo,
+} from './contract';
+import type { messages } from './messages';
+
+export type MessageKey = Parameters<ReturnType<typeof messages.useT>>[0];
+export type Values = Readonly<Record<string, string>>;
+export interface Problem {
+  readonly key: MessageKey;
+  readonly params?: Readonly<Record<string, string | number>>;
+}
+export type Errors = Readonly<Record<string, Problem>>;
+
+/** Open product question Q-36: status as 200 / 2xx / a list, a JSON path without a value only has to exist. The contract allows all of it. */
+const HTTP_RULES: HttpRules = { statusForms: 'single_list_class', looseTextEquality: true, jsonPathWithoutEquals: 'exists', maxMsBound: 'inclusive' };
+/** Open product question Q-35: the DST policy is not stored with a check yet. It is used only to see that a schedule can fire at all. */
+const DST_FOR_VALIDATION = { overlap: 'both', gap: 'shift' } as const;
+
+export const MIN_INTERVAL_S = 30;
+export const MAX_INTERVAL_S = 86_400;
+export const MAX_TIMEOUT_MS = 600_000;
+export const DEFAULT_COMMON = { interval: '30', timeout: '5000', severity: 'critical' } as const;
+export const SEVERITIES = ['critical', 'warning'] as const;
+
+export interface HeaderRow {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: 'secret' | 'literal';
+  readonly value: string;
+  readonly secret: string;
+  readonly prefix: string;
+}
+
+export interface Draft {
+  readonly kind: CheckKind;
+  readonly values: Values;
+  readonly headers: readonly HeaderRow[];
+  /** `fra`, `hel`, `msk` or `agent:<id>`. */
+  readonly runFrom: readonly string[];
+  readonly envIds: readonly string[];
+}
+
+// ---- the fields of the kinds ----
+
+export interface FieldOption {
+  readonly value: string;
+  readonly label?: string;
+  readonly labelKey?: MessageKey;
+}
+
+export interface FieldDef {
+  /** The key in the values; also the key in the config unless `virtual`. */
+  readonly id: string;
+  readonly label: MessageKey;
+  readonly type: 'text' | 'int' | 'select' | 'secret' | 'bool';
+  /** `conn`: "Подключение"; `rules`: "Сбой, если" (a label and a small input in one row). */
+  readonly group: 'conn' | 'rules';
+  readonly required?: boolean;
+  readonly wide?: boolean;
+  readonly def?: string;
+  readonly secret?: SecretType;
+  readonly min?: number;
+  readonly max?: number;
+  readonly unit?: MessageKey;
+  readonly hint?: MessageKey;
+  readonly mono?: boolean;
+  readonly options?: readonly FieldOption[];
+  readonly when?: (v: Values) => boolean;
+  /** Not copied to the config by the generic collector (the kind assembles it). */
+  readonly virtual?: boolean;
+}
+
+const on = (v: Values, id: string): boolean => v[id] === '1';
+const isHttps = (v: Values, id: string): boolean => (v[id] ?? '').trim().toLowerCase().startsWith('https://');
+
+const text = (id: string, label: MessageKey, o: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'text', group: 'conn', ...o });
+const int = (id: string, label: MessageKey, o: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'int', group: 'conn', ...o });
+const bool = (id: string, label: MessageKey, o: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'bool', group: 'conn', ...o });
+const secret = (id: string, label: MessageKey, type: SecretType, o: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'secret', group: 'conn', secret: type, ...o });
+const rule = (id: string, label: MessageKey, o: Partial<FieldDef> = {}): FieldDef => int(id, label, { group: 'rules', ...o });
+
+export interface KindSpec {
+  readonly id: CheckKind;
+  readonly fields: readonly FieldDef[];
+  /** Kinds that the mockups show as running from a customer network by default (a hint only). */
+  readonly agentHint?: boolean;
+}
+
+const PCT = { min: 0, max: 100 } as const;
+
+export const SPECS: Readonly<Record<CheckKind, KindSpec>> = {
+  http: { id: 'http', fields: [] },
+  ssl: {
+    id: 'ssl',
+    fields: [
+      text('host', 'fHost', { required: true, wide: true, mono: true }),
+      int('port', 'fPort', { required: true, def: '443', min: 1, max: 65535 }),
+      rule('warn_days', 'fWarnDays', { required: true, def: '14', min: 0, max: 3650, unit: 'unitDays' }),
+      rule('crit_days', 'fCritDays', { required: true, def: '3', min: 0, max: 3650, unit: 'unitDays' }),
+    ],
+  },
+  dns: {
+    id: 'dns',
+    fields: [
+      text('name', 'fDnsName', { required: true, wide: true, mono: true }),
+      { id: 'type', label: 'fDnsType', type: 'select', group: 'conn', def: 'A', options: DNS_TYPES.map((t) => ({ value: t, label: t })) },
+      text('resolver', 'fResolver', { mono: true, hint: 'hResolver' }),
+      text('expect_cidr', 'fCidr', { mono: true, hint: 'hCidr', when: (v) => v['type'] === 'A' || v['type'] === 'AAAA' }),
+      rule('max_ms', 'fMaxMs', { min: 1, max: 600000, unit: 'unitMs' }),
+    ],
+  },
+  tcp: {
+    id: 'tcp',
+    fields: [
+      text('host', 'fHost', { required: true, mono: true }),
+      int('port', 'fPort', { required: true, min: 1, max: 65535 }),
+      text('banner', 'fBanner', { wide: true, hint: 'hBanner' }),
+    ],
+  },
+  postgres: {
+    id: 'postgres',
+    fields: [
+      text('host', 'fHost', { required: true, mono: true }),
+      int('port', 'fPort', { required: true, def: '5432', min: 1, max: 65535 }),
+      text('db', 'fDb', { required: true }),
+      text('user', 'fUser', { required: true }),
+      secret('password', 'fPassword', 'password', { required: true, wide: true }),
+      bool('ssl', 'fSsl', { def: '1' }),
+      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'ssl') }),
+      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => on(v, 'ssl') }),
+    ],
+    agentHint: true,
+  },
+  redis: {
+    id: 'redis',
+    fields: [
+      text('host', 'fHost', { required: true, mono: true }),
+      int('port', 'fPort', { required: true, def: '6379', min: 1, max: 65535 }),
+      text('username', 'fUsername', { hint: 'hUsername' }),
+      secret('password', 'fPassword', 'password'),
+      bool('tls', 'fTls'),
+      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'tls') }),
+      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => on(v, 'tls') }),
+      rule('min_hit_rate', 'fMinHit', { ...PCT, unit: 'unitPct' }),
+      rule('max_mem_pct', 'fMaxMem', { ...PCT, unit: 'unitPct' }),
+    ],
+    agentHint: true,
+  },
+  rabbitmq: {
+    id: 'rabbitmq',
+    fields: [
+      text('mgmt_url', 'fMgmtUrl', { required: true, wide: true, mono: true, hint: 'hMgmtUrl' }),
+      secret('auth', 'fAuthLogin', 'login', { required: true, wide: true }),
+      text('vhost', 'fVhost', { required: true, def: '/' }),
+      text('queues', 'fQueues', { required: true, def: '*', hint: 'hQueues' }),
+      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => isHttps(v, 'mgmt_url') }),
+      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => isHttps(v, 'mgmt_url') }),
+      rule('max_ready', 'fMaxReady', { required: true, def: '1000', min: 0, max: 100_000_000 }),
+      rule('no_consumers_s', 'fNoConsumers', { required: true, def: '120', min: 0, max: 604_800, unit: 'unitSec' }),
+    ],
+    agentHint: true,
+  },
+  kafka: {
+    id: 'kafka',
+    fields: [
+      text('brokers', 'fBrokers', { required: true, wide: true, mono: true, hint: 'hBrokers' }),
+      bool('tls', 'fTls'),
+      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => on(v, 'tls') }),
+      {
+        id: 'sasl',
+        label: 'fSasl',
+        type: 'select',
+        group: 'conn',
+        def: '',
+        options: [{ value: '', labelKey: 'saslNone' }, ...KAFKA_SASL.map((s) => ({ value: s, label: s }))],
+      },
+      secret('auth', 'fAuthLogin', 'login', { required: true, when: (v) => (v['sasl'] ?? '') !== '' }),
+      text('groups', 'fGroups', { required: true, def: '*', wide: true, hint: 'hGroups' }),
+      rule('min_brokers', 'fMinBrokers', { required: true, def: '1', min: 1, max: 50 }),
+      rule('max_lag', 'fMaxLag', { required: true, def: '5000', min: 0, max: 1_000_000_000 }),
+      rule('crit_lag', 'fCritLag', { min: 0, max: 1_000_000_000, hint: 'hCritLag' }),
+    ],
+    agentHint: true,
+  },
+  k8s: {
+    id: 'k8s',
+    fields: [
+      text('api_url', 'fApiUrl', { required: true, wide: true, mono: true, hint: 'hApiUrl' }),
+      secret('token', 'fToken', 'token', { required: true, wide: true }),
+      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa' }),
+      text('namespace', 'fNamespace', { required: true }),
+      text('selector', 'fSelector', { required: true, mono: true, hint: 'hSelector' }),
+      rule('min_ready_pct', 'fMinReady', { required: true, def: '100', min: 1, max: 100, unit: 'unitPct' }),
+      rule('max_restarts_10m', 'fMaxRestarts', { required: true, def: '3', min: 0, max: 1000 }),
+    ],
+    agentHint: true,
+  },
+  node: {
+    id: 'node',
+    fields: [
+      text('url', 'fUrl', { required: true, wide: true, mono: true, hint: 'hNodeUrl' }),
+      secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => isHttps(v, 'url') }),
+      rule('disk_w', 'fDiskW', { required: true, def: '80', ...PCT, unit: 'unitPct', virtual: true }),
+      rule('disk_c', 'fDiskC', { required: true, def: '95', ...PCT, unit: 'unitPct', virtual: true }),
+      rule('mem_w', 'fMemW', { required: true, def: '85', ...PCT, unit: 'unitPct', virtual: true }),
+      rule('mem_c', 'fMemC', { required: true, def: '95', ...PCT, unit: 'unitPct', virtual: true }),
+      rule('cpu_w', 'fCpuW', { required: true, def: '90', ...PCT, unit: 'unitPct', virtual: true }),
+      rule('cpu_c', 'fCpuC', { def: '98', ...PCT, unit: 'unitPct', virtual: true, hint: 'hCpuC' }),
+    ],
+    agentHint: true,
+  },
+  heartbeat: {
+    id: 'heartbeat',
+    fields: [
+      text('cron', 'fCron', { required: true, wide: true, mono: true, hint: 'hCron', def: '0 3 * * *' }),
+      text('tz', 'fTz', { required: true, mono: true }),
+      int('grace_min', 'fGrace', { required: true, def: '15', min: 0, max: 1440, unit: 'unitMin' }),
+    ],
+  },
+};
+
+// ---- drafts ----
+
+export interface BuildContext {
+  readonly nowMs: number;
+  /** The time zone a new heartbeat starts with (the company's). */
+  readonly timezone: string;
+}
+
+export function initialValues(kind: CheckKind, ctx: Pick<BuildContext, 'timezone'>): Values {
+  const out: Record<string, string> = { ...DEFAULT_COMMON };
+  for (const f of SPECS[kind].fields) out[f.id] = f.def ?? '';
+  if (kind === 'http') Object.assign(out, { method: 'GET', path: '/', status: '200', jsonOn: '', jsonPath: '', jsonEquals: '', timeOn: '', maxMs: '' });
+  if (kind === 'heartbeat') out['tz'] = ctx.timezone;
+  return out;
+}
+
+export function newDraft(kind: CheckKind, service: ServiceInfo | null, ctx: Pick<BuildContext, 'timezone'>, runFrom: readonly string[] = []): Draft {
+  const envIds = (service?.envs ?? []).filter((e) => e.enabled).map((e) => e.envId);
+  return { kind, values: initialValues(kind, ctx), headers: [], runFrom, envIds };
+}
+
+// ---- reading values ----
+
+const INT = /^\d+$/;
+const trim = (v: Values, id: string): string => (v[id] ?? '').trim();
+const problem = (key: MessageKey, params?: Problem['params']): Problem => (params === undefined ? { key } : { key, params });
+
+type Config = Record<string, unknown>;
+
+/** Core reports an issue by key; every key it can report has a text here, anything else reads as "check the value". */
+function textOf(issue: Issue): Problem {
+  const p = issue.params;
+  switch (issue.key) {
+    case 'checks.config.path_must_start_with_slash': return problem('pathSlash');
+    case 'checks.config.path_double_slash': return problem('pathDoubleSlash');
+    case 'checks.config.path_too_long': return problem('pathTooLong', { max: Number(p['max']) });
+    case 'checks.config.path_bad_characters': return problem('pathBadChars');
+    case 'checks.config.interval_too_short': return problem('intervalRange', { min: MIN_INTERVAL_S, max: MAX_INTERVAL_S });
+    case 'checks.config.expect_status_invalid': return problem('statusInvalid');
+    case 'checks.config.json_path_invalid': return problem('jsonPathInvalid');
+    case 'checks.config.equals_invalid': return problem('equalsInvalid');
+    case 'checks.config.max_ms_invalid': return problem('intRange', { min: 1, max: MAX_TIMEOUT_MS });
+    case 'checks.config.time_zone_invalid': return problem('tzInvalid');
+    case 'checks.config.grace_invalid': return problem('intRange', { min: 0, max: 1440 });
+    case 'checks.cron.never_fires': return problem('cronNever');
+    case 'checks.cron.fields_count': return problem('cronFields', { expected: Number(p['expected']) });
+    case 'checks.thresholds.critical_not_stricter': return problem('critNotStricter');
+    case 'checks.thresholds.critical_required': return problem('required');
+    case 'checks.thresholds.out_of_range': return problem('intRange', { min: 0, max: 100 });
+    default: return problem('fieldInvalid');
+  }
+}
+const firstIssue = (v: { readonly ok: boolean; readonly issues?: readonly Issue[] }): Issue | null => (v.ok ? null : (v.issues?.[0] ?? null));
+
+function readInt(def: FieldDef, raw: string, errors: Record<string, Problem>): number | null {
+  if (!INT.test(raw) || raw.length > 12) {
+    errors[def.id] = problem('intInvalid');
+    return null;
+  }
+  const n = Number(raw);
+  if ((def.min !== undefined && n < def.min) || (def.max !== undefined && n > def.max)) {
+    errors[def.id] = problem('intRange', { min: def.min ?? 0, max: def.max ?? Number.MAX_SAFE_INTEGER });
+    return null;
+  }
+  return n;
+}
+
+function collect(kind: CheckKind, v: Values, errors: Record<string, Problem>): Config {
+  const config: Config = {};
+  for (const def of SPECS[kind].fields) {
+    if (def.when !== undefined && !def.when(v)) continue;
+    const raw = trim(v, def.id);
+    let value: unknown;
+    if (def.type === 'bool') value = on(v, def.id);
+    else if (raw === '') {
+      if (def.required === true) errors[def.id] = problem(def.type === 'secret' ? 'secretRequired' : 'required');
+      continue;
+    } else if (def.type === 'int') {
+      const n = readInt(def, raw, errors);
+      if (n === null) continue;
+      value = n;
+    } else if (def.type === 'secret') value = { secret: raw };
+    else value = raw;
+    if (def.virtual !== true) config[def.id] = value;
+  }
+  return config;
+}
+
+const pairOf = (v: Values, id: string): [number, number | null] => [Number(trim(v, `${id}_w`)), trim(v, `${id}_c`) === '' ? null : Number(trim(v, `${id}_c`))];
+
+function finishKind(kind: CheckKind, v: Values, config: Config, errors: Record<string, Problem>, ctx: BuildContext): void {
+  const has = (id: string): boolean => Object.hasOwn(config, id) && errors[id] === undefined;
+  const num = (id: string): number => Number(config[id]);
+  if (kind === 'ssl' && has('warn_days') && has('crit_days') && num('crit_days') > num('warn_days')) errors['crit_days'] = problem('critAboveWarn');
+  if (kind === 'redis' && trim(v, 'username') !== '' && !has('password')) errors['password'] = errors['password'] ?? problem('passwordForUser');
+  if (kind === 'kafka') {
+    if (has('brokers')) {
+      const list = String(config['brokers']).split(/[\s,]+/).filter((b) => b !== '');
+      config['brokers'] = list;
+      if (has('min_brokers') && num('min_brokers') > list.length) errors['min_brokers'] = problem('minBrokersAbove', { count: list.length });
+    }
+    if ((v['sasl'] ?? '') === '') delete config['sasl'];
+    if (has('crit_lag') && has('max_lag') && num('crit_lag') < num('max_lag')) errors['crit_lag'] = problem('critLagBelow');
+  }
+  if (kind === 'node') {
+    for (const [metric, id, optional] of [['disk', 'disk', false], ['memory', 'mem', false], ['cpu', 'cpu', true]] as const) {
+      const [w, c] = pairOf(v, id);
+      const wId = `${id}_w`;
+      const cId = `${id}_c`;
+      if (errors[wId] !== undefined || errors[cId] !== undefined) continue;
+      const issue = firstIssue(validateThresholds(metric, { warning: w, critical: c }, { criticalOptional: optional }));
+      if (issue !== null) errors[cId] = textOf(issue);
+      else config[id] = [w, c];
+    }
+  }
+  if (kind === 'heartbeat') {
+    const cron = trim(v, 'cron');
+    const tz = trim(v, 'tz');
+    const grace = Number(trim(v, 'grace_min'));
+    if (cron !== '' && tz !== '' && errors['grace_min'] === undefined) {
+      const result = validateHeartbeatConfig({ cron, tz, grace_min: grace }, DST_FOR_VALIDATION, ctx.nowMs);
+      if (!result.ok) {
+        for (const issue of result.issues) {
+          const field = issue.key === 'checks.config.time_zone_invalid' ? 'tz' : issue.key === 'checks.config.grace_invalid' ? 'grace_min' : 'cron';
+          errors[field] ??= textOf(issue);
+        }
+      }
+    }
+  }
+}
+
+// ---- http ----
+
+function isSensitive(name: string): boolean {
+  return (SENSITIVE_HEADERS as readonly string[]).includes(name.trim().toLowerCase());
+}
+
+/** Headers go to the config as `{k, v}` or `{k, secret, prefix?}`; a header that would be a credential only takes a secret. */
+function buildHeaders(rows: readonly HeaderRow[], errors: Record<string, Problem>): Config[] {
+  const out: Config[] = [];
+  for (const row of rows) {
+    const k = row.name.trim();
+    const key = `header:${row.id}`;
+    if (k === '') {
+      errors[key] = problem('headerNameRequired');
+    } else if (row.mode === 'secret') {
+      if (row.secret.trim() === '') errors[key] = problem('secretRequired');
+      else out.push({ k, secret: row.secret.trim(), ...(row.prefix === '' ? {} : { prefix: row.prefix }) });
+    } else if (isSensitive(k)) {
+      errors[key] = problem('headerNeedsSecret');
+    } else if (row.value === '') {
+      errors[key] = problem('required');
+    } else {
+      out.push({ k, v: row.value });
+    }
+  }
+  return out;
+}
+
+function buildHttp(draft: Draft, errors: Record<string, Problem>): Config {
+  const v = draft.values;
+  const method = trim(v, 'method');
+  const path = trim(v, 'path');
+  const issue = firstIssue(validateHttpPath(path));
+  if (issue !== null) errors['path'] = textOf(issue);
+  if (!(HTTP_CHECK_METHODS as readonly string[]).includes(method)) errors['method'] = problem('fieldInvalid');
+
+  const expect: Record<string, unknown> = {};
+  const statusRaw = trim(v, 'status');
+  if (statusRaw === '') errors['status'] = problem('required');
+  else if (/^[1-5]xx$/i.test(statusRaw)) expect['status'] = statusRaw.toLowerCase();
+  else {
+    const codes = statusRaw.split(/[\s,]+/).filter((c) => c !== '');
+    if (codes.length === 0 || !codes.every((c) => INT.test(c))) errors['status'] = problem('statusInvalid');
+    else expect['status'] = codes.length === 1 ? Number(codes[0]) : codes.map(Number);
+  }
+  if (on(v, 'jsonOn')) {
+    if (trim(v, 'jsonPath') === '') errors['jsonPath'] = problem('required');
+    else expect['json_path'] = trim(v, 'jsonPath');
+    if (v['jsonEquals'] !== undefined && v['jsonEquals'] !== '') expect['equals'] = v['jsonEquals'];
+  }
+  if (on(v, 'timeOn')) {
+    const raw = trim(v, 'maxMs');
+    if (!INT.test(raw) || Number(raw) < 1 || Number(raw) > MAX_TIMEOUT_MS) errors['maxMs'] = problem('intRange', { min: 1, max: MAX_TIMEOUT_MS });
+    else expect['max_ms'] = Number(raw);
+  }
+  if (errors['status'] === undefined && errors['jsonPath'] === undefined && errors['maxMs'] === undefined) {
+    const result = firstIssue(validateHttpExpect(expect as never, HTTP_RULES));
+    if (result !== null) errors[result.key.includes('json_path') ? 'jsonPath' : result.key.includes('max_ms') ? 'maxMs' : 'status'] = textOf(result);
+  }
+  const headers = buildHeaders(draft.headers, errors);
+  return { method, path, ...(headers.length === 0 ? {} : { headers }), expect };
+}
+
+// ---- the whole body ----
+
+const OWN_FIELD: Readonly<Record<string, string>> = {
+  interval_s: 'interval',
+  timeout_ms: 'timeout',
+  run_from: 'runFrom',
+  env_ids: 'envIds',
+  severity: 'severity',
+};
+const HTTP_EXPECT_FIELD: Readonly<Record<string, string>> = { status: 'status', json_path: 'jsonPath', equals: 'jsonEquals', max_ms: 'maxMs' };
+
+export interface Built {
+  /** The body to POST, or null while anything is wrong. */
+  readonly body: CreateBody | null;
+  readonly errors: Errors;
+  /** The config (valid or not) for the preview of the test. */
+  readonly config: Config;
+}
+
+/** Everything a draft says, checked: the rules of core first (specific texts), the contract schema last (it has the last word). */
+export function build(draft: Draft, service: ServiceInfo | null, ctx: BuildContext): Built {
+  const errors: Record<string, Problem> = {};
+  const v = draft.values;
+  const heartbeat = draft.kind === 'heartbeat';
+  const config = draft.kind === 'http' ? buildHttp(draft, errors) : collect(draft.kind, v, errors);
+  if (draft.kind !== 'http') finishKind(draft.kind, v, config, errors, ctx);
+
+  const body: Record<string, unknown> = { kind: draft.kind, config, severity: trim(v, 'severity') };
+  if (!(SEVERITIES as readonly string[]).includes(trim(v, 'severity'))) errors['severity'] = problem('fieldInvalid');
+
+  if (!heartbeat) {
+    const interval = trim(v, 'interval');
+    if (!INT.test(interval) || interval.length > 7) errors['interval'] = problem('intInvalid');
+    else {
+      const issue = firstIssue(validateInterval(Number(interval)));
+      if (issue !== null) errors['interval'] = textOf(issue);
+      else if (Number(interval) > MAX_INTERVAL_S) errors['interval'] = problem('intervalRange', { min: MIN_INTERVAL_S, max: MAX_INTERVAL_S });
+      else body['interval_s'] = Number(interval);
+    }
+    const timeout = trim(v, 'timeout');
+    if (!INT.test(timeout) || timeout.length > 7 || Number(timeout) < 1 || Number(timeout) > MAX_TIMEOUT_MS) {
+      errors['timeout'] = problem('intRange', { min: 1, max: MAX_TIMEOUT_MS });
+    } else body['timeout_ms'] = Number(timeout);
+    if (draft.runFrom.length === 0) errors['runFrom'] = problem('runFromRequired');
+    body['run_from'] = [...draft.runFrom];
+    body['min_locations'] = Math.min(2, Math.max(1, draft.runFrom.length));
+  }
+
+  const all = (service?.envs ?? []).filter((e) => e.enabled).map((e) => e.envId);
+  if (draft.envIds.length === 0) errors['envIds'] = problem('envRequired');
+  else body['env_ids'] = draft.envIds.length === all.length && all.every((id) => draft.envIds.includes(id)) ? null : [...draft.envIds];
+
+  if (Object.keys(errors).length === 0 && !createBodyIsValid(body)) {
+    // the contract refused what core let through: show it at the field when it is known, otherwise on the form
+    const path = firstIssuePath(body) ?? [];
+    let field: string | undefined;
+    if (path[0] === 'config') {
+      const key = String(path[1] ?? '');
+      field = key === 'expect' ? HTTP_EXPECT_FIELD[String(path[2] ?? '')] : key === 'headers' ? `header:${draft.headers[Number(path[2])]?.id ?? ''}` : key;
+    } else field = OWN_FIELD[String(path[0] ?? '')];
+    errors[field ?? '_form'] = problem(field === undefined ? 'formInvalid' : 'fieldInvalid');
+  }
+  return { body: Object.keys(errors).length === 0 ? (body as CreateBody) : null, errors, config };
+}
+
+/** The body of `POST /checks/test`: the same config, one environment and one location. */
+export function testBody(body: CreateBody, envId: string, from: string): unknown {
+  const base = { kind: body.kind, config: body.config, env_id: envId };
+  const test = body.kind === 'heartbeat' ? base : { ...base, run_from: from };
+  return testBodyIsValid(test) ? test : null;
+}
+
+/** Everything that decides what a test proved: any edit changes it, so any edit resets the test. */
+export function signature(draft: Draft, envId: string, from: string): string {
+  return JSON.stringify([draft.kind, draft.values, draft.headers, draft.runFrom, draft.envIds, envId, from]);
+}
+
+export const newHeader = (id: string): HeaderRow => ({ id, name: '', mode: 'secret', value: '', secret: '', prefix: '' });

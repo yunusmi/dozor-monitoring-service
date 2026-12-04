@@ -1,0 +1,57 @@
+import type { useApi } from '../../app/public';
+import {
+  parseAgents,
+  parseCreated,
+  parseSecrets,
+  parseServiceInfo,
+  parseTestOutcome,
+  type AgentInfo,
+  type CreateBody,
+  type SecretInfo,
+  type ServiceInfo,
+  type TestOutcome,
+} from './contract';
+
+/**
+ * API of S4, G1, K1 = `packages/contracts` (checks, services, agents, secrets); paths are relative to the api base.
+ * ASSUMPTIONS, one place to change:
+ *  - `GET /services/{id}` gives the service with `envs[{env_id, base_url, enabled}]`: the form offers the environments of the service and
+ *    shows `base_url` + path in front of the path of an HTTP check. A service that cannot be read stops the screen (with a retry).
+ *  - `GET /agents` is open to an engineer (the contract has no minRole); a failure is not fatal: the form then offers cloud locations only.
+ *  - `GET /secrets` is admin-only in the contract (Q-54): an engineer may get 403. The form then lets the person type no secret and says
+ *    so (a secret is chosen by NAME from a list, never typed). Only names and types are read; a value is never in the answer.
+ *  - `POST /checks/test` runs the check once WITHOUT saving: `env_id` is the environment whose `base_url` an HTTP path is joined to,
+ *    `run_from` one location. The test of a heartbeat sends only `env_id` (contract) and the server decides what it means.
+ *  - The test is a read-like POST with a FRESH Idempotency-Key per attempt; the create takes the key of the user ACTION.
+ *  - `min_locations` is sent as min(2, number of chosen locations): the contract default is 2, and 2 of 1 location could never be met.
+ *    The screens of the mockups have no field for it (Q-36 covers the bounds of timeout and expectations, not this).
+ *  - There is no `GET /checks/{id}` in the contract, so this feature creates checks only; editing needs that endpoint.
+ */
+export interface CheckFormSource {
+  service(id: string, signal: AbortSignal): Promise<ServiceInfo>;
+  agents(signal: AbortSignal): Promise<readonly AgentInfo[]>;
+  secrets(signal: AbortSignal): Promise<readonly SecretInfo[]>;
+  /** Runs the check once without saving it. A failed check is an ANSWER with `ok: false`; the promise rejects only on a transport problem. */
+  test(body: unknown, signal: AbortSignal): Promise<TestOutcome>;
+  /** The Idempotency-Key belongs to the user action (kept across retries of it). */
+  create(serviceId: string, body: CreateBody, idempotencyKey: string): Promise<{ readonly id: string }>;
+}
+
+const one = (id: string): string => encodeURIComponent(id);
+
+function parseOneService(raw: unknown): ServiceInfo {
+  const info = parseServiceInfo(raw);
+  if (info === null) throw new TypeError('checks: unreadable service');
+  return info;
+}
+
+export function createHttpCheckFormSource(api: ReturnType<typeof useApi>): CheckFormSource {
+  return {
+    service: (id, signal) => api.request({ path: `/services/${one(id)}`, signal, parse: parseOneService }),
+    agents: (signal) => api.request({ path: '/agents', signal, parse: parseAgents }),
+    secrets: (signal) => api.request({ path: '/secrets', signal, parse: parseSecrets }),
+    test: (body, signal) => api.request({ method: 'POST', path: '/checks/test', body, idempotencyKey: api.newIdempotencyKey(), signal, parse: parseTestOutcome }),
+    create: (serviceId, body, idempotencyKey) =>
+      api.request({ method: 'POST', path: `/services/${one(serviceId)}/checks`, body, idempotencyKey, parse: parseCreated }),
+  };
+}

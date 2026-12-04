@@ -48,6 +48,11 @@ final class SessionManager: ObservableObject {
     /// Owners whose session ended before the real store factory was installed (during `init`): their files are removed on first use.
     private var orphanedOwners: [String] = []
     private var activeQueue: (owner: String, queue: OfflineActionQueue)?
+    /// The incidents store of the signed-in account. It lives here (not in a view) so that it exists as soon as the session is
+    /// restored, also when iOS launches the app in the background for a watch command ("Беру").
+    private var activeIncidents: (owner: String, store: IncidentsStore)?
+    /// Widgets and watch (T-104). Nil in demo mode and in tests that do not need it; set once by `enableExtras`.
+    private(set) var extras: AppExtrasBridge?
 
     init(
         vault: SessionVault,
@@ -123,6 +128,50 @@ final class SessionManager: ObservableObject {
     func protectedDataBecameAvailable() {
         guard needsReload else { return }
         restoreStoredSession(protectedDataAvailable: true)
+        syncExtras()
+    }
+
+    // MARK: widgets and watch
+
+    /// Turns the widgets and the watch on for this session manager and attaches the current session, if there is one.
+    func enableExtras(_ bridge: AppExtrasBridge) {
+        extras = bridge
+        syncExtras()
+    }
+
+    /// The incidents store of the signed-in user on this server: one per account, shared by the screens, the widgets and the watch.
+    func incidentsStore(for user: SessionUser) -> IncidentsStore {
+        let owner: String = QueueOwner.make(targetStorage: target.storageValue, userID: user.id)
+        if let active = activeIncidents, active.owner == owner { return active.store }
+        let store: IncidentsStore = IncidentsStore.make(session: self, user: user)
+        activeIncidents = (owner: owner, store: store)
+        return store
+    }
+
+    /// Brings widgets and watch in line with `state`: signed out or expired wipes their data; a signed-in account (also a different
+    /// one than before) is attached, which wipes the previous account's data first.
+    private func syncExtras() {
+        guard case .signedIn(let user) = state else {
+            activeIncidents = nil
+            // The session is not known yet (before first unlock, unreadable Keychain): that is not a sign-out. Nothing is wiped and the
+            // watch keeps hearing "unavailable" (PhoneWatchBridge: no handler and not known signed out), until the repeated restore decides.
+            if needsReload { return }
+            extras?.signedOut()
+            return
+        }
+        guard let bridge: AppExtrasBridge = extras else { return }
+        let owner: String = QueueOwner.make(targetStorage: target.storageValue, userID: user.id)
+        let isNew: Bool = activeIncidents?.owner != owner
+        let store: IncidentsStore = incidentsStore(for: user)
+        store.countsOpenOnServer = true
+        bridge.attach(store: store, owner: owner)
+        if isNew {
+            // Load without waiting for a screen: a watch command must find the list when the app was started in the background.
+            Task { @MainActor in
+                await store.refresh()
+                store.startMonitoring()
+            }
+        }
     }
 
     deinit {
@@ -185,6 +234,7 @@ final class SessionManager: ObservableObject {
         // A session saved by this install: a later install check must not treat it as a leftover.
         defaults.set(true, forKey: SessionManager.installMarkerKey)
         state = .signedIn(response.user)
+        syncExtras()
     }
 
     /// Owner of the queue of the current session (server + user), if signed in.
@@ -211,6 +261,7 @@ final class SessionManager: ObservableObject {
         }
         vault.clear()
         state = .signedOut
+        syncExtras()
         if let closing: Task<Void, Never> = endQueue(ownerOverride: ownerBefore) {
             await closing.value
         }
@@ -224,6 +275,7 @@ final class SessionManager: ObservableObject {
         let ownerBefore: String? = currentOwner
         vault.clear()
         state = .signedOut
+        syncExtras()
         endQueue(ownerOverride: ownerBefore)
     }
 }
@@ -243,6 +295,8 @@ enum AppBootstrap {
             return HTTPDozorSource(client: client)
         }
         manager.queueStoreFactory = { (owner: String) -> QueueStoring in FileQueueStore(owner: owner) }
+        // After the queue factory (the store of the restored session needs the real queue file) and before any view exists.
+        manager.enableExtras(AppExtrasBridge.shared)
         return manager
     }
 

@@ -15,7 +15,7 @@
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⚙️ CONFIGURED | round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents) |  |
 | T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | 🟡 IN_PROGRESS |  |  |
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
-| T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | 🔍 IN_REVIEW |  |  |
+| T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | 🟡 IN_PROGRESS |  |  |
 | T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⚙️ CONFIGURED | merged a3b75cd; api vitest 403/403 (28 files), typecheck 0, lint 0; check-diff OK 9 files; no live broker test (fake amqplib) |  |
 
 ## Phase 1 — Harness and preparation
@@ -96,7 +96,7 @@
 | T-180 | astro check in apps/site and apps/status silently checks nothing: @astrojs/check fails to load (@napi-rs/wasm-runtime cannot find @emnapi/core) and astro prints [ERROR] but exits 0 (found during T-17… | implementer |  | ⚙️ CONFIGURED | merged 0ee3a6f; site vitest 23/23, status 14/14, typecheck Result 19/1 files 0 errors, lint 0, status build 0; check-diff OK 6 files. Main checkout node_modules is stale (Q-83): site/status typecheck… |  |
 | T-181 | Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope | backend | T-035 | ⚙️ CONFIGURED | merged 1c8eae5; worker vitest 55/55, typecheck 0, lint 0; check-diff OK 7 files |  |
 | T-182 | Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log | backend | T-169 | ⬜ TODO |  |  |
-| T-183 | Services overview follow-ups (found during the T-032 review): p95 not above latency_max, recent ignores no_data, archived list only restorable | backend | T-032 | 🟡 IN_PROGRESS |  |  |
+| T-183 | Services overview follow-ups (found during the T-032 review): p95 not above latency_max, recent ignores no_data, archived list only restorable | backend | T-032 | 🔍 IN_REVIEW |  |  |
 | T-184 | Web: incident event reason environment_archived has an i18n text (found during the T-032 review) | frontend | T-032 | ⚙️ CONFIGURED | merged 441f63d; web incidents vitest 59/59, typecheck 0, lint 0; check-diff OK 3 files |  |
 | T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | ⬜ TODO |  |  |
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
@@ -108,6 +108,7 @@
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | 🟡 IN_PROGRESS |  |  |
 | T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⬜ TODO |  |  |
+| T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -307,3 +308,4 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-83** Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object.
 - **Q-84** T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reas…
 - **Q-85** Incident engine choices made as interim in T-050 (to confirm): (1) policy binding precedence when several bindings match: service beats kind beats severity, ties by policy id; (2) grouping through a healthy service (A depends on B depends on C, C fails, B healthy): A is grouped under C (transitive); (3) repeating maintenance windows: the repeat format is not specified, only the stored occurrence …
+- **Q-86** Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead?

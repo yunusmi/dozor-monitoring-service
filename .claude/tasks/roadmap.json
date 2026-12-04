@@ -479,6 +479,11 @@
       "id": "Q-85",
       "status": "open",
       "text": "Incident engine choices made as interim in T-050 (to confirm): (1) policy binding precedence when several bindings match: service beats kind beats severity, ties by policy id; (2) grouping through a healthy service (A depends on B depends on C, C fails, B healthy): A is grouped under C (transitive); (3) repeating maintenance windows: the repeat format is not specified, only the stored occurrence mutes; (4) manual escalation of an incident nobody was told about yet: core byPerson sends the requested step directly; should step 0 (first_notice) go first?"
+    },
+    {
+      "id": "Q-86",
+      "status": "open",
+      "text": "Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead?"
     }
   ],
   "tasks": [
@@ -6163,7 +6168,7 @@
       "claimedAt": "2026-12-04T16:54:15.168Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-171",
       "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
@@ -6183,7 +6188,8 @@
         "plug the runner into apps/worker/src/runner/index.ts (checkRunner() returns null until then, so a worker with WORKER_LOCATIONS refuses to start; found during T-035); heartbeat checks are scheduled"
       ],
       "claimedBy": "backend",
-      "claimedAt": "2026-12-04T18:31:03.640Z"
+      "claimedAt": "2026-12-04T18:31:03.640Z",
+      "retries": 1
     },
     {
       "status": "CONFIGURED",
@@ -6564,7 +6570,7 @@
         "apps/api/src/modules/services/services.test.ts",
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "p95 from the 1h histogram is capped by latency_max of the same rows (fast services do not show ~95 ms)",
         "recent/state counts total minus no_data, a service whose last 24 h are all no_data is no_data",
@@ -6827,7 +6833,8 @@
         "reversible migration adds the index",
         "up-down-up on a slot DB",
         "recorded migration hash updated",
-        "heartbeat snapshot query uses it (EXPLAIN in the test or README)"
+        "heartbeat snapshot query uses it (EXPLAIN in the test or README)",
+        "the heartbeat snapshot uses top-1 lookups per event so the index serves it (T-171 review I2)"
       ],
       "evidence": [],
       "review": null,
@@ -6879,6 +6886,34 @@
       "acceptance": [
         "500 checks of one company fail in the same round: all incidents open within the round, no result lost, deadlock retries counted and bounded, openings do not exceed the 10 s scope",
         "report timings"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-195",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-171"
+      ],
+      "owns": [
+        "apps/worker/src/runner/state-store.ts",
+        "apps/worker/src/runner/state-store.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
+        "two workers alternating runs of one check keep the timers",
+        "size bound kept, drops logged",
+        "tests"
       ],
       "evidence": [],
       "review": null,

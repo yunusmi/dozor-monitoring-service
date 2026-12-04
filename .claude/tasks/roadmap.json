@@ -7882,7 +7882,11 @@
         "apps/worker/src/config.test.ts",
         "apps/worker/.env.example",
         "apps/worker/README.md",
-        "packages/database/migrations/0003-2*"
+        "packages/database/migrations/0003-2*",
+        "apps/worker/src/integration/notifier-wiring.integration.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "packages/database/src/models/ops/recorded.ts",
+        "apps/worker/src/notifier/core/params.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

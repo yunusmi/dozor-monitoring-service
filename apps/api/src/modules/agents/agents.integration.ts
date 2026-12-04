@@ -1,0 +1,289 @@
+// Agents on the real database of a slot (test/vitest.integration.config.ts): the REST endpoints, the gateway over a real WebSocket
+// (the client is the `ws` package of apps/agent, the library the agent itself connects with), isolation between agents and companies,
+// results with de-duplication and the engine in their transaction, and the offline incident.
+import 'reflect-metadata';
+import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { CreatedAgent } from '@dozor/contracts/agents';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { createApi } from '../../app/bootstrap.ts';
+import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { createLogger } from '../../app/logger.ts';
+import { defineAgentsModule } from './module.ts';
+import { INTERIM_AGENT_PARAMS } from './params.ts';
+import { AgentStore, type ResultEngine } from './store.ts';
+
+// The WebSocket client of the agent (apps/agent depends on ws; the API does not need it outside this test).
+interface WsClient {
+  readonly readyState: number;
+  on(event: 'open' | 'close' | 'error' | 'message' | 'pong' | 'unexpected-response', listener: (...args: unknown[]) => void): void;
+  send(data: string): void;
+  ping(data: Buffer): void;
+  close(): void;
+  terminate(): void;
+}
+type WsConstructor = new (url: string, options: { headers: Record<string, string> }) => WsClient;
+const agentRequire = createRequire(new URL('../../../../agent/package.json', import.meta.url));
+const WebSocketClient = agentRequire('ws') as WsConstructor;
+
+const USER_HEADER = 'x-test-user';
+@Injectable()
+class HeaderAuthenticator implements Authenticator {
+  readonly kind = 'session' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const user = request.headers[USER_HEADER];
+    return Promise.resolve(typeof user === 'string' ? { kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' } : null);
+  }
+}
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+class TestAuthModule {}
+
+/** The engine stand-in: records each call and what its transaction sees of the result it was called for. */
+class RecordingEngine implements ResultEngine {
+  readonly calls: { checkId: string; envId: string; roundAt: number; visible: number }[] = [];
+  fail = false;
+  async afterResult(scope: Parameters<ResultEngine['afterResult']>[0], result: Parameters<ResultEngine['afterResult']>[1]): Promise<void> {
+    const rows = await scope.query('SELECT count(*)::int AS n FROM check_results_of_org WHERE check_id = $1 AND env_id = $2 AND round_at = $3', [result.checkId, result.envId, new Date(result.roundAt)]);
+    this.calls.push({ ...result, visible: Number(rows[0]?.['n']) });
+    if (this.fail) throw new Error('engine failed');
+  }
+}
+
+let db: ApiDatabase;
+let app: INestApplication;
+let base: string;
+let owner: Person;
+let viewer: Person;
+let a: Company;
+let b: Company;
+let secondEnv: string;
+const engine = new RecordingEngine();
+
+async function call(path: string, options: { method?: string; user?: string; org?: string; body?: unknown } = {}) {
+  const headers: Record<string, string> = { 'idempotency-key': randomUUID() };
+  if (options.user !== undefined) headers[USER_HEADER] = options.user;
+  if (options.org !== undefined) headers['x-dozor-org'] = options.org;
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`${base}${path}`, { method: options.method ?? 'GET', headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
+  const text = await response.text();
+  return { status: response.status, body: (text === '' ? {} : JSON.parse(text)) as Record<string, unknown> };
+}
+
+async function register(company: Company, envIds: string[], name = 'dc-1') {
+  const answer = await call('/api/v1/agents', { method: 'POST', user: owner.userId, org: company.orgId, body: { name, env_ids: envIds } });
+  expect(answer.status).toBe(201);
+  return CreatedAgent.parse(answer.body);
+}
+
+async function agentCheck(company: Company, agentIds: string[], envId: string, name: string): Promise<string> {
+  return db.tenant(company.orgId, async ({ models, transaction, orgId }) => {
+    const service = await models.Service.create({ orgId, name, type: 'postgres' }, { transaction });
+    await models.ServiceEnv.create({ orgId, serviceId: service.id, envId, baseUrl: null, addressVia: 'agent' }, { transaction });
+    const check = await models.Check.create(
+      { orgId, serviceId: service.id, kind: 'tcp', config: { host: 'db.internal', port: 5432 }, runFrom: agentIds.map((id) => `agent:${id}`), intervalS: 30, timeoutMs: 5000 },
+      { transaction },
+    );
+    return check.id;
+  });
+}
+
+function connect(token: string | null): Promise<{ socket: WsClient; messages: unknown[]; status: number | null; closed: Promise<number> }> {
+  return new Promise((resolve) => {
+    const socket = new WebSocketClient(`${base.replace(/^http/, 'ws')}/agent`, { headers: token === null ? {} : { Authorization: `Bearer ${token}` } });
+    const messages: unknown[] = [];
+    let closedResolve: (code: number) => void = () => undefined;
+    const closed = new Promise<number>((r) => (closedResolve = r));
+    socket.on('message', (data) => messages.push(JSON.parse(String(data))));
+    socket.on('close', (code) => closedResolve(Number(code)));
+    socket.on('open', () => resolve({ socket, messages, status: null, closed }));
+    socket.on('unexpected-response', (_request, response) => {
+      const status = (response as { statusCode?: number }).statusCode ?? 0;
+      socket.terminate();
+      resolve({ socket, messages, status, closed });
+    });
+    socket.on('error', () => undefined);
+  });
+}
+
+async function waitFor(predicate: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> {
+  const started = Date.now();
+  while (!(await predicate())) {
+    if (Date.now() - started > ms) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+const resultMessage = (checkId: string, envId: string, at: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ type: 'result', check_id: checkId, env_id: envId, ok: false, latency_ms: 5, error: 'refused', payload: { v: 1, at, outcome: 'fail', judges_target: true, ...extra } });
+
+async function results(company: Company, checkId: string) {
+  return db.tenant(company.orgId, ({ query }) =>
+    query('SELECT time, location, round_at, outcome, error, payload FROM check_results_of_org WHERE check_id = $1 ORDER BY time', [checkId]),
+  );
+}
+
+beforeAll(async () => {
+  db = appDatabase();
+  owner = await createPerson(db);
+  viewer = await createPerson(db);
+  a = await createCompany(db, owner);
+  b = await createCompany(db, owner);
+  await addMember(db, a, viewer, 'viewer');
+  secondEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Stage', key: 'stage', oncallEnabled: false }, { transaction })).id);
+  app = await createApi({
+    database: db,
+    keyring: parseKeyring(KEY),
+    logger: createLogger(() => undefined),
+    modules: [
+      { name: 'agents', module: defineAgentsModule({ engine }) },
+      { name: 'test-auth', module: TestAuthModule, authenticators: [HeaderAuthenticator] },
+    ],
+  });
+  await app.listen(0, '127.0.0.1');
+  base = (await app.getUrl()).replace('[::1]', '127.0.0.1').replace('localhost', '127.0.0.1');
+});
+
+afterAll(async () => {
+  await app.close();
+  await db.close();
+});
+
+describe('REST: register, list, remove', () => {
+  it('the token is answered once, only its SHA-256 is stored, the audit has no token; install commands carry no token', async () => {
+    const created = await register(a, [a.envId]);
+    expect(created.token).toMatch(/^dz_agent_[0-9A-Za-z]{49}$/);
+    expect(created.agent).toMatchObject({ name: 'dc-1', env_ids: [a.envId], status: 'offline', last_seen_at: null });
+    for (const text of Object.values(created.install)) expect(text).not.toContain(created.token);
+    const stored = await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.findOne({ where: { id: created.agent.id }, transaction }));
+    expect(stored?.tokenHash.equals(createHash('sha256').update(created.token).digest())).toBe(true);
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectId: created.agent.id }, transaction }));
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit[0]?.diff)).not.toContain(created.token);
+    const list = await call('/api/v1/agents', { user: viewer.userId, org: a.orgId });
+    expect(list.status).toBe(200);
+    expect(JSON.stringify(list.body)).not.toContain('dz_agent_');
+  });
+
+  it('a viewer cannot register; an environment of another company is refused; remove is audited', async () => {
+    expect((await call('/api/v1/agents', { method: 'POST', user: viewer.userId, org: a.orgId, body: { name: 'x', env_ids: [a.envId] } })).status).toBe(403);
+    const foreign = await call('/api/v1/agents', { method: 'POST', user: owner.userId, org: a.orgId, body: { name: 'x', env_ids: [b.envId] } });
+    expect(foreign.status).toBe(400);
+    expect(foreign.body).toMatchObject({ error: { code: 'validation_failed', field: 'env_ids' } });
+    const created = await register(a, [a.envId], 'to-remove');
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId })).status).toBe(204);
+    expect((await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: b.orgId })).status).toBe(404);
+  });
+});
+
+describe('the gateway', () => {
+  it('refuses a missing, malformed, unknown or removed token before the upgrade (401)', async () => {
+    expect((await connect(null)).status).toBe(401);
+    expect((await connect('dz_agent_nonsense')).status).toBe(401);
+    const created = await register(a, [a.envId], 'removed');
+    await call(`/api/v1/agents/${created.agent.id}`, { method: 'DELETE', user: owner.userId, org: a.orgId });
+    expect((await connect(created.token)).status).toBe(401);
+  });
+
+  it('an agent receives only its checks: not those of another agent of the company, nor of another company', async () => {
+    const mine = await register(a, [a.envId, secondEnv], 'mine');
+    const other = await register(a, [a.envId], 'other');
+    const foreign = await register(b, [b.envId], 'foreign');
+    const own = await agentCheck(a, [mine.agent.id], a.envId, `own-${randomUUID().slice(0, 6)}`);
+    const shared = await agentCheck(a, [mine.agent.id, other.agent.id], a.envId, `shared-${randomUUID().slice(0, 6)}`);
+    const othersOnly = await agentCheck(a, [other.agent.id], a.envId, `others-${randomUUID().slice(0, 6)}`);
+    const foreignCheck = await agentCheck(b, [foreign.agent.id], b.envId, `foreign-${randomUUID().slice(0, 6)}`);
+    const client = await connect(mine.token);
+    await waitFor(() => client.messages.length > 0);
+    const sync = client.messages[0] as { type: string; checks: { id: string }[] };
+    expect(sync.type).toBe('config.sync');
+    const ids = sync.checks.map((c) => c.id).sort();
+    expect(ids).toEqual([own, shared].sort());
+    expect(ids).not.toContain(othersOnly);
+    expect(ids).not.toContain(foreignCheck);
+    const row = await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.findOne({ where: { id: mine.agent.id }, transaction }));
+    expect(row?.status).toBe('online');
+    client.socket.close();
+  });
+
+  it('a result is stored once (de-duplicated on check, environment, agent and at) with the engine in its transaction; the pong follows the storage', async () => {
+    const created = await register(a, [a.envId], 'results');
+    const checkId = await agentCheck(a, [created.agent.id], a.envId, `res-${randomUUID().slice(0, 6)}`);
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    const at = new Date(Date.now() - 1000).toISOString();
+    const pongs: string[] = [];
+    client.socket.on('pong', (data) => pongs.push(Buffer.from(data as Buffer).toString('hex')));
+    client.socket.send(resultMessage(checkId, a.envId, at));
+    client.socket.send(resultMessage(checkId, a.envId, at));
+    client.socket.ping(Buffer.from([0, 0, 0, 7]));
+    await waitFor(() => pongs.length === 1);
+    // when the pong arrived, the result was already committed
+    const stored = await results(a, checkId);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ location: `agent:${created.agent.id}`, outcome: 'fail', error: 'refused' });
+    const call0 = engine.calls.find((c) => c.checkId === checkId);
+    expect(call0).toMatchObject({ envId: a.envId, visible: 1 });
+    expect(engine.calls.filter((c) => c.checkId === checkId)).toHaveLength(1);
+    client.socket.close();
+  });
+
+  it('an agent or configuration problem is stored as no_data; a check of another agent is dropped; a failing engine stores nothing and gives no pong', async () => {
+    const created = await register(a, [a.envId], 'nodata');
+    const other = await register(a, [a.envId], 'nodata-other');
+    const checkId = await agentCheck(a, [created.agent.id], a.envId, `nd-${randomUUID().slice(0, 6)}`);
+    const notMine = await agentCheck(a, [other.agent.id], a.envId, `nm-${randomUUID().slice(0, 6)}`);
+    const client = await connect(created.token);
+    await waitFor(() => client.messages.length > 0);
+    const pongs: string[] = [];
+    client.socket.on('pong', (data) => pongs.push(Buffer.from(data as Buffer).toString('hex')));
+    client.socket.send(resultMessage(checkId, a.envId, new Date(Date.now() - 2000).toISOString(), { outcome: 'no_data', judges_target: false, code: 'secret_missing' }));
+    client.socket.send(resultMessage(notMine, a.envId, new Date(Date.now() - 2000).toISOString()));
+    client.socket.ping(Buffer.from([0, 0, 0, 1]));
+    await waitFor(() => pongs.length === 1);
+    expect((await results(a, checkId)).map((r) => r['outcome'])).toEqual(['no_data']);
+    expect(await results(a, notMine)).toHaveLength(0);
+    engine.fail = true;
+    try {
+      // another round than the first result (the interval is 30 s): the engine is asked, and fails
+      client.socket.send(resultMessage(checkId, a.envId, new Date(Date.now() - 65_000).toISOString()));
+      client.socket.ping(Buffer.from([0, 0, 0, 2]));
+      expect(await client.closed).toBe(1011);
+      expect(pongs).toEqual(['00000001']);
+      expect(await results(a, checkId)).toHaveLength(1);
+    } finally {
+      engine.fail = false;
+    }
+  });
+});
+
+describe('agent unavailable', () => {
+  it('silent longer than 60 s: offline, one incident per environment with the number lock, no_data for its checks; once only; back online closes it', async () => {
+    const created = await register(a, [a.envId, secondEnv], 'offline');
+    const checkId = await agentCheck(a, [created.agent.id], a.envId, `off-${randomUUID().slice(0, 6)}`);
+    const store = new AgentStore(db, INTERIM_AGENT_PARAMS, null);
+    const agent = { agentId: created.agent.id, orgId: a.orgId };
+    const t0 = Date.now();
+    await store.connected(agent, '10.0.0.1', t0);
+    expect((await store.markOffline(agent, t0 + 60_000)).skipped).toBe(true);
+    const report = await store.markOffline(agent, t0 + 60_001);
+    expect(report).toEqual({ opened: 2, noData: 1, skipped: false });
+    expect((await store.markOffline(agent, t0 + 120_000)).skipped).toBe(true);
+    const incidents = await db.tenant(a.orgId, ({ query }) =>
+      query("SELECT id, number, env_id, status, severity FROM incidents WHERE agent_id = $1 AND kind = 'agent_offline' ORDER BY env_id", [created.agent.id]),
+    );
+    expect(incidents).toHaveLength(2);
+    expect(new Set(incidents.map((i) => i['number'])).size).toBe(2);
+    expect(incidents.every((i) => i['status'] === 'triggered')).toBe(true);
+    const outbox = await db.tenant(a.orgId, ({ query }) => query("SELECT payload FROM outbox WHERE kind = 'notify' AND payload->>'incidentId' = ANY ($1::text[])", [incidents.map((i) => String(i['id']))]));
+    expect(outbox).toHaveLength(2);
+    const noData = await results(a, checkId);
+    expect(noData.map((r) => [r['outcome'], r['round_at']])).toEqual([['no_data', null]]);
+    const state = await store.connected(agent, '10.0.0.1', t0 + 130_000);
+    expect(state).toEqual({ wasOffline: true, closed: 2 });
+    const after = await db.tenant(a.orgId, ({ query }) => query("SELECT status FROM incidents WHERE agent_id = $1", [created.agent.id]));
+    expect(after.map((r) => r['status'])).toEqual(['resolved', 'resolved']);
+  });
+});

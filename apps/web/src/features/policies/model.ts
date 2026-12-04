@@ -123,7 +123,7 @@ export function writeOf(draft: PolicyDraft): PolicyWrite {
   };
 }
 
-/** The engine's policy; the SAME shape the server validates and plans. `id` and `version` are the saved ones (a new policy is "new" / 0). */
+/** The engine's policy; the SAME shape the server validates and plans. `id` and `version` are the saved ones (a new policy is "new" / 1). */
 export function enginePolicy(draft: PolicyDraft, id: string, version: number): Policy {
   const w = writeOf(draft);
   return { id, version, repeatTimes: w.repeatTimes, levels: w.levels.map((lv) => ({ delayMin: lv.delayMin, targets: lv.targets })) };
@@ -149,7 +149,7 @@ export function validationContext(dir: Directory): ValidationContext {
   };
 }
 
-export function problemsOf(draft: PolicyDraft, dir: Directory, id = 'new', version = 0): Problem[] {
+export function problemsOf(draft: PolicyDraft, dir: Directory, id = 'new', version = 1): Problem[] {
   const out: Problem[] = [];
   const name = draft.name.trim();
   if (name === '') out.push({ path: 'name', code: 'name_required' });
@@ -183,7 +183,7 @@ export function simulationContext(dir: Directory, severity: Severity) {
   return { schedules: Object.fromEntries(dir.schedules.map((s) => [s.id, s.schedule])), severity, onNobody: 'notify_admins' as const, admins };
 }
 
-export function runSimulation(draft: PolicyDraft, dir: Directory, startedAt: number, severity: Severity, id = 'new', version = 0): SimulationResult {
+export function runSimulation(draft: PolicyDraft, dir: Directory, startedAt: number, severity: Severity, id = 'new', version = 1): SimulationResult {
   if (problemsOf(draft, dir, id, version).length > 0) return { kind: 'invalid' };
   const policy = enginePolicy(draft, id, version);
   const options = { repeatPauseMin: wholeNumber(draft.repeatPauseMin) };
@@ -206,7 +206,7 @@ function targetKey(t: Target): string {
 /** The engine's plan for a saved policy, in the shape the server's simulate answers: [{at, targets}]. */
 export function localSteps(draft: PolicyDraft, startedAt: number, id: string): readonly { readonly at: number; readonly targets: readonly Target[] }[] {
   const options = { repeatPauseMin: wholeNumber(draft.repeatPauseMin) };
-  return buildPlan(enginePolicy(draft, id, 0), startedAt, options).map((s) => ({ at: s.at, targets: s.targets }));
+  return buildPlan(enginePolicy(draft, id, 1), startedAt, options).map((s) => ({ at: s.at, targets: s.targets }));
 }
 
 /** Same steps, same instants, same recipients per step (order of recipients does not matter). */

@@ -6494,7 +6494,7 @@
         "apps/api/src/modules/secrets/**",
         "apps/api/src/modules/slo/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "pipeline companyEnvIdsOf, orgs/data.ts companyEnvIds, tokens.controller, ws/access, slo, analytics, secrets and the env-refs trigger ignore archived environments (a member PATCH, invite, token or agent cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
@@ -6507,8 +6507,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:27:18.521Z"
     },
     {
       "id": "T-178",
@@ -7712,7 +7712,7 @@
         "packages/contracts/src/protocols.test.ts",
         "infra/agent/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the invariant test fails on a sample with a non-identifier key",
         "the README states which checks read the hosts file and search domains"
@@ -7895,7 +7895,7 @@
       "owns": [
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",
@@ -7905,8 +7905,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:27:19.956Z"
     },
     {
       "id": "T-224",

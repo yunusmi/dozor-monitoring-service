@@ -574,6 +574,11 @@
       "id": "Q-104",
       "status": "open",
       "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all."
+    },
+    {
+      "id": "Q-105",
+      "status": "open",
+      "text": "Engine throughput target (T-222): 500 openings take about 64 s on the dev stand (was 96 s); the floor on this stand is about 15-20 s (each opening holds the company lock for 3 round trips plus a commit fsync; both locations of a check serialise on the check_due row). Options: (a) SET LOCAL synchronous_commit = off for result writes (faster, but a server crash can lose an acknowledged result), (b) accept a lower target on the dev stand and measure on production-like hardware, (c) more writers / different batching. Which target and which durability trade-off?"
     }
   ],
   "tasks": [
@@ -7905,7 +7910,7 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/rounds.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "profile statements per result (count round trips, EXPLAIN the hot ones)",
         "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
@@ -8803,6 +8808,57 @@
         "consistent with T-030 verify-email precedence",
         "test",
         "no enumeration"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-255",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Tenant scope costs fewer round trips (found during T-222): the database scope sends BEGIN+context in one round trip, verify with COMMIT, DISCARD ALL without waiting; about 3 of 8-11 round trips per engine write",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "packages/database/src/client/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "same isolation guarantees (RLS context verified before commit)",
+        "statement-count test",
+        "all database, api and worker integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-256",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Index for resolved check incidents (found during T-222): CREATE INDEX incidents_check_resolved_idx ON incidents (org_id, root_check_id, env_id, closed_round_at) WHERE kind = 'check' AND status = 'resolved'",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-222"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-7*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration with catalog",
+        "EXPLAIN shows the index used by the engine read"
       ],
       "evidence": [],
       "review": null,

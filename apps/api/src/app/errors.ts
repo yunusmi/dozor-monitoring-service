@@ -130,17 +130,6 @@ function fromClientStatus(status: number): ApiError {
 }
 
 /**
- * A client error of Express or Node: http-errors with `expose === true` (made for the client, like the 400 of a broken path). Anything
- * else with a 4xx status may come from an upstream call inside a handler (a 401 of another service is not the caller's sign-in): null,
- * so it is a fault of the server, logged and answered 500.
- */
-function clientErrorOf(error: unknown): ApiError | null {
-  const status = clientStatusOf(error);
-  if (status === null || Reflect.get(error as object, 'expose') !== true) return null;
-  return fromClientStatus(status);
-}
-
-/**
  * Before routing (Express itself failed, no handler ran yet), any 4xx `status`/`statusCode` is the client's: the error as an ApiError,
  * or null for anything else. Only the error filter calls it, and only for a request without a chosen route.
  */
@@ -169,7 +158,10 @@ export function mapError(error: unknown): MappedError {
   // A path parameter with a broken percent-encoding (the router of Express), or another client error of Express: never logged, so the
   // raw path never reaches a log.
   else if (error instanceof URIError) api = new ApiError('validation_failed', 'the path is not valid', { field: 'params' });
-  else api = clientErrorOf(error);
+  // Anything else with a 4xx status (http-errors, also with `expose`) may come from an upstream call inside a handler: a 401 of another
+  // service is not the caller's sign-in. A fault of the server, logged and answered 500. Before routing the error filter maps it first
+  // (`clientErrorBeforeRouting`).
+  else api = null;
   if (api === null || !KNOWN_CODES.has(api.code)) {
     return { status: 500, body: { error: { code: 'internal', message: 'internal error' } }, headers: {}, logged: true };
   }

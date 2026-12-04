@@ -1,7 +1,8 @@
 // Rate limit of the API (BUSINESS_LOGIC 12): a fixed window per key, in the memory of this process. Two keys per request: the address
 // before anything is read (an IPv6 address counts by its /64, the block one subscriber gets), then the caller (user, token, agent) after
 // authentication. Beside the window, a caller has a cap on requests running at once (`InFlightLimiter`), checked after authentication and
-// before the body is read or a database connection is taken, so one caller cannot hold every connection of the pool.
+// before the body is read or a database connection is taken, so one caller cannot hold every connection of the pool. An anonymous caller
+// counts by its address (`anon:` and `addressKey`); an agent or a heartbeat URL has a bucket of its own with a larger cap.
 // The table is bounded and never scanned whole: the Map is kept in the order of window starts (a key whose window restarts is deleted and
 // inserted again at the end), so expired windows are dropped from the front, and when the table is still full the OLDEST window is
 // evicted. A flood of new addresses therefore costs constant time per request and cannot lock out anybody else.
@@ -25,10 +26,16 @@ export interface RateLimit {
 export const ADDRESS_LIMIT: RateLimit = { limit: 1200, windowMs: 60_000 };
 export const CALLER_LIMIT: RateLimit = { limit: 600, windowMs: 60_000 };
 /**
- * Requests of one caller running at once in this process (Q-72 open). The pool has 10 connections (config.ts): one caller may hold 6, as
- * many as a browser opens to one host, and 4 stay for everybody else.
+ * Requests of one caller (a person, an API token, or an anonymous address) running at once in this process. PROVISIONAL: Q-72 is open.
+ * It is above the pool (10 connections, config.ts) on purpose: requests over the pool wait in the queue of the pool (`acquireTimeoutMs`,
+ * then 503 `unavailable`) instead of being refused, and the cap only stops one caller from filling that queue without end.
  */
-export const CALLER_MAX_IN_FLIGHT = 6;
+export const CALLER_MAX_IN_FLIGHT = 16;
+/**
+ * Requests of one agent or one heartbeat URL (path token) at once. Larger and a bucket of its own: several workers of a customer ping
+ * the same check at the same second (cron at :00), and a refused ping would open a false "missed heartbeat" incident.
+ */
+export const MACHINE_MAX_IN_FLIGHT = 32;
 export const MAX_TRACKED_KEYS = 100_000;
 
 interface Window {

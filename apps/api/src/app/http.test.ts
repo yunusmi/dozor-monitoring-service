@@ -2,7 +2,7 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { type IncomingMessage, request as httpRequest, type Server } from 'node:http';
+import { type IncomingMessage, request as httpRequest, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Controller, Get, Inject, Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
@@ -587,8 +587,8 @@ describe('errors and validation', () => {
     expect(line).not.toContain('hunter2');
   });
 
-  it('a 4xx status thrown inside a handler (an upstream 401) is a logged 500, not unauthenticated; http-errors with expose stay (F1)', async () => {
-    for (const kind of ['status', 'statusCode']) {
+  it('a 4xx status thrown inside a handler (an upstream 401, also http-errors with expose) is a logged 500, not unauthenticated (F1)', async () => {
+    for (const kind of ['status', 'statusCode', 'exposed']) {
       logged.length = 0;
       const answer = await call(`/api/v1/t/upstream?kind=${kind}`);
       expect(answer.status, kind).toBe(500);
@@ -596,9 +596,6 @@ describe('errors and validation', () => {
       expect(logged.join('\n'), kind).toContain('request.failed');
       expect(logged.join('\n'), kind).not.toContain('hunter2');
     }
-    const exposed = await call('/api/v1/t/upstream?kind=exposed');
-    expect(exposed.status).toBe(401);
-    expect(errorOf(exposed.body).code).toBe('unauthenticated');
   });
 
   it('before routing (Express itself), a 4xx status is the client error it says', () => {
@@ -1264,13 +1261,36 @@ let slowEntered = 0;
 let openSlow: () => void = () => undefined;
 let slowGate: Promise<void> = Promise.resolve();
 
+const slowPublic = defineEndpoint({ ...NONE, id: 't.slowPublic', method: 'GET', path: '/api/v1/t/slow-public', auth: PUBLIC, response: z.object({ ok: z.literal(true) }), summary: 'slow' });
+const slowBeat = defineEndpoint({ ...orgPath, id: 't.slowBeat', method: 'GET', path: '/api/v1/orgs/{org}/t/slow-beat', auth: PATH_TOKEN, response: z.object({ ok: z.literal(true) }), summary: 'slow' });
+/** When the handler of a slow route ended (its promise settled). */
+let slowEnded = 0;
+
 @Controller()
 class SlowController {
-  @Route(slow)
-  async slow(): Promise<unknown> {
+  async #wait(): Promise<unknown> {
     slowEntered += 1;
-    await slowGate;
+    try {
+      await slowGate;
+    } finally {
+      slowEnded += 1;
+    }
     return { ok: true };
+  }
+
+  @Route(slow)
+  slow(): Promise<unknown> {
+    return this.#wait();
+  }
+
+  @Route(slowPublic)
+  slowPublic(): Promise<unknown> {
+    return this.#wait();
+  }
+
+  @Route(slowBeat)
+  slowBeat(): Promise<unknown> {
+    return this.#wait();
   }
 }
 @Module({ controllers: [SlowController] })
@@ -1379,6 +1399,11 @@ describe('optional settings of the process (T-146)', () => {
       expect(loadConfig({ DATABASE_URL: REMOTE, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: '' }).database.tls).toEqual({});
       expect(loadConfig({ DATABASE_URL: LOCAL, ENCRYPTION_KEY: KEY }).database.tls).toBe(false);
       expect(messageOf({ DATABASE_URL: LOCAL, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: caFile })).toMatch(/^DATABASE_CA_FILE: only for a remote database/);
+      // Checked before reading: not a regular file, or larger than a certificate bundle.
+      expect(messageOf({ DATABASE_URL: REMOTE, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: dir })).toBe('DATABASE_CA_FILE: not a regular file');
+      const huge = join(dir, 'huge.pem');
+      writeFileSync(huge, `${pem}${'A'.repeat(300 * 1024)}`);
+      expect(messageOf({ DATABASE_URL: REMOTE, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: huge })).toMatch(/^DATABASE_CA_FILE: the file is too large/);
       for (const file of [notPem, join(dir, 'missing.pem'), dir]) {
         const message = messageOf({ DATABASE_URL: REMOTE, ENCRYPTION_KEY: KEY, DATABASE_CA_FILE: file });
         expect(message, file).toMatch(/^DATABASE_CA_FILE: /);
@@ -1394,21 +1419,34 @@ describe('optional settings of the process (T-146)', () => {
     const base = { DATABASE_URL: LOCAL, ENCRYPTION_KEY: KEY };
     expect(loadConfig(base)).toMatchObject({
       trustedProxies: [],
-      limits: { address: { limit: 1200, windowMs: 60_000 }, caller: { limit: 600, windowMs: 60_000 }, inFlight: 6 },
+      limits: { address: { limit: 1200, windowMs: 60_000 }, caller: { limit: 600, windowMs: 60_000 }, inFlight: 16, machineInFlight: 32 },
     });
-    expect(loadConfig({ ...base, TRUSTED_PROXIES: ' 10.0.0.1, 192.168.0.0/16 ,::1, fd00::/8,loopback' }).trustedProxies).toEqual([
+    expect(loadConfig({ ...base, TRUSTED_PROXIES: ' 10.0.0.1, 192.168.0.0/16 ,::1, 10.0.0.0/8, 2001:db8::/32,loopback' }).trustedProxies).toEqual([
       '10.0.0.1',
       '192.168.0.0/16',
       '::1',
-      'fd00::/8',
+      '10.0.0.0/8',
+      '2001:db8::/32',
       'loopback',
     ]);
-    const limits = loadConfig({ ...base, RATE_LIMIT_ADDRESS_PER_MINUTE: '3000', RATE_LIMIT_CALLER_PER_MINUTE: '100', CALLER_MAX_IN_FLIGHT: '3' }).limits;
-    expect(limits).toEqual({ address: { limit: 3000, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 }, inFlight: 3 });
+    const limits = loadConfig({
+      ...base,
+      RATE_LIMIT_ADDRESS_PER_MINUTE: '3000',
+      RATE_LIMIT_CALLER_PER_MINUTE: '100',
+      CALLER_MAX_IN_FLIGHT: '3',
+      MACHINE_MAX_IN_FLIGHT: '40',
+    }).limits;
+    expect(limits).toEqual({ address: { limit: 3000, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 }, inFlight: 3, machineInFlight: 40 });
     for (const [name, value] of [
       ['TRUSTED_PROXIES', 'proxy.s3cret.example'],
       ['TRUSTED_PROXIES', '10.0.0.1/33'],
       ['TRUSTED_PROXIES', '10.0.0.1,'],
+      // Nearly everybody: no prefix 0, nothing wider than /8 (IPv4) or /32 (IPv6).
+      ['TRUSTED_PROXIES', '0.0.0.0/0'],
+      ['TRUSTED_PROXIES', '::/0'],
+      ['TRUSTED_PROXIES', '10.0.0.1, 8.0.0.0/7'],
+      ['TRUSTED_PROXIES', 'fd00::/31'],
+      ['MACHINE_MAX_IN_FLIGHT', '0'],
       ['CALLER_MAX_IN_FLIGHT', '0'],
       ['CALLER_MAX_IN_FLIGHT', 's3cret'],
       ['RATE_LIMIT_CALLER_PER_MINUTE', '-1'],
@@ -1416,6 +1454,128 @@ describe('optional settings of the process (T-146)', () => {
       const message = messageOf({ ...base, [name]: value });
       expect(message, `${name}=${value}`).toMatch(new RegExp(`^${name}: `));
       expect(message).not.toContain('s3cret');
+    }
+  });
+});
+
+describe('requests at once: anonymous callers, machines, aborts, bodies (T-146 review)', () => {
+  /** An API with the given in-flight caps (and proxies); the slow routes wait until `release()`. */
+  const capped = async (limits: { inFlight: number; machineInFlight?: number }, trustedProxies?: readonly string[]) => {
+    const api = await createApi({
+      database: fakeDatabase({}, []),
+      keyring,
+      logger,
+      modules: [testModule, { name: 'slow', module: SlowModule }],
+      limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 }, ...limits },
+      ...(trustedProxies === undefined ? {} : { trustedProxies }),
+    });
+    await api.listen(0, '127.0.0.1');
+    slowEntered = 0;
+    slowEnded = 0;
+    slowGate = new Promise<void>((resolve) => {
+      openSlow = resolve;
+    });
+    return { api, url: (await api.getUrl()).replace('[::1]', '127.0.0.1') };
+  };
+  const beatAs = (objectId: string): Record<string, string> => ({ 'x-test-path-token': JSON.stringify({ kind: 'path_token', orgId: ORG, objectId }) });
+
+  it('anonymous callers are capped by their address (with TRUSTED_PROXIES the forwarded one)', async () => {
+    const { api, url } = await capped({ inFlight: 1 }, ['127.0.0.1']);
+    const from = (address: string): Promise<Response> => fetch(`${url}/api/v1/t/slow-public`, { headers: { 'x-forwarded-for': address } });
+    try {
+      const first = from('198.51.100.1');
+      expect(await until(() => slowEntered === 1)).toBe(true);
+      const again = await from('198.51.100.1');
+      expect(again.status).toBe(429);
+      expect(ErrorResponse.parse(await again.json()).error.code).toBe('rate_limited');
+      const other = from('198.51.100.2');
+      expect(await until(() => slowEntered === 2)).toBe(true);
+      openSlow();
+      expect((await Promise.all([first, other])).map((answer) => answer.status)).toEqual([200, 200]);
+    } finally {
+      openSlow();
+      await api.close();
+    }
+  });
+
+  it('heartbeat pings of one URL share a larger bucket of their own, apart from the cap of people', async () => {
+    const { api, url } = await capped({ inFlight: 1, machineInFlight: 3 });
+    const ping = (): Promise<Response> => fetch(`${url}/api/v1/orgs/${ORG}/t/slow-beat`, { headers: beatAs(ITEM) });
+    try {
+      // Three workers ping the same check at once: all pass, though a person may run only one request at once here.
+      const pings = [ping(), ping(), ping()];
+      expect(await until(() => slowEntered === 3)).toBe(true);
+      expect((await ping()).status).toBe(429);
+      // The bucket of machines does not take the slot of a person.
+      const person = fetch(`${url}/api/v1/t/slow`, { headers: { 'x-test-user': USER_ID } });
+      expect(await until(() => slowEntered === 4)).toBe(true);
+      openSlow();
+      expect((await Promise.all([...pings, person])).map((answer) => answer.status)).toEqual([200, 200, 200, 200]);
+    } finally {
+      openSlow();
+      await api.close();
+    }
+  });
+
+  it('a client that goes away during a slow handler keeps its slot until the handler ends', async () => {
+    const { api, url } = await capped({ inFlight: 1 });
+    const get = (signal?: AbortSignal): Promise<Response> => fetch(`${url}/api/v1/t/slow`, { headers: { 'x-test-user': USER_ID }, ...(signal === undefined ? {} : { signal }) });
+    try {
+      const abort = new AbortController();
+      const gone = get(abort.signal).catch(() => 'aborted');
+      expect(await until(() => slowEntered === 1)).toBe(true);
+      abort.abort();
+      expect(await gone).toBe('aborted');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The handler still runs: the slot is held.
+      expect(slowEnded).toBe(0);
+      expect((await get()).status).toBe(429);
+      openSlow();
+      expect(await until(() => slowEnded === 1)).toBe(true);
+      // Freed once the pipeline finished (the answer to a client that is gone).
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect((await get()).status).toBe(200);
+    } finally {
+      openSlow();
+      await api.close();
+    }
+  });
+
+  it('a POST refused by the cap never reads its body', async () => {
+    const { api, url } = await capped({ inFlight: 1 });
+    const server = api.getHttpServer() as Server;
+    let readWhenAnswered: boolean | undefined;
+    const capture = (request: IncomingMessage, response: ServerResponse): void => {
+      if (request.headers['x-test-capture'] !== '1') return;
+      // At `prefinish` the answer is complete, before Node drains an unread body (that happens on `finish`).
+      response.once('prefinish', () => {
+        readWhenAnswered = request.readableDidRead;
+      });
+    };
+    server.prependListener('request', capture);
+    try {
+      const holding = fetch(`${url}/api/v1/t/slow`, { headers: { 'x-test-user': USER_ID } });
+      expect(await until(() => slowEntered === 1)).toBe(true);
+      const target = new URL(`${url}/api/v1/t/account-hooked`);
+      // Only part of the announced body is sent: a request that reached readJsonBody would wait for the rest and never be answered.
+      const status = await new Promise<number>((resolve, reject) => {
+        const headers = { 'content-type': 'application/json', 'content-length': '1000', 'x-test-user': USER_ID, 'x-test-capture': '1' };
+        const request = httpRequest({ host: target.hostname, port: target.port, path: target.pathname, method: 'POST', headers }, (response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+          request.destroy();
+        });
+        request.on('error', reject);
+        request.write('{"pad":"');
+      });
+      expect(status).toBe(429);
+      expect(readWhenAnswered).toBe(false);
+      openSlow();
+      expect((await holding).status).toBe(200);
+    } finally {
+      server.removeListener('request', capture);
+      openSlow();
+      await api.close();
     }
   });
 });

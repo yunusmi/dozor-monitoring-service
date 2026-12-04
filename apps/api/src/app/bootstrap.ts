@@ -26,11 +26,20 @@ import { defineCoreModels } from '@dozor/database/models/core';
 import { AuthGuard, callerKey, type RequestLimiters } from './auth.ts';
 import { type ApiConfig, ConfigError, loadConfig } from './config.ts';
 import { ErrorFilter, sendError } from './error-filter.ts';
-import { ApiError, clientErrorBeforeRouting, mapError } from './errors.ts';
+import { ApiError, clientErrorBeforeRouting, FoundationError, mapError } from './errors.ts';
 import { createLogger, type Logger } from './logger.ts';
 import { type ApiModuleDefinition, discoverModules, ModuleDiscoveryError } from './modules.ts';
 import { RequestPipeline } from './pipeline.ts';
-import { ADDRESS_LIMIT, addressKey, CALLER_LIMIT, CALLER_MAX_IN_FLIGHT, InFlightLimiter, type RateLimit, RateLimiter } from './rate-limit.ts';
+import {
+  ADDRESS_LIMIT,
+  addressKey,
+  CALLER_LIMIT,
+  CALLER_MAX_IN_FLIGHT,
+  InFlightLimiter,
+  MACHINE_MAX_IN_FLIGHT,
+  type RateLimit,
+  RateLimiter,
+} from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
 import { type ApiDatabase, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LIMITERS, LOGGER } from './tokens.ts';
@@ -41,8 +50,11 @@ export interface ApiDependencies {
   readonly logger: Logger;
   readonly clock?: Clock;
   readonly modules: readonly ApiModuleDefinition[];
-  /** Limits of this process; `inFlight` (requests of one caller at once) defaults to CALLER_MAX_IN_FLIGHT. */
-  readonly limits?: { readonly address: RateLimit; readonly caller: RateLimit; readonly inFlight?: number };
+  /**
+   * Limits of this process. `inFlight`: requests of one person, API token or anonymous address at once (CALLER_MAX_IN_FLIGHT);
+   * `machineInFlight`: of one agent or heartbeat URL (MACHINE_MAX_IN_FLIGHT).
+   */
+  readonly limits?: { readonly address: RateLimit; readonly caller: RateLimit; readonly inFlight?: number; readonly machineInFlight?: number };
   /**
    * Proxies (addresses, CIDR blocks) whose X-Forwarded-For gives the client address of the address limit (TRUSTED_PROXIES). Empty or
    * absent: the address of the socket, whatever the request says.
@@ -101,14 +113,23 @@ export function collectRoutes(modules: readonly ApiModuleDefinition[]): RouteDef
  * a client that went away), not when the connection closes, so an aborted request still counts while the server works on it.
  */
 export class InFlightGate implements NestInterceptor {
-  constructor(private readonly limiter: InFlightLimiter) {}
+  /**
+   * `callers`: a person, an API token, an anonymous caller by its address (`anon:` and the key of the address limit). `machines`: an
+   * agent, a heartbeat URL (path token), a bucket of its own with a larger cap (rate-limit.ts, MACHINE_MAX_IN_FLIGHT).
+   */
+  constructor(
+    private readonly callers: InFlightLimiter,
+    private readonly machines: InFlightLimiter,
+  ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== 'http') return next.handle();
-    const principal = stateOf(context.switchToHttp().getRequest<object>()).principal;
-    const key = principal === undefined ? null : callerKey(principal);
-    if (key === null) return next.handle();
-    const release = this.limiter.acquire(key);
+    const request = context.switchToHttp().getRequest<AddressedRequest>();
+    const principal = stateOf(request).principal;
+    if (principal === undefined) throw new FoundationError('the guard did not run');
+    const machine = principal.kind === 'agent' || principal.kind === 'path_token';
+    const key = callerKey(principal) ?? `anon:${addressKey(clientAddress(request))}`;
+    const release = (machine ? this.machines : this.callers).acquire(key);
     try {
       return next.handle().pipe(finalize(release));
     } catch (error) {
@@ -120,8 +141,8 @@ export class InFlightGate implements NestInterceptor {
 
 /**
  * The error filter of the API. Before routing (no route chosen yet: errors of Express itself) a 4xx `status` of an error is the client's
- * fault; after it, only an ApiError, a Nest exception or an http-errors one with `expose` is: an upstream 401 a handler let through is a
- * fault of the server (logged, 500), never `unauthenticated` (errors.ts, `mapError`).
+ * fault; after it, only an ApiError or a Nest exception is, never a bare status (http-errors included, also with `expose`): an upstream
+ * 401 a handler let through is a fault of the server (logged, 500), never `unauthenticated` (errors.ts, `mapError`).
  */
 @Catch()
 export class ApiErrorFilter implements ExceptionFilter {
@@ -135,6 +156,17 @@ export class ApiErrorFilter implements ExceptionFilter {
     const routed = stateOf(host.switchToHttp().getRequest<object>()).route !== undefined;
     this.#inner.catch(routed ? exception : (clientErrorBeforeRouting(exception) ?? exception), host);
   }
+}
+
+/** What the address limit and the in-flight cap read of a request. */
+interface AddressedRequest {
+  readonly ip?: string;
+  readonly socket: { readonly remoteAddress?: string };
+}
+
+/** The client address: Express's `request.ip` (with TRUSTED_PROXIES the nearest address not of a listed proxy), else the socket's. */
+function clientAddress(request: AddressedRequest): string | undefined {
+  return request.ip ?? request.socket.remoteAddress;
 }
 
 class FoundationModule {}
@@ -154,7 +186,10 @@ export function createLimiters(limits: ApiDependencies['limits']): RequestLimite
 export function createRootModule(
   deps: ApiDependencies,
   limiters: RequestLimiters = createLimiters(deps.limits),
-  inFlight: InFlightLimiter = new InFlightLimiter(deps.limits?.inFlight ?? CALLER_MAX_IN_FLIGHT),
+  inFlight: { readonly callers: InFlightLimiter; readonly machines: InFlightLimiter } = {
+    callers: new InFlightLimiter(deps.limits?.inFlight ?? CALLER_MAX_IN_FLIGHT),
+    machines: new InFlightLimiter(deps.limits?.machineInFlight ?? MACHINE_MAX_IN_FLIGHT),
+  },
 ): DynamicModule {
   const clock: Clock = deps.clock ?? (() => new Date());
   const withAuthenticators = deps.modules.filter((m) => (m.authenticators ?? []).length > 0);
@@ -179,7 +214,7 @@ export function createRootModule(
     providers: [
       { provide: APP_GUARD, useClass: AuthGuard },
       // In this order: the in-flight cap wraps the pipeline, so a refused request never reads its body or takes a connection.
-      { provide: APP_INTERCEPTOR, useFactory: () => new InFlightGate(inFlight) },
+      { provide: APP_INTERCEPTOR, useFactory: () => new InFlightGate(inFlight.callers, inFlight.machines) },
       { provide: APP_INTERCEPTOR, useClass: RequestPipeline },
       { provide: APP_FILTER, useClass: ApiErrorFilter },
     ],
@@ -205,10 +240,10 @@ export async function createApi(deps: ApiDependencies): Promise<INestApplication
   // The address limit runs before anything of the request is read or authenticated.
   // Every answer, also errors and 429: no MIME sniffing, no use of an answer by another origin.
   // The address is the one Express gives (`request.ip`): the socket's, or with TRUSTED_PROXIES the nearest one not of a listed proxy.
-  app.use((request: { ip?: string; socket: { remoteAddress?: string } }, response: Parameters<typeof sendError>[0], next: () => void) => {
+  app.use((request: AddressedRequest, response: Parameters<typeof sendError>[0], next: () => void) => {
     response.setHeader('x-content-type-options', 'nosniff');
     response.setHeader('cross-origin-resource-policy', 'same-origin');
-    const retryAfter = limiters.address.hit(addressKey(request.ip ?? request.socket.remoteAddress), clock().getTime());
+    const retryAfter = limiters.address.hit(addressKey(clientAddress(request)), clock().getTime());
     if (retryAfter === null) {
       next();
       return;

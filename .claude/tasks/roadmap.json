@@ -7196,7 +7196,8 @@
       "status": "IN_PROGRESS",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
-        "integration test"
+        "integration test",
+        "also fixes main api typecheck (T-227): services/copy.ts passes the source value not_after to writeValue; integration test that an environment copy keeps a CA certificate value not_after"
       ],
       "evidence": [],
       "review": "round 1 (opus): CHANGES_REQUESTED - M1 stale agent: location in the HTTP template makes the SSL insert fail checks_agent_refs -> address PUT 409 (regression); m2 limit checked before authorization; m3 rollback test cannot fail, mislabelled tests; m4 no shareCompany before insert; m5 duplicated SSL creation vs checks module (-> T-213); m6 re-created deleted auto SSL check (-> Q-97). Authorization, transaction, bounds sound.",
@@ -7979,11 +7980,12 @@
       "id": "T-227",
       "phase": 1,
       "priority": "P2",
-      "title": "Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after",
+      "title": "Done inside T-200 (same owns): Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-169"
+        "T-169",
+        "T-200"
       ],
       "owns": [
         "apps/api/src/modules/services/copy.ts",

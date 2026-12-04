@@ -140,7 +140,7 @@
 | T-224 | Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code… | frontend | T-162 | 🟡 IN_PROGRESS |  |  |
 | T-225 | Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword m… | backend | T-162 | 🟡 IN_PROGRESS |  |  |
 | T-226 | Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 3… | backend | T-191 | ⬜ TODO |  |  |
-| T-227 | Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after | backend | T-169 | ⬜ TODO |  |  |
+| T-227 | Done inside T-200 (same owns): Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after | backend | T-169, T-200 | ⬜ TODO |  |  |
 | T-228 | Web API client keeps response headers on ApiError (found during T-224): app/api errors.ts and client.ts attach headers so features can read x-dozor-attempts-left from a real server | frontend | T-224 | ⬜ TODO |  |  |
 | T-229 | Notifier follow-ups (found during the T-052 review round 2): take-time expiry runs decideSend (includes restartCost) or the README states the difference; README notes the no-sender misconfiguration (… | backend | T-052 | ⬜ TODO |  |  |
 

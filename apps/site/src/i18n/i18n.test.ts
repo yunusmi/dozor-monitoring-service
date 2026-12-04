@@ -88,6 +88,10 @@ describe('built site', () => {
   it('has lang, canonical and absolute hreflang links on every page and loads no external host', async () => {
     const { build } = await import('astro');
     const out = mkdtempSync(join(tmpdir(), 'dozor-site-'));
+    // Pin the public origins (process env wins over a local env file) so the assertions below do not depend on the machine.
+    const saved = { app: process.env['PUBLIC_APP_URL'], site: process.env['PUBLIC_SITE_URL'] };
+    process.env['PUBLIC_APP_URL'] = 'https://dozor.dev';
+    process.env['PUBLIC_SITE_URL'] = 'https://dozor.dev';
     try {
       await build({ root: join(srcDir, '..'), outDir: out, logLevel: 'silent' });
       const pages: Record<string, { lang: string; path: string }> = {
@@ -110,6 +114,10 @@ describe('built site', () => {
       }
       for (const css of files(out, /\.css$/)) expect(readFileSync(css, 'utf8'), css).not.toMatch(/https?:\/\//);
     } finally {
+      for (const [name, value] of [['PUBLIC_APP_URL', saved.app], ['PUBLIC_SITE_URL', saved.site]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       rmSync(out, { recursive: true, force: true });
     }
   }, 120_000);

@@ -1,9 +1,17 @@
 // Realtime: the WebSocket gateway `/ws` and the publish API of events (REALTIME). See README.md here.
 import { Global, Module, type Type } from '@nestjs/common';
-import { ModuleRef } from '@nestjs/core';
-import { AUTHENTICATORS, LIMITERS } from '../../app/tokens.ts';
-import type { RequestLimiters } from '../../app/auth.ts';
-import { type ApiDatabase, type Authenticator, CLOCK, type Clock, DATABASE, LOGGER, type Logger } from '../../app/index.ts';
+import {
+  type ApiDatabase,
+  AUTHENTICATORS,
+  type Authenticator,
+  CLOCK,
+  type Clock,
+  DATABASE,
+  LIMITERS,
+  LOGGER,
+  type Logger,
+  type RequestLimiters,
+} from '../../app/index.ts';
 import { DatabaseAccess } from './access.ts';
 import { InProcessBus, type RealtimeBus } from './bus.ts';
 import { defineGateway, HUB } from './gateway.ts';
@@ -11,7 +19,6 @@ import { RealtimeHub } from './hub.ts';
 import { DEFAULT_OPTIONS, type RealtimeOptions } from './protocol.ts';
 import { REALTIME, RealtimePublisher } from './publisher.ts';
 
-export { installRealtimeAdapter } from './gateway.ts';
 export { REALTIME, type CommitHook, type EventScope, type Realtime } from './publisher.ts';
 
 export const REALTIME_BUS = Symbol('dozor.realtime.bus');
@@ -37,15 +44,21 @@ export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS): Type
       },
       {
         provide: HUB,
-        useFactory: (moduleRef: ModuleRef, database: ApiDatabase, logger: Logger, clock: Clock, limiters: RequestLimiters, bus: RealtimeBus) => {
-          // The authenticators are collected by the root module of the foundation, which does not export them (README.md, "Foundation").
-          const authenticators = (): readonly Authenticator[] => moduleRef.get<readonly Authenticator[]>(AUTHENTICATORS, { strict: false });
+        useFactory: (
+          authenticators: readonly Authenticator[],
+          database: ApiDatabase,
+          logger: Logger,
+          clock: Clock,
+          limiters: RequestLimiters,
+          bus: RealtimeBus,
+        ) => {
+          // The authenticators of all modules, collected and exported by the global foundation module.
           return new RealtimeHub(
             { access: new DatabaseAccess(authenticators, database, { maxInFlight: options.maxChecksInFlight, maxWaiting: options.maxWaitingChecks }), options, logger, now: () => clock().getTime(), callerLimiter: limiters.caller },
             bus,
           );
         },
-        inject: [ModuleRef, DATABASE, LOGGER, CLOCK, LIMITERS, REALTIME_BUS],
+        inject: [AUTHENTICATORS, DATABASE, LOGGER, CLOCK, LIMITERS, REALTIME_BUS],
       },
       Gateway,
     ],

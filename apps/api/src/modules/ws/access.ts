@@ -2,8 +2,7 @@
 // bearer; tests bring a stub); the membership is read in a tenant scope of the company the client names, like every request does.
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { loadMember, StoredAccessError } from '@dozor/database/models/core';
-import { ApiError, type ApiDatabase, type Authenticator, type AuthRequest } from '../../app/index.ts';
-import { readCookie } from '../../app/auth.ts';
+import { ApiError, type ApiDatabase, type Authenticator, type AuthRequest, readCookie } from '../../app/index.ts';
 import { resolveSubscription, type Subscription } from './policy.ts';
 
 /** A person on a connection. Only people subscribe: API tokens, agents and one-time tokens are refused (4401). */
@@ -126,27 +125,23 @@ export class ConcurrencyLimit {
 }
 
 export class DatabaseAccess implements AccessChecker {
-  #byKind: ReadonlyMap<string, Authenticator> | null = null;
+  readonly #byKind: ReadonlyMap<string, Authenticator>;
   readonly #limit: ConcurrencyLimit;
 
-  /** `authenticators` is read on the first connection: the list of the foundation is made after this module's providers. */
+  /** `authenticators`: AUTHENTICATORS of the foundation (every module's); only session and bearer are used here. */
   constructor(
-    private readonly authenticators: () => readonly Authenticator[],
+    authenticators: readonly Authenticator[],
     private readonly database: ApiDatabase,
     limits: { readonly maxInFlight: number; readonly maxWaiting: number },
   ) {
+    this.#byKind = new Map(authenticators.filter((a) => a.kind === 'session' || a.kind === 'bearer').map((a) => [a.kind, a]));
     this.#limit = new ConcurrencyLimit(limits.maxInFlight, limits.maxWaiting);
-  }
-
-  #ways(): ReadonlyMap<string, Authenticator> {
-    this.#byKind ??= new Map(this.authenticators().filter((a) => a.kind === 'session' || a.kind === 'bearer').map((a) => [a.kind, a]));
-    return this.#byKind;
   }
 
   async authenticate(request: AuthRequest, cookieAllowed: boolean, options: CheckOptions = {}): Promise<Caller | null> {
     const way = wayOf(request, cookieAllowed);
     if (way === null) return null;
-    const authenticator = this.#ways().get(way);
+    const authenticator = this.#byKind.get(way);
     if (authenticator === undefined) return null;
     let principal;
     try {

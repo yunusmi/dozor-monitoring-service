@@ -66,7 +66,8 @@ constructor(@Inject(REALTIME) private readonly realtime: Realtime) {}
   transaction (a broken or foreign event throws, the change rolls back), and sends it only after `hook` reports the COMMIT.
 - `withCommit(work)`: a `hook` for code that owns its scope: `realtime.withCommit((stage) => db.tenant(org, async (scope) => { ...;
   realtime.publish(stage, scope, event); }))`. `db.tenant` resolves only after COMMIT; a rejection drops the events.
-- HTTP handlers: the request scope belongs to the foundation pipeline, which has no commit hook yet (Foundation, below).
+- HTTP handlers: the RequestContext is the hook (`ctx.afterCommit` of the foundation runs after the COMMIT of the request scope,
+  never after a rollback): `this.realtime.publish(ctx, ctx.tenant!, event)`.
 - `publishCommitted(event)`: for a feed of facts committed elsewhere (the worker).
 - `accessChanged(hook, orgId, userId | null)` and `sessionEnded(hook, userId)`: take the same commit hook as `publish` and go out
   only after the COMMIT (a rolled back removal does not close anything).
@@ -77,6 +78,12 @@ deleting an environment or a company calls `accessChanged(ctx, orgId, null)`. Wi
 events for up to ~2.5 minutes (the periodic recheck).
 
 The module is global: other modules inject `REALTIME` without importing it.
+
+**Order and loss.** After-commit callbacks of different requests may run in another order than their COMMITs, and an event is lost
+when a COMMIT went through but its reply never reached the API (the request fails, nothing is published). Events are therefore
+invalidation hints, not a log: each carries `at`, the client refetches what it shows on every (re)connect (`onResync`) and after
+each event batch, so a late or missing event costs staleness until the next event of the object or the next reconnect. No consumer may
+treat the stream as complete or ordered (open question below: a per-object version).
 
 ## Feeding from the worker (T-035) and several API instances
 
@@ -90,21 +97,16 @@ Today the bus (`bus.ts`) is in-process: events produced in this API process reac
 4. API-side `publish` goes through the same exchange (the `REALTIME_BUS` provider in `module.ts` is the one place to swap), so a
    connection on instance B sees a change committed on instance A. Delivery stays at-most-once: clients refetch on every reconnect.
 
-## Foundation (requests to T-025, not done here: `apps/api/src/app/**` is not owned by T-056)
+## Requests to other tasks
 
-1. **Required**: `createApi` (bootstrap.ts) must install the adapter before `app.init()`:
-   `installRealtimeAdapter(app)` from this module, i.e. `app.useWebSocketAdapter(new WsAdapter(app))`. Without it Nest falls back to
-   socket.io, which is not a dependency, and the API does not start once this module is discovered. The tests do it themselves.
-2. `RequestContext.afterCommit(callback)`: run after the COMMIT of the request scope (also of `ctx.scopes`), dropped on rollback.
-   With it a handler publishes with `this.realtime.publish(ctx, ctx.tenant!, event)`.
-3. Export `AUTHENTICATORS` from the global foundation module (today this module reads it with `ModuleRef.get(..., { strict: false })`),
-   and export `LIMITERS`, `RequestLimiters`, `addressKey`, `readCookie` from `app/index.ts` (imported from the files now).
-4. T-030: the session cookie must be sent on `GET /ws` (Path=/ or a path covering /ws, not only /api/v1; SameSite=Lax works for a
-   same-site page), or every browser connection ends with 4401.
-5. `modules.test.ts` asserts that `src/modules` does not exist; that test and `allowNoModules` in `main.ts` go once any module lands.
+- T-030: the session cookie must be sent on `GET /ws` (Path=/ or a path covering /ws, not only /api/v1; SameSite=Lax works for a
+  same-site page), or every browser connection ends with 4401. The foundation (T-151) installs the ws adapter in `createApi` and
+  provides `ctx.afterCommit` and AUTHENTICATORS/LIMITERS; nothing else is needed from it.
 
 ## Open questions
 
+- A per-object version (or a sequence) in the events, so that a client can drop an event older than the data it already has. Not in
+  the contract today; events are hints and clients refetch, see "Order and loss".
 - Do members limited to some environments see on-call schedules (`schedule.changed` with `env_id: null`)? Assumed yes.
 - Which origins may use the cookie session on `/ws`: same host as the request (default) or a configured list (proxy/CDN setups)?
   Owner question Q-75; `allowedOrigins` already takes a list, it is not wired to configuration yet.

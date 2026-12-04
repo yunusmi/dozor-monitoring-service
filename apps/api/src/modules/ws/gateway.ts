@@ -1,28 +1,17 @@
 // The Nest gateway of `/ws` on the ws adapter (@nestjs/platform-ws). It has no @SubscribeMessage handlers on purpose: the global
 // guard, pipeline and error filter of the foundation are made for HTTP routes, and the client protocol is `{type, ...}`, not the
-// `{event, data}` of the adapter. Every connection is handed to the hub, which runs the protocol (connection.ts).
+// `{event, data}` of the adapter. Every connection is handed to the hub, which runs the protocol (connection.ts). The adapter
+// (WsAdapter) is installed by the foundation in createApi.
 import type { IncomingMessage } from 'node:http';
-import { Inject, type INestApplication, type OnModuleDestroy, type Type } from '@nestjs/common';
-import { WsAdapter } from '@nestjs/platform-ws';
+import { Inject, type OnModuleDestroy, type Type } from '@nestjs/common';
 import { type OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
-import type { RequestLimiters } from '../../app/auth.ts';
-import { addressKey } from '../../app/rate-limit.ts';
-import { LIMITERS } from '../../app/tokens.ts';
-import { CLOCK, type Clock } from '../../app/index.ts';
+import { addressKey, CLOCK, type Clock, LIMITERS, type RequestLimiters } from '../../app/index.ts';
 import { authRequestOfUpgrade } from './access.ts';
 import type { WsClient } from './connection.ts';
 import type { RealtimeHub } from './hub.ts';
 import { CLOSE, type RealtimeOptions } from './protocol.ts';
 
 export const HUB = Symbol('dozor.realtime.hub');
-
-/**
- * The WebSocket adapter of the API. Nest needs it before `app.init()`; without it Nest tries to load socket.io, which is not a
- * dependency, and the start fails. The foundation (bootstrap.ts createApi) calls this; see README.md, "Foundation".
- */
-export function installRealtimeAdapter(app: INestApplication): void {
-  app.useWebSocketAdapter(new WsAdapter(app));
-}
 
 const header = (value: string | string[] | undefined): string | undefined => (typeof value === 'string' ? value : undefined);
 

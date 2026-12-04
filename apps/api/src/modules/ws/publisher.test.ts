@@ -1,9 +1,10 @@
 // The publish API: events leave only after COMMIT, never after a rollback, never for another company, never malformed.
 import { describe, expect, it } from 'vitest';
 import type { WsServerEvent } from '@dozor/contracts/ws';
+import { CommitCallbacks, type RequestContext } from '../../app/context.ts';
 import { FoundationError } from '../../app/errors.ts';
 import { type BusMessage, InProcessBus } from './bus.ts';
-import { CommitStage, RealtimePublisher, validateEvent } from './publisher.ts';
+import { type CommitHook, CommitStage, RealtimePublisher, validateEvent } from './publisher.ts';
 
 const ORG = '0190a5b0-0000-7000-8000-00000000000a';
 const OTHER_ORG = '0190a5b0-0000-7000-8000-00000000000b';
@@ -38,6 +39,26 @@ async function tenant<T>(orgId: string, fn: (scope: { orgId: string }) => Promis
 }
 
 describe('RealtimePublisher', () => {
+  it('an HTTP handler publishes with the RequestContext as the hook: after the COMMIT of the request, nothing after a rollback', () => {
+    // RequestContext satisfies CommitHook through afterCommit (checked by the compiler).
+    const asHook = (ctx: RequestContext): CommitHook => ctx;
+    expect(asHook).toBeTypeOf('function');
+    const { bus, messages } = recordingBus();
+    const publisher = new RealtimePublisher(bus, () => undefined);
+    // What the pipeline does with ctx.afterCommit: CommitCallbacks, committed after COMMIT or discarded after a rollback.
+    const committed = new CommitCallbacks();
+    publisher.publish({ afterCommit: (callback) => committed.add(callback) }, { orgId: ORG }, state());
+    publisher.sessionEnded({ afterCommit: (callback) => committed.add(callback) }, '0190a5b0-0000-7000-8000-0000000000d1');
+    expect(messages).toEqual([]);
+    committed.committed(() => undefined);
+    expect(messages.map((m) => m.kind)).toEqual(['event', 'session']);
+    const rolledBack = new CommitCallbacks();
+    publisher.publish({ afterCommit: (callback) => rolledBack.add(callback) }, { orgId: ORG }, state());
+    rolledBack.discard();
+    rolledBack.committed(() => undefined);
+    expect(messages).toHaveLength(2);
+  });
+
   it('publishes a staged event only after the scope committed', async () => {
     const { bus, messages } = recordingBus();
     const publisher = new RealtimePublisher(bus, () => undefined);

@@ -6,17 +6,15 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type INestApplication, Injectable, Module } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter } from '@nestjs/platform-express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WsServerEvent } from '@dozor/contracts/ws';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
-import { createRootModule, type ApiDependencies } from '../../app/bootstrap.ts';
+import { createApi, type ApiDependencies } from '../../app/bootstrap.ts';
 import { ApiError } from '../../app/errors.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
-import { defineWsModule, installRealtimeAdapter, REALTIME, type Realtime } from './module.ts';
+import { defineWsModule, REALTIME, type Realtime } from './module.ts';
 import { CLOSE, DEFAULT_OPTIONS } from './protocol.ts';
 
 const ORG_A = '0190a5b0-0000-7000-8000-00000000000a';
@@ -106,12 +104,12 @@ interface Started {
   readonly logs: string[];
 }
 
-/** What createApi does, plus the adapter (the foundation request in README.md). */
+/** The API as the process builds it (createApi installs the ws adapter), with test modules, limits and a database stand-in. */
 async function start(limits?: ApiDependencies['limits']): Promise<Started> {
   const scopes: string[] = [];
   const logs: string[] = [];
   const database = fakeDatabase(scopes);
-  const root = createRootModule({
+  const app = await createApi({
     database,
     keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
     logger: createLogger((_level, line) => logs.push(line)),
@@ -121,9 +119,6 @@ async function start(limits?: ApiDependencies['limits']): Promise<Started> {
     ],
     limits: limits ?? { address: { limit: 10_000, windowMs: 60_000 }, caller: { limit: 10_000, windowMs: 60_000 } },
   });
-  const app = await NestFactory.create(root, new ExpressAdapter(), { bodyParser: false, logger: false, abortOnError: false });
-  installRealtimeAdapter(app);
-  await app.init();
   await app.listen(0, '127.0.0.1');
   const http = (await app.getUrl()).replace('[::1]', '127.0.0.1').replace('localhost', '127.0.0.1');
   return { app, url: `${http.replace(/^http/, 'ws')}/ws`, realtime: app.get<Realtime>(REALTIME, { strict: false }), database, scopes, logs };

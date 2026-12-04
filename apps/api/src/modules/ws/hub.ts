@@ -7,7 +7,7 @@ import type { BusMessage, RealtimeBus } from './bus.ts';
 import { Connection, type ConnectionContext, type ConnectionRegistry, type Handshake, type WsClient } from './connection.ts';
 import type { Caller } from './access.ts';
 import { CLOSE } from './protocol.ts';
-import type { RateLimiter } from '../../app/rate-limit.ts';
+import type { RateLimiter } from '../../app/index.ts';
 
 /** Companies whose last access change is remembered at most (see #generations). */
 export const MAX_GENERATIONS = 10_000;

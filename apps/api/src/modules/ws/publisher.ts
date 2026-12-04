@@ -11,8 +11,13 @@
 //     }),
 //   );
 //
-//   // an HTTP handler: the request scope is committed by the foundation pipeline. Once RequestContext has `afterCommit`
-//   // (foundation request, README.md), the context itself is the hook: this.realtime.publish(ctx, ctx.tenant!, event).
+//   // an HTTP handler: the request scope is committed by the foundation pipeline, and the RequestContext is the hook
+//   // (ctx.afterCommit runs after that COMMIT, never after a rollback):
+//   this.realtime.publish(ctx, ctx.tenant!, event);
+//
+// Order and loss: callbacks of different requests may run in another order than their COMMITs, and an event is lost when the COMMIT
+// went through but its reply did not reach the API (the request fails, nothing is published). Events are therefore invalidation hints:
+// each carries `at`, the client refetches what it shows on every (re)connect, and no consumer may treat the stream as complete or ordered.
 import { FoundationError } from '../../app/index.ts';
 import { WsServerEvent } from '@dozor/contracts/ws';
 import type { RealtimeBus } from './bus.ts';

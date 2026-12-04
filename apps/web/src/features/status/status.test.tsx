@@ -301,7 +301,7 @@ describe('P1 states and languages', () => {
     let failing = true;
     const source = createFakeStatusPages(SAMPLE_PAGES, { fail: (a) => (a === 'list' && failing ? new ApiError({ code: 'unknown_code', status: 500, message: 'x' }) : null) });
     await mount(<StatusView source={source} />, OWNER);
-    const retry = await screen.findByRole('button', { name: 'Повторить' }, { timeout: 4000 });
+    const retry = await screen.findByRole('button', { name: 'Повторить' });
     failing = false;
     click(retry);
     await screen.findByRole('heading', { level: 1, name: 'Статус-страница' });
@@ -312,7 +312,7 @@ describe('P1 states and languages', () => {
     let failing = true;
     await open(SAMPLE_PAGES, OWNER, { fail: (a) => (a === 'preview' && failing ? new ApiError({ code: 'unknown_code', status: 500, message: 'x' }) : null) });
     const frame = await screen.findByTestId('status-preview');
-    await within(frame).findByText(/Не удалось загрузить состояние/, undefined, { timeout: 4000 });
+    await within(frame).findByText(/Не удалось загрузить состояние/, undefined);
     expect(within(frame).getByText('Почта')).toBeTruthy();
     failing = false;
     click(within(frame).getByRole('button', { name: 'Повторить' }));

@@ -1,6 +1,4 @@
-import { toClient } from '@dozor/contracts/common';
-import { Secret } from '@dozor/contracts/secrets';
-import type { useApi } from '../../app/public';
+import { Secret, toClient, type useApi } from '../../app/public';
 
 /**
  * API of S6 = `packages/contracts/src/secrets` (GET/POST /secrets, PATCH/DELETE /secrets/{id}); paths are relative to the api base.

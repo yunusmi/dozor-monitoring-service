@@ -1,0 +1,148 @@
+// Russian is the source language: every user-facing string of the site lives here under a key, `en.ts` mirrors the keys.
+// Product claims on the pages are traced to the handoff spec in docs/ (see the T-093 report); do not add numbers, logos,
+// customer names, certifications, uptime figures or prices that the spec does not state as facts about the product.
+export const ru = {
+  'meta.home.title': 'Dozor: мониторинг и дежурства, которые будят только по делу',
+  'meta.home.description':
+    'Бесплатный сервис мониторинга и дежурств: проверки HTTP, SSL, Postgres, Redis, RabbitMQ и Kafka, один инцидент на одну причину, push дежурному, эскалация и публичная статус-страница.',
+  'meta.api.title': 'Dozor Docs: публичный API статуса и управляющий API',
+  'meta.api.description':
+    'Публичный API статуса без токена и управляющий REST API Dozor: сервисы, проверки, правила, дежурства и инциденты, в том числе из Terraform.',
+
+  'a11y.skip': 'Перейти к содержимому',
+  'a11y.mainNav': 'Основная навигация',
+  'a11y.footerNav': 'Ссылки внизу страницы',
+  'a11y.docsNav': 'Разделы документации',
+  'a11y.themeLight': 'Светлая тема',
+
+  'brand.name': 'Dozor',
+  'brand.home': 'Dozor, на главную',
+  'lang.switch': 'English',
+  'lang.switchLabel': 'Switch to English',
+
+  'nav.features': 'Возможности',
+  'nav.mobile': 'Приложение',
+  'nav.start': 'Как начать',
+  'nav.docs': 'Документация',
+  'nav.login': 'Войти',
+  'nav.signup': 'Создать аккаунт',
+
+  'hero.tag': 'Бесплатно для команд',
+  'hero.title': 'Мониторинг и дежурства, которые будят только по делу',
+  'hero.lead':
+    'Проверяет HTTP, SSL, Postgres, Redis, RabbitMQ и Kafka. Группирует алерты по первопричине, будит дежурного на телефоне и может сам обновлять статус-страницу.',
+  'hero.signup': 'Создать аккаунт',
+  'hero.app': 'О приложении',
+  'hero.demoLabel': 'Пример обзора сервисов за 60 интервалов; названия и состояния условные',
+  'hero.demoCaption': 'Пример интерфейса, данные условные',
+  'state.down': 'сбой',
+  'state.degraded': 'деградация',
+  'state.ok': 'в норме',
+
+  'stats.title': 'Коротко',
+  'stats.1.value': '1 алерт',
+  'stats.1.label': 'вместо пачки: алерты группируются по первопричине',
+  'stats.2.value': '30 с',
+  'stats.2.label': 'минимальный интервал проверки',
+  'stats.3.value': '2 региона',
+  'stats.3.label': 'хранения данных на выбор: РФ или EU',
+  'stats.4.value': '0 портов',
+  'stats.4.label': 'открывать не нужно: агент сам подключается наружу',
+
+  'flow.kicker': 'Как это работает',
+  'flow.title': 'От сбоя до «решено» — в одном инструменте',
+  'flow.1.title': 'Проверка находит сбой',
+  'flow.1.text': 'Healthcheck-эндпоинты, базы, очереди, сертификаты и cron-задачи — из облака и изнутри сети.',
+  'flow.2.title': 'Dozor отсекает шум',
+  'flow.2.text': 'Подтверждение сбоя, защита от флаппинга, граф зависимостей. Один инцидент на одну проблему.',
+  'flow.3.title': 'Будит одного человека',
+  'flow.3.text': 'Того, кто дежурит сейчас. Не ответил — следующий уровень эскалации.',
+  'flow.4.title': 'Пользователи в курсе',
+  'flow.4.text': 'Публичная статус-страница может обновляться по критичному инциденту, подписчики получают уведомление.',
+
+  'noise.kicker': 'Меньше шума',
+  'noise.title': 'Упал Postgres — вы получите один алерт, а не двенадцать',
+  'noise.text':
+    'Dozor знает, какие сервисы от чего зависят. Сбой подтверждается, флаппинг гасится, а повторы идут по кулдауну внутри одного инцидента.',
+  'noise.exampleLabel': 'Пример группировки: сервисы, зависящие от упавшей базы, входят в один инцидент',
+  'noise.exampleCaption': 'Пример, названия сервисов условные',
+  'noise.root': 'первопричина',
+  'noise.grouped': 'сгруппировано',
+
+  'mobile.kicker': 'Дежурства',
+  'mobile.title': 'Нативные приложения, которые пробивают «Не беспокоить»',
+  'mobile.text':
+    'Ротации, подмены и многоуровневая эскалация. Дежурный берёт инцидент свайпом, а если не ответил — Dozor идёт дальше по цепочке.',
+  'mobile.channels': 'Каналы алертов',
+  'mobile.phoneLabel': 'Пример экрана критичного алерта на телефоне дежурного; данные условные',
+  'mobile.phoneSeverity': 'КРИТИЧНО · 03:12',
+  'mobile.phoneTitle': 'payments-api не отвечает',
+  'mobile.phoneCause': 'Вероятная причина — postgres-main',
+  'mobile.phoneAction': 'Свайп — беру',
+  'mobile.phoneCaption': 'Пример экрана, данные условные',
+
+  'checks.kicker': 'Что проверяет',
+  'checks.title': 'Снаружи и изнутри вашей сети',
+  'checks.http': 'HTTP / healthcheck',
+  'checks.ssl': 'SSL-сертификаты',
+  'checks.postgres': 'PostgreSQL',
+  'checks.redis': 'Redis',
+  'checks.rabbitmq': 'RabbitMQ',
+  'checks.kafka': 'Kafka',
+  'checks.tcp': 'TCP',
+  'checks.dns': 'DNS',
+  'checks.cron': 'Cron heartbeat',
+  'checks.kubernetes': 'Kubernetes',
+  'checks.servers': 'Серверы: CPU, RAM, диск',
+
+  'start.kicker': 'Как начать',
+  'start.title': 'Четыре шага от регистрации до первого алерта',
+  'start.1.title': 'Создайте компанию',
+  'start.1.text': 'Почта, GitHub или Google, регион данных и окружения — production, staging, development.',
+  'start.2.title': 'Добавьте сервисы',
+  'start.2.text': 'Healthcheck-адреса списком. SSL-проверка создаётся автоматически для каждого https-адреса.',
+  'start.3.title': 'Запустите агента',
+  'start.3.text': 'Docker, Helm или бинарник — и видны внутренние Postgres, Redis, RabbitMQ и Kafka.',
+  'start.4.title': 'Поставьте приложение',
+  'start.4.text': 'iOS и Android. Проверочный алерт покажет, что критичный алерт пробьёт «Не беспокоить».',
+
+  'data.kicker': 'Данные',
+  'data.title': 'Хранение в РФ или в EU — на выбор',
+  'data.text':
+    'Регион выбирается при создании компании. Пароли и токены подключений шифруются, агент получает только те секреты, которые нужны его проверкам.',
+  'data.regions': 'Регионы хранения данных',
+  'data.ru.name': 'Москва',
+  'data.ru.note': 'для компаний из России',
+  'data.eu.name': 'Франкфурт',
+  'data.eu.note': 'для компаний из EU',
+
+  'footer.docs': 'Документация',
+  'footer.api': 'API',
+
+  'docs.brand': 'Dozor Docs',
+  'docs.back': 'На главную',
+  'docs.nav.status': 'Публичный статус',
+  'docs.nav.management': 'Управляющий API',
+  'docs.nav.terraform': 'Terraform и curl',
+  'docs.status.title': 'Публичный API статуса',
+  'docs.status.text':
+    'Без токена, кешируется на CDN 30 секунд. Подходит, чтобы показать плашку «у нас сбой» прямо в своём приложении.',
+  'docs.status.endpoints': 'Методы публичного API статуса',
+  'docs.ep.status': 'общий статус и открытые инциденты',
+  'docs.ep.components': 'компоненты, аптайм за 90 дней',
+  'docs.ep.incidents': 'история с обновлениями',
+  'docs.ep.badge': 'бейдж для README и сайта',
+  'docs.mgmt.title': 'Управляющий API',
+  'docs.mgmt.text':
+    'REST + OpenAPI. Всё, что есть в интерфейсе, доступно через API с токеном и правами — сервисы, эндпоинты, правила, дежурства, инциденты.',
+  'docs.mgmt.auth': 'Авторизация — Bearer API-токен: права и окружения задаются при создании токена.',
+  'docs.mgmt.audit': 'Все изменяющие запросы попадают в журнал действий. Для POST поддерживается заголовок Idempotency-Key.',
+  'docs.code.title': 'Примеры',
+  'docs.code.terraform': 'Terraform',
+  'docs.code.curl': 'curl',
+  'docs.code.note':
+    'Сервисы, созданные кодом, помечаются в интерфейсе значком «управляется Terraform» — чтобы не править их руками.',
+  'docs.code.sample': 'Пример, значения условные.',
+} as const;
+
+export type MessageKey = keyof typeof ru;

@@ -6,7 +6,8 @@ import { createApp } from '../boot';
 import { AppServicesContext } from '../services';
 import { fixtureLoaders } from '../test/helpers';
 import { useActionKey } from './action-key';
-import { ApiError, NetworkError } from './errors';
+import { ApiError, NetworkError, TimeoutError } from './errors';
+import { keyIsSettled as keyIsSettledOfPublic } from '../public';
 
 afterEach(cleanup);
 
@@ -52,5 +53,21 @@ describe('useActionKey', () => {
     const { result } = renderHook(() => useActionKey(), { wrapper: await wrapper() });
     const { isValidIdempotencyKey } = await import('./contracts');
     expect(isValidIdempotencyKey(result.current.key())).toBe(true);
+  });
+});
+
+// Features decide "unknown outcome" by the same rule as the key (T-142): app/public exports it.
+describe('keyIsSettled through app/public', () => {
+  it('is settled only after success or a definite 4xx refusal; unknown outcomes keep the key', () => {
+    const settled = keyIsSettledOfPublic;
+    expect(settled()).toBe(true);
+    expect(settled(new ApiError({ code: 'validation_failed', status: 422, message: 'm' }))).toBe(true);
+    expect(settled(new ApiError({ code: 'conflict', status: 409, message: 'm' }))).toBe(true);
+    expect(settled(new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'm' }))).toBe(false);
+    expect(settled(new ApiError({ code: 'internal', status: 500, message: 'm' }))).toBe(false);
+    expect(settled(new ApiError({ code: 'unknown_code', status: 408, message: 'm' }))).toBe(false);
+    expect(settled(new ApiError({ code: 'invalid_response', status: 201, message: 'unreadable', mayHaveBeenApplied: true }))).toBe(false);
+    expect(settled(new NetworkError(new Error('lost'), true))).toBe(false);
+    expect(settled(new TimeoutError(1000, true))).toBe(false);
   });
 });

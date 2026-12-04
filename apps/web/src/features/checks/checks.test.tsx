@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -163,6 +163,16 @@ describe('S4: an HTTP endpoint', () => {
     expect(m.fake.calls.creates[1]!.key).not.toBe(m.fake.calls.creates[0]!.key);
   });
 
+  it('an unreadable 4xx (invalid_response, not applied) is a definite refusal: its text and a NEW key', async () => {
+    let calls = 0;
+    const m = await savedOnce({ fail: (c) => (c === 'create' && ++calls === 1 ? new ApiError({ code: 'invalid_response', status: 400, message: 'html', mayHaveBeenApplied: false }) : null) });
+    expect(await screen.findByText(/Сервер не принял проверку/)).toBeTruthy();
+    expect(screen.queryByText(/Возможно, она уже сохранена/)).toBeNull();
+    fireEvent.click(saveButton());
+    await waitFor(() => { expect(m.fake.calls.creates).toHaveLength(2); });
+    expect(m.fake.calls.creates[1]!.key).not.toBe(m.fake.calls.creates[0]!.key);
+  });
+
   it('a refused save (403) is shown in place and the form stays', async () => {
     await savedOnce({ fail: (c) => (c === 'create' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
     expect(await screen.findByText('У вас нет прав добавлять проверки этому сервису.')).toBeTruthy();
@@ -193,23 +203,34 @@ describe('S4: an HTTP endpoint', () => {
 
   it('a test answer that arrives after an edit does not unlock Save', async () => {
     const fake = createFakeCheckFormSource();
-    let release: () => void = () => undefined;
+    // deferreds the fake resolves itself: the request has started / is held / has answered
+    const deferred = (): { promise: Promise<void>; resolve: () => void } => {
+      let resolve: () => void = () => undefined;
+      const promise = new Promise<void>((r) => { resolve = r; });
+      return { promise, resolve };
+    };
+    const started = deferred();
+    const gate = deferred();
+    const answered = deferred();
     const slow: CheckFormSource = {
       ...fake,
       test: async (body, signal) => {
+        started.resolve();
         const answer = await fake.test(body, signal);
-        await new Promise<void>((r) => { release = r; });
+        await gate.promise;
+        answered.resolve();
         return answer;
       },
     };
     await mount({}, OWNER, slow);
     const path = await field('Путь от базового URL');
     fireEvent.click(testButton());
-    await waitFor(() => { expect(release).not.toBe(undefined); });
-    await new Promise((r) => setTimeout(r, 50));
+    await started.promise;
     type(path, '/changed');
-    release();
-    await new Promise((r) => setTimeout(r, 100));
+    await act(async () => {
+      gate.resolve();
+      await answered.promise;
+    });
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
   });
 

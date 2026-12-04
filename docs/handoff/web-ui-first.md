@@ -14,6 +14,8 @@ Read this together with your task entry in `.claude/tasks/roadmap.json` (use Rea
 ## Conventions (copy from features/secrets, features/environments, features/team on main)
 - Production code imports the app only through `apps/web/src/app/public.ts`; query keys via `queryKey()`; messages RU + EN via
   `defineMessages` (RU plurals); kit `@dozor/ui` and its tokens only, no raw colours.
+- `@dozor/contracts` is imported only in your feature's `contract.ts` (one adapter per feature) or in tests; shared types
+  come from `app/public`. `app/api/contracts-boundary.test.ts` fails on any other importer (DECISIONS 2026-12-04).
 - The fake is loaded only by a dynamic `import('./fake')` under `import.meta.env.DEV && import.meta.env.MODE === 'demo'`.
 - Files LF, no raw control or invisible characters in sources (escape them as `\uXXXX`).
 

@@ -414,7 +414,8 @@ test('an instant outside the Date range or not finite is a RangeError, not a fir
   for (const bad of [MAX_DATE + 1, MAX_DATE - 1]) assert.throws(() => previousFire(daily, 'UTC', bad, SHIFT), RangeError, `previous ${bad}`);
   // and an answer that is a date is never outside the range
   const late = nextFire(daily, 'UTC', 0, SHIFT);
-  assert.ok(late !== null && Number.isFinite(new Date(late).getTime()));
+  // daily at 00:00 UTC: the first fire after the epoch is the next midnight, exactly
+  assert.equal(late, 86_400_000);
 });
 
 test('the DST policy is checked, not assumed', () => {

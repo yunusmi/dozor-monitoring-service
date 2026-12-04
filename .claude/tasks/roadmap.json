@@ -4564,7 +4564,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/public.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
         "the unknown-role and CTA tests assert exact names",
@@ -4572,7 +4572,9 @@
         "EN durations compact like MTTA",
         "the search test name fixed"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4716,7 +4718,7 @@
         "apps/web/src/features/team/team.test.tsx",
         "apps/web/vitest.config.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
@@ -4725,8 +4727,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:36:09.198Z"
     },
     {
       "id": "T-134",
@@ -4743,13 +4745,15 @@
         "packages/core/src/time/**",
         "eslint.config.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "slo/day.ts uses a formatter from src/time",
         "the coreProductConfig.ignores entry for slo/day.ts is gone",
         "core lint and tests green"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a781a1800d672a87e) + fixes c190d16; merged ffaa3be; core on main lint/typecheck OK, tests 1130/1130"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4900,9 +4904,10 @@
         "packages/core/src/checks/heartbeat.ts",
         "packages/core/src/checks/config.ts",
         "packages/core/src/checks/cron-dst.test.ts",
-        "packages/core/src/checks/heartbeat.test.ts"
+        "packages/core/src/checks/heartbeat.test.ts",
+        "packages/core/src/checks/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
         "the cron-dst.test.ts:402 comment no longer says cron does not validate",
@@ -4912,8 +4917,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:36:08.106Z"
     },
     {
       "id": "T-140",

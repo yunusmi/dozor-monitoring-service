@@ -61,7 +61,7 @@ describe('A1: the overview', () => {
     await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { ...OWNER, locale: 'en' });
     await screen.findByRole('table', { name: 'Services' });
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeTruthy();
-    expect(screen.getByText('INC-142 · 14 min · probably caused by postgres-main · acknowledged by Аня К.')).toBeTruthy();
+    expect(screen.getByText('INC-142 · 14m · probably caused by postgres-main · acknowledged by Аня К.')).toBeTruthy();
     expect(screen.getByText('142 checks')).toBeTruthy();
     expect(screen.getByText('99.94%')).toBeTruthy();
     expect(screen.getByRole('table', { name: 'Services' })).toBeTruthy();
@@ -98,6 +98,7 @@ describe('states X7, X8', () => {
     cleanup();
     await mount(createFakeOverviewSource(EMPTY_OVERVIEW), { role: 'viewer', unrestrictedScope: true });
     await screen.findByRole('heading', { name: /сервис/i });
+    expect(screen.queryByRole('button', { name: 'Добавить сервис' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Проверка' })).toBeNull();
   });
 
@@ -179,7 +180,7 @@ describe('roles and environments', () => {
   it('X7: an engineer gets the call to action, a viewer does not', async () => {
     await mount(createFakeOverviewSource(EMPTY_OVERVIEW), { role: 'engineer', unrestrictedScope: true });
     await screen.findByRole('heading', { name: /сервис/i });
-    expect(screen.getAllByRole('button').concat(screen.getAllByRole('link')).some((e) => /добавить|сервис/i.test(e.textContent))).toBe(true);
+    expect(screen.getByRole('button', { name: 'Добавить сервис' })).toBeTruthy();
   });
 
   it('a limited-scope engineer still sees the data; an unknown role gets no add button', async () => {
@@ -188,8 +189,11 @@ describe('roles and environments', () => {
     expect(screen.getByRole('link', { name: 'Проверка' })).toBeTruthy();
     cleanup();
     await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { role: 'mystery', unrestrictedScope: true });
-    await screen.findByRole('table', { name: 'Сервисы' }).catch(() => null);
+    // the route refuses a role it does not know: the forbidden screen, with no add buttons and no data
+    await screen.findByText('Нет доступа');
+    expect(screen.queryByRole('table', { name: 'Сервисы' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Проверка' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Сервис' })).toBeNull();
   });
 
   it('a definite 4xx without data is not polled again', async () => {
@@ -200,6 +204,21 @@ describe('roles and environments', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(source.calls.length).toBe(1);
   });
+
+  it.each([[403, 'forbidden', false], [404, 'not_found', false], [408, 'unknown_code', true], [429, 'rate_limited', true], [503, 'unavailable', true]] as const)(
+    'no data and %i: a tick of the poll %s',
+    async (status, code, polls) => {
+      const source = createFakeOverviewSource(SAMPLE_OVERVIEW, { fail: () => new ApiError({ code, status, message: 'x' }) });
+      await mount(source);
+      await screen.findByRole('heading', { level: 2 }, { timeout: 9000 });
+      const before = source.calls.length;
+      act(() => { source.emit(); });
+      await new Promise((r) => setTimeout(r, 100));
+      if (polls) expect(source.calls.length).toBeGreaterThan(before);
+      else expect(source.calls.length).toBe(before);
+    },
+    15000,
+  );
 
   it('resubscribes and reloads when the environment changes', async () => {
     const source = createFakeOverviewSource(SAMPLE_OVERVIEW);
@@ -243,7 +262,7 @@ describe('roles and environments', () => {
 });
 
 describe('widths', () => {
-  it('1440: five columns, the add-check button and the search with its hint', async () => {
+  it('1440: five columns, the add-check button and the search button', async () => {
     await mount(createFakeOverviewSource(SAMPLE_OVERVIEW));
     const table = await screen.findByRole('table', { name: 'Сервисы' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Сервис', 'Проверки', '90 дней', 'p95', 'Аптайм']);

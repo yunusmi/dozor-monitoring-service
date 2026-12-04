@@ -126,7 +126,7 @@ test('a check result without a verdict is an error, not a success', () => {
   bad(() => availabilitySli([JSON.parse('{"ok":"false"}')]));
   bad(() => availabilitySli([JSON.parse('{}')]));
   bad(() => availabilitySli([JSON.parse('null')]));
-  bad(() => availabilitySli(JSON.parse('{}')));
+  bad(() => availabilitySli(JSON.parse('{}') as never));
 });
 
 // ---------------------------------------------------------------- burn
@@ -175,7 +175,7 @@ test('a rule that can never fire for the target is reported (x14 below about 92.
 });
 
 test('malformed rules, windows and buckets are typed errors', () => {
-  bad(() => validateBurnRules(99_000, JSON.parse('null')));
+  bad(() => validateBurnRules(99_000, JSON.parse('null') as never));
   bad(() => validateBurnRules(99_000, [JSON.parse('null')]));
   bad(() => validateBurnRules(99_000, [rule({ id: undefined })]));
   bad(() => validateBurnRules(99_000, [rule({ id: '' })]));
@@ -189,7 +189,7 @@ test('malformed rules, windows and buckets are typed errors', () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => rule({ id: `r${i}` }));
   assert.deepEqual(validateBurnRules(99_000, many(100)), []);
   bad(() => validateBurnRules(99_000, many(101)));
-  bad(() => evaluateBurnAlerts(99_000, [rule()], JSON.parse('null'), 1));
+  bad(() => evaluateBurnAlerts(99_000, [rule()], JSON.parse('null') as never, 1));
   bad(() => evaluateBurnAlerts(99_000, [rule()], [JSON.parse('null')], 1));
   const series = (buckets: unknown) => burnDownSeries({ budgetMs: 1, windowStartMs: 0, windowMs: MAX_BUCKETS + 1, buckets: buckets as never });
   bad(() => series(undefined));

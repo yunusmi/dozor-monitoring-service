@@ -31,13 +31,65 @@ export function linkedStylesheets(html: string): string[] {
   return out;
 }
 
+export type BundleAsset = { readonly type: 'asset'; readonly fileName: string; readonly source: string | Uint8Array };
+export type BundleChunk = { readonly type: 'chunk'; readonly fileName: string };
+export type CssOrderBundle = Readonly<Record<string, BundleAsset | BundleChunk>>;
+
 /**
  * The page links several stylesheets (the bundler splits CSS per chunk), so the cascade is what they make TOGETHER, in link order:
  * a kit rule in an earlier file is fine, the app's own rules in the same file may name kit classes as overrides.
+ * Fails closed if any linked stylesheet is missing or if none of the linked stylesheets contains APP_MARKER.
  */
 export function cssOrderProblemsOfPage(html: string, cssOf: (href: string) => string | undefined): string[] {
-  const css = linkedStylesheets(html).map((href) => cssOf(href) ?? '').join('\n');
-  return cssOrderProblems(css);
+  const problems: string[] = [];
+  const parts: string[] = [];
+  for (const href of linkedStylesheets(html)) {
+    const css = cssOf(href);
+    if (css === undefined) problems.push(`linked stylesheet "${href}" was not found in the bundle`);
+    else parts.push(css);
+  }
+  const combined = parts.join('\n');
+  if (!combined.includes(APP_MARKER)) {
+    problems.push(`no linked stylesheet contains ${APP_MARKER}: the CSS order check looked at nothing`);
+  }
+  return [...problems, ...cssOrderProblems(combined)];
+}
+
+function decodeSource(source: string | Uint8Array): string {
+  return typeof source === 'string' ? source : new TextDecoder().decode(source);
+}
+
+function findBundleAsset(bundle: CssOrderBundle, href: string): BundleAsset | undefined {
+  const normalized = href.replace(/^[./]+/, '').replace(/^\//, '');
+  const direct = bundle[normalized];
+  const entry = direct ?? Object.values(bundle).find((f) => f.fileName === normalized || href.endsWith(`/${f.fileName}`) || href === f.fileName);
+  if (entry === undefined || entry.type !== 'asset') return undefined;
+  return entry;
+}
+
+/** Checks both the linked stylesheets of the page and that no unlinked CSS asset in the bundle carries a kit marker rule. */
+export function cssOrderProblemsOfBundle(html: string, bundle: CssOrderBundle | undefined): string[] {
+  if (bundle === undefined) {
+    return ['ctx.bundle is undefined: CSS order check requires a build bundle'];
+  }
+  const linkedFiles = new Set<string>();
+  const problems = cssOrderProblemsOfPage(html, (href) => {
+    const asset = findBundleAsset(bundle, href);
+    if (asset === undefined) return undefined;
+    linkedFiles.add(asset.fileName);
+    return decodeSource(asset.source);
+  });
+  for (const entry of Object.values(bundle)) {
+    if (entry.type !== 'asset' || !entry.fileName.endsWith('.css')) continue;
+    if (linkedFiles.has(entry.fileName)) continue;
+    const css = decodeSource(entry.source);
+    for (const marker of KIT_MARKERS) {
+      if (css.includes(marker)) {
+        problems.push(`unlinked stylesheet "${entry.fileName}" contains kit rule ${marker}: a lazy CSS chunk could override ${APP_MARKER}`);
+      }
+    }
+  }
+  return problems;
 }
 
 export function cssOrderPlugin(): Plugin {
@@ -47,13 +99,7 @@ export function cssOrderPlugin(): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
-        const bundle = ctx.bundle;
-        if (bundle === undefined) return undefined;
-        const problems = cssOrderProblemsOfPage(html, (href) => {
-          const file = bundle[href.replace(/^[./]+/, '').replace(/^\//, '')] ?? Object.values(bundle).find((f) => href.endsWith(f.fileName));
-          if (file === undefined || file.type !== 'asset') return undefined;
-          return typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source);
-        });
+        const problems = cssOrderProblemsOfBundle(html, ctx.bundle);
         if (problems.length > 0) throw new Error(`CSS order of the linked stylesheets of ${ctx.filename}:\n- ${problems.join('\n- ')}`);
         return undefined;
       },

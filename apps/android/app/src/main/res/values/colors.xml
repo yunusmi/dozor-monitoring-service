@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dozor_window_bg">#FF161826</color>
+    <color name="dozor_icon_bg">#FF161826</color>
+    <color name="dozor_icon_fg">#FF9184D9</color>
+</resources>

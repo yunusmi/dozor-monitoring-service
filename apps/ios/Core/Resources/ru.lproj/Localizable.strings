@@ -1,0 +1,160 @@
+/* Русский: основной язык. Ключи английские; те же ключи в en.lproj. */
+
+"tab.incidents" = "Инциденты";
+"tab.services" = "Сервисы";
+"tab.oncall" = "Дежурства";
+"tab.profile" = "Профиль";
+"placeholder.soon" = "Раздел скоро появится";
+
+"profile.signedInAs" = "Вы вошли как %@";
+"profile.signout" = "Выйти";
+
+"auth.back" = "Назад";
+"auth.server.title" = "Dozor";
+"auth.server.tagline" = "Будит только когда действительно надо";
+"auth.server.kind" = "Сервер";
+"auth.server.cloud" = "dozor.dev";
+"auth.server.custom" = "Свой сервер";
+"auth.server.region" = "Регион";
+"region.ru" = "Россия";
+"region.eu" = "Европа";
+"auth.server.address" = "Адрес сервера";
+"auth.server.continue" = "Войти";
+
+"auth.field.email" = "Email";
+"auth.field.password" = "Пароль";
+"auth.field.code" = "Код";
+"auth.field.backupCode" = "Резервный код";
+
+"auth.signin.title" = "Вход";
+"auth.signin.submit" = "Войти";
+"auth.signin.forgot" = "Забыли пароль?";
+"auth.signin.signup" = "Создать аккаунт";
+
+"auth.signup.title" = "Регистрация";
+"auth.signup.submit" = "Создать аккаунт";
+"auth.password.hint" = "Не меньше 12 символов";
+
+"auth.verify.title" = "Подтвердите почту";
+"auth.verify.subtitle" = "Мы отправили 6-значный код на %@";
+"auth.verify.submit" = "Подтвердить";
+
+"auth.mfa.title" = "Второй фактор";
+"auth.mfa.subtitle.totp" = "Введите код из приложения-аутентификатора";
+"auth.mfa.subtitle.backup" = "Введите один из резервных кодов";
+"auth.mfa.useBackup" = "Использовать резервный код";
+"auth.mfa.useTotp" = "Использовать код из приложения";
+"auth.mfa.submit" = "Подтвердить";
+
+"auth.forgot.title" = "Сброс пароля";
+"auth.forgot.subtitle" = "Укажите email, мы отправим ссылку для сброса";
+"auth.forgot.submit" = "Отправить ссылку";
+"auth.forgot.sent" = "Если такой аккаунт есть, мы отправили ссылку для сброса пароля.";
+
+"validation.email.invalid" = "Введите корректный email";
+"validation.password.required" = "Введите пароль";
+"validation.password.short" = "Пароль — не меньше 12 символов";
+"validation.code.invalid" = "Код — 6 цифр";
+"validation.backup.invalid" = "Резервный код — от 6 до 32 символов";
+"validation.server.invalid" = "Введите адрес вида https://monitoring.example.com";
+
+"error.generic" = "Что-то пошло не так. Попробуйте ещё раз.";
+"error.unavailable" = "Сервер временно недоступен. Попробуйте позже.";
+"error.offline" = "Нет связи с сервером. Проверьте интернет.";
+"error.timeout" = "Сервер не ответил вовремя. Попробуйте ещё раз.";
+"error.insecure" = "Небезопасное соединение запрещено: нужен https.";
+"error.unauthenticated" = "Сессия истекла. Войдите снова.";
+"error.rate_limited" = "Слишком много попыток. Подождите немного.";
+"error.validation_failed" = "Проверьте введённые данные.";
+"error.invalid_credentials" = "Неверный email или пароль.";
+"error.invalid_code" = "Неверный код.";
+"error.code_expired" = "Код устарел. Запросите новый.";
+"error.account_locked" = "Аккаунт временно заблокирован.";
+"error.email_not_verified" = "Почта не подтверждена.";
+"error.email_taken" = "Этот email уже зарегистрирован.";
+"error.password_weak" = "Слишком простой пароль.";
+"error.password_leaked" = "Этот пароль найден в утечках. Выберите другой.";
+"error.token_invalid" = "Сессия входа недействительна. Начните заново.";
+"error.token_expired" = "Сессия входа истекла. Начните заново.";
+"error.forbidden" = "Недостаточно прав.";
+"error.region_mismatch" = "Этот аккаунт находится в другом регионе.";
+
+"common.ok" = "Понятно";
+"error.conflict" = "Действие уже неактуально: состояние инцидента изменилось.";
+"error.not_found" = "Не найдено. Возможно, это уже удалено.";
+
+"time.lessThanMinute" = "<1 мин";
+"time.minutes" = "%ld мин";
+"time.hours" = "%ld ч";
+"time.days" = "%ld дн";
+
+"incident.severity.critical" = "Критично";
+"incident.severity.warning" = "Предупреждение";
+"incident.status.resolved" = "Решён";
+"incident.ago" = "%@ назад";
+
+"incident.filter.title" = "Фильтр";
+"incident.filter.open" = "Открытые · %ld";
+"incident.filter.mine" = "Мои";
+"incident.filter.all" = "Все";
+"incident.retry" = "Повторить";
+"incident.empty.open" = "Открытых инцидентов нет.";
+"incident.empty" = "Инцидентов нет.";
+
+"incident.row.queued" = "Ждёт отправки · уйдёт, когда появится сеть";
+"incident.row.escalated" = "Эскалирован · никто не взял";
+"incident.row.unclaimed" = "Никто не взял · нажмите, чтобы взять";
+"incident.row.youOwn" = "Вы ведёте";
+"incident.row.acked" = "Взят в работу";
+"incident.row.resolvedIn" = "Решён за %@";
+
+"incident.tag.youOwn" = "Вы ведёте";
+"incident.tag.escalated" = "Эскалирован";
+"incident.tag.queued" = "В очереди";
+
+"incident.stat.duration" = "Длится";
+"incident.stat.alerts" = "Срабатываний";
+"incident.stat.escalation" = "Эскалация через";
+"incident.stat.noTimer" = "не ждёт";
+"incident.countdown" = "До эскалации: %@";
+"incident.countdown.due" = "Время подтверждения вышло, инцидент уходит дальше.";
+"incident.countdown.dueShort" = "сейчас";
+
+"incident.event.opened" = "Инцидент открыт";
+"incident.event.notified" = "Дежурный уведомлён";
+"incident.event.acked" = "Инцидент взят";
+"incident.event.escalated" = "Эскалация на следующий уровень";
+"incident.event.note" = "Заметка";
+"incident.event.status_page" = "Обновлена статус-страница";
+"incident.event.resolved" = "Решено";
+"incident.event.grouped" = "Добавлено срабатывание";
+"incident.event.other" = "Событие";
+
+"incident.action.take" = "Беру";
+"incident.action.escalate" = "Эскалировать";
+"incident.action.resolve" = "Решено";
+"incident.note.placeholder" = "Заметка в хронологию…";
+"incident.note.send" = "Отправить заметку";
+"incident.note.empty" = "Введите текст заметки.";
+"incident.note.tooLong" = "Заметка слишком длинная.";
+"incident.queued.info" = "Нет связи: действие сохранено и уйдёт, когда появится сеть.";
+"incident.queue.banner" = "Ждут отправки: %ld";
+"incident.queue.full" = "Очередь действий переполнена. Дождитесь сети.";
+
+"incident.alert.kicker" = "КРИТИЧНО";
+"incident.alert.slide" = "Свайп: беру инцидент";
+"incident.alert.snooze" = "Отложить %ld мин";
+"incident.alert.snoozeNote" = "Отложить глушит только некритичные уведомления. Эскалация не останавливается.";
+"incident.alert.hint" = "Если не подтвердить за %@, алерт уйдёт на следующий уровень.";
+"incident.alert.close" = "Закрыть";
+
+"incident.queue.rejected.title" = "Действия не отправлены";
+"incident.queue.rejected" = "Не удалось отправить действий: %ld (%@). Сервер их отклонил или они не прошли после нескольких попыток.";
+"incident.queue.rejected.note" = "Текст заметки не сохранён: «%@»";
+"incident.kind.ack" = "взять";
+"incident.kind.escalate" = "эскалация";
+"incident.kind.resolve" = "решено";
+"incident.kind.note" = "заметка";
+"incident.stale" = "Нет связи. Данные на %@.";
+
+"incident.queue.rejectedOne" = "Сервер отклонил это действие. Оно не выполнено.";

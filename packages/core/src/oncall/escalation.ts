@@ -4,6 +4,8 @@ import {
   MAX_MEMBERS,
   MAX_REPEAT_PAUSE_MIN,
   MAX_REPEAT_TIMES,
+  MAX_SNAPSHOT_ID_LENGTH,
+  MAX_SNAPSHOT_JSON_BYTES,
   MAX_SNOOZE_MIN,
   MAX_TARGETS_PER_LEVEL,
   MIN_DELAY_MIN,
@@ -162,6 +164,23 @@ export function startEscalation(policy: Policy, startedAt: number): EscalationSt
   return { policyId: policy.id, policyVersion: policy.version, startedAt, sentCount: 0, planBase: 0, finished: false, lastSentAt: null, acked: false, resolved: false, escalated: false, snoozedUntil: {} };
 }
 
+/**
+ * A person asks to run the copied plan again after it ended (Q-56 A: the copy is the incident's own, edits never reach it).
+ * The plan starts at the next global index and its first level is due at once; indexes and sentCount go on growing, so the
+ * compare-and-set stays valid. Only a finished plan restarts; a resolved incident does not. Ack is kept as it is: whether a
+ * person may escalate an acknowledged incident is the manual trigger's own rule (core/incidents), not this state's.
+ * The caller stores `planBase` and passes it to `lookupStep`.
+ * Limit: it cannot tell a torn `finished` flag from a real end (a flag set early looks the same as a finished plan). That is
+ * checked against the copy by `nextStep` (`invalid_state`); a caller that restarts should look the state up with it first.
+ */
+export function restartPlan(state: EscalationState): EscalationState {
+  const problem = stateProblem(state);
+  if (problem) throw new OnCallError('bad_state', problem);
+  if (state.resolved) throw new OnCallError('bad_state', 'resolved');
+  if (!state.finished) throw new OnCallError('bad_state', 'finished');
+  return { ...state, planBase: state.sentCount, finished: false };
+}
+
 /** Ack on any level cancels everything that is still to come; repeated acks change nothing. */
 export function acknowledge(state: EscalationState, now: number): EscalationState {
   assertInstant(now, 'now');
@@ -190,6 +209,14 @@ export function stateProblem(state: EscalationState): string | null {
 
 function isStale(policy: Policy, state: EscalationState): boolean {
   return policy.id !== state.policyId || policy.version !== state.policyVersion;
+}
+
+/**
+ * The state says the plan has ended while the very policy it runs has steps left: a contradiction (a torn write, a hand edit),
+ * not an end. Reported as `finished`, never as a silent done. A changed policy cannot be compared, so it is not judged.
+ */
+function endedWithStepsLeft(policy: Policy, state: EscalationState): boolean {
+  return state.finished && !isStale(policy, state) && isPlannable(policy) && state.sentCount - state.planBase < totalSteps(policy);
 }
 
 /** Nothing is left to send, whatever the policy says now; only an explicit restart of a changed policy goes on. */
@@ -221,6 +248,7 @@ export function pendingSteps(policy: Policy, state: EscalationState, options: St
   checkStepOptions(options);
   const problem = stateProblem(state);
   if (problem) throw new OnCallError('bad_state', problem);
+  if (!state.acked && !state.resolved && endedWithStepsLeft(policy, state)) throw new OnCallError('bad_state', 'finished');
   if (state.acked || state.resolved || hasEnded(policy, state, options) || !isPlannable(policy)) return [];
   if (isStale(policy, state) && options.onPolicyChange === 'report') throw new OnCallError('stale_policy', 'policy');
   const { base, pos, due } = positionOf(policy, state, options);
@@ -282,6 +310,7 @@ export function nextStep(policy: Policy, state: EscalationState, now: number, op
   if (field) return { kind: 'invalid_state', field };
   if (state.resolved) return { kind: 'cancelled', reason: 'resolved' };
   if (state.acked) return { kind: 'cancelled', reason: 'acked' };
+  if (endedWithStepsLeft(policy, state)) return { kind: 'invalid_state', field: 'finished' };
   if (hasEnded(policy, state, options)) return { kind: 'done' };
   if (isStale(policy, state) && options.onPolicyChange === 'report') return { kind: 'stale_policy', expectedVersion: state.policyVersion, actualVersion: policy.version };
   if (!isPlannable(policy)) return { kind: 'invalid_policy' };
@@ -571,4 +600,157 @@ export function simulate(policy: Policy, startedAt: number, options: PlanOptions
   });
   const warnings = [...cycles].flatMap(([cycle, levels]) => samePersonAcross(levels).map((w): PolicyWarning => ({ code: 'primary_equals_reserve', cycle, ...w })));
   return { rows, warnings, afterLast: { repeatTimes: policy.repeatTimes, pauseMin: options.repeatPauseMin } };
+}
+
+// ---- The policy copy of an incident (Q-56 A) ----
+
+/**
+ * The escalation policy as it was when the incident opened, with the pause between cycles (Q-19) it was run with.
+ * Plain JSON, one column of the incident. Edits of the live policy never reach it; every lookup of an incident uses it.
+ */
+export interface PolicySnapshot {
+  readonly policyId: string;
+  readonly version: number;
+  readonly repeatTimes: number;
+  readonly repeatPauseMin: number;
+  readonly levels: readonly PolicyLevel[];
+}
+
+const bad = (field: string): never => {
+  throw new OnCallError('invalid_policy', field);
+};
+
+/** Ids of a copy are ASCII only (uuids and the like): the stored size is then known, in characters and in bytes alike. */
+const SNAPSHOT_ID = /^[A-Za-z0-9_-]+$/;
+
+/** True for an id that a policy copy accepts: 1..MAX_SNAPSHOT_ID_LENGTH characters of [A-Za-z0-9_-]. */
+export function isSnapshotId(x: unknown): x is string {
+  return typeof x === 'string' && x.length <= MAX_SNAPSHOT_ID_LENGTH && SNAPSHOT_ID.test(x);
+}
+
+function copyId(x: unknown, field: string): string {
+  return isSnapshotId(x) ? x : bad(field);
+}
+
+function copyTarget(t: unknown, field: string): Target {
+  if (t === null || typeof t !== 'object') return bad(field);
+  const o = t as Record<string, unknown>;
+  if (o.type === 'user') return { type: 'user', userId: copyId(o.userId, `${field}.userId`) };
+  if (o.type === 'channel') return { type: 'channel', channelId: copyId(o.channelId, `${field}.channelId`) };
+  if (o.type === 'schedule' && isLayerKind(o.layer)) return { type: 'schedule', scheduleId: copyId(o.scheduleId, `${field}.scheduleId`), layer: o.layer };
+  return bad(field);
+}
+
+/**
+ * The copy as Postgres `jsonb::text` prints it (a space after `:` and `,`), which is what a CHECK on octet_length sees.
+ * Strings of a copy are ASCII without `:` or `,` (ids are [A-Za-z0-9_-], the rest are fixed words), so a plain replace is exact.
+ * Key order does not change the length.
+ */
+export function snapshotText(snapshot: PolicySnapshot): string {
+  return JSON.stringify(snapshot).replace(/([:,])/g, '$1 ');
+}
+
+/** UTF-8 bytes of `snapshotText`, the number the stored column is bounded by (`MAX_SNAPSHOT_JSON_BYTES`). */
+export function snapshotBytes(snapshot: PolicySnapshot): number {
+  return new TextEncoder().encode(snapshotText(snapshot)).length;
+}
+
+/**
+ * Strict copy of anything that claims to be a policy (a live one at opening, a stored column later): only the known fields,
+ * every number whole and bounded, every id ASCII, every target well formed, no holes in the arrays, and the text of the
+ * copy within MAX_SNAPSHOT_JSON_BYTES. Throws `invalid_policy` naming the first bad field (`size` for the bound); never
+ * returns a policy that could not be planned (a bad copy is an error, not the end of the escalation).
+ * If this fails when an incident opens, T-050 refuses to open it and reports; the editor-side `validatePolicy` applies the
+ * same id rules and the same bound, so an edited policy that passed it never gets here.
+ */
+function copyPolicy(x: unknown, id: unknown, repeatPauseMin: unknown): PolicySnapshot {
+  if (x === null || typeof x !== 'object') return bad('policy');
+  const p = x as Record<string, unknown>;
+  const levelsIn = p.levels;
+  if (!Array.isArray(levelsIn) || levelsIn.length < 1 || levelsIn.length > MAX_LEVELS) return bad('levels');
+  const policyId = copyId(id, 'policyId');
+  if (!isIntIn(p.version, 0, Number.MAX_SAFE_INTEGER)) return bad('version');
+  if (!isIntIn(p.repeatTimes, 0, MAX_REPEAT_TIMES)) return bad('repeatTimes');
+  if (!isIntIn(repeatPauseMin, 0, MAX_REPEAT_PAUSE_MIN)) return bad('repeatPauseMin');
+  const levels: PolicyLevel[] = [];
+  for (let i = 0; i < levelsIn.length; i++) {
+    const lv: unknown = levelsIn[i]; // by index: a hole is undefined and refused
+    const l = lv !== null && typeof lv === 'object' ? (lv as Record<string, unknown>) : bad(`levels.${i}`);
+    const last = i === levelsIn.length - 1;
+    // the delay of the last level is ignored (the pause applies), so a stored one is normalised to 0
+    if (!isIntIn(l.delayMin, last ? 0 : MIN_DELAY_MIN, MAX_DELAY_MIN)) return bad(`levels.${i}.delayMin`);
+    const targetsIn: unknown = l.targets;
+    if (!Array.isArray(targetsIn) || targetsIn.length > MAX_TARGETS_PER_LEVEL) return bad(`levels.${i}.targets`);
+    const targets: Target[] = [];
+    for (let j = 0; j < targetsIn.length; j++) targets.push(copyTarget(targetsIn[j], `levels.${i}.targets.${j}`));
+    levels.push({ delayMin: last ? 0 : l.delayMin, targets });
+  }
+  const copy: PolicySnapshot = { policyId, version: p.version, repeatTimes: p.repeatTimes, repeatPauseMin, levels };
+  if (snapshotBytes(copy) > MAX_SNAPSHOT_JSON_BYTES) return bad('size');
+  return copy;
+}
+
+/** The copy taken when an incident opens. `options.repeatPauseMin` is the explicit pause (Q-19). */
+export function snapshotPolicy(policy: Policy, options: PlanOptions): PolicySnapshot {
+  return copyPolicy(policy, policy.id, options.repeatPauseMin);
+}
+
+/** A copy read back from its column (any JSON). Same checks as `snapshotPolicy`; a damaged copy throws `invalid_policy`. */
+export function readSnapshot(stored: unknown): PolicySnapshot {
+  if (stored === null || typeof stored !== 'object') return bad('snapshot');
+  // `policyId` is required here: the `id` of a live policy is not a stored field
+  return copyPolicy(stored, (stored as Record<string, unknown>).policyId, (stored as Record<string, unknown>).repeatPauseMin);
+}
+
+/** The copy as a policy, for `nextStep`, `buildPlan` and `simulate`; the options carry its own pause. */
+export function snapshotPlan(snapshot: PolicySnapshot): { readonly policy: Policy; readonly options: PlanOptions } {
+  const s = readSnapshot(snapshot);
+  return { policy: { id: s.policyId, version: s.version, repeatTimes: s.repeatTimes, levels: s.levels }, options: { repeatPauseMin: s.repeatPauseMin } };
+}
+
+/**
+ * One step of the copied plan, shaped for core/incidents (`EscalationStep` plus the targets): `afterMs` is the wait before
+ * it (after the step index - 1; 0 for the first step of a plan), `gapMs` the wait after it (null = the last step).
+ */
+export interface StepLookup {
+  readonly index: number;
+  readonly cycle: number;
+  readonly level: number;
+  readonly afterMs: number;
+  readonly gapMs: number | null;
+  readonly targets: readonly Target[];
+}
+
+export interface LookupOptions {
+  /** Global index at which the current plan began: 0, or the one stored by `restartPlan`. Required: a missing value is never taken for 0. */
+  readonly planBase: number;
+  /** What the incident remembers about its copy; another id or version is `stale_policy`. */
+  readonly expect?: { readonly policyId: string; readonly version: number };
+}
+
+/**
+ * The step at the global `index` of the copy. Null ONLY when the index lies past the end of a sound plan. A copy that is
+ * damaged (`invalid_policy`), is not the one the incident expects (`stale_policy`) or an index before the plan began
+ * (`bad_state`) throws: the caller writes nothing and the timer stays due.
+ */
+export function lookupStep(stored: unknown, index: number, options: LookupOptions): StepLookup | null {
+  const s = readSnapshot(stored);
+  if (!isIntIn(index, 0, Number.MAX_SAFE_INTEGER - 1)) throw new OnCallError('bad_option', 'index');
+  const planBase: unknown = (options as Partial<LookupOptions> | null | undefined)?.planBase;
+  if (!isIntIn(planBase, 0, index)) throw new OnCallError('bad_state', 'planBase');
+  const { expect } = options;
+  if (expect !== undefined && (expect.policyId !== s.policyId || expect.version !== s.version)) throw new OnCallError('stale_policy', 'policy');
+  const { policy, options: plan } = snapshotPlan(s);
+  const pos = index - planBase;
+  if (pos >= totalSteps(policy)) return null;
+  const n = policy.levels.length;
+  const last = pos + 1 >= totalSteps(policy);
+  return {
+    index,
+    cycle: Math.floor(pos / n),
+    level: (pos % n) + 1,
+    afterMs: pos === 0 ? 0 : gapAfter(policy, pos - 1, plan),
+    gapMs: last ? null : gapAfter(policy, pos, plan),
+    targets: policy.levels[pos % n]?.targets ?? [],
+  };
 }

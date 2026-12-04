@@ -62,7 +62,7 @@ describe('templates: strict on save', () => {
   it('a source that is not text is an error, not an exception', () => {
     for (const v of [null, undefined, 7, {}, [], true]) {
       assert.deepEqual(codes(v), ['template.not_text']);
-      const r = renderTemplate(v as unknown as string, {}, opts('push'));
+      const r = renderTemplate(v as string, {}, opts('push'));
       assert.deepEqual(r, { ok: false, errors: [{ code: 'template.not_text', index: 0 }] });
     }
     assert.deepEqual(codes('x'.repeat(10_000)), []);
@@ -260,6 +260,37 @@ describe('the total output is bounded', () => {
     const cut = text(render('{{cause}}{{cause}}', { cause: value }, 'email', { limit: big, maxValueLength: big }));
     const room = MAX_RENDERED_LENGTH - value.length * 6;
     assert.equal(cut, `${'&quot;'.repeat(value.length + Math.floor(room / 6) - 1)}……`);
+  });
+  it('T-108: values that fill the size bound exactly are not cut (> and not >=)', () => {
+    const ctx: TemplateContext = Object.fromEntries(N5_VARIABLES.map((v) => [v, 'a'.repeat(MAX_RENDERED_LENGTH / N5_VARIABLES.length)]));
+    const source = N5_VARIABLES.map((v) => `{{${v}}}`).join('');
+    for (const channel of ['email', 'push'] as const) {
+      const r = render(source, ctx, channel, { limit: big, maxValueLength: big });
+      assert.deepEqual([text(r).length, r.ok && r.truncated, problems(r)], [MAX_RENDERED_LENGTH, false, []], channel);
+    }
+    // one unit more does not fit and is reported
+    const over = render(`${source}b`, ctx, 'push', { limit: big, maxValueLength: big });
+    assert.equal(over.ok && over.truncated, true);
+  });
+  it('T-108: a value that is cut is reported once per variable instead of silently', () => {
+    const r = render('{{cause}} {{cause}} {{env.name}}', { cause: 'x'.repeat(50), 'env.name': 'short' }, 'push', { maxValueLength: 10 });
+    assert.deepEqual(r, { ok: true, text: 'xxxxxxxxx… xxxxxxxxx… short', truncated: false, problems: [{ code: 'template.render.value_cut', index: 0, name: 'cause' }] });
+    // cut by the read cap
+    const read = render('{{cause}}', { cause: 'x'.repeat(MAX_VALUE_SOURCE_LENGTH + 1) }, 'push', { maxValueLength: big, limit: big });
+    assert.deepEqual(problems(read), ['template.render.value_cut']);
+    // exactly maxValueLength is not a cut
+    assert.deepEqual(problems(render('{{cause}}', { cause: 'x'.repeat(10) }, 'push', { maxValueLength: 10 })), []);
+    // cut at the size bound
+    const room = render('{{cause}}{{cause}}', { cause: '"'.repeat(MAX_VALUE_SOURCE_LENGTH) }, 'email', { limit: big, maxValueLength: big });
+    assert.deepEqual(problems(room), ['template.render.value_cut', 'template.render.too_large']);
+  });
+  it('T-108: invisible leading characters are removed before the cap, so they do not use up maxValueLength', () => {
+    const value = `${ch(0x200b)}${ch(0x20).repeat(8)}ALERT`;
+    for (const channel of CHANNELS) assert.deepEqual(render('{{cause}}', { cause: value }, channel, { maxValueLength: 6 }), { ok: true, text: 'ALERT', truncated: false, problems: [] });
+  });
+  it('T-108: a bad filter input is reported once per variable, however often it is used', () => {
+    const r = render('{{cause | time}} {{cause | time}} {{cause | time}}', { cause: 'late' }, 'push');
+    assert.deepEqual(r, { ok: true, text: 'late late late', truncated: false, problems: [{ code: 'template.render.filter_input', index: 0, name: 'time' }] });
   });
   it('only the start of an endless value is read, the part follows from maxValueLength', () => {
     for (const [maxValueLength, read] of [[1000, 1000 * VALUE_SOURCE_FACTOR], [3, 3 * VALUE_SOURCE_FACTOR], [big, MAX_VALUE_SOURCE_LENGTH]] as const) {

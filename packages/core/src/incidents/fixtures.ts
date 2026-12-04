@@ -1,7 +1,7 @@
 // Test fixtures and a tiny in-memory store that applies decisions the way the contract demands: one transaction, every
 // precondition checked, a conflict rolls everything back. Not part of the public API (index.ts does not export it).
 import { escalate } from './escalation.ts';
-import type { EscalateInput, EscalateParams, EscalateResult, EscalationTrigger } from './escalation.ts';
+import type { EscalateInput, EscalateParams, EscalateResult, EscalationStep, EscalationTrigger } from './escalation.ts';
 import type { FlapParams } from './flapping.ts';
 import { acknowledge, resolve } from './fsm.ts';
 import { decideMaintenanceLift } from './maintenance.ts';
@@ -30,6 +30,7 @@ export function incident(over: Partial<Incident> = {}): Incident {
     resolvedAt: null,
     escalated: false,
     escalationLevel: 0,
+    planBase: 0,
     lastNotifiedAt: 1_000_000,
     lastStepAt: 1_000_000,
     lastAlertAt: 1_000_000,
@@ -457,10 +458,16 @@ export class World {
   escalate(id: string, at: number, trigger: EscalationTrigger = { kind: 'timer' }): EscalateResult {
     const i = this.store.get(id);
     const index = i.escalationLevel + 1;
-    const afterMs = this.gaps[index - 1] ?? 0;
-    const step = index <= this.gaps.length ? { index, afterMs, gapMs: this.gapAfter(index) } : null;
+    // The plan as lookupStep sees it: positions count from planBase, and a manual trigger restarts a finished plan.
+    const lookup = (base: number): EscalationStep | null => {
+      const pos = index - base;
+      return pos <= this.gaps.length ? { index, afterMs: pos === 0 ? 0 : this.gaps[pos - 1] ?? 0, gapMs: this.gaps[pos] ?? null } : null;
+    };
+    let step = lookup(i.planBase);
+    const restart = trigger.kind === 'manual' && step === null;
+    if (restart) step = lookup(index);
     const params = escalateParams(this.config.escalate);
-    const r = escalate(i, escalateInput({ at, trigger, step, mute: this.muteOf(i), root: this.rootOf(i), params }));
+    const r = escalate(i, escalateInput({ at, trigger, step, restart, mute: this.muteOf(i), root: this.rootOf(i), params }));
     const tx = txOfEscalation(r, at);
     if (tx !== null) this.store.commit(tx);
     return r;

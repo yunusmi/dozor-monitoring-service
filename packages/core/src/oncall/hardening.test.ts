@@ -18,7 +18,7 @@ function counted<T>(budget: number, run: () => T): { value: T; steps: number } {
   const proto = Intl.DateTimeFormat.prototype;
   const { floor, max, min } = Math;
   const { UTC } = Date;
-  const parts = proto.formatToParts;
+  const parts = (proto as { formatToParts: (this: Intl.DateTimeFormat, date?: Date | number) => Intl.DateTimeFormatPart[] }).formatToParts;
   let steps = 0;
   const tick = (): void => {
     steps++;
@@ -187,6 +187,19 @@ const calls: Record<string, ((v: number) => unknown)[]> = {
     (v) => oncall.nextStep(policy, state, v, options),
     (v) => oncall.nextStep(policy, state, T, { ...options, repeatPauseMin: v }),
   ],
+  snapshotPolicy: [...onPolicies((p) => oncall.snapshotPolicy(p, options)), (v) => oncall.snapshotPolicy(policy, { repeatPauseMin: v })],
+  readSnapshot: onPolicies((p) => oncall.readSnapshot({ ...p, policyId: p.id, repeatPauseMin: 20 })),
+  snapshotPlan: onPolicies((p) => oncall.snapshotPlan({ policyId: p.id, version: p.version, repeatTimes: p.repeatTimes, repeatPauseMin: 20, levels: p.levels })),
+  lookupStep: [
+    ...onPolicies((p) => oncall.lookupStep({ ...p, policyId: p.id, repeatPauseMin: 20 }, 1, { planBase: 0 })),
+    (v) => oncall.lookupStep(oncall.snapshotPolicy(policy, options), v, { planBase: 0 }),
+    (v) => oncall.lookupStep(oncall.snapshotPolicy(policy, options), 3, { planBase: v }),
+    (v) => oncall.lookupStep(oncall.snapshotPolicy(policy, options), 3, { planBase: 0, expect: { policyId: 'p', version: v } }),
+  ],
+  isSnapshotId: [],
+  snapshotText: onPolicies((p) => oncall.snapshotText({ policyId: p.id, version: p.version, repeatTimes: p.repeatTimes, repeatPauseMin: 20, levels: p.levels })),
+  snapshotBytes: onPolicies((p) => oncall.snapshotBytes({ policyId: p.id, version: p.version, repeatTimes: p.repeatTimes, repeatPauseMin: 20, levels: p.levels })),
+  restartPlan: onStates((s) => oncall.restartPlan({ ...s, finished: true })),
   snooze: [...onStates((s) => oncall.snooze(s, 'u', T, 5)), (v) => oncall.snooze(state, 'u', v, 5), (v) => oncall.snooze(state, 'u', T, v)],
   isSnoozed: [...onStates((s) => oncall.isSnoozed(s, 'u', T)), (v) => oncall.isSnoozed(state, 'u', v)],
   isMutedBySnooze: [
@@ -465,7 +478,7 @@ test('elements of JSON columns may be anything: a target or a restriction that i
 // S1: the work of one call, which is the same on every machine, counted as zone lookups and as reads of the stored overrides, vacations and restrictions.
 function work<T>(limits: { zones: number; reads: number }, run: (watch: <O extends object>(o: O) => O) => T): { value: T; zones: number; reads: number } {
   const proto = Intl.DateTimeFormat.prototype;
-  const original = proto.formatToParts;
+  const original = (proto as { formatToParts: (this: Intl.DateTimeFormat, date?: Date | number) => Intl.DateTimeFormatPart[] }).formatToParts;
   let zones = 0;
   let reads = 0;
   const watch = <O extends object>(o: O): O =>

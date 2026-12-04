@@ -164,7 +164,7 @@ test('a step is a compare-and-set: it applies once, and not after an ack, a reso
   assert.deepEqual(n.patch.expect, { sentCount: 0, acked: false, resolved: false });
   const applied = applyStepPatch(state, n.patch);
   assert.equal(applied?.sentCount, 1);
-  assert.equal(applyStepPatch(applied as EscalationState, n.patch), null); // a second worker with the same decision loses
+  assert.equal(applyStepPatch(applied, n.patch), null); // a second worker with the same decision loses
   assert.equal(applyStepPatch(acknowledge(state, t0), n.patch), null); // an ack that won the race
   assert.equal(applyStepPatch(markResolved(state, t0), n.patch), null);
 });
@@ -225,7 +225,7 @@ test('nextStep does arithmetic, it does not build the plan: reads stay constant 
     {
       get(target, key, receiver) {
         if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
-        return Reflect.get(target, key, receiver);
+        return Reflect.get(target, key, receiver) as unknown;
       },
     },
   );
@@ -624,9 +624,9 @@ test('a finished plan stays finished when the policy is edited, unless the calle
   const explicit = { repeatPauseMin: 20, onPolicyChange: 'restart_finished' } as const;
   assert.deepEqual(nextStep(policy, state, at(600), explicit), { kind: 'done' }); // the same policy has nothing new to say
   assert.deepEqual(pendingSteps(policy, state, explicit), []);
-  const cut = { ...state, sentCount: 2 }; // an ended plan of an unchanged policy does not go on, whatever the count says
-  assert.deepEqual(nextStep(policy, cut, at(600), explicit), { kind: 'done' });
-  assert.deepEqual(pendingSteps(policy, cut, explicit), []);
+  const cut = { ...state, sentCount: 2 }; // finished with steps left, of an unchanged policy: a contradiction, never a silent done
+  assert.deepEqual(nextStep(policy, cut, at(600), explicit), { kind: 'invalid_state', field: 'finished' });
+  assert.throws(() => pendingSteps(policy, cut, explicit), { code: 'bad_state', field: 'finished' });
   const again = nextStep(edited, state, at(600), explicit);
   assert.equal(again.kind, 'send');
   if (again.kind !== 'send') return;

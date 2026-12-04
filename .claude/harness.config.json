@@ -105,6 +105,28 @@
         ]
       }
     ],
-    "manualChecks": []
+    "manualChecks": [
+      {
+        "name": "agent image and helm chart",
+        "paths": [
+          "infra/agent/**"
+        ],
+        "note": "no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075)"
+      },
+      {
+        "name": "iOS app build on a Mac",
+        "paths": [
+          "apps/ios/**"
+        ],
+        "note": "no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later"
+      },
+      {
+        "name": "Android app build on a Mac",
+        "paths": [
+          "apps/android/**"
+        ],
+        "note": "no JDK here: the owner builds and tests on a MacBook (gradle sync, testLiveDebugUnitTest, testDemoDebugUnitTest, assembleLiveRelease); CI later"
+      }
+    ]
   }
 }

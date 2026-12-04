@@ -1,0 +1,89 @@
+/* I1, A2, W4, N2. Kit tokens only. A healthy or finished incident is grey and quiet; the accent marks what still needs somebody. */
+.inc-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.inc-pad { padding: var(--space-3); }
+.inc-quiet { margin: 0; font-size: 12px; line-height: 1.5; color: var(--color-neutral-400); }
+.inc-note { margin: var(--space-3) 0 0; font-size: 11px; line-height: 1.45; color: var(--color-neutral-500); }
+.inc-more { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
+
+/* I1 */
+.inc-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.inc-heading { margin: 0; font-size: 24px; font-weight: 500; letter-spacing: normal; }
+.inc-view { margin-left: var(--space-3); }
+.inc-create { margin-left: auto; }
+.inc-filters { display: flex; flex-wrap: wrap; gap: 10px 12px; }
+.inc-filter { min-width: 150px; }
+.inc-table { width: 100%; }
+.inc-row { position: relative; }
+.inc-row-open { background-color: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-accent-700); border-radius: var(--radius-md); }
+.inc-cell-id { font-size: 12px; color: var(--color-neutral-400); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inc-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.inc-name-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.inc-link { color: inherit; font-size: 13px; text-decoration: none; overflow-wrap: anywhere; }
+.inc-link:hover { text-decoration: underline; }
+/* the whole row is the target of its link */
+.inc-link::after { content: ''; position: absolute; inset: 0; }
+.inc-link:focus-visible { outline: none; }
+.inc-link:focus-visible::after { outline: 2px solid var(--color-accent); outline-offset: -2px; border-radius: var(--radius-md); }
+.inc-col-owner, .inc-col-start, .inc-col-dur { font-size: 12px; color: var(--color-neutral-300); white-space: nowrap; }
+.inc-col-dur { font-variant-numeric: tabular-nums; }
+
+/* A2 / W4 */
+.inc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.inc-crumbs { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.inc-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--color-neutral-400); text-decoration: none; }
+.inc-back:hover { color: var(--color-text); }
+.inc-sep { color: var(--color-neutral-600); }
+.inc-crumb-now { color: var(--color-text); }
+.inc-head .app-incident-actions { margin-left: auto; }
+.inc-feedback { min-height: 0; margin: 0; font-size: 13px; color: var(--color-neutral-300); }
+.inc-feedback:empty { display: none; }
+.inc-body { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 32px; align-items: start; }
+.inc-main { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.inc-tags-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.inc-title { margin: 0; font-size: 28px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.2; overflow-wrap: anywhere; }
+.inc-title:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; border-radius: var(--radius-sm); }
+.inc-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-bottom: var(--space-2); }
+.inc-h2 { margin: 0; font-size: 12px; font-weight: 400; color: var(--color-neutral-400); }
+.inc-timeline { margin: 0; padding: 0; list-style: none; }
+.inc-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+.inc-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.inc-card { min-width: 0; }
+.inc-esc { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.inc-esc-main { font-size: 20px; font-variant-numeric: tabular-nums; }
+.inc-sp { display: flex; flex-direction: column; gap: 4px; font-size: 14px; overflow-wrap: anywhere; }
+.inc-kicker { display: inline-flex; align-items: center; gap: 6px; }
+.inc-summary { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; font-size: 14px; line-height: 1.55; }
+.inc-summary p { margin: 0; overflow-wrap: anywhere; }
+.inc-sub { margin: 0 0 4px; font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-neutral-400); }
+.inc-actions-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
+.inc-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.inc-form { display: flex; flex-direction: column; gap: 14px; }
+
+/* 768-1199: the rail is narrow, the side column is too */
+@media (max-width: 1199px) {
+  .inc-body { grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; }
+}
+
+/* W2-W4: tables become cards, the actions stick to the bottom bar (IncidentActions), the side column goes under the timeline */
+@media (max-width: 767px) {
+  .inc-create { margin-left: 0; }
+  .inc-view { margin-left: 0; }
+  .inc-filter { flex: 1 1 140px; }
+  .inc-table, .inc-table tbody, .inc-table tr, .inc-table td { display: block; }
+  .inc-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .inc-table tr.inc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 14px; margin-bottom: 8px; border-radius: var(--radius-md); background: none; box-shadow: inset 0 0 0 1px var(--color-neutral-800); }
+  .inc-table tr.inc-row-open { background-color: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-accent-700); }
+  .inc-table td { padding: 0; }
+  .inc-cell-id { grid-column: 1; grid-row: 1; }
+  .inc-table td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .inc-table td:nth-child(3) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .inc-col-owner { grid-column: 1; grid-row: 3; }
+  .inc-table td.inc-col-start { display: none; }
+  .inc-col-dur { grid-column: 2; grid-row: 3; justify-self: end; }
+  .inc-body { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .inc-title { font-size: 22px; line-height: 1.25; }
+  .inc-head .app-incident-actions { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inc-page * { animation: none !important; transition: none !important; }
+}

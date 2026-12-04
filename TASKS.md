@@ -52,6 +52,7 @@
 | T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | ⬜ TODO |  |  |
 | T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | ⬜ TODO |  |  |
 | T-135 | Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review) | frontend | T-081 | ⬜ TODO |  |  |
+| T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -161,7 +162,7 @@
 | T-101 | iOS alert B1, incident B2, incidents M2, offline queue | mobile | T-100 | ⚙️ CONFIGURED | merged; never compiled (no Xcode here): the owner's Mac build and tests are PENDING |  |
 | T-102 | iOS services M3-M4, on-call B3, M6, profile M5 | mobile | T-100, T-101, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-103 | iOS critical alerts, actions, Live Activity, M7-M9 | mobile | T-101, T-054 | ⬜ TODO |  |  |
-| T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | 🟡 IN_PROGRESS |  |  |
+| T-104 | iOS widgets M10, watch M11, iPad M12 | mobile | T-101 | 🔍 IN_REVIEW |  |  |
 
 ## Phase 9 — Android
 

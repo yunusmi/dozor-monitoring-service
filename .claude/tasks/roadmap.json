@@ -3139,7 +3139,7 @@
         "apps/ios/Watch/**",
         "apps/ios/Pad/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens match the mockups"
       ],
@@ -4739,6 +4739,41 @@
         "LatencyChart dedupes atMs, drops out-of-range points, caps bar width, unique keys",
         "mapLimit handles limit<=0, stops starting work after a failure, tests for failure and abort",
         "observed_min on SloBudget listed in the T-080 contract follow-ups"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-136",
+      "phase": 1,
+      "priority": "P2",
+      "title": "iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-104",
+        "T-102"
+      ],
+      "owns": [
+        "apps/ios/project.yml",
+        "apps/ios/Core/**",
+        "apps/ios/Features/Incidents/**",
+        "apps/ios/Features/Services/**",
+        "apps/ios/Features/OnCall/**",
+        "apps/ios/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
+        "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",
+        "signed-out wipes widget data",
+        "services and on-call screens publish widget data",
+        "README build steps updated",
+        "owner builds on the Mac (manual check)"
       ],
       "evidence": [],
       "review": null,

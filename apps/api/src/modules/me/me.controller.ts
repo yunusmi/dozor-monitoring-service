@@ -13,7 +13,7 @@ import { AttemptStore } from '../auth/attempts.ts';
 import { meMfaBackupCodes, meMfaDisable, mePasswordChange, meSessionsRevokeOthers } from './endpoints.ts';
 import { afterSuccess } from '../auth/http.ts';
 import { type AuthMailer } from '../auth/mail.ts';
-import { lockCredentials, op, replaceBackupCodes, useBackupCode, useTotpCode } from '../auth/mfa.ts';
+import { checkTotpCode, lockCredentials, markBackupUsed, matchBackupRow, op, replaceBackupCodes, storeTotpStep, useTotpCode } from '../auth/mfa.ts';
 import { assertNewPassword, hashPassword, verifyPassword } from '../auth/passwords.ts';
 import { SESSION_EVENTS, type SessionEvents } from '../auth/realtime.ts';
 import { clearSessionCookie, invalidCode, lockedError } from '../auth/respond.ts';
@@ -51,7 +51,7 @@ export class MeController {
   async update(@Ctx() ctx: RequestContext<typeof meUpdate>): Promise<unknown> {
     const { scope } = accountOf(ctx);
     const { models, transaction, userId } = scope;
-    const user = await models.User.findOne({ where: { id: userId }, attributes: [...USER_FIELDS], transaction, lock: transaction.LOCK.UPDATE });
+    const user = await models.User.findOne({ where: { id: userId }, attributes: [...USER_FIELDS], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
     if (user === null) throw new ApiError('unauthenticated', 'not signed in');
     const before = auditSnapshot(user, ['name', 'locale', 'timezone']);
     const patch: { name?: string; locale?: 'ru' | 'en'; timezone?: string } = {};
@@ -240,15 +240,26 @@ export class MeController {
     throw new ApiError('invalid_code', error.message, { field, headers: error.headers });
   }
 
-  /** A current TOTP code or an unused backup code, each used by compare-and-set; the second factor must be on. */
+  /**
+   * A current TOTP code or an unused backup code; the second factor must be on. Order matters (backend rules on locks):
+   *  1. the code is checked without any row lock, and a wrong one is counted in a transaction of its own (AttemptStore);
+   *  2. then the credentials row is taken FOR NO KEY UPDATE, which serialises every change of the second factor of this person;
+   *  3. only then the code is used by compare-and-set. A code that lost a race here (used, or deleted by a new set) is refused
+   *     without counting: the lock is held now, and the AttemptStore would wait for it.
+   * Taking the lock after using a backup row would deadlock two regenerations (each holds a row the other's DELETE needs).
+   * Returns with the credentials row locked.
+   */
   async #proveSecondFactor(scope: UserScope<ApiModels>, body: { code: string } | { backup_code: string }, now: Date): Promise<void> {
     const { models, transaction, userId } = scope;
     const credentials = await models.UserCredential.findOne({ where: { userId }, transaction });
     if (credentials === null || credentials.totpEnabledAt === null || credentials.totpSecretEnc === null) throw new ApiError('invalid_state', 'the second factor is off');
     this.#assertNotLocked(credentials.mfaLockedUntil, now);
-    const ok = 'code' in body
-      ? await useTotpCode(scope, this.keyring, credentials.totpSecretEnc, credentials.totpLastStep, body.code, now)
-      : await useBackupCode(scope, this.keyring, body.backup_code, now);
-    if (!ok) await this.#mfaFailed(userId, now, 'code' in body ? 'body.code' : 'body.backup_code');
+    const field = 'code' in body ? 'body.code' : 'body.backup_code';
+    const step = 'code' in body ? checkTotpCode(this.keyring, userId, credentials.totpSecretEnc, credentials.totpLastStep, body.code, now) : null;
+    const backupRow = 'code' in body ? null : await matchBackupRow(scope, this.keyring, body.backup_code);
+    if (step === null && backupRow === null) await this.#mfaFailed(userId, now, field);
+    await lockCredentials(scope);
+    const used = step !== null ? await storeTotpStep(scope, step) : backupRow !== null && (await markBackupUsed(scope, backupRow, now));
+    if (!used) throw new ApiError('invalid_code', 'the code is not valid', { field });
   }
 }

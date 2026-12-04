@@ -5,7 +5,7 @@
 // This is the one place of the module that opens scopes itself (like the authenticators do): the foundation gives public routes no
 // scope that commits while the answer is an error. Request for the foundation: `ctx.scopes.userNow(userId, fn)` that commits at once.
 // Rule for callers: the scope of the request must not hold a row lock on a row written here (it would wait for itself until the
-// scope timeout); the flows read without FOR UPDATE until the failure is recorded.
+// scope timeout); the flows read without a row lock until the failure is recorded. Locks here are FOR NO KEY UPDATE (backend rules: never FOR UPDATE on a row others reference by key).
 import { Inject, Injectable } from '@nestjs/common';
 import { type ApiDatabase, DATABASE } from '../../app/index.ts';
 import { AUTH_LIMITS } from './settings.ts';
@@ -23,7 +23,7 @@ export class AttemptStore {
   /** A wrong password of an existing account. 5 within 15 minutes: password_locked_until = now + 15 min. */
   passwordFailed(userId: string, now: Date): Promise<FailureOutcome> {
     return this.database.user(userId, async ({ models, transaction }) => {
-      const row = await models.UserCredential.findOne({ where: { userId }, attributes: ['failedPasswordAttempts', 'updatedAt'], transaction, lock: transaction.LOCK.UPDATE });
+      const row = await models.UserCredential.findOne({ where: { userId }, attributes: ['failedPasswordAttempts', 'updatedAt'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
       if (row === null) return { attemptsLeft: AUTH_LIMITS.maxFailures, locked: false };
       // updated_at is the time of the last change of the row: an old count does not add up over days.
       const fresh = now.getTime() - row.updatedAt.getTime() < AUTH_LIMITS.failureWindowMs;
@@ -40,7 +40,7 @@ export class AttemptStore {
   /** A wrong TOTP or backup code. 5 within 15 minutes: mfa_locked_until = now + 15 min. */
   mfaFailed(userId: string, now: Date): Promise<FailureOutcome> {
     return this.database.user(userId, async ({ models, transaction }) => {
-      const row = await models.UserCredential.findOne({ where: { userId }, attributes: ['failedMfaAttempts', 'updatedAt'], transaction, lock: transaction.LOCK.UPDATE });
+      const row = await models.UserCredential.findOne({ where: { userId }, attributes: ['failedMfaAttempts', 'updatedAt'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
       if (row === null) return { attemptsLeft: AUTH_LIMITS.maxFailures, locked: false };
       const fresh = now.getTime() - row.updatedAt.getTime() < AUTH_LIMITS.failureWindowMs;
       const count = (fresh ? row.failedMfaAttempts : 0) + 1;
@@ -56,7 +56,7 @@ export class AttemptStore {
   /** A wrong email code: one try used; the last one uses the code up. */
   emailCodeFailed(userId: string, codeId: string, now: Date): Promise<void> {
     return this.database.user(userId, async ({ models, transaction }) => {
-      const row = await models.EmailCode.findOne({ where: { id: codeId, userId }, attributes: ['attempts', 'consumedAt'], transaction, lock: transaction.LOCK.UPDATE });
+      const row = await models.EmailCode.findOne({ where: { id: codeId, userId }, attributes: ['attempts', 'consumedAt'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
       if (row === null || row.consumedAt !== null) return;
       const attempts = row.attempts + 1;
       await models.EmailCode.update(

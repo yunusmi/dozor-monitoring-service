@@ -1988,7 +1988,10 @@
         "T-016"
       ],
       "owns": [
-        "apps/worker/src/incidents/**"
+        "apps/worker/src/incidents/**",
+        "apps/worker/src/results/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/integration/incidents.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

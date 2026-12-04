@@ -5359,7 +5359,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
@@ -5374,7 +5374,9 @@
         "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
         "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire -> moved to T-173"
       ],
-      "evidence": [],
+      "evidence": [
+        "security review round 2 ACCEPT (a5fb6d837655cb496); after main merge tc 0, lint 0, unit 357/357, IT 108/108 (t251/t252), check-diff OK 9 files"
+      ],
       "review": null,
       "blockers": [
         "security review (a5fb6d837655cb496): path_token pings share an in-flight bucket; anonymous callers uncapped; default 6 too tight; minors"
@@ -6199,7 +6201,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/api/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only 429 rate_limited is retried, once, honoring Retry-After",
         "the same Idempotency-Key",
@@ -6211,8 +6213,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T18:08:09.515Z"
     },
     {
       "id": "T-175",
@@ -6229,7 +6231,7 @@
         ".prettierignore",
         ".env.example"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "db.sh refuses reserved slot names (admin and any name whose user would equal the stand administrator) and never deletes a RabbitMQ user or vhost it did not create in this run",
         "the EXIT trap only undoes what this run made",

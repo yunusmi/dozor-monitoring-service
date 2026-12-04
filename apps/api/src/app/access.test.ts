@@ -1,5 +1,5 @@
 import { ACTIONS, can } from '@dozor/core/config';
-import { defineEndpoint, type Endpoint, NONE, USER, userOrToken } from '@dozor/contracts/common';
+import { ACTION_TOKEN, AGENT, type AuthMethod, defineEndpoint, type Endpoint, NONE, PATH_TOKEN, PUBLIC, USER, userOrToken } from '@dozor/contracts/common';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 // Test support of the contracts package: every REST endpoint in one list (production code has no shared registry).
@@ -44,6 +44,23 @@ describe('role derived from the action of core', () => {
 describe('ways of signing in agree with the role', () => {
   it('every descriptor of the contracts passes (test over all descriptors)', () => {
     for (const endpoint of allEndpoints) expect(() => checkAuthRoles(endpoint), endpoint.id).not.toThrow();
+  });
+
+  it('minRole user is reached by session and bearer only, in every descriptor and in every way of signing in (F2)', () => {
+    const accountRoutes = allEndpoints.filter((endpoint) => endpoint.minRole === 'user');
+    expect(accountRoutes.length).toBeGreaterThan(0);
+    for (const endpoint of accountRoutes) {
+      for (const method of endpoint.auth) expect(['session', 'bearer'], `${endpoint.id} ${method.kind}`).toContain(method.kind);
+    }
+    // Each way of signing in that is bound to a company (or to nobody), alone and beside a session: refused at start.
+    const bound: readonly (readonly AuthMethod[])[] = [AGENT, PATH_TOKEN, ACTION_TOKEN, PUBLIC, userOrToken('incidents:read').filter((m) => m.kind === 'api_token')];
+    for (const auth of bound) {
+      const kind = auth[0]?.kind ?? '';
+      expect(() => checkAuthRoles(make({ minRole: 'user', auth: [...auth] })), kind).toThrow(/minRole user/);
+      expect(() => checkAuthRoles(make({ minRole: 'user', auth: [...USER, ...auth] })), `session and ${kind}`).toThrow(/minRole user/);
+    }
+    expect(() => checkAuthRoles(make({ minRole: 'user', auth: [...USER] }))).not.toThrow();
+    expect(() => checkAuthRoles(make({ minRole: 'user', auth: [{ kind: 'bearer' }] }))).not.toThrow();
   });
 
   it('a session or bearer route without a role, and minRole user with an API token, fail at start', () => {

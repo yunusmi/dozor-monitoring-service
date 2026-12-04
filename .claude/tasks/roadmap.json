@@ -6900,7 +6900,7 @@
         "apps/worker/src/checks/heartbeat/sweep.ts",
         "apps/worker/src/integration/heartbeat-incidents.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the build emits dist/check-child.cjs next to dist/main.cjs and a built worker with WORKER_LOCATIONS starts",
         "shutdown calls runner.close()",
@@ -6915,9 +6915,9 @@
         "ENCRYPTION_KEY documented and required by the worker (check runner decrypts secret references)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 heartbeat no_data results at now move the engine cursor past unjudged fires (missed job never pages; also writeOnce collision on the 30 s grid); m2 repeated round_refused logs; m3 thread count computed twice (-> T-208); m4 config.keyring unused; m5 sweep stop not checked between batches; m6 engine.failed not reset per attempt; m7 tests (conflict retry, disabled env, built worker start evidence); m8 cgroup note in worker README accepted",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:12:30.906Z"
     },

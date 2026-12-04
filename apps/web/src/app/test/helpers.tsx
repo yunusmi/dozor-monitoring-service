@@ -1,4 +1,4 @@
-import { render, type RenderResult } from '@testing-library/react';
+import { configure, render, type RenderResult } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { createApp, type BootOptions, type BootResult } from '../boot';
@@ -6,6 +6,10 @@ import type { ModuleLoaders } from '../features/registry';
 import { setErrorSink } from '../report';
 import { createFakeBootstrap, FAKE_SNAPSHOT, type FakeBootstrap, type FakeBootstrapOptions } from '../session/fake';
 import type { SessionCompany, SessionSnapshot } from '../session/types';
+
+// Every web test of the app imports this file: one async wait timeout instead of testing-library's 1 s (and per-file workarounds),
+// so findBy*/waitFor do not fail on a loaded machine (the suites share it with many agents).
+configure({ asyncUtilTimeout: 5000 });
 
 /** Errors that the app survived (a throwing badge of the flaky fixture, a failed feature): collected, not thrown into the test runner. */
 export const reportedErrors: unknown[] = [];

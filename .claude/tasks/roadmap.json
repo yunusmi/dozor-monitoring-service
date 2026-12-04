@@ -573,7 +573,7 @@
     {
       "id": "Q-104",
       "status": "open",
-      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all."
+      "text": "Invite mail limits (T-158 review): invites now send real mail. Interim limits: a per-address cooldown on create/resend equal to the auth MailCooldown, and at most 100 invite mails per company per day. The company name is inserted into the mail body (phishing risk with free sign-up). Confirm the numbers, and whether the company name should be shown in the mail at all. Review round 2 of T-158: the per-company cap does not stop one person with many companies (sign-up and company creation are free and uncapped), so N companies give N x 100 letters a day. Options: a per-account letter cap, or a cap on companies per account. Also needed: the number for a looser per-address cap across companies (T-258 uses an interim value)."
     },
     {
       "id": "Q-105",
@@ -8907,6 +8907,59 @@
         "each kind printed and normalised",
         "fixture per kind in the step test",
         "existing recorded hashes updated deliberately"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-258",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn the cooldown when the request fails or rolls back; rename orgs addressKey to inviteAddressKey",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "company A's invite does not 429 company B's invite to the same address within the cooldown, and the 429 does not reveal another company's invite",
+        "a looser per-address cap across companies (interim number, recorded under Q-104)",
+        "a 409/rolled-back create or resend does not consume the cooldown",
+        "orgs addressKey renamed to inviteAddressKey",
+        "unit + orgs integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-259",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-158"
+      ],
+      "owns": [
+        "apps/web/src/features/team/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "create/resend/re-invite of the same address within 60 s shows a localized rate-limit message with the wait time (ru + en keys) instead of a generic error",
+        "component test with a 429 + Retry-After answer"
       ],
       "evidence": [],
       "review": null,

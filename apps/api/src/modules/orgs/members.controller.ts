@@ -1,10 +1,11 @@
 // Members of a company: the list, a change of role, environments and teams, the removal of another member. Every rule about who may
 // change whom is core's (validateMemberUpdate, validateMemberRemoval); the number of owners is read in the transaction that writes.
-import { Controller } from '@nestjs/common';
+import { Controller, Inject } from '@nestjs/common';
 import { validateMemberRemoval, validateMemberUpdate } from '@dozor/core/config';
 import { orgsMembersList, orgsMembersRemove, orgsMembersUpdate } from '@dozor/contracts/orgs';
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, Ctx, Route, type RequestContext } from '../../app/index.ts';
+import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
 import { companyEnvIds, findMembership, memberOf, memberResponses, memberSnapshot, ownerCount, tenantOf } from './data.ts';
 import { refuse } from './errors.ts';
 
@@ -20,6 +21,8 @@ export function uniqueTeams(teams: readonly string[]): string[] {
 
 @Controller()
 export class MembersController {
+  constructor(@Inject(ACCESS_CHANGES) private readonly access: AccessChanges) {}
+
   /** Q-57 is open: who may see the members. Until then it is the company-level `view`, so a limited member is refused. */
   @Route(orgsMembersList, { action: 'view' })
   async list(@Ctx() ctx: RequestContext<typeof orgsMembersList>): Promise<unknown> {
@@ -57,6 +60,10 @@ export class MembersController {
     const after = await findMembership(scope, target.userId, false);
     if (after === null) throw noSuchMember();
     await ctx.audit.record({ objectType: 'member', objectId: target.userId, before, after: memberSnapshot(after) });
+    // Teams alone give no access; a role or a scope does.
+    if (after.role !== stored.role || JSON.stringify(toEnvScope(after)) !== JSON.stringify(stored.envScope)) {
+      announceAccessChange(this.access, ctx, scope.orgId, target.userId);
+    }
     const [answer] = await memberResponses(scope, [after]);
     return answer;
   }
@@ -73,6 +80,7 @@ export class MembersController {
     // Invites the member sent and API tokens they created lose their sender or creator (ON DELETE SET NULL): both stop working (Q-39, Q-51).
     await scope.models.Membership.destroy({ where: { userId: target.userId }, transaction: scope.transaction });
     await ctx.audit.record({ objectType: 'member', objectId: target.userId, before: memberSnapshot(target) });
+    announceAccessChange(this.access, ctx, scope.orgId, target.userId);
     return undefined;
   }
 }

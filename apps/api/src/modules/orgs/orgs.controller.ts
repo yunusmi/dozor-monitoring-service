@@ -1,9 +1,10 @@
 // The company itself: create (the creator becomes its owner), read, change the settings, leave it.
-import { Controller } from '@nestjs/common';
+import { Controller, Inject } from '@nestjs/common';
 import { can, isProductionEnvironment, validateEnvironmentSet, validateMemberLeave } from '@dozor/core/config';
 import { orgsCreate, orgsGet, orgsLeave, orgsUpdate } from '@dozor/contracts/orgs';
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, auditSnapshot, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
+import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
 import { findMembership, loadOrg, memberOf, memberSnapshot, orgResponse, ownerCount, tenantOf } from './data.ts';
 import { environmentSetError, refuse } from './errors.ts';
 import { withFreeSlug } from './slug.ts';
@@ -12,6 +13,8 @@ const ORG_AUDIT = ['id', 'name', 'slug', 'region', 'timezone', 'aiEnabled'] as c
 
 @Controller()
 export class OrgsController {
+  constructor(@Inject(ACCESS_CHANGES) private readonly access: AccessChanges) {}
+
   /**
    * A new company in ONE transaction: the company with a free slug, its settings, the environments (production mandatory), the creator
    * as its unlimited owner, and the audit entries. The pipeline opened the tenant scope of the fresh id with app.user_id.
@@ -81,6 +84,7 @@ export class OrgsController {
     refuse(validateMemberLeave({ role: row.role, envScope: toEnvScope(row) }, owners));
     await scope.models.Membership.destroy({ where: { userId }, transaction: scope.transaction });
     await ctx.audit.record({ objectType: 'member', objectId: userId, before: memberSnapshot(row) });
+    announceAccessChange(this.access, ctx, scope.orgId, userId);
     return undefined;
   }
 }

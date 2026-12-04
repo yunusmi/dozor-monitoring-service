@@ -17,6 +17,7 @@ import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { acceptInvite } from './accept.ts';
+import { ACCESS_CHANGES, NoAccessChanges } from './access-changes.ts';
 import { INVITE_DELIVERY, type InviteLetter } from './invite-delivery.ts';
 import { ORGS_CONTROLLERS, ORGS_PROVIDERS } from './module.ts';
 
@@ -36,7 +37,7 @@ const capture = { deliver: (_scope: unknown, letter: InviteLetter): Promise<void
 
 @Module({
   controllers: ORGS_CONTROLLERS,
-  providers: [HeaderAuthenticator, { provide: INVITE_DELIVERY, useValue: capture }],
+  providers: [HeaderAuthenticator, { provide: INVITE_DELIVERY, useValue: capture }, { provide: ACCESS_CHANGES, useClass: NoAccessChanges }],
   exports: [HeaderAuthenticator],
 })
 class CapturingOrgs {}

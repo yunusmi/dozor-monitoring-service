@@ -2,12 +2,17 @@
 // invites. API tokens, the audit log, usage and exports are the tokens and audit modules (T-150). See README.md here.
 import { Module, type Provider } from '@nestjs/common';
 import { InvitesController } from './invites.controller.ts';
+import { ACCESS_CHANGES, NoAccessChanges } from './access-changes.ts';
 import { INVITE_DELIVERY, UnconfiguredInviteDelivery } from './invite-delivery.ts';
 import { MembersController } from './members.controller.ts';
 import { OrgsController } from './orgs.controller.ts';
 
 export const ORGS_CONTROLLERS = [OrgsController, MembersController, InvitesController];
-export const ORGS_PROVIDERS: Provider[] = [{ provide: INVITE_DELIVERY, useClass: UnconfiguredInviteDelivery }];
+// With the ws module (T-056): `{ provide: ACCESS_CHANGES, useExisting: REALTIME }` instead of NoAccessChanges (access-changes.ts).
+export const ORGS_PROVIDERS: Provider[] = [
+  { provide: INVITE_DELIVERY, useClass: UnconfiguredInviteDelivery },
+  { provide: ACCESS_CHANGES, useClass: NoAccessChanges },
+];
 
 @Module({ controllers: ORGS_CONTROLLERS, providers: ORGS_PROVIDERS })
 class OrgsModule {}

@@ -11,6 +11,8 @@ import { collectRoutes, createApi } from '../../app/bootstrap.ts';
 import { ApiError, FoundationError } from '../../app/errors.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
+import type { RequestContext } from '../../app/context.ts';
+import { announceAccessChange, type CommitHook } from './access-changes.ts';
 import { environmentSetError, firstError, memberError } from './errors.ts';
 import { uniqueTeams } from './members.controller.ts';
 import { apiModule } from './module.ts';
@@ -72,6 +74,35 @@ describe('errors of core', () => {
     expect(environmentSetError([{ code: 'production_required' }])).toMatchObject({ code: 'validation_failed', field: 'body.environments' });
     expect(environmentSetError([{ code: 'env_key', index: 2, error: 'env_key_too_short' }])).toMatchObject({ field: 'body.environments.2.key' });
     expect(environmentSetError([{ code: 'env_name', index: 0, error: 'env_name_taken' }])).toMatchObject({ field: 'body.environments.0.name' });
+  });
+});
+
+describe('access changes for live connections (T-056)', () => {
+  const ORG_ID = '0190a5b0-0000-7000-8000-0000000000aa';
+  const USER_ID = '0190a5b0-0000-7000-8000-000000000001';
+
+  it('with a commit hook on the request: announced through it, sent only when the hook runs its callbacks', () => {
+    const pending: (() => void)[] = [];
+    const ctx = { afterCommit: (callback: () => void) => pending.push(callback) } as unknown as RequestContext;
+    const sent: string[] = [];
+    const calls: [string, string | null][] = [];
+    const changes = {
+      accessChanged: (hook: CommitHook, orgId: string, userId: string | null) => {
+        calls.push([orgId, userId]);
+        hook.afterCommit(() => sent.push(`${orgId}/${String(userId)}`));
+      },
+    };
+    announceAccessChange(changes, ctx, ORG_ID, USER_ID);
+    expect(calls).toEqual([[ORG_ID, USER_ID]]);
+    expect(sent).toEqual([]);
+    for (const callback of pending) callback();
+    expect(sent).toEqual([`${ORG_ID}/${USER_ID}`]);
+  });
+
+  it('without a commit hook (the foundation today): nothing is announced', () => {
+    const calls: unknown[] = [];
+    announceAccessChange({ accessChanged: (...args: unknown[]) => void calls.push(args) }, {} as RequestContext, ORG_ID, USER_ID);
+    expect(calls).toEqual([]);
   });
 });
 

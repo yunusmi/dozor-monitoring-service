@@ -8,6 +8,8 @@ import { isRecord, listServiceRefs, mapLimit, num, readPages, REQUEST_CONCURRENC
  *  - The list screen reads `GET /slos/{id}/budget` for every row (left_pct, burn rates), six requests at a time; a budget that fails is shown as "no reading", not as full.
  *    NOT in the contract: the answer MAY carry `observed_min` (minutes of the window that had data). The list SLI and verdict are computed from it, as the detail page
  *    does from the series; without it the list shows no SLI (it never guesses a fully observed window) and judges the budget by the whole window.
+ *    FOLLOW-UP (T-149, backend): add `observed_min` to `SloBudget` in `packages/contracts/src/slo` and fill it (minutes of the window that had data);
+ *    until then `observedMin` stays null for a strict answer and the list shows no SLI.
  *  - NOT in the contract (gap, to raise with the backend): `GET /slos/{id}/series` -> `{now, buckets[{start, end, down_ms, observed_ms}], windows[{window_ms, bad, total}]}`.
  *    `buckets` cover [now - window_days, now) without holes (daily, hourly for the last day: the server chooses; aggregates are
  *    kept 400 days, Q-62) and `uptime_daily` is in UTC, so the day buckets start at 00:00 UTC. `windows` are the counts of the look-back

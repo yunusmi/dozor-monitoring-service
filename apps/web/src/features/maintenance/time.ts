@@ -18,6 +18,11 @@ export function wallToInstant(date: string, time: string, timeZone: string): num
   if (mo < 1 || mo > 12 || da < 1 || da > 31 || h > 23 || mi > 59) return null;
   const wall = Date.UTC(y, mo - 1, da, h, mi);
   if (new Date(wall).getUTCDate() !== da) return null;
+  return wallMsToInstant(wall, timeZone);
+}
+
+/** The same for a wall clock already in ms (as `wallClockMs` gives it); null when the zone never reads it. */
+export function wallMsToInstant(wall: number, timeZone: string): number | null {
   try {
     // Every instant that reads as `wall` in the zone is `wall - offset` for the offset in force at that time. Around a clock change the
     // offsets of the day before and the day after bracket all the offsets of the day (any size of shift: 30 min, 1 h), so each of them is
@@ -37,4 +42,15 @@ const two = (n: number): string => String(n).padStart(2, '0');
 export function instantToWall(ms: number, timeZone: string): { date: string; time: string } {
   const w = new Date(wallClockMs(ms, timeZone));
   return { date: `${String(w.getUTCFullYear())}-${two(w.getUTCMonth() + 1)}-${two(w.getUTCDate())}`, time: `${two(w.getUTCHours())}:${two(w.getUTCMinutes())}` };
+}
+
+const WEEK_MS = 7 * 86_400_000;
+
+/**
+ * The instant `weeks` whole weeks after `ms` at the SAME local wall time of the zone (a clock change does not move it). When that wall time
+ * does not exist (it falls in the skipped hour) the offset BEFORE the change is taken (read a day earlier: `wall` is not an instant), so the result is the first real instant after the gap.
+ */
+export function addLocalWeeks(ms: number, weeks: number, timeZone: string): number {
+  const wall = wallClockMs(ms, timeZone) + weeks * WEEK_MS;
+  return wallMsToInstant(wall, timeZone) ?? wall - zoneOffsetMs(wall - 86_400_000, timeZone);
 }

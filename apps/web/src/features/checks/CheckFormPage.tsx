@@ -56,12 +56,12 @@ const serviceKey = (orgId: string, serviceId: string): readonly unknown[] => que
 
 /**
  * Is the outcome of an unsafe request unknown? The same rule as the Idempotency-Key of the app layer (`keyIsSettled`, not exported through
- * app/public): 5xx, 408, `idempotency_in_progress`, `mayHaveBeenApplied` (an unreadable 2xx is `invalid_response`) and any failure that
- * is not an API answer (network, timeout) are unknown. Only a definite 4xx answer is a refusal.
+ * app/public): 5xx, 408, `idempotency_in_progress`, `mayHaveBeenApplied` (an unreadable 2xx carries it) and any failure that
+ * is not an API answer (network, timeout) are unknown. Only a definite 4xx answer is a refusal, an unreadable 4xx included.
  */
 export function outcomeUnknown(error: unknown): boolean {
   if (!isApiError(error)) return true;
-  return error.status >= 500 || error.status === 408 || error.code === 'idempotency_in_progress' || error.code === 'invalid_response' || error.mayHaveBeenApplied;
+  return error.status >= 500 || error.status === 408 || error.code === 'idempotency_in_progress' || error.mayHaveBeenApplied;
 }
 
 /** A refusal (4xx) is final; only a flaky network or a 5xx is worth one more try of a read. */

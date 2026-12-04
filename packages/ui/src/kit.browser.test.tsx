@@ -19,12 +19,12 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const HEX: Record<'dark' | 'light', Record<string, string>> = {
   dark: {
-    bg: '#161826', surface: '#232532', text: '#e9e9ed', accent: '#9184d9',
+    bg: '#161826', surface: '#232532', text: '#e9e9ed', accent: '#9184d9', accentText: '#9184d9',
     n100: '#f3f5fe', n300: '#cfd3e5', n400: '#b2b6ca', n500: '#9397ab', n600: '#75798c', n700: '#595d6c', n800: '#3f424d',
     a100: '#f5f4ff', a200: '#e7e5fe', a600: '#796cbf', a700: '#5d5294', a800: '#423a6a',
   },
   light: {
-    bg: '#e4e7f5', surface: '#f3f5fe', text: '#292b31', accent: '#796cbf',
+    bg: '#e4e7f5', surface: '#f3f5fe', text: '#292b31', accent: '#796cbf', accentText: '#5d5294', // AA text accent (T-119)
     n100: '#292b31', n300: '#3f424d', n400: '#595d6c', n500: '#75798c', n600: '#9397ab', n700: '#b2b6ca', n800: '#cfd3e5',
     a100: '#2b2741', a200: '#423a6a', a600: '#b5abfc', a700: '#d2cefd', a800: '#e7e5fe',
   },
@@ -51,6 +51,9 @@ const PROBE_SCRIPT = `${PAGE_HELPERS}
   o.btnGhost = css(probe('btn-ghost'), ['color', 'padding-left', 'background-color']);
   o.btnIcon = box(probe('btn-icon'));
   o.tagAccent = css(probe('tag-accent'), ['background-color', 'color', 'padding-left', 'font-size', 'flex-shrink']);
+  o.tagOutline = css(probe('tag-outline'), ['color', 'border-top-color']);
+  o.link = css(probe('link'), ['color']);
+  o.cardKicker = css(document.querySelector('.dz-card-kicker'), ['color']);
   o.tagNeutral = css(probe('tag-neutral'), ['background-color', 'color']);
   o.kpi = css(probe('kpi'), ['padding-left', 'row-gap', 'background-color', 'border-top-left-radius']);
   o.kpiLabel = css(probe('kpi').children[0], ['font-size', 'color']);
@@ -178,7 +181,7 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
   });
 
   it('button primary is an outline in the accent on a transparent ground, weight 500', () => {
-    expect(r('btnPrimary', 'color')).toBe(rgb(c['accent'] ?? ''));
+    expect(r('btnPrimary', 'color')).toBe(rgb(c['accentText'] ?? ''));
     expect(r('btnPrimary', 'border-top-color')).toBe(rgb(c['accent'] ?? ''));
     expect(r('btnPrimary', 'border-top-width')).toBe('1px');
     expect(r('btnPrimary', 'background-color')).toBe('rgba(0, 0, 0, 0)');
@@ -189,10 +192,17 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
 
   it('button secondary has the divider border, ghost is accent text with 2.8px side padding', () => {
     expect(String(r('btnSecondary', 'border-top-color'))).toContain(`/ ${dividerAlpha})`);
-    expect(r('btnGhost', 'color')).toBe(rgb(c['accent'] ?? ''));
+    expect(r('btnGhost', 'color')).toBe(rgb(c['accentText'] ?? ''));
     expect(r('btnGhost', 'padding-left')).toBe('2.8px');
     expect(r('btnIcon', 'w')).toBe(36);
     expect(r('btnIcon', 'h')).toBe(36);
+  });
+
+  it('accent text (AA in light): outline tag, card kicker and links use accent-text, the outline border stays the accent', () => {
+    expect(r('tagOutline', 'color')).toBe(rgb(c['accentText'] ?? ''));
+    expect(r('tagOutline', 'border-top-color')).toBe(rgb(c['accent'] ?? ''));
+    expect(r('cardKicker', 'color')).toBe(rgb(c['accentText'] ?? ''));
+    expect(r('link', 'color')).toBe(rgb(c['accentText'] ?? ''));
   });
 
   it('tags: accent-800 ground with accent-100 text, neutral-800 with neutral-100; they do not shrink', () => {

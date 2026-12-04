@@ -8521,14 +8521,18 @@
         "apps/worker/src/notifier/core/audience.test.ts",
         "apps/worker/src/notifier/core/fanout.ts",
         "apps/worker/src/notifier/core/fanout.test.ts",
-        "apps/worker/src/notifier/core/load.ts"
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/escalation/timer.ts",
+        "apps/worker/src/escalation/timer.test.ts",
+        "apps/worker/src/incidents/notifications.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "admins read a clear text",
         "no company channel gets an escalation for it",
         "tests",
-        "Q-103 parameters honoured"
+        "Q-103 parameters honoured",
+        "escalation.invalid is logged once per incident, not on every idle re-decision; timer comment states the 2000 forgotten-incident bound; notifications.test REASONS derived from the AUDIENCE map (T-219 review round 2)"
       ],
       "evidence": [],
       "review": null,

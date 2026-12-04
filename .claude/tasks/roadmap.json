@@ -4624,7 +4624,7 @@
         "apps/web/src/features/policies/source.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
         "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
@@ -4633,7 +4633,8 @@
         "the web policies source drops its assumption"
       ],
       "evidence": [
-        "87495cb; contracts 248/248, core 1145+29, web policies 38/38, typecheck/lint green; endpoint-table.ts added to owns; gate red only on crypto path flake (T-155) and a shell load flake"
+        "87495cb; contracts 248/248, core 1145+29, web policies 38/38, typecheck/lint green; endpoint-table.ts added to owns; gate red only on crypto path flake (T-155) and a shell load flake",
+        "review ACCEPT (a5a88ec275ec9e1da); merged 2968ac4; contracts 248/248, core pass 29/fail 0 on main"
       ],
       "review": null,
       "blockers": [],

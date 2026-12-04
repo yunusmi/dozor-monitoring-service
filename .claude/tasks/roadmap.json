@@ -3056,14 +3056,16 @@
         "apps/site/src/**",
         "turbo.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "adaptive",
         "no pricing",
         "no invented claims",
         "the .astro typecheck is proven to run (T-020) before the first page"
       ],
-      "evidence": [],
+      "evidence": [
+        "review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

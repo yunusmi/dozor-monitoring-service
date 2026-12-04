@@ -1,10 +1,10 @@
 import { ACTIONS, can } from '@dozor/core/config';
-import { defineEndpoint, type Endpoint, NONE, USER } from '@dozor/contracts/common';
+import { defineEndpoint, type Endpoint, NONE, USER, userOrToken } from '@dozor/contracts/common';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 // Test support of the contracts package: every REST endpoint in one list (production code has no shared registry).
 import { endpoints as allEndpoints } from '../../../../packages/contracts/src/all-endpoints.ts';
-import { bodyKeys, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, roleOfAction } from './access.ts';
+import { bodyKeys, checkAuthRoles, checkFieldRoles, checkMember, checkRouteAccess, enforceFieldRoles, roleOfAction } from './access.ts';
 import { ApiError } from './errors.ts';
 
 const body = z.strictObject({ name: z.string(), custom_domain: z.string().nullable().optional() });
@@ -38,6 +38,22 @@ describe('role derived from the action of core', () => {
     expect(open.minRole).toBeNull();
     expect(() => checkRouteAccess(open, null)).not.toThrow();
     expect(() => checkRouteAccess(open, 'view')).toThrow(/takes no action/);
+  });
+});
+
+describe('ways of signing in agree with the role', () => {
+  it('every descriptor of the contracts passes (test over all descriptors)', () => {
+    for (const endpoint of allEndpoints) expect(() => checkAuthRoles(endpoint), endpoint.id).not.toThrow();
+  });
+
+  it('a session or bearer route without a role, and minRole user with an API token, fail at start', () => {
+    const noRole: Endpoint = { ...make(), minRole: null };
+    expect(() => checkAuthRoles(noRole)).toThrow(/needs a minRole/);
+    expect(() => checkRouteAccess(noRole, null)).toThrow(/needs a minRole/);
+    const accountByToken = make({ minRole: 'user', auth: userOrToken('read') });
+    expect(() => checkAuthRoles(accountByToken)).toThrow(/not for API tokens/);
+    expect(() => checkAuthRoles(make({ minRole: 'user' }))).not.toThrow();
+    expect(() => checkAuthRoles(make({ auth: userOrToken('read') }))).not.toThrow();
   });
 });
 
@@ -101,5 +117,24 @@ describe('member against action', () => {
       code = error instanceof ApiError ? error.code : '';
     }
     expect(code).toBe('env_scope_denied');
+  });
+
+  it('decides with core `can` on the real environment scope of the member', () => {
+    const codeOf = (fn: () => void): string => {
+      try {
+        fn();
+      } catch (error) {
+        return error instanceof ApiError ? error.code : 'other';
+      }
+      return 'none';
+    };
+    // An owner is never limited in core: such a record is corrupt and gets nothing, not even an action of its environments.
+    expect(codeOf(() => checkMember({ role: 'owner', envScope: ['e1', 'e2'] }, 'services.manage'))).toBe('env_scope_denied');
+    expect(codeOf(() => checkMember({ role: 'owner', envScope: ['e1'] }, 'org.delete'))).toBe('env_scope_denied');
+    expect(codeOf(() => checkMember({ role: 'engineer', envScope: ['e1'] }, 'services.manage'))).toBe('none');
+    // An empty scope (no environment) is still limited: nothing company-wide.
+    expect(codeOf(() => checkMember({ role: 'admin', envScope: [] }, 'secrets.manage'))).toBe('env_scope_denied');
+    // The role comes first: a viewer limited to environments is `forbidden`, not `env_scope_denied`.
+    expect(codeOf(() => checkMember({ role: 'viewer', envScope: ['e1'] }, 'services.manage'))).toBe('forbidden');
   });
 });

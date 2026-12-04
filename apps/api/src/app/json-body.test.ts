@@ -67,6 +67,32 @@ describe('reading the body', () => {
     expect(await readJsonBody(request('', {}), limits)).toBeUndefined();
   });
 
+  it('checks the content type before reading a byte', async () => {
+    let read = false;
+    const stream = new Readable({
+      read() {
+        read = true;
+        this.push(null);
+      },
+    }) as unknown as IncomingMessage;
+    Object.assign(stream, { headers: { 'content-type': 'text/plain', 'content-length': '5000000' }, method: 'POST' });
+    const refused = await failure(readJsonBody(stream, { ...limits, maxBytes: 10_000_000 }));
+    expect(refused.code).toBe('unsupported');
+    expect(read).toBe(false);
+  });
+
+  it('a client that goes away mid-body is a client error, never a 500', async () => {
+    const stream = new Readable({
+      read() {
+        this.push(Buffer.from('{"name":'));
+        this.destroy(Object.assign(new Error('aborted'), { code: 'ECONNRESET' }));
+      },
+    }) as unknown as IncomingMessage;
+    Object.assign(stream, { headers: { 'content-type': 'application/json' }, method: 'POST' });
+    const aborted = await failure(readJsonBody(stream, limits));
+    expect(aborted).toMatchObject({ code: 'validation_failed', status: 400, field: 'body' });
+  });
+
   it('knows the JSON content type', () => {
     expect(isJsonContentType('application/json')).toBe(true);
     expect(isJsonContentType('Application/JSON; charset=UTF-8')).toBe(true);

@@ -8,7 +8,7 @@ import { ApiError, FoundationError } from './errors.ts';
 import { canonicalJson, readIdempotencyKey, requestHash } from './idempotency.ts';
 import { createLogger, type LogLevel } from './logger.ts';
 import { decodeCursor, encodeCursor, keysetQuery, toPage } from './pagination.ts';
-import { RateLimiter } from './rate-limit.ts';
+import { addressKey, RateLimiter } from './rate-limit.ts';
 
 const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
 const URL_OK = 'postgresql://dozor_app:s3cret-pw@127.0.0.1:54329/dozor_t251';
@@ -118,8 +118,14 @@ describe('paging by (at, id) at millisecond precision', () => {
     const query = keysetQuery({ at, id }, 2);
     expect(query.order).toEqual([['at', 'DESC'], ['id', 'DESC']]);
     expect(query.limit).toBe(3);
-    expect(query.where[Symbol.for('or')]).toEqual([{ at: { [Symbol.for('lt')]: at } }, { at, id: { [Symbol.for('lt')]: id } }]);
-    expect(keysetQuery(undefined, 5).where).toEqual({});
+    const OR = Symbol.for('or');
+    const AND = Symbol.for('and');
+    const pageWhere = { [OR]: [{ at: { [Symbol.for('lt')]: at } }, { at, id: { [Symbol.for('lt')]: id } }] };
+    expect(query.where()).toEqual({ [AND]: [{}, pageWhere] });
+    // A filter with its own Op.or is kept beside the page condition, never overwritten by a spread.
+    const filters = { [OR]: [{ status: 'down' }, { status: 'paused' }] };
+    expect(query.where(filters)).toEqual({ [AND]: [filters, pageWhere] });
+    expect(keysetQuery(undefined, 5).where({ name: 'x' })).toEqual({ [AND]: [{ name: 'x' }, {}] });
     const page = toPage([1, 2, 3], 2, () => ({ at, id }), (n) => n * 10);
     expect(page.items).toEqual([10, 20]);
     expect(page.next_cursor).toBe(encodeCursor({ at, id }));
@@ -153,12 +159,44 @@ describe('rate limiter', () => {
     expect(limiter.hit('a', 10_000)).toBeNull();
   });
 
-  it('a full table refuses new keys instead of growing', () => {
-    const limiter = new RateLimiter({ limit: 5, windowMs: 1_000 }, 2);
+  it('a full table evicts the oldest window, never refuses a new key and never grows', () => {
+    const limiter = new RateLimiter({ limit: 2, windowMs: 1_000 }, 2);
     limiter.hit('a', 0);
-    limiter.hit('b', 0);
-    expect(limiter.hit('c', 10)).not.toBeNull();
+    limiter.hit('b', 5);
+    expect(limiter.hit('c', 10)).toBeNull();
     expect(limiter.size).toBe(2);
-    expect(limiter.hit('c', 1_500)).toBeNull();
+    // 'a' was evicted (oldest window), so it starts afresh; 'b' still counts.
+    expect(limiter.hit('a', 20)).toBeNull();
+    expect(limiter.size).toBe(2);
+    expect(limiter.hit('c', 30)).toBeNull();
+    expect(limiter.hit('c', 31)).not.toBeNull();
+  });
+
+  it('a flood of new keys cannot lock out a known caller, and expired windows go first', () => {
+    const limiter = new RateLimiter({ limit: 3, windowMs: 1_000 }, 100);
+    for (let i = 0; i < 1_000; i += 1) expect(limiter.hit(`flood-${i}`, i % 900)).toBeNull();
+    expect(limiter.size).toBeLessThanOrEqual(100);
+    expect(limiter.hit('known', 950)).toBeNull();
+    const fresh = new RateLimiter({ limit: 1, windowMs: 100 }, 3);
+    fresh.hit('x', 0);
+    fresh.hit('y', 50);
+    fresh.hit('z', 120);
+    // 'x' expired at 100 and is dropped from the front; 'y' still holds its window.
+    expect(fresh.size).toBe(2);
+    expect(fresh.hit('y', 140)).not.toBeNull();
+    // A window that restarts moves to the end of the order.
+    expect(fresh.hit('y', 151)).toBeNull();
+  });
+
+  it('keys an address: IPv4 as is, IPv4-mapped IPv6 as IPv4, IPv6 by its /64', () => {
+    expect(addressKey('192.0.2.7')).toBe('192.0.2.7');
+    expect(addressKey('::ffff:192.0.2.7')).toBe('192.0.2.7');
+    expect(addressKey('::ffff:c000:207')).toBe('192.0.2.7');
+    expect(addressKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('2001:DB8:1:2:ffff::9')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+    expect(addressKey('::1')).toBe('0:0:0:0::/64');
+    for (const odd of [undefined, '', 'not-an-ip', '1:2:3']) expect(addressKey(odd)).toBe('unknown');
   });
 });

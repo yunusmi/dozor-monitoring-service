@@ -1,5 +1,6 @@
 // The admins audience of the fan-out (reason escalation_invalid, written by the escalation timer): the targets are the admins of the
 // environment, never the plan of the incident.
+import { MAX_ADMINS } from '@dozor/core/oncall';
 import { describe, expect, it } from 'vitest';
 import type { NotifierPolicy } from './audience.ts';
 import type { TakenRow } from './consumer.ts';
@@ -109,6 +110,15 @@ describe('admins audience', () => {
   it('control: the same incident with the audience escalation follows the plan and pages the engineer', async () => {
     const { inserted } = await fanout('escalation');
     expect(inserted).toEqual([expect.objectContaining({ event: 'escalation', target: { type: 'contact', userId: ENGINEER, contactId: CONTACT_ENGINEER } })]);
+  });
+
+  it('reads at most core MAX_ADMINS (the cap of the escalation resolver, T-051) admins of the environment, owners first', async () => {
+    const { query, statements } = fakeQuery(() => NOW, answer);
+    const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+    await handler.handle(row('admins'));
+    const read = statements.find((s) => s.sql.includes('FROM memberships'));
+    expect(read?.sql).toMatch(/ORDER BY role = 'owner' DESC, user_id LIMIT \$3/);
+    expect(read?.values).toEqual([ORG, ENV, MAX_ADMINS]);
   });
 
   it('pages the admins of the environment and not the person of the plan, reports escalation_invalid and an admin without a verified contact', async () => {

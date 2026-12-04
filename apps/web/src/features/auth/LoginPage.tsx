@@ -15,7 +15,7 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthProvider, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, isUnknownOutcome, mapAuthError, markOAuthPending, rememberPendingEmail, validateEmail, validateLoginPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, mapAuthError, markOAuthPending, rememberPendingEmail, rememberPendingSignupPassword, validateEmail, validateLoginPassword, validateNewPassword } from './validation';
 import './auth.css';
 
 export interface LoginViewProps {
@@ -122,6 +122,8 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
       setSignupPassword('');
       // the address goes by sessionStorage, not by the URL (history, logs, Referer)
       rememberPendingEmail(cleanEmail);
+      // in memory only, for the code screen (see validation.ts)
+      rememberPendingSignupPassword(cleanEmail, passwordValue);
       const qs = new URLSearchParams();
       if (safeNext !== null) qs.set('next', safeNext);
       void navigate({ href: qs.size > 0 ? `/verify-email?${qs.toString()}` : '/verify-email' });

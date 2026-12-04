@@ -248,7 +248,52 @@ export function readPendingEmail(): string {
   try { return sessionStorage.getItem(PENDING_EMAIL_KEY) ?? ''; } catch { return ''; }
 }
 
-/** The `token` of the address (reset link, invitation), trimmed; null when there is none. */
+const FRAGMENT_TOKEN_MAX = 512;
+
+/** The `token` of the address fragment (`#token=...`, the reset link), trimmed; null when there is none or it is over the contract bound. */
+export function readFragmentToken(hash: string): string | null {
+  const raw = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash).get('token');
+  const token = raw?.trim() ?? '';
+  return token !== '' && token.length <= FRAGMENT_TOKEN_MAX ? token : null;
+}
+
+// Module level, so a second invocation of the initializer of the same mount (StrictMode) still sees a token that was already stripped.
+// It is bound to the history entry it came from: a render that never committed cannot hand the token to a later visit.
+let captured: { readonly token: string; readonly entry: string } | null = null;
+
+export function captureResetToken(routerHash: string, entry: string | undefined): string | null {
+  const fromAddress = readFragmentToken(window.location.hash) ?? readFragmentToken(routerHash);
+  if (fromAddress !== null) {
+    captured = entry === undefined ? null : { token: fromAddress, entry };
+    // before any request or render: the fragment leaves the history entry (the router state is cleaned by the effect)
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+    return fromAddress;
+  }
+  return captured !== null && captured.entry === entry ? captured.token : null;
+}
+
+export function dropResetToken(): void {
+  captured = null;
+}
+
+// The password typed at sign-up lives in this variable only (never in storage or the URL): from the sign-up form to the code screen,
+// then it is dropped. A reload loses it: the server then confirms the address and asks for a new password.
+let pendingSignup: { readonly email: string; readonly password: string } | null = null;
+
+export function rememberPendingSignupPassword(email: string, password: string): void {
+  pendingSignup = { email: email.trim().toLowerCase(), password };
+}
+
+/** The signup password, only for the same address it was typed with. */
+export function readPendingSignupPassword(email: string): string | null {
+  return pendingSignup !== null && pendingSignup.email === email.trim().toLowerCase() ? pendingSignup.password : null;
+}
+
+export function clearPendingSignupPassword(): void {
+  pendingSignup = null;
+}
+
+/** The `token` of the address (invitation), trimmed; null when there is none. */
 export function readTokenOnce(searchStr: string): string | null {
   const raw = new URLSearchParams(searchStr).get('token');
   return raw !== null && raw.trim() !== '' ? raw.trim() : null;

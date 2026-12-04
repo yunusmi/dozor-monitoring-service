@@ -2020,7 +2020,7 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/integration/incidents.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "closing by the database on every successful run",
         "unique open incident",
@@ -6922,6 +6922,33 @@
         "two workers alternating runs of one check keep the timers",
         "size bound kept, drops logged",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-196",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident events use the engine clock: dozor_app INSERT grant on incident_events.at (found during the T-050 review M4)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-050"
+      ],
+      "owns": [
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration grants dozor_app INSERT on incident_events.at",
+        "catalog recorded",
+        "the engine writes event.at so the timeline uses one clock",
+        "up-down-up on a slot"
       ],
       "evidence": [],
       "review": null,

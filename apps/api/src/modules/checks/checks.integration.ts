@@ -1,0 +1,285 @@
+// The checks module over HTTP against the real database of a slot (the shared test/vitest.integration.config.ts collects it). The
+// network of POST /checks/test is a fake (a DNS of the test, a dialer that records): nothing leaves the machine.
+import 'reflect-metadata';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { type Dialer, type DnsQuery, systemClock } from '@dozor/checkers/cloud';
+import { parseKeyring } from '@dozor/crypto/keyring';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { createApi } from '../../app/bootstrap.ts';
+import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { createLogger } from '../../app/logger.ts';
+import { apiModule as secrets } from '../secrets/module.ts';
+import { apiModule as services } from '../services/module.ts';
+import { apiModule as tokens } from '../tokens/module.ts';
+import { apiModule as ws } from '../ws/module.ts';
+import { checksModule } from './module.ts';
+import { cloudPolicy } from './probe.ts';
+
+const USER_HEADER = 'x-test-user';
+
+@Injectable()
+class HeaderAuthenticator implements Authenticator {
+  readonly kind = 'session' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const user = request.headers[USER_HEADER];
+    if (typeof user !== 'string') return Promise.resolve(null);
+    return Promise.resolve({ kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' });
+  }
+}
+
+@Module({ providers: [HeaderAuthenticator], exports: [HeaderAuthenticator] })
+class AuthModule {}
+
+interface Answer {
+  readonly status: number;
+  readonly body: Record<string, unknown> & { error?: { code: string; field?: string } };
+}
+
+const DNS: Record<string, readonly string[]> = { 'inside.example.com': ['10.1.2.3'], 'meta.example.com': ['169.254.169.254'] };
+const dialled: string[] = [];
+const dialer: Dialer = {
+  dial: ({ address }) => {
+    dialled.push(address);
+    return Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+  },
+};
+const dns = {
+  query: (q: DnsQuery): Promise<readonly string[]> => {
+    const answer = q.type === 'A' ? DNS[q.name] : undefined;
+    return answer === undefined ? Promise.reject(Object.assign(new Error('nx'), { code: 'ENOTFOUND' })) : Promise.resolve(answer);
+  },
+};
+
+let db: ApiDatabase;
+let app: INestApplication;
+let base: string;
+let owner: Person;
+let devOnly: Person;
+let viewer: Person;
+let a: Company;
+let devEnv: string;
+
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person } = {}): Promise<Answer> {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId };
+  if (method === 'POST' || method === 'PATCH' || method === 'PUT') headers['idempotency-key'] = randomUUID();
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Answer['body']) };
+}
+
+async function newService(name: string, envs: { env_id: string; base_url: string | null; enabled: boolean }[]): Promise<string> {
+  const answer = await call('/services', { method: 'POST', body: { name, type: 'http', envs } });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body['id'] as string;
+}
+
+const http = (extra: Record<string, unknown> = {}) => ({ kind: 'http', config: { method: 'GET', path: '/health', expect: { status: 200 } }, run_from: ['fra'], min_locations: 1, ...extra });
+const listOf = async (serviceId: string, user: Person = owner) => (await call(`/services/${serviceId}/checks`, { user })).body as unknown as { id: string; kind: string; env_ids: string[] | null; config: Record<string, unknown> }[];
+
+beforeAll(async () => {
+  db = appDatabase();
+  owner = await createPerson(db);
+  devOnly = await createPerson(db);
+  viewer = await createPerson(db);
+  a = await createCompany(db, owner);
+  devEnv = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Dev', key: 'dev', oncallEnabled: false }, { transaction })).id);
+  await addMember(db, a, devOnly, 'engineer', [devEnv]);
+  await addMember(db, a, viewer, 'viewer');
+  app = await createApi({
+    database: db,
+    keyring: parseKeyring(KEY),
+    logger: createLogger(() => undefined),
+    modules: [
+      services,
+      secrets,
+      tokens,
+      ws,
+      { name: 'checks', module: checksModule({ dns, dialer, clock: systemClock, policy: cloudPolicy(), families: [4] }) },
+      { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
+    ],
+  });
+  await app.listen(0, '127.0.0.1');
+  base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
+});
+
+afterAll(async () => {
+  await app?.close();
+  await db.close();
+});
+
+describe('CRUD and SSL per https host', () => {
+  it('an HTTP check brings one SSL check per https host; a second check of the same host adds none; audited', async () => {
+    const svc = await newService('shop', [
+      { env_id: a.envId, base_url: 'https://shop.example.com', enabled: true },
+      { env_id: devEnv, base_url: 'https://dev.shop.example.com', enabled: true },
+    ]);
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: http() });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body).toMatchObject({ kind: 'http', service_id: svc, env_ids: null, interval_s: 30, timeout_ms: 5000 });
+    const ssl = (await listOf(svc)).filter((c) => c.kind === 'ssl');
+    expect(ssl.map((c) => ({ host: c.config['host'], env_ids: c.env_ids })).sort((x, y) => String(x.host).localeCompare(String(y.host)))).toEqual([
+      { host: 'dev.shop.example.com', env_ids: [devEnv] },
+      { host: 'shop.example.com', env_ids: [a.envId] },
+    ]);
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', body: http({ config: { method: 'GET', path: '/ready', expect: { status: 200 } } }) })).status).toBe(201);
+    expect((await listOf(svc)).filter((c) => c.kind === 'ssl')).toHaveLength(2);
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectType: 'check' }, attributes: ['action'], transaction }));
+    expect(audit.map((row) => row.action).filter((x) => x === 'checks.sslAuto')).toHaveLength(2);
+    expect(audit.map((row) => row.action).filter((x) => x === 'checks.create')).toHaveLength(2);
+  });
+
+  it('get, patch (kind fixed, timeout within the interval), delete', async () => {
+    const svc = await newService('crud', [{ env_id: a.envId, base_url: 'https://crud.example.com', enabled: true }]);
+    const id = (await call(`/services/${svc}/checks`, { method: 'POST', body: { ...http(), run_from: ['fra', 'hel'], min_locations: 2 } })).body['id'] as string;
+    expect((await call(`/checks/${id}`)).body).toMatchObject({ id, kind: 'http' });
+    expect((await call(`/checks/${id}`, { method: 'PATCH', body: { kind: 'http', interval_s: 60, timeout_ms: 60_000 } })).body).toMatchObject({ interval_s: 60, timeout_ms: 60_000 });
+    expect((await call(`/checks/${id}`, { method: 'PATCH', body: { kind: 'http', timeout_ms: 60_001 } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.timeout_ms' });
+    expect((await call(`/checks/${id}`, { method: 'PATCH', body: { kind: 'tcp' } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.kind' });
+    expect((await call(`/checks/${id}`, { method: 'DELETE' })).status).toBe(204);
+    expect((await call(`/checks/${id}`)).status).toBe(404);
+  });
+
+  it('cloud addresses: an IP address in any spelling is refused, a name is stored normalised', async () => {
+    const svc = await newService('tcp-svc', [{ env_id: a.envId, base_url: null, enabled: true }]);
+    for (const host of ['127.0.0.1', '0177.0.0.1', '2130706433', '::ffff:127.0.0.1']) {
+      const answer = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host, port: 22 }, run_from: ['fra'], min_locations: 1 } });
+      expect(answer.body.error, host).toMatchObject({ code: 'validation_failed', field: 'body.config.host' });
+    }
+    const ok = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'Mail.Example.COM.', port: 25 }, run_from: ['fra'], min_locations: 1 } });
+    expect(ok.body).toMatchObject({ config: { host: 'mail.example.com', port: 25 } });
+  });
+
+  it('heartbeat: the token is shown to an engineer and up, never to a viewer; it is not in the stored config', async () => {
+    const svc = await newService('cron', [{ env_id: a.envId, base_url: null, enabled: true }]);
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 2 * * *', tz: 'Europe/Berlin' } } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(String((created.body['config'] as Record<string, unknown>)['token'])).toMatch(/^dz_hb_/);
+    const seen = (await listOf(svc, viewer))[0];
+    expect(seen?.config).not.toHaveProperty('token');
+    const stored = await db.tenant(a.orgId, ({ models, transaction }) => models.Check.findOne({ where: { id: created.body['id'] as string }, transaction }));
+    expect(stored?.config).not.toHaveProperty('token');
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 0 31 2 *', tz: 'UTC' } } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.cron' });
+  });
+});
+
+describe('limited members (Q-51)', () => {
+  it('a dev-only member sees only checks with dev, only dev of their lists, and changes only what lies in dev', async () => {
+    const svc = await newService('both', [
+      { env_id: a.envId, base_url: 'https://both.example.com', enabled: true },
+      { env_id: devEnv, base_url: 'https://dev.both.example.com', enabled: true },
+    ]);
+    const prodOnly = (await call(`/services/${svc}/checks`, { method: 'POST', body: http({ env_ids: [a.envId] }) })).body['id'] as string;
+    const both = (await call(`/services/${svc}/checks`, { method: 'POST', body: http({ env_ids: [a.envId, devEnv], config: { method: 'GET', path: '/x', expect: { status: 200 } } }) })).body['id'] as string;
+    const seen = await listOf(svc, devOnly);
+    expect(seen.some((c) => c.id === prodOnly)).toBe(false);
+    expect(seen.find((c) => c.id === both)?.env_ids).toEqual([devEnv]);
+    expect((await call(`/checks/${prodOnly}`, { user: devOnly })).status).toBe(404);
+    expect((await call(`/checks/${both}`, { method: 'PATCH', user: devOnly, body: { kind: 'http', interval_s: 120, timeout_ms: 5000 } })).body.error?.code).toBe('env_scope_denied');
+    expect((await call(`/checks/${both}`, { method: 'DELETE', user: devOnly })).body.error?.code).toBe('env_scope_denied');
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: http({ env_ids: [a.envId] }) })).body.error?.code).toBe('env_scope_denied');
+    const own = await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: http({ env_ids: [devEnv], config: { method: 'GET', path: '/dev', expect: { status: 200 } } }) });
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+    expect((await call(`/services/${svc}/checks?env=${a.envId}`, { user: devOnly })).body).toEqual([]);
+  });
+});
+
+describe('secret references', () => {
+  it('unknown name and wrong type are refused at save time; Q-58: a dev-only member needs a dev value of its own', async () => {
+    const svc = await newService('mq', [{ env_id: a.envId, base_url: null, enabled: true }, { env_id: devEnv, base_url: null, enabled: true }]);
+    expect((await call('/secrets', { method: 'POST', body: { name: 'mq-pass', type: 'password', values: [{ env_id: null, value: 'p' }] } })).status).toBe(201);
+    expect((await call('/secrets', { method: 'POST', body: { name: 'mq-login', type: 'login', values: [{ env_id: null, value: 'u:p' }] } })).status).toBe(201);
+    expect((await call('/secrets', { method: 'POST', body: { name: 'mq-dev', type: 'login', values: [{ env_id: devEnv, value: 'u:d' }] } })).status).toBe(201);
+    const rabbit = (auth: string, env: string | null = null) => ({
+      kind: 'rabbitmq',
+      config: { mgmt_url: 'https://mq.example.com', auth: { secret: auth }, vhost: '/' },
+      run_from: ['fra'],
+      min_locations: 1,
+      ...(env === null ? {} : { env_ids: [env] }),
+    });
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', body: rabbit('nope') })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.auth.secret' });
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', body: rabbit('mq-pass') })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.auth.secret' });
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', body: rabbit('mq-login') })).status).toBe(201);
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: rabbit('mq-login', devEnv) })).body.error?.code).toBe('env_scope_denied');
+    expect((await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: rabbit('mq-dev', devEnv) })).status).toBe(201);
+  });
+
+  it('a save waits for a secret held NO KEY UPDATE (as a secret PATCH holds it): the reference takes FOR SHARE', async () => {
+    const svc = await newService('lock', [{ env_id: a.envId, base_url: null, enabled: true }]);
+    expect((await call('/secrets', { method: 'POST', body: { name: 'lock-pass', type: 'password', values: [{ env_id: null, value: 'p' }] } })).status).toBe(201);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked = (): void => undefined;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const holder = db.tenant(a.orgId, async ({ models, transaction }) => {
+      await models.Secret.findOne({ where: { name: 'lock-pass' }, transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
+      locked();
+      await held;
+    });
+    await isLocked;
+    let done = false;
+    const saving = call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'postgres', config: { host: 'db.example.com', port: 5432, db: 'a', user: 'a', password: { secret: 'lock-pass' }, ssl: true, reject_unauthorized: true }, run_from: ['fra'], min_locations: 1 } }).then((answer) => {
+      done = true;
+      return answer;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(done).toBe(false);
+    release();
+    await holder;
+    expect((await saving).status).toBe(201);
+  });
+});
+
+describe('POST /checks/test', () => {
+  it('a refused internal address answers exactly like a name that does not exist; nothing is dialled', async () => {
+    dialled.length = 0;
+    const test = (host: string) => call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host, port: 443 }, env_id: a.envId, run_from: 'fra' } });
+    const missing = await test('missing.example.com');
+    expect(missing.status).toBe(200);
+    expect(missing.body).toMatchObject({ ok: false, error: 'ENOTFOUND' });
+    expect((await test('inside.example.com')).body).toEqual(missing.body);
+    expect((await test('meta.example.com')).body).toEqual(missing.body);
+    expect(dialled).toEqual([]);
+  });
+
+  it('an HTTP test needs the service; a limited member tests only in its environments; agents are not supported yet', async () => {
+    const svc = await newService('tested', [{ env_id: a.envId, base_url: 'https://inside.example.com', enabled: true }]);
+    const body = { kind: 'http', config: { method: 'GET', path: '/', expect: { status: 200 } }, env_id: a.envId, run_from: 'fra' };
+    expect((await call('/checks/test', { method: 'POST', body })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.service_id' });
+    const answer = await call('/checks/test', { method: 'POST', body: { ...body, service_id: svc } });
+    expect(answer.body).toMatchObject({ ok: false, error: 'ENOTFOUND', status: null });
+    expect((await call('/checks/test', { method: 'POST', user: devOnly, body: { ...body, service_id: svc } })).status).toBe(404);
+    expect((await call('/checks/test', { method: 'POST', user: devOnly, body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' } })).body.error?.code).toBe('env_scope_denied');
+    expect((await call('/checks/test', { method: 'POST', user: viewer, body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' } })).body.error?.code).toBe('forbidden');
+    const agent = `agent:${randomUUID()}`;
+    expect((await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: agent } })).body.error?.code).toBe('invalid_state');
+  });
+});
+
+describe('GET /checks/not-running (Q-62)', () => {
+  it('lists checks without an environment and checks whose agents are gone or offline, with the reason', async () => {
+    const svc = await newService('nr', [{ env_id: a.envId, base_url: null, enabled: true }, { env_id: devEnv, base_url: null, enabled: true }]);
+    const agentId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Agent.create({ orgId, name: 'edge', tokenHash: randomBytes(32), envIds: [a.envId], status: 'online' }, { transaction })).id);
+    const tcp = (extra: Record<string, unknown>) => call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'tcp', config: { host: 'nr.example.com', port: 1 }, run_from: ['fra'], min_locations: 1, ...extra } });
+    const devCheck = (await tcp({ env_ids: [devEnv] })).body['id'] as string;
+    const agentCheck = (await tcp({ run_from: [`agent:${agentId}`] })).body['id'] as string;
+    const prodAgentCheck = (await tcp({ run_from: [`agent:${agentId}`], env_ids: [a.envId] })).body['id'] as string;
+    const running = (await call('/checks/not-running')).body['items'] as { id: string; reason: string }[];
+    expect(running.some((c) => c.id === devCheck || c.id === agentCheck)).toBe(false);
+    // The dev address of the service switched off, the agent offline.
+    expect((await call(`/services/${svc}/envs/${devEnv}`, { method: 'PUT', body: { base_url: null, enabled: false } })).status).toBe(200);
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.update({ status: 'offline' }, { where: { id: agentId }, transaction }));
+    const items = (await call('/checks/not-running')).body['items'] as { id: string; reason: string; service_name: string; name: string }[];
+    expect(items.find((c) => c.id === devCheck)).toMatchObject({ reason: 'no_environments', service_name: 'nr', name: 'tcp nr.example.com:1' });
+    expect(items.find((c) => c.id === agentCheck)).toMatchObject({ reason: 'agent_offline' });
+    // A dev-only member sees what lies in dev (the switched-off row still belongs to the service, objectView), never a prod-only one.
+    const limited = (await call('/checks/not-running', { user: devOnly })).body['items'] as { id: string; reason: string }[];
+    expect(limited.find((c) => c.id === devCheck)).toMatchObject({ reason: 'no_environments' });
+    expect(limited.find((c) => c.id === agentCheck)).toMatchObject({ reason: 'agent_offline' });
+    expect(limited.some((c) => c.id === prodAgentCheck)).toBe(false);
+    expect(items.find((c) => c.id === prodAgentCheck)).toMatchObject({ reason: 'agent_offline' });
+  });
+});

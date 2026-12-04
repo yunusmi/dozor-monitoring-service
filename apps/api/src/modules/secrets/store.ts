@@ -4,7 +4,6 @@ import { decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
 import type { TenantScope } from '@dozor/database/client';
-import { Op } from 'sequelize';
 import type { ApiModels } from '../../app/index.ts';
 import { earliestExpiry, readCaBundle } from './ca.ts';
 import type { StoredSecret } from './view.ts';
@@ -27,7 +26,8 @@ export async function loadSecrets(tenant: Tenant, id?: string, lock: Lock = 'non
   if (rows.length === 0) return [];
   const values = await models.SecretValue.findAll({
     attributes: ['secretId', 'envId', 'updatedAt'],
-    where: { secretId: { [Op.in]: rows.map((row) => row.id) } },
+    // An array is IN for Sequelize.
+    where: { secretId: rows.map((row) => row.id) },
     transaction,
     ...(lock === 'update' ? { lock: transaction.LOCK.UPDATE } : {}),
   });
@@ -49,8 +49,8 @@ export async function companyEnvIds(tenant: Tenant, lock: boolean): Promise<stri
 
 export async function secretNameTaken(tenant: Tenant, name: string, exceptId?: string): Promise<boolean> {
   const { models, transaction } = tenant;
-  const row = await models.Secret.findOne({ attributes: ['id'], where: { name, ...(exceptId === undefined ? {} : { id: { [Op.ne]: exceptId } }) }, transaction });
-  return row !== null;
+  const row = await models.Secret.findOne({ attributes: ['id'], where: { name }, transaction });
+  return row !== null && row.id !== exceptId;
 }
 
 export async function countSecrets(tenant: Tenant): Promise<number> {
@@ -97,7 +97,7 @@ export async function caExpiries(tenant: Tenant, keyring: Keyring, secrets: read
   if (secrets.length === 0) return out;
   const { models, transaction, orgId } = tenant;
   const wanted = new Map(secrets.map((secret) => [secret.id, secret.envIds]));
-  const rows = await models.SecretValue.findAll({ attributes: ['secretId', 'envId', 'valueEnc'], where: { secretId: { [Op.in]: [...wanted.keys()] } }, transaction });
+  const rows = await models.SecretValue.findAll({ attributes: ['secretId', 'envId', 'valueEnc'], where: { secretId: [...wanted.keys()] }, transaction });
   const dates = new Map<string, (Date | null)[]>();
   for (const row of rows) {
     if (!(wanted.get(row.secretId)?.includes(row.envId) ?? false)) continue;

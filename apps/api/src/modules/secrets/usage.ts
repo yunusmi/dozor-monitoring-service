@@ -16,7 +16,7 @@ const USES_SQL = `
   FROM checks c CROSS JOIN LATERAL jsonb_path_query(c.config, 'lax $.**.secret') AS ref(v)
   WHERE c.org_id = $1 AND jsonb_typeof(ref.v) = 'string'`;
 
-const stringList = (value: unknown): string[] | null => (Array.isArray(value) && value.every((item) => typeof item === 'string') ? (value as string[]) : null);
+const stringList = (value: unknown): string[] | null => (Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null);
 
 /** The checks that reference each secret name (all names of the company, or one). */
 export async function checkUses(tenant: Tenant, name?: string): Promise<Map<string, CheckUse[]>> {
@@ -58,6 +58,8 @@ export async function headerUses(tenant: Tenant, name: string): Promise<HeaderUs
  * answer is 0. REQUEST (T-033 report): the channels API calls webhookSecretProblem when it saves the reference, and this function
  * counts the channels, so that a replaced value is checked too.
  */
-export function webhookUses(_tenant: Tenant, _name: string): Promise<number> {
+export function webhookUses(tenant: Tenant, name: string): Promise<number> {
+  void tenant;
+  void name;
   return Promise.resolve(0);
 }

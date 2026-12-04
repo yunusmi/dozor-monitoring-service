@@ -1,0 +1,21 @@
+---
+import { ICONS, type IconName } from './icon-data';
+
+interface Props {
+  name: IconName;
+  size?: number;
+  class?: string;
+}
+
+const { name, size = 20, class: className } = Astro.props;
+const elements = ICONS[name];
+---
+
+<svg width={size} height={size} viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false" class={className}>
+  {
+    elements.map((element) => {
+      const Tag = element.tag;
+      return <Tag {...element.attrs} />;
+    })
+  }
+</svg>

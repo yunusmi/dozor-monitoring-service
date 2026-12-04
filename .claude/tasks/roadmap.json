@@ -2786,7 +2786,7 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
@@ -7569,7 +7569,7 @@
         "apps/web/src/features/slo/SloDialog.tsx",
         "apps/web/src/features/slo/contract.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "src/app/api/contracts-boundary.test.ts green",
         "no behaviour change",

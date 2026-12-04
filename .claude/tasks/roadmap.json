@@ -5318,9 +5318,10 @@
       "owns": [
         "packages/database/src/client/index.ts",
         "packages/database/README.md",
-        "apps/api/src/app/pagination.ts"
+        "apps/api/src/app/pagination.ts",
+        "packages/database/src/client/op.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "@dozor/database/client re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",

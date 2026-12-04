@@ -5226,7 +5226,8 @@
       "acceptance": [
         "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
         "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
-        "a test or build check fails when a module directory is missing from the bundle"
+        "a test or build check fails when a module directory is missing from the bundle",
+        "follow-up (T-151 review): buildBundle fails when src/modules is missing, like the source start"
       ],
       "evidence": [
         "1a2a4e6; api 71/71 incl. 3 bundle tests; lint/typecheck green; node dist/main.cjs answers 404 JSON with a fixture module; check-diff OK 3 files",
@@ -5258,7 +5259,10 @@
         "apps/api/src/app/index.ts",
         "apps/api/src/app/README.md",
         "apps/api/src/app/auth.ts",
-        "apps/api/src/app/request-state.ts"
+        "apps/api/src/app/request-state.ts",
+        "apps/api/src/app/context.ts",
+        "apps/api/test/support.ts",
+        "apps/api/src/app/http.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -5269,7 +5273,8 @@
         "from T-147: index.ts re-exports viewScope and isObjectScoped; README Limited members section describes the objects reach and how handlers filter; the pipeline reads the company environment ids for shown and objects actions of a limited member and passes them to checkMember so the m5 check is central",
         "runtime guard: for a limited member on a shown or objects route the pipeline records whether the handler called viewScope and raises FoundationError (rollback) if not, like the audit-count check (T-147 review)",
         "a tokenViewScope helper intersects a limited token envScope with the company environments for list filters (T-147 review)",
-        "from T-151: optional Authenticator.reread(tenant, principal, lock); the pipeline calls it for token principals inside the request transaction (share lock for mutations) and repeats the scope and env-scope checks on the fresh principal"
+        "from T-151: optional Authenticator.reread(tenant, principal, lock); the pipeline calls it for token principals inside the request transaction (share lock for mutations) and repeats the scope and env-scope checks on the fresh principal",
+        "from the T-151 review: CommitCallbacks treats any thenable (not only instanceof Promise) and guards onError with try/catch; the createEnv fail case registers its callback before failing; unit tests for afterCommit after the scope ended, order, a rejection going to onError, and an account-scope route; optionally the pipeline trims callbacks registered inside a savepoint that rolled back"
       ],
       "evidence": [],
       "review": null,

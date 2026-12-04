@@ -7758,7 +7758,7 @@
         "apps/worker/src/notifier/core/fanout.ts",
         "apps/worker/src/incidents/notifications.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
         "the shape is one zod schema shared by writer and reader",
@@ -7770,8 +7770,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:17:46.286Z"
     },
     {
       "id": "T-220",

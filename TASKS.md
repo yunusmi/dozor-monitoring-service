@@ -159,6 +159,8 @@
 | T-244 | Onboarding O3/O4 against the full API (found during T-037): real http probe before the service exists (needs T-201 POST /checks/test without a saved service or with service_id), agent discovery resul… | frontend | T-037, T-201 | ⬜ TODO |  |  |
 | T-245 | Admins page for a broken policy copy has its own event and text (found during the T-219 review): a dedicated notifier event and built-in RU/EN text (like round_invalid) saying the escalation policy c… | backend | T-219 | ⬜ TODO |  |  |
 | T-246 | Agent last_seen_at on the database clock and offline realtime from the worker (found during the T-216 review): API seen()/connected() stamp last_seen_at with statement_timestamp(); an agent judged of… | backend | T-216, T-218 | ⬜ TODO |  |  |
+| T-247 | api modules.test.ts builds every module in about 30 s against a 60 s timeout and times out under load (found during T-055): make it cheaper (shared app, fewer rebuilds) or give it a documented budget | backend | T-202 | ⬜ TODO |  |  |
+| T-248 | TokenAccess exposes the creator user id (found during T-055): the incidents module reads api_tokens.created_by itself; the tokens module should hand it over with the access it already loads under the… | backend | T-177, T-055 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -208,7 +210,7 @@
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⚙️ CONFIGURED | after merging main: worker 380/380, tc and lint clean, notifier integration 5/5 on slot t052 (two instances, expiry, clock step back, broker loss, engine to mail), https tests with a run-time self-si… |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
-| T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | 🟡 IN_PROGRESS |  |  |
+| T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | 🔍 IN_REVIEW |  |  |
 | T-056 | WebSocket gateway | backend | T-151 | ⚙️ CONFIGURED | security round 2 ACCEPT (a208ea289d2633cc1); adapted to T-151 in 554ee91; merged 24a37b3; api 236/236, tc/lint clean after main merge; check-diff OK 14 files |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |

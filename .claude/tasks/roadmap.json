@@ -2279,7 +2279,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
@@ -8555,6 +8555,59 @@
       "acceptance": [
         "API clock skew cannot judge a live agent offline",
         "the panel learns about a sweep judgement without reload (outbox or realtime bridge)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-247",
+      "phase": 1,
+      "priority": "P2",
+      "title": "api modules.test.ts builds every module in about 30 s against a 60 s timeout and times out under load (found during T-055): make it cheaper (shared app, fewer rebuilds) or give it a documented budget",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-202"
+      ],
+      "owns": [
+        "apps/api/src/app/modules.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "runs under 15 s alone or has a justified timeout",
+        "no flake in a full api run under load"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-248",
+      "phase": 1,
+      "priority": "P2",
+      "title": "TokenAccess exposes the creator user id (found during T-055): the incidents module reads api_tokens.created_by itself; the tokens module should hand it over with the access it already loads under the share lock",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-177",
+        "T-055"
+      ],
+      "owns": [
+        "apps/api/src/modules/tokens/access.ts",
+        "apps/api/src/modules/incidents/access.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one reader of created_by",
+        "incidents uses TokenAccess.creatorId",
         "tests"
       ],
       "evidence": [],

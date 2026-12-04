@@ -2,7 +2,10 @@
 import type { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Principal } from '../../app/index.ts';
-import { DEPLOY_LINK_WINDOW_MS } from './link.ts';
+import { DEPLOY_LINK_WINDOW_MS, linkIncidentsTo } from './link.ts';
+import { DbError } from '@dozor/database/client';
+import { FIRST_INCIDENTS_SQL } from './list.ts';
+import { deployModels } from './models.ts';
 import { apiModule } from './module.ts';
 import { call, MemoryDb, published, startApi } from './testing.ts';
 
@@ -195,5 +198,186 @@ describe('fail closed', () => {
     } finally {
       await started.app.close();
     }
+  });
+});
+
+const LIST = (service: string, query = '') => `/api/v1/services/${service}/deploys${query}`;
+const deploy = (id: string, envId: string, serviceId: string, agoMs: number, version = id.slice(-2)) =>
+  db.insert('Deploy', { orgId: ORG, id, envId, serviceId, version, deployedBy: 'CI', source: 'ci', at: new Date(db.now.getTime() - agoMs) });
+const D1 = '0190a5b0-0000-7000-8000-0000000000d1';
+const D2 = '0190a5b0-0000-7000-8000-0000000000d2';
+const D3 = '0190a5b0-0000-7000-8000-0000000000d3';
+const D4 = '0190a5b0-0000-7000-8000-0000000000d4';
+const H = 3_600_000;
+
+/** What FIRST_INCIDENTS_SQL answers (the real statement runs in deploys.integration.ts). */
+function lateral(sql: string, values: readonly unknown[]): Record<string, unknown>[] {
+  if (sql !== FIRST_INCIDENTS_SQL) return [];
+  const ids = values[1] as string[];
+  return db.rows('Deploy').filter((d) => ids.includes(d['id'] as string)).map((d) => {
+    const at = (d['at'] as Date).getTime();
+    const hit = db.rows('Incident')
+      .filter((i) => i['rootServiceId'] === d['serviceId'] && i['envId'] === d['envId'] && (i['startedAt'] as Date).getTime() >= at && (i['startedAt'] as Date).getTime() <= at + 86_400_000)
+      .sort((a, b) => (a['startedAt'] as Date).getTime() - (b['startedAt'] as Date).getTime())[0];
+    return { deploy_id: d['id'], deploy_at: d['at'], number: hit?.['number'] ?? null, title: hit?.['title'] ?? null, started_at: hit?.['startedAt'] ?? null };
+  });
+}
+
+describe('GET /services/{id}/deploys', () => {
+  beforeEach(() => {
+    db.onQuery = lateral;
+    deploy(D1, PROD, GATEWAY, 30 * H);
+    deploy(D2, PROD, GATEWAY, 10 * H);
+    deploy(D3, STAGE, GATEWAY, 5 * H);
+    deploy(D4, PROD, DB, 2 * H);
+    db.insert('Incident', { orgId: ORG, id: '0190a5b0-0000-7000-8000-00000000c101', envId: PROD, rootServiceId: GATEWAY, startedAt: new Date(db.now.getTime() - 10 * H + 120_000), number: 147, title: 'gateway\n/health -> 503' });
+    db.insert('Incident', { orgId: ORG, id: '0190a5b0-0000-7000-8000-00000000c102', envId: PROD, rootServiceId: GATEWAY, startedAt: new Date(db.now.getTime() - 10 * H + 600_000), number: 148, title: 'later' });
+    // wrong env: a production deploy is not followed by a staging-only incident of the same time; other service: not this service's
+    db.insert('Incident', { orgId: ORG, id: '0190a5b0-0000-7000-8000-00000000c103', envId: STAGE, rootServiceId: GATEWAY, startedAt: new Date(db.now.getTime() - 5 * H), number: 149, title: 'staging incident' });
+    db.insert('Incident', { orgId: ORG, id: '0190a5b0-0000-7000-8000-00000000c104', envId: PROD, rootServiceId: DB, startedAt: new Date(db.now.getTime() - 30 * H + 60_000), number: 150, title: 'other service' });
+  });
+
+  it('the deploys of the service newest first, in the shape of the contract, with the first incident after each and no message yet', async () => {
+    const res = await call(base, LIST(GATEWAY), { user: VIEWER, org: ORG });
+    expect(res.status).toBe(200);
+    const items = (res.body as { items: Record<string, unknown>[]; next_cursor: unknown }).items;
+    expect(items.map((d) => d['id'])).toEqual([D3, D2, D1]);
+    expect(items[1]).toMatchObject({ id: D2, env_id: PROD, service_id: GATEWAY, source: 'ci', message: null, first_incident: { title: 'INC-147 · gateway /health -> 503', after_s: 120 } });
+    expect(items[0]).toMatchObject({ id: D3, first_incident: { title: 'INC-149 · staging incident', after_s: 0 } });
+    expect(items[2]).toMatchObject({ id: D1, first_incident: { title: 'INC-147 · gateway /health -> 503', after_s: 72_120 } });
+    // D1 is 20 hours before that incident (inside 24 h); the incident of another service a minute after it is not the service's
+  });
+
+  it('?env= narrows to an environment, a page follows the cursor', async () => {
+    expect(((await call(base, LIST(GATEWAY, `?env=${STAGE}`), { user: VIEWER, org: ORG })).body as { items: unknown[] }).items).toHaveLength(1);
+    const first = await call(base, LIST(GATEWAY, '?limit=2'), { user: VIEWER, org: ORG });
+    const cursor = (first.body as { next_cursor: string }).next_cursor;
+    expect(typeof cursor).toBe('string');
+    const next = await call(base, LIST(GATEWAY, `?limit=2&cursor=${encodeURIComponent(cursor)}`), { user: VIEWER, org: ORG });
+    expect((next.body as { items: { id: string }[]; next_cursor: unknown }).items.map((d) => d.id)).toEqual([D1]);
+    expect((next.body as { next_cursor: unknown }).next_cursor).toBeNull();
+  });
+
+  it('the first incidents of a page are read in one statement, however many deploys it has', async () => {
+    db.queries.length = 0;
+    await call(base, LIST(GATEWAY), { user: VIEWER, org: ORG });
+    expect(db.queries.filter((q) => q.startsWith('query '))).toHaveLength(1);
+    expect(db.queries).not.toContain('Incident.findAll');
+  });
+
+  it('a member limited to staging sees the staging deploys only; production, a service outside the scope and an unknown id are 404', async () => {
+    const as = { user: LIMITED, org: ORG };
+    const res = await call(base, LIST(GATEWAY), as);
+    expect((res.body as { items: { id: string }[] }).items.map((d) => d.id)).toEqual([D3]);
+    expect(await call(base, LIST(GATEWAY, `?env=${PROD}`), as)).toMatchObject({ status: 404, body: { error: { code: 'not_found' } } });
+    expect(await call(base, LIST(DB), as)).toMatchObject({ status: 404, body: { error: { code: 'not_found' } } });
+    expect(await call(base, LIST('0190a5b0-0000-7000-8000-0000000000ff'), as)).toMatchObject({ status: 404 });
+    expect((await call(base, LIST(GATEWAY, '?env=nope'), as)).status).toBe(400);
+  });
+
+  it('is for people: a token is refused, a stranger company sees nothing', async () => {
+    expect((await call(base, LIST(GATEWAY), { token: token(['deploys:write']) })).status).toBe(401);
+    expect((await call(base, LIST(GATEWAY), { user: VIEWER, org: OTHER })).status).toBeGreaterThanOrEqual(403);
+  });
+});
+
+describe('GET /services/{id}/metrics', () => {
+  const METRICS = (service: string, query = '') => `/api/v1/services/${service}/metrics${query}`;
+
+  it('answers in the shape of the contract; a limited member gets only their environments, a service outside them is 404', async () => {
+    const res = await call(base, METRICS(GATEWAY, '?range=7d'), { user: VIEWER, org: ORG });
+    expect(res.status).toBe(200);
+    // the stand-in has no checks for the service: no source to read from
+    expect(res.body).toMatchObject({ source: null, points: [], routes: [], summary: { sql_p95_ms: null } });
+    const as = { user: LIMITED, org: ORG };
+    expect((await call(base, METRICS(GATEWAY, `?env=${STAGE}`), as)).status).toBe(200);
+    expect(await call(base, METRICS(GATEWAY, `?env=${PROD}`), as)).toMatchObject({ status: 404, body: { error: { code: 'not_found', field: 'query.env' } } });
+    expect(await call(base, METRICS(DB), as)).toMatchObject({ status: 404 });
+    expect((await call(base, METRICS(GATEWAY, '?range=2y'), as)).status).toBe(400);
+  });
+});
+
+describe('deployed_by', () => {
+  it('a person may leave it out: the server stamps them', async () => {
+    const without: Record<string, unknown> = body();
+    delete without['deployed_by'];
+    const res = await call(base, PATH, { user: ENGINEER, org: ORG }, { method: 'POST', body: without });
+    expect(res).toMatchObject({ status: 201, body: { deployed_by: 'Аня К.', source: 'manual' } });
+  });
+
+  it('a CI token must say it', async () => {
+    const without: Record<string, unknown> = body();
+    delete without['deployed_by'];
+    const res = await call(base, PATH, { token: token(['deploys:write']) }, { method: 'POST', body: without });
+    expect(res).toMatchObject({ status: 400, body: { error: { code: 'validation_failed', field: 'body.deployed_by' } } });
+    expect(db.rows('Deploy')).toHaveLength(0);
+  });
+});
+
+describe('a later deploy supersedes the note of an older one', () => {
+  const INC = '0190a5b0-0000-7000-8000-00000000c201';
+  const notes = () => db.rows('IncidentEvent').map((e) => e['data']);
+
+  it('recording a later deploy over HTTP: the incident gets the note of the new one, which says what it supersedes', async () => {
+    // D1 ten minutes ago was linked by the engine; the incident starts 5 minutes after the deploy about to be recorded
+    deploy(D1, PROD, GATEWAY, 10 * 60_000, '1.0');
+    incident(INC, PROD, GATEWAY, 5 * 60_000);
+    db.insert('IncidentEvent', { orgId: ORG, incidentId: INC, type: 'note', actorId: null, at: db.now, data: { kind: 'possible_deploy', deployId: D1, version: '1.0' } });
+    const res = await call(base, PATH, { token: token(['deploys:write']) }, { method: 'POST', body: body({ version: '2.0' }) });
+    const id = (res.body as { id: string }).id;
+    expect(notes()).toEqual([
+      { kind: 'possible_deploy', deployId: D1, version: '1.0' },
+      { kind: 'possible_deploy', deployId: id, version: '2.0', supersedes: D1 },
+    ]);
+  });
+
+  it('one note per deploy: the note is added once with `supersedes`, a repeated pass adds nothing', async () => {
+    deploy(D1, PROD, GATEWAY, 20 * 60_000, '1.0');
+    const newer = deploy(D2, PROD, GATEWAY, 10 * 60_000, '2.0');
+    incident(INC, PROD, GATEWAY, -5 * 60_000);
+    db.insert('IncidentEvent', { orgId: ORG, incidentId: INC, type: 'note', actorId: null, at: db.now, data: { kind: 'possible_deploy', deployId: D1, version: '1.0' } });
+    const run = () => db.database().tenant(ORG, {}, (scope) => linkIncidentsTo(scope, deployModels(scope), newer as never));
+    // the incident (5 minutes ago) is within 30 minutes after D2 only when D2 is before it: D2 is 10 minutes ago
+    expect(await run()).toHaveLength(1);
+    expect(notes()).toEqual([
+      { kind: 'possible_deploy', deployId: D1, version: '1.0' },
+      { kind: 'possible_deploy', deployId: D2, version: '2.0', supersedes: D1 },
+    ]);
+    expect(await run()).toHaveLength(0);
+    expect(notes()).toHaveLength(2);
+  });
+
+  it('a deploy that an even later one has replaced adds no note, and many incidents cost a fixed number of queries', async () => {
+    const older = deploy(D1, PROD, GATEWAY, 20 * 60_000, '1.0');
+    deploy(D2, PROD, GATEWAY, 10 * 60_000, '2.0');
+    for (let i = 0; i < 6; i += 1) {
+      const id = `0190a5b0-0000-7000-8000-00000000c3${String(i).padStart(2, '0')}`;
+      incident(id, PROD, GATEWAY, -5 * 60_000);
+      db.insert('IncidentEvent', { orgId: ORG, incidentId: id, type: 'note', actorId: null, at: db.now, data: { kind: 'possible_deploy', deployId: D2, version: '2.0' } });
+    }
+    db.queries.length = 0;
+    // incidents start 5 minutes ago: D1 (20 min ago) is not the best link any more, so none is linked, with the same few reads
+    await db.database().tenant(ORG, {}, (scope) => linkIncidentsTo(scope, deployModels(scope), older as never));
+    expect(db.rows('IncidentEvent')).toHaveLength(6);
+    expect(db.queries.length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('two transactions at once (the unique index)', () => {
+  const INC = '0190a5b0-0000-7000-8000-00000000c401';
+  const raced = async (constraint: string) => {
+    deploy(D2, PROD, GATEWAY, 10 * 60_000, '2.0');
+    const row = db.rows('Deploy')[0] as never;
+    incident(INC, PROD, GATEWAY, -5 * 60_000);
+    const failing = (scope: Parameters<typeof deployModels>[0]) => ({ ...scope, savepoint: () => Promise.reject(new DbError('unique_violation', { constraint })) });
+    return db.database().tenant(ORG, {}, (scope) => linkIncidentsTo(failing(scope), deployModels(scope), row));
+  };
+
+  it('the loser of the race on the deploy note index skips the note: nothing linked, nothing thrown', async () => {
+    expect(await raced('incident_events_deploy_note_key')).toEqual([]);
+  });
+
+  it('any other unique violation is not swallowed', async () => {
+    await expect(raced('incident_events_pkey')).rejects.toBeInstanceOf(DbError);
   });
 });

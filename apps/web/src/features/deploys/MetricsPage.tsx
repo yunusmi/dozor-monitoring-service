@@ -50,7 +50,7 @@ export function MetricsView({ source, serviceId }: { source: ServiceOpsSource; s
           const failing = s.errPctAfterDeploy !== null && s.errPct !== null && s.errPctAfterDeploy > s.errPct;
           body = (
             <>
-              <p className="dv-sub dp-source">{t('sourceLine', { kind: m.source?.kind ?? '', metrics: m.source?.metrics.join(', ') ?? '' })}</p>
+              <p className="dv-sub dp-source">{t('sourceLine')}</p>
               <div className="dv-kpis">
                 <KpiCard label={t('kpiRps')} value={s.rps === null ? t('noValue') : fmt(s.rps)} sub={deltaText} />
                 <KpiCard label={t('kpiP95')} value={msText(t, s.p95, fmt)} sub={t('kpiP95Sub', { limit: msText(t, P95_LIMIT_MS, fmt) })} tone={slow ? 'problem' : 'neutral'} />

@@ -1613,7 +1613,7 @@
       "owns": [
         "apps/api/src/modules/services/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md section",
         "dependency cycles rejected",
@@ -1732,7 +1732,7 @@
       "owns": [
         "apps/worker/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
@@ -1743,7 +1743,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:53:56.526Z"
     },
@@ -3706,15 +3706,13 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "I5, I6, I7, M1, R1 of the T-004/T-005 review are fixed with regression tests",
-        "N2-N8 of the T-005 review (git failing entirely, no candidate ref, revOk 128, budget key) are fixed or recorded",
-        "the harness test gate.test.mjs is slow (up to minutes on a busy machine): make it faster or split it",
         "the gate fails when a step prints an interactive install prompt, and runs with a closed stdin and CI=1",
-        "astro check with CI=1 and a closed stdin prints an ERROR and exits 0: the exit code alone is no proof, the gate looks for the success line of the checker",
         "the gate and long runs stop when the free space of the disk falls below a limit",
-        "moved to T-175: T-021 follow-ups (db.sh, health check, README, compose recreate), CI browser for ui tests, .prettierignore"
+        "moved to T-175: T-021 follow-ups (db.sh, health check, README, compose recreate), CI browser for ui tests, .prettierignore",
+        "N2 of the T-005 review fixed (git that cannot start releases the Stop hook visibly); N3-N8, gate.test.mjs speed and the astro success line moved to T-176"
       ],
       "evidence": [],
       "review": null,
@@ -6246,9 +6244,36 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-04T17:48:27.095Z"
+    },
+    {
+      "id": "T-176",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Gate follow-ups (found during T-007): N3-N8 of the T-005 review, gate.test.mjs speed, checker success line for astro check",
+      "agent": "orchestrator",
+      "model": "sonnet",
+      "deps": [
+        "T-007"
+      ],
+      "owns": [
+        "scripts/harness/gate.mjs",
+        "scripts/harness/tests/gate.test.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "N3-N8 of the T-005 review (no candidate ref, revOk on exit 128, budget key and the rest, see the T-005 review in the session transcript) are fixed with regression tests or recorded as accepted",
+        "gate.test.mjs runs in under a minute on an idle machine (split or share fixtures)",
+        "astro check that prints ERROR and exits 0 with CI=1 is red: the gate looks for the success line of the checker (e.g. an extraCheck successPattern) or the site typecheck script fails on errors"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

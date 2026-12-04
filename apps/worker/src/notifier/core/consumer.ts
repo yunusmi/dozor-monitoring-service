@@ -138,6 +138,8 @@ export class DeliveryConsumer {
       this.#o.logger.error('notifier.take_failed', error, where);
       return 'error';
     }
+    // A copy of a message whose row was taken or claimed again meanwhile: nothing to do (counted, so a backlog longer than the claim shows).
+    if (take.status === 'stale') this.#o.logger.info('notifier.message_stale', where);
     if (take.status !== 'taken') return take.status;
     const outcome = await this.#run(take.row);
     try {

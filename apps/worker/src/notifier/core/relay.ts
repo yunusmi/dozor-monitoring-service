@@ -59,6 +59,8 @@ export class OutboxRelay {
     const claims: Claim[] = [];
     const counts = { published: 0, expired: 0, failed: 0, waiting: 0, stored: 0, skipped: 0 };
     const claimLeaseMs = this.#o.claimLeaseMs ?? CLAIM_LEASE_MS;
+    // The claims are counted from the start of the transaction (now() of Postgres); the pass itself takes part of them.
+    const startedAt = performance.now();
     await this.#o.system.system(
       async ({ query }) => {
         const now = await databaseNow(query);
@@ -109,17 +111,24 @@ export class OutboxRelay {
       },
       { timeoutMs: SCOPE_TIMEOUT_MS },
     );
-    if (claims.length > 0) {
+    // What is left of the claims when they are published. Nothing left: they are claimed again on a later pass (their messages
+    // could only be stale). A message outliving its claim is useless (its take fails), so the broker drops it when the claim
+    // lapses: a backlog never holds copies of lapsed claims that the fresh ones would wait behind.
+    const leftMs = claimLeaseMs - Math.ceil(performance.now() - startedAt);
+    if (claims.length > 0 && leftMs <= 0) {
+      logger.warn('notifier.claims_lapsed', { count: claims.length, claimLeaseMs });
+    } else if (claims.length > 0) {
       try {
         await this.#o.broker.publish(
           claims.map((claim) => ({
             exchange: '',
             routingKey: DELIVER_QUEUE,
             body: encodeClaim(claim),
-            options: { persistent: true, contentType: 'application/json' },
+            options: { persistent: true, contentType: 'application/json', expiration: String(leftMs) },
           })),
         );
         counts.published = claims.length;
+        logger.info('notifier.published', { count: claims.length, passMs: Math.round(performance.now() - startedAt) });
       } catch (error) {
         // The rows stay claimed and are published again when the claim runs out.
         logger.warn('notifier.publish_failed', { count: claims.length, reason: reason(error) });

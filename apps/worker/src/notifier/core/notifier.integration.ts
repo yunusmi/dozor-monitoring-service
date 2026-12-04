@@ -1,0 +1,394 @@
+// The notifier against the dev stand (slot DOZOR_IT_SLOT, e.g. t052): outbox rows written by dozor_app, the relay and the consumer
+// on dozor_system and the RabbitMQ vhost of the slot. Two instances never send a row twice, an expired row is never sent, the wait
+// after a clock step back ends, a message the broker lost is published again, and an incident of the engine becomes one mail per
+// address. The senders are fakes (no SMTP, no HTTP); everything else is real.
+import type { MailMessage } from '@dozor/mailer/mailer';
+import { uuidv7 } from '@dozor/database/client';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Broker, OutgoingMessage } from '../../amqp/broker.ts';
+import { IncidentEngine } from '../../incidents/engine.ts';
+import {
+  type App,
+  appDatabase,
+  broker,
+  type Company,
+  createCompany,
+  removeAllChecks,
+  type System,
+  systemDatabase,
+  waitFor,
+  withAmqp,
+} from '../../integration/support.ts';
+import type { RunJob } from '../../jobs/job.ts';
+import { silentLogger } from '../../logger.ts';
+import { ResultWriter } from '../../results/writer.ts';
+import type { RunResult } from '../../runner/runner.ts';
+import { runKey } from '../../schedule/slots.ts';
+import { EmailSender } from '../email/email.ts';
+import type { NotifierPolicy } from './audience.ts';
+import { DeliveryConsumer, type MessageHandler } from './consumer.ts';
+import { memoryLogger } from './fakes.test-support.ts';
+import { FanoutHandler } from './fanout.ts';
+import { OutboxRelay } from './relay.ts';
+import type { Query, SystemRunner } from './rows.ts';
+import { assertNotifierTopology, DELIVER_QUEUE } from './topology.ts';
+
+let app: App;
+let system: System;
+
+beforeAll(() => {
+  app = appDatabase();
+  system = systemDatabase();
+});
+
+/** Each test starts alone: rows of earlier tests and runs in this slot are final, the delivery queue is empty. */
+async function reset(): Promise<void> {
+  await system.system(async ({ query }) => query("UPDATE outbox SET status = 'expired' WHERE status = 'pending'"));
+  await withAmqp(async (model) => {
+    const channel = await model.createChannel();
+    await assertNotifierTopology(channel);
+    await channel.purgeQueue(DELIVER_QUEUE);
+    await channel.close();
+  });
+}
+
+afterAll(async () => {
+  await app.close();
+  await system.close();
+});
+
+const policy: NotifierPolicy = {
+  routing: { kind: 'union' },
+  shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
+  withoutRule: 'all_verified_contacts',
+  recoveryPeople: 'current_step',
+};
+
+/** Counts every send per outbox id. */
+function countingSender(delayMs = 0): MessageHandler & { readonly sends: Map<string, number> } {
+  const sends = new Map<string, number>();
+  return {
+    sends,
+    async handle(row) {
+      sends.set(row.id, (sends.get(row.id) ?? 0) + 1);
+      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return { kind: 'sent' };
+    },
+  };
+}
+
+/** The scope of dozor_system with `now()` moved by `offsetMs`: the relay sees a later time of the database. */
+function shifted(offsetMs: number): SystemRunner {
+  return {
+    system: (fn, options) =>
+      system.system(async ({ query }) => {
+        const moved: Query = async (sql, values) => {
+          const rows = await query(sql, values);
+          if (sql !== 'SELECT now() AS now') return rows;
+          const now = rows[0]?.['now'];
+          return [{ now: new Date((now instanceof Date ? now.getTime() : Number.NaN) + offsetMs) }];
+        };
+        return fn({ query: moved });
+      }, options),
+  };
+}
+
+interface Instance {
+  readonly broker: Broker;
+  readonly relay: OutboxRelay;
+  readonly consumer: DeliveryConsumer;
+  readonly logger: ReturnType<typeof memoryLogger>;
+  stop(): Promise<void>;
+}
+
+interface InstanceOptions {
+  readonly email?: MessageHandler;
+  readonly fanout?: MessageHandler;
+  readonly claimLeaseMs?: number;
+  /** Wraps the publish of the broker (a broker that loses messages). */
+  readonly publish?: (real: (messages: readonly OutgoingMessage[]) => Promise<void>, messages: readonly OutgoingMessage[]) => Promise<void>;
+  readonly system?: SystemRunner;
+  readonly start?: boolean;
+}
+
+async function instance(name: string, options: InstanceOptions): Promise<Instance> {
+  const b = broker(name);
+  const logger = memoryLogger();
+  const fail: MessageHandler = { handle: () => Promise.resolve({ kind: 'failed', reason: 'no_handler' }) };
+  const consumer = new DeliveryConsumer({
+    system,
+    broker: b,
+    logger,
+    handlers: { fanout: options.fanout ?? fail, channels: options.email === undefined ? {} : { email: options.email } },
+  });
+  await b.start();
+  await waitFor(() => Promise.resolve(consumer.subscribed), 10_000, 'the consumer to subscribe');
+  const wrap = options.publish;
+  const relay = new OutboxRelay({
+    system: options.system ?? system,
+    broker: {
+      get connected() {
+        return b.connected;
+      },
+      publish: (messages) => (wrap === undefined ? b.publish(messages) : wrap((m) => b.publish(m), messages)),
+    },
+    logger,
+    tickMs: 50,
+    ...(options.claimLeaseMs === undefined ? {} : { claimLeaseMs: options.claimLeaseMs }),
+  });
+  if (options.start !== false) relay.start();
+  return {
+    broker: b,
+    relay,
+    consumer,
+    logger,
+    async stop() {
+      await relay.stop();
+      await consumer.stop(2_000);
+      await b.close();
+    },
+  };
+}
+
+const delivery = (orgId: string, n: number) => ({
+  v: 1,
+  source: 'delivery',
+  parent: '1',
+  key: `it:${n}`,
+  channel: 'email',
+  event: 'critical',
+  subject: { type: 'incident', incidentId: orgId, envId: orgId, severity: 'critical', reason: 'opened', audience: 'step0' },
+  target: { type: 'channel', channelId: orgId, address: `n${n}@example.test` },
+  cancelOnAck: false,
+});
+
+/** Inserts `count` delivery rows as the product does (dozor_app, only the columns it may write). */
+async function insertDeliveries(c: Company, count: number): Promise<string[]> {
+  return app.tenant(c.orgId, async ({ query }) => {
+    const ids: string[] = [];
+    for (let n = 0; n < count; n += 1) {
+      const rows = await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id", [c.orgId, JSON.stringify(delivery(c.orgId, n))]);
+      ids.push(String(rows[0]?.['id']));
+    }
+    return ids;
+  });
+}
+
+const statusOf = async (c: Company, ids: readonly string[]): Promise<Map<string, string>> => {
+  const rows = await app.tenant(c.orgId, async ({ query }) => query('SELECT id, status FROM outbox WHERE id = ANY ($1::bigint[])', [ids]));
+  return new Map(rows.map((row) => [String(row['id']), String(row['status'])]));
+};
+
+/** Why a wait timed out: the statuses of the rows and the events the instances logged (codes and keys only). */
+async function diagnose(c: Company, ids: readonly string[], instances: readonly Instance[]): Promise<string> {
+  const statuses = new Map<string, number>();
+  for (const status of (await statusOf(c, ids)).values()) statuses.set(status, (statuses.get(status) ?? 0) + 1);
+  const events = new Map<string, number>();
+  for (const i of instances) for (const event of i.logger.events()) events.set(event, (events.get(event) ?? 0) + 1);
+  const first = instances.flatMap((i) => i.logger.lines.filter((line) => line.level !== 'info' || line.event === 'notifier.published')).slice(0, 8);
+  const pending = await system.system(async ({ query }) =>
+    query("SELECT id, now() AS now, attempts, last_attempt_at, next_retry_at, retry_delay_ms FROM outbox WHERE org_id = $1 AND status = 'pending' ORDER BY id LIMIT 3", [c.orgId]),
+  );
+  return JSON.stringify({ statuses: [...statuses], events: [...events], first, pending });
+}
+
+async function settle(what: string, condition: () => Promise<boolean>, c: Company, ids: readonly string[], instances: readonly Instance[]): Promise<void> {
+  try {
+    await waitFor(condition, 20_000, what);
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${await diagnose(c, ids, instances)}`);
+  }
+}
+
+const allIn = async (c: Company, ids: readonly string[], status: string): Promise<boolean> =>
+  [...(await statusOf(c, ids)).values()].filter((s) => s === status).length === ids.length;
+
+describe('notifier', () => {
+  beforeEach(reset);
+
+  it('two instances and every message published twice: every row is sent exactly once', async () => {
+    const c = await createCompany(app, 0);
+    const sender = countingSender(5);
+    // Each batch goes out twice (a duplicate of the broker): both instances consume copies of the same claims. The claim is shorter
+    // than in production but longer than the queue wait of this test: a claim that lapses while its message still waits makes that
+    // message stale and the row is published again (see the risk of the report: a backlog longer than the claim).
+    const twice = (real: (messages: readonly OutgoingMessage[]) => Promise<void>, messages: readonly OutgoingMessage[]) => real([...messages, ...messages]);
+    const a = await instance('notifier-it-a', { email: sender, claimLeaseMs: 1_000, publish: twice });
+    const b = await instance('notifier-it-b', { email: sender, claimLeaseMs: 1_000, publish: twice });
+    try {
+      const ids = await insertDeliveries(c, 120);
+      await settle('every row to be sent', () => allIn(c, ids, 'sent'), c, ids, [a, b]);
+      expect([...sender.sends.keys()].sort()).toEqual([...ids].sort());
+      expect([...sender.sends.values()].every((count) => count === 1)).toBe(true);
+      for (const logger of [a.logger, b.logger]) {
+        expect(logger.events().filter((event) => ['notifier.relay_failed', 'notifier.handler_failed', 'notifier.take_failed'].includes(event))).toEqual([]);
+      }
+    } finally {
+      await a.stop();
+      await b.stop();
+    }
+  });
+
+  it('a row past its expiry is marked expired and never sent', async () => {
+    const c = await createCompany(app, 0);
+    const sender = countingSender();
+    // the relay sees the database two hours later: the new row is past the expiry of 60 minutes
+    const later = await instance('notifier-it-expiry', { email: sender, system: shifted(2 * 3_600_000), start: false });
+    try {
+      const ids = await insertDeliveries(c, 1);
+      const report = await later.relay.tick();
+      expect(report.expired).toBeGreaterThanOrEqual(1);
+      expect(await statusOf(c, ids)).toEqual(new Map([[ids[0], 'expired']]));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(sender.sends.size).toBe(0);
+      expect(later.logger.events()).toContain('notifier.expired');
+    } finally {
+      await later.stop();
+    }
+  });
+
+  it('a wait after a clock step back stores its end and ends', async () => {
+    const c = await createCompany(app, 0);
+    const [id] = await insertDeliveries(c, 1);
+    // the first attempt was written by a clock one hour ahead of the database
+    await system.system(async ({ query }) =>
+      query(
+        `UPDATE outbox SET attempts = 1, retry_delay_ms = 1500, last_attempt_at = now() + interval '1 hour',
+                next_retry_at = now() + interval '1 hour' + interval '1500 milliseconds'
+          WHERE org_id = $1 AND id = $2`,
+        [c.orgId, id],
+      ),
+    );
+    const sender = countingSender();
+    const n = await instance('notifier-it-clock', { email: sender, start: false });
+    try {
+      const first = await n.relay.tick();
+      expect(first).toMatchObject({ stored: 1, published: 0 });
+      const [stored] = await system.system(async ({ query }) =>
+        query("SELECT next_retry_at < now() + interval '1 minute' AS near FROM outbox WHERE org_id = $1 AND id = $2", [c.orgId, id]),
+      );
+      expect(stored?.['near']).toBe(true);
+      expect(JSON.stringify(n.logger.lines.filter((line) => line.event === 'notifier.outbox_problems'))).toContain('outbox.clock_jumped');
+      n.relay.start();
+      await settle('the row to be sent after the stored end', () => allIn(c, [id!], 'sent'), c, [id!], [n]);
+      expect(sender.sends.get(id!)).toBe(1);
+    } finally {
+      await n.stop();
+    }
+  });
+
+  it('a message the broker lost after its confirm is published again when the claim runs out: nothing is lost', async () => {
+    const c = await createCompany(app, 0);
+    const sender = countingSender();
+    let dropped = 0;
+    const lossy = await instance('notifier-it-lossy', {
+      email: sender,
+      claimLeaseMs: 400,
+      publish: (real, messages) => {
+        if (dropped < 2) {
+          dropped += 1;
+          return Promise.resolve(); // "confirmed", gone
+        }
+        return real(messages);
+      },
+    });
+    try {
+      const [id] = await insertDeliveries(c, 1);
+      await settle('the lost row to be sent', () => allIn(c, [id!], 'sent'), c, [id!], [lossy]);
+      expect(dropped).toBe(2);
+      expect(sender.sends.get(id!)).toBe(1);
+    } finally {
+      await lossy.stop();
+    }
+  });
+});
+
+// ---- an incident of the engine becomes one mail per address of the routed channel ----
+
+const INTERVAL_MS = 30_000;
+const fail: RunResult = { outcome: 'fail', latencyMs: 12, status: 503, error: 'HTTP 503', payload: null };
+
+function jobOf(c: Company, checkId: string, location: 'fra' | 'hel', slotAt: number): RunJob {
+  return {
+    v: 1,
+    key: runKey(c.orgId, checkId, c.envId, location, slotAt),
+    orgId: c.orgId,
+    checkId,
+    envId: c.envId,
+    location,
+    kind: 'http',
+    slotAt,
+    expiresAt: slotAt + INTERVAL_MS,
+    timeoutMs: 2_000,
+  };
+}
+
+describe('notifier and the incident engine', () => {
+  beforeEach(async () => {
+    await reset();
+    await removeAllChecks(app, system);
+  });
+
+  it('the notify row of an opened incident fans out to the routed email channel and every address gets its own mail', async () => {
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0]!;
+    const channelId = uuidv7();
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query('INSERT INTO check_due (org_id, check_id, due_at) VALUES ($1, $2, $3)', [c.orgId, check, new Date(Date.now() + 3_600_000)]);
+      await query("INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'email', 'Ops', $3::jsonb)", [
+        c.orgId,
+        channelId,
+        JSON.stringify({ addresses: ['ops@example.test', 'cto@example.test'] }),
+      ]);
+      await query("INSERT INTO routes (org_id, event, channel_id) VALUES ($1, 'critical', $2)", [c.orgId, channelId]);
+    });
+    // two failing rounds: the flapping guard lets the incident open, the engine writes the notify row in its transaction
+    const base = Math.floor((Date.now() - 3_600_000) / INTERVAL_MS) * INTERVAL_MS;
+    let clock = 0;
+    const writer = new ResultWriter(app, { engine: new IncidentEngine({ logger: silentLogger }), now: () => clock });
+    for (const n of [0, 1]) {
+      const at = base + n * INTERVAL_MS;
+      clock = at + 1_000;
+      for (const location of ['fra', 'hel'] as const) await writer.write(jobOf(c, check, location, at), fail, new Date(at + 100));
+    }
+    const parents = await app.tenant(c.orgId, async ({ query }) => query("SELECT id FROM outbox WHERE kind = 'notify' ORDER BY id"));
+    expect(parents).toHaveLength(1);
+
+    const sent: MailMessage[] = [];
+    const logger = memoryLogger();
+    const email = new EmailSender({
+      app,
+      logger,
+      messageIdDomain: 'notify.dozor.example',
+      mailer: {
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve({ status: 'sent', messageId: message.messageId ?? '', kind: 'notification' });
+        },
+      },
+    });
+    const n = await instance('notifier-it-fanout', { email, fanout: new FanoutHandler({ app, logger, policy, senders: new Set(['email']) }) });
+    try {
+      const rows = async () => app.tenant(c.orgId, async ({ query }) => query('SELECT id, status, payload FROM outbox ORDER BY id'));
+      await waitFor(async () => {
+        const all = await rows();
+        return all.length === 3 && all.every((row) => row['status'] === 'sent');
+      }, 20_000, 'the incident and its two mails to be sent').catch(async (error: unknown) => {
+        const seen = (await rows()).map((row) => [row['status'], row['payload'] !== null && typeof row['payload'] === 'object' ? Reflect.get(row['payload'], 'source') : null]);
+        throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify({ seen, events: [...logger.events(), ...n.logger.events()], lines: [...logger.lines, ...n.logger.lines].filter((l) => l.level !== 'info').slice(0, 5) })}`);
+      });
+      expect(sent.map((m) => m.to).sort()).toEqual(['cto@example.test', 'ops@example.test']);
+      expect(new Set(sent.map((m) => m.messageId)).size).toBe(2);
+      for (const m of sent) expect(m.subject).toContain('#1');
+      const children = (await rows()).slice(1).map((row) => row['payload']);
+      expect(children).toEqual([
+        expect.objectContaining({ source: 'delivery', parent: String(parents[0]?.['id']), channel: 'email' }),
+        expect.objectContaining({ source: 'delivery', parent: String(parents[0]?.['id']), channel: 'email' }),
+      ]);
+      // the log carries keys and codes only: no address, no title
+      expect(JSON.stringify(logger.lines)).not.toMatch(/example\.test|gateway/);
+    } finally {
+      await n.stop();
+    }
+  });
+});

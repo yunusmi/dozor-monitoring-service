@@ -124,6 +124,13 @@ describe('normalisation (NFKC) and length', () => {
     }
   });
 
+  // Message, own enumerable fields and the cause; not the stack, which carries the checkout path.
+  const visibleText = (error: Error): string => {
+    const fields = Object.fromEntries(Object.entries(error).map(([key, value]) => [key, inspect(value, { depth: 4 })]));
+    const cause = error.cause instanceof Error ? visibleText(error.cause) : inspect(error.cause);
+    return [error.message, JSON.stringify(fields), cause].join('\n');
+  };
+
   it.each<[string, unknown, PasswordErrorCode]>([
     ['a plain string', 'hunter2-plain', 'invalid_password'],
     ['no value', undefined, 'invalid_password'],
@@ -137,7 +144,7 @@ describe('normalisation (NFKC) and length', () => {
     expect(error.code).toBe(code);
     expect(error.message).toBe(`password operation refused: ${code}`);
     const text = typeof password === 'string' ? password : Secret.is(password) ? String(password.expose()) : '';
-    if (text !== '') expect(inspect(error).includes(text) || JSON.stringify(error).includes(text)).toBe(false);
+    if (text !== '') expect(visibleText(error).includes(text)).toBe(false);
   });
 
   it('keeps spaces and the letter case', async () => {

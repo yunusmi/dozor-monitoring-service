@@ -1,6 +1,6 @@
 // The services module over HTTP against the real database of a slot (the shared test/vitest.integration.config.ts collects it).
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { Service } from '@dozor/contracts/services';
 import { parseKeyring } from '@dozor/crypto/keyring';
@@ -252,11 +252,11 @@ async function openIncident(envId: string, serviceId: string, checkId: string, n
 
 describe('archiving an environment (Q-65)', () => {
   it('production is refused, a scope of only this environment blocks it, the archive hides it and resolves its incidents, restore brings it back', async () => {
-    expect((await call(`/environments/${a.envId}`, { method: 'DELETE' })).body.error?.code).toBe('invalid_state');
+    expect((await call(`/environments/${a.envId}`, { method: 'DELETE' })).body.error).toMatchObject({ code: 'invalid_state', field: 'key' });
     const arch = await newEnv('arch');
     const holder = await createPerson(db);
     await addMember(db, a, holder, 'viewer', [arch]);
-    expect((await call(`/environments/${arch}`, { method: 'DELETE' })).body.error?.code).toBe('conflict');
+    expect((await call(`/environments/${arch}`, { method: 'DELETE' })).body.error).toMatchObject({ code: 'conflict', field: 'env_scope' });
     await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update({ envScope: [arch, devEnv] }, { where: { userId: holder.userId }, transaction }));
     expect((await call(`/environments/${arch}`, { method: 'DELETE', user: engineer })).body.error?.code).toBe('forbidden');
 
@@ -273,11 +273,17 @@ describe('archiving an environment (Q-65)', () => {
     // An archived environment keeps its key.
     expect((await call('/environments', { method: 'POST', body: { name: 'Arch again', key: 'arch' } })).body.error?.code).toBe('conflict');
     const state = await db.tenant(a.orgId, async ({ query }) => ({
-      incident: await query('SELECT status FROM public.incidents WHERE id = $1', [incident]),
-      events: await query(`SELECT data FROM public.incident_events WHERE incident_id = $1 AND type = 'resolved'`, [incident]),
+      incident: await query('SELECT status, resolved_at, acked_at, escalate_at FROM public.incidents WHERE id = $1', [incident]),
+      events: await query(`SELECT actor_id, data FROM public.incident_events WHERE incident_id = $1 AND type = 'resolved'`, [incident]),
     }));
-    expect(state.incident[0]?.['status']).toBe('resolved');
-    expect(state.events[0]?.['data']).toEqual({ reason: 'environment_archived' });
+    // Resolved by core: no acknowledgement made up, the timer cancelled, the reason and the MTTR in the event, the archiving person.
+    expect(state.incident[0]).toMatchObject({ status: 'resolved', acked_at: null, escalate_at: null });
+    expect(state.events[0]?.['actor_id']).toBe(owner.userId);
+    expect(state.events[0]?.['data']).toMatchObject({ reason: 'environment_archived', mttrMs: expect.any(Number) as number });
+    const archivedList = (await call('/environments/archived')).body as unknown as { id: string; restorable_until: string; archived_at: string }[];
+    const listed = archivedList.find((e) => e.id === arch);
+    expect(listed).toBeDefined();
+    expect(Date.parse(listed?.restorable_until ?? '') - Date.parse(listed?.archived_at ?? '')).toBe(30 * 24 * 3600 * 1000);
 
     const restored = await call(`/environments/${arch}/restore`, { method: 'POST' });
     expect(restored.status).toBe(200);
@@ -305,13 +311,21 @@ describe('overview with results and incidents', () => {
       }))),
     );
     const incident = await openIncident(ov, svc, checkId, 901, 'warning');
+    // Results only two days old: an uptime, but nothing known about now.
+    const old = await newService('ov-old', [{ env_id: ov, base_url: 'https://ovo.example.com', enabled: true }]);
+    const oldCheck = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: old, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction })).id);
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      insertResults(query, orgId, [{ time: new Date(now - 2 * 24 * 3600 * 1000), checkId: oldCheck, envId: ov, location: 'fra', roundAt: null, outcome: 'ok', latencyMs: 50, status: 200, error: null, payload: null }]),
+    );
     const answer = await call(`/overview?env=${ov}`);
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
     const rows = answer.body['services'] as { id: string; state: string; uptime: number | null; p95_ms: number | null }[];
-    expect(rows.find((r) => r.id === svc)).toMatchObject({ state: 'warning', uptime: 75, p95_ms: 385 });
+    expect(rows.find((r) => r.id === svc)).toMatchObject({ state: 'warning', uptime: 75, p95_ms: 480 });
+    expect(rows.find((r) => r.id === old)).toMatchObject({ state: 'no_data', uptime: 100 });
+    expect(answer.body['truncated']).toBe(false);
     expect(rows.find((r) => r.id === quiet)).toMatchObject({ state: 'no_data', uptime: null, p95_ms: null });
     expect((answer.body['open_incidents'] as { id: string }[]).map((i) => i.id)).toEqual([incident]);
-    expect(answer.body['kpis']).toMatchObject({ services_total: 2, services_ok: 0, services_failing: 1, open_incidents: 1, uptime: 75 });
+    expect(answer.body['kpis']).toMatchObject({ services_total: 3, services_ok: 0, services_failing: 1, open_incidents: 1, uptime: 80 });
     // The member limited to dev sees neither the incident nor the figures of ov.
     const limited = await call('/overview', { user: devOnly });
     expect((limited.body['open_incidents'] as unknown[]).length).toBe(0);
@@ -334,5 +348,56 @@ describe('API token with services:write', () => {
     expect(ids).not.toContain(prod);
     expect((await call(`/services/${prod}`, { token })).body.error?.code).toBe('not_found');
     expect((await call(`/services/${String(created.body['id'])}`, { method: 'PATCH', token, body: { owner_team: 'infra' } })).body).toMatchObject({ owner_team: 'infra' });
+  });
+});
+
+const hash = (): Buffer => randomBytes(32);
+
+async function addAgent(envIds: string[]): Promise<string> {
+  return db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Agent.create({ orgId, name: `agent-${randomUUID().slice(0, 6)}`, tokenHash: hash(), envIds }, { transaction })).id);
+}
+
+describe('what blocks an archive (Q-65 (3))', () => {
+  it('an agent, a pending invite or a token of only this environment blocks it; expired invites and tokens do not', async () => {
+    const env = await newEnv('hold');
+    const agent = await addAgent([env]);
+    expect((await call(`/environments/${env}`, { method: 'DELETE' })).body.error).toMatchObject({ code: 'conflict', field: 'agents' });
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.update({ envIds: [env, devEnv] }, { where: { id: agent }, transaction }));
+
+    const day = 24 * 3600 * 1000;
+    const invite = (expiresAt: Date) =>
+      db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
+        (await models.Invite.create({ orgId, email: `${randomUUID().slice(0, 8)}@example.invalid`, role: 'viewer', scopeKind: 'list', envScope: [env], invitedBy: owner.userId, tokenHash: hash(), expiresAt }, { transaction })).id,
+      );
+    const pending = await invite(new Date(Date.now() + day));
+    await invite(new Date(Date.now() - day));
+    expect((await call(`/environments/${env}`, { method: 'DELETE' })).body.error).toMatchObject({ code: 'conflict', field: 'env_scope' });
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Invite.destroy({ where: { id: pending }, transaction }));
+
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'Only hold', scopes: ['services:write'], env_scope: [env], expires_at: null } });
+    expect(made.status).toBe(201);
+    expect((await call(`/environments/${env}`, { method: 'DELETE' })).body.error).toMatchObject({ code: 'conflict', field: 'env_scope' });
+    await db.tenant(a.orgId, ({ models, transaction }) => models.ApiToken.destroy({ where: { id: made.body['id'] as string }, transaction }));
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) =>
+      models.ApiToken.create({ orgId, name: 'expired', tokenHash: hash(), mask: 'dz_tf_old', scopes: ['services:write'], scopeKind: 'list', envScope: [env], createdBy: owner.userId, expiresAt: new Date(Date.now() - day) }, { transaction }),
+    );
+    // Only the expired invite and token are left.
+    expect((await call(`/environments/${env}`, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('a holder written while the archive runs: the company row serialises them, the archive answers conflict, never a deadlock', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const env = await newEnv(`race${String(round)}`);
+      let archive: Promise<Answer> | null = null;
+      // A writer that holds the company row (as token, invite and agent writers do) and adds an agent of only this environment.
+      await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+        await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
+        await models.Agent.create({ orgId, name: `race-${String(round)}`, tokenHash: hash(), envIds: [env] }, { transaction });
+        archive = call(`/environments/${env}`, { method: 'DELETE' });
+        await new Promise((done) => setTimeout(done, 400));
+      });
+      const answer = await (archive as unknown as Promise<Answer>);
+      expect(answer.body.error).toMatchObject({ code: 'conflict', field: 'agents' });
+    }
   });
 });

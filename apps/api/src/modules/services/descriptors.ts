@@ -55,6 +55,18 @@ export const environmentsDelete = defineEndpoint({
   status: 204,
   summary: 'Archive an environment (restorable for 30 days)',
 });
+/** TODO-contracts: the archived environments of the company, newest last, each with `archived_at` and `restorable_until`. */
+export const ArchivedEnvironment = Environment.extend({ archived_at: Timestamp, restorable_until: Timestamp });
+export const environmentsArchived = defineEndpoint({
+  ...NONE,
+  id: 'environments.archived',
+  action: 'view',
+  method: 'GET',
+  path: '/api/v1/environments/archived',
+  auth: USER,
+  response: list(ArchivedEnvironment, LIMITS.environments * 10),
+  summary: 'Archived environments that can be restored',
+});
 export const environmentsRestore = defineEndpoint({
   ...NONE,
   id: 'environments.restore',
@@ -122,6 +134,8 @@ export const Overview = z.object({
   as_of: Timestamp,
   /** The environment asked for; null: every environment in scope. */
   env_id: Uuid.nullable(),
+  /** True when the company has more services in view than `services` holds (the first 1000 by name). */
+  truncated: z.boolean(),
   services: list(OverviewService, 1000),
   open_incidents: list(OverviewIncident, 200),
   kpis: OverviewKpis,

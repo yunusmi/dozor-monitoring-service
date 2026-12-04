@@ -14,7 +14,7 @@ export interface Figures {
   readonly counted: number;
   readonly failed: number;
   readonly p95: number | null;
-  /** Results in the last 24 hours. */
+  /** Results in the last 24 hours (hourly aggregate). */
   readonly recent: number;
 }
 
@@ -31,27 +31,59 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
       GROUP BY c.service_id`,
     [new Date(now.getTime() - UPTIME_DAYS * DAY_MS), [...envIds], [...serviceIds]],
   );
-  const latency = await tenant.query(
-    `SELECT c.service_id, count(*) AS recent, percentile_cont(0.95) WITHIN GROUP (ORDER BY r.latency_ms) AS p95
-       FROM public.check_results_of_org r JOIN public.checks c ON c.org_id = r.org_id AND c.id = r.check_id
-      WHERE r.time >= $1 AND r.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])
-      GROUP BY c.service_id`,
+  // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
+  // and above), never from the raw rows: the overview is the home page.
+  const hours = await tenant.query(
+    `SELECT c.service_id, h.total, h.latency_histogram
+       FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
+      WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
     [new Date(now.getTime() - DAY_MS), [...envIds], [...serviceIds]],
   );
-  const recent = new Map(latency.map((row) => [String(row['service_id']), row]));
+  const recent = new Map<string, { results: number; histogram: number[] }>();
+  for (const row of hours) {
+    const id = String(row['service_id']);
+    const entry = recent.get(id) ?? { results: 0, histogram: [] };
+    entry.results += num(row['total']);
+    const buckets = row['latency_histogram'];
+    if (Array.isArray(buckets)) buckets.forEach((count, i) => (entry.histogram[i] = (entry.histogram[i] ?? 0) + num(count)));
+    recent.set(id, entry);
+  }
   const ids = new Set([...uptime.map((row) => String(row['service_id'])), ...recent.keys()]);
   for (const id of ids) {
     const u = uptime.find((row) => String(row['service_id']) === id);
     const l = recent.get(id);
-    const p95 = l?.['p95'];
     out.set(id, {
       counted: num(u?.['total']) - num(u?.['no_data']),
       failed: num(u?.['failed']),
-      p95: p95 === null || p95 === undefined ? null : Math.round(Number(p95)),
-      recent: num(l?.['recent']),
+      p95: l === undefined ? null : percentileOf(l.histogram, 0.95),
+      recent: l?.results ?? 0,
     });
   }
   return out;
+}
+
+const BUCKET_MS = 100;
+const TOP_MS = 10_000;
+
+/**
+ * A percentile of a Timescale histogram (index 0: below 0, 1..100: [100 (i-1), 100 i) ms, 101: 10 s and above), interpolated
+ * linearly inside its bucket; null for an empty one.
+ */
+export function percentileOf(histogram: readonly number[], q: number): number | null {
+  const total = histogram.reduce((sum, n) => sum + n, 0);
+  if (total <= 0) return null;
+  const target = q * total;
+  let seen = 0;
+  for (let i = 0; i < histogram.length; i++) {
+    const count = histogram[i] ?? 0;
+    if (count > 0 && seen + count >= target) {
+      if (i === 0) return 0;
+      if (i > TOP_MS / BUCKET_MS) return TOP_MS;
+      return Math.round((i - 1) * BUCKET_MS + ((target - seen) / count) * BUCKET_MS);
+    }
+    seen += count;
+  }
+  return TOP_MS;
 }
 
 export const uptimeOf = (counted: number, failed: number): number | null =>
@@ -97,12 +129,13 @@ export async function openIncidents(tenant: Tenant, member: Member, envIds: read
   });
 }
 
-/** State of a service: its worst open incident, else `ok` with results in the last 24 hours, else `no_data`. */
+/** State of a service: its worst open incident, else `ok` with a result in the last 24 hours, else `no_data`. */
 export function stateOf(serviceId: string, incidents: readonly OpenIncident[], figures: Figures | undefined): 'ok' | 'warning' | 'critical' | 'no_data' {
   const own = incidents.filter((i) => i.serviceId === serviceId);
   if (own.some((i) => i.severity === 'critical')) return 'critical';
   if (own.length > 0) return 'warning';
-  return figures !== undefined && (figures.recent > 0 || figures.counted > 0) ? 'ok' : 'no_data';
+  // Without a result in the last 24 hours nothing is known about now, whatever the 30 days say.
+  return figures !== undefined && figures.recent > 0 ? 'ok' : 'no_data';
 }
 
 export const MAX_OVERVIEW_INCIDENTS = MAX_INCIDENTS;

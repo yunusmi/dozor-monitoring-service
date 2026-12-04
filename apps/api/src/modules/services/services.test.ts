@@ -13,6 +13,8 @@ import { deletionRefusal } from './environment-rules.ts';
 import { apiModule } from './module.ts';
 import type { StoredService } from './store.ts';
 import { serviceView } from './view.ts';
+import { percentileOf, stateOf } from './overview.ts';
+import { conditionalUpdate } from './archive.ts';
 
 const PROD = '0190a5b0-0000-7000-8000-00000000000a';
 const DEV = '0190a5b0-0000-7000-8000-00000000000b';
@@ -34,6 +36,7 @@ describe('routes', () => {
     expect(routes.map((r) => r.endpoint.id).sort()).toEqual(
       [
         'environments.copy',
+        'environments.archived',
         'environments.create',
         'environments.delete',
         'environments.restore',
@@ -69,7 +72,7 @@ describe('what a reader is shown (Q-51, Q-58)', () => {
 
   it('the overview schema accepts the answer without data', () => {
     expect(() =>
-      Overview.parse({ as_of: AT.toISOString(), env_id: null, services: [{ id: S1, name: 'api', type: 'http', state: 'no_data', uptime: null, p95_ms: null, env_ids: [PROD] }], open_incidents: [], kpis: { services_total: 1, services_ok: 0, services_failing: 0, open_incidents: 0, uptime: null } }),
+      Overview.parse({ as_of: AT.toISOString(), env_id: null, truncated: false, services: [{ id: S1, name: 'api', type: 'http', state: 'no_data', uptime: null, p95_ms: null, env_ids: [PROD] }], open_incidents: [], kpis: { services_total: 1, services_ok: 0, services_failing: 0, open_incidents: 0, uptime: null } }),
     ).not.toThrow();
   });
 });
@@ -128,5 +131,32 @@ describe('deleting an environment (Q-65)', () => {
     expect(deletionRefusal({ key: 'dev', name: 'Dev' }, DEV, [PROD, DEV], { agents: [[DEV]], scopes: [] })).toBe('agent_only_here');
     expect(deletionRefusal({ key: 'dev', name: 'Dev' }, DEV, [PROD, DEV], { agents: [], scopes: [[DEV, GONE]] })).toBe('scope_only_here');
     expect(deletionRefusal({ key: 'dev', name: 'Dev' }, DEV, [PROD, DEV], { agents: [[DEV, PROD]], scopes: [[PROD, DEV]] })).toBeNull();
+  });
+});
+
+describe('overview figures', () => {
+  it('p95 from a Timescale histogram, interpolated inside its bucket of 100 ms', () => {
+    const h = new Array<number>(102).fill(0);
+    for (const ms of [100, 200, 300, 400]) h[Math.floor(ms / 100) + 1] = (h[Math.floor(ms / 100) + 1] ?? 0) + 1;
+    expect(percentileOf(h, 0.95)).toBe(480);
+    expect(percentileOf(new Array<number>(102).fill(0), 0.95)).toBeNull();
+    const slow = new Array<number>(102).fill(0);
+    slow[101] = 3;
+    expect(percentileOf(slow, 0.95)).toBe(10_000);
+  });
+
+  it('ok needs a result in the last 24 hours; 30 days alone say no_data', () => {
+    expect(stateOf(S1, [], { counted: 10, failed: 0, p95: null, recent: 0 })).toBe('no_data');
+    expect(stateOf(S1, [], { counted: 10, failed: 0, p95: 5, recent: 2 })).toBe('ok');
+    expect(stateOf(S1, [], undefined)).toBe('no_data');
+  });
+});
+
+describe('the incident write of an archive', () => {
+  it('one conditional UPDATE: the patch of core, compared on the columns of expect', () => {
+    const at = Date.UTC(2026, 11, 4);
+    const update = conditionalUpdate('i1', { status: 'resolved', resolvedAt: at, escalateAt: null, closedRoundAt: null }, { status: 'triggered' });
+    expect(update.sql).toBe('UPDATE public.incidents SET status = $1, resolved_at = $2, escalate_at = $3, closed_round_at = $4 WHERE id = $5 AND status IS NOT DISTINCT FROM $6 RETURNING id');
+    expect(update.values).toEqual(['resolved', new Date(at), null, null, 'i1', 'triggered']);
   });
 });

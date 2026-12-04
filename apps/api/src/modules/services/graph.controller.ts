@@ -53,7 +53,8 @@ export class GraphController {
     // An environment outside the scope is answered like one that does not exist.
     if (env !== undefined && !inView.includes(env)) throw new ApiError('not_found', 'no such environment');
     const shown = env === undefined ? inView : [env];
-    const services = (await loadServices(tenant, await serviceIdsIn(tenant, shown))).sort(byName).slice(0, MAX_NODES);
+    const all = (await loadServices(tenant, await serviceIdsIn(tenant, shown))).sort(byName);
+    const services = all.slice(0, MAX_NODES);
     const figures = await serviceFigures(tenant, services.map((s) => s.id), shown, ctx.now);
     const known = envsByService(services);
     const incidents = await openIncidents(tenant, member, shown, envIds, async (ids) => {
@@ -70,6 +71,8 @@ export class GraphController {
     return {
       as_of: ctx.now.toISOString(),
       env_id: env ?? null,
+      // More services than one answer holds: the first MAX_NODES by name, and the client says so.
+      truncated: all.length > services.length,
       services: services.map((s, index) => {
         const f = figures.get(s.id);
         return {

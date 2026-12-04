@@ -13,7 +13,7 @@ import {
   servicesSetEnv,
   servicesUpdate,
 } from '@dozor/contracts/services';
-import { ApiError, Ctx, decodeCursor, keysetQuery, type RequestContext, Route, toPage } from '../../app/index.ts';
+import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type RequestContext, Route, toPage } from '../../app/index.ts';
 import { assertMayChange, assertSees, changedService, envIdsOf, listScope, serviceView as seeService, tenantOf } from './access.ts';
 import { servicesUpdateDep } from './descriptors.ts';
 import { checkAddress } from './addresses.ts';
@@ -33,7 +33,7 @@ import { depView, serviceAudit, serviceEnvView, serviceView } from './view.ts';
 
 async function reload(tenant: Tenant, id: string): Promise<StoredService> {
   const service = await loadService(tenant, id);
-  if (service === null) throw new Error('a service written in this transaction is missing');
+  if (service === null) throw new FoundationError('a service written in this transaction is missing');
   return service;
 }
 
@@ -53,7 +53,7 @@ export class ServicesController {
     const envIds = await companyEnvIds(tenant);
     const scope = listScope(ctx, envIds);
     // The environments a row may be found by: those in scope, narrowed to the one asked for.
-    const env = ctx.query.env;
+    const env = ctx.query.env?.toLowerCase();
     let filterIds: string[] | null = null;
     if (scope !== null || env !== undefined) {
       const within = (scope ?? envIds).filter((id) => env === undefined || id === env);
@@ -176,7 +176,7 @@ export class ServicesController {
     }
     const updated = await reload(tenant, stored.id);
     const row = updated.envs.find((env) => env.envId === envId);
-    if (row === undefined) throw new Error('a service environment written in this transaction is missing');
+    if (row === undefined) throw new FoundationError('a service environment written in this transaction is missing');
     await ctx.audit.record({
       action: 'services.setEnv',
       objectType: 'service',

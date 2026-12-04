@@ -4,7 +4,7 @@
 // host of the source one before a person edited it ("marked for manual edit").
 import { type CopyPlan, type CopyPlanError, planEnvironmentCopy } from '@dozor/core/config';
 import type { Keyring } from '@dozor/crypto/keyring';
-import { ApiError, type Logger } from '../../app/index.ts';
+import { ApiError, FoundationError, type Logger } from '../../app/index.ts';
 import { readValues, writeValue } from '../secrets/store.ts';
 import { keyError, nameError } from './environment-rules.ts';
 import { loadServices, serviceIdsIn, type StoredEnv, type StoredEnvironment, type StoredService, type Tenant } from './store.ts';
@@ -78,7 +78,7 @@ export interface PlannedRow {
 export function plannedRows(plan: CopyPlan, sources: readonly CopySource[]): PlannedRow[] {
   return sources.map((source, index) => {
     const item = plan.items[index];
-    if (item?.serviceId !== source.service.id) throw new Error('the copy plan is out of step with its sources');
+    if (item?.serviceId !== source.service.id) throw new FoundationError('the copy plan is out of step with its sources');
     const clean = item.status === 'rewritten' && item.problems.length === 0 && item.to !== null;
     return {
       serviceId: source.service.id,

@@ -5,12 +5,12 @@ import { canChange, isProductionEnvironment } from '@dozor/core/config';
 import { LIMITS } from '@dozor/contracts/common';
 import { environmentsCopy, environmentsCreate, environmentsList } from '@dozor/contracts/environments';
 import type { Keyring } from '@dozor/crypto/keyring';
-import { ApiError, Ctx, KEYRING, LOGGER, type Logger, Reply, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, Reply, type RequestContext, Route } from '../../app/index.ts';
 import { changedService, tenantOf } from './access.ts';
 import { copyChecks, copySecretValues, copySources, planCopy, planError, plannedRows, previewOf } from './copy.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { loadHolders, RESTORE_MS, resolveIncidents } from './archive.ts';
-import { environmentsDelete, environmentsRestore, environmentsUpdate } from './descriptors.ts';
+import { environmentsArchived, environmentsDelete, environmentsRestore, environmentsUpdate } from './descriptors.ts';
 import { checkNewEnvironment, checkRename, deletionRefusal } from './environment-rules.ts';
 import { checkEnvIdsOf, companyEnvIds, loadEnvironment, loadEnvironments, serialiseCompany, type StoredEnvironment, type Tenant } from './store.ts';
 import { environmentAudit, environmentView } from './view.ts';
@@ -20,7 +20,7 @@ const tooMany = (): ApiError => new ApiError('limit_reached', `a company has at 
 
 async function reloadEnvironment(tenant: Tenant, id: string): Promise<StoredEnvironment> {
   const env = await loadEnvironment(tenant, id, 'none', 'all');
-  if (env === null) throw new Error('an environment written in this transaction is missing');
+  if (env === null) throw new FoundationError('an environment written in this transaction is missing');
   return env;
 }
 
@@ -35,6 +35,17 @@ export class EnvironmentsController {
   @Route(environmentsList)
   async list(@Ctx() ctx: RequestContext<typeof environmentsList>): Promise<unknown> {
     return (await loadEnvironments(tenantOf(ctx))).map(environmentView);
+  }
+
+  /** Archived environments with the time a restore is possible until (Q-65), for the screen that offers the restore. */
+  @Route(environmentsArchived)
+  async archived(@Ctx() ctx: RequestContext<typeof environmentsArchived>): Promise<unknown> {
+    const all = await loadEnvironments(tenantOf(ctx), false, 'all');
+    return all.flatMap((env) =>
+      env.archivedAt === null
+        ? []
+        : [{ ...environmentView(env), archived_at: env.archivedAt.toISOString(), restorable_until: new Date(env.archivedAt.getTime() + RESTORE_MS).toISOString() }],
+    );
   }
 
   @Route(environmentsCreate)
@@ -146,12 +157,13 @@ export class EnvironmentsController {
     await serialiseCompany(tenant);
     const env = await loadEnvironment(tenant, ctx.params.id, 'change');
     if (env === null) throw envNotFound();
-    const refusal = deletionRefusal(env, env.id, await companyEnvIds(tenant), await loadHolders(tenant));
-    if (refusal === 'production') throw new ApiError('invalid_state', 'the production environment cannot be deleted');
-    if (refusal === 'agent_only_here') throw new ApiError('conflict', 'an agent works only in this environment; move it first');
-    if (refusal === 'scope_only_here') throw new ApiError('conflict', 'a member, invite or API token is limited to this environment only; change it first');
+    const refusal = deletionRefusal(env, env.id, await companyEnvIds(tenant), await loadHolders(tenant, ctx.now));
+    // Clients switch on the field: `key` production, `agents` an agent, `env_scope` a member, invite or token.
+    if (refusal === 'production') throw new ApiError('invalid_state', 'the production environment cannot be deleted', { field: 'key' });
+    if (refusal === 'agent_only_here') throw new ApiError('conflict', 'an agent works only in this environment; move it first', { field: 'agents' });
+    if (refusal === 'scope_only_here') throw new ApiError('conflict', 'a member, invite or API token is limited to this environment only; change it first', { field: 'env_scope' });
     await models.Environment.update({ archivedAt: ctx.now }, { where: { id: env.id }, transaction });
-    const resolved = await resolveIncidents(tenant, env.id, ctx.now);
+    const resolved = await resolveIncidents(tenant, env.id, ctx.now, ctx.member?.userId ?? null);
     await ctx.audit.record({ objectType: 'environment', objectId: env.id, envId: env.id, before: environmentAudit(env), after: { ...environmentAudit(env), archived: true, incidents_resolved: resolved.length } });
     for (const incident of resolved) {
       const data = { incident_id: incident.id, number: incident.number, status: 'resolved' as const, severity: incident.severity };

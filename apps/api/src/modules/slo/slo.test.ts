@@ -21,9 +21,10 @@ const ENV_DEV = id(302);
 
 describe('budget numbers are those of core/slo', () => {
   it('99.5% over 30 days: budget 216 min, used and left from the counts, burn rates of core', () => {
-    const window: BucketCounts = { good: 99_800, total: 100_000, observedMin: 43_000 };
+    const window: BucketCounts = { good: 99_800, total: 100_000, observedMin: 43_200 };
     const burn: [Counts, Counts] = [{ good: 90, total: 100 }, { good: 594, total: 600 }];
     const answer = sloBudget(99_500, 30, window, burn);
+    // fully observed window: the observed-time budget equals the one of the counts
     const minutes = budgetMinutes(errorBudgetFromCounts({ targetMilli: 99_500, windowDays: 30, good: 99_800, total: 100_000 }));
     if (minutes.status !== 'ok') throw new Error('core said no data');
     const rate = (c: Counts): number => {
@@ -36,7 +37,7 @@ describe('budget numbers are those of core/slo', () => {
       budget_min: minutes.budgetMin,
       used_min: minutes.usedMin,
       left_pct: minutes.leftPct,
-      observed_min: 43_000,
+      observed_min: 43_200,
       burn_rate_1h: rate(burn[0]),
       burn_rate_6h: rate(burn[1]),
     });
@@ -58,7 +59,24 @@ describe('budget numbers are those of core/slo', () => {
 
   it('an exhausted budget leaves 0 and keeps the overspend in used_min', () => {
     const answer = sloBudget(99_000, 1, { good: 50, total: 100, observedMin: 100 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]);
-    expect(answer).toMatchObject({ left_pct: 0, budget_min: 14.4, used_min: 720, burn_rate_1h: 100 });
+    // 50% failed over 100 observed minutes: 50 min spent of a budget of 14.4
+    expect(answer).toMatchObject({ left_pct: 0, budget_min: 14.4, used_min: 50, burn_rate_1h: 100 });
+  });
+
+  it('judged on observed time: observed 15 of 30 days at 1.04% failed, target 99%, is normal; events without observed time are no data', () => {
+    const burn: [Counts, Counts] = [{ good: 0, total: 0 }, { good: 0, total: 0 }];
+    const answer = sloBudget(99_000, 30, { good: 9_896, total: 10_000, observedMin: 15 * 1440 }, burn);
+    expect(answer.budget_min).toBe(432);
+    expect(answer.used_min).toBeCloseTo(0.0104 * 21_600, 9);
+    expect(answer.left_pct).toBeCloseTo(((432 - 224.64) / 432) * 100, 9);
+    expect(answer.left_pct).toBeGreaterThan(20);
+    // the same events observed the whole window overspend the budget
+    expect(sloBudget(99_000, 30, { good: 9_896, total: 10_000, observedMin: 30 * 1440 }, burn)).toMatchObject({ left_pct: 0 });
+    // observed minutes beyond the window are clamped, not thrown
+    expect(sloBudget(99_000, 1, { good: 0, total: 10, observedMin: 5_000 }, burn)).toMatchObject({ status: 'ok', used_min: 1440, left_pct: 0 });
+    const orphan = sloBudget(99_000, 30, { good: 5, total: 10, observedMin: 0 }, burn);
+    expect(orphan).toMatchObject({ status: 'no_data', used_min: null, left_pct: null });
+    expect(SloBudget.safeParse(answer).success).toBe(true);
   });
 
   it('targets: 3 decimals, 100% and finer values refused like core', () => {

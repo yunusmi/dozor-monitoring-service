@@ -4,7 +4,7 @@ import { ApiError } from '../../app/public';
 import { FAKE_SNAPSHOT } from '../../app/session/fake';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { CompanyView } from './CompanyPage';
-import { SAMPLE_MEMBERS, createFakeCompanySource, type FakeCompany } from './fake';
+import { ME, SAMPLE_MEMBERS, createFakeCompanySource, type FakeCompany } from './fake';
 import { mount, type Who } from './harness.test-utils';
 import { canEditCompany, canExport, canLeave, canViewCompany, isValidZone, leaveVerdict, nameProblem } from './rules';
 import { parseUsage } from './source';
@@ -21,6 +21,7 @@ beforeEach(() => {
 });
 
 const OWNER: Who = { role: 'owner' };
+const ACME = FAKE_SNAPSHOT.companies[0]!.id;
 const click = (el: HTMLElement) => { fireEvent.click(el); };
 
 async function page(source: FakeCompany, who: Who = OWNER) {
@@ -205,7 +206,7 @@ describe('leaving the company', () => {
   it('on success loads the session again, drops the cache of the company and leaves the page', async () => {
     const source = createFakeCompanySource({ members: [SAMPLE_MEMBERS[0]!, { ...SAMPLE_MEMBERS[1]!, role: 'owner' }] });
     const app = await page(source);
-    app.app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'marker'], 1);
+    app.app.queryClient.setQueryData(['dozor', ACME, 'all', 'marker'], 1);
     const loads = app.fake.loads;
     app.fake.state.snapshot = { ...FAKE_SNAPSHOT, companies: [FAKE_SNAPSHOT.companies[1]!] };
     const button = await screen.findByRole('button', { name: 'Выйти' });
@@ -213,21 +214,21 @@ describe('leaving the company', () => {
     click(button);
     click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Выйти из компании' }));
     await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(loads); });
-    await waitFor(() => { expect(app.app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'marker'])).toBeUndefined(); });
+    await waitFor(() => { expect(app.app.queryClient.getQueryData(['dozor', ACME, 'all', 'marker'])).toBeUndefined(); });
     await waitFor(() => { expect(app.app.router.state.location.pathname).not.toBe('/probe'); });
   });
 
   it('does not walk into the company when the reload still lists it: says so and stays', async () => {
     const source = createFakeCompanySource({ members: [SAMPLE_MEMBERS[0]!, { ...SAMPLE_MEMBERS[1]!, role: 'owner' }] });
     const app = await page(source);
-    app.app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'marker'], 1);
+    app.app.queryClient.setQueryData(['dozor', ACME, 'all', 'marker'], 1);
     const button = await screen.findByRole('button', { name: 'Выйти' });
     await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false); });
     click(button);
     click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Выйти из компании' }));
     expect(await screen.findByText(/компания всё ещё в вашем списке/)).toBeTruthy();
     expect(app.app.router.state.location.pathname).toBe('/probe');
-    expect(app.app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'marker'])).toBe(1);
+    expect(app.app.queryClient.getQueryData(['dozor', ACME, 'all', 'marker'])).toBe(1);
   });
 
   it('takes the owner role from the member list, not from the session: an admin there may leave', async () => {
@@ -249,11 +250,11 @@ describe('leaving the company', () => {
 describe('rules', () => {
   it('leaveVerdict: only a lone owner is refused; unknown role and unknown count are refused', () => {
     const owner = { role: 'owner', unrestrictedScope: true };
-    expect(leaveVerdict(owner, 'u-1', [SAMPLE_MEMBERS[0]!])).toEqual({ allowed: false, reason: 'lastOwner' });
-    expect(leaveVerdict(owner, 'u-1', null)).toEqual({ allowed: false, reason: 'unknown' });
+    expect(leaveVerdict(owner, ME, [SAMPLE_MEMBERS[0]!])).toEqual({ allowed: false, reason: 'lastOwner' });
+    expect(leaveVerdict(owner, ME, null)).toEqual({ allowed: false, reason: 'unknown' });
     expect(leaveVerdict(owner, 'someone-else', [SAMPLE_MEMBERS[0]!])).toEqual({ allowed: false, reason: 'unknown' });
     expect(leaveVerdict({ role: 'viewer', unrestrictedScope: false }, 'u-9', [])).toEqual({ allowed: true });
-    expect(leaveVerdict({ role: 'root', unrestrictedScope: true }, 'u-1', [])).toEqual({ allowed: false, reason: 'unknown' });
+    expect(leaveVerdict({ role: 'root', unrestrictedScope: true }, ME, [])).toEqual({ allowed: false, reason: 'unknown' });
   });
   it('denies an unknown role everything the component offers', () => {
     const root = { role: 'root', unrestrictedScope: true };

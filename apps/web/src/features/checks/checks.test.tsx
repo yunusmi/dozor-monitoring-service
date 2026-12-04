@@ -125,27 +125,132 @@ describe('S4: an HTTP endpoint', () => {
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe(`/services/${FAKE_SERVICE.id}`); });
   });
 
-  it('an unknown outcome of saving says "may be saved" and the retry reuses the same key', async () => {
-    let calls = 0;
-    const { fake } = await mount({ fail: (c) => (c === 'create' && ++calls === 1 ? new ApiError({ code: 'unknown_code', status: 503, message: 'down' }) : null) });
+  const UNKNOWN: readonly (readonly [string, () => Error])[] = [
+    ['503', () => new ApiError({ code: 'unknown_code', status: 503, message: 'down' })],
+    ['408', () => new ApiError({ code: 'unknown_code', status: 408, message: 'slow' })],
+    ['idempotency_in_progress', () => new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'busy' })],
+    ['mayHaveBeenApplied', () => new ApiError({ code: 'unknown_code', status: 400, message: 'x', mayHaveBeenApplied: true })],
+    ['a 201 that cannot be read (invalid_response)', () => new ApiError({ code: 'invalid_response', status: 201, message: 'bad', mayHaveBeenApplied: true })],
+    ['a network error', () => new Error('network')],
+  ];
+
+  async function savedOnce(options: FakeOptions) {
+    const m = await mount(options);
     await field('Путь от базового URL');
     await runTest();
     await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
     fireEvent.click(saveButton());
-    expect(await screen.findByText(/Не знаем, сохранилась ли проверка/)).toBeTruthy();
+    return m;
+  }
+
+  it.each(UNKNOWN)('an unknown outcome of saving (%s) says "may be saved" and the retry reuses the same key', async (_name, make) => {
+    let calls = 0;
+    const m = await savedOnce({ fail: (c) => (c === 'create' && ++calls === 1 ? make() : null) });
+    expect(await screen.findByText(/Возможно, она уже сохранена/)).toBeTruthy();
     await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
     fireEvent.click(saveButton());
-    await waitFor(() => { expect(fake.calls.creates).toHaveLength(2); });
-    expect(fake.calls.creates[1]!.key).toBe(fake.calls.creates[0]!.key);
+    await waitFor(() => { expect(m.fake.calls.creates).toHaveLength(2); });
+    expect(m.fake.calls.creates[1]!.key).toBe(m.fake.calls.creates[0]!.key);
   });
 
-  it('a refused save (403) is said and the key is renewed for the next action', async () => {
-    await mount({ fail: (c) => (c === 'create' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
-    await field('Путь от базового URL');
+  it('a definite refusal (400) is said and the next save gets a NEW key', async () => {
+    let calls = 0;
+    const m = await savedOnce({ fail: (c) => (c === 'create' && ++calls === 1 ? new ApiError({ code: 'validation_failed', status: 400, message: 'no' }) : null) });
+    expect(await screen.findByText(/Сервер не принял проверку/)).toBeTruthy();
+    expect(screen.queryByText(/Возможно, она уже сохранена/)).toBeNull();
+    fireEvent.click(saveButton());
+    await waitFor(() => { expect(m.fake.calls.creates).toHaveLength(2); });
+    expect(m.fake.calls.creates[1]!.key).not.toBe(m.fake.calls.creates[0]!.key);
+  });
+
+  it('a refused save (403) is shown in place and the form stays', async () => {
+    await savedOnce({ fail: (c) => (c === 'create' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
+    expect(await screen.findByText('У вас нет прав добавлять проверки этому сервису.')).toBeTruthy();
+    expect(screen.getByLabelText('Путь от базового URL')).toBeTruthy();
+  });
+
+  it('a failed refresh of the service after a 503 save keeps the draft and the key', async () => {
+    let creates = 0;
+    let reads = 0;
+    const m = await mount({
+      fail: (c) => {
+        if (c === 'create') return ++creates === 1 ? new ApiError({ code: 'unknown_code', status: 503, message: 'down' }) : null;
+        if (c === 'service') return ++reads > 1 ? new ApiError({ code: 'validation_failed', status: 400, message: 'x' }) : null;
+        return null;
+      },
+    });
+    type(await field('Путь от базового URL'), '/keep-me');
     await runTest();
     await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
     fireEvent.click(saveButton());
-    expect(await screen.findByText('У вас нет прав добавлять проверки этому сервису.')).toBeTruthy();
+    expect(await screen.findByText(/Не удалось обновить данные сервиса/)).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Путь от базового URL').value).toBe('/keep-me');
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    fireEvent.click(saveButton());
+    await waitFor(() => { expect(m.fake.calls.creates).toHaveLength(2); });
+    expect(m.fake.calls.creates[1]!.key).toBe(m.fake.calls.creates[0]!.key);
+  });
+
+  it('a test answer that arrives after an edit does not unlock Save', async () => {
+    const fake = createFakeCheckFormSource();
+    let release: () => void = () => undefined;
+    const slow: CheckFormSource = {
+      ...fake,
+      test: async (body, signal) => {
+        const answer = await fake.test(body, signal);
+        await new Promise<void>((r) => { release = r; });
+        return answer;
+      },
+    };
+    await mount({}, OWNER, slow);
+    const path = await field('Путь от базового URL');
+    fireEvent.click(testButton());
+    await waitFor(() => { expect(release).not.toBe(undefined); });
+    await new Promise((r) => setTimeout(r, 50));
+    type(path, '/changed');
+    release();
+    await new Promise((r) => setTimeout(r, 100));
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a change of a secret or of a header after a passed test resets it', async () => {
+    await mount();
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Тип проверки' })).getByRole('radio', { name: 'Postgres' }));
+    type(await field('Хост'), 'pg.internal');
+    type(await field('База'), 'padel');
+    type(await field('Пользователь'), 'monitor_ro');
+    type(await field(/^Пароль/), 'pg-monitor-password');
+    await runTest();
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    type(await field(/^Пароль/), 'redis-password');
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(true); });
+
+    fireEvent.click(within(screen.getByRole('group', { name: 'Тип проверки' })).getByRole('radio', { name: 'HTTP' }));
+    await runTest();
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    fireEvent.click(screen.getByRole('button', { name: '+ заголовок' }));
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(true); });
+  });
+
+  it('a header problem is shown at the value, not at the name', async () => {
+    await mount();
+    await field('Путь от базового URL');
+    fireEvent.click(screen.getByRole('button', { name: '+ заголовок' }));
+    type(await field('Имя заголовка'), 'X-Trace');
+    fireEvent.click(testButton());
+    const secret = await field('Секрет');
+    await waitFor(() => { expect(secret.getAttribute('aria-invalid')).toBe('true'); });
+    expect(screen.getByLabelText('Имя заголовка').getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('warns when a literal header value looks like a credential', async () => {
+    await mount();
+    await field('Путь от базового URL');
+    fireEvent.click(screen.getByRole('button', { name: '+ заголовок' }));
+    type(await field('Имя заголовка'), 'X-Trace');
+    fireEvent.change(screen.getByLabelText('Значение'), { target: { value: 'literal' } });
+    type(await field('Текст значения'), 'Bearer abc');
+    expect(await screen.findByText(/Похоже на ключ доступа/)).toBeTruthy();
   });
 
   it('a test that cannot reach the server says so and does not open saving', async () => {
@@ -154,6 +259,49 @@ describe('S4: an HTTP endpoint', () => {
     fireEvent.click(testButton());
     expect(await screen.findByText(/Не удалось выполнить пробный запрос/)).toBeTruthy();
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('answers to the test request and the fieldsets', () => {
+  it('429 and 404 of the test have their own texts', async () => {
+    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'rate_limited', status: 429, message: 'slow down' }) : null) });
+    await field('Путь от базового URL');
+    fireEvent.click(testButton());
+    expect(await screen.findByText(/Слишком много пробных запросов/)).toBeTruthy();
+    cleanup();
+    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'not_found', status: 404, message: 'gone' }) : null) });
+    await field('Путь от базового URL');
+    fireEvent.click(testButton());
+    expect(await screen.findByText(/Сервис или окружение не найдены/)).toBeTruthy();
+  });
+
+  it('a field the server names is marked at its control', async () => {
+    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'validation_failed', status: 422, message: 'bad', field: 'config.path' }) : null) });
+    const path = await field('Путь от базового URL');
+    fireEvent.click(testButton());
+    expect(await screen.findByText('Сервер не принял это значение.')).toBeTruthy();
+    expect(path.getAttribute('aria-invalid')).toBe('true');
+    type(path, '/other');
+    await waitFor(() => { expect(screen.queryByText('Сервер не принял это значение.')).toBeNull(); });
+  });
+
+  it('with no location chosen the fieldset of locations is focused', async () => {
+    await mount();
+    await field('Путь от базового URL');
+    for (const name of ['Франкфурт', 'Хельсинки']) fireEvent.click(screen.getByRole('checkbox', { name }));
+    fireEvent.click(testButton());
+    await waitFor(() => { expect(document.activeElement?.tagName).toBe('FIELDSET'); });
+  });
+
+  it('an agent that serves none of the chosen environments is not offered and is dropped', async () => {
+    await mount();
+    const agent = await screen.findByRole('checkbox', { name: 'агент acme-dc-1' });
+    fireEvent.click(agent);
+    expect((agent as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'production' }));
+    await waitFor(() => { expect(screen.queryByRole('checkbox', { name: 'агент acme-dc-1' })).toBeNull(); });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'production' }));
+    expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: 'агент acme-dc-1' })).checked).toBe(false);
   });
 });
 
@@ -260,13 +408,29 @@ describe('secrets, agents and the service as data', () => {
     expect(await screen.findByLabelText('Путь от базового URL')).toBeTruthy();
   });
 
-  it('a viewer gets the forbidden screen; a limited member only for a service whose environments are all theirs', async () => {
+  const B1 = '00000000-0000-4000-8000-0000000000b1';
+  const B2 = '00000000-0000-4000-8000-0000000000b2';
+  const inEnvs = (...ids: string[]) => ({ ...FAKE_SERVICE, envs: ids.map((envId) => ({ envId, baseUrl: 'https://x.example', enabled: true })) });
+
+  it('a viewer gets the forbidden screen', async () => {
     await mount({}, { role: 'viewer', unrestrictedScope: true });
-    expect(await screen.findByRole('heading', { name: /доступ|Нет доступа|доступа/i })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /доступ/i })).toBeTruthy();
+    expect(screen.queryByLabelText('Путь от базового URL')).toBeNull();
+  });
+
+  it('a limited member gets the forbidden screen for a service outside their environments, or only partly inside', async () => {
+    await mount({}, { role: 'engineer', unrestrictedScope: false });
+    expect(await screen.findByRole('heading', { name: /доступ/i })).toBeTruthy();
     expect(screen.queryByLabelText('Путь от базового URL')).toBeNull();
     cleanup();
-    await mount({}, { role: 'engineer', unrestrictedScope: false });
-    await waitFor(() => { expect(screen.queryByLabelText('Путь от базового URL')).toBeNull(); });
+    await mount({ service: inEnvs(B1, '00000000-0000-4000-8000-0000000000e9') }, { role: 'engineer', unrestrictedScope: false });
+    expect(await screen.findByRole('heading', { name: /доступ/i })).toBeTruthy();
+    expect(screen.queryByLabelText('Путь от базового URL')).toBeNull();
+  });
+
+  it('a limited member whose scope covers all the environments of the service sees the form', async () => {
+    await mount({ service: inEnvs(B1, B2) }, { role: 'engineer', unrestrictedScope: false });
+    expect(await screen.findByLabelText('Путь от базового URL')).toBeTruthy();
   });
 
   it('no environment enabled: the form says there is nowhere to run', async () => {
@@ -298,9 +462,12 @@ describe('the HTTP source', () => {
 
   it('test is a POST with a fresh key, create a POST of the service with the key of the action', async () => {
     const seen: { path: string; method: string | undefined; key: string | undefined; body: unknown }[] = [];
-    const source = createHttpCheckFormSource(api(seen, (p) => (p === '/checks/test' ? { ok: true, status: 200, latency_ms: 5, phases: { dns: null, tcp: null, tls: null, ttfb: 5 }, body_preview: null, assertions: [] } : { id: '00000000-0000-4000-8000-000000000001' })));
+    const source = createHttpCheckFormSource(api(seen, (p) => (p === '/checks/test' ? { ok: true, status: 200, latency_ms: 5, phases: { dns: null, tcp: null, tls: null, ttfb: 5 }, body_preview: null, assertions: [] } : { id: '00000000-0000-4000-8000-000000000001', service_id: '00000000-0000-4000-8000-000000000a01', kind: 'tcp', config: { host: 'h', port: 1 }, interval_s: 30, timeout_ms: 5000, severity: 'critical', run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 1, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z' })));
     await source.test({ kind: 'tcp' }, new AbortController().signal);
     expect(seen[0]).toMatchObject({ path: '/checks/test', method: 'POST', key: 'fresh-key-0001' });
+    const created = await source.create('svc 1', { kind: 'tcp', config: { host: 'h', port: 1 }, severity: 'critical' }, 'action-key-0001');
+    expect(created.id).toBe('00000000-0000-4000-8000-000000000001');
+    expect(seen[1]).toMatchObject({ path: '/services/svc%201/checks', method: 'POST', key: 'action-key-0001' });
   });
 
   it('an answer that does not match the contract is an error, never a pass', async () => {

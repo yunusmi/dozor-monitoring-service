@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHECK_KINDS, type CheckKind } from './contract';
 import { FAKE_SERVICE } from './fake';
-import { build, initialValues, newDraft, signature, testBody, type Draft } from './model';
+import { build, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, type Draft } from './model';
 
 const ctx = { nowMs: Date.UTC(2026, 11, 4, 12), timezone: 'Europe/Moscow' };
 const draftOf = (kind: CheckKind, values: Record<string, string> = {}, extra: Partial<Draft> = {}): Draft => {
@@ -134,14 +134,57 @@ describe('rules between fields', () => {
   });
 });
 
+describe('booleans', () => {
+  it.each(CHECK_KINDS)('%s: every boolean switched off still gives a valid body', (kind) => {
+    const off = Object.fromEntries(SPECS[kind].fields.filter((f) => f.type === 'bool').map((f) => [f.id, '']));
+    const filled = { ...FILLED[kind], ...off };
+    // a secret that only a switched-on boolean shows (the CA) is not asked for when the switch is off
+    const built = build(draftOf(kind, filled), FAKE_SERVICE, ctx);
+    expect(built.errors).toEqual({});
+    expect(built.body).not.toBeNull();
+  });
+  it('postgres without SSL sends reject_unauthorized false (the contract requires it) and no CA', () => {
+    const body = build(draftOf('postgres', { ...FILLED.postgres, ssl: '' }), FAKE_SERVICE, ctx).body!;
+    expect(body.config).toMatchObject({ ssl: false, reject_unauthorized: false });
+    expect(body.config).not.toHaveProperty('ca');
+  });
+});
+
+describe('errors of fields that are not on the screen', () => {
+  it('a field of the contract that no control shows has no field of its own', () => {
+    const pg = draftOf('postgres', { ...FILLED.postgres, ssl: '' });
+    expect(fieldFromApi(pg, 'config.reject_unauthorized')).toBeNull();
+    expect(fieldFromApi(pg, 'min_locations')).toBeNull();
+    expect(fieldFromApi(pg, 'flap_n')).toBeNull();
+    expect(fieldFromApi({ ...pg, values: { ...pg.values, ssl: '1' } }, 'config.reject_unauthorized')).toBe('reject_unauthorized');
+    expect(fieldFromApi(pg, 'interval_s')).toBe('interval');
+    expect(fieldFromApi(draftOf('heartbeat', FILLED.heartbeat), 'interval_s')).toBeNull();
+    expect(fieldFromApi(draftOf('http'), 'config.expect.status')).toBe('status');
+    expect(fieldFromApi(draftOf('http'), undefined)).toBeNull();
+  });
+});
+
+describe('headers', () => {
+  it('a missing name is the error of the name, a missing secret the error of the value', () => {
+    const row = { id: 'h1', name: '', mode: 'secret' as const, value: '', secret: '', prefix: '' };
+    expect(errorsOf(draftOf('http', {}, { headers: [row] }))).toEqual(['header:h1:name']);
+    expect(errorsOf(draftOf('http', {}, { headers: [{ ...row, name: 'X-Token' }] }))).toEqual(['header:h1']);
+  });
+});
+
 describe('signature', () => {
-  it('changes with any edit, including the environment of the test', () => {
+  it('changes with any edit, including the environment of the test, its address and the enabled environments', () => {
     const d = draftOf('http');
-    const s = signature(d, 'e1', 'fra');
-    expect(signature(d, 'e1', 'fra')).toBe(s);
-    expect(signature({ ...d, values: { ...d.values, path: '/x' } }, 'e1', 'fra')).not.toBe(s);
-    expect(signature({ ...d, runFrom: ['fra'] }, 'e1', 'fra')).not.toBe(s);
-    expect(signature(d, 'e2', 'fra')).not.toBe(s);
+    const e1 = FAKE_SERVICE.envs[0]!.envId;
+    const s = signature(d, e1, 'fra', FAKE_SERVICE);
+    expect(signature(d, e1, 'fra', FAKE_SERVICE)).toBe(s);
+    expect(signature({ ...d, values: { ...d.values, path: '/x' } }, e1, 'fra', FAKE_SERVICE)).not.toBe(s);
+    expect(signature({ ...d, runFrom: ['fra'] }, e1, 'fra', FAKE_SERVICE)).not.toBe(s);
+    expect(signature(d, FAKE_SERVICE.envs[1]!.envId, 'fra', FAKE_SERVICE)).not.toBe(s);
+    const moved = { ...FAKE_SERVICE, envs: FAKE_SERVICE.envs.map((e, i) => (i === 0 ? { ...e, baseUrl: 'https://other.example' } : e)) };
+    expect(signature(d, e1, 'fra', moved)).not.toBe(s);
+    const off = { ...FAKE_SERVICE, envs: FAKE_SERVICE.envs.map((e, i) => (i === 1 ? { ...e, enabled: false } : e)) };
+    expect(signature(d, e1, 'fra', off)).not.toBe(s);
     expect(initialValues('http', ctx)['path']).toBe('/');
   });
 });

@@ -93,11 +93,13 @@ export function HttpFields({ values, headers, errors, secrets, onValue, onHeader
       <section className="chk-section" aria-labelledby="chk-headers">
         <h2 id="chk-headers" className="chk-kicker">{t('secHeaders')}</h2>
         {headers.map((h) => {
-          const error = text(errors[`header:${h.id}`]);
+          const nameError = text(errors[`header:${h.id}:name`]);
+          const valueError = text(errors[`header:${h.id}`]);
+          const looksSecret = h.mode === 'literal' && /^(bearer|basic)\s/i.test(h.value.trim());
           const label = h.name.trim() === '' ? t('removeHeaderUnnamed') : t('removeHeader', { name: h.name.trim() });
           return (
             <div key={h.id} className="chk-header-row">
-              <Field label={t('headerName')} error={error}>
+              <Field label={t('headerName')} error={nameError}>
                 {(c) => <Input {...c} {...NO_AUTOFILL} name={`h-${h.id}`} className="chk-mono" value={h.name} onChange={(e) => { patchHeader(h.id, { name: e.target.value }); }} />}
               </Field>
               <Field label={t('headerMode')}>
@@ -110,7 +112,7 @@ export function HttpFields({ values, headers, errors, secrets, onValue, onHeader
               </Field>
               {h.mode === 'secret' ? (
                 <>
-                  <Field label={t('headerSecret')} hint={secrets.status === 'ready' ? undefined : secrets.status === 'forbidden' ? t('secretsErrorForbidden') : secrets.status === 'loading' ? t('secretsLoading') : t('secretsError')}>
+                  <Field label={t('headerSecret')} error={valueError} hint={secrets.status === 'ready' ? undefined : secrets.status === 'forbidden' ? t('secretsErrorForbidden') : secrets.status === 'loading' ? t('secretsLoading') : t('secretsError')}>
                     {(c) => (
                       <Select {...c} value={h.secret} disabled={secrets.status !== 'ready'} onChange={(e) => { patchHeader(h.id, { secret: e.target.value }); }}>
                         <option value="">{t('secretPick')}</option>
@@ -124,7 +126,7 @@ export function HttpFields({ values, headers, errors, secrets, onValue, onHeader
                   </Field>
                 </>
               ) : (
-                <Field label={t('headerText')} className="chk-header-wide">
+                <Field label={t('headerText')} error={valueError} hint={looksSecret ? t('headerLooksSecret') : undefined} className="chk-header-wide">
                   {(c) => <Input {...c} {...NO_AUTOFILL} className="chk-mono" value={h.value} onChange={(e) => { patchHeader(h.id, { value: e.target.value }); }} />}
                 </Field>
               )}

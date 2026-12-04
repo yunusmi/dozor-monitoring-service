@@ -19,7 +19,7 @@ import { CHECK_KINDS, type CheckKind, type TestOutcome } from './contract';
 import { KindFields, type SecretsState } from './Fields';
 import { HttpFields } from './HttpFields';
 import { messages } from './messages';
-import { build, newDraft, signature, SPECS, testBody, type Draft, type MessageKey } from './model';
+import { build, fieldFromApi, newDraft, signature, SPECS, testBody, type Draft, type Errors, type MessageKey } from './model';
 import { createHttpCheckFormSource, type CheckFormSource } from './source';
 import { TestPanel, type FromOption, type TestState } from './TestPanel';
 import './checks.css';
@@ -52,6 +52,18 @@ const KIND_LABEL: Readonly<Record<CheckKind, MessageKey>> = {
 };
 const REGION_LABEL: Readonly<Record<string, MessageKey>> = { fra: 'regionFra', hel: 'regionHel', msk: 'regionMsk' };
 
+const serviceKey = (orgId: string, serviceId: string): readonly unknown[] => queryKey({ orgId, envId: null }, 'services', 'check-form', serviceId);
+
+/**
+ * Is the outcome of an unsafe request unknown? The same rule as the Idempotency-Key of the app layer (`keyIsSettled`, not exported through
+ * app/public): 5xx, 408, `idempotency_in_progress`, `mayHaveBeenApplied` (an unreadable 2xx is `invalid_response`) and any failure that
+ * is not an API answer (network, timeout) are unknown. Only a definite 4xx answer is a refusal.
+ */
+export function outcomeUnknown(error: unknown): boolean {
+  if (!isApiError(error)) return true;
+  return error.status >= 500 || error.status === 408 || error.code === 'idempotency_in_progress' || error.code === 'invalid_response' || error.mayHaveBeenApplied;
+}
+
 /** A refusal (4xx) is final; only a flaky network or a 5xx is worth one more try of a read. */
 const retryRead = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
@@ -73,7 +85,7 @@ export function CheckFormView({ source, serviceId, now = Date.now }: CheckFormPr
   const allowed = hasRole(company?.role, 'engineer');
 
   const service = useQuery({
-    queryKey: queryKey(scope, 'checks', 'form-service', serviceId),
+    queryKey: serviceKey(orgId, serviceId),
     queryFn: ({ signal }) => source.service(serviceId, signal),
     enabled: allowed,
     retry: retryRead,
@@ -92,10 +104,11 @@ export function CheckFormView({ source, serviceId, now = Date.now }: CheckFormPr
   });
 
   if (!allowed) return <ErrorScreen kind="forbidden" />;
-  if (service.isError && isApiError(service.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
-  if (service.isError && isApiError(service.error, 'not_found')) return <ErrorScreen kind="notFound" />;
-  if (service.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void service.refetch(); }} />;
-  if (service.isPending) return <p role="status" className="chk-quiet chk-page">{t('loading')}</p>;
+  // the blocking screens are for a service that was never read; once there is data, a failed refresh keeps the form (and its draft) and says so
+  if (service.data === undefined && service.isError && isApiError(service.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
+  if (service.data === undefined && service.isError && isApiError(service.error, 'not_found')) return <ErrorScreen kind="notFound" />;
+  if (service.data === undefined && service.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void service.refetch(); }} />;
+  if (service.data === undefined) return <p role="status" className="chk-quiet chk-page">{t('loading')}</p>;
 
   // Q-51 item 6: a member limited to some environments may change a service only when ALL its environments are theirs
   const own = new Set((company?.environments ?? []).map((e) => e.id));
@@ -108,7 +121,7 @@ export function CheckFormView({ source, serviceId, now = Date.now }: CheckFormPr
     retry: () => { void secrets.refetch(); },
   };
   const agentsState: AgentsState = { status: agents.isPending ? 'loading' : agents.isError ? 'error' : 'ready', list: agents.data ?? [] };
-  return <CheckForm source={source} serviceId={serviceId} service={service.data} secrets={secretsState} agents={agentsState} now={now} />;
+  return <CheckForm source={source} serviceId={serviceId} service={service.data} stale={service.isError} secrets={secretsState} agents={agentsState} now={now} />;
 }
 
 interface FormProps {
@@ -118,9 +131,11 @@ interface FormProps {
   readonly secrets: SecretsState;
   readonly agents: AgentsState;
   readonly now: () => number;
+  /** The last refresh of the service failed; the data on screen is the last good one. */
+  readonly stale: boolean;
 }
 
-function CheckForm({ source, serviceId, service, secrets, agents, now }: FormProps) {
+function CheckForm({ source, serviceId, service, secrets, agents, now, stale }: FormProps) {
   const t = messages.useT();
   const { company } = useSession();
   const navigate = useNavigate();
@@ -147,29 +162,34 @@ function CheckForm({ source, serviceId, service, secrets, agents, now }: FormPro
   const [testState, setTestState] = useState<TestState>({ phase: 'idle' });
   const [done, setDone] = useState<Done | null>(null);
   const [saveProblem, setSaveProblem] = useState<MessageKey | null>(null);
+  // fields the SERVER blamed (cleared by any edit)
+  const [serverErrors, setServerErrors] = useState<Errors>({});
 
   const testEnv = draft.envIds.includes(testEnvPick) ? testEnvPick : (draft.envIds[0] ?? '');
   const fromList = draft.runFrom;
   const testFrom = fromList.includes(testFromPick) ? testFromPick : (fromList[0] ?? '');
   const built = useMemo(() => build(draft, service, ctx), [draft, service, ctx]);
-  const sig = signature(draft, testEnv, testFrom);
+  const sig = signature(draft, testEnv, testFrom, service);
   const fresh = done !== null && done.sig === sig;
   const passed = fresh && done.outcome.ok;
   const heartbeat = draft.kind === 'heartbeat';
 
   const mark = (id: string): void => { setTouched((s) => (s.has(id) ? s : new Set(s).add(id))); };
-  const shownErrors = useMemo(() => {
-    if (attempted > 0) return built.errors;
-    return Object.fromEntries(Object.entries(built.errors).filter(([k]) => touched.has(k)));
-  }, [built.errors, touched, attempted]);
+  const shownErrors = useMemo<Errors>(() => {
+    // `_form` is an error that no control can show: it is always visible
+    const mine = attempted > 0 ? built.errors : Object.fromEntries(Object.entries(built.errors).filter(([k]) => touched.has(k) || k === '_form'));
+    return { ...serverErrors, ...mine };
+  }, [built.errors, touched, attempted, serverErrors]);
 
   const onValue = (id: string, v: string): void => {
     mark(id);
     setSaveProblem(null);
+    setServerErrors({});
     setDraft((d) => ({ ...d, values: { ...d.values, [id]: v } }));
   };
   const onKind = (kind: CheckKind): void => {
     setSaveProblem(null);
+    setServerErrors({});
     setTouched(new Set());
     setAttempted(0);
     setDraft((d) => {
@@ -193,7 +213,13 @@ function CheckForm({ source, serviceId, service, secrets, agents, now }: FormPro
   useEffect(() => () => { testAbort.current?.abort(); }, []);
 
   const focusFirstInvalid = (): void => {
-    window.setTimeout(() => { formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(); }, 0);
+    window.setTimeout(() => { formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid="true"]')?.focus(); }, 0);
+  };
+
+  /** The field the server names (when this screen has a control for it) gets the server's refusal. */
+  const blame = (error: { readonly field: string | undefined }): void => {
+    const field = fieldFromApi(draft, error.field);
+    if (field !== null) setServerErrors({ [field]: { key: 'serverRefusedField' } });
   };
 
   const runTest = async (): Promise<void> => {
@@ -218,9 +244,18 @@ function CheckForm({ source, serviceId, service, secrets, agents, now }: FormPro
     } catch (error) {
       if (isAbort(error) || controller.signal.aborted) return;
       setDone(null);
-      const forbidden = isApiError(error, 'forbidden');
-      const rejected = isApiError(error) && error.status >= 400 && error.status < 500 && !forbidden;
-      setTestState({ phase: 'failed', message: forbidden ? 'testErrorForbidden' : rejected ? 'testErrorRejected' : 'testErrorTransport' });
+      let message: MessageKey = 'testErrorTransport';
+      if (isApiError(error) && !outcomeUnknown(error)) {
+        if (error.code === 'forbidden') message = 'testErrorForbidden';
+        else if (error.status === 429) message = 'testErrorRateLimited';
+        else if (error.status === 404) message = 'testErrorNotFound';
+        else {
+          message = 'testErrorRejected';
+          blame(error);
+        }
+      }
+      setTestState({ phase: 'failed', message });
+      focusFirstInvalid();
     }
   };
 
@@ -236,12 +271,18 @@ function CheckForm({ source, serviceId, service, secrets, agents, now }: FormPro
     },
     onError: async (error) => {
       action.settle(error);
-      if (isApiError(error, 'forbidden')) setSaveProblem('saveErrorForbidden');
-      else if (isApiError(error) && error.status >= 400 && error.status < 500 && error.status !== 408 && !error.mayHaveBeenApplied) setSaveProblem('saveErrorRejected');
+      if (outcomeUnknown(error)) {
+        // the check may be saved, so refresh what we know (the checks of the service and the service); the key stays for the retry
+        setSaveProblem('saveErrorUnknown');
+        await Promise.all([
+          client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && q.queryKey[3] === 'checks' }),
+          client.invalidateQueries({ queryKey: serviceKey(orgId, serviceId) }),
+        ]);
+      } else if (isApiError(error, 'forbidden')) setSaveProblem('saveErrorForbidden');
       else {
-        // the outcome is unknown: the check may be saved, so look at the server's list; the key stays for the retry
-        setSaveProblem(isApiError(error) || error instanceof Error ? 'saveErrorUnknown' : 'saveErrorOther');
-        await client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && q.queryKey[3] === 'checks' });
+        setSaveProblem('saveErrorRejected');
+        if (isApiError(error)) blame(error);
+        focusFirstInvalid();
       }
     },
   });
@@ -275,6 +316,7 @@ function CheckForm({ source, serviceId, service, secrets, agents, now }: FormPro
         <span className="chk-sub">{t('headingFor', { name: service.name })}</span>
       </div>
 
+      {stale && <p className="chk-warn" role="status">{t('serviceStale')}</p>}
       {envs.length === 0 ? (
         <p className="chk-quiet" role="note">{t('noEnvs')}</p>
       ) : (
@@ -312,7 +354,7 @@ function CheckForm({ source, serviceId, service, secrets, agents, now }: FormPro
                 errors={shownErrors}
                 secrets={secrets}
                 onValue={onValue}
-                onHeaders={(rows) => { mark('headers'); setDraft((d) => ({ ...d, headers: rows })); }}
+                onHeaders={(rows) => { mark('headers'); setServerErrors({}); setDraft((d) => ({ ...d, headers: rows })); }}
                 newId={() => { idCounter.current += 1; return `h${String(idCounter.current)}`; }}
               />
             ) : (
@@ -328,8 +370,14 @@ function CheckForm({ source, serviceId, service, secrets, agents, now }: FormPro
               envs={envs}
               agents={agents}
               onValue={onValue}
-              onRunFrom={(next) => { mark('runFrom'); setDraft((d) => ({ ...d, runFrom: next })); }}
-              onEnvIds={(next) => { mark('envIds'); setDraft((d) => ({ ...d, envIds: next })); }}
+              onRunFrom={(next) => { mark('runFrom'); setServerErrors({}); setDraft((d) => ({ ...d, runFrom: next })); }}
+              onEnvIds={(next) => {
+                mark('envIds');
+                setServerErrors({});
+                // an agent that serves none of the chosen environments is no longer offered, so it is no longer chosen
+                const serving = (id: string): boolean => !id.startsWith('agent:') || agents.status !== 'ready' || agents.list.some((a) => `agent:${a.id}` === id && a.envIds.some((e) => next.includes(e)));
+                setDraft((d) => ({ ...d, envIds: next, runFrom: d.runFrom.filter(serving) }));
+              }}
             />
             {shownErrors['_form'] !== undefined && <p className="chk-failure" role="alert">{t(shownErrors['_form'].key)}</p>}
           </form>

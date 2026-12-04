@@ -12,6 +12,8 @@ import {
 import {
   DNS_TYPES,
   HTTP_CHECK_METHODS,
+  MAX_INTERVAL_S,
+  MIN_INTERVAL_S,
   KAFKA_SASL,
   SENSITIVE_HEADERS,
   createBodyIsValid,
@@ -37,8 +39,8 @@ const HTTP_RULES: HttpRules = { statusForms: 'single_list_class', looseTextEqual
 /** Open product question Q-35: the DST policy is not stored with a check yet. It is used only to see that a schedule can fire at all. */
 const DST_FOR_VALIDATION = { overlap: 'both', gap: 'shift' } as const;
 
-export const MIN_INTERVAL_S = 30;
-export const MAX_INTERVAL_S = 86_400;
+export { MIN_INTERVAL_S, MAX_INTERVAL_S };
+/** The contract's `TimeoutMs` (packages/contracts checks) is a schema, not an exported number: keep this equal to its `.max()`. */
 export const MAX_TIMEOUT_MS = 600_000;
 export const DEFAULT_COMMON = { interval: '30', timeout: '5000', severity: 'critical' } as const;
 export const SEVERITIES = ['critical', 'warning'] as const;
@@ -89,6 +91,8 @@ export interface FieldDef {
   readonly when?: (v: Values) => boolean;
   /** Not copied to the config by the generic collector (the kind assembles it). */
   readonly virtual?: boolean;
+  /** A boolean the contract requires even when `when` hides it: it is sent as `false` (nothing is verified without SSL). */
+  readonly falseWhenHidden?: boolean;
 }
 
 const on = (v: Values, id: string): boolean => v[id] === '1';
@@ -147,7 +151,7 @@ export const SPECS: Readonly<Record<CheckKind, KindSpec>> = {
       text('user', 'fUser', { required: true }),
       secret('password', 'fPassword', 'password', { required: true, wide: true }),
       bool('ssl', 'fSsl', { def: '1' }),
-      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'ssl') }),
+      bool('reject_unauthorized', 'fVerify', { def: '1', when: (v) => on(v, 'ssl'), falseWhenHidden: true }),
       secret('ca', 'fCa', 'ca_cert', { wide: true, hint: 'hCa', when: (v) => on(v, 'ssl') }),
     ],
     agentHint: true,
@@ -310,7 +314,10 @@ function readInt(def: FieldDef, raw: string, errors: Record<string, Problem>): n
 function collect(kind: CheckKind, v: Values, errors: Record<string, Problem>): Config {
   const config: Config = {};
   for (const def of SPECS[kind].fields) {
-    if (def.when !== undefined && !def.when(v)) continue;
+    if (def.when !== undefined && !def.when(v)) {
+      if (def.falseWhenHidden === true) config[def.id] = false;
+      continue;
+    }
     const raw = trim(v, def.id);
     let value: unknown;
     if (def.type === 'bool') value = on(v, def.id);
@@ -384,7 +391,7 @@ function buildHeaders(rows: readonly HeaderRow[], errors: Record<string, Problem
     const k = row.name.trim();
     const key = `header:${row.id}`;
     if (k === '') {
-      errors[key] = problem('headerNameRequired');
+      errors[`${key}:name`] = problem('headerNameRequired');
     } else if (row.mode === 'secret') {
       if (row.secret.trim() === '') errors[key] = problem('secretRequired');
       else out.push({ k, secret: row.secret.trim(), ...(row.prefix === '' ? {} : { prefix: row.prefix }) });
@@ -445,6 +452,36 @@ const OWN_FIELD: Readonly<Record<string, string>> = {
 };
 const HTTP_EXPECT_FIELD: Readonly<Record<string, string>> = { status: 'status', json_path: 'jsonPath', equals: 'jsonEquals', max_ms: 'maxMs' };
 
+
+/** Fields that are on the screen for this draft (an error on any other field is not at a control: it goes to the form). */
+function renderedFields(draft: Draft): ReadonlySet<string> {
+  const own = ['severity', 'envIds', ...(draft.kind === 'heartbeat' ? [] : ['interval', 'timeout', 'runFrom'])];
+  const kind = draft.kind === 'http'
+    ? ['method', 'path', 'status', 'jsonPath', 'jsonEquals', 'maxMs', ...draft.headers.flatMap((h) => [`header:${h.id}`, `header:${h.id}:name`])]
+    : SPECS[draft.kind].fields.filter((f) => f.when === undefined || f.when(draft.values)).map((f) => f.id);
+  return new Set([...own, ...kind]);
+}
+
+/** The field of the screen a path of the contract (`config.port`, `interval_s`) names, or undefined when no control shows it. */
+function fieldOfPath(draft: Draft, path: readonly (string | number)[]): string | undefined {
+  let field: string | undefined;
+  if (path[0] === 'config') {
+    const key = String(path[1] ?? '');
+    if (key === 'expect') field = HTTP_EXPECT_FIELD[String(path[2] ?? '')];
+    else if (key === 'headers') {
+      const id = draft.headers[Number(path[2])]?.id;
+      field = id === undefined ? undefined : path[3] === 'k' ? `header:${id}:name` : `header:${id}`;
+    } else field = key;
+  } else field = OWN_FIELD[String(path[0] ?? '')];
+  return field !== undefined && renderedFields(draft).has(field) ? field : undefined;
+}
+
+/** A field name the SERVER blames (`config.path`, `interval_s`, `config.expect.status`) as a field of this screen, or null. */
+export function fieldFromApi(draft: Draft, name: string | undefined): string | null {
+  if (name === undefined || name === '') return null;
+  return fieldOfPath(draft, name.split('.')) ?? null;
+}
+
 export interface Built {
   /** The body to POST, or null while anything is wrong. */
   readonly body: CreateBody | null;
@@ -487,14 +524,10 @@ export function build(draft: Draft, service: ServiceInfo | null, ctx: BuildConte
   else body['env_ids'] = draft.envIds.length === all.length && all.every((id) => draft.envIds.includes(id)) ? null : [...draft.envIds];
 
   if (Object.keys(errors).length === 0 && !createBodyIsValid(body)) {
-    // the contract refused what core let through: show it at the field when it is known, otherwise on the form
+    // the contract refused what core let through: show it at the field when that field is on the screen, otherwise on the form
     const path = firstIssuePath(body) ?? [];
-    let field: string | undefined;
-    if (path[0] === 'config') {
-      const key = String(path[1] ?? '');
-      field = key === 'expect' ? HTTP_EXPECT_FIELD[String(path[2] ?? '')] : key === 'headers' ? `header:${draft.headers[Number(path[2])]?.id ?? ''}` : key;
-    } else field = OWN_FIELD[String(path[0] ?? '')];
-    errors[field ?? '_form'] = problem(field === undefined ? 'formInvalid' : 'fieldInvalid');
+    const field = fieldOfPath(draft, path);
+    errors[field ?? '_form'] = field === undefined ? problem('formInvalidField', { field: path.map(String).join('.') }) : problem('fieldInvalid');
   }
   return { body: Object.keys(errors).length === 0 ? (body as CreateBody) : null, errors, config };
 }
@@ -507,8 +540,10 @@ export function testBody(body: CreateBody, envId: string, from: string): unknown
 }
 
 /** Everything that decides what a test proved: any edit changes it, so any edit resets the test. */
-export function signature(draft: Draft, envId: string, from: string): string {
-  return JSON.stringify([draft.kind, draft.values, draft.headers, draft.runFrom, draft.envIds, envId, from]);
+export function signature(draft: Draft, envId: string, from: string, service: ServiceInfo | null): string {
+  const enabled = (service?.envs ?? []).filter((e) => e.enabled).map((e) => e.envId);
+  const base = service?.envs.find((e) => e.envId === envId)?.baseUrl ?? null;
+  return JSON.stringify([draft.kind, draft.values, draft.headers, draft.runFrom, draft.envIds, envId, from, base, enabled]);
 }
 
 export const newHeader = (id: string): HeaderRow => ({ id, name: '', mode: 'secret', value: '', secret: '', prefix: '' });

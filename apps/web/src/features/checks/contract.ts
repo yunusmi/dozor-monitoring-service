@@ -1,11 +1,11 @@
 // The only file of this feature that imports @dozor/contracts (checks, services, agents, secrets, common). Everything else imports from here.
 import { toClient, list, CLOUD_REGIONS, CHECK_KINDS } from '@dozor/contracts/common';
-import { Check, CreateCheckRequest, TestCheckRequest, TestCheckResponse, SENSITIVE_HEADERS, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS } from '@dozor/contracts/checks';
+import { Check, CreateCheckRequest, TestCheckRequest, TestCheckResponse, SENSITIVE_HEADERS, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS, MIN_INTERVAL_S, MAX_INTERVAL_S } from '@dozor/contracts/checks';
 import { Agent } from '@dozor/contracts/agents';
 import { Secret, SECRET_TYPES } from '@dozor/contracts/secrets';
 import { Service } from '@dozor/contracts/services';
 
-export { CLOUD_REGIONS, CHECK_KINDS, SECRET_TYPES, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS, SENSITIVE_HEADERS };
+export { CLOUD_REGIONS, CHECK_KINDS, SECRET_TYPES, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS, SENSITIVE_HEADERS, MIN_INTERVAL_S, MAX_INTERVAL_S };
 
 const CLIENT_SERVICE = toClient(Service);
 const CLIENT_AGENTS = toClient(list(Agent, 1000));

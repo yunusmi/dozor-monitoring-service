@@ -75,13 +75,13 @@ export function CommonFields({ values, errors, heartbeat, runFrom, envIds, envs,
       </div>
 
       {!heartbeat && (
-        <fieldset className="chk-set" aria-describedby={runError === undefined ? undefined : 'chk-run-error'}>
+        <fieldset className="chk-set" tabIndex={-1} data-invalid={runError === undefined ? undefined : 'true'} aria-describedby={runError === undefined ? undefined : 'chk-run-error'}>
           <legend>{t('fRunFrom')}</legend>
           <div className="chk-checks">
             {CLOUD_REGIONS.map((r) => (
               <Checkbox key={r} label={t(REGION_LABEL[r])} checked={runFrom.includes(r)} onChange={(e) => { onRunFrom(toggle(runFrom, r, e.target.checked)); }} />
             ))}
-            {agents.list.map((a) => {
+            {agents.list.filter((a) => a.envIds.some((id) => envIds.includes(id))).map((a) => {
               const id = `agent:${a.id}`;
               return <Checkbox key={id} label={t(a.online ? 'agentName' : 'agentOffline', { name: a.name })} checked={runFrom.includes(id)} onChange={(e) => { onRunFrom(toggle(runFrom, id, e.target.checked)); }} />;
             })}
@@ -92,7 +92,7 @@ export function CommonFields({ values, errors, heartbeat, runFrom, envIds, envs,
         </fieldset>
       )}
 
-      <fieldset className="chk-set" aria-describedby={envError === undefined ? undefined : 'chk-env-error'}>
+      <fieldset className="chk-set" tabIndex={-1} data-invalid={envError === undefined ? undefined : 'true'} aria-describedby={envError === undefined ? undefined : 'chk-env-error'}>
         <legend>{t('fEnvs')}</legend>
         <div className="chk-checks">
           {envs.map((e) => (

@@ -489,6 +489,11 @@
       "id": "Q-87",
       "status": "open",
       "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check. Also (T-166 review): may POST /checks/test send a secret value to a host that no saved check uses (today: allowed for engineers who may save the check, audited as checks.test)? Interim test run timeout cap lowered to 10 s until probes run outside the transaction (T-202)."
+    },
+    {
+      "id": "Q-88",
+      "status": "open",
+      "text": "Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows \"link expired, request a new one\" and never sends the query token. Accept, or honour them once?"
     }
   ],
   "tasks": [
@@ -5977,7 +5982,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reset page reads #token and strips it from history",
         "old ?token links still work once or show expired, per DECISIONS",
@@ -7169,6 +7174,66 @@
         "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
         "Dozor's own public and load-balancer addresses are refused",
         "configuration documented for deploy"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-204",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-158",
+        "T-164"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**",
+        "apps/web/src/features/auth/InviteAcceptPage.tsx",
+        "apps/web/src/features/auth/auth.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the invite token never appears in a query string, Referer or server log",
+        "old ?token invite links handled like reset links (Q-88)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-205",
+      "phase": 1,
+      "priority": "P2",
+      "title": "verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-162",
+        "T-164"
+      ],
+      "owns": [
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/auth/**",
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "SessionResponse of verify-email carries password_kept (or equivalent) without revealing anything to a caller who did not prove the code",
+        "the web shows the set-a-new-password notice from it",
+        "endpoint table row reviewed",
+        "tests"
       ],
       "evidence": [],
       "review": null,

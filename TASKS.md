@@ -15,6 +15,8 @@
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⚙️ CONFIGURED | round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents) |  |
 | T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | ⬜ TODO |  |  |
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
+| T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | ⬜ TODO |  |  |
+| T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⬜ TODO |  |  |
 
 ## Phase 1 — Harness and preparation
 
@@ -63,7 +65,7 @@
 | T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | ⚙️ CONFIGURED | review ACCEPT (a7384d31d1bdfa1d0); merged 1a0de76; environments 71/71 in review run |  |
 | T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a1fbd2bc1be096006) + follow-ups 68a62b0; merged 1c17425; api 73/73 and build OK on main |  |
 | T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025, T-147, T-151 | ⚙️ CONFIGURED | review ACCEPT (a9c8ef8da942e8156); merged; after main merge contracts 253/253, api 272/272, web typecheck clean; integration 96/96 on t251/t252 (implementer); check-diff OK 34 files; follow-ups T-165… |  |
-| T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
+| T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | 🟡 IN_PROGRESS |  |  |
 | T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025, T-151 | 🟡 IN_PROGRESS |  |  |
 | T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a99049d4344305aea); merged 478e137; check-diff OK 13 files; api 72/72, integration 26/26, gate green |  |
 | T-152 | Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts | backend | T-151, T-023, T-150, T-146 | ⬜ TODO |  |  |
@@ -71,7 +73,7 @@
 | T-154 | Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080) | backend | T-080, T-023 | ⬜ TODO |  |  |
 | T-155 | Crypto: password test refuses digits from the worktree path in the stack (found during T-124) | backend |  | ⚙️ CONFIGURED | review ACCEPT (a50ae51b0fccfa33a); merged 0a29c46; crypto 1430/1430 on main |  |
 | T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | ⚙️ CONFIGURED | review ACCEPT (acb443606f07b3581); merged 57a0da8; policies + contracts-boundary 49/49 after main merge, web tsc clean; check-diff OK 9 files |  |
-| T-157 | Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124) | backend | T-023, T-124 | ⬜ TODO |  |  |
+| T-157 | Escalation policy version starts at 1 in the database and at 0 in the contract: align (found during T-124) | backend | T-023, T-124 | 🟡 IN_PROGRESS |  |  |
 | T-158 | Orgs follow-ups (found during T-031): invite list/resend/revoke, invite teams, accept route, invite mail, leave for limited members | backend | T-031, T-030, T-147, T-056, T-151 | ⬜ TODO |  |  |
 | T-159 | Secrets follow-ups (found during T-033): checkers export the header rule, contract ca_expires_at, secret_values not_after, used_by column decision | backend | T-033 | 🟡 IN_PROGRESS |  |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⚙️ CONFIGURED | security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files |  |
@@ -83,7 +85,7 @@
 | T-165 | Tokens: implement Authenticator.reread, fix the token/membership lock order, drop route-level actions (found during T-144) | backend | T-144 | 🔍 IN_REVIEW |  |  |
 | T-168 | Web: move helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, list error state) into app/public or a shared helper (found during T-076 review, left by T-125) | frontend | T-125 | ⬜ TODO |  |  |
 | T-169 | secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159) | backend | T-023, T-159 | ⬜ TODO |  |  |
-| T-170 | Database: the extension meta-test nested-run timeout is configurable (DOZOR_IT_NESTED_TIMEOUT_MS) and the final gate reruns it on a quiet machine (found during T-023) | backend | T-023 | ⬜ TODO |  |  |
+| T-170 | Database: the extension meta-test nested-run timeout is configurable (DOZOR_IT_NESTED_TIMEOUT_MS) and the final gate reruns it on a quiet machine (found during T-023) | backend | T-023 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -110,7 +112,7 @@
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, overview (checks split to T-166, web wiring to T-167) | backend | T-025, T-016, T-034, T-033, T-017, T-147, T-144 | 🟡 IN_PROGRESS |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | ⚙️ CONFIGURED | review round 2 ACCEPT (a9b417fbb2eb350a3) at f48d6a6, notes a/c done in 3b5a29a; merged 6df08e9; api 253/253, tc clean after main merge; integration 20/20 on t033; check-diff OK 11 files |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
-| T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
+| T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172) | backend | T-023, T-034, T-028, T-033, T-008 | 🟡 IN_PROGRESS |  |  |
 | T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp … |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |

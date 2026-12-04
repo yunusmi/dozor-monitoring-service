@@ -1718,7 +1718,7 @@
       "id": "T-035",
       "phase": 2,
       "priority": "P0",
-      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer",
+      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172)",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -1729,29 +1729,22 @@
         "T-008"
       ],
       "owns": [
-        "apps/worker/src/app/**",
-        "apps/worker/src/scheduler/**",
-        "apps/worker/src/checks/**"
+        "apps/worker/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
         "results land in check_results with location",
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
-        "a message redelivered or delivered twice does not run a check or write a result twice",
-        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
-        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
-        "the screens of T-038 (built against a fake) work against the real endpoints",
-        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
-        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
+        "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:53:56.526Z"
     },
     {
       "id": "T-036",
@@ -5325,7 +5318,7 @@
         "packages/database/README.md",
         "apps/api/src/app/pagination.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "@dozor/database re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",
@@ -5335,8 +5328,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:01.080Z"
     },
     {
       "id": "T-146",
@@ -5613,7 +5606,7 @@
         "packages/contracts/src/policies/**",
         "packages/core/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "T-023 already stores repeat_pause_min (0..1440, default 15) and version (>=1, default 1); the contract Policy.version (min 0) and core follow the database (min 1), or a reasoned alternative is recorded in DECISIONS",
         "tests in contracts and core"
@@ -5622,8 +5615,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:05.942Z"
     },
     {
       "id": "T-158",
@@ -5997,7 +5990,8 @@
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "blocked by Q-46 (X-Dozor-Org header) until answered"
+        "blocked by Q-46 (X-Dozor-Org header) until answered",
+        "the screens of T-038 (built against a fake) work against the real endpoints"
       ]
     },
     {
@@ -6078,7 +6072,7 @@
       "owns": [
         "packages/database/src/client/integration/extension.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "timeout from env with the current default",
         "README note",
@@ -6088,8 +6082,46 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:15.168Z"
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-171",
+      "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-035"
+      ],
+      "owns": [
+        "apps/worker/src/checks/**"
+      ],
+      "acceptance": [
+        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
+        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
+        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
+      ]
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-172",
+      "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-035",
+        "T-056"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "acceptance": [
+        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
+        "tests with malformed and mixed-case messages"
+      ]
     }
   ]
 }

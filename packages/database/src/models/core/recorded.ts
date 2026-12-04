@@ -186,7 +186,7 @@ export const recorded: Recorded = {
   },
   "functions": {
     "public.check_check_refs()": "07856de27e64f7a254b471128f8aec11b90c6e429b513c6ece6aa4d532041627",
-    "public.check_env_refs()": "108ff18fe61d1cbe8be154644750d0644f43c4e15fdd875548314ade5908ce70",
+    "public.check_env_refs()": "ad67420f54c5877d78cf49a4612e6d976a228b752ae7123deb45cb61131ea3e0",
     "public.check_secret_refs()": "7a46af7544a39497135efa504827ca168ed666b0290eba5578727cef7e3f77c7",
     "public.check_service_env_address()": "0bf9e5512e9bc4d6d130fe839cb07181c648fa4bca7787c37f216c19fbc9c054",
     "public.touch_updated_at()": "37fd96382d9b90058484b01ab838e8abfcb66717075a1a0d8400cac7632f06ca"
@@ -215,5 +215,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0001-02-company.cjs": "1c64871d8f809fb030e92227f79813894d31762c366d30bf1025963e66c3d6cf",
   "0001-03-services.cjs": "c4c036cf30db9814a5c3e2bc24ce1a3fdd14f9f7291421039bade1e0cd11e530",
   "0001-04-idempotency.cjs": "92e23e90c54419a65bff4e81f9db88ae0a11ec20651a1f4d78fbb3d7078757ce",
-  "0003-03-secret-values-not-after.cjs": "ef4ee65325f3007adbbced986cd933034d0378ab05b33706627bc207720df689"
+  "0003-03-secret-values-not-after.cjs": "ef4ee65325f3007adbbced986cd933034d0378ab05b33706627bc207720df689",
+  "0003-04-archived-env-scopes.cjs": "d17a3c417672334f32a022fa18669a27cf16ab2cee2ccd6a294e6120d148ac79"
 };

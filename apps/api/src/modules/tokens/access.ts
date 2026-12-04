@@ -5,8 +5,8 @@
 //   const access = await loadTokenAccess(ctx.tenant!, ctx.principal, 'share');
 //   if (!tokenCanChange(access.token, 'deploys:write', 'deploys.mark', ctx.now.getTime(), change, companyEnvIds, access.creator)) ...
 import { type MemberRecord, type TokenSubject, tokenRights, type TokenRights } from '@dozor/core/config';
-import type { TenantScope } from '@dozor/database/client';
-import { loadMember, type RowLock, toEnvScope } from '@dozor/database/models/core';
+import { Op, type TenantScope } from '@dozor/database/client';
+import { type EnvScope, loadMember, type RowLock, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, type ApiModels, type Principal } from '../../app/index.ts';
 
 export interface TokenAccess {
@@ -51,13 +51,33 @@ export async function readTokenAccess(scope: Scope, tokenId: string, lock: RowLo
     // no creator, so the lock order stays safe if the grant ever widens.
     if (row.createdBy !== before) creator = null;
   }
+  const archived = await archivedEnvIds(scope);
   return {
     tokenId: row.id,
-    token: { scopes: [...row.scopes], envScope: toEnvScope(row), expiresAt: row.expiresAt === null ? null : row.expiresAt.getTime() },
-    creator: creator === null ? null : { role: creator.role, envScope: creator.envScope },
+    token: { scopes: [...row.scopes], envScope: withoutArchived(toEnvScope(row), archived), expiresAt: row.expiresAt === null ? null : row.expiresAt.getTime() },
+    creator: creator === null ? null : { role: creator.role, envScope: withoutArchived(creator.envScope, archived) },
     expiresAt: row.expiresAt,
     lastUsedAt: row.lastUsedAt,
   };
+}
+
+/**
+ * The archived environments of the company (Q-65, T-177). Read without a lock: an archive that commits after this read is ordered after
+ * the request, as for every other reader. Lower case, as ids are compared everywhere.
+ */
+export async function archivedEnvIds(scope: Scope): Promise<ReadonlySet<string>> {
+  const rows = await scope.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: { [Op.ne]: null } }, transaction: scope.transaction });
+  return new Set(rows.map((row) => row.id.toLowerCase()));
+}
+
+/**
+ * A stored scope without its archived environments: they grant nothing while archived and are back after a restore (the row keeps them
+ * until the janitor of the worker strips them after 30 days). Only ever narrows: null (every environment) stays null, and a list that
+ * named only archived environments becomes empty, which grants nothing (never every environment).
+ */
+export function withoutArchived(envScope: EnvScope, archived: ReadonlySet<string>): EnvScope {
+  if (envScope === null || archived.size === 0) return envScope;
+  return envScope.filter((id) => !archived.has(id.toLowerCase()));
 }
 
 /** What the token may do now: the intersection of what it was issued with and the current rights of its creator (core). */

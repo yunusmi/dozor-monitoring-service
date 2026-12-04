@@ -6208,7 +6208,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/api/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "only 429 rate_limited is retried, once, honoring Retry-After",
         "the same Idempotency-Key",
@@ -6216,7 +6216,9 @@
         "keyIsSettled semantics unchanged",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a233b5223c98e0a4d); after main merge web api 126/126, tsc 0; check-diff OK 2 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,

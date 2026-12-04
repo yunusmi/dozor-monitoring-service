@@ -112,7 +112,7 @@
 | T-196 | Incident events use the engine clock: dozor_app INSERT grant on incident_events.at (found during the T-050 review M4) | backend | T-050 | ⬜ TODO |  |  |
 | T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⬜ TODO |  |  |
 | T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
-| T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | 🔍 IN_REVIEW |  |  |
+| T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | 🟡 IN_PROGRESS |  |  |
 | T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | 🟡 IN_PROGRESS |  |  |
 | T-201 | Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-… | backend | T-166 | ⬜ TODO |  |  |
 | T-202 | Network probes outside the request transaction (found during the T-086 review): foundation helper runs step 1 (stamp, commit), the probe, then step 2 (write outcome if the row still exists); used by … | backend | T-086, T-166 | ⬜ TODO |  |  |
@@ -126,6 +126,7 @@
 | T-210 | Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close | backend | T-051, T-191 | ⬜ TODO |  |  |
 | T-211 | Per-endpoint body limits (found during the T-074 review): routes without a body refuse any body before buffering (no 1 MiB read), heartbeat pings accept form-urlencoded or no content type so curl -d … | backend | T-074 | ⬜ TODO |  |  |
 | T-212 | Notification payload carries the decision instant and plan base (found during the T-051 review): the resolver resolves on-call at the decision at, not at the outbox created_at | backend | T-051, T-052 | ⬜ TODO |  |  |
+| T-213 | Unverified domain limits on services changes and domain removal (found during T-199): a base_url moved to an unconfirmed host, an environment enabled or a check scope widened, or a confirmed domain d… | backend | T-199, T-200 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

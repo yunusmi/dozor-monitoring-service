@@ -7108,16 +7108,16 @@
       "owns": [
         "apps/api/src/modules/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",
         "integration test"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (sonnet): CHANGES_REQUESTED - M1 SSL auto-check on update judged without the company lock and on severity-only edits; m2 services changes and domain removal bypass the limits (T-213); m3 reachChanged by JSON string; m4 company lock before authorization; m5 test gaps",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:38:16.472Z"
     },
@@ -7487,6 +7487,35 @@
         "near an on-call handoff the person paged is the one on call at the decision instant",
         "payload carries at and planBase",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-213",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Unverified domain limits on services changes and domain removal (found during T-199): a base_url moved to an unconfirmed host, an environment enabled or a check scope widened, or a confirmed domain deleted re-judges the affected cloud checks",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-199",
+        "T-200"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/**",
+        "apps/api/src/modules/domains/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a services change that moves checks onto unconfirmed hosts is refused (or the checks are paused, per Q-06) with the same errors as checks",
+        "deleting a confirmed domain re-judges",
+        "company lock order kept",
+        "integration tests"
       ],
       "evidence": [],
       "review": null,

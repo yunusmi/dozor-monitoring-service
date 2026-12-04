@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 
 const owner = snapshotWithRole('owner');
-const SECRET_KEY = ['dozor', 'c-acme', 'all', 'team', 'secret'];
+const SECRET_KEY = ['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'team', 'secret'];
 
 function recordDom(): { texts: string[]; stop: () => void } {
   const texts: string[] = [];
@@ -55,9 +55,9 @@ describe('a probe and the scope of the tab', () => {
   it('this tab stays on its environment when another tab stored another choice', async () => {
     const { app } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
     await screen.findByRole('heading', { level: 1 });
-    act(() => { app.services.session.select('c-acme', 'e-stage'); });
+    act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b2'); });
     // another tab chooses another company, in the storage they share
-    localStorage.setItem(SCOPE_STORAGE_KEY, JSON.stringify({ companyId: 'c-padel', envId: null }));
+    localStorage.setItem(SCOPE_STORAGE_KEY, JSON.stringify({ companyId: '00000000-0000-4000-8000-0000000000a2', envId: null }));
     await act(async () => { await app.services.session.load(); });
     expect(screen.getByRole('button', { name: /Acme, staging/ })).toBeTruthy();
     expect(app.router.state.location.pathname).toBe('/incidents');
@@ -155,9 +155,9 @@ describe('survivable failures around the session', () => {
     try {
       const { app } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner }, boot: { createChannel: () => { throw new Error('no channel here'); } } });
       await screen.findByRole('heading', { level: 1 });
-      app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'x'], 1);
+      app.queryClient.setQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'x'], 1);
       act(() => { app.services.session.markSignedOut(); });
-      await waitFor(() => { expect(app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'x'])).toBeUndefined(); });
+      await waitFor(() => { expect(app.queryClient.getQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'x'])).toBeUndefined(); });
       expect(reported.some((e) => e instanceof Error && e.message === 'no channel here')).toBe(true);
     } finally {
       setErrorSink(previous);
@@ -174,7 +174,7 @@ describe('a switch whose navigation fails', () => {
       const { app } = await renderApp({ width: 1440, path: '/incidents/INC-A', fake: { snapshot: owner } });
       expect((await screen.findByTestId('entity')).textContent).toBe('INC-A');
       const spy = vi.spyOn(app.router, 'navigate').mockRejectedValueOnce(new Error('chunk failed'));
-      act(() => { app.services.session.select('c-padel', null); });
+      act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
       expect(await screen.findByText('Что-то пошло не так')).toBeTruthy();
       expect(screen.queryByTestId('entity')).toBeNull();
       spy.mockRestore();

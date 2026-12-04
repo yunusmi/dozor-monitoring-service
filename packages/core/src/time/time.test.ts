@@ -43,7 +43,7 @@ test('zoneFormatter: only ASCII names, the Kelvin sign is not a k even when the 
 test('zoneFormatter: the cache is bounded (LRU, 128) and results stay correct across evictions', () => {
   const zones = Intl.supportedValuesOf('timeZone');
   assert.ok(zones.length > 200);
-  // what the offsets are before any eviction: the oracle of the last loop
+  // the offsets of the first 300 zones (more than the cache holds, so it evicts while they are computed): the oracle of the last loop
   const summer = Date.UTC(2025, 6, 15, 12);
   const before = zones.slice(0, 300).map((z) => zoneOffsetMs(summer, z));
   const Original = Intl.DateTimeFormat;

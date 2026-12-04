@@ -235,7 +235,7 @@ describe('a member who created tokens (acceptance 3)', () => {
     click(within(dialog).getByRole('checkbox', { name: 'staging' }));
     expect(await within(dialog).findByText('Потеряют права 2 токена участника')).toBeTruthy();
     click(within(dialog).getByRole('button', { name: 'Сузить всё равно' }));
-    await waitFor(() => { expect(source.members.find((m) => m.user_id === 'u-anya')?.env_scope).toEqual(['e-prod']); });
+    await waitFor(() => { expect(source.members.find((m) => m.user_id === 'u-anya')?.env_scope).toEqual(['00000000-0000-4000-8000-0000000000b1']); });
   });
 
   it('warns before removing and says how many when the list is long', async () => {
@@ -309,7 +309,7 @@ describe('T2 invites', () => {
     click(send);
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     const created = source.invites.find((i) => i.email === 'new@padelapp.club');
-    expect(created).toMatchObject({ role: 'viewer', env_scope: ['e-prod'] });
+    expect(created).toMatchObject({ role: 'viewer', env_scope: ['00000000-0000-4000-8000-0000000000b1'] });
     expect(await screen.findByText('Приглашение отправлено: new@padelapp.club')).toBeTruthy();
     expect(await screen.findByText('new@padelapp.club')).toBeTruthy();
     expect(document.activeElement).toBe(trigger);

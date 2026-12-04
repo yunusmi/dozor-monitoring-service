@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
-import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { PREVIEW_ROWS, selectionFingerprint } from './CopyDialog';
-import { createFakeEnvironmentsSource, SAMPLE_ENVIRONMENTS, type FakeOptions } from './fake';
+import { restoreDeadline } from './ArchiveSection';
+import { createFakeEnvironmentsSource, SAMPLE_ARCHIVED, SAMPLE_ENVIRONMENTS, type FakeOptions } from './fake';
 import { renderEnvironments, type Member } from './harness.test-utils';
 import { cleanName, keyProblem, nameProblem, normalizeName, rightsOf, rulePatternProblem, suggestKey } from './names';
-import { readServerProblem } from './useEnvironments';
+import { readInUse, readServerProblem } from './useEnvironments';
 import { createHttpEnvironmentsSource, parseEnvironmentList } from './source';
 
 afterEach(() => {
@@ -105,7 +106,7 @@ describe('the list and its three states', () => {
     await open({ role: 'owner', locale: 'en' });
     expect(screen.getAllByText('11 services').length).toBe(2);
     expect(screen.getByRole('button', { name: 'New environment' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Delete environment staging' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Archive environment staging' })).toBeTruthy();
   });
 
   it('the feature adds its route', async () => {
@@ -130,7 +131,7 @@ describe('roles and environment scope: deny by default', () => {
   it.each(['viewer', 'engineer'])('%s sees the list and no way to change it', async (role) => {
     await open({ role });
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
-    for (const name of [/Новое окружение/, /Копировать/, /Переименовать/, /Удалить/]) expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of [/Новое окружение/, /Копировать/, /Переименовать/, /Архивировать/]) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(screen.getByText(/Вам они доступны для просмотра/)).toBeTruthy();
   });
 
@@ -149,7 +150,7 @@ describe('roles and environment scope: deny by default', () => {
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(1);
     expect(items[0]?.textContent).toContain('development');
-    expect(screen.queryByRole('button', { name: /Новое окружение|Копировать|Переименовать|Удалить/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Новое окружение|Копировать|Переименовать|Архивировать/ })).toBeNull();
     expect(screen.getByText('Вам доступны только ваши окружения.')).toBeTruthy();
   });
 
@@ -158,8 +159,8 @@ describe('roles and environment scope: deny by default', () => {
     expect(screen.getByRole('button', { name: 'Новое окружение' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Копировать окружение production' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Переименовать окружение production' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Удалить окружение production' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Удалить окружение staging' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Архивировать окружение production' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Архивировать окружение staging' })).toBeTruthy();
   });
 });
 
@@ -244,21 +245,20 @@ describe('unique names', () => {
 describe('delete confirmation', () => {
   it('asks first, says what is lost, and only the confirm button deletes', async () => {
     const { source } = await open();
-    const opener = screen.getByRole('button', { name: 'Удалить окружение staging' });
+    const opener = screen.getByRole('button', { name: 'Архивировать окружение staging' });
     opener.focus();
     fireEvent.click(opener);
-    const dialog = await screen.findByRole('alertdialog', { name: 'Удалить окружение «staging»?' });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Архивировать окружение «staging»?' });
     expect(source.calls.removes).toEqual([]);
     const text = dialog.textContent ?? '';
-    expect(text).toContain('результаты и история проверок');
-    expect(text).toContain('значения секретов');
-    expect(text).toContain('записи о деплоях');
-    expect(text).toContain('агенты, привязанные к нему');
-    expect(text).toContain('участник, ограниченный только им, потеряет доступ');
-    // checks belong to the service: the dialog must not say they are destroyed (the spec does not define it, Q-65)
-    expect(text).not.toContain('проверки и вся история');
-    expect(text).not.toContain('Сами сервисы');
-    expect(text).toContain('Удаление нельзя отменить');
+    // Q-65: archive wording, what happens at once, the 30-day restore and what is erased after it
+    expect(text).toContain('его проверки перестанут выполняться');
+    expect(text).toContain('окружение архивировано');
+    expect(text).toContain('Восстановить его можно в течение 30 дней');
+    expect(text).toContain('Через 30 дней будут стёрты результаты');
+    expect(text).toContain('Журнал аудита остаётся');
+    // it is an archive: nothing says it is lost for good now
+    expect(text).not.toContain('нельзя отменить');
     // the safe choice has the focus first
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Отмена' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
@@ -267,19 +267,19 @@ describe('delete confirmation', () => {
     expect(document.activeElement).toBe(opener);
 
     fireEvent.click(opener);
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Удалить окружение' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Архивировать окружение' }));
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     expect(source.calls.removes).toEqual([STAGING.id]);
-    expect(await screen.findByText('Окружение «staging» удалено')).toBeTruthy();
-    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Удалить окружение staging' })).toBeNull(); });
+    expect(await screen.findByText(/Окружение «staging» в архиве/)).toBeTruthy();
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Архивировать окружение staging' })).toBeNull(); });
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
   });
 
   it('a failed delete keeps the dialog with an alert', async () => {
     await open(OWNER, { fail: (c) => (c === 'remove' ? new ApiError({ code: 'validation_failed', status: 400, message: 'x' }) : null) });
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить окружение staging' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Архивировать окружение staging' }));
     const dialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить окружение' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Архивировать окружение' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Не получилось сохранить');
   });
 });
@@ -530,7 +530,7 @@ describe('the address rule', () => {
     const { source } = await open();
     const dialog = await openCopy();
     fillCopy('Preview EU', '{service}.padelapp.club', 'one-host.padelapp.club');
-    expect(await within(dialog).findByText(/нужен ровно один \{service\}, иначе все сервисы получат один адрес/)).toBeTruthy();
+    expect(await within(dialog).findByText(/нужен ровно один \{service\}, не больше и не меньше/)).toBeTruthy();
     expect(field('Станет').getAttribute('aria-invalid')).toBe('true');
     fireEvent.click(previewButton());
     expect(source.calls.previews).toEqual([]);
@@ -582,9 +582,9 @@ describe('an unknown outcome is not a refusal', () => {
 
   it('delete: a lost answer says it may be deleted already', async () => {
     await open(OWNER, { fail: (c) => (c === 'remove' ? new Error('network') : null) });
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить окружение staging' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Архивировать окружение staging' }));
     const dialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить окружение' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Архивировать окружение' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Изменение могло уже сохраниться');
   });
 
@@ -696,5 +696,228 @@ describe('the HTTP source (assumed paths, one place to change)', () => {
     expect(parseEnvironmentList([envJson])[0]?.summary).toBeNull();
     expect(() => parseEnvironmentList({ items: [] })).toThrow();
     expect(() => parseEnvironmentList([{ name: 'no id' }])).toThrow();
+  });
+});
+
+describe('T-115: the session follows every change of the environment set', () => {
+  const E_PROD = '00000000-0000-4000-8000-0000000000b1';
+  const E_STAGE = '00000000-0000-4000-8000-0000000000b2';
+
+  /** The server side of the session: environments of the first company, as the next bootstrap will answer them. */
+  function setSessionEnvironments(app: Awaited<ReturnType<typeof open>>['app'], names: readonly string[]): void {
+    const base = app.fake.state.snapshot ?? snapshotWithRole('owner');
+    const [first, ...rest] = base.companies;
+    if (first === undefined) throw new Error('fixture');
+    const environments = names.map((key, i) => ({ id: `00000000-0000-4000-8000-0000000000b${i + 1}`, key, name: key }));
+    app.fake.state.snapshot = { ...base, companies: [{ ...first, environments }, ...rest] };
+  }
+  const loads = (app: Awaited<ReturnType<typeof open>>['app']): number => app.fake.loads;
+  const envNames = (app: Awaited<ReturnType<typeof open>>['app']): string[] => {
+    const state = app.app.services.session.getState();
+    return state.status === 'authenticated' ? (state.company?.environments ?? []).map((e) => e.key) : [];
+  };
+
+  it('create, rename, copy and archive each reload the session; the new set is in useSession', async () => {
+    const { app } = await open();
+    expect(envNames(app)).toEqual(['production', 'staging']);
+
+    let before = loads(app);
+    setSessionEnvironments(app, ['production', 'staging', 'sandbox']);
+    fireEvent.click(screen.getByRole('button', { name: 'Новое окружение' }));
+    let dialog = await screen.findByRole('dialog');
+    type(field('Название'), 'Sandbox');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Создать окружение' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(loads(app)).toBeGreaterThan(before);
+    expect(envNames(app)).toEqual(['production', 'staging', 'sandbox']);
+
+    before = loads(app);
+    fireEvent.click(screen.getByRole('button', { name: 'Переименовать окружение staging' }));
+    dialog = await screen.findByRole('dialog');
+    type(field('Название'), 'Stage 2');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить имя' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(loads(app)).toBeGreaterThan(before);
+
+    before = loads(app);
+    dialog = await openCopy();
+    fillCopy();
+    fireEvent.click(previewButton());
+    await within(dialog).findByRole('list', { name: PREVIEW_LIST });
+    fireEvent.click(applyButton());
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(loads(app)).toBeGreaterThan(before);
+
+    before = loads(app);
+    setSessionEnvironments(app, ['production', 'sandbox']);
+    fireEvent.click(screen.getByRole('button', { name: 'Архивировать окружение Stage 2' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Архивировать окружение' }));
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+    expect(loads(app)).toBeGreaterThan(before);
+    expect(envNames(app)).toEqual(['production', 'sandbox']);
+  });
+
+  it('an archived environment that is selected falls back to another one and its cached queries are removed', async () => {
+    // this tab is on staging (the stored choice is read at the first load)
+    localStorage.setItem('dozor.scope', JSON.stringify({ companyId: '00000000-0000-4000-8000-0000000000a1', envId: E_STAGE }));
+    const { app } = await open();
+    const { session } = app.app.services;
+    expect((session.getState() as { environment: { id: string } }).environment.id).toBe(E_STAGE);
+    const KEY = ['dozor', '00000000-0000-4000-8000-0000000000a1', E_STAGE, 'incidents', 'list'];
+    const OTHER = ['dozor', '00000000-0000-4000-8000-0000000000a1', E_PROD, 'incidents', 'list'];
+    const WHOLE = ['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'x'];
+    app.app.queryClient.setQueryData(KEY, 'stage');
+    app.app.queryClient.setQueryData(OTHER, 'prod');
+    app.app.queryClient.setQueryData(WHOLE, 'whole');
+    setSessionEnvironments(app, ['production']);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Архивировать окружение staging' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Архивировать окружение' }));
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+
+    const state = session.getState();
+    expect(state.status === 'authenticated' && state.environment?.id).toBe(E_PROD);
+    expect(app.app.queryClient.getQueryData(KEY)).toBeUndefined();
+    expect(app.app.queryClient.getQueryData(OTHER)).toBe('prod');
+    expect(app.app.queryClient.getQueryData(WHOLE)).toBe('whole');
+  });
+
+  it('a failed session reload does not fail the write that already happened', async () => {
+    const { app } = await open();
+    app.fake.state.error = new Error('network');
+    fireEvent.click(screen.getByRole('button', { name: 'Новое окружение' }));
+    const dialog = await screen.findByRole('dialog');
+    type(field('Название'), 'Sandbox');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Создать окружение' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(await screen.findByText('Окружение «Sandbox» создано')).toBeTruthy();
+    expect(envNames(app)).toEqual(['production', 'staging']);
+    // the failed probe was reported by the session, not thrown at the user
+    takeUnexpectedErrors();
+  });
+});
+
+describe('Q-65: archive, 409 reasons, restore', () => {
+  const archivedOptions = (): ReturnType<typeof createFakeEnvironmentsSource> => createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, {}, SAMPLE_ARCHIVED);
+
+  async function openWith(source: ReturnType<typeof createFakeEnvironmentsSource>, member: Member = OWNER) {
+    const app = await renderEnvironments(source, member);
+    await screen.findByRole('list', { name: 'Окружения компании' });
+    return app;
+  }
+  const askArchive = async (name = 'staging'): Promise<HTMLElement> => {
+    fireEvent.click(screen.getByRole('button', { name: `Архивировать окружение ${name}` }));
+    return screen.findByRole('alertdialog');
+  };
+  const confirmArchive = (dialog: HTMLElement): void => { fireEvent.click(within(dialog).getByRole('button', { name: 'Архивировать окружение' })); };
+
+  it('a 409 names what depends on the environment and what to reassign; the dialog stays', async () => {
+    const source = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: (c) => (c === 'remove' ? new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'agents' }) : null) });
+    await openWith(source);
+    const dialog = await askArchive();
+    confirmArchive(dialog);
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('Архивировать пока нельзя');
+    expect(alert.textContent).toContain('агенты, привязанные только к нему: привяжите их к другому окружению');
+    expect(alert.textContent).not.toContain('участники, приглашения или токены');
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+  });
+
+  it('a 409 without a readable field blames both reasons; "agents,scopes" names both', async () => {
+    for (const field of [undefined, 'agents,scopes']) {
+      const source = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: (c) => (c === 'remove' ? new ApiError({ code: 'conflict', status: 409, message: 'x', field }) : null) });
+      await openWith(source);
+      const dialog = await askArchive();
+      confirmArchive(dialog);
+      const alert = await within(dialog).findByRole('alert');
+      expect(alert.textContent).toContain('агенты, привязанные только к нему');
+      expect(alert.textContent).toContain('участники, приглашения или токены, у которых доступно только оно');
+      cleanup();
+    }
+  });
+
+  it('readInUse: only a 409 conflict blames; the field picks the reasons', () => {
+    expect(readInUse(new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'scopes' }))).toEqual({ agents: false, scopes: true });
+    expect(readInUse(new ApiError({ code: 'validation_failed', status: 400, message: 'x' }))).toBeNull();
+    expect(readInUse(new Error('x'))).toBeNull();
+  });
+
+  it('after a lost answer the retry gets 404, which counts as done: the dialog closes and the news is announced', async () => {
+    let calls = 0;
+    const source = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: (c) => {
+      if (c !== 'remove') return null;
+      calls += 1;
+      return calls === 1 ? new Error('network') : new ApiError({ code: 'not_found', status: 404, message: 'gone' });
+    } });
+    await openWith(source);
+    const dialog = await askArchive();
+    confirmArchive(dialog);
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('Изменение могло уже сохраниться');
+    confirmArchive(dialog);
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+    expect(await screen.findByText(/Окружение «staging» в архиве/)).toBeTruthy();
+  });
+
+  it('409 idempotency_in_progress is an unknown outcome, not a refusal', () => {
+    expect(readServerProblem(new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' }))).toEqual({ kind: 'unknown' });
+    expect(readServerProblem(new ApiError({ code: 'not_found', status: 404, message: 'x' }))).toEqual({ kind: 'gone' });
+  });
+
+  it('the archive lists archived environments with the date until which they can be restored', async () => {
+    await openWith(archivedOptions());
+    const list = await screen.findByRole('list', { name: 'Архивные окружения' });
+    expect(within(list).getByText('sandbox')).toBeTruthy();
+    // archived 2026-11-20 + 30 days
+    expect(list.textContent).toContain('можно восстановить до');
+    expect(list.textContent).toMatch(/20\s+дек/);
+  });
+
+  it('restore: the environment returns to the list, the archive empties, the session reloads', async () => {
+    const source = archivedOptions();
+    const app = await openWith(source);
+    const before = app.fake.loads;
+    fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
+    expect(await screen.findByText('Окружение «sandbox» восстановлено')).toBeTruthy();
+    expect(source.calls.restores).toEqual([SAMPLE_ARCHIVED[0]?.id]);
+    await waitFor(() => { expect(screen.queryByRole('list', { name: 'Архивные окружения' })).toBeNull(); });
+    expect(within(screen.getByRole('list', { name: 'Окружения компании' })).getByText('sandbox')).toBeTruthy();
+    expect(app.fake.loads).toBeGreaterThan(before);
+  });
+
+  it('restore that meets a taken name says so and keeps the row; an expired one says the window is over', async () => {
+    const taken = createFakeEnvironmentsSource([...SAMPLE_ENVIRONMENTS, { ...SAMPLE_ENVIRONMENTS[2] as never as typeof DEV, id: '00000000-0000-4000-8000-000000000999', name: 'Sandbox', key: 'sandbox-2' }], {}, SAMPLE_ARCHIVED);
+    await openWith(taken);
+    fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Такое название или ключ теперь у другого окружения');
+    expect(screen.getByRole('button', { name: 'Восстановить окружение sandbox' })).toBeTruthy();
+    cleanup();
+
+    const expired = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: (c) => (c === 'restore' ? new ApiError({ code: 'not_found', status: 404, message: 'x' }) : null) }, SAMPLE_ARCHIVED);
+    await openWith(expired);
+    fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Срок восстановления истёк');
+  });
+
+  it('the archive is loading, then fails with a retry; those who may not manage never ask for it', async () => {
+    let failing = true;
+    const source = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: (c) => (c === 'archived' && failing ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) }, SAMPLE_ARCHIVED);
+    const listArchived = vi.spyOn(source, 'listArchived');
+    await openWith(source);
+    const alert = await screen.findByText('Не удалось загрузить архив', {}, { timeout: 5000 });
+    expect(alert).toBeTruthy();
+    failing = false;
+    fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByRole('list', { name: 'Архивные окружения' })).toBeTruthy();
+    cleanup();
+
+    listArchived.mockClear();
+    await openWith(archivedOptions(), { role: 'viewer' });
+    expect(screen.queryByRole('list', { name: 'Архивные окружения' })).toBeNull();
+    expect(listArchived).not.toHaveBeenCalled();
+  });
+
+  it('restoreDeadline: 30 days after the archive time; an unknown time promises no date', () => {
+    expect(restoreDeadline({ ...SAMPLE_ARCHIVED[0] as never as typeof DEV, archivedAt: '2026-11-20T10:00:00.000Z' })?.toISOString()).toBe('2026-12-20T10:00:00.000Z');
+    expect(restoreDeadline({ ...DEV, archivedAt: null })).toBeNull();
   });
 });

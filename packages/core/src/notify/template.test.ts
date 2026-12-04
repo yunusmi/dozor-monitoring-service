@@ -284,6 +284,44 @@ describe('the total output is bounded', () => {
     const room = render('{{cause}}{{cause}}', { cause: '"'.repeat(MAX_VALUE_SOURCE_LENGTH) }, 'email', { limit: big, maxValueLength: big });
     assert.deepEqual(problems(room), ['template.render.value_cut', 'template.render.too_large']);
   });
+  it('T-130: leading newlines, tabs and prepended concatenation marks of a value are kept, the invisible ones around them go', () => {
+    for (const lead of ['\n', '\n\n', '\t', '\n\t\n']) {
+      assert.equal(text(render('{{cause}}', { cause: `${ch(0x200b)}${lead}ALERT` }, 'push')), `${lead}ALERT`, JSON.stringify(lead));
+    }
+    for (const cp of [0x600, 0x601, 0x605, 0x6dd, 0x70f, 0x890, 0x891, 0x8e2, 0x110bd, 0x110cd]) {
+      const mark = String.fromCodePoint(cp);
+      assert.equal(text(render('{{cause}}', { cause: `${ch(0x20, 0x200b)}${mark}1` }, 'push')), `${mark}1`, cp.toString(16));
+      assert.equal(isBlank(mark), true, cp.toString(16));
+    }
+    // invisible characters after a kept one go too, up to the first visible character
+    assert.equal(text(render('{{cause}}', { cause: `\n${ch(0x200b).repeat(50)}Disk full` }, 'push', { maxValueLength: 20 })), '\nDisk full');
+    assert.equal(text(render('{{cause}}', { cause: '\n\n        <html>' }, 'push')), '\n\n<html>');
+    // the blank braille pattern is still removed, and is written as an escape in the source
+    assert.equal(text(render('{{cause}}', { cause: '\u2800ALERT' }, 'push')), 'ALERT');
+  });
+  it('T-130: value_cut is not reported when a filter output replaces the raw value', () => {
+    // eight values (quotes become &quot;) leave 8 units of the size bound; the next one does not fit
+    const fillers = N5_VARIABLES.filter((v) => v !== 'incident.started_at' && v !== 'cause');
+    const base: TemplateContext = Object.fromEntries(fillers.map((v) => [v, `${'"'.repeat(10_416)}aaa`]));
+    const head = fillers.map((v) => `{{${v}}}`).join('');
+    const o = { limit: big, maxValueLength: big };
+    const cutOf = (r: RenderResult): string[] => problems(r).filter((c) => c === 'template.render.value_cut');
+    const filtered = render(`${head}{{incident.started_at | datetime}}`, { ...base, 'incident.started_at': Date.parse('2026-06-01T23:30Z') }, 'email', o);
+    assert.equal(filtered.ok && filtered.truncated, true);
+    assert.deepEqual(cutOf(filtered), []);
+    // the raw value that does not fit is still reported
+    assert.deepEqual(cutOf(render(`${head}{{cause}}`, { ...base, cause: 'x'.repeat(20) }, 'email', o)), ['template.render.value_cut']);
+  });
+  it('T-130: a filtered value that overflows is truncated and not reported as cut on push and telegram', () => {
+    const fillers = N5_VARIABLES.filter((v) => v !== 'incident.started_at' && v !== 'cause');
+    const base: TemplateContext = Object.fromEntries(fillers.map((v) => [v, 'a'.repeat(MAX_VALUE_SOURCE_LENGTH)]));
+    const head = fillers.map((v) => `{{${v}}}`).join('');
+    for (const channel of ['push', 'telegram'] as const) {
+      const r = render(`${head}{{env.name}}{{service.name}}{{incident.started_at | datetime}}`, { ...base, 'incident.started_at': Date.parse('2026-06-01T23:30Z') }, channel, { limit: big, maxValueLength: big });
+      assert.equal(r.ok && r.truncated, true, channel);
+      assert.deepEqual(problems(r).filter((c) => c === 'template.render.value_cut'), [], channel);
+    }
+  });
   it('T-108: invisible leading characters are removed before the cap, so they do not use up maxValueLength', () => {
     const value = `${ch(0x200b)}${ch(0x20).repeat(8)}ALERT`;
     for (const channel of CHANNELS) assert.deepEqual(render('{{cause}}', { cause: value }, channel, { maxValueLength: 6 }), { ok: true, text: 'ALERT', truncated: false, problems: [] });

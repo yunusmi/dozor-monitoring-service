@@ -6206,7 +6206,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/api/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only 429 rate_limited is retried, once, honoring Retry-After",
         "the same Idempotency-Key",
@@ -6217,7 +6217,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T18:08:09.515Z"
     },

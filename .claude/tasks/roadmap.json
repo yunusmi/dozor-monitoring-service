@@ -7167,14 +7167,16 @@
       "owns": [
         "apps/api/src/modules/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",
         "integration test"
       ],
-      "evidence": [],
-      "review": "round 1 (sonnet): CHANGES_REQUESTED - M1 SSL auto-check on update without lock; m2 services (T-213); m3 JSON compare; m4 lock before authz; m5 tests. round 2 (opus): CHANGES_REQUESTED - I1 scan cap fails open when loaded rows are filtered (excluded/agent-only) before the overflow test; m2 README line 44 contradicts the reach rule; m3 checks without a loaded service skipped instead of counted. M1, m3, m4 fixes confirmed; no lock cycle.",
+      "evidence": [
+        "after merging main: api 626/626, lint clean, checks integration 24/24 on dozor_t199, check-diff OK 6 files; api typecheck error only in services/copy.ts inherited from main (T-227, fixed in T-200)"
+      ],
+      "review": "round 1 (sonnet): CHANGES_REQUESTED (M1 SSL auto on update without lock, m2 -> T-213, m3, m4, m5); round 2 (opus): CHANGES_REQUESTED (I1 scan cap fails open, m2 README, m3 unloaded service); round 3: ACCEPT",
       "blockers": [],
       "retries": 2,
       "claimedBy": "backend",

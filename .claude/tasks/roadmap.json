@@ -5012,7 +5012,7 @@
         "apps/ios/Watch/Shared/**",
         "apps/ios/Tests/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
         "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",

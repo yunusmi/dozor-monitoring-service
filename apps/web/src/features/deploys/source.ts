@@ -3,8 +3,8 @@ import { toClient } from '@dozor/contracts/common';
 import { isRecord, num, readPages, str, time, whole, type Api } from '../slo/shared';
 
 /**
- * K5 (deploys) and K3 (metrics) of a service. The contract has ONLY `POST /deploys` (and the `Deploy` row); there is no list of deploys and
- * no metrics at all. ASSUMED (gaps to raise with the backend), one place to change:
+ * K5 (deploys) and K3 (metrics) of a service. The contract (T-154) has `POST /deploys`, `GET /services/{id}/deploys` and `GET /services/{id}/metrics`; the
+ * shapes below are the ones the web reads and the server answers:
  *
  *   GET /services/{id}                      -> {id, name}                                   (the heading; in the contract)
  *   GET /services/{id}/deploys?env=<id>     -> page of the contract `Deploy` rows {id, env_id, service_id, version, deployed_by, source: "ci"|"manual", at}
@@ -16,7 +16,7 @@ import { isRecord, num, readPages, str, time, whole, type Api } from '../slo/sha
  *           points: [{at, p50_ms, p95_ms, p99_ms, rps, err_pct}],   ascending, at most 200, p50 <= p95 <= p99 (a row that breaks it is dropped)
  *           summary: {rps, rps_prev, p95_ms, err_pct, err_pct_after_deploy|null, sql_p95_ms|null},
  *           routes: [{route, rps, p95_ms, err_pct}]}                at most 50, the server sorts them (slow and failing first)
- *   POST /deploys {service, env, version, deployed_by}  (in the contract, minRole engineer, scope deploys:write; the screen sends ids, `source` is "manual" by the server)
+ *   POST /deploys {service, env, version[, deployed_by]}  (deployed_by is for CI tokens only, the server stamps a person; in the contract, minRole engineer, scope deploys:write; the screen sends ids, `source` is "manual" by the server)
  *
  * `err_pct` is a percent (0..100) of 5xx; the screen never turns a missing number into 0 (it says "no data"). Metrics older than 7 days are not offered.
  */
@@ -62,7 +62,8 @@ export interface DeployMark {
   readonly serviceId: string;
   readonly envId: string;
   readonly version: string;
-  readonly deployedBy: string;
+  /** Not sent for a person: the server stamps who is signed in. */
+  readonly deployedBy?: string;
 }
 
 export interface ServiceOpsSource {
@@ -134,7 +135,7 @@ export function createHttpServiceOpsSource(api: Api): ServiceOpsSource {
     mark: (input, idempotencyKey) =>
       api.request({
         method: 'POST', path: '/deploys', idempotencyKey,
-        body: { service: input.serviceId, env: input.envId, version: input.version, deployed_by: input.deployedBy },
+        body: { service: input.serviceId, env: input.envId, version: input.version, ...(input.deployedBy === undefined ? {} : { deployed_by: input.deployedBy }) },
         parse: (raw) => {
           const row = parseDeploy(raw);
           if (row === null) throw new TypeError('deploy: unreadable');

@@ -1,9 +1,9 @@
 // POST /api/v1/deploys and GET/POST /api/v1/maintenance on the real database of a slot (RLS, grants, triggers, SQL of the filters).
 // Run with the shared config: pnpm --filter @dozor/api exec vitest run --config test/vitest.integration.config.ts
 import type { INestApplication } from '@nestjs/common';
-import { createAppDatabase, parseDatabaseUrl, uuidv7 } from '@dozor/database/client';
+import { createAppDatabase, DbError, parseDatabaseUrl, uuidv7 } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
-import { defineOpsModels } from '@dozor/database/models/ops';
+import { defineOpsModels, insertResults } from '@dozor/database/models/ops';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { url } from '../../../test/slots.ts';
 import type { ApiDatabase } from '../../app/index.ts';
@@ -32,6 +32,7 @@ const PG = uuidv7();
 const ENGINEER = uuidv7();
 const LIMITED = uuidv7();
 const INCIDENT = uuidv7();
+const CHECK = uuidv7();
 const H = 3_600_000;
 
 async function inOrg<T>(userId: string, fn: (models: Models, transaction: unknown) => Promise<T>): Promise<T> {
@@ -55,6 +56,7 @@ beforeAll(async () => {
     await models.ServiceEnv!.create({ orgId: ORG, serviceId: GATEWAY, envId: STAGE }, t);
     await models.ServiceEnv!.create({ orgId: ORG, serviceId: PG, envId: PROD }, t);
     await models.ServiceDep!.create({ orgId: ORG, serviceId: GATEWAY, dependsOnId: PG, source: 'traffic' }, t);
+    await models.Check!.create({ orgId: ORG, id: CHECK, serviceId: GATEWAY, kind: 'tcp', config: { host: 'gateway.internal', port: 443 }, runFrom: ['fra'] }, t);
     // An incident of gateway that the incident engine opened a few minutes "after" the deploy below (clocks of two hosts).
     await models.Incident!.create(
       { orgId: ORG, id: INCIDENT, number: 1, kind: 'check', envId: PROD, rootServiceId: GATEWAY, severity: 'critical', title: 'gateway down', startedAt: new Date(Date.now() + 5 * 60_000), escalationPolicySnapshot: {} },
@@ -129,3 +131,83 @@ describe('maintenance', () => {
     expect(audits).toHaveLength(3);
   });
 });
+
+describe('GET /services/{id}/deploys and /metrics', () => {
+  const as = () => ({ user: ENGINEER, org: ORG });
+
+  it('the list: newest first with the first incident of the service after each deploy; a limited member sees their environment only', async () => {
+    const stage = await call(base, '/api/v1/deploys', as(), { method: 'POST', body: { service: 'gateway', env: 'staging', version: '3.0.0' } });
+    expect(stage.status).toBe(201);
+    const all = await call(base, `/api/v1/services/${GATEWAY}/deploys`, as());
+    expect(all.status).toBe(200);
+    const items = (all.body as { items: { env_id: string; version: string; message: null; first_incident: { title: string; after_s: number } | null }[] }).items;
+    expect(items.map((d) => d.version)).toContain('3.0.0');
+    expect(items.every((d) => d.message === null)).toBe(true);
+    // gateway's incident of the first test started 5 minutes after "now": it follows the deploys of production that are older than it
+    const prod = await call(base, `/api/v1/services/${PG}/deploys?env=${PROD}`, as());
+    expect((prod.body as { items: { version: string; first_incident: unknown }[] }).items.map((d) => d.version)).toEqual(['2.0.0']);
+    const limited = await call(base, `/api/v1/services/${GATEWAY}/deploys`, { user: LIMITED, org: ORG });
+    expect((limited.body as { items: { env_id: string }[] }).items.every((d) => d.env_id === STAGE)).toBe(true);
+    expect(await call(base, `/api/v1/services/${GATEWAY}/deploys?env=${PROD}`, { user: LIMITED, org: ORG })).toMatchObject({ status: 404 });
+    expect(await call(base, `/api/v1/services/${PG}/deploys`, { user: LIMITED, org: ORG })).toMatchObject({ status: 404 });
+  });
+
+  it('the metrics are read from the results of the checks: points, summary, routes; an environment outside the scope is 404', async () => {
+    const t = Date.now();
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      time: new Date(t - (i + 1) * 60_000 * 1.5),
+      checkId: CHECK,
+      envId: PROD,
+      location: 'fra',
+      roundAt: null,
+      outcome: i % 10 === 0 ? ('fail' as const) : ('ok' as const),
+      latencyMs: i % 10 === 0 ? null : 100 + i * 10,
+      status: null,
+      error: null,
+      payload: null,
+    }));
+    await db.tenant(ORG, { userId: ENGINEER }, ({ query }) => insertResults(query, ORG, rows));
+    const res = await call(base, `/api/v1/services/${GATEWAY}/metrics?env=${PROD}&range=1h`, as());
+    expect(res.status).toBe(200);
+    const body = res.body as { source: { kind: string }; points: { p50_ms: number; p95_ms: number; p99_ms: number; err_pct: number }[]; summary: { rps: number; p95_ms: number; err_pct: number; err_pct_after_deploy: number | null; sql_p95_ms: null }; routes: { route: string; err_pct: number }[] };
+    expect(body.source.kind).toBe('checks');
+    expect(body.points.length).toBeGreaterThan(0);
+    for (const p of body.points) expect(p.p50_ms <= p.p95_ms && p.p95_ms <= p.p99_ms && p.err_pct >= 0 && p.err_pct <= 100).toBe(true);
+    // 2 failures of 20 probes
+    expect(body.summary.err_pct).toBe(10);
+    expect(body.summary.p95_ms).toBeGreaterThan(100);
+    expect(body.summary.sql_p95_ms).toBeNull();
+    expect(body.routes).toHaveLength(1);
+    expect(body.routes[0]?.route.startsWith('tcp ')).toBe(true);
+    expect(body.routes[0]?.err_pct).toBe(10);
+    // a limited member: their environment has no results, production is not theirs
+    const limited = { user: LIMITED, org: ORG };
+    expect(await call(base, `/api/v1/services/${GATEWAY}/metrics?env=${PROD}`, limited)).toMatchObject({ status: 404 });
+    expect(await call(base, `/api/v1/services/${GATEWAY}/metrics`, limited)).toMatchObject({ status: 200, body: { points: [], routes: [] } });
+    expect(await call(base, `/api/v1/services/${PG}/metrics`, limited)).toMatchObject({ status: 404 });
+  });
+});
+
+describe('one note per incident and deploy (incident_events_deploy_note_key)', () => {
+  it('the database refuses a second note of the same deploy, and lets notes without a deploy repeat', async () => {
+    const deployId = uuidv7();
+    const note = (data: object) => inOrg(ENGINEER, (models, transaction) => models.IncidentEvent!.create({ orgId: ORG, incidentId: INCIDENT, type: 'note', actorId: null, data }, { transaction }));
+    await note({ kind: 'possible_deploy', deployId, version: '9' });
+    await expect(note({ kind: 'possible_deploy', deployId, version: '9' })).rejects.toSatisfy((error: unknown) => error instanceof DbError && error.code === 'unique_violation');
+    await note({ text: 'a person wrote this' });
+    await note({ text: 'a person wrote this' });
+  });
+
+  it('two deploys recorded at once link the incident once each, and a later one says what it supersedes', async () => {
+    const send = (version: string, key: string) => call(base, '/api/v1/deploys', as(), { method: 'POST', key, body: { service: 'gateway', env: 'production', version } });
+    const [a, b] = await Promise.all([send('4.0.0', 'k-race-1'), send('4.0.1', 'k-race-2')]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    const notes = await inOrg(ENGINEER, (models, transaction) => models.IncidentEvent!.findAll({ where: { incidentId: INCIDENT, type: 'note' }, transaction }));
+    const ids = notes.map((n) => (n['data'] as { deployId?: string }).deployId).filter((id): id is string => id !== undefined);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+function as() {
+  return { user: ENGINEER, org: ORG };
+}

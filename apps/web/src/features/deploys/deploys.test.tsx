@@ -124,6 +124,7 @@ describe('the screen K5', () => {
     await deploys(source);
     fireEvent.click(await screen.findByRole('button', { name: 'Отметить деплой' }));
     const dialog = await screen.findByRole('dialog', { name: 'Отметить деплой' });
+    expect(within(dialog).queryByLabelText(/Кто выкатил/)).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить' }));
     expect(await within(dialog).findByText('Введите версию до 100 символов')).toBeTruthy();
     expect(source.marked).toHaveLength(0);
@@ -131,6 +132,8 @@ describe('the screen K5', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     expect(source.marked[0]).toMatchObject({ serviceId: 'svc-gateway', envId: ENV_PROD, version: '1.4.3' });
+    // the server stamps a person: the form has no "deployed by" and sends none
+    expect(source.marked[0]?.deployedBy).toBeUndefined();
     expect(document.querySelector('.dp-notice')?.textContent).toBe('Деплой 1.4.3 отмечен.');
     expect(await screen.findByText('1.4.3')).toBeTruthy();
   });

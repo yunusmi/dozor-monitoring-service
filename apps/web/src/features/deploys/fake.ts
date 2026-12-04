@@ -93,7 +93,7 @@ export function createFakeServiceOpsSource(initial: readonly DeployRow[] = SAMPL
     async mark(input) {
       await enter('mark');
       marked.push(input);
-      const row: DeployRow = { id: `d-new-${String(next++)}`, envId: input.envId, version: input.version, deployedBy: input.deployedBy, source: 'manual', atMs: FAKE_NOW, message: null, firstIncident: undefined };
+      const row: DeployRow = { id: `d-new-${String(next++)}`, envId: input.envId, version: input.version, deployedBy: input.deployedBy ?? 'demo', source: 'manual', atMs: FAKE_NOW, message: null, firstIncident: undefined };
       rows = [...rows, row];
       return row;
     },

@@ -134,9 +134,9 @@ export function createFakeTeamSource(options: FakeTeamOptions = {}): FakeTeam {
 }
 
 // ---- sample data (the demo mode and the tests) ------------------------------------------------------------------------------
-export const ME = 'u-1';
-export const ENV_PROD = 'e-prod';
-export const ENV_STAGING = 'e-stage';
+export const ME = '00000000-0000-4000-8000-0000000000c1';
+export const ENV_PROD = '00000000-0000-4000-8000-0000000000b1';
+export const ENV_STAGING = '00000000-0000-4000-8000-0000000000b2';
 export const ENV_DEV = 'e-dev';
 
 function member(user_id: string, name: string | null, email: string, role: string, env_scope: string[] | null, teams: string[]): TeamMember {

@@ -66,7 +66,7 @@ describe('switching the company', () => {
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Team page');
     // the settings sidebar has no switcher (G1-G4): switch through the session, as the profile menu does in the compact layouts
     const rec = recordDom();
-    act(() => { app.services.session.select('c-padel', null); });
+    act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
     rec.stop();
     expect(rec.texts.filter((t) => t.includes('Team page') && t.includes('PadelApp'))).toEqual([]);
@@ -88,7 +88,7 @@ describe('switching the environment', () => {
   it('choosing the environment that is already current changes nothing (the page is not remounted)', async () => {
     const { app } = await renderApp({ width: 1440, path: '/incidents/INC-A', fake: { snapshot: owner } });
     fireEvent.change(await screen.findByLabelText('Заметка'), { target: { value: 'keep me' } });
-    act(() => { app.services.session.select('c-acme', 'e-prod'); });
+    act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b1'); });
     await Promise.resolve();
     expect(screen.getByDisplayValue('keep me')).toBeTruthy();
     expect(app.router.state.location.pathname).toBe('/incidents/INC-A');
@@ -211,13 +211,13 @@ describe('live connection wired to the session', () => {
   it('subscribes to EVERY environment of the company, not only the current one (another tab may show another)', async () => {
     const { sockets } = await withSocket();
     sockets[0]?.open();
-    expect(JSON.parse(sockets[0]?.sent[0] ?? 'null')).toEqual({ type: 'subscribe', org_id: 'c-acme', env_ids: ['e-prod', 'e-stage'] });
+    expect(JSON.parse(sockets[0]?.sent[0] ?? 'null')).toEqual({ type: 'subscribe', org_id: '00000000-0000-4000-8000-0000000000a1', env_ids: ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2'] });
   });
 
   it('switching the current environment keeps the same socket (no reconnect, no lost events)', async () => {
     const { app, sockets } = await withSocket();
     sockets[0]?.open();
-    act(() => { app.app.services.session.select('c-acme', 'e-stage'); });
+    act(() => { app.app.services.session.select('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b2'); });
     await Promise.resolve();
     expect(sockets).toHaveLength(1);
     expect(sockets[0]?.closedWith).toBeUndefined();
@@ -250,11 +250,11 @@ describe('sign-in and sign-out cycle', () => {
   it('a 401 from any API call signs out once, clears the cache and lands on sign-in with the return address; signing in goes back; signing out clears again', async () => {
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner }, boot: { fetch: () => unauthenticated() } });
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Инциденты');
-    app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'incidents'], { secret: 1 });
+    app.queryClient.setQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'], { secret: 1 });
     await act(async () => { await app.services.api.request({ path: '/incidents', parse: (r) => r }).catch(() => undefined); });
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/login'); });
     expect(new URLSearchParams(app.router.state.location.searchStr).get('next')).toBe('/incidents');
-    expect(app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'incidents'])).toBeUndefined();
+    expect(app.queryClient.getQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'])).toBeUndefined();
 
     // the user signs in: the (fake) server now knows the session; the page tells the panel and follows the return address
     fake.state.signedOut = false;
@@ -265,12 +265,12 @@ describe('sign-in and sign-out cycle', () => {
     expect(screen.getByRole('navigation', { name: 'Основное меню' })).toBeTruthy();
 
     // sign out from a page of the shell
-    app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'incidents'], { secret: 2 });
+    app.queryClient.setQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'], { secret: 2 });
     fake.state.signedOut = true;
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Основное меню' })).getByRole('link', { name: 'Отчёты' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/login'); });
-    expect(app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'incidents'])).toBeUndefined();
+    expect(app.queryClient.getQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'])).toBeUndefined();
     expect(app.services.session.getState().status).toBe('signed-out');
   });
 
@@ -305,12 +305,12 @@ describe('account changes', () => {
   it('a different user after a re-probe starts with an empty cache; the same user keeps it', async () => {
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
     await screen.findByRole('heading', { level: 1 });
-    app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'incidents'], { owner: 'alice' });
+    app.queryClient.setQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'], { owner: 'alice' });
     await act(async () => { await app.services.session.load(); });
-    expect(app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'incidents'])).toEqual({ owner: 'alice' });
+    expect(app.queryClient.getQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'])).toEqual({ owner: 'alice' });
     fake.state.snapshot = bob;
     await act(async () => { await app.services.session.load(); });
-    expect(app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'incidents'])).toBeUndefined();
+    expect(app.queryClient.getQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'])).toBeUndefined();
   });
 
   it('another tab announces a changed account: this tab re-probes; it announces its own changes too', async () => {
@@ -324,7 +324,7 @@ describe('account changes', () => {
     other.postMessage({ kind: 'session', userId: 'u-2' });
     await waitFor(() => { expect(fake.loads).toBe(before + 1); });
     // a message that says nothing new does not cause a probe
-    other.postMessage({ kind: 'session', userId: 'u-1' });
+    other.postMessage({ kind: 'session', userId: '00000000-0000-4000-8000-0000000000c1' });
     await Promise.resolve();
     expect(fake.loads).toBe(before + 1);
     act(() => { app.services.session.markSignedOut(); });

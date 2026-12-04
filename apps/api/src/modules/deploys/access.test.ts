@@ -93,6 +93,6 @@ describe('stampedBy', () => {
     const long = '😀'.repeat(300);
     const stamped = stampedBy({ name: long, email: 'x@example.invalid' });
     expect([...stamped]).toHaveLength(DEPLOYED_BY_MAX);
-    expect(stamped.isWellFormed()).toBe(true);
+    expect(encodeURIComponent(stamped)).toBeTypeOf('string'); // throws on a lone surrogate
   });
 });

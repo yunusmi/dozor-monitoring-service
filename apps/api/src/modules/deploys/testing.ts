@@ -197,7 +197,7 @@ export async function call(base: string, path: string, as: Caller, init: { metho
   if (as.org !== undefined) headers['x-dozor-org'] = as.org;
   if (init.key !== undefined) headers['idempotency-key'] = init.key;
   if (init.body !== undefined) headers['content-type'] = 'application/json';
-  const response = await fetch(`${base}${path}`, { method: init.method ?? 'GET', headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
+  const response = await fetch(`${base}${path}`, { method: init.method ?? 'GET', headers, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
   const text = await response.text();
   return { status: response.status, body: text === '' ? undefined : (JSON.parse(text) as unknown) };
 }

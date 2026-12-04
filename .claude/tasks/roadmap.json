@@ -2310,7 +2310,8 @@
         "digest at configured time and timezone",
         "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
         "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay",
-        "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)"
+        "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)",
+        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)"
       ],
       "evidence": [],
       "review": null,
@@ -2739,7 +2740,7 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
@@ -6097,7 +6098,8 @@
         "blocked by Q-46 (X-Dozor-Org header) until answered",
         "the screens of T-038 (built against a fake) work against the real endpoints",
         "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)",
-        "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)"
+        "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)",
+        "the T-076 heartbeat fake matches the real API: answers {ok:true}, unknown tokens a uniform 404, POST only, token from the check (T-074)"
       ]
     },
     {
@@ -7346,6 +7348,38 @@
         "one place sizes the pool",
         "the prefetch cap uses the runner's real thread count",
         "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-209",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning config.token",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-074",
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every reveal is audited without the token",
+        "the list and get of checks no longer carry the token",
+        "web X5 uses the new endpoint (note for T-167)",
+        "tests"
       ],
       "evidence": [],
       "review": null,

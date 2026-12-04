@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { WsServerEvent } from '@dozor/contracts/ws';
 import { CommitCallbacks, type RequestContext } from '../../app/context.ts';
 import { FoundationError } from '../../app/errors.ts';
-import { type BusMessage, InProcessBus } from './bus.ts';
+import { type BusMessage, ClusterBus, InProcessBus } from './bus.ts';
 import { type CommitHook, CommitStage, RealtimePublisher, validateEvent } from './publisher.ts';
 
 const ORG = '0190a5b0-0000-7000-8000-00000000000a';
@@ -174,6 +174,48 @@ describe('RealtimePublisher', () => {
       }),
     ).rejects.toThrow('rolled back');
     expect(messages).toHaveLength(3);
+  });
+});
+
+describe('ClusterBus', () => {
+  it('delivers locally and sends out; listeners see the local bus only; a failing send never stops the local delivery', async () => {
+    const local = new InProcessBus(() => undefined);
+    const sent: BusMessage[] = [];
+    const errors: unknown[] = [];
+    let fail = false;
+    const bus = new ClusterBus(
+      local,
+      {
+        send: (message) => {
+          if (fail) throw new Error('broker gone');
+          sent.push(message);
+        },
+      },
+      (error) => errors.push(error),
+    );
+    const seen: BusMessage[] = [];
+    bus.subscribe((message) => seen.push(message));
+    const message: BusMessage = { kind: 'session', userId: 'u' };
+    bus.publish(message);
+    expect(sent).toEqual([message]);
+    fail = true;
+    expect(() => bus.publish(message)).not.toThrow();
+    expect(errors).toHaveLength(1);
+    // What arrives from other processes enters the local bus directly and is never sent on.
+    local.publish({ kind: 'access', orgId: 'o', userId: null });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(seen.map((m) => m.kind)).toEqual(['session', 'session', 'access']);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('without a relay it is the local bus alone', async () => {
+    const local = new InProcessBus(() => undefined);
+    const bus = new ClusterBus(local, null, () => undefined);
+    const seen: BusMessage[] = [];
+    bus.subscribe((message) => seen.push(message));
+    bus.publish({ kind: 'session', userId: 'u' });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(seen).toHaveLength(1);
   });
 });
 

@@ -1,8 +1,11 @@
-// Composition of the worker process: scheduler (dozor_system) and run consumers (dozor_app) on one reconnecting AMQP connection.
-import { createAppDatabase, createSystemDatabase } from '@dozor/database/client';
+// Composition of the worker process: scheduler and round sweep (dozor_system finds the work, dozor_app does it in the scope of the
+// company) and run consumers (dozor_app) on one reconnecting AMQP connection. The result writer runs the incident engine.
+import { type AppDatabase, createAppDatabase, createSystemDatabase } from '@dozor/database/client';
 import { Redis } from 'ioredis';
 import { Broker } from './amqp/broker.ts';
 import type { WorkerConfig } from './config.ts';
+import { IncidentEngine } from './incidents/engine.ts';
+import { RoundSweeper } from './incidents/sweep.ts';
 import { redisClaims } from './jobs/claims.ts';
 import { RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
@@ -18,10 +21,13 @@ export interface WorkerDeps {
   readonly redisPrefix?: string;
   readonly now?: () => number;
   readonly tickMs?: number;
+  /** Tick of the round sweep (default 5 s). */
+  readonly sweepTickMs?: number;
 }
 
 export interface RunningWorker {
   readonly scheduler: Scheduler | null;
+  readonly sweeper: RoundSweeper | null;
   readonly consumer: RunConsumer | null;
   readonly broker: Broker;
   /** Graceful stop: no new claims or deliveries, runs in progress finish within `graceMs` (default 12 s), then everything closes. */
@@ -37,11 +43,20 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   const broker = new Broker({ url: config.amqpUrl, logger, connectionName: 'dozor-worker' });
   const closers: (() => Promise<void>)[] = [];
   let scheduler: Scheduler | null = null;
+  let sweeper: RoundSweeper | null = null;
   let consumer: RunConsumer | null = null;
+  const engine = new IncidentEngine({ logger });
+  let appDb: AppDatabase<unknown> | null = null;
+  const app = (): AppDatabase<unknown> => {
+    if (appDb === null) {
+      const created = createAppDatabase(config.appDatabase, noModels);
+      closers.push(() => created.close());
+      appDb = created;
+    }
+    return appDb;
+  };
   try {
     if (config.locations.length > 0 && deps.runner !== null) {
-      const app = createAppDatabase(config.appDatabase, noModels);
-      closers.push(() => app.close());
       const redis = new Redis(config.redisUrl, { lazyConnect: true, maxRetriesPerRequest: 2, enableOfflineQueue: true });
       redis.on('error', (error: Error) => {
         logger.warn('redis.error', { reason: error.name });
@@ -54,7 +69,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         broker,
         locations: config.locations,
         runner: deps.runner,
-        writer: new ResultWriter(app),
+        writer: new ResultWriter(app(), { engine, logger, ...(deps.now === undefined ? {} : { now: deps.now }) }),
         claims: redisClaims(redis, deps.redisPrefix ?? 'dozor:'),
         logger,
         prefetch: config.prefetch,
@@ -73,6 +88,15 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         ...(deps.tickMs === undefined ? {} : { tickMs: deps.tickMs }),
       });
       scheduler.start();
+      sweeper = new RoundSweeper({
+        system,
+        app: app(),
+        engine,
+        logger,
+        ...(deps.now === undefined ? {} : { now: deps.now }),
+        ...(deps.sweepTickMs === undefined ? {} : { tickMs: deps.sweepTickMs }),
+      });
+      sweeper.start();
     }
   } catch (error) {
     await broker.close();
@@ -80,7 +104,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     throw error;
   }
   logger.info('worker.started', { locations: config.locations, scheduler: config.scheduler });
-  const started = { scheduler, consumer };
+  const started = { scheduler, sweeper, consumer };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -88,6 +112,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     close(graceMs = 12_000) {
       closing ??= (async () => {
         await started.scheduler?.stop();
+        await started.sweeper?.stop();
         await started.consumer?.stop(graceMs);
         await broker.close();
         for (const close of closers.reverse())

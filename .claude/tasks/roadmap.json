@@ -4380,7 +4380,7 @@
       ],
       "status": "IN_REVIEW",
       "acceptance": [
-        "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
+        "unknown outcomes (mayHaveBeenApplied on ApiError, NetworkError or TimeoutError, 5xx, 408, idempotency_in_progress) say \"may already be done\"; only invalid_response of a 4xx answer is a definite refusal (corrected after the T-118 review)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
         "ScopeDialog compares scopes as sets"
       ],

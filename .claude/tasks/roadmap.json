@@ -5006,7 +5006,10 @@
         "apps/ios/Features/Incidents/**",
         "apps/ios/Features/Services/**",
         "apps/ios/Features/OnCall/**",
-        "apps/ios/README.md"
+        "apps/ios/README.md",
+        "apps/ios/Widgets/App/**",
+        "apps/ios/Watch/Shared/**",
+        "apps/ios/Tests/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

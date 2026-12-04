@@ -117,7 +117,7 @@ describe('endpoint descriptors', () => {
   it('secret-bearing responses are never stored for an Idempotency-Key replay', () => {
     const neverStore = [
       'auth.verifyEmail', 'auth.login', 'auth.mfa', 'auth.oauthCallback', 'invites.accept', 'me.mfa.setup', 'me.mfa.enable',
-      'me.pairingCode', 'orgs.apiTokens.create', 'agents.create',
+      'me.pairingCode', 'auth.refresh', 'auth.pairing', 'me.mfa.backupCodes', 'orgs.apiTokens.create', 'agents.create',
     ];
     for (const id of neverStore) expect(ALL.find((e) => e.id === id)?.storeResponse, id).toBe(false);
     for (const e of ALL) if (!e.idempotent) expect(e.storeResponse, e.id).toBe(false);
@@ -227,6 +227,9 @@ const ONE_TIME: Readonly<Record<string, readonly string[]>> = {
   'auth.verifyEmail': ['access_token', 'refresh_token'],
   'auth.login': ['access_token', 'refresh_token', 'mfa_ticket'],
   'auth.mfa': ['access_token', 'refresh_token'],
+  'auth.refresh': ['access_token', 'refresh_token'],
+  'auth.pairing': ['access_token', 'refresh_token'],
+  'me.mfa.backupCodes': ['backup_codes'],
   'auth.oauthCallback': ['access_token', 'refresh_token', 'mfa_ticket'],
   'invites.accept': ['access_token', 'refresh_token'],
   'me.mfa.setup': ['secret', 'otpauth_url'],

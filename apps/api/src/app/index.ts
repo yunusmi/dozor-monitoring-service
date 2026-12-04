@@ -3,7 +3,8 @@ export { checkAuthRoles, checkMember, enforceFieldRoles, isObjectScoped, roleOfA
 export { auditSnapshot, buildDiff, type AuditEntry, type AuditRecorder } from './audit.ts';
 export { readCookie, type AuthRequest, type Authenticator, type Principal, type RequestLimiters } from './auth.ts';
 export { Ctx, Reply, type Member, type RequestContext } from './context.ts';
-export { ApiError, FoundationError } from './errors.ts';
+export { ApiError, FoundationError, mapError, type MappedError } from './errors.ts';
+export { sendError } from './error-filter.ts';
 export { type Logger } from './logger.ts';
 export { findMemberByEmail } from './members.ts';
 export { type ApiModuleDefinition } from './modules.ts';

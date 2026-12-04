@@ -6,7 +6,7 @@
 // after a correct password; account_locked comes from a counter that counts unknown addresses too (throttle.ts), see README.md.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
-import { authMfa, authOauthCallback, authPasswordReset, authSignup, authVerifyEmail } from '@dozor/contracts/auth';
+import { authLogin, authLogout, authMfa, authOauthCallback, authPairing, authPasswordForgot, authPasswordReset, authRefresh, authSignup, authVerifyEmail, authVerifyEmailResend } from '@dozor/contracts/auth';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { issueEmailCode, issueToken, parseToken, verifyEmailCode } from '@dozor/crypto/tokens';
@@ -21,11 +21,10 @@ import {
 } from '@dozor/database/models/core';
 import { type ApiModels, ApiError, CLOCK, type Clock, Ctx, KEYRING, type PublicScopes, readCookie, type RequestContext, Route } from '../../app/index.ts';
 import { AttemptStore } from './attempts.ts';
-import { authLoginServed, authLogout, authPairing, authPasswordForgotServed, authRefresh, authVerifyEmailResend } from './endpoints.ts';
 import { afterSuccess, assertNotCrossSite, clientOf, oauthCookieName, serializeCookie, sessionCookieName, setCookieNow } from './http.ts';
 import { type AuthMailer, mailerAccepts } from './mail.ts';
 import { consumeTicket, findTicket, issueTicket, readTicket, useBackupCode, useTotpCode } from './mfa.ts';
-import { decodeState, type OAuthClient, redirectUriOf, sameText, UsedStates } from './oauth.ts';
+import { decodeState, type OAuthClient, redirectUriOf, safeNextPath, sameText, UsedStates } from './oauth.ts';
 import { assertNewPassword, hashPassword, verifyPassword } from './passwords.ts';
 import { committedNow, SESSION_EVENTS, type SessionEvents } from './realtime.ts';
 import {
@@ -206,8 +205,8 @@ export class AuthController {
 
   // ---- login and the second factor ----
 
-  @Route(authLoginServed, { action: null })
-  async login(@Ctx() ctx: RequestContext<typeof authLoginServed>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  @Route(authLogin, { action: null })
+  async login(@Ctx() ctx: RequestContext<typeof authLogin>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
     assertNotCrossSite(request.headers);
     const scopes = scopesOf(ctx);
     const now = ctx.now;
@@ -313,8 +312,8 @@ export class AuthController {
 
   // ---- password reset ----
 
-  @Route(authPasswordForgotServed, { action: null })
-  async forgot(@Ctx() ctx: RequestContext<typeof authPasswordForgotServed>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  @Route(authPasswordForgot, { action: null })
+  async forgot(@Ctx() ctx: RequestContext<typeof authPasswordForgot>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
     assertNotCrossSite(request.headers);
     const scopes = scopesOf(ctx);
     const now = ctx.now;
@@ -527,9 +526,11 @@ export class AuthController {
       const started = await this.sessions.start(scope, sessionInput(request, accountId, false, now));
       return { kind: 'session' as const, started, user: await sessionUser(scope, accountId) };
     });
-    if (outcome.kind === 'mfa') return { mfa_required: true, mfa_ticket: outcome.ticket };
-    // `next` stays in the server-side state (state.next, checked with safeNextPath at the start); the contract answer has no field for it yet.
-    return deliverSession(response, this.settings, outcome.started, outcome.user);
+    // `next` was checked with safeNextPath when the sign-in started; the cookie is the person's own, so it is checked again here.
+    const next = state.next === null || this.settings.publicUrl === null ? null : safeNextPath(state.next, this.settings.publicUrl);
+    const where = next === null ? {} : { next };
+    if (outcome.kind === 'mfa') return { mfa_required: true, mfa_ticket: outcome.ticket, ...where };
+    return { ...deliverSession(response, this.settings, outcome.started, outcome.user), ...where };
   }
 
   // ---- helpers ----

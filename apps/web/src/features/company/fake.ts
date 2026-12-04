@@ -1,5 +1,6 @@
 import { ApiError } from '../../app/public';
 import type { CompanyInfo, CompanyMember, CompanyPatch, CompanySource, CompanyUsage } from './source';
+import { FAKE_SNAPSHOT } from '../../app/session/fake';
 
 export interface FakeCompany extends CompanySource {
   readonly calls: string[];
@@ -29,7 +30,7 @@ export const SAMPLE_INFO: CompanyInfo = {
 };
 
 /** The user of the demo session (app/session/fake.ts): the first member is "you". */
-export const ME = '00000000-0000-4000-8000-0000000000c1';
+export const ME = FAKE_SNAPSHOT.user.id;
 
 const member = (n: number, name: string, role: string): CompanyMember => ({ user_id: n === 1 ? ME : uuid(n), email: `u${n}@padelapp.club`, name, role, env_scope: null, teams: [] });
 

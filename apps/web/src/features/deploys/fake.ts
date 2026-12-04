@@ -1,5 +1,6 @@
 import { ApiError } from '../../app/public';
 import type { DeployMark, DeployRow, MetricPoint, MetricsRange, MetricsSnapshot, ServiceOpsSource } from './source';
+import { FAKE_SNAPSHOT } from '../../app/session/fake';
 
 export interface FakeServiceOps extends ServiceOpsSource {
   readonly calls: string[];
@@ -44,9 +45,14 @@ export function sampleMetrics(range: MetricsRange = '24h'): MetricsSnapshot {
   };
 }
 
-/** The ids of the environments of the demo session (app/session/fake.ts). */
-export const ENV_PROD = '00000000-0000-4000-8000-0000000000b1';
-export const ENV_STAGING = '00000000-0000-4000-8000-0000000000b2';
+/** The ids come from the demo session (app/session/fake.ts), the one source: its first company's production and staging. */
+function demoEnv(key: string): string {
+  const env = FAKE_SNAPSHOT.companies[0]?.environments.find((e) => e.key === key);
+  if (env === undefined) throw new Error(`the demo session has no ${key} environment`);
+  return env.id;
+}
+export const ENV_PROD = demoEnv('production');
+export const ENV_STAGING = demoEnv('staging');
 
 export const SAMPLE_DEPLOYS: readonly DeployRow[] = [
   { id: 'd-5', envId: ENV_PROD, version: '1.4.2', deployedBy: 'GitLab CI · Аня К.', source: 'ci', atMs: FAKE_NOW - 2 * H, message: 'push: батчинг отправки в FCM', firstIncident: { title: 'INC-147 · /push-api/health → 503', afterS: 120 * 60 } },

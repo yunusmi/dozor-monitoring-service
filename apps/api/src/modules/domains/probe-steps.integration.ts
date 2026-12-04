@@ -110,13 +110,15 @@ let now = new Date(Date.UTC(2026, 11, 5, 12, 0, 0));
 const verifier = new StandInVerifier();
 const probes = new ProbeSlots();
 let owner: Person;
+/** The owner of each company: one person per company, so that the per-caller caps do not join them. */
+const owners = new Map<string, Person>();
 let a: Company;
 let b: Company;
 let c: Company;
 
 async function call(path: string, company: Company, options: { method?: string; body?: unknown; user?: Person } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { 'x-dozor-org': company.slug, [USER_HEADER]: (options.user ?? owner).userId };
+  const headers: Record<string, string> = { 'x-dozor-org': company.slug, [USER_HEADER]: (options.user ?? owners.get(company.orgId) ?? owner).userId };
   if (method === 'POST') headers['idempotency-key'] = randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const started = Date.now();
@@ -163,8 +165,11 @@ beforeAll(async () => {
   );
   owner = await createPerson(fixtures);
   a = await createCompany(fixtures, owner);
-  b = await createCompany(fixtures, owner);
-  c = await createCompany(fixtures, owner);
+  const ownerB = await createPerson(fixtures);
+  const ownerC = await createPerson(fixtures);
+  b = await createCompany(fixtures, ownerB);
+  c = await createCompany(fixtures, ownerC);
+  owners.set(a.orgId, owner).set(b.orgId, ownerB).set(c.orgId, ownerC);
   app = await createApi({
     database: small,
     keyring: parseKeyring(KEY),
@@ -207,6 +212,7 @@ describe('probes outside the transaction (T-202)', () => {
     // The slots of the process are taken: a third look-up is refused at once, it does not wait.
     const refused = await call(`/domains/${mine}/verify`, c, { method: 'POST' });
     expect(refused.status).toBe(429);
+    expect(refused.body.error?.message).toContain('too many');
     expect(refused.headers.get('retry-after')).toBe(String(Math.ceil(VERIFY_CAPS.timeoutMs / 1000)));
     // The stamp of both looks is committed while they run.
     expect((await rowOf(a, one))?.lastCheckedAt?.getTime()).toBe(now.getTime());
@@ -275,6 +281,7 @@ describe('probes outside the transaction (T-202)', () => {
     const refused = await call('/checks/test', a, { method: 'POST', body: tcpDraft(a, 'other.example.com'), user: second });
     expect(refused.status).toBe(429);
     expect(refused.body.error?.code).toBe('rate_limited');
+    expect(refused.body.error?.message).toContain('of the company');
     const other = await call('/checks/test', b, { method: 'POST', body: tcpDraft(b, 'other.example.com') });
     expect(other.status, JSON.stringify(other.body)).toBe(200);
     open();

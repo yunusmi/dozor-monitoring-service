@@ -45,6 +45,25 @@ describe('cleartext credentials from the cloud (Q-86, interim: refuse)', () => {
     expect(cleartextCredentials('http', { ...config, headers: [{ k: 'X-Env', v: 'prod' }] }, 'http://api.example.com')).toBeNull();
   });
 
+  it('fails closed: a missing or non-boolean TLS flag, or an address that is not https://, counts as cleartext', () => {
+    const pg = { host: 'db.example.com', port: 5432, db: 'app', user: 'u', password: secret('pg'), reject_unauthorized: true };
+    expect(cleartextCredentials('postgres', pg, null)).toBe('password');
+    expect(cleartextCredentials('postgres', { ...pg, ssl: 'true' }, null)).toBe('password');
+    expect(cleartextCredentials('postgres', { ...pg, ssl: 1 }, null)).toBe('password');
+    expect(cleartextCredentials('redis', { host: 'cache.example.com', port: 6379, password: secret('r') }, null)).toBe('password');
+    expect(cleartextCredentials('redis', { host: 'cache.example.com', port: 6379, password: secret('r'), tls: null }, null)).toBe('password');
+    const mq = { auth: secret('mq'), vhost: '/' };
+    expect(cleartextCredentials('rabbitmq', { ...mq }, null)).toBe('auth');
+    expect(cleartextCredentials('rabbitmq', { ...mq, mgmt_url: 'ftp://mq.example.com' }, null)).toBe('auth');
+    expect(cleartextCredentials('rabbitmq', { ...mq, mgmt_url: 'mq.example.com:15672' }, null)).toBe('auth');
+    expect(cleartextCredentials('kafka', { brokers: ['k.example.com:9092'], sasl: 'plain', auth: secret('k') }, null)).toBe('auth');
+    const http = { method: 'GET', path: '/', headers: [{ k: 'Authorization', secret: 'api' }] };
+    expect(cleartextCredentials('http', http, null)).toBe('headers');
+    expect(cleartextCredentials('http', http, 'ws://api.example.com')).toBe('headers');
+    expect(cleartextCredentials('http', http, 'HTTPS://api.example.com')).toBeNull();
+    expect(cleartextCredentials('postgres', 'not an object', null)).toBe('password');
+  });
+
   it('kinds without a credential on the wire', () => {
     expect(cleartextCredentials('tcp', { host: 'example.com', port: 23 }, null)).toBeNull();
     expect(cleartextCredentials('node', { url: 'http://n.example.com:9100/metrics' }, null)).toBeNull();

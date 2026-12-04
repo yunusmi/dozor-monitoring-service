@@ -7,25 +7,30 @@ import type { CloudKind } from './task.ts';
 const field = (config: unknown, name: string): unknown =>
   typeof config === 'object' && config !== null ? (config as Record<string, unknown>)[name] : undefined;
 
+// Fail closed: only an explicit `true` TLS flag or an https:// address counts as encrypted. A missing, unknown or malformed value
+// (a future contract default, a non-boolean, a scheme we do not know) counts as cleartext.
+const encrypted = (flag: unknown): boolean => flag === true;
+const httpsUrl = (url: unknown): boolean => typeof url === 'string' && url.toLowerCase().startsWith('https://');
+
 /** The field whose secret would travel unencrypted, or null. `config` is the contract-parsed config. */
 export function cleartextCredentials(kind: CloudKind, config: unknown, baseUrl: string | null): string | null {
   switch (kind) {
     case 'postgres':
       // the password is required; without ssl the login exchange (cleartext or md5 by the server's choice) is in the open
-      return field(config, 'ssl') === false ? 'password' : null;
+      return encrypted(field(config, 'ssl')) ? null : 'password';
     case 'redis':
-      return field(config, 'tls') === false && field(config, 'password') !== undefined ? 'password' : null;
+      return field(config, 'password') !== undefined && !encrypted(field(config, 'tls')) ? 'password' : null;
     case 'rabbitmq': {
-      // the management API takes HTTP basic auth: over http:// the login is in every request
-      const url = field(config, 'mgmt_url');
-      return typeof url === 'string' && url.toLowerCase().startsWith('http://') ? 'auth' : null;
+      // the management API takes HTTP basic auth: unless https://, the login is in every request
+      return field(config, 'auth') !== undefined && !httpsUrl(field(config, 'mgmt_url')) ? 'auth' : null;
     }
     case 'kafka':
-      return field(config, 'sasl') !== undefined && field(config, 'tls') === false ? 'auth' : null;
+      return field(config, 'sasl') !== undefined && !encrypted(field(config, 'tls')) ? 'auth' : null;
     case 'http': {
       const headers = field(config, 'headers');
       const sendsSecret = Array.isArray(headers) && headers.some((header) => typeof header === 'object' && header !== null && 'secret' in header);
-      return sendsSecret && baseUrl !== null && baseUrl.toLowerCase().startsWith('http://') ? 'headers' : null;
+      // a missing base address is not known to be https: refused too, before any secret is decrypted
+      return sendsSecret && !httpsUrl(baseUrl) ? 'headers' : null;
     }
     case 'ssl':
     case 'dns':

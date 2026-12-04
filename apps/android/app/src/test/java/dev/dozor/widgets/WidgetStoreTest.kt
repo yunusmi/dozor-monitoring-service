@@ -130,4 +130,19 @@ class WidgetStoreTest {
         assertEquals(OnCallView.Stale, WidgetLogic.onCallView(OnCallWidgetData(true, 500, "UTC", 1), now)) // the shift already ended
         assertEquals(OnCallView.Stale, WidgetLogic.onCallView(OnCallWidgetData(false, 1_000, "UTC", 1), now))
     }
+
+    @Test
+    fun relativeTimesRoundLikeTheMockupAndNeverSayInNow() {
+        val min = 60_000L
+        val h = 60 * min
+        val d = 24 * h
+        assertEquals(Rel(RelUnit.SOON, 0), WidgetLogic.relative(30_000))
+        assertEquals(Rel(RelUnit.MINUTES, 1), WidgetLogic.relative(min))
+        assertEquals(Rel(RelUnit.MINUTES, 41), WidgetLogic.relative(40 * min + 1))
+        assertEquals(Rel(RelUnit.HOURS, 2), WidgetLogic.relative(90 * min))
+        assertEquals(Rel(RelUnit.HOURS, 5), WidgetLogic.relative(5 * h + 20 * min))
+        assertEquals(Rel(RelUnit.DAYS, 2), WidgetLogic.relative(2 * d - 3 * h))
+        assertEquals(Rel(RelUnit.DAYS, 2), WidgetLogic.relative(2 * d + 5 * h))
+        assertEquals(Rel(RelUnit.DAYS, 7), WidgetLogic.relative(7 * d))
+    }
 }

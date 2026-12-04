@@ -40,6 +40,13 @@ object OnCallTime {
         return String.format(Locale.ROOT, "%s %d %s, %02d:%02d", dow, t.dayOfMonth, month, t.hour, t.minute)
     }
 
+    /** `пт 10:00` / `Fri 10:00`: the short form of a widget line. */
+    fun formatShort(millis: Long, zone: ZoneId, lang: String): String {
+        val t = ZonedDateTime.ofInstant(Instant.ofEpochMilli(millis), zone)
+        val dow = (if (lang == "ru") DOW_RU else DOW_EN)[t.dayOfWeek.value - 1]
+        return String.format(Locale.ROOT, "%s %02d:%02d", dow, t.hour, t.minute)
+    }
+
     /** `UTC`, `UTC+3`, `UTC+5:30`, `UTC-4`: the offset that is in force at [millis] in [zone]. */
     fun offsetLabel(millis: Long, zone: ZoneId): String {
         val seconds = zone.rules.getOffset(Instant.ofEpochMilli(millis)).totalSeconds

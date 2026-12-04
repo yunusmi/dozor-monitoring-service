@@ -91,32 +91,64 @@ class OnCallViewModel(
                 }
                 if (id != requestId) return@launch
                 _state.update { it.copy(schedules = schedules, scheduleId = chosen, shifts = shifts, names = names, loaded = true, loading = false, error = null) }
-                if (generation == sessionGeneration.value) publish(schedules.firstOrNull { it.id == chosen }, shifts, now)
+                if (generation == sessionGeneration.value) publish(schedules, chosen, shifts, now, generation)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 if (id == requestId) _state.update { it.copy(loading = false, error = e.code) }
+            } catch (e: IllegalArgumentException) {
+                // An id that is not a plain id never reaches the URL: report it like any failed load instead of crashing.
+                if (id == requestId) _state.update { it.copy(loading = false, error = ApiErrorCode.UNKNOWN) }
             }
         }
     }
 
-    private fun publish(schedule: Schedule?, shifts: List<Shift>, now: Long) {
-        if (schedule == null) {
-            sink.publishOnCall(userId, null)
+    /**
+     * The widget is about ME, not about the schedule on screen: every schedule that lists me is looked at (the one on screen is
+     * already loaded), and the widget gets the shift that is running now, else the one that starts first.
+     */
+    private suspend fun publish(schedules: List<Schedule>, shownId: String?, shown: List<Shift>, now: Long, generation: Long) {
+        val mine = schedules.filter { userId in it.memberIds }
+        if (schedules.isEmpty() || mine.isEmpty()) {
+            sink.publishOnCall(userId, if (schedules.isEmpty()) null else OnCallWidgetData(false, null, schedules.first().zoneId, now))
             return
         }
-        val mine = OnCallLogic.mineCurrentOrNext(shifts, userId, now)
-        val onNow = mine != null && mine.contains(now)
+        var best: Pair<Shift, Schedule>? = null
+        var complete = true
+        for (schedule in mine) {
+            val shifts = if (schedule.id == shownId) shown else try {
+                source.timeline(schedule.id, now - HOUR, now + WINDOW_MILLIS)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                complete = false
+                continue
+            } catch (e: IllegalArgumentException) {
+                complete = false
+                continue
+            }
+            val shift = OnCallLogic.mineCurrentOrNext(shifts, userId, now) ?: continue
+            val current = best
+            if (current == null || rank(shift, now) < rank(current.first, now)) best = shift to schedule
+        }
+        if (generation != sessionGeneration.value) return
+        val pick = best
+        // A schedule that could not be read might hold an earlier shift: do not claim "no shifts" then, keep what the widget has.
+        if (pick == null && !complete) return
         sink.publishOnCall(
             userId,
-            OnCallWidgetData(
-                onCallNow = onNow,
-                atMillis = if (mine == null) null else if (onNow) mine.endMillis else mine.startMillis,
-                zoneId = schedule.zoneId,
-                updatedAtMillis = now,
-            ),
+            if (pick == null) {
+                OnCallWidgetData(false, null, mine.first().zoneId, now)
+            } else {
+                val (shift, schedule) = pick
+                val onNow = shift.contains(now)
+                OnCallWidgetData(onNow, if (onNow) shift.endMillis else shift.startMillis, schedule.zoneId, now)
+            },
         )
     }
+
+    /** Running now sorts before anything that starts later; then the earlier start. */
+    private fun rank(shift: Shift, now: Long): Long = if (shift.contains(now)) Long.MIN_VALUE else shift.startMillis
 
     /** Offers [shift] (one of mine) to [toUserId]. The notice says how it went; the sheet stays open on a failure. */
     fun requestSwap(shift: Shift, toUserId: String) {

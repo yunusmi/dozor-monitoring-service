@@ -14,7 +14,7 @@
         android:layout_height="24dp"
         android:contentDescription="@null"
         android:importantForAccessibility="no"
-        android:src="@drawable/ph_siren" />
+        android:src="@drawable/ph_hand" />
 
     <TextView
         android:id="@+id/widget_label"

@@ -8,8 +8,6 @@
     <string name="tab_services">Services</string>
     <string name="tab_oncall">On-call</string>
     <string name="tab_profile">Profile</string>
-    <string name="placeholder_kicker">Coming soon</string>
-    <string name="placeholder_body">This section arrives in a later version of the app.</string>
 
     <string name="profile_signed_in_as">Signed in as</string>
     <string name="profile_mfa_setup">Two-factor authentication</string>
@@ -254,4 +252,20 @@
     <string name="widget_status_desc">Service health and the latest incident</string>
     <string name="widget_oncall_desc">When your shift is</string>
     <string name="widget_take_desc">Opens the app on the open incidents</string>
+    <string name="widget_label_status">Status</string>
+    <string name="widget_label_oncall">On call</string>
+    <string name="widget_label_take">Take</string>
+    <string name="widget_oncall_soon">soon</string>
+    <plurals name="widget_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="widget_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="widget_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
 </resources>

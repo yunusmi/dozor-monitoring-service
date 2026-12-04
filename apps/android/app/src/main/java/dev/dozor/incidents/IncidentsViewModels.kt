@@ -87,6 +87,21 @@ class IncidentsListViewModel(
         }
     }
 
+    /** Re-reads the open incidents for the home-screen widgets only (after an action on the detail screen); the list on screen is untouched. */
+    fun refreshWidgets() {
+        viewModelScope.launch {
+            try {
+                val generation = repo.sessionGeneration.value
+                val page = repo.list(IncidentFilter.OPEN, userId, null)
+                if (generation == repo.sessionGeneration.value) publishWidgets(page.items)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                // the widgets keep what they have
+            }
+        }
+    }
+
     private fun publishWidgets(open: List<Incident>) {
         val untaken = open.filter { it.status == IncidentStatus.TRIGGERED }
         // The line shows the worst untaken incident (critical first, then the newest), else the newest open one.
@@ -151,6 +166,8 @@ data class IncidentDetailState(
 class IncidentDetailViewModel(
     private val repo: IncidentsRepository,
     private val incidentId: String,
+    /** Called after an action that reached the server or the queue, so the widgets follow (the take tile counts untaken incidents). */
+    private val onActed: () -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentDetailState())
@@ -228,6 +245,7 @@ class IncidentDetailViewModel(
                 )
             }
             if (notice is ActionNotice.Sent || notice is ActionNotice.Rejected) load(silent = true) // show what the server says now
+            if (notice is ActionNotice.Sent) onActed()
         }
     }
 

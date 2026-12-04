@@ -164,6 +164,7 @@ class IncidentsRepository(
      * action enqueued in that gap starts a new loop instead of waiting for the next kick. [immediately] flushes first (a session
      * just started with actions left from the last run).
      */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun kick(immediately: Boolean = false) {
         if (!running.compareAndSet(false, true)) return
         // ATOMIC: the body (and its finally) always starts, even if the scope is cancelled before the first dispatch,

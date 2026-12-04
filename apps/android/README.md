@@ -245,6 +245,19 @@ The three receivers are registered in `AndroidManifest.xml` with `android:export
 to a provider from outside the app, so `false` would block updates), an intent filter with that one action only, and the
 `android.appwidget.provider` meta-data pointing at `res/xml/widget_*_info.xml`. No permission was added.
 
+Review fixes: the bar views are `ImageView` (a plain `View` cannot be inflated by RemoteViews); relative times round like the mockup
+("in 2 days", plurals in both languages, "soon" under a minute); the on-call line is `пт 10:00` (the offset only when the schedule
+zone differs from the phone's); the take tile uses `ph_hand` (a stroke outline on the Phosphor grid, not the exact export); the
+on-call widget looks at every schedule that lists the user; an acknowledge on the detail screen refreshes the incident widget data
+(`IncidentsListViewModel.refreshWidgets`); the info files have `previewLayout`.
+
+### View-model tests (not written)
+
+`ServicesViewModel`, `OnCallViewModel`, `ProfileViewModel` and the incident view models use `viewModelScope`, which needs
+`Dispatchers.Main`; testing them needs `kotlinx-coroutines-test` (not in the version catalog, a new dependency). Cases to add once it
+is approved: a failed schedule switch shows the error and not "nobody"; a save cancels an older GET; the generation reset wipes the
+state; the widget publish for a user in two schedules; `ensureLoaded` after a sign-out. The pure rules under them are tested.
+
 ### Session-owned state
 
 `ServicesViewModel`, `OnCallViewModel` and `ProfileViewModel` listen to `IncidentsRepository.sessionGeneration` (the queue's

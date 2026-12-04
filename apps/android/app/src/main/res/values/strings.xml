@@ -5,13 +5,11 @@
     <string name="back">Назад</string>
     <string name="cancel">Отмена</string>
 
-    <!-- Tabs and placeholders -->
+    <!-- Tabs -->
     <string name="tab_incidents">Инциденты</string>
     <string name="tab_services">Сервисы</string>
     <string name="tab_oncall">Дежурства</string>
     <string name="tab_profile">Профиль</string>
-    <string name="placeholder_kicker">Скоро</string>
-    <string name="placeholder_body">Этот раздел появится в следующих версиях приложения.</string>
 
     <!-- Profile -->
     <string name="profile_signed_in_as">Вы вошли как</string>
@@ -263,4 +261,26 @@
     <string name="widget_status_desc">Состояние сервисов и последний инцидент</string>
     <string name="widget_oncall_desc">Когда ваша смена</string>
     <string name="widget_take_desc">Открывает приложение на открытых инцидентах</string>
+    <string name="widget_label_status">Состояние</string>
+    <string name="widget_label_oncall">Дежурство</string>
+    <string name="widget_label_take">Взять</string>
+    <string name="widget_oncall_soon">скоро</string>
+    <plurals name="widget_days">
+        <item quantity="one">%d день</item>
+        <item quantity="few">%d дня</item>
+        <item quantity="many">%d дней</item>
+        <item quantity="other">%d дня</item>
+    </plurals>
+    <plurals name="widget_hours">
+        <item quantity="one">%d час</item>
+        <item quantity="few">%d часа</item>
+        <item quantity="many">%d часов</item>
+        <item quantity="other">%d часа</item>
+    </plurals>
+    <plurals name="widget_minutes">
+        <item quantity="one">%d минуту</item>
+        <item quantity="few">%d минуты</item>
+        <item quantity="many">%d минут</item>
+        <item quantity="other">%d минуты</item>
+    </plurals>
 </resources>

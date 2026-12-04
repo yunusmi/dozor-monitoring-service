@@ -91,6 +91,10 @@ fun MainShell(
         RejectionsDialog(shown, onDismiss = { incidents.consumeRejections(shown.map { it.key }.toSet()) })
     }
 
+    val listVm = viewModel<IncidentsListViewModel>(
+        key = "incidents-list-${user.id}",
+        factory = factory { IncidentsListViewModel(incidents, user.id, deps.widgets, clock) },
+    )
     val servicesVm = viewModel<ServicesViewModel>(
         key = "services-${user.id}",
         factory = factory { ServicesViewModel(deps.services, deps.sessionGeneration, user.id, deps.widgets, clock) },
@@ -148,14 +152,11 @@ fun MainShell(
                         if (id != null) {
                             val vm = viewModel<IncidentDetailViewModel>(
                                 key = "incident-${user.id}-$id",
-                                factory = factory { IncidentDetailViewModel(incidents, id) },
+                                factory = factory { IncidentDetailViewModel(incidents, id) { listVm.refreshWidgets() } },
                             )
                             IncidentDetailScreen(vm, user.id, clock, onBack = { openId = null })
                         } else {
-                            val vm = viewModel<IncidentsListViewModel>(
-                                key = "incidents-list-${user.id}",
-                                factory = factory { IncidentsListViewModel(incidents, user.id, deps.widgets, clock) },
-                            )
+                            val vm = listVm
                             IncidentsListScreen(vm, user.id, clock, queued.size, onOpen = {
                                 openNumber = it.number
                                 openId = it.id

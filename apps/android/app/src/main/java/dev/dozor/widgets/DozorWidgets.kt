@@ -40,9 +40,20 @@ private fun ageText(context: Context, age: Age?): String {
     }
 }
 
+/** `пт 10:00`; the offset is added only when the schedule zone reads differently from the phone's zone. */
 private fun timeText(context: Context, millis: Long, zoneId: String): String {
     val zone = OnCallTime.zone(zoneId)
-    return OnCallTime.format(millis, zone, context.getString(R.string.lang_code)) + " (" + OnCallTime.offsetLabel(millis, zone) + ")"
+    val lang = context.getString(R.string.lang_code)
+    val base = OnCallTime.formatShort(millis, zone, lang)
+    val local = java.time.ZoneId.systemDefault()
+    return if (OnCallTime.offsetLabel(millis, zone) == OnCallTime.offsetLabel(millis, local)) base else base + " (" + OnCallTime.offsetLabel(millis, zone) + ")"
+}
+
+private fun relText(context: Context, rel: Rel): String = when (rel.unit) {
+    RelUnit.SOON -> context.getString(R.string.widget_oncall_soon)
+    RelUnit.MINUTES -> context.resources.getQuantityString(R.plurals.widget_minutes, rel.value, rel.value)
+    RelUnit.HOURS -> context.resources.getQuantityString(R.plurals.widget_hours, rel.value, rel.value)
+    RelUnit.DAYS -> context.resources.getQuantityString(R.plurals.widget_days, rel.value, rel.value)
 }
 
 object StatusRenderer : WidgetRenderer {
@@ -71,12 +82,13 @@ object StatusRenderer : WidgetRenderer {
             if (incident == null) {
                 context.getString(R.string.widget_no_incidents)
             } else {
-                context.getString(
-                    R.string.widget_incident_line,
-                    incident.title.ifBlank { context.getString(R.string.incident_number, incident.number) },
-                    incident.number,
-                    ageText(context, Ages.of(incident.startedAtMillis, now)),
-                )
+                val age = ageText(context, Ages.of(incident.startedAtMillis, now))
+                // A blank title would print INC-n twice: the number alone then stands for it.
+                if (incident.title.isBlank()) {
+                    context.getString(R.string.incident_number, incident.number) + " · " + age
+                } else {
+                    context.getString(R.string.widget_incident_line, incident.title, incident.number, age)
+                }
             },
         )
         return v
@@ -101,7 +113,11 @@ object OnCallRenderer : WidgetRenderer {
                 v.setTextViewText(R.id.widget_detail, context.getString(R.string.oncall_until, timeText(context, view.atMillis, zone)))
             }
             is OnCallView.Next -> {
-                v.setTextViewText(R.id.widget_value, context.getString(R.string.widget_oncall_in, ageText(context, Ages.of(now, view.atMillis))))
+                val rel = WidgetLogic.relative(view.atMillis - now)
+                v.setTextViewText(
+                    R.id.widget_value,
+                    if (rel.unit == RelUnit.SOON) relText(context, rel) else context.getString(R.string.widget_oncall_in, relText(context, rel)),
+                )
                 v.setTextViewText(R.id.widget_detail, timeText(context, view.atMillis, zone))
             }
             OnCallView.NoShift -> {

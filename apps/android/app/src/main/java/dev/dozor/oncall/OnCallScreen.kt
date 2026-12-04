@@ -83,7 +83,8 @@ fun OnCallScreen(vm: OnCallViewModel, me: String, viewerZoneId: String, clock: (
         state.loading && !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = Dozor.colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
         }
-        state.error != null && schedule == null -> Column(
+        // Also after a failed switch to another schedule: never show the old or an empty duty as "nobody on call".
+        state.error != null && !state.loaded -> Column(
             Modifier.fillMaxWidth().padding(top = DozorSpacing.s6),
             verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4),
         ) {
@@ -302,9 +303,10 @@ private fun SwapSheet(
     val scheduleZone = OnCallTime.zone(schedule.zoneId)
     val viewerZone = OnCallTime.zone(viewerZoneId)
     val candidates = remember(schedule.memberIds, me) { OnCallLogic.swapCandidates(schedule.memberIds, me) }
-    var shiftIndex by rememberSaveable { mutableStateOf(0) }
+    // The chosen shift is remembered by its start, not by its place in the list: the list changes when it is refreshed.
+    var chosenStart by rememberSaveable { mutableStateOf<Long?>(null) }
     var toUser by rememberSaveable { mutableStateOf<String?>(null) }
-    val chosen = shifts.getOrNull(shiftIndex)
+    val chosen = shifts.firstOrNull { it.startMillis == chosenStart } ?: shifts.firstOrNull()
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.text, shape = Dozor.shapes.lg) {
         Column(
@@ -330,14 +332,17 @@ private fun SwapSheet(
             }
             Kicker(stringResource(R.string.swap_which))
             Column(Modifier.selectableGroup()) {
-                shifts.forEachIndexed { i, s ->
+                shifts.forEach { s ->
                     val from = OnCallTime.dual(s.startMillis, scheduleZone, viewerZone, lang)
                     val to = OnCallTime.dual(s.endMillis, scheduleZone, viewerZone, lang)
                     ChoiceRow(
                         title = from.schedule + " \u2014 " + to.schedule,
-                        sub = if (from.viewer != null && to.viewer != null) stringResource(R.string.oncall_in_your_zone, from.viewer + " \u2014 " + to.viewer) else null,
-                        selected = i == shiftIndex,
-                        onClick = { shiftIndex = i },
+                        // Either end can read differently (a day or a clock change in between): show the line when one does.
+                        sub = if (from.viewer != null || to.viewer != null) {
+                            stringResource(R.string.oncall_in_your_zone, (from.viewer ?: from.schedule) + " — " + (to.viewer ?: to.schedule))
+                        } else null,
+                        selected = s.startMillis == chosen?.startMillis,
+                        onClick = { chosenStart = s.startMillis },
                     )
                 }
             }

@@ -84,4 +84,11 @@ class OnCallTimeTest {
         assertEquals("2026-12-04T07:00:00Z", OnCallTime.iso(at(moscow, 2026, 12, 4, 10)))
         assertEquals("2026-12-04T07:00:00Z", OnCallTime.iso(at(moscow, 2026, 12, 4, 10) + 999))
     }
+
+    @Test
+    fun theShortFormHasNoDate() {
+        val t = at(moscow, 2026, 12, 4, 10)
+        assertEquals("Fri 10:00", OnCallTime.formatShort(t, moscow, "en"))
+        assertEquals("пт 10:00", OnCallTime.formatShort(t, moscow, "ru"))
+    }
 }

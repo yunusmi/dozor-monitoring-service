@@ -107,8 +107,11 @@ class ProfileViewModel(
         if (change.locale != null && ProfileValidation.locale(change.locale) != null) return
         if (change.timezone != null && ProfileValidation.timezone(change.timezone) != null) return
         val id = ++saveId
+        // An older GET still on the wire must not overwrite what this save brings back.
+        loadId += 1
+        loadJob?.cancel()
         val generation = sessionGeneration.value
-        _state.update { it.copy(saving = true, error = null, saved = false) }
+        _state.update { it.copy(saving = true, loading = false, error = null, saved = false) }
         saveJob = viewModelScope.launch {
             try {
                 val me = source.update(change)

@@ -12,7 +12,7 @@
 | T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | 🟡 IN_PROGRESS |  |  |
 | T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | 🟡 IN_PROGRESS |  |  |
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
-| T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126 | ⬜ TODO |  |  |
+| T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⬜ TODO |  |  |
 
 ## Phase 1 — Harness and preparation
 
@@ -84,7 +84,7 @@
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
-| T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | 🔍 IN_REVIEW |  |  |
 | T-041 | Web environments S1 and copy dialog | gemini | T-027, T-024 | ⚙️ CONFIGURED | merged 390035f; on main 23 web files, 518 tests green, tsc clean |  |
 | T-042 | Web secrets S6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 37dea41; on main 23 web files, 518 tests green, tsc clean; dist search 0 fake strings (implementer) |  |
 | T-019 | core under the toolchain: typecheck, lint, shared time helpers | backend | T-011, T-012, T-014, T-015, T-016, T-020, T-017 | ⚙️ CONFIGURED | merged 493b2ba; on main core 1087 tests, lint and typecheck green; orchestrator confirmed the Kelvin fix with a run |  |

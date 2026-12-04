@@ -1772,7 +1772,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -4636,7 +4636,8 @@
       "deps": [
         "T-081",
         "T-076",
-        "T-126"
+        "T-126",
+        "T-040"
       ],
       "owns": [
         "apps/web/src/features/services/**"
@@ -4644,7 +4645,8 @@
       "status": "TODO",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
-        "tests"
+        "tests",
+        "the endpoints tab links to /services/{id}/checks/new (\"Add endpoint\", T-040) for roles that may create checks"
       ]
     },
     {

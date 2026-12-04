@@ -4236,7 +4236,7 @@
       "priority": "P2",
       "title": "Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review)",
       "agent": "frontend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-042"
       ],
@@ -4245,7 +4245,7 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
@@ -4255,8 +4255,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:03:28.035Z"
     },
     {
       "id": "T-115",

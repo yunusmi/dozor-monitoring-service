@@ -31,12 +31,54 @@ final class OnCallStore: ObservableObject {
     static let windowDays: Int = 35
     static let weekDays: Int = 7
     private var generation: Int = 0
+    /// The on-call tile (M10). Nil: no widgets (demo, tests).
+    private let extras: WidgetPublishing?
+    private var onCallGate: PublishGate<WidgetOnCallData> = PublishGate<WidgetOnCallData>(refreshEvery: ExtrasLogic.onCallRenewal)
 
-    init(source: DozorSource, userID: String, viewerZone: TimeZone = TimeZone.current, clock: DozorClock = DozorClock.system) {
+    init(source: DozorSource, userID: String, viewerZone: TimeZone = TimeZone.current, clock: DozorClock = DozorClock.system, extras: WidgetPublishing? = nil) {
         self.source = source
         self.userID = userID
         self.viewerZone = viewerZone
         self.clock = clock
+        self.extras = extras
+    }
+
+    /// The widget is about the PERSON, not the schedule on screen: every schedule that lists the viewer is read (the chosen one from
+    /// memory, the others from their own timeline) and `WidgetLogic.onCallDecision` picks the running or next shift across them.
+    /// Back-to-back shifts are merged first, so "on call until" is the end of the whole run.
+    private func publishExtras(schedules list: [Schedule], chosenID: String?, chosen: Timeline?, generation mine: Int) async {
+        guard let extras: WidgetPublishing = extras else { return }
+        // The other schedules that list the viewer are loaded in parallel (the screen already shows its own result).
+        var loaded: [String: Timeline] = [:]
+        if let chosenID: String = chosenID, let timeline: Timeline = chosen { loaded[chosenID] = timeline }
+        let others: [Schedule] = list.filter { (item: Schedule) -> Bool in
+            item.id != chosenID && ExtrasLogic.listsMe(item, userID: userID)
+        }
+        await withTaskGroup(of: (String, Timeline?).self) { (group: inout TaskGroup<(String, Timeline?)>) in
+            for schedule in others {
+                group.addTask { [self] in
+                    let timeline: Timeline? = try? await self.loadTimeline(for: schedule)
+                    return (schedule.id, timeline)
+                }
+            }
+            for await (id, timeline) in group {
+                if let timeline: Timeline = timeline { loaded[id] = timeline }
+            }
+        }
+        var inputs: [WidgetScheduleInput] = []
+        for schedule in list {
+            inputs.append(ExtrasLogic.scheduleInput(schedule, userID: userID, timeline: loaded[schedule.id]))
+        }
+        // A newer refresh started meanwhile: its own result is the one to hand over.
+        guard mine == generation else { return }
+        let now: Date = clock.now()
+        switch WidgetLogic.onCallDecision(schedules: inputs, now: now) {
+        case .keep:
+            return
+        case .publish(let data):
+            guard onCallGate.shouldPublish(ExtrasLogic.content(data), now: now) else { return }
+            extras.publishOnCall(data)
+        }
     }
 
     func markSwapForbidden() {
@@ -80,6 +122,7 @@ final class OnCallStore: ObservableObject {
             loadState = .loaded
             isStale = false
             lastLoadedAt = clock.now()
+            await publishExtras(schedules: list, chosenID: chosen?.id, chosen: loadedTimeline, generation: mine)
         } catch {
             guard mine == generation else { return }
             if schedules.isEmpty || timeline == nil {

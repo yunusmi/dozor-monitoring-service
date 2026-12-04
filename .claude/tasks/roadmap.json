@@ -444,6 +444,11 @@
       "id": "Q-78",
       "status": "open",
       "text": "Realtime events (T-056): should each event carry a per-object version or sequence number so a client can drop an event older than the data it has? Today events carry only at and are invalidation hints; the client refetches on reconnect and after each batch."
+    },
+    {
+      "id": "Q-79",
+      "status": "open",
+      "text": "Auth (T-030): (a) signup answers 201 per the contract, the brief says 202: which? (b) OAuth links an existing account automatically when the provider email is verified: allowed, or require a login first? (c) during a lockout the API answers account_locked whatever the password (no password oracle), the brief words it differently: ok? (d) passwords are checked only against a short common list, no breach corpus: enough for launch?"
     }
   ],
   "tasks": [
@@ -1458,7 +1463,7 @@
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1540,7 +1545,7 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "evidence": [
         "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151",
         "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152",
@@ -1548,7 +1553,8 @@
         "fixes 5fe7171+7d67440 after main merge 8ac5e81; lint/typecheck green; module 47/47; integration 24/24; check-diff OK 20 files; round 2 review requested",
         "round 2 (ab550edca0449f599): FOR UPDATE on orgs deadlocks with FK KEY SHARE; use NO_KEY_UPDATE, assert limit_reached; zip unhandled rejection; cooldown on limit_reached",
         "round 2 fixes",
-        "round 3 ACCEPT (ab550edca0449f599) at e629fa6; module 50/50; integration 26/26; merge after T-151"
+        "round 3 ACCEPT (ab550edca0449f599) at e629fa6; module 50/50; integration 26/26; merge after T-151",
+        "round 3 ACCEPT (ab550edca0449f599); adapted to T-151 in 5594ea5; merged 2fea3d8; api 167/167, tc/lint clean after main merge; integration 76/76 on t150; check-diff OK 19 files"
       ],
       "review": null,
       "blockers": [],
@@ -1646,7 +1652,7 @@
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1661,7 +1667,8 @@
       ],
       "evidence": [
         "f81c141,6837713,f950be9; lint/typecheck green; secrets 17/17; integration 16/16 on dozor_t033; check-diff OK 12 files; follow-ups T-159",
-        "review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures"
+        "review (a9b417fbb2eb350a3): secret cap race, PATCH vs env delete deadlock, swallowed decrypt failures",
+        "review round 2 ACCEPT (a9b417fbb2eb350a3) at f48d6a6, notes a/c done in 3b5a29a; merged 6df08e9; api 253/253, tc clean after main merge; integration 20/20 on t033; check-diff OK 11 files"
       ],
       "review": null,
       "blockers": [],
@@ -1765,7 +1772,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1777,7 +1784,8 @@
       "evidence": [
         "round-2 fixes aaf1ddc; round 3 review requested",
         "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome",
-        "fixing round 3 findings"
+        "fixing round 3 findings",
+        "review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp placeholder of environments (pre-existing, T-163); check-diff OK 23 files; qa-live deferred to the final pass"
       ],
       "review": null,
       "blockers": [],
@@ -2179,7 +2187,7 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "all events of API.md",
         "org and env isolation tests",
@@ -2192,7 +2200,8 @@
       "evidence": [
         "ca3d6cb+8d22bed on T-025 base; api lint/typecheck green; ws 53/53 (x4); check-diff OK 14 files vs T-025 branch; security review running",
         "security fixes bc60139: ws 63/63 x2, tsc and eslint clean; security round 2 requested",
-        "security round 2 ACCEPT (a208ea289d2633cc1), ws 63/63 x3; L1-L4 follow-ups in progress; merge after T-151"
+        "security round 2 ACCEPT (a208ea289d2633cc1), ws 63/63 x3; L1-L4 follow-ups in progress; merge after T-151",
+        "security round 2 ACCEPT (a208ea289d2633cc1); adapted to T-151 in 554ee91; merged 24a37b3; api 236/236, tc/lint clean after main merge; check-diff OK 14 files"
       ],
       "review": null,
       "blockers": [],
@@ -5004,9 +5013,12 @@
         "apps/ios/Features/Incidents/**",
         "apps/ios/Features/Services/**",
         "apps/ios/Features/OnCall/**",
-        "apps/ios/README.md"
+        "apps/ios/README.md",
+        "apps/ios/Widgets/App/**",
+        "apps/ios/Watch/Shared/**",
+        "apps/ios/Tests/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "project.yml includes Widgets/targets.yml and Watch/targets.yml, Dozor target sources/dependencies/entitlements (group.dev.dozor.app), TARGETED_DEVICE_FAMILY 1,2, iPad orientations, NSUserActivityTypes, dozor URL scheme, per the T-104 report",
         "MainTabView attaches AppExtrasBridge and uses AdaptiveIncidentsView",
@@ -5020,10 +5032,14 @@
         "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104",
         "the on-call caller passes merged back-to-back shifts to WidgetLogic.onCallDecision (as Android OnCallLogic.mineCurrentOrNext); ackRefusal answers .queued when the incident is ownedByMe only through a queued ack of the phone (T-104 round 2 minors)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a636f92f8477a70c9) at 618b822; merged f71f3b3; check-diff OK 13 files; not compiled (no Xcode): xcodegen, build of 5 targets and xcodebuild test PENDING the owner's Mac"
+      ],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "review (a636f92f8477a70c9): syncExtras treats an unknown session as sign-out; openTotal cost and order; queued state in openTotal; N+1 on-call timelines; test gaps"
+      ],
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-04T15:29:45.954Z"
     },
@@ -5745,6 +5761,116 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T13:00:42.808Z"
+    },
+    {
+      "id": "T-160",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web auth: read errors (invite preview GET) get their own network/server text, not the unknown-outcome text; decide on dead errNetwork/errTimeout branches (found during the T-036 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-036"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a failed GET of the invite preview shows a network or server error, not 'the action may already have been applied'",
+        "errNetwork/errTimeout either removed or reached",
+        "tests that fail without the change"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-161",
+      "phase": 1,
+      "priority": "P2",
+      "title": "iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-136"
+      ],
+      "owns": [
+        "apps/ios/Core/App/**",
+        "apps/ios/Tests/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "onOpenURL and onContinueUserActivity open the incidents tab or the incident",
+        "unknown URLs are ignored",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-04T15:55:08.950Z"
+    },
+    {
+      "id": "T-162",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, mfa backup-codes/disable), attempts_left in the body or the header documented, OAuth callback returns next, app/index.ts exports sendError/mapError",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-030",
+        "T-144"
+      ],
+      "owns": [
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/me/**",
+        "apps/api/src/modules/auth/**",
+        "apps/api/src/modules/me/**",
+        "apps/api/src/app/index.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "modules import the descriptors from @dozor/contracts",
+        "no local descriptors left",
+        "web/mobile fakes still match",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-163",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/environments/messages.ts",
+        "apps/web/src/features/environments/CopyDialog.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "dist grep for padelapp finds nothing",
+        "RU/EN placeholders updated",
+        "tests pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

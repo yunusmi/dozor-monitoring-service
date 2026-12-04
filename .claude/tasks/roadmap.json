@@ -6321,7 +6321,7 @@
         "scripts/harness/tests/gate.test.mjs",
         ".claude/skills/quality-gate/SKILL.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "N3-N8 of the T-005 review (no candidate ref, revOk on exit 128, budget key and the rest, see the T-005 review in the session transcript) are fixed with regression tests or recorded as accepted",
         "gate.test.mjs runs in under a minute on an idle machine (split or share fixtures)",
@@ -6331,8 +6331,10 @@
         "git calls of the gate run with LC_ALL=C (and LANGUAGE unset or C), so \"not a git repository\" is recognised under a translated git (T-007 review round 2)",
         "the dubious-ownership test calls t.skip when safe.directory=* makes the probe succeed, instead of a silent return"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; full harness suite 2302 pass 0 fail 3 skipped; check-diff OK 3 files"
+      ],
+      "review": "reviewer opus: round 1 CHANGES_REQUESTED, round 2 APPROVED; minor 2 fixed; acceptance: astro check met by T-180 (typecheck fails unless astro check ran clean), test time split out to T-190",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",

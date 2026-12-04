@@ -6173,7 +6173,7 @@
       "claimedAt": "2026-12-04T18:31:03.640Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "notes": [],
       "id": "T-172",
       "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",
@@ -6194,7 +6194,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T18:31:04.211Z",
-      "retries": 1
+      "retries": 1,
+      "evidence": [
+        "merged a3b75cd; api vitest 403/403 (28 files), typecheck 0, lint 0; check-diff OK 9 files; no live broker test (fake amqplib)"
+      ],
+      "review": "security/correctness reviewer: round 1 CHANGES_REQUESTED, round 2 APPROVED; 2 minors fixed in 8a6f1f8; follow-ups T-173 (config, comment), T-122 (broker permissions), T-187, T-188"
     },
     {
       "id": "T-173",
@@ -6574,13 +6578,15 @@
         "apps/web/src/features/incidents/messages.ts",
         "apps/web/src/features/incidents/Events.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "Events.tsx shows a ru/en text for reason environment_archived",
         "test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 441f63d; web incidents vitest 59/59, typecheck 0, lint 0; check-diff OK 3 files"
+      ],
+      "review": "reviewer accepted (sonnet)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -6658,13 +6664,15 @@
         "apps/worker/src/amqp/broker.ts",
         "apps/worker/src/amqp/broker.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the heartbeat reaches the AMQP connection (URL query or supported option), a test proves the value passed to connect",
         "a connect timeout is set so an unreachable broker does not stall start/stop for the OS SYN timeout"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; worker vitest 63/63, typecheck 0, lint 0; check-diff OK 2 files"
+      ],
+      "review": "reviewer APPROVED (sonnet); late-connect test added in 299eaaa",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

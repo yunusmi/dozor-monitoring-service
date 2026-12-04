@@ -1732,7 +1732,7 @@
       "owns": [
         "apps/worker/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",

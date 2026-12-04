@@ -272,7 +272,15 @@ describe('HTTP: /api/v1/slos', () => {
     const changed = await call(base, `/api/v1/slos/${sloId}`, { method: 'PATCH', user: ENGINEER, body: { target: 99.95, window_days: 7 } });
     expect(changed.status).toBe(200);
     expect(changed.body).toMatchObject({ name: 'to change', target: 99.95, window_days: 7, sli: { kind: 'availability', check_ids: [CHECK_A] } });
-    expect(audits.at(-1)).toMatchObject({ action: 'slos.update', objectId: sloId });
+    // only what changed, before and after
+    expect(audits.at(-1)).toMatchObject({
+      action: 'slos.update',
+      objectType: 'slo',
+      objectId: sloId,
+      diff: { before: { target: 99.5, window_days: 30 }, after: { target: 99.95, window_days: 7 } },
+    });
+    const diff = (audits.at(-1) as { diff: { before: Record<string, unknown> } }).diff;
+    expect(Object.keys(diff.before).sort()).toEqual(['target', 'window_days']);
     expect(errorCode(await call(base, `/api/v1/slos/${id(998)}`, { method: 'PATCH', user: ENGINEER, body: { name: 'x' } }))).toBe('not_found');
     expect(errorCode(await call(base, `/api/v1/slos/${sloId}`, { method: 'PATCH', user: LIMITED, body: { name: 'x' } }))).toBe('env_scope_denied');
   });

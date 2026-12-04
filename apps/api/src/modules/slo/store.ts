@@ -1,7 +1,9 @@
 // Reading and writing SLOs and the counts of their SLI. The tables of T-023 (slos, the results hypertable and its aggregates) have no
 // model in ApiModels yet, so those are raw statements in the scope of the request (sql-guard of @dozor/database); the tables of core
-// (services, checks, environments) go through their models. Every statement runs in the transaction of the request with app.org_id:
-// RLS keeps the company, `org_id = $1` is said again where a table is named directly.
+// (services, checks, environments) go through their models. Every statement runs in the transaction of the request with app.org_id.
+// slos is a table with RLS, and its statements say `org_id = $1` again. The results are read through the security_barrier views
+// check_results_of_org, check_results_1m_of_org and check_results_1h_of_org of T-023 (the hypertable and its aggregates have no RLS and
+// no grant to dozor_app): each view itself keeps only the rows of app.org_id, so the statements on them carry no org_id predicate.
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiModels, Cursor } from '../../app/index.ts';
 import { BURN_WINDOWS_MS, type BudgetWindows, type Counts } from './budget.ts';
@@ -113,7 +115,12 @@ function resultFilter(q: SliQuery, params: unknown[]): string {
   return `(check_id, env_id) IN (SELECT * FROM unnest($${params.length - 1}::uuid[], $${params.length}::uuid[]))`;
 }
 
-/** Leading elements of `histogram(latency_ms, 0, 10000, 100)` that hold only values below the threshold (1: below 0, 2: [0, 100) ...). */
+/**
+ * Leading elements of `histogram(latency_ms, 0, 10000, 100)` that hold only values below the threshold (1: below 0, 2: [0, 100) ...).
+ * Exact for a threshold on the 100 ms grid up to 10 000 ms. Otherwise the bucket with the threshold inside counts as slow, and ABOVE
+ * 10 000 ms every latency of 10 s or more (the last element) counts as slow even when it is below the threshold: the budget of such an
+ * SLO is too pessimistic for its whole hours. A cap in the contract or a fallback to the raw results is T-153 (see README.md).
+ */
 export function fastBuckets(thresholdMs: number): number {
   return Math.min(Math.floor(thresholdMs / 100), 100) + 1;
 }
@@ -197,7 +204,8 @@ export const sqlSloStore: SloStore = {
              ) AS counted`;
     } else {
       // Whole hours from the hourly histogram (buckets of 100 ms up to 10 s: exact for a threshold on that grid, otherwise the bucket
-      // with the threshold inside counts as slow), the hour in progress from the raw results.
+      // with the threshold inside counts as slow; above 10 000 ms every latency of 10 s or more counts as slow, T-153), the hour in
+      // progress from the raw results (exact).
       params.push(fastBuckets(threshold(q)), threshold(q));
       const fast = params.length - 1;
       sql = `SELECT coalesce(sum(good), 0)::text AS good, coalesce(sum(total), 0)::text AS total FROM (

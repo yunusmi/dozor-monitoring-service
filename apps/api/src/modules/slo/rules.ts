@@ -108,7 +108,8 @@ export function sloOf(slo: StoredSlo): z.input<typeof Slo> {
 
 /** What the audit log keeps of an SLO. */
 export function auditOf(slo: StoredSlo): Record<string, unknown> {
-  return { id: slo.id, name: slo.name, service_ids: [...slo.serviceIds], sli: slo.sli, target: slo.target, window_days: slo.windowDays };
+  // The target as the API shows it (a number), not the numeric text of the column.
+  return { id: slo.id, name: slo.name, service_ids: [...slo.serviceIds], sli: slo.sli, target: Number(slo.target), window_days: slo.windowDays };
 }
 
 export interface Viewer {

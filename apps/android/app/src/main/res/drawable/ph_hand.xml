@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Outline icon drawn on the Phosphor 256 grid (regular weight, 16 stroke), after Phosphor Icons 2.1 (MIT): hand. Swap in the exact export when the owner adds it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="16"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M80,144 L80,56 A16,16 0 0 1 112,56 L112,120 M112,120 L112,32 A16,16 0 0 1 144,32 L144,120 M144,120 L144,56 A16,16 0 0 1 176,56 L176,144 M80,144 L64,120 A16,16 0 0 0 36,136 L72,200 A64,64 0 0 0 128,232 L136,232 A56,56 0 0 0 176,144" />
+</vector>

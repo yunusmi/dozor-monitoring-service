@@ -1,0 +1,29 @@
+/* X2 company and plan. Kit tokens only; healthy things are grey, the accent marks only the dangerous row. */
+.company-page { display: flex; flex-direction: column; gap: 22px; max-width: 960px; }
+.company-head { display: flex; align-items: center; gap: 10px; }
+.company-h1 { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: normal; }
+.company-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.company-kicker { margin: 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; font-weight: 400; color: var(--color-neutral-400); }
+.company-status { margin: 0; font-size: 13px; }
+.company-plan { margin: 0; font-size: 14px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.company-plan-name { font-weight: 500; }
+.company-usage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.company-card { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-md); min-width: 0; }
+.company-card-name, .company-card-sub { font-size: 12px; }
+.company-card-value { font-size: 26px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.company-form { display: flex; flex-direction: column; gap: 14px; }
+.company-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.company-actions { display: flex; align-items: center; gap: 12px; }
+.company-saved, .company-note { margin: 0; font-size: 13px; min-height: 1.2em; }
+.company-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid var(--color-neutral-700); }
+.company-row-danger { border-color: var(--color-accent-700); }
+.company-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.company-row-title { font-size: 13px; }
+.company-row-sub { font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 768px) {
+  .company-usage { grid-template-columns: minmax(0, 1fr); }
+  .company-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .company-row { flex-direction: column; align-items: stretch; }
+}

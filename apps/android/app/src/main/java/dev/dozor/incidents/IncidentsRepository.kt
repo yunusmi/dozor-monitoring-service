@@ -9,8 +9,8 @@ import dev.dozor.incidents.queue.QueuedAction
 import dev.dozor.incidents.queue.SendOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -164,9 +164,12 @@ class IncidentsRepository(
      * action enqueued in that gap starts a new loop instead of waiting for the next kick. [immediately] flushes first (a session
      * just started with actions left from the last run).
      */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun kick(immediately: Boolean = false) {
         if (!running.compareAndSet(false, true)) return
-        scope.launch {
+        // ATOMIC: the body (and its finally) always starts, even if the scope is cancelled before the first dispatch,
+        // so the flag is never left set by a launch that never ran.
+        scope.launch(start = CoroutineStart.ATOMIC) {
             var emptied = false
             try {
                 var first = immediately

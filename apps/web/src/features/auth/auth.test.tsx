@@ -1,13 +1,14 @@
 import type { BoundFunctions, queries } from '@testing-library/dom';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { create } from 'qrcode';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
+import { NetworkError, TimeoutError } from '../../app/api/errors';
 import { snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { ForgotPasswordView } from './ForgotPasswordPage';
 import { InviteAcceptView } from './InviteAcceptPage';
 import { LoginView } from './LoginPage';
 import { OAuthCallbackView } from './OAuthCallbackPage';
-import { QrCodeSvg } from './QrCodeSvg';
 import { ResetPasswordView } from './ResetPasswordPage';
 import { SecurityView } from './SecurityPage';
 import { SessionsView } from './SessionsPage';
@@ -472,6 +473,29 @@ describe('invitation (A5)', () => {
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Ко входу' })).toBeTruthy();
   });
+
+  it('a preview that fails on the network or the server names that, never "may already have been applied", and retries (T-160)', async () => {
+    const cases: [Error, RegExp][] = [
+      [new NetworkError(new TypeError('offline')), /Нет ответа от сервера/],
+      [new TimeoutError(15_000), /отвечает слишком долго/],
+      [new ApiError({ code: 'internal', status: 503, message: 'x' }), /Сервер не смог ответить/],
+      [new ApiError({ code: 'invalid_response', status: 200, message: 'x' }), /Сервер не смог ответить/],
+    ];
+    for (const [error, text] of cases) {
+      const source = createFakeAuthSource();
+      let failing = true;
+      const real = source.getInvitePreview.bind(source);
+      source.getInvitePreview = (token, signal) => (failing ? Promise.reject(error) : real(token, signal));
+      await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo' });
+      expect(await screen.findByRole('heading', { name: 'Не удалось открыть приглашение' })).toBeTruthy();
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/могло уже примениться/);
+      failing = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+      expect(await screen.findByRole('button', { name: 'Присоединиться' })).toBeTruthy();
+      cleanup();
+    }
+  });
 });
 
 describe('OAuth callback', () => {
@@ -688,32 +712,36 @@ describe('sessions (A6)', () => {
 });
 
 describe('QR code', () => {
-  it('draws the same modules for the same text and other ones for another, as an SVG with nothing active in it', async () => {
-    const a = await renderProbe(<QrCodeSvg value="otpauth://totp/Dozor:a?secret=AAAA" label="qr" />);
-    const d1 = (await screen.findByRole('img', { name: 'qr' })).querySelector('path')?.getAttribute('d');
-    expect(d1?.length).toBeGreaterThan(100);
-    a.unmount();
-    const b = await renderProbe(<QrCodeSvg value="otpauth://totp/Dozor:a?secret=AAAA" label="qr" />);
-    expect((await screen.findByRole('img', { name: 'qr' })).querySelector('path')?.getAttribute('d')).toBe(d1);
-    b.unmount();
-    await renderProbe(<QrCodeSvg value="otpauth://totp/Dozor:a?secret=BBBB" label="qr" />);
-    const svg = await screen.findByRole('img', { name: 'qr' });
-    expect(svg.querySelector('path')?.getAttribute('d')).not.toBe(d1);
-    expect(svg.querySelector('script, foreignObject, image')).toBeNull();
+  const URL = 'otpauth://totp/Dozor:you@padelapp.club?secret=JBSWY3DPEHPK3PXP&issuer=Dozor';
+
+  async function openSetup(): Promise<HTMLElement> {
+    await renderProbe(<SecurityView source={createFakeAuthSource()} />, { path: '/probe' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить 2FA' }));
+    return screen.findByRole('img', { name: /QR-код/ });
+  }
+
+  it('is drawn by the kit renderer from the modules of the otpauth URL (row, column), the URL is not in the page', async () => {
+    const svg = await openSetup();
+    expect(svg.getAttribute('class')).toContain('dz-qr');
+    const modules = create(URL, { errorCorrectionLevel: 'M' }).modules;
+    const side = modules.size + 8;
+    expect(svg.getAttribute('viewBox')).toBe(`0 0 ${String(side)} ${String(side)}`);
+    // the first dark module of row 0 is the finder pattern at column 0, then module (0, size - 7) of the right finder
+    expect(svg.querySelector('path')?.getAttribute('d')?.startsWith('M4 4h1v1h-1z')).toBe(true);
+    expect(svg.querySelector('script, foreignObject, image, text, title')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('otpauth://');
   });
 
   it('is black on white with a quiet zone whatever the theme', async () => {
     const fills: string[][] = [];
     for (const theme of ['light', 'dark']) {
       document.documentElement.setAttribute('data-theme', theme);
-      const page = await renderProbe(<QrCodeSvg value="otpauth://totp/Dozor:a?secret=AAAA" label="qr" />);
-      const svg = await screen.findByRole('img', { name: 'qr' });
-      fills.push([svg.querySelector('rect')?.getAttribute('fill') ?? '', svg.querySelector('path')?.getAttribute('fill') ?? '', svg.getAttribute('viewBox') ?? '']);
-      const box = svg.parentElement;
-      expect(box?.getAttribute('style') ?? '').toBe('');
-      page.unmount();
+      const svg = await openSetup();
+      fills.push([svg.querySelector('rect')?.getAttribute('fill') ?? '', svg.querySelector('path')?.getAttribute('fill') ?? '']);
+      expect(svg.parentElement?.getAttribute('style') ?? '').toBe('');
+      cleanup();
     }
-    expect(fills[0]).toEqual(['#fff', '#000', expect.stringMatching(/^-4 -4 /) as string]);
+    expect(fills[0]).toEqual(['#fff', '#000']);
     expect(fills[1]).toEqual(fills[0]);
   });
 });

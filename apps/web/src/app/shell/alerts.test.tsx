@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+import { cleanup, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { InvalidationBatcher, resourcesForEvent } from '../api/invalidation';
+import { DEMO_COMPANY_ID, DEMO_ENV_PROD_ID, DEMO_USER_ID } from '../session/fake';
+import { renderApp, takeUnexpectedErrors } from '../test/helpers';
+import { counterTitle, MAX_SEEN, newArrivals, readTriggeredPage, tabIconUrl, type WatchedIncident } from './alerts';
+import { writePrefs } from './desktop';
+
+interface Shown { title: string; body: string | undefined; tag: string | undefined; onclick: (() => void) | null }
+
+/** The browser Notification API as far as the panel uses it; `permission` is what the person answered. */
+class FakeNotification {
+  static permission: NotificationPermission = 'granted';
+  static shown: Shown[] = [];
+  static requestPermission(): Promise<NotificationPermission> { return Promise.resolve(FakeNotification.permission); }
+  onclick: (() => void) | null = null;
+  constructor(title: string, options?: NotificationOptions) {
+    const entry: Shown = { title, body: options?.body, tag: options?.tag, onclick: null };
+    FakeNotification.shown.push(entry);
+    // the handler is assigned after construction: read it through the entry
+    queueMicrotask(() => { entry.onclick = this.onclick; });
+  }
+  close(): void { /* nothing to close */ }
+}
+
+interface Row { id: string; number: number; severity: 'warning' | 'critical'; title: string; env_id?: string; status?: string }
+
+const row = (n: number, severity: Row['severity'], title = `incident ${String(n)}`): Row => ({
+  id: `00000000-0000-4000-8000-00000000${String(n).padStart(4, '0')}`,
+  number: n,
+  severity,
+  title,
+  env_id: DEMO_ENV_PROD_ID,
+  status: 'triggered',
+});
+
+interface Server {
+  incidents: Row[];
+  shift: () => Response;
+  calls: string[];
+}
+
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+function server(incidents: Row[] = []): Server {
+  return { incidents, shift: () => json({ on_shift: true, until: null }), calls: [] };
+}
+
+async function open(s: Server) {
+  const fetchFn: typeof fetch = (input) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+    s.calls.push(`${url.pathname}${url.search}`);
+    if (url.pathname.endsWith('/me/shift')) return Promise.resolve(s.shift());
+    if (url.pathname.endsWith('/incidents')) return Promise.resolve(json({ items: s.incidents, next_cursor: null }));
+    return Promise.resolve(json({ error: { code: 'not_found', message: 'x' } }, 404));
+  };
+  return renderApp({ boot: { fetch: fetchFn } });
+}
+
+/** What the WebSocket handler does on an `incident.opened` event (app/api/realtime.ts): invalidate the `incidents` resource. */
+function incidentOpened(app: Awaited<ReturnType<typeof open>>): void {
+  const batcher = new InvalidationBatcher(app.app.queryClient, DEMO_COMPANY_ID);
+  batcher.add({ resources: new Set(resourcesForEvent('incident.opened')), envId: DEMO_ENV_PROD_ID });
+  batcher.flush();
+  batcher.dispose();
+}
+
+const switchOn = (snoozedUntil: number | null = null): void => { writePrefs(DEMO_USER_ID, { enabled: true, snoozedUntil }); };
+const iconLink = (): HTMLLinkElement | null => document.head.querySelector('link[rel="icon"][data-dozor-alert]');
+const watched = (s: Server): string[] => s.calls.filter((c) => c.includes('/incidents?'));
+
+beforeEach(() => {
+  localStorage.clear();
+  document.title = '';
+  FakeNotification.permission = 'granted';
+  FakeNotification.shown = [];
+  vi.stubGlobal('Notification', FakeNotification);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
+
+describe('M13: incident events reach shouldNotify', () => {
+  it('what was open at start is the baseline; a new incident after an event is a notification, the tab counts and the icon blinks', async () => {
+    const s = server([row(1, 'warning')]);
+    switchOn();
+    const app = await open(s);
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
+    expect(watched(s)[0]).toContain('status=triggered');
+    expect(FakeNotification.shown).toEqual([]);
+    expect(iconLink()?.href).toMatch(/^data:image\/svg\+xml,/);
+
+    s.incidents = [row(2, 'critical', 'gateway не отвечает'), row(1, 'warning')];
+    incidentOpened(app);
+    await waitFor(() => { expect(FakeNotification.shown).toHaveLength(1); });
+    expect(FakeNotification.shown[0]).toMatchObject({ title: 'Critical: gateway не отвечает', body: 'INC-2 · production', tag: `dozor-incident-${row(2, 'critical').id}` });
+    await waitFor(() => { expect(document.title).toMatch(/^\(2\) /); });
+
+    // a click on the notification opens the incident
+    await waitFor(() => { expect(FakeNotification.shown[0]?.onclick).not.toBeNull(); });
+    FakeNotification.shown[0]?.onclick?.();
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe(`/incidents/${row(2, 'critical').id}`); });
+
+    // the same answer again announces nothing twice
+    incidentOpened(app);
+    await waitFor(() => { expect(watched(s).length).toBeGreaterThanOrEqual(3); });
+    expect(FakeNotification.shown).toHaveLength(1);
+  });
+
+  it('the counter survives a new page title and goes when the switch is turned off (title and icon restored)', async () => {
+    const s = server([row(1, 'critical')]);
+    switchOn();
+    const app = await open(s);
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) .*Dozor$/); });
+    void app.app.router.navigate({ to: '/team' });
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) .*Dozor$/); });
+    expect(document.title).not.toMatch(/Инциденты/);
+    writePrefs(DEMO_USER_ID, { enabled: false, snoozedUntil: null });
+    await waitFor(() => { expect(document.title).not.toMatch(/^\(/); });
+    expect(iconLink()).toBeNull();
+  });
+
+  it('a snooze mutes the warnings, never a critical one (Q-40)', async () => {
+    const s = server([]);
+    switchOn(Date.now() + 3_600_000);
+    const app = await open(s);
+    await waitFor(() => { expect(watched(s).length).toBeGreaterThan(0); });
+    s.incidents = [row(3, 'warning'), row(4, 'critical')];
+    incidentOpened(app);
+    await waitFor(() => { expect(FakeNotification.shown).toHaveLength(1); });
+    expect(FakeNotification.shown[0]?.title).toBe('Critical: incident 4');
+    await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
+  });
+
+  it('many at once are one summary, not a flood', async () => {
+    const s = server([]);
+    switchOn();
+    const app = await open(s);
+    await waitFor(() => { expect(watched(s).length).toBeGreaterThan(0); });
+    s.incidents = [5, 6, 7, 8, 9].map((n) => row(n, 'critical'));
+    incidentOpened(app);
+    await waitFor(() => { expect(FakeNotification.shown).toHaveLength(1); });
+    expect(FakeNotification.shown[0]).toMatchObject({ title: '5 новых инцидентов', tag: 'dozor-incidents' });
+  });
+});
+
+describe('M13: deny by default', () => {
+  it('switch off: nothing is read, nothing is shown', async () => {
+    const s = server([row(1, 'critical')]);
+    await open(s);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.calls.filter((c) => c.includes('/me/shift') || c.includes('/incidents?'))).toEqual([]);
+    expect(document.title).not.toMatch(/^\(/);
+    expect(iconLink()).toBeNull();
+  });
+
+  it.each(['default', 'denied'] as const)('permission %s: nothing is read', async (permission) => {
+    FakeNotification.permission = permission;
+    const s = server([row(1, 'critical')]);
+    switchOn();
+    await open(s);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.calls.filter((c) => c.includes('/me/shift') || c.includes('/incidents?'))).toEqual([]);
+  });
+
+  it('a browser without notifications: nothing is read', async () => {
+    vi.unstubAllGlobals();
+    const s = server([row(1, 'critical')]);
+    switchOn();
+    await open(s);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.calls).not.toContainEqual(expect.stringContaining('/me/shift'));
+  });
+
+  it.each([
+    ['off shift', () => json({ on_shift: false, until: null })],
+    ['a shift that cannot be read (isError)', () => json({ error: { code: 'internal', message: 'x' } }, 500)],
+    ['an unreadable shift answer', () => json({ on_shift: 'yes' })],
+  ])('%s: the incidents are not even read, no counter, no icon', async (_name, shift) => {
+    const s = server([row(1, 'critical')]);
+    s.shift = shift;
+    switchOn();
+    await open(s);
+    await waitFor(() => { expect(s.calls.filter((c) => c.includes('/me/shift')).length).toBeGreaterThan(0); });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(watched(s)).toEqual([]);
+    expect(document.title).not.toMatch(/^\(/);
+    expect(iconLink()).toBeNull();
+    expect(FakeNotification.shown).toEqual([]);
+  });
+});
+
+describe('alerts helpers', () => {
+  it('reads only complete triggered items; a non-page is an error', () => {
+    const good = row(1, 'critical');
+    expect(readTriggeredPage({ items: [good, { ...good, id: '' }, { ...good, severity: 'info' }, { ...good, status: 'resolved' }, { ...good, number: 0 }, null] })).toEqual([
+      { id: good.id, number: 1, envId: DEMO_ENV_PROD_ID, severity: 'critical', title: 'incident 1' },
+    ]);
+    expect(() => readTriggeredPage({})).toThrow();
+    expect(() => readTriggeredPage(null)).toThrow();
+  });
+
+  it('the first look is the baseline; later only new ids; the memory is bounded', () => {
+    const a: WatchedIncident = { id: 'a', number: 1, envId: null, severity: 'warning', title: 'a' };
+    const b: WatchedIncident = { ...a, id: 'b', number: 2 };
+    const first = newArrivals(null, [a]);
+    expect(first.fresh).toEqual([]);
+    const second = newArrivals(first.seen, [b, a]);
+    expect(second.fresh).toEqual([b]);
+    expect(newArrivals(second.seen, [b, a]).fresh).toEqual([]);
+    const full = new Set(Array.from({ length: MAX_SEEN }, (_, i) => `x${String(i)}`));
+    expect(newArrivals(full, [b]).seen).toEqual(new Set(['b']));
+  });
+
+  it('the title counter is "(N) title", at most 99+, and never stacks', () => {
+    expect(counterTitle('Dozor', 1)).toBe('(1) Dozor');
+    expect(counterTitle('(1) Dozor', 3)).toBe('(3) Dozor');
+    expect(counterTitle('(99+) Dozor', 0)).toBe('Dozor');
+    expect(counterTitle('Dozor', 120)).toBe('(99+) Dozor');
+    expect(counterTitle('Dozor', Number.NaN)).toBe('Dozor');
+  });
+
+  it('the tab icon takes only token colours; anything else is currentColor', () => {
+    const decode = (url: string): string => decodeURIComponent(url.replace('data:image/svg+xml,', ''));
+    expect(decode(tabIconUrl(true, { accent: ' #9184d9 ', quiet: '#888' }))).toContain('stroke="#9184d9"');
+    expect(decode(tabIconUrl(false, { accent: '#9184d9', quiet: '#888' }))).not.toContain('<rect');
+    expect(decode(tabIconUrl(true, { accent: '"/><script>', quiet: '' }))).not.toContain('<script>');
+    expect(decode(tabIconUrl(true, { accent: '', quiet: '' }))).toContain('currentColor');
+  });
+});

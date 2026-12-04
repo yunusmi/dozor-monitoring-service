@@ -12,7 +12,7 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthSource, InvitePreview } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, isUnknownOutcome, mapAuthError, readTokenOnce, validateName, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, mapAuthError, mapReadError, readTokenOnce, validateName, validateNewPassword } from './validation';
 import './auth.css';
 
 function roleLabelKey(role: string): AuthMessageKey {
@@ -77,7 +77,8 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
       })
       .catch((error: unknown) => {
         if (isAbort(error) || controller.signal.aborted) return;
-        setPreviewError(mapAuthError(error, 'invite'));
+        // a read: nothing was applied, so the text names the network or the server, never "may already have been applied"
+        setPreviewError(mapReadError(error, 'invite'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingPreview(false);
@@ -114,11 +115,13 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
   }
 
   if (preview === null) {
+    // the link may be fine: only the network or the server failed, so the heading must not call the invitation invalid
+    const unreachable = previewError === 'errNetwork' || previewError === 'errTimeout' || previewError === 'errServer';
     return (
       <div className="auth-bare-wrap">
         <section className="auth-card-shell" aria-labelledby="invite-heading">
           <div className="auth-header">
-            <h1 id="invite-heading" className="auth-title">{t('inviteInvalidTitle')}</h1>
+            <h1 id="invite-heading" className="auth-title">{unreachable ? t('inviteUnreachableTitle') : t('inviteInvalidTitle')}</h1>
             <p className="auth-subtitle">{previewError === null ? t('inviteInvalidText') : t(previewError)}</p>
           </div>
           <div className="auth-actions">

@@ -1,0 +1,160 @@
+import { useQuery } from '@tanstack/react-query';
+import { useRouter } from '@tanstack/react-router';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { queryKey } from '../api/keys';
+import { isAbort, isApiError } from '../api/errors';
+import { useApi, useSession } from '../services';
+import { counterTitle, MAX_SEPARATE_ALERTS, newArrivals, readTriggeredPage, tabIconUrl, WATCH_LIMIT, type IconColors, type WatchedIncident } from './alerts';
+import { createBrowserDesktopApi, parsePrefs, parseShift, readRawPrefs, shouldNotify, subscribePrefs, type DesktopApi } from './desktop';
+import { shellMessages } from './shell-messages';
+
+/** Fallback when no live event arrives (the WebSocket invalidates the `incidents` resource, this key included, on incident.* events). */
+const WATCH_POLL_MS = 30_000;
+const SHIFT_POLL_MS = 60_000;
+const BLINK_MS = 1000;
+/** Demo mode has no API. */
+const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+
+const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
+
+function readColors(): IconColors {
+  try {
+    const style = getComputedStyle(document.documentElement);
+    return { accent: style.getPropertyValue('--color-accent'), quiet: style.getPropertyValue('--color-neutral-400') };
+  } catch {
+    return { accent: '', quiet: '' };
+  }
+}
+
+function reducedMotion(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** "(N) <page title>" for as long as `count` > 0, whoever sets the title later (the route effects do on every navigation). */
+function useTitleCounter(count: number): void {
+  useEffect(() => {
+    if (count <= 0) return undefined;
+    const apply = (): void => {
+      const want = counterTitle(document.title, count);
+      if (document.title !== want) document.title = want;
+    };
+    apply();
+    const observer = new MutationObserver(apply);
+    observer.observe(document.head, { subtree: true, childList: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      document.title = counterTitle(document.title, 0);
+    };
+  }, [count]);
+}
+
+/** The M13 blinking tab icon while there is something to look at; steady (no blinking) for a person who asked for reduced motion. */
+function useTabIcon(active: boolean): void {
+  useEffect(() => {
+    if (!active) return undefined;
+    const colors = readColors();
+    const alert = tabIconUrl(true, colors);
+    const quiet = tabIconUrl(false, colors);
+    const link = document.createElement('link');
+    link.rel = 'icon';
+    link.type = 'image/svg+xml';
+    link.dataset['dozorAlert'] = '';
+    link.href = alert;
+    document.head.appendChild(link);
+    let on = true;
+    const timer = reducedMotion() ? undefined : setInterval(() => { on = !on; link.href = on ? alert : quiet; }, BLINK_MS);
+    return () => {
+      if (timer !== undefined) clearInterval(timer);
+      link.remove();
+    };
+  }, [active]);
+}
+
+/**
+ * M13 desktop alerts of the web panel: incident events reach `shouldNotify`, and what passes becomes a system notification, the
+ * "(N)" counter in the tab title and the blinking tab icon. Deny by default: nothing is read and nothing is shown unless the switch of
+ * the profile is on, the browser permission is granted and the person is on shift; a shift that cannot be read counts as off shift.
+ * Renders nothing.
+ */
+export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
+  const api = useApi();
+  const router = useRouter();
+  const t = shellMessages.useT();
+  const { snapshot, company } = useSession();
+  const userId = snapshot.user.id;
+  const orgId = company?.id ?? '';
+  const browser = useMemo(() => desktop ?? createBrowserDesktopApi(), [desktop]);
+
+  const raw = useSyncExternalStore(subscribePrefs, () => readRawPrefs(userId), () => null);
+  // the end of a snooze is checked by shouldNotify at the moment of each decision (now), not here
+  const prefs = useMemo(() => parsePrefs(raw, Number.NEGATIVE_INFINITY), [raw]);
+  const permission = browser.permission();
+  const listening = !DEMO && orgId !== '' && prefs.enabled && permission === 'granted';
+
+  const shift = useQuery({
+    queryKey: queryKey({ orgId, envId: null }, 'oncall', 'me-shift'),
+    queryFn: ({ signal }) => api.request({ path: '/me/shift', signal, parse: parseShift }),
+    enabled: listening,
+    refetchInterval: SHIFT_POLL_MS,
+    retry: retryOnce,
+  });
+  // an error, also after a good answer (the data of before is kept by the query), is OFF shift: fails closed
+  const onShift = listening && shift.status === 'success' && shift.data.onShift;
+
+  const watch = useQuery({
+    queryKey: queryKey({ orgId, envId: null }, 'incidents', 'watch'),
+    queryFn: ({ signal }) => api.request({ path: '/incidents', query: { status: 'triggered', limit: WATCH_LIMIT }, signal, parse: readTriggeredPage }),
+    enabled: onShift,
+    refetchInterval: WATCH_POLL_MS,
+    retry: retryOnce,
+  });
+
+  const decide = (incident: WatchedIncident): boolean =>
+    shouldNotify({ enabled: prefs.enabled, permission: browser.permission(), onShift, severity: incident.severity, snoozedUntil: prefs.snoozedUntil, now: Date.now() });
+
+  // What was seen in THIS listening period (person, company). Off shift, the switch off, another company: start over with a baseline.
+  const seen = useRef<{ scope: string; ids: Set<string> } | null>(null);
+  const scope = `${userId}:${orgId}`;
+  const data = onShift ? watch.data : undefined;
+  const latest = useRef({ decide, t, environments: company?.environments ?? [], router, browser });
+  latest.current = { decide, t, environments: company?.environments ?? [], router, browser };
+
+  useEffect(() => {
+    if (!onShift) { seen.current = null; return; }
+    if (data === undefined) return;
+    const before = seen.current !== null && seen.current.scope === scope ? seen.current.ids : null;
+    const { seen: ids, fresh } = newArrivals(before, data);
+    seen.current = { scope, ids };
+    const { decide: pass, t: tr, environments, router: r, browser: show } = latest.current;
+    const due = fresh.filter(pass);
+    if (due.length === 0) return;
+    const icon = tabIconUrl(true, readColors());
+    const open = (to: string) => () => { window.focus(); void r.navigate({ to }); };
+    if (due.length > MAX_SEPARATE_ALERTS) {
+      show.show(tr('alertMany', { count: due.length }), tr('alertManyBody'), { tag: 'dozor-incidents', icon, onClick: open('/incidents') });
+      return;
+    }
+    for (const incident of due) {
+      const env = environments.find((e) => e.id === incident.envId)?.key;
+      const title = incident.severity === 'critical' ? tr('alertCritical', { title: incident.title }) : tr('alertWarning', { title: incident.title });
+      const body = env === undefined ? tr('alertBodyNoEnv', { number: incident.number }) : tr('alertBody', { number: incident.number, env });
+      show.show(title, body, { tag: `dozor-incident-${incident.id}`, icon, onClick: open(`/incidents/${encodeURIComponent(incident.id)}`) });
+    }
+  }, [data, onShift, scope]);
+
+  // Re-render when a snooze ends, so that the counter takes the muted warnings back in.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const until = prefs.snoozedUntil;
+    if (until === null || !onShift) return undefined;
+    const wait = until - Date.now();
+    if (wait <= 0) return undefined;
+    const timer = setTimeout(() => { tick((n) => n + 1); }, Math.min(wait + 50, 2 ** 31 - 1));
+    return () => { clearTimeout(timer); };
+  }, [prefs.snoozedUntil, onShift]);
+
+  const count = data === undefined ? 0 : data.filter(decide).length;
+  useTitleCounter(count);
+  useTabIcon(count > 0);
+  return null;
+}

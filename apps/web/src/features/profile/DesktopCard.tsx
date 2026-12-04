@@ -3,9 +3,8 @@ import { Button } from '@dozor/ui/button';
 import { Toggle } from '@dozor/ui/toggle';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { isAbort, queryKey, useFormat, useSession } from '../../app/public';
+import { isAbort, queryKey, readPrefs, SNOOZE_CHOICES_MIN, useFormat, useSession, writePrefs, type DesktopApi, type DesktopPermission, type DesktopPrefs } from '../../app/public';
 import { messages } from './messages';
-import { readPrefs, SNOOZE_CHOICES_MIN, writePrefs, type DesktopApi, type DesktopPermission, type DesktopPrefs } from './notify';
 import type { ProfileSource } from './source';
 
 const SHIFT_REFRESH_MS = 60_000;
@@ -13,6 +12,7 @@ const SHIFT_REFRESH_MS = 60_000;
 /**
  * M13 desktop notifications. The browser prompt is opened ONLY by a click on the switch (never on load); "denied" is explained and the
  * switch stays off. Notifications are sent only during the person's shift (see shouldNotify); a snooze mutes only the non-critical ones.
+ * The incident alerts themselves are raised by the shell (app/shell/DesktopAlerts.tsx) from the same stored choice.
  */
 export function DesktopCard({ source, desktop, userId, clock = Date.now }: { source: ProfileSource; desktop: DesktopApi; userId: string; clock?: () => number }) {
   const t = messages.useT();

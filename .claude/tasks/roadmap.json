@@ -414,6 +414,11 @@
       "id": "Q-72",
       "status": "open",
       "text": "API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number? (4) rate limits today: 1200/min per address, 600/min per caller; confirm."
+    },
+    {
+      "id": "Q-73",
+      "status": "open",
+      "text": "Sign-up with an existing email (T-036 review): today the web shows \"Could not create an account with this email. Try signing in or resetting your password.\", which confirms that the account exists, while forgot-password and resend hide it. Hide it on sign-up too (always \"check your email\", and the existing owner gets a notice), or keep the clear message? Also: login lockout and rate limit must answer the same for unknown emails (T-030)."
     }
   ],
   "tasks": [
@@ -4547,7 +4552,7 @@
       "priority": "P2",
       "title": "Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063)",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-063",
         "T-013"
@@ -4555,9 +4560,10 @@
       "owns": [
         "packages/contracts/src/policies/**",
         "packages/contracts/src/oncall/**",
-        "packages/core/src/oncall/**"
+        "packages/core/src/oncall/**",
+        "apps/web/src/features/policies/source.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
         "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
@@ -4569,8 +4575,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:07:59.352Z"
     },
     {
       "id": "T-125",

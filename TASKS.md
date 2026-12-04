@@ -107,10 +107,10 @@
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | 🟡 IN_PROGRESS |  |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⚙️ CONFIGURED | merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file |  |
-| T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⬜ TODO |  |  |
+| T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | 🟡 IN_PROGRESS |  |  |
 | T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | ⚙️ CONFIGURED | after merging main: worker 247/247, tc and lint clean, runner + state-store integration 14/14 on slot t195, check-diff OK 7 files; merged 0235f23; DECISIONS row added |  |
 | T-196 | Incident events use the engine clock: dozor_app INSERT grant on incident_events.at (found during the T-050 review M4) | backend | T-050 | ⬜ TODO |  |  |
-| T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⬜ TODO |  |  |
+| T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | 🟡 IN_PROGRESS |  |  |
 | T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
 | T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | 🟡 IN_PROGRESS |  |  |
 | T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | 🟡 IN_PROGRESS |  |  |
@@ -119,7 +119,7 @@
 | T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
 | T-204 | Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history | backend | T-158, T-164 | ⬜ TODO |  |  |
 | T-205 | verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it | backend | T-162, T-164 | ⬜ TODO |  |  |
-| T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | ⬜ TODO |  |  |
+| T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | 🟡 IN_PROGRESS |  |  |
 | T-207 | Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist | frontend | T-087, T-198 | ⬜ TODO |  |  |
 | T-208 | Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again | backend | T-191, T-195 | ⬜ TODO |  |  |
 | T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⬜ TODO |  |  |
@@ -132,6 +132,7 @@
 | T-216 | Agent offline detection survives an API crash (found during T-070): a worker sweep as dozor_system finds agents whose last_seen_at is older than 60 s but still online and runs the offline decision (i… | backend | T-070 | ⬜ TODO |  |  |
 | T-217 | Agent protocol follow-ups (found during T-070): contracts invariant test that every ServerToAgent key is an identifier (<= 64 chars, <= 64 keys per object); document the agent name resolution differe… | backend | T-070 | ⬜ TODO |  |  |
 | T-218 | Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test | backend | T-070 | ⬜ TODO |  |  |
+| T-219 | Escalation to notifier contract (found during T-051 review round 2): the escalation_invalid admins page written by T-051 (source incident, audience admins, reason escalation_invalid) is rejected by T… | backend | T-051, T-052 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

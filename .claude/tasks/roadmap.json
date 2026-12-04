@@ -6991,7 +6991,7 @@
       "owns": [
         "apps/worker/src/integration/load.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "500 checks of one company fail in the same round: all incidents open within the round, no result lost, deadlock retries counted and bounded, openings do not exceed the 10 s scope",
         "report timings"
@@ -7000,8 +7000,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T21:29:54.770Z"
     },
     {
       "id": "T-195",
@@ -7080,7 +7080,7 @@
         "packages/database/migrations/0003-1*",
         "packages/database/src/models/admin/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every admin action has a table to be audited into",
         "cross-company reads return aggregates only and are reviewed SECURITY DEFINER functions with search_path",
@@ -7090,8 +7090,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T21:29:55.691Z"
     },
     {
       "id": "T-198",
@@ -7338,7 +7338,7 @@
         "apps/admin/package.json",
         "apps/admin/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "vite dev and vite build serve the panel",
         "CSP as strict as the web app's",
@@ -7349,8 +7349,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T21:29:56.532Z"
     },
     {
       "id": "T-207",
@@ -7685,6 +7685,41 @@
       "acceptance": [
         "each item tested",
         "deleting an agent resolves its offline incidents with a recovery or cancel event per core"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-219",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Escalation to notifier contract (found during T-051 review round 2): the escalation_invalid admins page written by T-051 (source incident, audience admins, reason escalation_invalid) is rejected by T-052's strict IncidentNotifySchema; align one shape end to end",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-051",
+        "T-052"
+      ],
+      "owns": [
+        "apps/worker/src/escalation/store.ts",
+        "apps/worker/src/escalation/escalator.ts",
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/escalation/timer.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/incidents/notifications.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
+        "the shape is one zod schema shared by writer and reader",
+        "MAX_HELD bound commented or lowered (T-051 review 2 m2)",
+        "the ack race test comment matches what it proves (m3)",
+        "must land before qa-live"
       ],
       "evidence": [],
       "review": null,

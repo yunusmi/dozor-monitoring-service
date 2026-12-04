@@ -2731,7 +2731,7 @@
         "apps/api/src/modules/deploys/**",
         "apps/api/src/modules/maintenance/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "deploy linked to incidents within 30 min",
         "the screens of T-081 (built against a fake) work against the real endpoints",
@@ -2739,7 +2739,9 @@
         "maintenance windows per the contracts, with audit",
         "started on the T-025 branch before T-025 merged: merge main after T-025 lands and adapt to its final module API; no edits under apps/api/src/app/**"
       ],
-      "evidence": [],
+      "evidence": [
+        "dc74514..b4fd435 on T-025 base; lint/typecheck green; modules 37/37; integration 3/3 on dozor_t080 with T-023 merged locally; check-diff OK 14 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5342,7 +5344,8 @@
       "deps": [
         "T-151",
         "T-023",
-        "T-150"
+        "T-150",
+        "T-146"
       ],
       "owns": [
         "packages/contracts/src/common/primitives.ts",
@@ -5352,7 +5355,9 @@
         "packages/database/migrations/0003-01-audit-sources.cjs",
         "apps/api/src/app/auth.ts",
         "apps/api/src/app/pipeline.ts",
-        "apps/api/src/modules/audit/usage.ts"
+        "apps/api/src/modules/audit/usage.ts",
+        "apps/api/src/app/tokens.ts",
+        "apps/api/src/app/bootstrap.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -5360,7 +5365,8 @@
         "a reversible migration 0003-01-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
         "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
-        "lint, typecheck, unit and integration suites green"
+        "lint, typecheck, unit and integration suites green",
+        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules"
       ],
       "evidence": [],
       "review": null,

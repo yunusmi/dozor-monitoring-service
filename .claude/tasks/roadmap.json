@@ -6961,7 +6961,7 @@
         "apps/worker/src/runner/state-store.integration.ts",
         "apps/worker/src/runner/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",

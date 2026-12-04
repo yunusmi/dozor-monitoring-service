@@ -36,7 +36,9 @@ Every budget and burn-rate number is made by `@dozor/core/slo` from counts (`bud
 - Series: buckets [now - window_days, now) without holes, hourly for a window up to 7 days, by UTC day for longer ones, then the hour in
   progress; the part before the first whole hour has no observed time (the budget does not count it either). `down_ms` of a bucket is
   its observed time times the failed share of its events (`downOf`, the one estimate of this module). The web judges a list row on
-  the same observed time (failed share of `used_min` times `observed_min`), so the list and the detail of one SLO give one verdict.
+  the same observed time: `used_min` and `left_pct` of `/budget` are core `errorBudget` with spent = failed share of the events times
+  `observed_min` (T-185), and the web uses `left_pct` directly. List and detail agree approximately (equal when the events are even over
+  the observed hours; the detail sums per bucket).
   Burn windows 1 h, 6 h (budget) and 3 d (series): minute aggregate (availability) or raw results (latency).
 
 ## Analytics (`../analytics`)

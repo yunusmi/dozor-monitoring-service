@@ -1,4 +1,4 @@
-import { MAX_LATENCY_THRESHOLD_MS } from '@dozor/contracts/slo';
+import { MAX_LATENCY_THRESHOLD_MS } from './contract';
 import { parseTargetMilli } from '@dozor/core/slo';
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';

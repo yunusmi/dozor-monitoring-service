@@ -2,9 +2,11 @@
 // snapshot, and the route declarations. The HTTP way on a real database is secrets.integration.ts.
 import 'reflect-metadata';
 import { secretForHeader, secretHeaderIssues } from '@dozor/checkers/cloud';
+import { caSecretState } from '@dozor/checkers/data-shared';
 import { Secret } from '@dozor/contracts/secrets';
 import { describe, expect, it } from 'vitest';
-import { createAuthority } from '../../../../../packages/checkers/src/data-shared/testing/pki.ts';
+import { brokenCaSecrets } from '../../../../../packages/checkers/src/data-shared/testing/broken-ca.ts';
+import { createAuthority, testPki } from '../../../../../packages/checkers/src/data-shared/testing/pki.ts';
 import { buildDiff } from '../../app/index.ts';
 import { checkRoutes, routesOfModule } from '../../app/route.ts';
 import { mayChangeWhole, mayWriteValues, seesSecret, shownValueEnvIds, visibleCheckIds } from './access.ts';
@@ -38,6 +40,14 @@ describe('CA bundles', () => {
     expect(readCaBundle(laterPem.slice(0, 80)).ok).toBe(false);
     expect(readCaBundle('').ok).toBe(false);
     expect(readCaBundle('not a certificate').ok).toBe(false);
+  });
+
+  it('parses each block once, under exactly the rules of caSecretState of the checkers (T-169)', () => {
+    const pki = testPki();
+    const good = [pki.ca, `${pki.ca}${pki.otherCa}`, `\n  ${pki.ca}\n\n${pki.otherCa}  \n`, pki.ca.replaceAll('\n', '\r\n'), laterPem, `${laterPem}${soonPem}`];
+    const bad = [...brokenCaSecrets().map(([, value]) => value), '', ' ', 'x'.repeat(65_537), `${laterPem}\0`];
+    for (const value of [...good, ...bad]) expect(readCaBundle(value).ok, value.slice(0, 40)).toBe(caSecretState(value) === 'ok');
+    for (const value of good) expect(readCaBundle(value).ok).toBe(true);
   });
 
   it('earliestExpiry skips unknown dates', () => {

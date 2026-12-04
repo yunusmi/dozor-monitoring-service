@@ -175,6 +175,11 @@ export function defineSecretValue(sequelize: Sequelize) {
     declare envId: CreationOptional<string | null>;
     /** Envelope of @dozor/crypto, purpose `secret-value`. */
     declare valueEnc: Buffer;
+    /**
+     * The earliest end of validity of the certificates of a `ca_cert` value (migration 0003-03), written with the value. null: another
+     * type, or a CA value saved before the column (the API fills it when a list meets it).
+     */
+    declare notAfter: CreationOptional<Date | null>;
     declare createdAt: CreationOptional<Date>;
     declare updatedAt: CreationOptional<Date>;
   }
@@ -185,6 +190,7 @@ export function defineSecretValue(sequelize: Sequelize) {
       secretId: uuid('secret_id'),
       envId: uuidOrNull('env_id'),
       valueEnc: bytes('value_enc'),
+      notAfter: timeOrNull('not_after'),
       createdAt: filled('created_at'),
       updatedAt: filled('updated_at'),
     },

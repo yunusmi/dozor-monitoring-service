@@ -579,6 +579,11 @@
       "id": "Q-105",
       "status": "open",
       "text": "Engine throughput target (T-222): 500 openings take about 64 s on the dev stand (was 96 s); the floor on this stand is about 15-20 s (each opening holds the company lock for 3 round trips plus a commit fsync; both locations of a check serialise on the check_due row). Options: (a) SET LOCAL synchronous_commit = off for result writes (faster, but a server crash can lose an acknowledged result), (b) accept a lower target on the dev stand and measure on production-like hardware, (c) more writers / different batching. Which target and which durability trade-off?"
+    },
+    {
+      "id": "Q-106",
+      "status": "open",
+      "text": "On-call vacations (T-060): the spec says \"vacations from the calendar -> member skipped\", but there is no vacation data. Today a vacation means only \"a member listed in a layer who has left the company\". Which calendar is meant: dated vacation entries kept in Dozor per member (a new table and a profile/on-call screen), or an external calendar (iCal/Google/Outlook)? T-263 waits for this."
     }
   ],
   "tasks": [
@@ -8964,6 +8969,123 @@
       "acceptance": [
         "create/resend/re-invite of the same address within 60 s shows a localized rate-limit message with the wait time (ru + en keys) instead of a generic error",
         "component test with a 429 + Retry-After answer"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-260",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier oncall_swap source (found during T-060): the worker notifier reads outbox rows {v:1, source:'oncall_swap', event:'oncall.swap.requested'|'oncall.swap.accepted', userId, requestId, scheduleId, fromUserId, toUserId, startsAt, endsAt} and delivers them to that person instead of failing them as unreadable",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060",
+        "T-245"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/core/payload.test.ts",
+        "apps/worker/src/notifier/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "requested swap tells the recipient, accepted swap tells both people",
+        "localized ru/en text",
+        "unknown source still fails closed",
+        "unit + notifier integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-261",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.update, simulate request severity and response recipients/warnings/cycle/level/offset_min, restrictions as a list), plus swap decline/cancel and a list of a person's swap requests",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060",
+        "T-158"
+      ],
+      "owns": [
+        "packages/contracts/src/oncall/**",
+        "packages/contracts/src/policies/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts",
+        "apps/api/src/modules/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "all additive",
+        "descriptors.ts removed and the API uses the contracts",
+        "swap decline, cancel and my-swap-requests endpoints with database tests",
+        "contracts and api tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-262",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Swap request expiry sweeper (found during T-060): pending swap requests whose shift has started are marked expired by a worker sweep and the core expiry notification goes out",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060",
+        "T-260"
+      ],
+      "owns": [
+        "apps/worker/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a pending request past its start becomes expired exactly once",
+        "the expiry notification is sent",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-263",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-060"
+      ],
+      "owns": [
+        "packages/database/migrations/**",
+        "apps/api/src/modules/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "blocked by Q-106",
+        "reversible migration",
+        "timeline, worker resolver and simulate skip a member on vacation",
+        "tests"
       ],
       "evidence": [],
       "review": null,

@@ -53,6 +53,7 @@
 | T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | ⬜ TODO |  |  |
 | T-135 | Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review) | frontend | T-081 | ⬜ TODO |  |  |
 | T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | ⬜ TODO |  |  |
+| T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -138,7 +139,7 @@
 | T-080 | API SLO, deploys, analytics, maintenance | backend | T-025, T-015 | ⬜ TODO |  |  |
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
 | T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
-| T-083 | Web postmortem N3 | frontend | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-083 | Web postmortem N3 | frontend | T-027, T-024 | 🔍 IN_REVIEW |  |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⬜ TODO |  |  |

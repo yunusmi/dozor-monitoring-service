@@ -2728,7 +2728,7 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "draft, review, published",
         "export",
@@ -4799,6 +4799,31 @@
         "widget/watch publishing does not reload timelines or update the watch context when nothing visible changed (WidgetKit reload budget); the open count comes from an open-filter request, not from loaded pages (T-104 review, minor 5)",
         "DozorTests cover PhoneWatchBridge outcome mapping (signedOut vs unavailable) and AppExtrasBridge wipe on sign-out and on account switch (T-104 review, minor 11)",
         "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-137",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web incident page: link to the postmortem N3 (found during T-083)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-083"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
+        "test"
       ],
       "evidence": [],
       "review": null,

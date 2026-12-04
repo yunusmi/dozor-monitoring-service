@@ -101,7 +101,11 @@ export function lookupFor(snapshot: unknown, index: number, planBase: number): L
   }
 }
 
+/** Incidents whose invalid timer this process has logged (see Escalator.#invalid); 10,000 keys of about 73 characters are under 1 MB. */
+const MAX_LOGGED_INVALID = 10_000;
+
 export class Escalator {
+  readonly #loggedInvalid = new Set<string>();
   readonly #params: EscalationParams;
   readonly #logger: Logger;
   readonly #newId: () => string;
@@ -274,8 +278,21 @@ export class Escalator {
     return { kind: 'invalid', field, paged: true };
   }
 
+  /**
+   * Logged once per incident by this process, not on every idle re-decision (the timer decides a broken incident again after its pause
+   * and after it was forgotten from its held set). The memory is bounded: MAX_LOGGED_INVALID keys, the oldest forgotten first, so a
+   * forgotten incident is logged once more. The answer to the caller is the same every time.
+   */
   #invalid(where: Readonly<Record<string, unknown>>, field: string): { readonly kind: 'invalid'; readonly field: string } {
-    this.#logger.error('escalation.invalid', new Error('escalation input is invalid'), { ...where, field });
+    const key = `${String(where['orgId'])}/${String(where['incidentId'])}`;
+    if (!this.#loggedInvalid.has(key)) {
+      if (this.#loggedInvalid.size >= MAX_LOGGED_INVALID) {
+        const oldest = this.#loggedInvalid.values().next();
+        if (oldest.done !== true) this.#loggedInvalid.delete(oldest.value);
+      }
+      this.#loggedInvalid.add(key);
+      this.#logger.error('escalation.invalid', new Error('escalation input is invalid'), { ...where, field });
+    }
     return { kind: 'invalid', field };
   }
 }

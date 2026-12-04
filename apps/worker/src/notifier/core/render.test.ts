@@ -53,7 +53,7 @@ describe('subjects', () => {
     const titles = [...NASTY, ...Array.from({ length: 2000 }, (_, i) => randomTitle(i + 1))];
     for (const title of titles) {
       expect(checkSubject(safeSubject(title))).toBeNull();
-      for (const event of ['warning', 'critical', 'escalation', 'recovery', 'round_invalid'] as const) {
+      for (const event of ['warning', 'critical', 'escalation', 'recovery', 'round_invalid', 'escalation_invalid'] as const) {
         expect(checkSubject(subjectOf(facts({ title, event })))).toBeNull();
         expect(subjectOf(facts({ title, event, incidentNumber: null }))).not.toBe('');
       }
@@ -64,6 +64,13 @@ describe('subjects', () => {
     const subject = subjectOf(facts({ title: 'api\r\nBcc: attacker@example.test' }));
     expect(subject).not.toMatch(/[\r\n]/);
     expect(subject).toBe('Критический инцидент #12: api Bcc: attacker@example.test');
+  });
+
+  it('a broken policy copy reads as such, not as an ordinary escalation', () => {
+    const subject = subjectOf(facts({ event: 'escalation_invalid', incidentNumber: 7, title: 'gateway' }));
+    expect(subject).toBe('Копия политики эскалации инцидента #7 повреждена, таймер эскалации остановлен, займитесь инцидентом вручную: gateway');
+    expect(subject).not.toMatch(/^Эскалация/);
+    expect(builtInText(facts({ event: 'escalation_invalid', incidentNumber: 7 }))).toContain('таймер эскалации остановлен');
   });
 
   it('an empty title gets the fallback title', () => {

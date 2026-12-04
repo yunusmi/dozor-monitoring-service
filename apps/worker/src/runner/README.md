@@ -42,15 +42,28 @@ The loader reads the check when the run starts. If the job's location is no long
 `no_data check_not_runnable (reason=...)`. The writer stores it; a round ignores a location it does not expect. A deleted check's
 result is dropped by the writer.
 
-## Checker state: per process
+## Checker state: shared through Redis (T-195)
 
-The state a run leaves for the next one is kept in the memory of the worker process (at most 10,000 entries, at most 64 KB each;
-a larger one is dropped with `runner.state_dropped`). It covers RabbitMQ no_consumers timers, the Redis `between_runs` hit-rate
-baseline, k8s restart counts and the node CPU sample.
+The state a run leaves for the next one is the RabbitMQ no_consumers timers, the Redis `between_runs` hit-rate baseline, the k8s
+restart counts and the node CPU sample. Code: `state-store.ts`.
 
-**With several workers per location the next run of a check may land on another worker and start without it.** The RabbitMQ
-no_consumers timer then restarts and may never fire; Redis has no hit-rate baseline. The same happens after a restart. A shared
-store is a follow-up task.
+- **Where.** In Redis under `<prefix>state:<org>/<check>/<env>/<location>`: the run key without its slot. The prefix is `dozor:`,
+  the same as the run claims. The next run finds it on any worker of the location, and after a restart. The company is part of the
+  key, so tenants never share an entry.
+- **How long.** An entry lives 25 h (`STATE_TTL_MS`). The checkers ignore a state older than 24 h anyway.
+- **Order.** An entry carries the slot of the run that wrote it. A Lua compare-and-set never lets an older slot replace a newer
+  one, for example a slow run of slot N that finishes after the run of slot N+1 on another worker. An entry more than a day ahead
+  is not believed.
+- **Bounds.** A state over 64 KB of JSON or nested deeper than 16 levels is not kept. The entry is emptied (the next run starts
+  without a baseline) and `runner.state_dropped` is logged.
+- **Untrusted on read.** At most 64 KB + 256 bytes of an entry are read. The format, JSON, depth, envelope, slot and kind are
+  checked; a bad entry is dropped with `runner.state_invalid`.
+- **Redis away.** The runner has its own fail-fast client (no offline queue). Every state is also kept in the process (at most
+  10,000 entries, `runner.state_evicted`). A read takes the newer slot of Redis and the process copy. After a failure Redis is left
+  alone for 5 s, and each call waits at most 500 ms. Logged are `runner.state_store_unavailable` (at most once a minute),
+  `runner.state_store_recovered` and `runner.states_redis_error` (connection errors by name, at most once a minute). A run never
+  fails because of the store. While Redis is away, workers behave as before T-195: a run that lands on another worker starts
+  without the state.
 
 ## Heartbeat checks
 

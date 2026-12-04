@@ -19,16 +19,24 @@ import { totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createAppDatabase } from '@dozor/database/client';
+import { Redis } from 'ioredis';
 import { CheckLoader } from '../checks/load.ts';
 import { loadConfig } from '../config.ts';
 import { createLogger, type Logger } from '../logger.ts';
 import { IsolatedRunner } from './isolated.ts';
 import { ThreadPool } from './pool.ts';
 import type { CheckRunner } from './runner.ts';
+import { redisStateStore } from './state-store.ts';
 
 export { type CheckRunner, inProcessRunner, type RunResult } from './runner.ts';
 export { IsolatedRunner, KILL_GRACE_MS } from './isolated.ts';
 export { ThreadPool, PoolClosedError, type PoolOutcome } from './pool.ts';
+export { type CheckerStateStore, memoryStateStore, redisStateStore, type StateKey, type StateWrite } from './state-store.ts';
+
+/** Prefix of the Redis keys of the checker states by default: the one of the run claims (worker.ts). */
+export const DEFAULT_REDIS_PREFIX = 'dozor:';
+/** One log line about the Redis connection of the states per this period, at most (it reconnects every few seconds while away). */
+const REDIS_ERROR_LOG_MS = 60_000;
 
 /** Heap of one check thread. A check that needs more is stopped (no_data check_memory_limit). */
 export const CHECK_RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 });
@@ -65,6 +73,25 @@ export interface CheckRunnerOptions {
   readonly entry?: string | URL;
   /** Node options of the threads; default: those of the process. */
   readonly execArgv?: readonly string[];
+  /** Prefix of the Redis keys of the checker states; default DEFAULT_REDIS_PREFIX (tests use their own). */
+  readonly redisPrefix?: string;
+}
+
+/**
+ * The Redis client of the checker states, apart from that of the run claims: it fails fast (no offline queue, one retry) so a run never
+ * waits for a Redis that is away; the store then works per process. It connects in the background and reconnects by itself. Errors are
+ * logged by name only (a driver message may carry the address), at most once per REDIS_ERROR_LOG_MS.
+ */
+function statesRedis(url: string, logger: Logger): Redis {
+  const redis = new Redis(url, { maxRetriesPerRequest: 1, enableOfflineQueue: false, connectionName: 'dozor-runner-states' });
+  let loggedAt = Number.NEGATIVE_INFINITY;
+  redis.on('error', (error: Error) => {
+    const now = Date.now();
+    if (now - loggedAt < REDIS_ERROR_LOG_MS) return;
+    loggedAt = now;
+    logger.warn('runner.states_redis_error', { reason: error.name });
+  });
+  return redis;
 }
 
 /**
@@ -91,5 +118,26 @@ export function checkRunner(env: Readonly<Record<string, string | undefined>> = 
     size,
     resourceLimits: CHECK_RESOURCE_LIMITS,
   });
-  return new IsolatedRunner({ loader: new CheckLoader({ db, keyring, logger }), pool, logger, onClose: () => db.close() });
+  // last, so that no check above leaves a client connecting; an invalid prefix ends it again
+  const redis = statesRedis(config.redisUrl, logger);
+  let states;
+  try {
+    states = redisStateStore(redis, { logger, prefix: options.redisPrefix ?? DEFAULT_REDIS_PREFIX });
+  } catch (error) {
+    redis.disconnect();
+    throw error;
+  }
+  return new IsolatedRunner({
+    loader: new CheckLoader({ db, keyring, logger }),
+    pool,
+    logger,
+    states,
+    onClose: async () => {
+      try {
+        await db.close();
+      } finally {
+        await redis.quit().catch(() => redis.disconnect());
+      }
+    },
+  });
 }

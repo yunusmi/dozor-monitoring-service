@@ -5871,13 +5871,15 @@
         "apps/web/src/features/environments/messages.ts",
         "apps/web/src/features/environments/CopyDialog.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "dist grep for padelapp finds nothing",
         "RU/EN placeholders updated",
         "tests pass"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

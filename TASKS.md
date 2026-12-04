@@ -76,7 +76,7 @@
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
 | T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | ⚙️ CONFIGURED | review ACCEPT (a8ed33fd78f97bbde) at 3cd3a2c; merged; not compiled (no Xcode): build, XCTest and the cold-start widget check PENDING the owner's Mac; minors: sheet vs critical-alert cover, iPad split… |  |
 | T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | ⬜ TODO |  |  |
-| T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | ⚙️ CONFIGURED | orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged |  |
 | T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation

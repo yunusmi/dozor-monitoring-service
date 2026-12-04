@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import pg from 'pg';
 import { Sequelize } from 'sequelize';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dumpCatalog } from '../catalog.ts';
 import { ACCESS, AREAS, migrationHash } from './areas.ts';
 import { asContext, cli, undoAll, cliOk, connect, DATABASES, failure, MAIN, migrationFiles, PACKAGE, params, type Role, withClient } from './support.ts';
@@ -44,6 +44,31 @@ function queryInterface(role: Role = 'dozor_owner', database: string = MAIN) {
   return sequelize.getQueryInterface();
 }
 const dump = (database: string = MAIN): Promise<string[]> => withClient('dozor_owner', dumpCatalog, database);
+/**
+ * The catalog as a step test compares it: sorted, without the placeholders of dropped columns (Postgres keeps them in pg_attribute for good)
+ * and without column numbers (a column added again gets a new one). Names, never OIDs: dumpCatalog prints names only.
+ */
+function normalise(lines: readonly string[]): string[] {
+  return lines
+    .filter((line) => !/^column .*\.pg\.dropped\.\d+\./.test(line))
+    .map((line) => line.replace(/^(column \S+ \S+) \d+ /, '$1 '))
+    .sort();
+}
+const catalog = async (database: string = MAIN): Promise<string[]> => normalise(await dump(database));
+/** What is wrong with one migration: it changes nothing, its down does not restore the catalog, its second up differs from the first. */
+async function stepProblems(migration: ReturnType<Frame['migration']>): Promise<string[]> {
+  const problems: string[] = [];
+  const before = await catalog();
+  await migration.up(queryInterface());
+  const first = await catalog();
+  if (JSON.stringify(first) === JSON.stringify(before)) problems.push('up changes nothing');
+  await migration.down(queryInterface());
+  if (JSON.stringify(await catalog()) !== JSON.stringify(before)) return [...problems, 'down leaves another catalog'];
+  await migration.up(queryInterface());
+  if (JSON.stringify(await catalog()) !== JSON.stringify(first)) problems.push('second up differs from the first');
+  await migration.down(queryInterface());
+  return problems;
+}
 const applied = (database: string = MAIN): Promise<string[]> =>
   withClient(
     'dozor_owner',
@@ -78,15 +103,41 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
   });
 
   it('one step back and forward at a time', async () => {
-    const full = await dump(database);
+    const full = await catalog(database);
     const levels = [full];
     while (levels.length <= migrationFiles().length) {
       cliOk(database, 'db:migrate:undo');
-      levels.push(await dump(database));
+      levels.push(await catalog(database));
     }
-    expect(new Set(levels.map((level) => level.length)).size).toBe(levels.length);
+    // Every step changes the contents of the catalog, not just the number of its lines.
+    expect(new Set(levels.map((level) => JSON.stringify(level))).size).toBe(levels.length);
     cliOk(database, 'db:migrate');
-    expect(await dump(database)).toEqual(full);
+    expect(await catalog(database)).toEqual(full);
+  });
+
+  it('every migration: down restores the catalog of the step before, up again gives the same catalog', async () => {
+    const files = migrationFiles();
+    undoAll(database);
+    const fresh = [await catalog(database)];
+    const migrations = files.map((file) => frame.migration(file, stepsOf(file)));
+    for (const migration of migrations) {
+      await migration.up(queryInterface('dozor_owner', database));
+      fresh.push(await catalog(database));
+    }
+    for (let step = files.length; step >= 1; step -= 1) {
+      const migration = migrations[step - 1];
+      if (migration === undefined) throw new Error('no migration');
+      for (const round of [1, 2]) {
+        await migration.down(queryInterface('dozor_owner', database));
+        expect(await catalog(database), `${files[step - 1]} down, round ${round}`).toEqual(fresh[step - 1]);
+        if (round === 1) {
+          await migration.up(queryInterface('dozor_owner', database));
+          expect(await catalog(database), `${files[step - 1]} up again`).toEqual(fresh[step]);
+        }
+      }
+    }
+    cliOk(database, 'db:migrate');
+    expect(await catalog(database)).toEqual(fresh[files.length]);
   });
 
   it('every file is a .cjs migration and is applied', async () => {
@@ -94,6 +145,65 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     expect(files.length).toBeGreaterThanOrEqual(3);
     for (const file of files) expect(file).toMatch(/^\d{4}[a-z0-9-]*\.cjs$/);
     expect(await applied(database)).toEqual(files);
+  });
+});
+
+describe('the step test itself', () => {
+  const GOOD: Record<string, { up: string; down: string }> = {
+    column: { up: `ALTER TABLE public.zz_step ADD COLUMN extra text NOT NULL DEFAULT 'x'`, down: 'ALTER TABLE public.zz_step DROP COLUMN extra' },
+    default: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id SET DEFAULT 5', down: 'ALTER TABLE public.zz_step ALTER COLUMN id DROP DEFAULT' },
+    nullability: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id SET NOT NULL', down: 'ALTER TABLE public.zz_step ALTER COLUMN id DROP NOT NULL' },
+    type: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id TYPE bigint', down: 'ALTER TABLE public.zz_step ALTER COLUMN id TYPE int' },
+    constraint: { up: 'ALTER TABLE public.zz_step ADD CONSTRAINT zz_c CHECK (id > 0)', down: 'ALTER TABLE public.zz_step DROP CONSTRAINT zz_c' },
+    index: { up: 'CREATE INDEX zz_i ON public.zz_step (id)', down: 'DROP INDEX public.zz_i' },
+    trigger: {
+      up: 'CREATE TRIGGER zz_t BEFORE INSERT ON public.zz_step FOR EACH ROW EXECUTE FUNCTION public.zz_trg()',
+      down: 'DROP TRIGGER zz_t ON public.zz_step',
+    },
+    function: { up: `CREATE FUNCTION public.zz_f() RETURNS int LANGUAGE sql AS 'SELECT 1'`, down: 'DROP FUNCTION public.zz_f()' },
+    grant: { up: 'GRANT SELECT ON public.zz_step TO dozor_app', down: 'REVOKE SELECT ON public.zz_step FROM dozor_app' },
+    'column grant': { up: 'GRANT UPDATE (id) ON public.zz_step TO dozor_app', down: 'REVOKE UPDATE (id) ON public.zz_step FROM dozor_app' },
+    policy: { up: 'CREATE POLICY zz_p ON public.zz_step USING (true)', down: 'DROP POLICY zz_p ON public.zz_step' },
+    rls: { up: 'ALTER TABLE public.zz_step ENABLE ROW LEVEL SECURITY', down: 'ALTER TABLE public.zz_step DISABLE ROW LEVEL SECURITY' },
+  };
+  const cleanup = (): Promise<unknown> =>
+    withClient('dozor_owner', (owner) =>
+      owner.query('DROP TABLE IF EXISTS public.zz_step CASCADE; DROP FUNCTION IF EXISTS public.zz_f(), public.zz_trg()'),
+    );
+  beforeEach(async () => {
+    await cleanup();
+    await withClient('dozor_owner', (owner) =>
+      owner.query(
+        `CREATE TABLE public.zz_step (id int); REVOKE ALL ON public.zz_step FROM PUBLIC, dozor_app, dozor_system;
+         CREATE FUNCTION public.zz_trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
+      ),
+    );
+  });
+  afterEach(cleanup);
+
+  const names = Object.keys(GOOD);
+  it.each(names)('%s: a correct down passes', async (name) => {
+    const { up, down } = GOOD[name] ?? { up: '', down: '' };
+    expect(await stepProblems(named({ up: [up], down: [down] }))).toEqual([]);
+  });
+
+  it.each(names)('%s: a down that forgets to undo it fails', async (name) => {
+    const { up } = GOOD[name] ?? { up: '' };
+    expect(await stepProblems(named({ up: [up], down: ['SELECT 1'] }))).toContain('down leaves another catalog');
+  });
+
+  it('a column that is added and dropped leaves a placeholder in the raw dump and none in the normalised one', async () => {
+    const { up, down } = GOOD.column ?? { up: '', down: '' };
+    const raw = await dump();
+    const before = await catalog();
+    await named({ up: [up], down: [down] }).up(queryInterface());
+    await named({ up: [up], down: [down] }).down(queryInterface());
+    expect(await dump()).not.toEqual(raw);
+    expect(await catalog()).toEqual(before);
+  });
+
+  it('a step that changes nothing is reported', async () => {
+    expect(await stepProblems(named({ up: ['SELECT 1'], down: ['SELECT 1'] }))).toContain('up changes nothing');
   });
 });
 

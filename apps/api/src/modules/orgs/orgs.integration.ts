@@ -27,6 +27,7 @@ import { ACCEPT_THROTTLE } from './accept.controller.ts';
 import type { LoginThrottle } from '../auth/throttle.ts';
 import type { CommitHook } from './access-changes.ts';
 import type { InviteLetter } from './invite-delivery.ts';
+import type { InviteMailLimits } from './invite-limits.ts';
 import { defineOrgsModule } from './module.ts';
 
 /** The stub of T-030: `x-test-user` is the signed-in person. */
@@ -52,7 +53,15 @@ function withHeaderAuth(orgs: Type<unknown>): Type<unknown> {
 }
 
 const testCore = defineAuthCore({ settings: SETTINGS, mailer: { send: () => undefined } });
-const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture }));
+/** Small enough to reach in a test: 6 letters a company a day, the real 60 s per address. */
+const TEST_LIMITS: InviteMailLimits = { cooldownMs: 60_000, dailyPerCompany: 6, windowMs: 24 * 3600 * 1000 };
+const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS }));
+/** The clock of the apps with the stub authenticator; `later` moves it past the cooldown of an address. */
+let offset = 0;
+const clock = (): Date => new Date(Date.now() + offset);
+const later = (ms = 60_000): void => {
+  offset += ms;
+};
 /** The module as shipped (the default delivery: no SMTP in SETTINGS, so it logs) with the stub authenticator. */
 const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore));
 
@@ -75,6 +84,7 @@ async function start(module: Type<unknown>): Promise<{ app: INestApplication; ba
       database: db,
       keyring: parseKeyring(KEY),
       logger: createLogger((_level, line) => void logs.push(line)),
+      clock,
       modules: [{ name: 'orgs', module, authenticators: [HeaderAuthenticator] }],
       limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
     }),
@@ -90,6 +100,7 @@ async function startSignin(): Promise<{ app: INestApplication; base: string }> {
       keyring: parseKeyring(KEY),
       logger: createLogger(() => undefined),
       modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture }) }],
+      trustedProxies: ['127.0.0.1'],
       limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
     }),
   );
@@ -382,7 +393,7 @@ describe('invites', () => {
     const userId = existing ?? uuidv7();
     return db.tenant(company.orgId, { userId }, async (scope) => {
       if (existing === undefined) await scope.models.User.create({ id: userId, email, locale: 'ru', timezone: 'Europe/Moscow', name: 'New' }, { transaction: scope.transaction });
-      return acceptInvite(scope, userId, found.inviteId, new Date(), record);
+      return acceptInvite(scope, userId, found.inviteId, parsed.hash, new Date(), record);
     });
   }
   const email = (): string => `${randomUUID().slice(0, 8)}@example.invalid`;
@@ -412,6 +423,7 @@ describe('invites', () => {
     const t = await team();
     const address = email();
     const first = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    later();
     const second = Invite.parse((await invite(t, t.owner, { email: address, role: 'engineer' })).body);
     await expect(accept(t.company, tokenOf(first.id))).rejects.toMatchObject({ code: 'token_invalid' });
     expect(await accept(t.company, tokenOf(second.id))).toMatchObject({ role: 'engineer', envScope: null });
@@ -421,7 +433,8 @@ describe('invites', () => {
     const t = await team();
     const address = email();
     const answers = await Promise.all([invite(t, t.admin, { email: address, role: 'viewer' }), invite(t, t.owner, { email: address, role: 'engineer' })]);
-    expect(answers.map((a) => a.status)).toEqual([201, 201]);
+    // The second letter to the address within a minute is refused (cooldown); either way one invite stays.
+    expect(answers.map((a) => a.status).sort()).toEqual([201, 429]);
     const pending = await db.tenant(t.company.orgId, async ({ models, transaction }) =>
       (await models.Invite.findAll({ where: { email: address, acceptedAt: null }, transaction })).filter((row) => row.expiresAt.getTime() > Date.now()),
     );
@@ -507,6 +520,7 @@ describe('invites', () => {
     await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expired.id }, transaction }));
     const address = email();
     await invite(t, t.admin, { email: address, role: 'viewer' });
+    later();
     const replacing = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer' })).body);
     const answer = await listOf(t, t.admin);
     expect(answer.status).toBe(200);
@@ -521,6 +535,7 @@ describe('invites', () => {
     const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'engineer', env_scope: [t.staging] })).body);
     const firstLetter = tokenOf(created.id);
     expect((await call(`${t.org}/members/${t.admin.userId}`, t.owner, { method: 'DELETE' })).status).toBe(204);
+    later();
     const answer = await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() });
     expect(answer.status).toBe(200);
     const resent = Invite.parse(answer.body);
@@ -532,6 +547,7 @@ describe('invites', () => {
     await expect(accept(t.company, firstLetter)).rejects.toMatchObject({ code: 'token_invalid' });
     expect(await accept(t.company, second)).toMatchObject({ role: 'engineer', envScope: [t.staging] });
     // Accepted: not resendable, not revocable.
+    later();
     expect(errorOf(await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() }))).toMatchObject({ code: 'not_found' });
     expect(errorOf(await call(`${t.org}/invites/${created.id}`, t.owner, { method: 'DELETE' }))).toMatchObject({ code: 'not_found' });
     const [entry] = await audit(t.company, 'orgs.invites.resend');
@@ -611,6 +627,7 @@ describe('invites', () => {
     await call(`${t.org}/invites/${revoked.id}`, t.admin, { method: 'DELETE' });
     const address = email();
     const replaced = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    later();
     await invite(t, t.admin, { email: address, role: 'viewer' });
     for (const id of [expired.id, revoked.id, replaced.id]) {
       const answer = await acceptCall(tokenOf(id).token.expose(), { body: { name: 'X', password: PASSWORD } });
@@ -647,6 +664,7 @@ describe('invites', () => {
 
     const other = await team();
     const app = await sessionFor(person.userId, 'ios');
+    later(); // the cooldown of the address is across companies
     const byBearer = Invite.parse((await invite(other, other.admin, { email: person.email, role: 'engineer' })).body);
     expect((await acceptCall(tokenOf(byBearer.id).token.expose(), app)).status).toBe(200);
     expect(await roleOf(other.company, person.userId)).toBe('engineer');
@@ -729,5 +747,95 @@ describe('invites', () => {
     expect(errorOf(await call(`${t.org}/members`, t.limited))).toMatchObject({ code: 'env_scope_denied' });
     expect((await call(`${t.org}/leave`, t.limited, { method: 'POST', key: randomUUID() })).status).toBe(204);
     expect(await roleOf(t.company, t.limited.userId)).toBeNull();
+  });
+// ---- T-158 review round 1 ----
+
+  it('a request that matched the old link before a resend cannot accept the resent row (hash checked again under the lock)', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const old = tokenOf(created.id);
+    const parsed = parseToken(old.token.expose(), 'invite');
+    if (parsed === null) throw new Error('not an invite token');
+    const found = await findInviteByHash(db, parsed.hash);
+    expect(found?.inviteId).toBe(created.id);
+    later();
+    expect((await call(`${t.org}/invites/${created.id}/resend`, t.owner, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    const userId = uuidv7();
+    await expect(
+      db.tenant(t.company.orgId, { userId }, async (scope) => {
+        await scope.models.User.create({ id: userId, email: created.email, locale: 'ru', timezone: 'Europe/Moscow', name: 'Late' }, { transaction: scope.transaction });
+        return acceptInvite(scope, userId, created.id, parsed.hash, new Date(), record);
+      }),
+    ).rejects.toMatchObject({ code: 'token_invalid' });
+    expect(await roleOf(t.company, userId)).toBeNull();
+  });
+
+  const rawAccept = async (token: string, headers: Record<string, string>, body: unknown = { name: 'X', password: PASSWORD }) => {
+    const response = await fetch(`${signinBase}/api/v1/invites/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'idempotency-key': randomUUID(), ...headers },
+      body: JSON.stringify(body),
+    });
+    const parsedBody = (await response.json()) as { error?: { code: string } };
+    return { status: response.status, code: parsedBody.error?.code, retryAfter: response.headers.get('retry-after') };
+  };
+  const junk = (): string => `dz_inv_${randomBytes(32).toString('base64url')}`;
+
+  it('refused tries count per client address behind a trusted proxy: one client locked, another and the proxy itself not', async () => {
+    const a = { 'x-forwarded-for': '203.0.113.7' };
+    for (let i = 0; i < 5; i += 1) expect((await rawAccept(junk(), a)).code).toBe('token_invalid');
+    const locked = await rawAccept(junk(), a);
+    expect(locked).toMatchObject({ status: 429, code: 'rate_limited' });
+    expect(Number(locked.retryAfter)).toBeGreaterThan(0);
+    expect((await rawAccept(junk(), { 'x-forwarded-for': '203.0.113.8' })).code).toBe('token_invalid');
+    signin.get<LoginThrottle>(ACCEPT_THROTTLE).succeed('invite-accept:127.0.0.1');
+    expect((await rawAccept(junk(), {})).code).toBe('token_invalid');
+  });
+
+  it('a signed-in account of another address counts as a refused try', async () => {
+    const t = await team();
+    const created = Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body);
+    const stranger = await createPerson(db);
+    const session = await sessionFor(stranger.userId, 'web');
+    const headers = { 'x-forwarded-for': '198.51.100.9', cookie: session.cookie ?? '' };
+    for (let i = 0; i < 5; i += 1) expect((await rawAccept(tokenOf(created.id).token.expose(), headers, {})).code).toBe('forbidden');
+    expect(await rawAccept(tokenOf(created.id).token.expose(), headers, {})).toMatchObject({ status: 429, code: 'rate_limited' });
+    expect(await roleOf(t.company, stranger.userId)).toBeNull();
+  });
+
+  it('invite mail limits: one letter per address per minute (create and resend), 429 with Retry-After; nothing kept', async () => {
+    const t = await team();
+    const address = email();
+    const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'viewer' })).body);
+    const again = await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() });
+    expect(errorOf(again)).toMatchObject({ code: 'rate_limited' });
+    expect(errorOf(await invite(t, t.owner, { email: address.toUpperCase(), role: 'viewer' }))).toMatchObject({ code: 'rate_limited' });
+    // Inside the minute (the clock of the test also runs in real time; the exact boundary is in orgs.test.ts).
+    later(45_000);
+    expect(errorOf(await invite(t, t.owner, { email: address, role: 'viewer' }))).toMatchObject({ code: 'rate_limited' });
+    later(15_000);
+    expect((await call(`${t.org}/invites/${created.id}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    // The refused tries changed nothing: one invite, the resent one.
+    const rows = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.findAll({ where: { email: address }, transaction }));
+    expect(rows.map((row) => row.id)).toEqual([created.id]);
+  });
+
+  it('invite mail limits: the company budget of the day (TEST_LIMITS 6): the 6th letter goes, the 7th and a resend are 429', async () => {
+    const t = await team();
+    const sent: string[] = [];
+    for (let i = 0; i < TEST_LIMITS.dailyPerCompany - 1; i += 1) sent.push(Invite.parse((await invite(t, t.admin, { email: email(), role: 'viewer' })).body).id);
+    later();
+    const [first] = sent;
+    if (first === undefined) throw new Error('no invite');
+    expect((await call(`${t.org}/invites/${first}/resend`, t.admin, { method: 'POST', key: randomUUID() })).status).toBe(200);
+    const over = await invite(t, t.admin, { email: email(), role: 'viewer' });
+    expect(errorOf(over)).toMatchObject({ code: 'rate_limited' });
+    later();
+    expect(errorOf(await call(`${t.org}/invites/${first}/resend`, t.admin, { method: 'POST', key: randomUUID() }))).toMatchObject({ code: 'rate_limited' });
+    const count = await db.tenant(t.company.orgId, ({ models, transaction }) => models.Invite.count({ transaction }));
+    expect(count).toBe(TEST_LIMITS.dailyPerCompany - 1);
+    // Another company has its own budget.
+    const other = await team();
+    expect((await invite(other, other.admin, { email: email(), role: 'viewer' })).status).toBe(201);
   });
 });

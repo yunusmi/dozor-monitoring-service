@@ -22,10 +22,15 @@ Invites:
 - Every change of invites takes the company row `NO KEY UPDATE` first, and so do leaving, removal and the archive of an environment;
   acceptance then locks the invite `FOR UPDATE` and the sender's membership `FOR SHARE` (see `accept.ts` for the deadlock note).
 - The token is only in the letter; the database keeps its SHA-256. Unknown, expired, used, replaced and revoked tokens answer
-  `token_invalid` alike; refused tries count per client address (5 in 15 minutes lock it for 15 minutes, 429, per process).
+  `token_invalid` alike; refused tries count per client address (5 in 15 minutes lock it for 15 minutes, 429, per process; key below).
 - The audit snapshot of an invite has no address (PII; Q-62 4): id, role, scope, sender, expiry.
 - Mail: `invite-delivery.ts`, after the COMMIT, through `@dozor/mailer` (kind `invite`) with the SMTP settings of the sign-in module;
   without SMTP the invite id is logged. No outbox kind for mail exists, so a failed letter is not retried (resend).
+- Letter limits (`invite-limits.ts`, INTERIM until Q-104): create and resend send at most one letter per address per minute (keyed
+  by a hash of the normalised address; in the memory of ONE process, like the other limits: N processes allow N letters a minute)
+  and at most 100 letters per company within 24 hours (counted from the audit log, so across processes). 429 with Retry-After.
+- Acceptance: the locked invite must still carry the hash of the presented token (a resend keeps the id, changes the hash).
+  Refused tries are keyed by `addressKey(request.ip)`: TRUSTED_PROXIES followed, IPv6 by its /64.
 - Not yet: teams on an invite (Q-62 9) need an `invites.teams` column (database task); `GET /invites/{token}` preview (web A5).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,

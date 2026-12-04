@@ -13,6 +13,7 @@ import { ApiError, type ApiModels, Ctx, findMemberByEmail, type Member, Route, t
 import { companyEnvIds, envScopeOf, loadOrg, memberOf, tenantOf } from './data.ts';
 import { refuse } from './errors.ts';
 import { INVITE_DELIVERY, type InviteDelivery, type InviteLocale } from './invite-delivery.ts';
+import { assertCompanyLetterBudget, INVITE_COOLDOWN, INVITE_LIMITS, type InviteCooldown, type InviteMailLimits, rateLimited } from './invite-limits.ts';
 
 type InviteRow = InstanceType<ApiModels['Invite']>;
 
@@ -61,7 +62,18 @@ async function checkInvite(scope: TenantScope<ApiModels>, actor: Member, email: 
 
 @Controller()
 export class InvitesController {
-  constructor(@Inject(INVITE_DELIVERY) private readonly delivery: InviteDelivery) {}
+  constructor(
+    @Inject(INVITE_DELIVERY) private readonly delivery: InviteDelivery,
+    @Inject(INVITE_LIMITS) private readonly limits: InviteMailLimits,
+    @Inject(INVITE_COOLDOWN) private readonly cooldown: InviteCooldown,
+  ) {}
+
+  /** The letter budget (invite-limits.ts): the company's 24 hours first (read only), then the address cooldown, which counts this letter. */
+  async #mayMail(scope: TenantScope<ApiModels>, email: string, now: Date): Promise<void> {
+    await assertCompanyLetterBudget(scope, this.limits, now);
+    const wait = this.cooldown.take(email, now.getTime());
+    if (wait > 0) throw rateLimited(wait, 'an invite was just sent to this address, try again in a minute');
+  }
 
   /** Not accepted (pending and expired), newest first. Revoked and replaced invites are deleted, so they are not listed. */
   @Route(orgsInvitesList)
@@ -90,6 +102,7 @@ export class InvitesController {
     // would be narrower, but the statement filter of @dozor/database refuses advisory locks.
     const org = await loadOrg(scope, 'change');
     await checkInvite(scope, actor, email, role, envScope);
+    await this.#mayMail(scope, email, ctx.now);
 
     const { models, transaction, orgId } = scope;
     // A new invite to the same address replaces the ones not accepted (the link that was lost is useless, the new one counts): they
@@ -125,6 +138,7 @@ export class InvitesController {
     const old = await openInvite(scope, ctx.params.id);
     const stored = toEnvScope(old);
     await checkInvite(scope, actor, old.email, old.role, stored);
+    await this.#mayMail(scope, old.email, ctx.now);
 
     const { models, transaction, orgId } = scope;
     const before = inviteSnapshot(old);

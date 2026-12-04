@@ -16,6 +16,8 @@ import { accessChangesProvider, announceAccessChange, type CommitHook, NoAccessC
 import { environmentSetError, firstError, memberError } from './errors.ts';
 import { uniqueTeams } from './members.controller.ts';
 import { inviteSnapshot } from './invites.controller.ts';
+import { acceptThrottleKey } from './accept.controller.ts';
+import { addressKey, DEFAULT_INVITE_MAIL_LIMITS, InviteCooldown } from './invite-limits.ts';
 import { inviteLink, type InviteLetter, renderInviteMail, UnconfiguredInviteDelivery } from './invite-delivery.ts';
 import { Secret } from '@dozor/crypto/redact';
 import { apiModule } from './module.ts';
@@ -285,5 +287,35 @@ describe('the audit snapshot of an invite', () => {
     const snapshot = inviteSnapshot(row);
     expect(Object.keys(snapshot).sort()).toEqual(['env_scope', 'expires_at', 'id', 'invited_by', 'role']);
     expect(JSON.stringify(snapshot)).not.toMatch(/example\.invalid|0707/);
+  });
+});
+
+describe('limits of invite letters (INTERIM, Q-104)', () => {
+  it('the defaults: the cooldown of sign-in mail, 100 a company within 24 hours', () => {
+    expect(DEFAULT_INVITE_MAIL_LIMITS).toEqual({ cooldownMs: 60_000, dailyPerCompany: 100, windowMs: 86_400_000 });
+    expect(Object.isFrozen(DEFAULT_INVITE_MAIL_LIMITS)).toBe(true);
+  });
+
+  it('one letter per normalised address per cooldown, exactly at the boundary the next one goes', () => {
+    const cooldown = new InviteCooldown(60_000);
+    expect(cooldown.take('a@example.invalid', 1_000)).toBe(0);
+    expect(cooldown.take(' A@Example.INVALID ', 1_001)).toBe(59_999);
+    expect(cooldown.take('a@example.invalid', 60_999)).toBe(1);
+    expect(cooldown.take('b@example.invalid', 60_999)).toBe(0);
+    expect(cooldown.take('a@example.invalid', 61_000)).toBe(0);
+    expect(cooldown.take('a@example.invalid', 61_000)).toBe(60_000);
+    expect(addressKey('a@example.invalid')).not.toContain('example');
+  });
+});
+
+describe('the key of refused acceptances', () => {
+  const request = (ip: string | undefined, remote: string) => ({ ip, socket: { remoteAddress: remote } }) as unknown as Parameters<typeof acceptThrottleKey>[0];
+
+  it('the address Express gives (trusted proxies followed), else the socket; IPv6 by its /64', () => {
+    expect(acceptThrottleKey(request('203.0.113.7', '127.0.0.1'))).toBe('invite-accept:203.0.113.7');
+    expect(acceptThrottleKey(request(undefined, '198.51.100.1'))).toBe('invite-accept:198.51.100.1');
+    expect(acceptThrottleKey(request('2001:db8:1:2::1', '127.0.0.1'))).toBe(acceptThrottleKey(request('2001:db8:1:2:ffff:ffff:ffff:fffe', '127.0.0.1')));
+    expect(acceptThrottleKey(request('2001:db8:1:2::1', '127.0.0.1'))).not.toBe(acceptThrottleKey(request('2001:db8:1:3::1', '127.0.0.1')));
+    expect(acceptThrottleKey(request('::ffff:192.0.2.1', '127.0.0.1'))).toBe('invite-accept:192.0.2.1');
   });
 });

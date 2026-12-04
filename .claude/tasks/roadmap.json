@@ -484,6 +484,11 @@
       "id": "Q-86",
       "status": "open",
       "text": "Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man in the middle can read the password - refuse that too from the cloud?"
+    },
+    {
+      "id": "Q-87",
+      "status": "open",
+      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check."
     }
   ],
   "tasks": [
@@ -6011,7 +6016,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6072,7 +6077,8 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "blocked by Q-46 (X-Dozor-Org header) until answered",
         "the screens of T-038 (built against a fake) work against the real endpoints",
-        "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)"
+        "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)",
+        "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)"
       ]
     },
     {
@@ -7038,6 +7044,59 @@
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",
         "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-200",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-166"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-201",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-running {items,truncated}, GET /checks/{id}/results",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-166"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reviewed endpoint table rows",
+        "api uses the contract schemas",
+        "GET /checks/{id}/results built with environment filtering"
       ],
       "evidence": [],
       "review": null,

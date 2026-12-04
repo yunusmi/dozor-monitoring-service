@@ -9,6 +9,7 @@ export interface FakeMaintenance extends MaintenanceSource {
 export interface FakeOptions {
   delayMs?: number;
   fail?: (action: string) => Error | null;
+  truncated?: boolean;
 }
 
 export const SAMPLE_SERVICES = [
@@ -35,7 +36,7 @@ export function createFakeMaintenanceSource(initial: readonly WindowRow[], optio
     created,
     async list() {
       await enter('list');
-      return rows;
+      return { rows, truncated: options.truncated === true };
     },
     async services() {
       await enter('services');

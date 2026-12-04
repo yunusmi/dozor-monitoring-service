@@ -64,23 +64,48 @@ enum DeepLinkParser {
 /// MainTabView after sign-in (decision: remember, do not ignore). A newer link replaces an older one.
 @MainActor
 final class DeepLinkRouter: ObservableObject {
+    /// A remembered target older than this is dropped (it must not open for someone who signs in much later).
+    static let maxAge: TimeInterval = 600
+
     @Published var pending: DeepLink? = nil
+    private var receivedAt: Date = Date.distantPast
+    private let now: () -> Date
+
+    init(now: @escaping () -> Date = { Date() }) {
+        self.now = now
+    }
 
     func handle(url: URL) {
-        if let link: DeepLink = DeepLinkParser.parse(url: url) { pending = link }
+        if let link: DeepLink = DeepLinkParser.parse(url: url) { set(link) }
     }
 
     func handle(activity: NSUserActivity) {
         if let link: DeepLink = DeepLinkParser.parse(activityType: activity.activityType, userInfo: activity.userInfo) {
-            pending = link
+            set(link)
         }
     }
 
-    /// Returns the target once and clears it.
+    private func set(_ link: DeepLink) {
+        receivedAt = now()
+        pending = link
+    }
+
+    func clear() {
+        pending = nil
+    }
+
+    /// Returns the target once and clears it; an expired target is dropped.
     func consume() -> DeepLink? {
         let link: DeepLink? = pending
         pending = nil
-        return link
+        guard let found: DeepLink = link, now().timeIntervalSince(receivedAt) <= DeepLinkRouter.maxAge else { return nil }
+        return found
+    }
+
+    /// True when the signed-in user id (nil = signed out) goes from a user to nobody or to another user.
+    static func shouldClear(oldUserID: String?, newUserID: String?) -> Bool {
+        guard let old: String = oldUserID else { return false }
+        return old != newUserID
     }
 }
 

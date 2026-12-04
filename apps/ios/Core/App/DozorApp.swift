@@ -22,6 +22,7 @@ struct DozorApp: App {
 /// M1 shell: signed-out flow, then the tab bar.
 struct RootView: View {
     @EnvironmentObject private var session: SessionManager
+    @EnvironmentObject private var router: DeepLinkRouter
 
     var body: some View {
         ZStack {
@@ -33,5 +34,16 @@ struct RootView: View {
                 MainTabView(user: user, session: session)
             }
         }
+        .onChange(of: session.state) { (old: SessionManager.State, new: SessionManager.State) in
+            // A target must not outlive the user it was meant for (sign-out, account switch).
+            if DeepLinkRouter.shouldClear(oldUserID: RootView.userID(old), newUserID: RootView.userID(new)) {
+                router.clear()
+            }
+        }
+    }
+
+    private static func userID(_ state: SessionManager.State) -> String? {
+        if case .signedIn(let user) = state { return user.id }
+        return nil
     }
 }

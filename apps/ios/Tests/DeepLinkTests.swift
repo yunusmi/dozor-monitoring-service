@@ -48,4 +48,28 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(router.consume(), .tab(.services))
         XCTAssertNil(router.consume())
     }
+
+    @MainActor
+    func testExpiredTargetIsDropped() {
+        var clock: Date = Date(timeIntervalSince1970: 1_000)
+        let router: DeepLinkRouter = DeepLinkRouter(now: { clock })
+        router.handle(url: URL(string: "dozor://oncall")!)
+        clock = clock.addingTimeInterval(DeepLinkRouter.maxAge + 1)
+        XCTAssertNil(router.consume())
+        router.handle(url: URL(string: "dozor://oncall")!)
+        clock = clock.addingTimeInterval(60)
+        XCTAssertEqual(router.consume(), .tab(.onCall))
+    }
+
+    @MainActor
+    func testClearAndAccountSwitchRule() {
+        let router: DeepLinkRouter = DeepLinkRouter()
+        router.handle(url: URL(string: "dozor://incidents/abc")!)
+        router.clear()
+        XCTAssertNil(router.consume())
+        XCTAssertTrue(DeepLinkRouter.shouldClear(oldUserID: "u1", newUserID: nil))
+        XCTAssertTrue(DeepLinkRouter.shouldClear(oldUserID: "u1", newUserID: "u2"))
+        XCTAssertFalse(DeepLinkRouter.shouldClear(oldUserID: "u1", newUserID: "u1"))
+        XCTAssertFalse(DeepLinkRouter.shouldClear(oldUserID: nil, newUserID: "u1"))
+    }
 }

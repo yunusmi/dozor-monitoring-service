@@ -1528,14 +1528,16 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "evidence": [
         "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151",
-        "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152"
+        "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152",
+        "fixing review findings",
+        "fixes 5fe7171+7d67440 after main merge 8ac5e81; lint/typecheck green; module 47/47; integration 24/24; check-diff OK 20 files; round 2 review requested"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T12:58:27.041Z",
       "title": "API tokens, token authenticator, audit log, usage and exports (split from T-031)",
@@ -1739,7 +1741,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1750,11 +1752,12 @@
       ],
       "evidence": [
         "round-2 fixes aaf1ddc; round 3 review requested",
-        "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome"
+        "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome",
+        "fixing round 3 findings"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "codex",
       "claimedAt": "2026-12-02T13:47:40.694Z",
       "notes": "2026-12-02: built UI-first by Gemini against packages/contracts with a fake source (like T-067), without waiting for T-030, T-031; the API task checks the HTTP source against the real endpoints"

@@ -3036,16 +3036,16 @@
         "apps/api/src/modules/admin/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "separate operator role",
         "suspicious sign-ups flagged",
         "unverified domain limits"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 verify holds a pooled connection and row locks during a 5 s probe (pool 10 vs 16 in flight per caller); m2 cooldown skipped by delete/re-create; m3 mixed-answer SSRF test asserts too little; m4 positive TLS file path untested. SSRF, tenant isolation, RBAC, operator auth, flagSignup, collectHealth found sound. Orchestrator: admin criteria accepted as tested rules; wiring in T-197/T-198.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T19:01:08.649Z"
     },
@@ -7097,6 +7097,35 @@
         "reviewed endpoint table rows",
         "api uses the contract schemas",
         "GET /checks/{id}/results built with environment filtering"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-202",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Network probes outside the request transaction (found during the T-086 review): foundation helper runs step 1 (stamp, commit), the probe, then step 2 (write outcome if the row still exists); used by domains verify and checks test",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-086",
+        "T-166"
+      ],
+      "owns": [
+        "apps/api/src/app/**",
+        "apps/api/src/modules/domains/**",
+        "apps/api/src/modules/checks/probe.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no pooled connection or row lock is held while a probe runs",
+        "a slow target cannot exhaust the pool",
+        "integration test with a blackhole target and concurrent requests from another company"
       ],
       "evidence": [],
       "review": null,

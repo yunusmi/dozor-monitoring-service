@@ -94,6 +94,7 @@
 | T-178 | Core: SCOPE_SHOWS['services:write'] shows the service, so the services module uses tokenObjectView instead of the T-032 viewer stand-in (blocked by Q-58) | backend | T-032 | ⬜ TODO |  |  |
 | T-179 | Environment copy: copy.rules (spec default true) and on-call schedules are copied, or the answer and the audit say they were not (found during the T-032 review) | backend | T-032 | ⬜ TODO |  |  |
 | T-180 | astro check in apps/site and apps/status silently checks nothing: @astrojs/check fails to load (@napi-rs/wasm-runtime cannot find @emnapi/core) and astro prints [ERROR] but exits 0 (found during T-17… | implementer |  | 🟡 IN_PROGRESS |  |  |
+| T-181 | Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope | backend | T-035 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

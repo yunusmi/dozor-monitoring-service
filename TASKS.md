@@ -106,10 +106,13 @@
 | T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | ⬜ TODO |  |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
-| T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | 🟡 IN_PROGRESS |  |  |
+| T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | 🔍 IN_REVIEW |  |  |
 | T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⬜ TODO |  |  |
 | T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | ⬜ TODO |  |  |
 | T-196 | Incident events use the engine clock: dozor_app INSERT grant on incident_events.at (found during the T-050 review M4) | backend | T-050 | ⬜ TODO |  |  |
+| T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⬜ TODO |  |  |
+| T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
+| T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -200,7 +203,7 @@
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
-| T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | 🟡 IN_PROGRESS |  |  |
+| T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | 🔍 IN_REVIEW |  |  |
 | T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⬜ TODO |  |  |
 
 ## Phase 7 — Public: status page, landing, docs

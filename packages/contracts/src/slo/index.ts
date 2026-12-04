@@ -53,8 +53,9 @@ export const SloDataStatus = z.enum(SLO_DATA_STATUSES);
 
 /**
  * Error budget of the window. `budget_min` is the budget of the whole window; `used_min` the failed share of the events of the
- * window taken as a share of the whole window; `observed_min` the minutes of the window that had an event of the SLI (a result other
- * than no_data; latency: a measured latency), at minute precision for the last 29 days and at hour precision before.
+ * window taken as a share of the whole window; `observed_min` the observed time of the window at hour precision: 60 for every whole
+ * hour with an event of the SLI (a result other than no_data; latency: a measured latency), the elapsed minutes of the hour in
+ * progress when it has one. It does not depend on how often a check runs.
  * A burn rate is null when its look-back window has no event (never 0 for "no data").
  */
 export const SloBudget = z.object({
@@ -71,7 +72,7 @@ export const SloBudget = z.object({
 /** At most 400 daily buckets plus the partial first day, the hour in progress and the part before the first whole hour. */
 export const MAX_SERIES_BUCKETS = 500;
 /**
- * A stretch [start, end) of the SLO window. `observed_ms`: minutes with an event of the SLI (see SloBudget.observed_min) in ms;
+ * A stretch [start, end) of the SLO window. `observed_ms`: its observed time at hour precision (see SloBudget.observed_min);
  * `down_ms`: that time times the failed share of the events of the stretch (an estimate from counts, never above observed_ms).
  */
 export const SloSeriesBucket = z.object({

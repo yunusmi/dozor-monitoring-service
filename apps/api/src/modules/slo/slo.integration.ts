@@ -13,6 +13,7 @@ import { apiModule as analyticsModule } from '../analytics/module.ts';
 import { analyticsOf } from '../analytics/compute.ts';
 import { AnalyticsRecords } from '@dozor/contracts/analytics';
 import { SloSeries } from '@dozor/contracts/slo';
+import { errorBudget } from '@dozor/core/slo';
 import { budgetWindows, sloBudget } from './budget.ts';
 import { apiModule as sloModule } from './module.ts';
 
@@ -39,6 +40,8 @@ let devEnv = '';
 let serviceId = '';
 let checkId = '';
 let otherCheck = '';
+/** A check of every 5 minutes (T-153 review: its observed time must not be a fifth of the hours it ran in). */
+let slowCheck = '';
 /** The time of every request: real time, so that the real-time aggregates see the rows written for it. */
 let now = new Date();
 
@@ -53,22 +56,29 @@ async function call(path: string, user: Person, init: { method?: string; body?: 
 type Outcome = 'ok' | 'fail' | 'no_data';
 /** Every result written, to count the minutes with an event the way the store must. */
 const written: { check: string; env: string; ms: number; outcome: Outcome; latencyMs: number | null }[] = [];
-/** Distinct minutes of the results of `checks` (in `envs`) with an event of the SLI before the last whole minute. */
-function observedMinutes(checks: readonly string[], envs: readonly string[], kind: 'availability' | 'latency'): number {
-  const toMs = Math.floor(now.getTime() / MIN) * MIN;
-  const minutes = new Set<number>();
+const HOUR = 60 * MIN;
+/**
+ * Observed minutes at hour precision, as the store must count them: 60 per whole hour of the window with an event of the SLI, the
+ * elapsed minutes of the hour in progress when it has one.
+ */
+function observedMinutes(checks: readonly string[], envs: readonly string[], kind: 'availability' | 'latency', windowDays = 30): number {
+  const w = budgetWindows(now.getTime(), windowDays);
+  const hours = new Set<number>();
+  let live = false;
   for (const r of written) {
     const event = kind === 'availability' ? r.outcome !== 'no_data' : r.latencyMs !== null;
-    if (event && checks.includes(r.check) && envs.includes(r.env) && r.ms < toMs) minutes.add(Math.floor(r.ms / MIN));
+    if (!event || !checks.includes(r.check) || !envs.includes(r.env) || r.ms < w.fromMs || r.ms >= w.toMs) continue;
+    if (r.ms >= w.hourlyToMs) live = true;
+    else hours.add(Math.floor(r.ms / HOUR));
   }
-  return minutes.size;
+  return hours.size * 60 + (live ? (w.toMs - w.hourlyToMs) / MIN : 0);
 }
 
 /** `n` results of a check, `agoMin` minutes before `now`, one per second. */
-async function results(check: string, env: string, agoMin: number, n: number, outcome: Outcome, latencyMs: number | null = 100): Promise<void> {
+async function results(check: string, env: string, agoMin: number, n: number, outcome: Outcome, latencyMs: number | null = 100, everyMs = 1000): Promise<void> {
   await db.tenant(a.orgId, async (scope) => {
     const start = now.getTime() - agoMin * MIN;
-    const times = Array.from({ length: n }, (_, i) => new Date(start + i * 1000));
+    const times = Array.from({ length: n }, (_, i) => new Date(start + i * everyMs));
     for (const time of times) written.push({ check, env, ms: time.getTime(), outcome, latencyMs });
     await scope.query(
       `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, outcome, latency_ms)
@@ -88,11 +98,12 @@ beforeAll(async () => {
   serviceId = uuidv7();
   checkId = uuidv7();
   otherCheck = uuidv7();
+  slowCheck = uuidv7();
   await db.tenant(a.orgId, async ({ models, transaction }) => {
     await models.Environment.create({ orgId: a.orgId, id: devEnv, name: 'Development', key: 'development', oncallEnabled: false }, { transaction });
     await models.Service.create({ orgId: a.orgId, id: serviceId, name: 'api', type: 'server' }, { transaction });
     for (const env of [a.envId, devEnv]) await models.ServiceEnv.create({ orgId: a.orgId, serviceId, envId: env }, { transaction });
-    for (const id of [checkId, otherCheck]) {
+    for (const id of [checkId, otherCheck, slowCheck]) {
       await models.Check.create({ orgId: a.orgId, id, serviceId, kind: 'tcp', config: { host: 'db.internal', port: 5432 }, runFrom: ['fra'] }, { transaction });
     }
   });
@@ -116,6 +127,10 @@ beforeAll(async () => {
   // Latency of the other check: 50 at 100 ms (two days ago) and 10 at 500 ms (in the last hour).
   await results(otherCheck, a.envId, 2 * 24 * 60, 50, 'ok', 100);
   await results(otherCheck, a.envId, 15, 10, 'ok', 500);
+  // The slow check: every 5 minutes for 3 hours (1 failed), and for 1 hour 29.5 days ago (whole hours only from the hourly aggregate).
+  await results(slowCheck, a.envId, 180, 35, 'ok', 100, 5 * MIN);
+  await results(slowCheck, a.envId, 7, 1, 'fail', 100);
+  await results(slowCheck, a.envId, Math.round(29.5 * 24 * 60), 12, 'ok', 100, 5 * MIN);
 });
 
 afterAll(async () => {
@@ -211,6 +226,28 @@ describe('SLOs in the database', () => {
     expect(series.buckets.length).toBeGreaterThanOrEqual(7 * 24);
     expect(series.buckets.reduce((sum, b) => sum + b.observed_ms, 0)).toBe(observedMin * MIN);
     expect(series.windows[0]).toMatchObject({ bad: 10, total: 10 });
+  });
+
+  it('a check of every 5 minutes is observed by whole hours, also 29.5 days back (no seam), and list and detail give one verdict', async () => {
+    const created = await call('/api/v1/slos', owner, {
+      method: 'POST',
+      body: { name: 'slow', service_ids: [serviceId], sli: { kind: 'availability', check_ids: [slowCheck] }, target: 99, window_days: 30 },
+    });
+    const id = String(created.body['id']);
+    const budget = (await call(`/api/v1/slos/${id}/budget`, owner)).body;
+    const observedMin = observedMinutes([slowCheck], [a.envId, devEnv], 'availability');
+    // 3 h + the live part (or 4 whole hours) + 1 h of a month ago: never the ~1/5 that counting minutes would give
+    expect(observedMin).toBeGreaterThanOrEqual(4 * 60);
+    expect(budget['observed_min']).toBe(observedMin);
+    const series = SloSeries.parse((await call(`/api/v1/slos/${id}/series`, owner)).body);
+    expect(series.buckets.reduce((sum, b) => sum + b.observed_ms, 0)).toBe(observedMin * MIN);
+    const oldBucket = series.buckets.find((b) => Date.parse(b.start) <= now.getTime() - 29.4 * 24 * HOUR && Date.parse(b.end) > now.getTime() - 29.5 * 24 * HOUR);
+    expect(oldBucket?.observed_ms).toBeGreaterThanOrEqual(HOUR);
+    // the verdict of the list (failed share of used_min over the observed time) and of the detail (sum of the buckets) through core
+    const used = Number(budget['used_min']);
+    const list = errorBudget({ targetMilli: 99_000, windowDays: 30, usedMs: (used * observedMin * MIN) / (30 * 24 * 60), observedMs: observedMin * MIN });
+    const detail = errorBudget({ targetMilli: 99_000, windowDays: 30, usedMs: series.buckets.reduce((sum, b) => sum + b.down_ms, 0), observedMs: observedMin * MIN });
+    expect(list.status === 'ok' && detail.status === 'ok' ? [list.verdict, Math.abs(list.usedMs - detail.usedMs) < 5 * MIN] : null).toEqual([detail.status === 'ok' ? detail.verdict : null, true]);
   });
 
   it('an SLO without data in its window is status no_data with null numbers, never a full budget', async () => {

@@ -48,16 +48,19 @@ export type RowVerdict = 'normal' | 'warning' | 'exhausted' | 'unknown';
 const MIN_MS = 60_000;
 
 /**
- * The budget of a list row through core (`errorBudget`). The server counts events: `used_min` is the failed share of them taken over
- * the WHOLE window, so it is judged against the whole window; `no_data` (no event at all) stays no data, never a full budget.
+ * The budget of a list row through core (`errorBudget`), on the OBSERVED time like the detail page. The server counts events:
+ * `used_min` is the failed share of them over the whole window, so the spent time is that share of `observed_min` (hours with an event,
+ * the same hours the series has): the detail sums observed time x failed share per bucket, and both give one verdict. `no_data`
+ * (no event at all) stays no data, never a full budget.
  */
 function rowBudget(row: SloRow): ErrorBudget | null {
   if (row.budget === null) return null;
-  if (row.budget.noData || row.budget.usedMin === null) return { status: 'no_data' };
+  if (row.budget.noData || row.budget.usedMin === null || row.budget.observedMin <= 0) return { status: 'no_data' };
   const windowMin = row.windowDays * 1440;
-  const usedMin = Math.min(row.budget.usedMin, windowMin);
+  const observedMin = Math.min(row.budget.observedMin, windowMin);
+  const usedMin = (Math.min(row.budget.usedMin, windowMin) * observedMin) / windowMin;
   try {
-    return errorBudget({ targetMilli: parseTargetMilli(row.target.toFixed(3)), windowDays: row.windowDays, usedMs: usedMin * MIN_MS, observedMs: windowMin * MIN_MS });
+    return errorBudget({ targetMilli: parseTargetMilli(row.target.toFixed(3)), windowDays: row.windowDays, usedMs: usedMin * MIN_MS, observedMs: observedMin * MIN_MS });
   } catch {
     return null;
   }

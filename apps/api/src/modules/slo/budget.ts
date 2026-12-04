@@ -13,11 +13,6 @@ export const DAY_MS = 24 * HOUR_MS;
 export const BUDGET_BURN_WINDOWS_MS = [HOUR_MS, 6 * HOUR_MS] as const;
 /** The look-back windows of the series: those of the budget and x1 in 3 days (the warning of the digest). */
 export const SERIES_BURN_WINDOWS_MS = [HOUR_MS, 6 * HOUR_MS, 72 * HOUR_MS] as const;
-/**
- * Observed minutes are counted at minute precision where the minute aggregate is surely kept (30 days, Q-62; one day of margin for
- * its retention job), at hour precision before (an hour with an event counts as 60 observed minutes).
- */
-export const MINUTE_PRECISION_MS = 29 * DAY_MS;
 /** A window up to this many days is drawn by hours, a longer one by UTC days. */
 export const HOURLY_SERIES_MAX_DAYS = 7;
 
@@ -27,7 +22,11 @@ export interface Counts {
   readonly total: number;
 }
 
-/** Counts of one bucket and the minutes of it that had an event of the SLI. */
+/**
+ * Counts of one bucket and its observed minutes, at HOUR precision (T-153 review): a whole hour with an event of the SLI counts as 60
+ * observed minutes, the hour in progress with an event as its elapsed minutes. So the observed time does not depend on how often a
+ * check runs, and a check of every 5 minutes is as observed as one of every second.
+ */
 export interface BucketCounts extends Counts {
   readonly observedMin: number;
 }
@@ -35,16 +34,13 @@ export interface BucketCounts extends Counts {
 /**
  * Where the counts of one budget are read. The SLO window ends at the last whole minute and starts at the first whole hour inside
  * `window_days` (so at most one hour shorter): whole hours come from the hourly aggregate (kept 400 days), the hour in progress
- * from the minute aggregate or the raw results (kept 30 days). The burn windows end at the same minute. Observed minutes are read
- * from the minute aggregate from `minuteFromMs` on, from the hourly one before.
+ * from the minute aggregate or the raw results (kept 30 days). The burn windows end at the same minute.
  */
 export interface BudgetWindows {
   readonly fromMs: number;
   /** End of the whole hours, start of the part read at minute precision. */
   readonly hourlyToMs: number;
   readonly toMs: number;
-  /** A whole hour in [fromMs, hourlyToMs]: observed minutes at minute precision from here on. */
-  readonly minuteFromMs: number;
 }
 
 export function budgetWindows(nowMs: number, windowDays: number): BudgetWindows {
@@ -52,8 +48,7 @@ export function budgetWindows(nowMs: number, windowDays: number): BudgetWindows 
   const toMs = Math.floor(nowMs / MINUTE_MS) * MINUTE_MS;
   const fromMs = Math.ceil((toMs - windowDays * DAY_MS) / HOUR_MS) * HOUR_MS;
   const hourlyToMs = Math.floor(toMs / HOUR_MS) * HOUR_MS;
-  const minuteFromMs = Math.min(hourlyToMs, Math.max(fromMs, Math.ceil((toMs - MINUTE_PRECISION_MS) / HOUR_MS) * HOUR_MS));
-  return { fromMs, hourlyToMs, toMs, minuteFromMs };
+  return { fromMs, hourlyToMs, toMs };
 }
 
 /** Edges of the buckets the window is counted in: whole hours or UTC days from `fromMs` to `hourlyToMs`, then the hour in progress. */
@@ -152,6 +147,7 @@ export function sloSeries(
   buckets.forEach((counts, i) => {
     const from = edges[i] as number;
     const to = edges[i + 1] as number;
+    // Observed hours never exceed the bucket; the clamp keeps a malformed count of the store from drawing more than the bucket.
     const observedMs = Math.min(to - from, counts.observedMin * MINUTE_MS);
     out.push({ start: iso(from), end: iso(to), down_ms: downOf(observedMs, counts), observed_ms: observedMs });
   });

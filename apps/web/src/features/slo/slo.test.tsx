@@ -87,8 +87,9 @@ describe('rules', () => {
     expect(at(172.9)).toBe('warning');
     expect(at(216)).toBe('exhausted');
     expect(at(300)).toBe('exhausted');
-    // used_min is over the whole window: a sparse window does not cut the overspend down to its observed minutes
-    expect(at(300, 100)).toBe('exhausted');
+    // used_min is the failed share over the whole window: the list spends that share of the observed time, like the detail
+    expect(at(300, 100)).toBe('normal');
+    expect(at(864, 21_600)).toBe('exhausted');
     expect(rowVerdict({ ...base, budget: null })).toBe('unknown');
     expect(rowVerdict({ ...base, budget: { ...base.budget, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBe('unknown');
   });
@@ -102,6 +103,26 @@ describe('rules', () => {
     expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 432, observedMin: 43_200 } })).toBe(99);
     expect(rowSliPercent({ ...base, budget: { ...b, usedMin: 0, observedMin: 0 } })).toBeNull();
     expect(rowSliPercent({ ...base, budget: { ...b, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBeNull();
+  });
+
+  it('a check of every 5 minutes: the list and the detail of the same SLO give one verdict, fully or half observed', () => {
+    const base = SAMPLE_SLOS[0];
+    if (base?.budget === null || base === undefined) throw new Error('fixture');
+    const row = { ...base, target: 99, windowDays: 30 };
+    const DAY = 86_400_000;
+    // 288 results a day, 3 failed: used_min of the server is 3/288 of the window, 450 of a budget of 432 minutes
+    const share = 3 / 288;
+    for (const observedDays of [30, 15]) {
+      const buckets = Array.from({ length: 30 }, (_, i) => {
+        const observedMs = i < 30 - observedDays ? 0 : DAY;
+        return { startMs: FAKE_NOW - (30 - i) * DAY, endMs: FAKE_NOW - (29 - i) * DAY, observedMs, downMs: observedMs * share };
+      });
+      const listed = { ...row, budget: { ...base.budget, usedMin: share * 43_200, observedMin: observedDays * 1440 } };
+      const detail = buildDetail(listed, { nowMs: FAKE_NOW, buckets, windows: [] });
+      if (detail.budget.status !== 'ok') throw new Error('detail without data');
+      expect(rowVerdict(listed)).toBe(detail.budget.verdict);
+      expect(rowVerdict(listed)).toBe(observedDays === 30 ? 'exhausted' : 'normal');
+    }
   });
 
   it('samples rows evenly and keeps the first and the last', () => {

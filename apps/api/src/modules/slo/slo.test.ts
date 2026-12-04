@@ -77,9 +77,6 @@ describe('budget numbers are those of core/slo', () => {
     expect(w.fromMs).toBe(Date.UTC(2026, 10, 4, 13));
     expect(w.toMs - w.fromMs).toBeLessThanOrEqual(30 * DAY_MS);
     expect(30 * DAY_MS - (w.toMs - w.fromMs)).toBeLessThan(HOUR_MS);
-    // observed minutes at minute precision for the last 29 days (a whole hour), at hour precision before
-    expect(w.minuteFromMs).toBe(Date.UTC(2026, 10, 5, 13));
-    expect(budgetWindows(now, 7).minuteFromMs).toBe(budgetWindows(now, 7).fromMs);
   });
 
   it('buckets: whole hours for up to 7 days, UTC days for longer windows, then the hour in progress; the budget has two', () => {
@@ -108,6 +105,8 @@ describe('budget numbers are those of core/slo', () => {
     const w = budgetWindows(now, 30);
     const edges = bucketEdges(w, DAY_MS);
     const buckets: BucketCounts[] = edges.slice(1).map(() => ({ good: 0, total: 0, observedMin: 0 }));
+    // the first daily bucket is partial (13:00 to midnight, 11 h): a count of more observed hours than it has is clamped to it
+    buckets[0] = { good: 0, total: 0, observedMin: 24 * 60 };
     buckets[1] = { good: 990, total: 1000, observedMin: 1440 };
     buckets[2] = { good: 0, total: 5, observedMin: 5 };
     const answer = sloSeries(99_500, 30, w, edges, buckets, [HOUR_MS, 6 * HOUR_MS, 72 * HOUR_MS], [{ good: 9, total: 10 }, { good: 0, total: 0 }, { good: 100, total: 100 }]);
@@ -117,6 +116,7 @@ describe('budget numbers are those of core/slo', () => {
     expect(first).toEqual({ start: new Date(w.toMs - 30 * DAY_MS).toISOString(), end: new Date(w.fromMs).toISOString(), down_ms: 0, observed_ms: 0 });
     for (let i = 1; i < answer.buckets.length; i++) expect(answer.buckets[i]?.start).toBe(answer.buckets[i - 1]?.end);
     expect(answer.buckets.at(-1)?.end).toBe(answer.now);
+    expect(answer.buckets[1]).toMatchObject({ start: new Date(w.fromMs).toISOString(), end: '2026-11-05T00:00:00.000Z', observed_ms: 11 * HOUR_MS, down_ms: 0 });
     expect(answer.buckets[2]).toMatchObject({ observed_ms: DAY_MS, down_ms: DAY_MS / 100 });
     expect(answer.buckets[3]).toMatchObject({ observed_ms: 5 * MINUTE_MS, down_ms: 5 * MINUTE_MS });
     expect(answer.windows).toEqual([
@@ -404,8 +404,12 @@ describe('HTTP: /api/v1/slos', () => {
 
   it('a latency threshold above 10 000 ms is refused by the contract; a stored one gives no number (409), never a wrong one', async () => {
     const latency = (threshold: number) => ({ ...body, sli: { kind: 'latency', check_ids: [CHECK_A], threshold_ms: threshold } });
-    expect((await create(ENGINEER, latency(10_000))).status).toBe(201);
+    const made = await create(ENGINEER, latency(10_000));
+    expect(made.status).toBe(201);
     expect(await create(ENGINEER, latency(10_001))).toMatchObject({ status: 400, body: { error: { field: 'body.sli.threshold_ms' } } });
+    const patch = (sli: unknown) => call(base, `/api/v1/slos/${String(made.body['id'])}`, { method: 'PATCH', user: ENGINEER, body: { sli } });
+    expect(await patch(latency(10_001).sli)).toMatchObject({ status: 400, body: { error: { field: 'body.sli.threshold_ms' } } });
+    expect((await patch(latency(9_000).sli)).status).toBe(200);
     const legacy: StoredSlo = { id: id(5), name: 'legacy', serviceIds: [SVC_A], sli: { kind: 'latency', check_ids: [CHECK_A], threshold_ms: 20_000 }, target: '99.000', windowDays: 30, createdAt: new Date(0) };
     store.slos.push(legacy);
     expect(errorCode(await call(base, `/api/v1/slos/${legacy.id}/budget`, { user: VIEWER }))).toBe('invalid_state');

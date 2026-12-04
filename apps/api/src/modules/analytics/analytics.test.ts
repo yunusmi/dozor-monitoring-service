@@ -232,6 +232,24 @@ describe('HTTP: GET /api/v1/analytics', () => {
     expect(errorCode(await call(base, `/api/v1/analytics/records?${range}`, { user: GONE }))).toBe('env_scope_denied');
   });
 
+  it('records for a limited API token: the incidents of its environments only', async () => {
+    const range = 'from=2026-10-05T12:00:00.000Z&to=2026-12-04T12:00:00.000Z';
+    const answer = AnalyticsRecords.parse((await call(base, `/api/v1/analytics/records?${range}`, { token: token(['metrics:read'], [ENV_PROD]) })).body);
+    expect(answer.incidents.map((i) => i.id)).toEqual([id(1001), id(1003)]);
+    expect(store.queries.at(-1)?.envIds).toEqual([ENV_PROD]);
+    expect(errorCode(await call(base, `/api/v1/analytics/records?${range}`, { token: token(['metrics:read'], [id(398)]) }))).toBe('env_scope_denied');
+  });
+
+  it('records: more rows than one answer holds is limit_reached, never a cut list', async () => {
+    store.incidentRows = Array.from({ length: MAX_RECORDS + 1 }, (_, n) => incident(n, 10, null, null));
+    try {
+      const answer = await call(base, '/api/v1/analytics/records?from=2026-11-01T00:00:00Z&to=2026-12-04T12:00:00Z', { user: VIEWER });
+      expect(answer).toMatchObject({ status: 409, body: { error: { code: 'limit_reached', field: 'query.from' } } });
+    } finally {
+      store.incidentRows = INCIDENTS;
+    }
+  });
+
   it('records: the range is checked by the contract', async () => {
     const at = (from: string, to: string) => call(base, `/api/v1/analytics/records?from=${from}&to=${to}`, { user: VIEWER });
     expect((await at('2026-12-01T00:00:00Z', '2026-11-01T00:00:00Z')).status).toBe(400);

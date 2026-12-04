@@ -199,8 +199,9 @@ export const sqlSloStore: SloStore = {
   async windowCounts(t, q, w, edges) {
     const zero = (): BucketCounts[] => edges.slice(1).map(() => ({ good: 0, total: 0, observedMin: 0 }));
     if (q.checkIds.length === 0 || edges.length < 2) return zero();
-    // $1 the edges (width_bucket: i for edges[i - 1] <= time < edges[i]), $2 fromMs, $3 hourlyToMs, $4 toMs, $5 minuteFromMs.
-    const params: unknown[] = [edges.map((ms) => new Date(ms)), new Date(w.fromMs), new Date(w.hourlyToMs), new Date(w.toMs), new Date(w.minuteFromMs)];
+    // $1 the edges (width_bucket: i for edges[i - 1] <= time < edges[i]), $2 fromMs, $3 hourlyToMs, $4 toMs, $5 the elapsed minutes of
+    // the hour in progress. Only hourly rows of the whole hours and the rows of the hour in progress are read.
+    const params: unknown[] = [edges.map((ms) => new Date(ms)), new Date(w.fromMs), new Date(w.hourlyToMs), new Date(w.toMs), Math.round((w.toMs - w.hourlyToMs) / 60_000)];
     const filter = resultFilter(q, params);
     let counts: string;
     // An aggregate row with an event of the SLI: availability ok or fail, latency a measured latency.
@@ -225,12 +226,13 @@ export const sqlSloStore: SloStore = {
                 SELECT width_bucket($3::timestamptz, $1::timestamptz[]), count(*) FILTER (WHERE latency_ms < $${fast + 1}), count(latency_ms)
                   FROM check_results_of_org WHERE ${filter} AND time >= $3 AND time < $4 HAVING count(*) > 0`;
     }
-    // Minutes with an event: 60 per distinct hour of the hourly aggregate before $5, distinct minutes of the minute aggregate from $5 on.
+    // Observed minutes at hour precision: 60 per distinct whole hour with an event, the elapsed minutes of the hour in progress when it
+    // has one (minute aggregate of that hour only).
     const observed = `SELECT width_bucket(bucket, $1::timestamptz[]) AS i, 60 * count(DISTINCT bucket) AS minutes
-                        FROM check_results_1h_of_org WHERE ${filter} AND bucket >= $2 AND bucket < $5 AND ${event} GROUP BY 1
+                        FROM check_results_1h_of_org WHERE ${filter} AND bucket >= $2 AND bucket < $3 AND ${event} GROUP BY 1
                       UNION ALL
-                      SELECT width_bucket(bucket, $1::timestamptz[]), count(DISTINCT bucket)
-                        FROM check_results_1m_of_org WHERE ${filter} AND bucket >= $5 AND bucket < $4 AND ${event} GROUP BY 1`;
+                      SELECT width_bucket($3::timestamptz, $1::timestamptz[]), $5::integer
+                        FROM check_results_1m_of_org WHERE ${filter} AND bucket >= $3 AND bucket < $4 AND ${event} HAVING count(*) > 0`;
     const rows = await t.query(
       `SELECT i, coalesce(sum(good), 0)::text AS good, coalesce(sum(total), 0)::text AS total, coalesce(sum(minutes), 0)::text AS minutes FROM (
          SELECT i, good, total, 0 AS minutes FROM (${counts}) AS c

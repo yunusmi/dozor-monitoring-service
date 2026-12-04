@@ -26,15 +26,17 @@ Every budget and burn-rate number is made by `@dozor/core/slo` from counts (`bud
   simpler correct option: raw results are kept 30 days only, so a fallback to them could not count a window of up to 400 days. A stored
   SLO with a larger threshold (made before T-153) still reads in the list, and its budget and series answer 409 `invalid_state` (never
   a wrong number) until the threshold is lowered.
-- `observed_min` (budget) and `observed_ms` (series): minutes of the window with an event of the SLI (availability: an ok or failed
-  result; latency: a measured latency), distinct across the checks of the SLO. Minute precision from the minute aggregate for the last
-  29 days (it is kept 30), hour precision before (an hour with an event counts 60 minutes).
+- `observed_min` (budget) and `observed_ms` (series): observed time at HOUR precision everywhere (T-153 review): a whole hour with an
+  event of the SLI (availability: an ok or failed result; latency: a measured latency) of any check of the SLO counts 60 minutes, the
+  hour in progress with an event counts its elapsed minutes; a daily bucket sums its observed hours. So the observed time does not
+  depend on the interval of a check (one result every 5 minutes observes the hour as fully as one every second), and the budget reads
+  only the hourly rows of the whole hours plus the minute rows of the hour in progress.
 - No event in the window: 200 with `status: no_data`, `used_min` and `left_pct` null (core: no data, never a full budget). A burn
   window without events has a null `burn_rate`, never 0.
 - Series: buckets [now - window_days, now) without holes, hourly for a window up to 7 days, by UTC day for longer ones, then the hour in
   progress; the part before the first whole hour has no observed time (the budget does not count it either). `down_ms` of a bucket is
-  its observed time times the failed share of its events (`downOf`, the one estimate of this module): the web detail budget is thus on
-  observed time and differs a little from `used_min` (failed share over the whole window) when the window was not fully observed.
+  its observed time times the failed share of its events (`downOf`, the one estimate of this module). The web judges a list row on
+  the same observed time (failed share of `used_min` times `observed_min`), so the list and the detail of one SLO give one verdict.
   Burn windows 1 h, 6 h (budget) and 3 d (series): minute aggregate (availability) or raw results (latency).
 
 ## Analytics (`../analytics`)

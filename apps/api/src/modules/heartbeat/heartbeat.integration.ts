@@ -6,7 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import { encrypt } from '@dozor/crypto/envelope';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
-import { issueToken } from '@dozor/crypto/tokens';
+import { issueToken, parseToken } from '@dozor/crypto/tokens';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appDatabase, type Company, createCompany, createPerson, KEY } from '../../../test/support.ts';
@@ -32,9 +32,9 @@ let a: Company;
 let b: Company;
 const running: Running[] = [];
 
-async function start(rules: HeartbeatRules): Promise<Running> {
+async function start(rules: HeartbeatRules, database: ApiDatabase = db): Promise<Running> {
   const logs: string[] = [];
-  const app = await createApi({ database: db, keyring: parseKeyring(KEY), logger: createLogger((_level, line) => logs.push(line)), modules: [heartbeatModule(rules)] });
+  const app = await createApi({ database, keyring: parseKeyring(KEY), logger: createLogger((_level, line) => logs.push(line)), modules: [heartbeatModule(rules)] });
   await app.listen(0, '127.0.0.1');
   const server = { app, base: (await app.getUrl()).replace('[::1]', '127.0.0.1'), logs };
   running.push(server);
@@ -239,14 +239,83 @@ describe('bounds', () => {
 });
 
 describe('logs', () => {
-  it('no token, hash or address of a signal appears in a log, also for refusals and failures', async () => {
+  it('a failure of the server (a lookup that throws with the token in its message) is logged without the token or its hash', async () => {
+    const job = await newJob(a);
+    const hash = issueToken('heartbeat');
+    const real = parseToken(job.token, 'heartbeat')?.hash ?? Buffer.alloc(0);
+    const broken: ApiDatabase = {
+      ...db,
+      lookup: () => Promise.reject(new Error(`lookup failed for ${job.token}`)),
+    };
+    const server = await start(ROOMY, broken);
+    const answer = await post(server, job.token);
+    expect(answer.status).toBe(500);
+    expect(answer.body).not.toContain(job.token);
+    // the failure IS logged (so the test can fail), and says nothing of the secret
+    expect(server.logs.length).toBeGreaterThan(0);
+    const text = server.logs.join('\n');
+    expect(text).toContain('request.failed');
+    // the token is redacted by the logger; the code itself never writes the hash of the token (nor the hash of another one)
+    expect(real.length).toBe(32);
+    for (const secret of [job.token, job.token.slice(6, 30), real.toString('hex'), real.toString('base64'), hash.hash.toString('hex')]) expect(text).not.toContain(secret);
+  });
+
+  it('refusals (429, 404) log nothing of the token', async () => {
     const server = await start({ ...ROOMY, token: { limit: 1, windowMs: 60_000 } });
     const job = await newJob(a);
     await post(server, job.token);
     await post(server, job.token);
     await post(server, `${job.token.slice(0, -1)}0`);
-    const text = server.logs.join('\n');
-    expect(text).not.toContain(job.token);
-    expect(text).not.toContain(job.token.slice(6, 30));
+    expect(server.logs.join('\n')).not.toContain(job.token.slice(6, 30));
+  });
+});
+
+describe('row locks (backend.md)', () => {
+  const pending = <T>(promise: Promise<T>): Promise<'pending' | 'done'> => Promise.race([promise.then(() => 'done' as const, () => 'done' as const), new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 500))]);
+  const outcome = (promise: Promise<unknown>): Promise<string> => promise.then(() => 'recorded', (error: unknown) => (error instanceof Error ? error.message : 'other'));
+
+  it('the company row is locked FOR KEY SHARE before the check is read: a signal waiting for a company lock holds no lock on the check', async () => {
+    const job = await newJob(a);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked: () => void = () => undefined;
+    const lockedOrg = new Promise<void>((resolve) => (locked = resolve));
+    // a writer that decides on the whole company (FOR UPDATE conflicts with KEY SHARE)
+    const holder = db.tenant(job.orgId, async ({ models, transaction, orgId }) => {
+      await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE });
+      locked();
+      await held;
+    });
+    await lockedOrg;
+    const signal = outcome(db.tenant(job.orgId, (scope) => recordSignal(scope, job.checkId, job.token, 'ping', Date.now())));
+    expect(await pending(signal)).toBe('pending');
+    // the check can be deleted meanwhile: the waiting signal has not locked it (without the order org-first it would block here)
+    const deleted = db.tenant(job.orgId, { timeoutMs: 5000 }, ({ query }) => query('DELETE FROM checks WHERE id = $1', [job.checkId]));
+    expect(await pending(deleted)).toBe('done');
+    release();
+    await holder;
+    // the check is gone: the one answer, never a foreign-key error or a deadlock
+    expect(await signal).toBe(unknownToken().message);
+    expect(await runsOf(job)).toEqual([]);
+  });
+
+  it('the check row is locked FOR KEY SHARE: a deletion that commits meanwhile makes the signal refused, never a foreign-key error', async () => {
+    const job = await newJob(a);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked: () => void = () => undefined;
+    const deletedRow = new Promise<void>((resolve) => (locked = resolve));
+    const deleter = db.tenant(job.orgId, async ({ query }) => {
+      await query('DELETE FROM checks WHERE id = $1', [job.checkId]);
+      locked();
+      await held;
+    });
+    await deletedRow;
+    const signal = outcome(db.tenant(job.orgId, (scope) => recordSignal(scope, job.checkId, job.token, 'ping', Date.now())));
+    // the plain read of an unlocked check would still see the row and insert; with the lock it waits for the deletion
+    expect(await pending(signal)).toBe('pending');
+    release();
+    await deleter;
+    expect(await signal).toBe(unknownToken().message);
   });
 });

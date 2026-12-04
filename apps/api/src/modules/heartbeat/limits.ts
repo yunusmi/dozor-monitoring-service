@@ -2,8 +2,9 @@
 // of its own, both refuse at once with 429 and Retry-After (nothing is queued):
 //  - by address (an IPv6 address by its /64), counted before the request is read or the token looked up, so unknown tokens count too;
 //  - by token (the check), counted after the token is found, so one job (or a leaked URL) cannot fill the table of signals.
-// Q-72 is open: every number is a parameter of `heartbeatModule`, the defaults are conservative. A refused ping is not a failed job:
-// the windows are far above a cron job (a few signals per run) and workers of one customer that ping the same second.
+// Q-72 is open: every number is a parameter of `heartbeatModule`, the defaults are conservative. The windows are far
+// above a cron job (a few signals per run) and workers of one customer that ping the same second. A REFUSED ping is never recorded,
+// so a job whose signals are all refused is reported as a missed heartbeat by the sweep. Customers behind one NAT or proxy share the address window (README, Q-72).
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { sendError } from '../../app/error-filter.ts';
 import { ApiError, mapError } from '../../app/errors.ts';

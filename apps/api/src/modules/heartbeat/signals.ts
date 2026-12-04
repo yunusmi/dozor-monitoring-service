@@ -25,6 +25,8 @@ const DUE_NOW = 'UPDATE check_due SET due_at = now() WHERE org_id = $1 AND check
 
 export async function recordSignal(tenant: TenantScope<ApiModels>, checkId: string, token: string, event: HeartbeatEvent, now: number): Promise<void> {
   const { models, transaction, orgId, query } = tenant;
+  // The company first (backend.md, Row locks): the insert names it, and a deletion of the company must not meet it halfway.
+  await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.KEY_SHARE });
   const check = await models.Check.findOne({ where: { id: checkId, kind: 'heartbeat' }, attributes: ['id', 'heartbeatTokenHash'], transaction, lock: transaction.LOCK.KEY_SHARE });
   if (check === null || !verifyToken(token, 'heartbeat', check.heartbeatTokenHash)) throw unknownToken();
   await query(INSERT_RUN, [orgId, uuidv7(now), check.id, event]);

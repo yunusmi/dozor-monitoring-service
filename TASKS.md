@@ -74,7 +74,7 @@
 | T-159 | Secrets follow-ups (found during T-033): checkers export the header rule, contract ca_expires_at, secret_values not_after, used_by column decision | backend | T-033 | ⬜ TODO |  |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⚙️ CONFIGURED | security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
-| T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | 🟡 IN_PROGRESS |  |  |
+| T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | 🔍 IN_REVIEW |  |  |
 | T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | ⬜ TODO |  |  |
 | T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | 🟡 IN_PROGRESS |  |  |
 

@@ -5805,7 +5805,7 @@
         "apps/ios/Core/App/**",
         "apps/ios/Tests/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "onOpenURL and onContinueUserActivity open the incidents tab or the incident",
         "unknown URLs are ignored",

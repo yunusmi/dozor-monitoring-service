@@ -8097,7 +8097,7 @@
         "apps/web/src/app/api/client.test.ts",
         "apps/web/src/features/auth/fake.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ApiError carries headers (Headers) from the failed response",
         "the MFA card shows tries left against the real API shape",

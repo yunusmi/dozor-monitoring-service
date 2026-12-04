@@ -29,5 +29,5 @@ Every budget and burn-rate number is made by `@dozor/core/slo` from counts (`bud
 ## Tests
 
 - `pnpm --filter @dozor/api exec vitest run src/modules/slo src/modules/analytics`: unit and HTTP tests (in-memory stores).
-- `DOZOR_IT_DATABASES=dozor_t149,dozor_t149b pnpm --filter @dozor/api exec vitest run --config src/modules/slo/vitest.integration.config.ts`:
-  the real database of a slot with the tables of T-023 (see `integration-setup.ts`).
+- `DOZOR_IT_DATABASES=<two slots> pnpm --filter @dozor/api exec vitest run --config test/vitest.integration.config.ts`: the shared
+  integration run; `slo.integration.ts` covers both modules on the migrations of T-023 (slos, results and aggregates, incidents).

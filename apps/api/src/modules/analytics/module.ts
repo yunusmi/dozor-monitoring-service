@@ -1,5 +1,5 @@
 // Incident analytics (I2): GET /analytics?period=30d for a member (session, bearer) or an API token with metrics:read.
-// The action is `view`: core/config has no action of its own for analytics, and `view` is company-wide, so a member or a token limited
+// The action of the descriptor is `view`: core/config has no action of its own for analytics, and `view` is company-wide, so a member or a token limited
 // to some environments is refused by the pipeline (deny by default). The handler still keeps only incidents of the caller's
 // environments, so the answer stays right once core gives analytics a reach that lets limited callers in (see the report of T-149).
 import { Controller, Inject, Module } from '@nestjs/common';
@@ -24,7 +24,7 @@ export function envScopeOf(ctx: RequestContext): readonly string[] | null {
 export class AnalyticsController {
   constructor(@Inject(ANALYTICS_STORE) private readonly store: AnalyticsStore) {}
 
-  @Route(analyticsGet, { action: 'view' })
+  @Route(analyticsGet)
   async get(@Ctx() ctx: RequestContext<typeof analyticsGet>): Promise<unknown> {
     const t = ctx.tenant;
     if (t === null) throw new ApiError('forbidden', 'not allowed');

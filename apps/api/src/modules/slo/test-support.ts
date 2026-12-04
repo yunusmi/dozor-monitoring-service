@@ -5,11 +5,10 @@ import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
+// createApi and createLogger are not part of app/index.ts (modules never start an API); tests take them from their files.
 import { createApi } from '../../app/bootstrap.ts';
+import type { ApiDatabase, ApiModuleDefinition, AuthRequest, Authenticator, Clock, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
-import type { ApiModuleDefinition } from '../../app/modules.ts';
-import type { ApiDatabase, Clock } from '../../app/tokens.ts';
 
 export const ORG = '0190a5b0-0000-7000-8000-0000000000aa';
 
@@ -43,7 +42,8 @@ class AuthStubModule {}
 const authStubs: ApiModuleDefinition = { name: 'auth-stubs', module: AuthStubModule, authenticators: [SessionStub, TokenStub] };
 
 /** Tenant scopes of ORG only; `query` is never reached (the stores are replaced). */
-export function fakeDatabase(members: Readonly<Record<string, TestMember>>, audits: unknown[]): ApiDatabase {
+/** `envIds`: the environments of the company (the pipeline reads them for a limited member on a viewing route). */
+export function fakeDatabase(members: Readonly<Record<string, TestMember>>, audits: unknown[], envIds: readonly string[] = []): ApiDatabase {
   const scope = (orgId: string) => ({
     orgId,
     transaction: { LOCK: { SHARE: 'share', UPDATE: 'update' } },
@@ -59,6 +59,7 @@ export function fakeDatabase(members: Readonly<Record<string, TestMember>>, audi
         },
       },
       Org: { findOne: ({ where }: { where: { id?: string } }) => Promise.resolve(where.id === ORG ? { id: ORG, slug: 'acme' } : null) },
+      Environment: { findAll: () => Promise.resolve(envIds.map((id) => ({ id }))) },
       AuditLog: { create: (row: unknown) => Promise.resolve(audits.push(row)) },
     },
   });

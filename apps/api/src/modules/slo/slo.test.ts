@@ -206,11 +206,14 @@ describe('HTTP: /api/v1/slos', () => {
   const ENGINEER = id(12);
   const VIEWER = id(13);
   const LIMITED = id(14);
+  /** Limited to an environment that no longer exists. */
+  const GONE = id(15);
   const members: Record<string, TestMember> = {
     [OWNER]: { role: 'owner', envScope: null },
     [ENGINEER]: { role: 'engineer', envScope: null },
     [VIEWER]: { role: 'viewer', envScope: null },
     [LIMITED]: { role: 'engineer', envScope: [ENV_DEV] },
+    [GONE]: { role: 'viewer', envScope: [id(399)] },
   };
   const audits: Record<string, unknown>[] = [];
   const store = new MemoryStore();
@@ -221,7 +224,7 @@ describe('HTTP: /api/v1/slos', () => {
   beforeAll(async () => {
     @Module({ controllers: [SloController], providers: [{ provide: SLO_STORE, useValue: store }] })
     class TestSloModule {}
-    ({ app, base } = await startApi(TestSloModule, 'slo', fakeDatabase(members, audits), () => now));
+    ({ app, base } = await startApi(TestSloModule, 'slo', fakeDatabase(members, audits, [ENV_PROD, ENV_DEV]), () => now));
   });
   afterAll(async () => {
     await app.close();
@@ -263,6 +266,7 @@ describe('HTTP: /api/v1/slos', () => {
     expect((first.body['items'] as { name: string }[]).map((s) => s.name)).toEqual(['second']);
     const cursor = first.body['next_cursor'] as string;
     const second = await call(base, `/api/v1/slos?limit=1&cursor=${cursor}`, { user: VIEWER });
+    expect(errorCode(await call(base, '/api/v1/slos', { user: GONE }))).toBe('env_scope_denied');
     expect((second.body['items'] as { name: string }[]).map((s) => s.name)).toEqual(['API availability']);
   });
 

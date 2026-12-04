@@ -5,7 +5,7 @@ import { Controller, Inject, Module } from '@nestjs/common';
 import { SloError } from '@dozor/core/slo';
 import { slosBudget, slosCreate, slosList, slosUpdate } from '@dozor/contracts/slo';
 import { uuidv7 } from '@dozor/database/client';
-import { ApiError, Ctx, decodeCursor, type RequestContext, Route, toPage } from '../../app/index.ts';
+import { ApiError, Ctx, decodeCursor, type RequestContext, Route, toPage, viewScope } from '../../app/index.ts';
 import { budgetWindows, sloBudget, storedTargetMilli } from './budget.ts';
 import { auditOf, envFilterFor, inputOf, type SloInput, sloFields, sloOf, storedCheckIds, type Viewer } from './rules.ts';
 import { type EnvFilter, type SloStore, sqlSloStore, type StoredSlo, type Tenant } from './store.ts';
@@ -26,19 +26,31 @@ function viewerOf(ctx: RequestContext): Viewer {
   return ctx.member;
 }
 
+/**
+ * A viewing route (`slo.view`, reach `shown`): the foundation's `viewScope` for the member itself (the pipeline checks that it was
+ * asked for a limited member). It refuses a member none of whose environments exists; the budget then filters per check.
+ */
+async function viewed(ctx: RequestContext, store: SloStore, t: Tenant): Promise<Viewer> {
+  const member = viewerOf(ctx);
+  if (ctx.action === null) throw new ApiError('forbidden', 'not allowed');
+  // An unlimited member needs no environments: viewScope answers null for them without reading the list.
+  viewScope(member, ctx.action, member.envScope === null ? [] : await store.companyEnvIds(t));
+  return member;
+}
+
 @Controller()
 export class SloController {
   constructor(@Inject(SLO_STORE) private readonly store: SloStore) {}
 
-  @Route(slosList, { action: 'slo.view' })
+  @Route(slosList)
   async list(@Ctx() ctx: RequestContext<typeof slosList>): Promise<unknown> {
     const t = tenantOf(ctx);
-    viewerOf(ctx);
+    await viewed(ctx, this.store, t);
     const rows = await this.store.page(t, decodeCursor(ctx.query.cursor), ctx.query.limit + 1);
     return toPage(rows, ctx.query.limit, (row) => ({ at: row.createdAt, id: row.id }), sloOf);
   }
 
-  @Route(slosCreate, { action: 'slo.manage' })
+  @Route(slosCreate)
   async create(@Ctx() ctx: RequestContext<typeof slosCreate>): Promise<unknown> {
     const t = tenantOf(ctx);
     viewerOf(ctx);
@@ -48,7 +60,7 @@ export class SloController {
     return sloOf(row);
   }
 
-  @Route(slosUpdate, { action: 'slo.manage' })
+  @Route(slosUpdate)
   async update(@Ctx() ctx: RequestContext<typeof slosUpdate>): Promise<unknown> {
     const t = tenantOf(ctx);
     viewerOf(ctx);
@@ -69,10 +81,10 @@ export class SloController {
     return sloOf(row);
   }
 
-  @Route(slosBudget, { action: 'slo.view' })
+  @Route(slosBudget)
   async budget(@Ctx() ctx: RequestContext<typeof slosBudget>): Promise<unknown> {
     const t = tenantOf(ctx);
-    const viewer = viewerOf(ctx);
+    const viewer = await viewed(ctx, this.store, t);
     const slo = await this.store.find(t, ctx.params.id, false);
     if (slo === null) throw notFound();
     let targetMilli: number;

@@ -270,6 +270,7 @@ describe('pairing of the mobile app', () => {
   it('a pairing code signs the app in once, within its lifetime', async () => {
     const { cookie } = await signedUp(api);
     const pairing = await post('/api/v1/me/pairing-code', undefined, { cookie });
+    expect(Math.abs(Date.parse(String(pairing.body['expires_at'])) - api.now() - 10 * 60_000)).toBeLessThan(5_000);
     expect(pairing.status).toBe(200);
     const payload = new URL(String(pairing.body['qr_payload']));
     const code = payload.searchParams.get('code') ?? '';
@@ -304,6 +305,7 @@ describe('OAuth', () => {
     const ok = await post('/api/v1/auth/oauth/github/callback', { code: 'good', state }, { cookie: oauthCookie });
     expect(ok.status).toBe(200);
     expect(ok.body['user']).toMatchObject({ email, name: 'Octo Cat' });
+    expect(ok.body['next']).toBe('/incidents?x=1');
     expect(ok.cookies.some((c) => c.startsWith('dozor_oauth=;'))).toBe(true);
     // The same state again: refused.
     expect((await post('/api/v1/auth/oauth/github/callback', { code: 'good', state }, { cookie: oauthCookie })).body.error?.code).toBe('token_invalid');
@@ -321,6 +323,7 @@ describe('OAuth', () => {
     const first = await begin();
     const linked = await post('/api/v1/auth/oauth/github/callback', { code: 'good', state: first.state }, { cookie: first.cookie });
     expect((linked.body['user'] as { id: string }).id).toBe(userId);
+    expect(linked.body['next']).toBeUndefined();
     api.identity = { subject: 'gh-unconfirmed', email: newEmail(), emailVerified: false, name: null };
     const second = await begin();
     expect((await post('/api/v1/auth/oauth/github/callback', { code: 'good', state: second.state }, { cookie: second.cookie })).body.error?.code).toBe('email_not_verified');

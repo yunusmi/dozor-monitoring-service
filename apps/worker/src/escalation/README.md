@@ -1,0 +1,42 @@
+# Escalation timer and on-call resolver (T-051)
+
+All rules are `@dozor/core/incidents` (`escalate`) and `@dozor/core/oncall` (`lookupStep`, `resolveTargets`); this directory loads
+their input from the database and writes their output.
+
+| File | What |
+|---|---|
+| `escalator.ts` | one decision of one incident: timer (`fire`, row lock `SKIP LOCKED`) or a person (`manual`, waits for the row) |
+| `timer.ts` | the sweep: dozor_system pages due `escalate_at` (keyset cursor), dozor_app decides each in its company scope |
+| `resolver.ts` | who an outbox message goes to: step targets at the decision instant, nobody on call pages the owners/admins (Q-40) |
+| `schedules.ts` | on-call rows -> core `Schedule` (departed members become vacations, so the rotation does not shift) |
+| `store.ts` | the row lock and the state of the check of an incident |
+| `params.ts` | INTERIM values of the open questions (Q-29, Q-85 (4), manual while muted) |
+
+## Timers are rows
+
+The timer is `incidents.escalate_at`. Arming, moving and cancelling it are values of that column in the ONE conditional UPDATE of a
+decision (`timerProblem` refuses a core timer command the column does not say). No delayed broker message exists. An ack (core
+`acknowledge`) sets `escalate_at = NULL` in the same UPDATE as the status, so it cancels every timer in its transaction; the timer never
+fires an acknowledged incident. `escalated`, the level and `last_notified_at` are written before the outbox row, in the same
+transaction; the notifier sees only committed rows. A restarted worker finds every due timer in the table; a timer that came due while
+no worker ran pages one step (core waits `last_step_at + wait`), never a burst.
+
+A pass reads at most `maxPages` pages and decides at most `maxPerTick` rows (fired + failed). A row that cannot go on by itself (an
+`invalid` timer, an acknowledged row with a stale timer, a thrown error) is held for `retryAfterMs` and excluded from the due query in
+SQL, so held rows never starve the healthy ones behind them. A timer that cannot be decided (a broken copy of the policy, a broken row)
+keeps its `escalate_at`, logs an error and pages the admins ONCE per incident: an outbox row `{reason: 'escalation_invalid', audience:
+'admins'}` and a `note` event `{kind: 'escalation_invalid', field}` (the once-only mark), in one transaction under the row lock.
+
+## For other tasks
+
+- T-055 (API incidents): ack = core `acknowledge` applied with `changeStatement` (../incidents/rows.ts) in the request transaction, plus
+  the audit entry. Manual escalation = `Escalator.manual` (the API cannot import apps/worker today: move it to a shared package, or
+  reimplement it the same way). Map `ManualOutcome` to the answer (`refused` -> 409, `not_found` -> 404, `invalid` -> 500/report).
+  Pass `expectLevel` = the `escalation_level` the person saw (the incident view sends it back): a double press, a retried request or a
+  press after the timer moved on answers `unchanged` / `already_applied` (200, nothing sent) instead of skipping one more level. A
+  negative or non-integer `expectLevel` answers `invalid` with field `expectLevel` (400).
+- T-052 (notifier): call `OnCallResolver.resolve` for audiences `step0`, `escalation` (with `index`) and `incident`, with `at` = the
+  outbox row's `created_at`; `repeat` and `recovery` answer `routes`. The audience `admins` (reason `escalation_invalid`) answers
+  `admins`: the owners and admins who may see the environment. A step whose direct users all left the company answers `people` with
+  the admins (fallback `all_on_vacation`) and the users in `departed`.
+- Wiring: `worker.ts` must start `EscalationTimer` next to `RoundSweeper` (outside the owns of T-051).

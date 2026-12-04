@@ -2,7 +2,7 @@
 // events; this file only chooses the windows and buckets the counts are read for and maps the answers of core to the contract.
 // The one estimate of its own is the downtime of a bucket of the series (`downOf`): its observed time times the failed share of its
 // events, so that the chart of the web (core burnDownSeries) can draw it.
-import { budgetMinutes, budgetMsFor, burnRate, errorBudgetFromCounts, formatTargetMilli, parseTargetMilli, SloError, TARGET_SCALE } from '@dozor/core/slo';
+import { budgetMinutes, budgetMsFor, burnRate, errorBudget, formatTargetMilli, parseTargetMilli, SloError, TARGET_SCALE } from '@dozor/core/slo';
 import type { SloBudget, SloSeries } from '@dozor/contracts/slo';
 import type { z } from 'zod';
 
@@ -110,7 +110,12 @@ export function sumCounts(buckets: readonly BucketCounts[]): BucketCounts {
  * `left_pct` are null then. `burn` holds the counts of BUDGET_BURN_WINDOWS_MS in that order.
  */
 export function sloBudget(targetMilli: number, windowDays: number, window: BucketCounts, burn: readonly [Counts, Counts]): z.input<typeof SloBudget> {
-  const minutes = budgetMinutes(errorBudgetFromCounts({ targetMilli, windowDays, good: window.good, total: window.total }));
+  // Judged on the OBSERVED time (T-185), like the series of the web: the spent time is the failed share of the events times the
+  // observed time, so an SLO observed half of its window is not charged as if the failed share lasted the whole window. Events
+  // without observed time cannot be judged: no data, never a full budget.
+  const observedMs = Math.min(window.observedMin * MINUTE_MS, windowDays * DAY_MS);
+  const usedMs = window.total > 0 && observedMs > 0 ? (observedMs * (window.total - window.good)) / window.total : 0;
+  const minutes = budgetMinutes(errorBudget({ targetMilli, windowDays, usedMs, observedMs: window.total > 0 ? observedMs : 0 }));
   const rates = { burn_rate_1h: rateOf(targetMilli, burn[0]), burn_rate_6h: rateOf(targetMilli, burn[1]) };
   const target = targetMilli / 1000;
   if (minutes.status === 'no_data') {

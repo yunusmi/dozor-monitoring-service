@@ -53,7 +53,7 @@ export const SloDataStatus = z.enum(SLO_DATA_STATUSES);
 
 /**
  * Error budget of the window. `budget_min` is the budget of the whole window; `used_min` the failed share of the events of the
- * window taken as a share of the whole window; `observed_min` the observed time of the window at hour precision: 60 for every whole
+ * window times `observed_min` (judged on observed time, T-185), and `left_pct` the budget left on that basis; `observed_min` the observed time of the window at hour precision: 60 for every whole
  * hour with an event of the SLI (a result other than no_data; latency: a measured latency), the elapsed minutes of the hour in
  * progress when it has one. It does not depend on how often a check runs.
  * A burn rate is null when its look-back window has no event (never 0 for "no data").

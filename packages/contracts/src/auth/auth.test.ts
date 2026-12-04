@@ -1,5 +1,67 @@
 import { describe, expect, it } from 'vitest';
-import { ForgotPasswordRequest, LoginRequest, MfaRequest, SignupRequest, VerifyEmailRequest } from './index.ts';
+import {
+  ATTEMPTS_LEFT_HEADER,
+  authLogout,
+  authOauthCallback,
+  authPairing,
+  authPasswordForgot,
+  authRefresh,
+  authVerifyEmailResend,
+  endpoints,
+  ForgotPasswordRequest,
+  LoginRequest,
+  MfaRequest,
+  OAuthCallbackResponse,
+  SignupRequest,
+  VerifyEmailRequest,
+} from './index.ts';
+
+const USER = { id: '0190a5b0-0000-7000-8000-000000000001', email: 'a@b.co', name: null, locale: 'ru', timezone: 'Europe/Moscow', mfa_enabled: false, created_at: '2026-01-01T00:00:00Z' };
+
+describe('endpoints that were served before they were in the contract (T-162)', () => {
+  it('login takes the remember flag, as a boolean only', () => {
+    const ok = (body: Record<string, unknown>) => LoginRequest.safeParse({ email: 'a@b.co', password: 'x', ...body }).success;
+    expect(ok({})).toBe(true);
+    expect(ok({ remember: true })).toBe(true);
+    expect(ok({ remember: 'yes' })).toBe(false);
+    expect(ok({ other: 1 })).toBe(false);
+  });
+  it('forgot password, resend, refresh and logout are not audited; pairing is', () => {
+    expect([authPasswordForgot, authVerifyEmailResend, authRefresh, authLogout].map((e) => e.audited)).toEqual([false, false, false, false]);
+    expect(authPairing.audited).toBe(true);
+  });
+  it('logout takes no body, an empty one, or the refresh token of an app', () => {
+    expect(authLogout.body.safeParse(undefined).success).toBe(true);
+    expect(authLogout.body.safeParse({}).success).toBe(true);
+    expect(authLogout.body.safeParse({ refresh_token: 'r' }).success).toBe(true);
+    expect(authLogout.body.safeParse({ refresh_token: '' }).success).toBe(false);
+    expect(authLogout.body.safeParse({ refresh_token: 'r', x: 1 }).success).toBe(false);
+  });
+  it('refresh, pairing and resend need their one field, bounded', () => {
+    expect(authRefresh.body.safeParse({}).success).toBe(false);
+    expect(authRefresh.body.safeParse({ refresh_token: 'x'.repeat(4096) }).success).toBe(true);
+    expect(authRefresh.body.safeParse({ refresh_token: 'x'.repeat(4097) }).success).toBe(false);
+    expect(authPairing.body.safeParse({ code: 'x'.repeat(128) }).success).toBe(true);
+    expect(authPairing.body.safeParse({ code: 'x'.repeat(129) }).success).toBe(false);
+    expect(authVerifyEmailResend.body.safeParse({ email: 'nope' }).success).toBe(false);
+  });
+  it('the OAuth callback answers with an optional path to go on to, in both answers', () => {
+    expect(OAuthCallbackResponse.safeParse({ mfa_required: true, mfa_ticket: 't', next: '/incidents' }).success).toBe(true);
+    expect(OAuthCallbackResponse.safeParse({ mfa_required: true, mfa_ticket: 't' }).success).toBe(true);
+    expect(OAuthCallbackResponse.safeParse({ user: USER, next: '/incidents' }).success).toBe(true);
+    expect(OAuthCallbackResponse.safeParse({ user: USER }).success).toBe(true);
+    expect(OAuthCallbackResponse.safeParse({ user: USER, next: '' }).success).toBe(false);
+    expect(OAuthCallbackResponse.safeParse({ user: USER, next: `/${'x'.repeat(2048)}` }).success).toBe(false);
+    expect(authOauthCallback.response).toBe(OAuthCallbackResponse);
+  });
+  it('the header of the tries left is documented, in lower case', () => {
+    expect(ATTEMPTS_LEFT_HEADER).toBe('x-dozor-attempts-left');
+  });
+  it('all of them are listed in the endpoints of the domain', () => {
+    const ids = endpoints.map((e) => e.id);
+    for (const id of ['auth.verifyEmailResend', 'auth.refresh', 'auth.logout', 'auth.pairing']) expect(ids).toContain(id);
+  });
+});
 
 describe('auth requests', () => {
   it('password: at least 12 characters on sign-up, exactly at the boundary', () => {

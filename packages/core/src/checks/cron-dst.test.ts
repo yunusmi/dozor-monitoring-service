@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canEverFire, canonicalTimeZone, evaluateHeartbeat, firesInZone, isDstPolicy, isValidTimeZone, nextFire, parseCron, previousFire } from './index.ts';
+import { CRON_INSTANT_OUT_OF_RANGE, CronInstantRangeError, canEverFire, canonicalTimeZone, evaluateHeartbeat, firesInZone, isDstPolicy, isValidTimeZone, nextFire, parseCron, previousFire } from './index.ts';
 import type { CronSchedule, DstPolicy } from './index.ts';
-import { CronInstantRangeError } from './cron.ts'; // not re-exported from index.ts: it is outside this task's owns
 
 const SHIFT: DstPolicy = { overlap: 'first', gap: 'shift' };
 const BOTH: DstPolicy = { overlap: 'both', gap: 'shift' };
@@ -472,7 +471,7 @@ test('T-128: a bad instant is a typed CronInstantRangeError with a stable code, 
     for (const t of bad) {
       assert.throws(
         () => call(t as number),
-        (e: unknown) => e instanceof RangeError && e instanceof CronInstantRangeError && e.name === 'CronInstantRangeError' && e.code === 'CRON_INSTANT_OUT_OF_RANGE',
+        (e: unknown) => e instanceof RangeError && e instanceof CronInstantRangeError && e.name === 'CronInstantRangeError' && e.code === CRON_INSTANT_OUT_OF_RANGE && e.code === 'CRON_INSTANT_OUT_OF_RANGE',
         `${name} ${String(t)}`,
       );
     }

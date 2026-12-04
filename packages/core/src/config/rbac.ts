@@ -23,8 +23,11 @@ interface ActionSpec {
  * - `environments`: the object lives in environments. A limited subject must cover ALL of them, before and after.
  * - `shown`: looking at a company-wide object. A limited subject may, whatever its environments are (Q-51), as long as
  *   one of them still exists. Q-57 is open: such an object names services of other environments.
+ * - `objects`: looking at services, checks or incidents, which live in environments (T-147). A limited subject may, as
+ *   long as one of its environments still exists, and sees only what lies in them: a list is filtered by
+ *   `visibleEnvironmentIds`, every object goes through `objectView` (Q-51). Only viewer-level reading actions have it.
  */
-export type ActionReach = 'company' | 'environments' | 'shown';
+export type ActionReach = 'company' | 'environments' | 'shown' | 'objects';
 
 // One entry per row-cell of the matrix in BUSINESS_LOGIC 1, then the answer to Q-34. Anything else is denied.
 const MATRIX = {
@@ -46,7 +49,7 @@ const MATRIX = {
   'incidents.note': { minRole: 'engineer', reach: 'environments' },
   'status_page.manage': { minRole: 'engineer', reach: 'company' },
   // Everything a viewer may open that has no entry of its own. Never for a limited subject: a service, a check and an
-  // incident go through `objectView`, the company-wide objects below have their own actions. Open: who may see members,
+  // incident have the `objects` actions below, the company-wide objects their own. Open: who may see members,
   // integrations and agents without changing them (Q-57); company profile, channels, routes, templates, digest, alert
   // rules and swaps of a limited member (Q-58). Until then none of them is opened to a limited member.
   view: { minRole: 'viewer', reach: 'company' },
@@ -56,6 +59,11 @@ const MATRIX = {
   'status_page.view': { minRole: 'viewer', reach: 'shown' },
   'slo.view': { minRole: 'viewer', reach: 'shown' },
   'maintenance.view': { minRole: 'viewer', reach: 'shown' },
+  // Q-51, T-147: lists and pages of services, checks and incidents (with their results, deploys and notes). A limited
+  // member gets the route; what it shows is filtered per object by `objectView` in the handler.
+  'services.view': { minRole: 'viewer', reach: 'objects' },
+  'checks.view': { minRole: 'viewer', reach: 'objects' },
+  'incidents.view': { minRole: 'viewer', reach: 'objects' },
   // Q-34, owner only
   'org.export': { minRole: 'owner', reach: 'company' },
   'org.mfa_policy': { minRole: 'owner', reach: 'company' },
@@ -120,7 +128,7 @@ export interface Subject {
  */
 export interface AccessContext {
   readonly envIds?: readonly string[] | 'all';
-  /** The existing environments of the company: needed by `shown` actions of a limited subject, ignored by the others. */
+  /** The existing environments of the company: needed by `shown` and `objects` actions of a limited subject, else ignored. */
   readonly companyEnvIds?: readonly string[];
 }
 
@@ -150,7 +158,8 @@ export function actionReach(action: string): ActionReach | null {
 
 /**
  * Role x action x environments. Company-level actions are never given to a limited scope. Whether a limited subject sees
- * a service, a check or an incident is NOT answered here but by `objectView`.
+ * a service, a check or an incident is NOT answered here but by `objectView`: an `objects` action only says that the
+ * subject may open such a list or page at all.
  */
 export function can(subject: Subject, action: string, ctx: AccessContext = {}): boolean {
   if (!isRole(subject.role) || !isAction(action)) return false;
@@ -161,7 +170,9 @@ export function can(subject: Subject, action: string, ctx: AccessContext = {}): 
   if (scope === null) return true;
   // An owner is never limited: such a record is corrupt and gets nothing.
   if (subject.role === 'owner') return false;
-  if (spec.reach === 'shown') return isIdList(ctx.companyEnvIds) && ctx.companyEnvIds.some((id) => scope.includes(id));
+  if (spec.reach === 'shown' || spec.reach === 'objects') {
+    return isIdList(ctx.companyEnvIds) && ctx.companyEnvIds.some((id) => scope.includes(id));
+  }
   if (spec.reach === 'company') return false;
   return envsInScope(scope, ctx.envIds);
 }

@@ -1,10 +1,10 @@
 // Rights of a route. The role a route needs is DERIVED from the action of core/config (the matrix of BUSINESS_LOGIC 1), never kept
 // a second time: a route names its action, the role comes from `can`, and the start refuses a route whose descriptor says another role.
 // fieldRoles of a descriptor are checked here at start (every field exists in the body, every role is known) and enforced per request.
-import { ACTIONS, type Action, actionReach, can, ROLES, type Role } from '@dozor/core/config';
+import { ACTIONS, type Action, actionReach, can, ROLES, type Role, visibleEnvironmentIds } from '@dozor/core/config';
 import type { Endpoint, MinRole } from '@dozor/contracts/common';
 import type { z } from 'zod';
-import { ApiError } from './errors.ts';
+import { ApiError, FoundationError } from './errors.ts';
 
 const RANK: Readonly<Record<Role, number>> = { viewer: 0, engineer: 1, admin: 2, owner: 3 };
 
@@ -77,6 +77,8 @@ export function checkAuthRoles(endpoint: Endpoint): void {
  * - minRole null (public, agent, token in the path or an action token only): no action.
  * - minRole `user` (a signed-in person, no company): no action, no fieldRoles.
  * - minRole a role: an action of core whose derived role is exactly that role.
+ * - an object-scoped action (reach `objects` of core: `services.view`, `checks.view`, `incidents.view`) opens the route to members
+ *   limited to some environments, so it is for viewer-level reading only: a GET that writes no audit and takes no Idempotency-Key.
  */
 export function checkRouteAccess(endpoint: Endpoint, action: Action | null): void {
   const where = `endpoint ${endpoint.id}`;
@@ -92,8 +94,23 @@ export function checkRouteAccess(endpoint: Endpoint, action: Action | null): voi
     if (derived !== minRole) {
       throw new RouteDefinitionError(`${where}: action ${action} gives role ${String(derived)}, the descriptor says ${minRole}`);
     }
+    checkObjectScoped(endpoint, action, derived);
   }
   checkFieldRoles(endpoint);
+}
+
+/** Whether the action is object-scoped: a limited member may call the route and the handler filters every object (objectView). */
+export function isObjectScoped(action: Action | null): boolean {
+  return action !== null && actionReach(action) === 'objects';
+}
+
+function checkObjectScoped(endpoint: Endpoint, action: Action, derived: Role): void {
+  if (!isObjectScoped(action)) return;
+  const where = `endpoint ${endpoint.id}`;
+  if (derived !== 'viewer') throw new RouteDefinitionError(`${where}: the object-scoped action ${action} is not viewer-level`);
+  if (endpoint.method !== 'GET' || endpoint.audited || endpoint.idempotent) {
+    throw new RouteDefinitionError(`${where}: the object-scoped action ${action} is for reading routes only (GET, not audited, no Idempotency-Key)`);
+  }
 }
 
 /** fieldRoles: every field is a top-level key of the body, every role is a role of a company and higher than the endpoint's. */
@@ -121,6 +138,12 @@ export interface MemberRights {
  * The central check of a member against the action of the route: the role (derived from core), and a company-wide action is never
  * given to a member limited to some environments. Whether a limited member may touch a given object (environments, objectView,
  * canChange) is decided by the handler, which knows the object.
+ * A limited member passes for an action of its environments (`environments`), for looking at a company-wide object (`shown`) and
+ * for an object-scoped route (`objects`: lists and pages of services, checks and incidents, filtered per object by the handler).
+ * `shown` and `objects` need one of the member's environments to still exist. That needs the environments of the company, which the
+ * pipeline does not read before the handler, so here the member's own scope stands in for them: an empty or malformed scope and a
+ * limited owner are refused here, a scope whose environments are all gone is refused by `viewScope`, which the handler calls with
+ * the environments it reads anyway (objectView and the filters of a list need them).
  */
 export function checkMember(member: MemberRights, action: Action): void {
   if (!can({ role: member.role, envScope: null }, action)) throw new ApiError('forbidden', 'your role does not allow this');
@@ -133,6 +156,25 @@ export function checkMember(member: MemberRights, action: Action): void {
   if (!allowed || actionReach(action) === 'company') {
     throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
   }
+}
+
+/**
+ * For the handler of a `shown` or `objects` route (`ctx.action`) of a member (`ctx.member`): the environments whose data it may show,
+ * from `companyEnvIds`, the existing environments of the company read in the transaction of the request. null for an unlimited
+ * member (every environment, no filter); else the member's environments that still exist, never empty: core `can` with the real
+ * environments runs here, and a limited member none of whose environments exists any more gets `env_scope_denied`.
+ * A list filters its rows by the result; a single object goes through `objectView` of core with the same `companyEnvIds` and is a
+ * 404 (`not_found`, as if it did not exist) when it is not visible, never a 403. An API token is not a member: `tokenObjectView`.
+ */
+export function viewScope(member: MemberRights, action: Action, companyEnvIds: readonly string[]): readonly string[] | null {
+  const reach = actionReach(action);
+  if (reach !== 'shown' && reach !== 'objects') throw new FoundationError(`viewScope is for viewing routes, not for ${action}`);
+  if (!can({ role: member.role, envScope: null }, action)) throw new ApiError('forbidden', 'your role does not allow this');
+  if (member.envScope === null) return null;
+  if (!can({ role: member.role, envScope: member.envScope }, action, { companyEnvIds })) {
+    throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+  }
+  return visibleEnvironmentIds({ role: member.role, envScope: member.envScope }, companyEnvIds);
 }
 
 /**

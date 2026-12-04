@@ -10,7 +10,7 @@ import { createLogger } from '../src/app/logger.ts';
 import { ORG_HEADER } from '../src/app/pipeline.ts';
 import type { ApiDatabase } from '../src/app/tokens.ts';
 import { url } from './slots.ts';
-import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person, runs, startTestApi } from './support.ts';
+import { addMember, appDatabase, committed, type Company, createCompany, createPerson, KEY, type Person, runs, startTestApi } from './support.ts';
 
 let db: ApiDatabase;
 let app: INestApplication;
@@ -250,6 +250,38 @@ describe('public routes: request-owned scopes, committed after the checks', () =
   });
 });
 
+describe('ctx.afterCommit: after the COMMIT of the request scope, never after a rollback', () => {
+  it('a tenant scope: the callback runs once the change is committed and visible to another connection', async () => {
+    committed.length = 0;
+    const created = await call('/api/v1/it/environments', owner, { method: 'POST', org: a.orgId, body: { name: 'After', key: 'after' } });
+    expect(created.status).toBe(201);
+    const id = created.body['id'] as string;
+    expect(await Promise.all(committed)).toEqual([{ kind: 'env', id, visible: 1 }]);
+  });
+
+  it('a rolled-back request (an error after the write, a forgotten audit entry) runs nothing', async () => {
+    committed.length = 0;
+    expect((await call('/api/v1/it/environments', owner, { method: 'POST', org: a.orgId, body: { name: 'Nope', key: 'nope', fail: true } })).status).toBe(409);
+    expect((await call('/api/v1/it/environments', owner, { method: 'POST', org: a.orgId, body: { name: 'Mute', key: 'mute', skipAudit: true } })).status).toBe(500);
+    expect(committed).toEqual([]);
+  });
+
+  it('a new company and a public route: after their single scope committed; a public rollback runs nothing', async () => {
+    committed.length = 0;
+    const founder = await createPerson(db);
+    const org = await call('/api/v1/it/orgs', founder, { method: 'POST', body: { name: 'Hooked' } });
+    expect(org.status).toBe(201);
+    const userId = uuidv7();
+    expect((await call('/api/v1/it/signup', null, { method: 'POST', body: { userId, email: `${userId.slice(-8)}@example.invalid` } })).status).toBe(201);
+    const lost = uuidv7();
+    expect((await call('/api/v1/it/signup', null, { method: 'POST', body: { userId: lost, email: `${lost.slice(-8)}@example.invalid`, offContract: true } })).status).toBe(500);
+    expect(await Promise.all(committed)).toEqual([
+      { kind: 'org', id: org.body['id'], visible: 1 },
+      { kind: 'user', id: userId, visible: 1 },
+    ]);
+  });
+});
+
 describe('lists page by (at, id) at the precision of the column', () => {
   it('rows that share one instant are neither skipped nor repeated', async () => {
     const page = await createCompany(db, owner);
@@ -316,16 +348,17 @@ describe('start', () => {
     }
   });
 
-  it('refuses a wrong password before serving, without printing it; a missing modules directory fails unless allowed', async () => {
+  it('refuses a wrong password before serving, without printing it; a missing modules directory fails', async () => {
     const lines: string[] = [];
     const logger = createLogger((_l, line) => lines.push(line));
     const wrong = url('dozor_app').replace('dev-only-app', 'not-the-password');
     const env = { DATABASE_URL: wrong, ENCRYPTION_KEY: KEY, PORT: '38252', HOST: '127.0.0.1' };
-    await expect(startFromEnvironment(env, { modulesDir: undefined, logger })).rejects.toThrow(/module directory/);
+    await expect(startFromEnvironment(env, { modulesDir: undefined, logger })).rejects.toThrow(/modules directory is not known/);
     await expect(startFromEnvironment(env, { modulesDir: '/nonexistent', logger })).rejects.toThrow(/the modules directory does not exist/);
     let failure: unknown;
     try {
-      await startFromEnvironment(env, { modulesDir: '/nonexistent', allowNoModules: true, logger });
+      const modulesDir = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'src', 'app', 'fixtures', 'modules-ok');
+      await startFromEnvironment(env, { modulesDir, logger });
     } catch (error) {
       failure = error;
     }

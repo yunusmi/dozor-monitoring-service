@@ -4259,7 +4259,7 @@
         "apps/web/src/features/overview/overview.test.tsx",
         "apps/web/src/features/search/search.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "app/public offers a supported session refresh",
         "environments calls it after create, copy, rename and delete",
@@ -4272,7 +4272,9 @@
         "the demo session fake (app/session/fake.ts) uses UUIDs for companies and environments, so feature code can run the contract request schemas in demo mode (T-039 review)",
         "the shell nav badge accepts a capped count and shows N+ (T-057: open incidents above 400)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ac8f37fa9f30809c9): lint, typecheck, 879/880 twice with a different unrelated timing flake each run (T-133); merged eb4a4b2; major 1 and minors moved to T-132"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4621,6 +4623,68 @@
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests"
       ]
+    },
+    {
+      "id": "T-132",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-115"
+      ],
+      "owns": [
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/app/session/**",
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the snapshot effect in App.tsx removes ['dozor', company, envId, ...] keys for environments that leave the snapshot (as it does for companies), so a superseded refresh() load or another tab's archive also clears the cache",
+        "refresh() only loads",
+        "a test for a superseded load and for a cross-tab archive",
+        "the restore deadline shows date and time",
+        "the failed-reload test asserts the report",
+        "rename and copy refresh on 404 gone",
+        "restore announces before the session reload finishes",
+        "the archive button gets a non-trash icon",
+        "the demo archive stamps Date.now()"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:37:56.601Z"
+    },
+    {
+      "id": "T-133",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-115"
+      ],
+      "owns": [
+        "apps/web/src/features/services/services.test.tsx",
+        "apps/web/src/features/alerting/alerting.test.tsx",
+        "apps/web/src/features/team/team.test.tsx",
+        "apps/web/vitest.config.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
+        "the full web suite passes 3 times in a row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

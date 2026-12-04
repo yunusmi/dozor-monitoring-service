@@ -1,0 +1,49 @@
+# Incident engine (T-050)
+
+Results -> rounds -> incidents, in the transaction of the result writer (`../results/writer.ts`) or of the round sweep. All rules are
+`@dozor/core/incidents`; this directory loads their input, applies their output and writes the outbox.
+
+| File | What |
+|---|---|
+| `engine.ts` | per result: create the round, decide every undecided round in order, apply the outcome, lift and repeat after a failure |
+| `store.ts` | every statement (tenant scope, dozor_app); conditional updates, `lockCheckDue` |
+| `rows.ts` | rows <-> core `Incident`, the ONE conditional UPDATE of a decision, event inserts |
+| `notifications.ts` | one outbox row per `notified` event, by its reason (contract item 3); recovery per closure |
+| `policy.ts` | binding choice, policy copy at opening (Q-56 A), wait after step 0 |
+| `rounds.ts` | expected locations, deadline, history window |
+| `access.ts` | incident as a core/config object (T-017), place rule of an opening (T1) |
+| `sweep.ts` | rounds past their deadline (silent location) are decided by a sweep: dozor_system finds them, dozor_app settles them |
+| `conflict.ts` | what a conflict is; the whole transaction is retried (at most 5 times) |
+| `params.ts` | INTERIM values of the open questions (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55) in one place |
+
+## Locks and conflicts
+
+- `check_due` row of the check, `FOR NO KEY UPDATE` (writer and sweep): results of one check are handled one after another, so the
+  last result of a round sees the others and decides it. Without it parallel writers miss each other and the round waits for its deadline.
+- `orgs` row: `FOR KEY SHARE` at the start (every insert references it), `FOR NO KEY UPDATE` before an opening: openings of a company
+  take numbers one after another (`max(number) + 1`). **Every other path that creates incidents (manual incident API, agent offline,
+  T-070) must take the same lock**, or it collides on `incidents_number_key`.
+- Every incident write is `UPDATE ... WHERE <expected columns> IS NOT DISTINCT FROM <read values>`; zero rows, the unique index
+  `one_open_per_check`, a concurrent alert row, a deadlock or a serialization failure roll everything back (the result too) and the
+  transaction runs again. Changes of one decision are applied in incident id order.
+
+## Rounds
+
+`check_rounds` rows are created by the engine with the first result of a round (dozor_system cannot insert them; the scheduler only sets
+`round_at`). Expected = cloud locations and agents of `run_from` at that moment (offline agents as offline); deadline = slot + interval +
+timeout + 15 s. A round older than the cursor is never created. A round left undecided behind the cursor is judged as it stands once its
+deadline passed, so the sweep stops finding it.
+
+## Outbox payload (`kind = 'notify'`)
+
+`{ v: 1, source: 'incident', incidentId, envId, severity, reason, audience, index? }`, keys only. `audience`: `step0` (opened,
+maintenance_ended, first_notice: the opening audience, never step targets nor repeat routes), `repeat`, `escalation` (T-051),
+`incident` (severity_raised, critical_in_quiet_root), `recovery`. The notifier (T-052) resolves people and channels.
+
+## Not here
+
+- Escalation timers (`escalate_at` is the timer; T-051), manual escalation, ack and resolve (API).
+- Paging the admins when a round input is `invalid` (core escalation.ts item 12): logged at error level only, until the notifier has a
+  message kind for it.
+- Occurrences of repeating maintenance windows (the `repeat` format is not specified): only the stored occurrence mutes.
+- Heartbeat checks (no locations) and agent results (T-070, T-074): they need the same `afterResult` call in their own transaction.

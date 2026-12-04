@@ -388,26 +388,25 @@ describe('conflicts', () => {
   it('run the whole transaction again, at most five times', async () => {
     let calls = 0;
     await expect(
-      retryOnConflict(async () => {
+      retryOnConflict(() => {
         calls += 1;
-        if (calls < 3) throw new EngineConflict('incident');
-        return 'done';
+        return calls < 3 ? Promise.reject(new EngineConflict('incident')) : Promise.resolve('done');
       }),
     ).resolves.toBe('done');
     expect(calls).toBe(3);
     calls = 0;
     await expect(
-      retryOnConflict(async () => {
+      retryOnConflict(() => {
         calls += 1;
-        throw new EngineConflict('incident');
+        return Promise.reject(new EngineConflict('incident'));
       }),
     ).rejects.toBeInstanceOf(EngineConflict);
     expect(calls).toBe(5);
     calls = 0;
     await expect(
-      retryOnConflict(async () => {
+      retryOnConflict(() => {
         calls += 1;
-        throw new DbError('check_violation');
+        return Promise.reject(new DbError('check_violation'));
       }),
     ).rejects.toBeInstanceOf(DbError);
     expect(calls).toBe(1);

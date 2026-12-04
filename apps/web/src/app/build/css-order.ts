@@ -7,13 +7,35 @@ import type { Plugin } from 'vite';
 export const APP_MARKER = '.app-skip';
 export const KIT_MARKERS: readonly string[] = ['.dz-sidebar', '.dz-menu', '.dz-btn', '.dz-drawer', '.dz-dialog'];
 
+const CLASS_CHAR = /[A-Za-z0-9_-]/;
+const SELECTOR_START = /[{};,(&]/;
+
+/**
+ * Index of the first rule of the kit that STARTS with `marker`, or -1. A marker counts only at the start of a selector (the
+ * stylesheet start, or after `{` `}` `;` `,`; not after a combinator or as a part of a compound such as `.x .dz-btn`) and only when
+ * it ends at a class boundary (`.dz-menu` is not `.dz-menu-wrap`). `(` and `&` also start a selector (`:is(.dz-btn)`, nested
+ * `&.dz-btn`). Comments are ignored; strings are NOT tokenised. Compound forms that put something before the marker
+ * (`button.dz-btn`, `.is-open.dz-dialog`) stay undetected on purpose. Text, not a CSS parser: enough for the
+ * minified output of the bundler.
+ */
+export function kitRuleIndex(css: string, marker: string): number {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length));
+  for (let at = text.indexOf(marker); at >= 0; at = text.indexOf(marker, at + 1)) {
+    if (CLASS_CHAR.test(text[at + marker.length] ?? '')) continue;
+    let before = at - 1;
+    while (before >= 0 && /\s/.test(text[before] ?? '')) before--;
+    if (before < 0 || SELECTOR_START.test(text[before] ?? '')) return at;
+  }
+  return -1;
+}
+
 /** Problems of the order in one stylesheet: a kit rule that is first met AFTER the app's own rules would override them. */
 export function cssOrderProblems(css: string): string[] {
   const app = css.indexOf(APP_MARKER);
   if (app < 0) return [];
   const problems: string[] = [];
   for (const marker of KIT_MARKERS) {
-    const at = css.indexOf(marker);
+    const at = kitRuleIndex(css, marker);
     if (at < 0) continue;
     if (at > app) problems.push(`${marker} comes after ${APP_MARKER}: the kit would override app.css at equal specificity`);
   }
@@ -67,7 +89,11 @@ function findBundleAsset(bundle: CssOrderBundle, href: string): BundleAsset | un
   return entry;
 }
 
-/** Checks both the linked stylesheets of the page and that no unlinked CSS asset in the bundle carries a kit marker rule. */
+/**
+ * Checks both the linked stylesheets of the page and that no unlinked CSS asset in the bundle carries a kit marker rule.
+ * Any stylesheet linked from the page but outside the bundle fails the build ON PURPOSE (fail closed): the check cannot see its
+ * rules, so it cannot vouch for the cascade.
+ */
 export function cssOrderProblemsOfBundle(html: string, bundle: CssOrderBundle | undefined): string[] {
   if (bundle === undefined) {
     return ['ctx.bundle is undefined: CSS order check requires a build bundle'];
@@ -84,7 +110,7 @@ export function cssOrderProblemsOfBundle(html: string, bundle: CssOrderBundle | 
     if (linkedFiles.has(entry.fileName)) continue;
     const css = decodeSource(entry.source);
     for (const marker of KIT_MARKERS) {
-      if (css.includes(marker)) {
+      if (kitRuleIndex(css, marker) >= 0) {
         problems.push(`unlinked stylesheet "${entry.fileName}" contains kit rule ${marker}: a lazy CSS chunk could override ${APP_MARKER}`);
       }
     }

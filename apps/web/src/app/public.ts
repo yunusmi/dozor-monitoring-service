@@ -4,12 +4,12 @@
 //
 // Adding a feature = adding a directory with `feature.ts` (see features/contract.ts); nothing else is edited.
 export { defineFeature } from './features/contract';
-export type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport, FeatureModule, FeatureRoute, NavEntry, FeatureCommand, RouteAccess } from './features/contract';
+export type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport, FeatureModule, FeatureRoute, NavEntry, CappedCount, FeatureCommand, RouteAccess } from './features/contract';
 export { defineMessages } from './i18n/messages';
 export { useFormat, useI18n } from './i18n/context';
 export { queryKey } from './api/keys';
 export type { QueryScope } from './api/keys';
-export { ApiError, isApiError, isAbort } from './api/errors';
+export { ApiError, isApiError, isAbort, isRetryable } from './api/errors';
 export type { RequestOptions } from './api/client';
 export { useActionKey } from './api/action-key';
 export { routeCoversEndpoint } from './api/roles';
@@ -30,5 +30,6 @@ export { ListEmpty } from '../features/states/ListEmpty';
 export type { EmptyKind } from '../features/states/ListEmpty';
 export { OfflineBanner, NoticeBanner } from '../features/states/Banners';
 export type { OfflineBannerProps, NoticeBannerProps } from '../features/states/Banners';
+export { useOnline } from '../features/states/useOnline';
 export { ErrorScreen } from '../features/states/ErrorScreen';
 export type { ErrorKind } from '../features/states/ErrorScreen';

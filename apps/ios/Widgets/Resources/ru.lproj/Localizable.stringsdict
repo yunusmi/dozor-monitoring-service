@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>widget.incidents.open</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@value@</string>
+		<key>value</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Открыт</string>
+			<key>few</key>
+			<string>Открыто</string>
+			<key>many</key>
+			<string>Открыто</string>
+			<key>other</key>
+			<string>Открыто</string>
+		</dict>
+	</dict>
+	<key>widget.oncall.inMinutes</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@value@</string>
+		<key>value</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Ваша смена через %ld минуту</string>
+			<key>few</key>
+			<string>Ваша смена через %ld минуты</string>
+			<key>many</key>
+			<string>Ваша смена через %ld минут</string>
+			<key>other</key>
+			<string>Ваша смена через %ld минуты</string>
+		</dict>
+	</dict>
+	<key>widget.oncall.inHours</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@value@</string>
+		<key>value</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Ваша смена через %ld час</string>
+			<key>few</key>
+			<string>Ваша смена через %ld часа</string>
+			<key>many</key>
+			<string>Ваша смена через %ld часов</string>
+			<key>other</key>
+			<string>Ваша смена через %ld часа</string>
+		</dict>
+	</dict>
+	<key>widget.oncall.inDays</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@value@</string>
+		<key>value</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Ваша смена через %ld день</string>
+			<key>few</key>
+			<string>Ваша смена через %ld дня</string>
+			<key>many</key>
+			<string>Ваша смена через %ld дней</string>
+			<key>other</key>
+			<string>Ваша смена через %ld дня</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

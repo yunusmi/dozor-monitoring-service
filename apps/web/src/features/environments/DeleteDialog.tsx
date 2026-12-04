@@ -6,7 +6,7 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useState } from 'react';
 import { messages } from './messages';
 import type { EnvironmentRow, EnvironmentsSource } from './source';
-import { failureText, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
+import { failureText, readInUse, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
 
 export interface DeleteDialogProps {
   source: EnvironmentsSource;
@@ -15,22 +15,35 @@ export interface DeleteDialogProps {
   onDone: () => void;
 }
 
-/** BUSINESS_LOGIC / mockup: deleting asks first and says what is lost. An alertdialog: the focus starts on "Cancel", the safe choice. */
+type Failure = { kind: 'in-use'; agents: boolean; scopes: boolean } | ServerProblem;
+
+/**
+ * Q-65: "deleting" an environment ARCHIVES it for 30 days. The dialog says what happens at once, what can be restored and when the data
+ * is erased. An alertdialog: the focus starts on "Cancel", the safe choice. A 409 names what still depends on the environment.
+ */
 export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogProps) {
   const t = messages.useT();
   const refresh = useRefreshEnvironments();
-  const [problem, setProblem] = useState<ServerProblem | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
 
   const mutation = useMutation({
     mutationFn: () => source.remove(target.id),
     onSuccess: async () => {
-      await refresh();
+      // the archive is done: close first, the session reload follows and must not hold the dialog open
       onDone();
+      await refresh();
     },
     onError: async (error) => {
-      const next = readServerProblem(error);
+      const inUse = readInUse(error);
+      const next: Failure = inUse === null ? readServerProblem(error) : { kind: 'in-use', ...inUse };
+      // it is gone already (another admin, or the first try went through): that is the state we wanted
+      if (next.kind === 'gone') {
+        await refresh();
+        onDone();
+        return;
+      }
       setProblem(next);
-      // an unknown outcome: it may be deleted already, so refresh the list instead of guessing
+      // an unknown outcome: it may be archived already, so refresh the list instead of guessing (a retry then answers 404 = done)
       if (next.kind === 'unknown') await refresh();
     },
   });
@@ -52,14 +65,22 @@ export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogPr
     >
       <DialogText>{t('deleteLead')}</DialogText>
       <ul className="env-lost">
-        <li>{t('lostResults')}</li>
-        <li>{t('lostSecrets')}</li>
-        <li>{t('lostDeploys')}</li>
-        <li>{t('lostAgents')}</li>
-        <li>{t('lostScope')}</li>
+        <li>{t('archiveStopsChecks')}</li>
+        <li>{t('archiveResolves')}</li>
+        <li>{t('archiveScope')}</li>
       </ul>
-      <DialogText>{t('deleteIrreversible')}</DialogText>
-      {problem !== null && (
+      <DialogText>{t('archiveRestore')}</DialogText>
+      <DialogText>{t('archiveAfter')}</DialogText>
+      {problem?.kind === 'in-use' && (
+        <Banner tone="notice" icon={<Warning size={20} />} title={t('blockedTitle')} announce="assertive">
+          <p>{t('blockedLead')}</p>
+          <ul className="env-lost">
+            {problem.agents && <li>{t('blockedAgents')}</li>}
+            {problem.scopes && <li>{t('blockedScopes')}</li>}
+          </ul>
+        </Banner>
+      )}
+      {problem !== null && problem.kind !== 'in-use' && (
         <Banner tone="notice" icon={<Warning size={20} />} title={failureText(problem, t).title} announce="assertive">
           {failureText(problem, t).text}
         </Banner>

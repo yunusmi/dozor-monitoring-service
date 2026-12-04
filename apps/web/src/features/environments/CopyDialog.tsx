@@ -14,7 +14,7 @@ import { copyRequestIsValid, type CopyFlags, type CopyPreviewRecord, type CopyRe
 import { messages } from './messages';
 import { cleanName, keyProblem, nameProblem, rulePatternProblem, suggestKey, type Named, type RuleProblem } from './names';
 import type { EnvironmentsSource } from './source';
-import { failureText, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
+import { failureText, isVanished, readServerProblem, useRefreshEnvironments, type ServerProblem } from './useEnvironments';
 
 export interface CopyDialogProps {
   source: EnvironmentsSource;
@@ -87,7 +87,11 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
       const problem = readServerProblem(error);
       // a taken name or key is a field error, not a failed preview
       if (problem.kind === 'conflict') setServer(problem);
-      else setPreviewProblem(problem);
+      else {
+        setPreviewProblem(problem);
+        // the source is gone (archived elsewhere): show the real list
+        if (isVanished(problem)) void refresh();
+      }
     },
   });
 
@@ -102,8 +106,8 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
       action.settle(error);
       const problem = readServerProblem(error);
       setServer(problem);
-      // an unknown outcome: the copy may exist already, so look at the server's list instead of guessing
-      if (problem.kind === 'unknown') await refresh();
+      // an unknown outcome (the copy may exist already) or a source that is gone (not_found, archived elsewhere): look at the server's list instead of guessing
+      if (problem.kind === 'unknown' || isVanished(problem)) await refresh();
     },
   });
 
@@ -169,8 +173,8 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
       <form className="env-form" onSubmit={onSubmit} noValidate>
         <DialogText>{t('copyLead')}</DialogText>
         {failure !== null && (
-          <Banner tone="notice" icon={<Warning size={20} />} title={failureText(failure, t).title} announce="assertive">
-            {failureText(failure, t).text}
+          <Banner tone="notice" icon={<Warning size={20} />} title={failureText(failure, t, true).title} announce="assertive">
+            {failureText(failure, t, true).text}
           </Banner>
         )}
         <Field label={t('sourceLabel')}>
@@ -238,9 +242,9 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
             icon={<Warning size={20} />}
             title={t('previewFailedTitle')}
             announce="assertive"
-            {...(previewProblem.kind === 'forbidden' ? {} : { action: <Button variant="ghost" onClick={runPreview}>{t('retry')}</Button> })}
+            {...(previewProblem.kind === 'forbidden' || isVanished(previewProblem) ? {} : { action: <Button variant="ghost" onClick={runPreview}>{t('retry')}</Button> })}
           >
-            {previewProblem.kind === 'forbidden' ? t('previewForbidden') : t('previewFailedText')}
+            {previewProblem.kind === 'forbidden' ? t('previewForbidden') : isVanished(previewProblem) ? t('previewGoneText') : t('previewFailedText')}
           </Banner>
         )}
         {current !== null && (

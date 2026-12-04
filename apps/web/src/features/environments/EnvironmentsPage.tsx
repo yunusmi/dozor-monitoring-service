@@ -6,10 +6,11 @@ import { Copy } from '@phosphor-icons/react/dist/ssr/Copy';
 import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Stack } from '@phosphor-icons/react/dist/ssr/Stack';
-import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
+import { Archive } from '@phosphor-icons/react/dist/ssr/Archive';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApi, useSession } from '../../app/public';
+import { ArchiveSection } from './ArchiveSection';
 import { CopyDialog } from './CopyDialog';
 import { DeleteDialog } from './DeleteDialog';
 import { NameDialog } from './NameDialog';
@@ -121,7 +122,7 @@ export function EnvironmentsView({ source }: { source: EnvironmentsSource }) {
                     <Button variant="ghost" icon={<Copy size={16} />} aria-label={t('rowCopyLabel', { name: env.name })} onClick={() => { setDialog({ kind: 'copy', sourceId: env.id }); }}>{t('rowCopy')}</Button>
                     <Button variant="ghost" icon={<PencilSimple size={16} />} aria-label={t('rowRenameLabel', { name: env.name })} onClick={() => { setDialog({ kind: 'rename', env }); }}>{t('rowRename')}</Button>
                     {!isProduction(env) && (
-                      <Button variant="ghost" icon={<Trash size={16} />} aria-label={t('rowDeleteLabel', { name: env.name })} onClick={() => { setDialog({ kind: 'delete', env }); }}>{t('rowDelete')}</Button>
+                      <Button variant="ghost" icon={<Archive size={16} />} aria-label={t('rowDeleteLabel', { name: env.name })} onClick={() => { setDialog({ kind: 'delete', env }); }}>{t('rowDelete')}</Button>
                     )}
                   </div>
                 )}
@@ -130,6 +131,8 @@ export function EnvironmentsView({ source }: { source: EnvironmentsSource }) {
           })}
         </ul>
       )}
+
+      {rights.canManage && !loading && !failed && <ArchiveSection source={source} onRestored={(env) => { setNotice(t('restored', { name: env.name })); }} />}
 
       {/* every dialog is mounted only while open: each opening is a fresh form and a fresh Idempotency-Key */}
       {rights.canManage && dialog?.kind === 'create' && (

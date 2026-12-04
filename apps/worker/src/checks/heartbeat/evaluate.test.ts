@@ -88,6 +88,20 @@ describe('decideHeartbeat', () => {
     expect(outcomes(decision)).toEqual(['fail', 'fail', 'fail', 'fail']);
   });
 
+  it('a /fail shortly after a ping that followed fire L gets a round strictly after L (L holds the ok round)', () => {
+    const decision = decideHeartbeat(snapshot(at(12, 0, 40), { ping: at(12, 0, 5), fail: at(12, 0, 15) }), RECHECK);
+    expect(decision.evaluation?.state).toBe('failed');
+    const write = one(decision);
+    expect(write.result).toMatchObject({ outcome: 'fail', payload: { code: 'heartbeat_failed' } });
+    expect(write.roundAt).toBeGreaterThan(at(12));
+  });
+
+  it('two /fail calls within one period of that case give the same single round', () => {
+    const first = one(decideHeartbeat(snapshot(at(12, 0, 40), { ping: at(12, 0, 5), fail: at(12, 0, 10) }), RECHECK));
+    const second = one(decideHeartbeat(snapshot(at(12, 0, 50), { ping: at(12, 0, 5), fail: at(12, 0, 20) }), RECHECK));
+    expect(second.roundAt).toBe(first.roundAt);
+  });
+
   it('a fire after the /fail is not failed before its own deadline (the job may still succeed)', () => {
     const decision = decideHeartbeat(snapshot(at(13, 5), { ping: at(11, 45), fail: at(12, 5) }), RECHECK);
     expect(rounds(decision)).toEqual([at(12)]);

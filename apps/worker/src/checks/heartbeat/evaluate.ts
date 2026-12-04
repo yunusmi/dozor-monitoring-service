@@ -170,8 +170,13 @@ function writesOf(evaluation: HeartbeatEvaluation, j: Judging, events: Heartbeat
       const failAt = events.fail ?? j.nowMs;
       const writes = fails(Math.max(Math.min(failAt, j.nowMs), pastDeadline), error);
       if (writes.length > 0) return writes;
-      // no fire to blame (none since the creation, or the schedule never fires again): the period of the /fail
-      return [{ roundAt: gridOf(failAt, recheckMs), result: judged('fail', state, error, evaluation) }];
+      // No fire to blame (none since the creation, or the schedule never fires again, or a ping landed just after the last fire L
+      // and an ok round already sits at L): the period of the /fail, but strictly after the last judged round L. At L the ok row
+      // would refuse the fail (same round) and the engine makes no round that is not after its cursor, so the failure would wait
+      // for the next fire plus grace. L + 1 ms (not failAt itself) keeps repeated /fail calls within one period on ONE round,
+      // which the writer de-duplicates (EXISTING_SQL); once the grid period of the /fail is past L, the grid is used as before.
+      const roundAt = lastFireMs === null ? gridOf(failAt, recheckMs) : Math.max(gridOf(failAt, recheckMs), lastFireMs + 1);
+      return [{ roundAt, result: judged('fail', state, error, evaluation) }];
     }
     case 'ok':
       return lastFireMs === null ? [] : [{ roundAt: lastFireMs, result: judged('ok', state, null, evaluation) }];

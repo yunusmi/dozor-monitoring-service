@@ -98,10 +98,10 @@
 | T-182 | Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log | backend | T-169 | ⬜ TODO |  |  |
 | T-183 | Services overview follow-ups (found during the T-032 review): p95 not above latency_max, recent ignores no_data, archived list only restorable | backend | T-032 | ⚙️ CONFIGURED | merged; api vitest 426/426, typecheck 0, lint 0; services integration on t183 12/12 (implementer); check-diff OK 4 files |  |
 | T-184 | Web: incident event reason environment_archived has an i18n text (found during the T-032 review) | frontend | T-032 | ⚙️ CONFIGURED | merged 441f63d; web incidents vitest 59/59, typecheck 0, lint 0; check-diff OK 3 files |  |
-| T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | ⬜ TODO |  |  |
+| T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | 🟡 IN_PROGRESS |  |  |
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
 | T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | ⚙️ CONFIGURED | merged; worker vitest 63/63, typecheck 0, lint 0; check-diff OK 2 files |  |
-| T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | ⬜ TODO |  |  |
+| T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | 🟡 IN_PROGRESS |  |  |
 | T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | ⚙️ CONFIGURED | merged; database unit 535/535 (main red test fixed), typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | ⬜ TODO |  |  |
@@ -113,6 +113,10 @@
 | T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⬜ TODO |  |  |
 | T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
 | T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | ⬜ TODO |  |  |
+| T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | ⬜ TODO |  |  |
+| T-201 | Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-… | backend | T-166 | ⬜ TODO |  |  |
+| T-202 | Network probes outside the request transaction (found during the T-086 review): foundation helper runs step 1 (stamp, commit), the probe, then step 2 (write outcome if the row still exists); used by … | backend | T-086, T-166 | ⬜ TODO |  |  |
+| T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -203,7 +207,7 @@
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
-| T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | 🔍 IN_REVIEW |  |  |
+| T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | 🟡 IN_PROGRESS |  |  |
 | T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⬜ TODO |  |  |
 
 ## Phase 7 — Public: status page, landing, docs
@@ -313,3 +317,4 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-84** T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reas…
 - **Q-85** Incident engine choices made as interim in T-050 (to confirm): (1) policy binding precedence when several bindings match: service beats kind beats severity, ties by policy id; (2) grouping through a healthy service (A depends on B depends on C, C fails, B healthy): A is grouped under C (transitive); (3) repeating maintenance windows: the repeat format is not specified, only the stored occurrence …
 - **Q-86** Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man i…
+- **Q-87** T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; …

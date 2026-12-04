@@ -136,7 +136,7 @@
     },
     {
       "id": "Q-20",
-      "text": "Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to \"later\". With min_locations = 2 and one point no HTTP incident ever opens | Interim since T-050: the incident engine uses core baseline underProvisioned=block (spec: confirmed by at least min_locations points), so a check with fewer run_from locations than min_locations never opens an incident; the engine logs a warning per such check.",
+      "text": "Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to \"later\". With min_locations = 2 and one point no HTTP incident ever opens | Interim since T-050: the incident engine uses core baseline underProvisioned=block (spec: confirmed by at least min_locations points), so a check with fewer run_from locations than min_locations never opens an incident; the engine logs a warning per such check. Note (T-050 review): a one-location check under block silently never alerts; the API/UI must show this on the check (follow-up after the answer).",
       "status": "open"
     },
     {
@@ -484,6 +484,11 @@
       "id": "Q-86",
       "status": "open",
       "text": "Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man in the middle can read the password - refuse that too from the cloud?"
+    },
+    {
+      "id": "Q-87",
+      "status": "open",
+      "text": "T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 30 s; cloud test DNS resolver 1.1.1.1; Q-58 interim = limited member may reference a secret only with own values for every environment of the check. Also (T-166 review): may POST /checks/test send a secret value to a host that no saved check uses (today: allowed for engineers who may save the check, audited as checks.test)? Interim test run timeout cap lowered to 10 s until probes run outside the transaction (T-202)."
     }
   ],
   "tasks": [
@@ -1499,7 +1504,8 @@
       "owns": [
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**",
-        "packages/contracts/src/auth/**"
+        "packages/contracts/src/auth/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -3030,16 +3036,16 @@
         "apps/api/src/modules/admin/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "separate operator role",
         "suspicious sign-ups flagged",
         "unverified domain limits"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 verify holds a pooled connection and row locks during a 5 s probe (pool 10 vs 16 in flight per caller); m2 cooldown skipped by delete/re-create; m3 mixed-answer SSRF test asserts too little; m4 positive TLS file path untested. SSRF, tenant isolation, RBAC, operator auth, flagSignup, collectHealth found sound. Orchestrator: admin criteria accepted as tested rules; wiring in T-197/T-198.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T19:01:08.649Z"
     },
@@ -6041,7 +6047,9 @@
         "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
       ],
       "claimedBy": "backend",
-      "claimedAt": "2026-12-04T19:01:08.147Z"
+      "claimedAt": "2026-12-04T19:01:08.147Z",
+      "review": "round 1 (opus): CHANGES_REQUESTED - B1 test run holds a pooled connection up to 30 s (pool 10 vs 16 in flight); M2 test run sends secret values to a caller-chosen host unaudited; m3 secret names/types probeable before authorization; m4 API resolver for test runs, DENY_CIDRS empty (follow-up T-203); m5 not-running N+1 (T-201); m6 test gaps. SSRF paths, objectView, locks, heartbeat token found sound.",
+      "retries": 1
     },
     {
       "status": "TODO",
@@ -6071,7 +6079,8 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "blocked by Q-46 (X-Dozor-Org header) until answered",
         "the screens of T-038 (built against a fake) work against the real endpoints",
-        "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)"
+        "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)",
+        "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)"
       ]
     },
     {
@@ -6634,7 +6643,7 @@
         "apps/web/src/features/slo/source.ts",
         "packages/contracts/src/slo/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "/budget left_pct and used_min are computed on observed time (core errorBudget with spent = failed share x observed_min)",
         "the web uses left_pct directly",
@@ -6646,8 +6655,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:48:03.054Z"
     },
     {
       "id": "T-186",
@@ -6716,7 +6725,7 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a logout or revoke on API instance A closes or rechecks sockets on instance B within seconds, not after the 120 s recheck",
         "an event published through the API on instance A reaches subscribers on B",
@@ -6727,8 +6736,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:48:03.686Z"
     },
     {
       "id": "T-189",
@@ -6818,7 +6827,8 @@
         "heartbeat round deadline is at least fire + grace + SETTLE_MS + margin (T-171 advises fire + grace + 65 s) in core quorum, so a missed result written by the heartbeat sweep is never judged blind first; still within MAX_ROUND_SPAN_MS at grace 1440 min; tests",
         "apps/worker/README.md links src/runner/README.md and src/incidents/README.md",
         "runs in flight never exceed the runner pool size: the consumer prefetch per location is capped at poolSize / locations, or the worker refuses to start (T-171 review N1); test",
-        "runner README notes that without a cgroup memory limit the pool budget is the whole machine"
+        "runner README notes that without a cgroup memory limit the pool budget is the whole machine",
+        "ENCRYPTION_KEY documented and required by the worker (check runner decrypts secret references)"
       ],
       "evidence": [],
       "review": null,
@@ -7037,6 +7047,115 @@
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",
         "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-200",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-166"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-201",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-running {items,truncated}, GET /checks/{id}/results",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-166"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/modules/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reviewed endpoint table rows",
+        "api uses the contract schemas",
+        "GET /checks/{id}/results built with environment filtering",
+        "GET /checks/not-running loads services in one query and selects only the columns the reasons need (T-166 review m5)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-202",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Network probes outside the request transaction (found during the T-086 review): foundation helper runs step 1 (stamp, commit), the probe, then step 2 (write outcome if the row still exists); used by domains verify and checks test",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-086",
+        "T-166"
+      ],
+      "owns": [
+        "apps/api/src/app/**",
+        "apps/api/src/modules/domains/**",
+        "apps/api/src/modules/checks/probe.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no pooled connection or row lock is held while a probe runs",
+        "a slow target cannot exhaust the pool",
+        "integration test with a blackhole target and concurrent requests from another company"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-203",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-166"
+      ],
+      "owns": [
+        "apps/api/src/modules/checks/probe.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a test run never uses the API host resolver (no internal names, no split horizon, no timing oracle)",
+        "Dozor's own public and load-balancer addresses are refused",
+        "configuration documented for deploy"
       ],
       "evidence": [],
       "review": null,

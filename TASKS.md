@@ -45,7 +45,7 @@
 | T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | ⚙️ CONFIGURED | review round 2 ACCEPT (af8b54cb4162cfe06) at c67f3ae; merged 2b543dc; ui on main lint/typecheck OK, 560/560 |  |
 | T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⚙️ CONFIGURED | n |  |
 | T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | ⚙️ CONFIGURED | review ACCEPT (a5a88ec275ec9e1da); merged 2968ac4; contracts 248/248, core pass 29/fail 0 on main |  |
-| T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | ⬜ TODO |  |  |
+| T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | 🟡 IN_PROGRESS |  |  |
 | T-126 | Web services: review round 2 minors (found during the T-039 review) | frontend | T-039 | ⚙️ CONFIGURED | n |  |
 | T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | ⚙️ CONFIGURED | review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged |  |
 | T-132 | Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review) | frontend | T-115 | ⚙️ CONFIGURED | review round 2 ACCEPT (adc3f356201aaea32) at 245192a; merged 03bc7d6; on main web lint/typecheck OK, environments+session+shell 208/208; minors moved to T-142 |  |
@@ -60,7 +60,7 @@
 | T-141 | Web checks and postmortem: review minors (found during T-040 and T-083) | frontend | T-040, T-083 | ⚙️ CONFIGURED | review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review |  |
 | T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | ⚙️ CONFIGURED | review ACCEPT (a7384d31d1bdfa1d0); merged 1a0de76; environments 71/71 in review run |  |
 | T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a1fbd2bc1be096006) + follow-ups 68a62b0; merged 1c17425; api 73/73 and build OK on main |  |
-| T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025, T-147, T-151 | 🟡 IN_PROGRESS |  |  |
+| T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025, T-147, T-151 | 🔍 IN_REVIEW |  |  |
 | T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025, T-151 | ⬜ TODO |  |  |
 | T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a99049d4344305aea); merged 478e137; check-diff OK 13 files; api 72/72, integration 26/26, gate green |  |
@@ -74,10 +74,10 @@
 | T-159 | Secrets follow-ups (found during T-033): checkers export the header rule, contract ca_expires_at, secret_values not_after, used_by column decision | backend | T-033 | ⬜ TODO |  |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⚙️ CONFIGURED | security review ACCEPT after fail-closed fix (a591348); merged cb8fd79; api 117/117 and tc clean after main merge, core tests fail 0; check-diff OK 5 files |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
-| T-160 | Web auth: read errors (invite preview GET) get their own network/server text, not the unknown-outcome text; decide on dead errNetwork/errTimeout branches (found during the T-036 review) | frontend | T-036 | ⬜ TODO |  |  |
-| T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | 🟡 IN_PROGRESS |  |  |
+| T-161 | iOS: dozor:// URL and dev.dozor.incident user activity routing to tabs and incidents (found during T-136) | mobile | T-136 | ⚙️ CONFIGURED | review ACCEPT (a8ed33fd78f97bbde) at 3cd3a2c; merged; not compiled (no Xcode): build, XCTest and the cold-start widget check PENDING the owner's Mac; minors: sheet vs critical-alert cover, iPad split… |  |
 | T-162 | Auth contracts and exports (found during T-030): auth/me descriptors move to contracts (remember, forgot/refresh audited:false, logout, refresh, pairing expiry, DELETE /me/sessions, password change, … | backend | T-030, T-144 | ⬜ TODO |  |  |
-| T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | ⬜ TODO |  |  |
+| T-163 | Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check) | frontend |  | ⚙️ CONFIGURED | orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged |  |
+| T-164 | Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review) | frontend | T-030, T-125 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -98,7 +98,7 @@
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⚙️ CONFIGURED | merged 582b7c7; demo mode served at 127.0.0.1:5199 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⚙️ CONFIGURED | cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
-| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | 🔍 IN_REVIEW |  |  |
+| T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | 🟡 IN_PROGRESS |  | security review (aaafcb0b222af08e5): OAuth pre-hijack (critical), email-code guessing across codes, pending signup password overwrite, lockout race; minors 5-14 |
 | T-031 | API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150) | backend | T-029, T-016, T-017 | ⚙️ CONFIGURED | round 2 ACCEPT (a9ab62bfefdb88571); merged 46beefd; api 112/112 after main merge, shared integration 50/50 on t251/t252; check-diff OK 14 files |  |
 | T-150 | API tokens, token authenticator, audit log, usage and exports (split from T-031) | backend | T-029, T-016, T-017 | ⚙️ CONFIGURED | round 3 ACCEPT (ab550edca0449f599); adapted to T-151 in 5594ea5; merged 2fea3d8; api 167/167, tc/lint clean after main merge; integration 76/76 on t150; check-diff OK 19 files |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017, T-147, T-144 | ⬜ TODO |  |  |
@@ -208,7 +208,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
 
-Closed: 7 — `tasks.mjs render --scope all`
+Closed: 8 — `tasks.mjs render --scope all`
 
 ## Open questions
 
@@ -271,3 +271,4 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-77** Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?
 - **Q-78** Realtime events (T-056): should each event carry a per-object version or sequence number so a client can drop an event older than the data it has? Today events carry only at and are invalidation hints; the client refetches on reconnect and after each batch.
 - **Q-79** Auth (T-030): (a) signup answers 201 per the contract, the brief says 202: which? (b) OAuth links an existing account automatically when the provider email is verified: allowed, or require a login first? (c) during a lockout the API answers account_locked whatever the password (no password oracle), the brief words it differently: ok? (d) passwords are checked only against a short common list, no …
+- **Q-80** Auth step-up (T-030 security review): should turning on 2FA, minting a pairing code and similar sensitive actions require a recent password or second factor? Today a stolen web cookie is enough, and a mobile session minted that way lives as long as it is refreshed. Also: keep the unknown-address login throttle in shared storage (Redis/DB) so lock state does not reveal which emails have accounts a…

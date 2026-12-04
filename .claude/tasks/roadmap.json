@@ -449,6 +449,11 @@
       "id": "Q-79",
       "status": "open",
       "text": "Auth (T-030): (a) signup answers 201 per the contract, the brief says 202: which? (b) OAuth links an existing account automatically when the provider email is verified: allowed, or require a login first? (c) during a lockout the API answers account_locked whatever the password (no password oracle), the brief words it differently: ok? (d) passwords are checked only against a short common list, no breach corpus: enough for launch?"
+    },
+    {
+      "id": "Q-80",
+      "status": "open",
+      "text": "Auth step-up (T-030 security review): should turning on 2FA, minting a pairing code and similar sensitive actions require a recent password or second factor? Today a stolen web cookie is enough, and a mobile session minted that way lives as long as it is refreshed. Also: keep the unknown-address login throttle in shared storage (Redis/DB) so lock state does not reveal which emails have accounts across replicas?"
     }
   ],
   "tasks": [
@@ -1463,7 +1468,7 @@
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1495,8 +1500,10 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "security review (aaafcb0b222af08e5): OAuth pre-hijack (critical), email-code guessing across codes, pending signup password overwrite, lockout race; minors 5-14"
+      ],
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T13:54:26.887Z"
     },
@@ -4694,21 +4701,24 @@
         "apps/web/src/features/auth/**",
         "packages/ui/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
         "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
         "tests",
         "profile form: a changed refetch overwrites only fields that are not dirty (compare with the previous stored value), with a test (T-066 review round 2)",
-        "move the helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, the list error state) into app/public or a shared feature helper (T-076 review)"
+        "move the helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, the list error state) into app/public or a shared feature helper (T-076 review)",
+        "from T-160: a failed GET of the invite preview shows a network or server error, not 'the action may already have been applied'",
+        "from T-160: errNetwork/errTimeout either removed or reached",
+        "from T-160: tests that fail without the change"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T15:58:06.186Z"
     },
     {
       "id": "T-126",
@@ -5288,7 +5298,7 @@
         "apps/api/test/support.ts",
         "apps/api/src/app/http.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each endpoint descriptor declares its core action",
         "RouteDefinition reads it from the descriptor",
@@ -5775,13 +5785,13 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "a failed GET of the invite preview shows a network or server error, not 'the action may already have been applied'",
         "errNetwork/errTimeout either removed or reached",
         "tests that fail without the change"
       ],
-      "evidence": [],
+      "evidence": "folded into T-125 (same owns apps/web/src/features/auth/**)",
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5802,13 +5812,15 @@
         "apps/ios/Core/App/**",
         "apps/ios/Tests/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "onOpenURL and onContinueUserActivity open the incidents tab or the incident",
         "unknown URLs are ignored",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a8ed33fd78f97bbde) at 3cd3a2c; merged; not compiled (no Xcode): build, XCTest and the cold-start widget check PENDING the owner's Mac; minors: sheet vs critical-alert cover, iPad split selection"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5859,11 +5871,40 @@
         "apps/web/src/features/environments/messages.ts",
         "apps/web/src/features/environments/CopyDialog.tsx"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
         "dist grep for padelapp finds nothing",
         "RU/EN placeholders updated",
         "tests pass"
+      ],
+      "evidence": [
+        "orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T15:58:06.516Z"
+    },
+    {
+      "id": "T-164",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-030",
+        "T-125"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reset page reads #token and strips it from history",
+        "old ?token links still work once or show expired, per DECISIONS",
+        "tests"
       ],
       "evidence": [],
       "review": null,

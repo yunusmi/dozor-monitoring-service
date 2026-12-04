@@ -1,4 +1,5 @@
 import {
+  MAX_ADMINS,
   MAX_DELAY_MIN,
   MAX_LEVELS,
   MAX_MEMBERS,
@@ -53,8 +54,8 @@ export interface Policy {
 
 export interface PlanOptions {
   /**
-   * Pause between the last level of a cycle and the first level of the next (open question Q-19).
-   * No default on purpose: the owner decides. Whole minutes, 0..MAX_REPEAT_PAUSE_MIN.
+   * Pause between the last level of a cycle and the first level of the next (Q-19: set per policy). Whole minutes,
+   * 0..MAX_REPEAT_PAUSE_MIN. Required: a new policy gets DEFAULT_REPEAT_PAUSE_MIN where it is stored, the engine never fills it in.
    */
   readonly repeatPauseMin: number;
 }
@@ -373,8 +374,22 @@ export function isMutedBySnooze(state: EscalationState, userId: string, step: Pi
   return mutes === 'repeat_cycles' ? step.cycle > 0 : step.index > 0;
 }
 
+/** Who a person was paged instead of, when nobody was on call at `via` (Q-40): the members of the schedule or the company admins. */
+export interface Fallback {
+  readonly to: 'members' | 'admins';
+  /** Why nobody was on call there (an unknown schedule has no members, so only the admins are paged for it). */
+  readonly reason: NobodyReason | 'unknown_schedule';
+}
+
 export type Recipient =
-  | { readonly type: 'user'; readonly userId: string; readonly via: { readonly scheduleId: string; readonly layer: LayerKind } | null; readonly muted: boolean }
+  | {
+      readonly type: 'user';
+      readonly userId: string;
+      readonly via: { readonly scheduleId: string; readonly layer: LayerKind } | null;
+      readonly muted: boolean;
+      /** Present only when the person is paged because nobody was on call at `via`; a direct route to the same person drops it. */
+      readonly fallback?: Fallback;
+    }
   | { readonly type: 'channel'; readonly channelId: string }
   /** scheduleId and layer are null when the reason is not about a schedule (no targets, a malformed target). */
   | {
@@ -390,18 +405,39 @@ export type ResolveWarning =
   /** Malformed overrides, vacations or restrictions of the schedule were skipped. */
   | { readonly code: 'ignored_entries'; readonly scheduleId: string; readonly paths: readonly string[] }
   /** 'notify_members' reached the limit on the number of people. */
-  | { readonly code: 'members_truncated'; readonly scheduleId: string };
+  | { readonly code: 'members_truncated'; readonly scheduleId: string }
+  /** 'notify_admins' got more than MAX_ADMINS admins; the first ones are paged. */
+  | { readonly code: 'admins_truncated' };
 
 export interface ResolveContext {
   readonly schedules: Readonly<Record<string, Schedule>>;
   readonly severity: Severity;
-  /** Q-40: when a schedule target resolves to nobody, skip it (an explicit nobody entry) or page every member of the schedule. */
-  readonly onNobody: 'skip' | 'notify_members';
+  /**
+   * When a schedule target resolves to nobody: skip it (an explicit nobody entry), page every member of the schedule, or
+   * page the company admins (Q-40, owner 2026-12-03: "when nobody is on call the alert goes to the company admins").
+   * A fallback that has nobody to page leaves the explicit nobody entry as well.
+   */
+  readonly onNobody: 'skip' | 'notify_members' | 'notify_admins';
+  /** User ids of the company admins, for 'notify_admins' (required there, ignored otherwise). Invalid ids are skipped. */
+  readonly admins?: readonly string[];
 }
 
 function checkContext(ctx: ResolveContext): void {
-  if (ctx.onNobody !== 'skip' && ctx.onNobody !== 'notify_members') throw new OnCallError('bad_option', 'onNobody');
+  if (ctx.onNobody !== 'skip' && ctx.onNobody !== 'notify_members' && ctx.onNobody !== 'notify_admins') throw new OnCallError('bad_option', 'onNobody');
   if (!isSeverity(ctx.severity)) throw new OnCallError('bad_option', 'severity');
+  if (ctx.onNobody === 'notify_admins' && !Array.isArray(ctx.admins)) throw new OnCallError('bad_option', 'admins');
+}
+
+/** The admins to page: distinct valid ids, at most MAX_ADMINS; the work is bounded whatever the length of the input. */
+function adminsOf(ctx: ResolveContext): { readonly ids: readonly string[]; readonly truncated: boolean } {
+  if (ctx.onNobody !== 'notify_admins') return { ids: [], truncated: false };
+  const ids = new Set<string>();
+  for (const id of list(ctx.admins)) {
+    if (!isId(id) || ids.has(id)) continue;
+    if (ids.size === MAX_ADMINS) return { ids: [...ids], truncated: true };
+    ids.add(id);
+  }
+  return { ids: [...ids], truncated: false };
 }
 
 export interface Resolution {
@@ -423,7 +459,7 @@ interface Assignment {
  * `muted` = a layer restriction forbids this severity right now.
  */
 export function resolveTargets(targets: readonly Target[], at: number, ctx: ResolveContext): Resolution {
-  const { recipients, warnings } = resolve(targets, at, ctx, prepared(ctx, at, at));
+  const { recipients, warnings } = resolve(targets, at, ctx, prepared(ctx, at, at), adminsOf(ctx));
   return { recipients, warnings };
 }
 
@@ -452,7 +488,15 @@ function prepared(ctx: ResolveContext, from: number, to: number): (scheduleId: s
   };
 }
 
-function resolve(targets: readonly Target[], at: number, ctx: ResolveContext, scheduleOf: (id: string) => PreparedSchedule | null): Resolution & { readonly assignments: readonly Assignment[] } {
+type Admins = ReturnType<typeof adminsOf>;
+
+function resolve(
+  targets: readonly Target[],
+  at: number,
+  ctx: ResolveContext,
+  scheduleOf: (id: string) => PreparedSchedule | null,
+  admins: Admins,
+): Resolution & { readonly assignments: readonly Assignment[] } {
   const assignments: Assignment[] = [];
   const checked = new Set<string>();
   const recipients: Recipient[] = [];
@@ -460,26 +504,47 @@ function resolve(targets: readonly Target[], at: number, ctx: ResolveContext, sc
   const users = new Map<string, number>();
   const seenOther = new Set<string>();
 
-  const addUser = (userId: string, via: { scheduleId: string; layer: LayerKind } | null, muted: boolean): void => {
+  const addUser = (userId: string, via: { scheduleId: string; layer: LayerKind } | null, muted: boolean, fallback?: Fallback): void => {
     const at0 = users.get(userId);
     if (at0 === undefined) {
       users.set(userId, recipients.length);
-      recipients.push({ type: 'user', userId, via, muted });
+      recipients.push(fallback === undefined ? { type: 'user', userId, via, muted } : { type: 'user', userId, via, muted, fallback });
       return;
     }
     const prev = recipients[at0];
-    if (prev?.type === 'user' && prev.muted && !muted) recipients[at0] = { ...prev, muted: false };
+    if (prev?.type !== 'user') return;
+    if ((prev.fallback === undefined) === (fallback === undefined)) {
+      if (prev.muted && !muted) recipients[at0] = { ...prev, muted: false };
+      return;
+    }
+    // One direct route and one fallback route (a fallback is never muted). The entry shows the route that pages the person:
+    // the direct one unless a restriction mutes it.
+    if (prev.fallback === undefined) {
+      if (prev.muted && fallback !== undefined) recipients[at0] = { type: 'user', userId, via, muted: false, fallback };
+    } else if (!muted) {
+      recipients[at0] = { type: 'user', userId, via, muted: false };
+    }
   };
 
   const addNobody = (scheduleId: string, layer: LayerKind, reason: NobodyReason | 'unknown_schedule'): void => {
     recipients.push({ type: 'nobody', scheduleId, layer, reason });
   };
   /** Pages every member of the schedule; false when it has none. */
-  const addMembers = (members: readonly string[], via: { scheduleId: string; layer: LayerKind }): boolean => {
+  const addMembers = (members: readonly string[], via: { scheduleId: string; layer: LayerKind }, reason: NobodyReason): boolean => {
     const paged = members.slice(0, 2 * MAX_MEMBERS);
-    for (const m of paged) addUser(m, via, false);
+    for (const m of paged) addUser(m, via, false, { to: 'members', reason });
     if (paged.length < members.length) warnings.push({ code: 'members_truncated', scheduleId: via.scheduleId });
     return paged.length > 0;
+  };
+  let adminsWarned = false;
+  /** Pages the company admins (Q-40); false when there are none. The truncation is reported once per call. */
+  const addAdmins = (via: { scheduleId: string; layer: LayerKind }, reason: Fallback['reason']): boolean => {
+    for (const a of admins.ids) addUser(a, via, false, { to: 'admins', reason });
+    if (admins.truncated && !adminsWarned) {
+      adminsWarned = true;
+      warnings.push({ code: 'admins_truncated' });
+    }
+    return admins.ids.length > 0;
   };
 
   for (const t of targets) {
@@ -498,7 +563,8 @@ function resolve(targets: readonly Target[], at: number, ctx: ResolveContext, sc
       seenOther.add(key);
       const s = scheduleOf(t.scheduleId);
       if (!s) {
-        addNobody(t.scheduleId, t.layer, 'unknown_schedule');
+        const paged = ctx.onNobody === 'notify_admins' && addAdmins({ scheduleId: t.scheduleId, layer: t.layer }, 'unknown_schedule');
+        if (!paged) addNobody(t.scheduleId, t.layer, 'unknown_schedule');
         continue;
       }
       if (!checked.has(t.scheduleId)) {
@@ -507,8 +573,10 @@ function resolve(targets: readonly Target[], at: number, ctx: ResolveContext, sc
       }
       const who = s.onCall(at, t.layer);
       if (who.userId === null) {
-        const paged = ctx.onNobody === 'notify_members' && addMembers(s.members, { scheduleId: t.scheduleId, layer: t.layer });
-        if (!paged) addNobody(t.scheduleId, t.layer, who.nobody ?? 'no_layer');
+        const reason = who.nobody ?? 'no_layer';
+        const via = { scheduleId: t.scheduleId, layer: t.layer };
+        const paged = ctx.onNobody === 'notify_members' ? addMembers(s.members, via, reason) : ctx.onNobody === 'notify_admins' && addAdmins(via, reason);
+        if (!paged) addNobody(t.scheduleId, t.layer, reason);
         continue;
       }
       assignments.push({ scheduleId: t.scheduleId, layer: t.layer, userId: who.userId });
@@ -562,7 +630,8 @@ export interface PolicyWarning {
 export function policyWarnings(policy: Policy, at: number, ctx: ResolveContext): PolicyWarning[] {
   const scheduleOf = prepared(ctx, at, at);
   if (!isPlannable(policy)) return [];
-  const levels = policy.levels.map((lv, i) => ({ level: i + 1, assignments: resolve(lv.targets, at, ctx, scheduleOf).assignments }));
+  const admins = adminsOf(ctx);
+  const levels = policy.levels.map((lv, i) => ({ level: i + 1, assignments: resolve(lv.targets, at, ctx, scheduleOf, admins).assignments }));
   return samePersonAcross(levels).map((w) => ({ code: 'primary_equals_reserve', cycle: 0, ...w }));
 }
 
@@ -585,14 +654,19 @@ export interface Simulation {
   readonly afterLast: { readonly repeatTimes: number; readonly pauseMin: number };
 }
 
-/** The test run of R2: when each level fires (assuming on-time sends) and who gets it, if nobody acks. */
+/**
+ * The test run of R2: when each level fires (assuming on-time sends) and who gets it, if nobody acks. Where nobody is on
+ * call, a row shows the fallback of `ctx.onNobody`: the people paged instead carry `fallback` (Q-40: the admins), or an
+ * explicit nobody entry stays.
+ */
 export function simulate(policy: Policy, startedAt: number, options: PlanOptions, ctx: ResolveContext): Simulation {
   checkContext(ctx);
   const cycles = new Map<number, LevelAssignments[]>();
   const plan = buildPlan(policy, startedAt, options);
   const scheduleOf = prepared(ctx, startedAt, plan[plan.length - 1]?.at ?? startedAt);
+  const admins = adminsOf(ctx);
   const rows = plan.map((p) => {
-    const r = resolve(p.targets, p.at, ctx, scheduleOf);
+    const r = resolve(p.targets, p.at, ctx, scheduleOf, admins);
     const cycle = cycles.get(p.cycle) ?? [];
     cycle.push({ level: p.level, assignments: r.assignments });
     cycles.set(p.cycle, cycle);

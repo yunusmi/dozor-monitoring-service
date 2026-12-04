@@ -25,7 +25,11 @@ A pass reads at most `maxPages` pages and decides at most `maxPerTick` rows (fir
 `invalid` timer, an acknowledged row with a stale timer, a thrown error) is held for `retryAfterMs` and excluded from the due query in
 SQL, so held rows never starve the healthy ones behind them. A timer that cannot be decided (a broken copy of the policy, a broken row)
 keeps its `escalate_at`, logs an error and pages the admins ONCE per incident: an outbox row `{reason: 'escalation_invalid', audience:
-'admins'}` and a `note` event `{kind: 'escalation_invalid', field}` (the once-only mark), in one transaction under the row lock.
+'admins'}` and a `note` event `{kind: 'escalation_invalid', field}` (the once-only mark), in one transaction under the row lock. The
+`escalation.invalid` log line is written once per incident by one process (bounded set, 10,000 incidents). The notifier sends that row with
+its own template event `escalation_invalid` and a built-in text ("the escalation policy copy of incident #N is broken and the timer has
+stopped"), to the admins' own contacts only: no company channel gets it, whatever the routes of `escalation` say. INTERIM Q-103 (open):
+the admins' personal rules apply and the incident severity is used (`ADMINS_PAGE_INTERIM_Q103` in the notifier's `audience.ts`).
 
 ## For other tasks
 
@@ -37,6 +41,7 @@ keeps its `escalate_at`, logs an error and pages the admins ONCE per incident: a
   negative or non-integer `expectLevel` answers `invalid` with field `expectLevel` (400).
 - T-052 (notifier): call `OnCallResolver.resolve` for audiences `step0`, `escalation` (with `index`) and `incident`, with `at` = the
   outbox row's `created_at`; `repeat` and `recovery` answer `routes`. The audience `admins` (reason `escalation_invalid`) answers
-  `admins`: the owners and admins who may see the environment. A step whose direct users all left the company answers `people` with
+  `admins`: the owners and admins who may see the environment (the notifier pages them with the event `escalation_invalid`, by their own
+  contacts, never through company channels; Q-103 interim as above). A step whose direct users all left the company answers `people` with
   the admins (fallback `all_on_vacation`) and the users in `departed`.
 - Wiring: `worker.ts` must start `EscalationTimer` next to `RoundSweeper` (outside the owns of T-051).

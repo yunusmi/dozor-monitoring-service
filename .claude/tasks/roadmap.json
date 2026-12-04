@@ -7359,15 +7359,17 @@
         "apps/admin/public/**",
         "apps/admin/src/build/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "vite dev and vite build serve the panel",
         "CSP as strict as the web app's",
         "no tenant cookies or storage shared with apps/web (separate origin documented)",
         "qa-live smoke of sign-in, health and companies (deferred to the final qa-live pass; steps in the T-206 report and STATUS)"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 ws cookie, m2 dev-build guard, m3 tests, m4 prod headers, m5 DECISIONS, m6 qa-live deferred. round 2: CHANGES_REQUESTED - I1 dev-build guard bypassed by a dotenv file setting NODE_ENV (applied after config()) and by NODE_ENV=test or staging; check config.isProduction in configResolved. Round 1 items 1, 3, 4 confirmed.",
+      "evidence": [
+        "admin lint, typecheck, 56/56 tests; build with meta CSP and dist/csp.txt; NODE_ENV=test build refused with no dist; dev server on 5174 served headers; check-diff OK 5 files; DECISIONS row; qa-live smoke deferred to the final pass"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (ws cookie, dev-build guard, tests, prod headers); round 2: CHANGES_REQUESTED (guard bypass via a dotenv NODE_ENV or NODE_ENV=test); round 3: ACCEPT (configResolved runs before output; applied to every build)",
       "blockers": [],
       "retries": 2,
       "claimedBy": "frontend",

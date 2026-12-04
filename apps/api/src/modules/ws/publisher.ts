@@ -39,7 +39,11 @@ export interface Realtime {
   publish(hook: CommitHook, scope: EventScope, event: WsServerEvent): void;
   /** Runs `work`, which opens and commits its own scope, and calls the staged callbacks only when it resolved. */
   withCommit<T>(work: (stage: CommitHook) => Promise<T>): Promise<T>;
-  /** For a feed of facts committed elsewhere (the worker, T-035): validates and publishes at once. */
+  /**
+   * For a fact already committed that this process learnt alone: validates and publishes at once, to the connections of this process
+   * and (with a relay) to the other instances too. Never for a feed that every instance consumes by itself (each instance would send it
+   * on again): such a feed writes to the in-process bus, as the relay does.
+   */
   publishCommitted(event: WsServerEvent): void;
   /**
    * A membership or an environment scope changed (`userId`), or something company-wide (`null`): after `hook` committed, the

@@ -2,13 +2,14 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type { INestApplication } from '@nestjs/common';
+import { type BeforeApplicationShutdown, Inject, type INestApplication, Injectable, Module as NestModule } from '@nestjs/common';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
-import { defineWsModule, REALTIME_RELAY, type RelayLifecycle } from './module.ts';
+import { defineWsModule, REALTIME, REALTIME_RELAY, type Realtime, type RelayLifecycle } from './module.ts';
+import { MemoryBroker, until } from './testing.ts';
 
 const database = { models: {}, close: () => Promise.resolve() } as unknown as ApiDatabase;
 const open: INestApplication[] = [];
@@ -68,5 +69,39 @@ describe('relay wiring', () => {
     await app.close();
     expect(model.closed).toBe(true);
     expect(relay?.connected).toBe(false);
+  });
+
+  it('stops only after the HTTP server closed: a change committed while the application shuts down still goes out', async () => {
+    const broker = new MemoryBroker();
+    const USER = '0190a5b0-0000-7000-8000-0000000000d1';
+    // Stands for a request that commits a logout while the server drains: it runs after every onModuleDestroy.
+    @Injectable()
+    class LateLogout implements BeforeApplicationShutdown {
+      constructor(@Inject(REALTIME) private readonly realtime: Realtime) {}
+      async beforeApplicationShutdown(): Promise<void> {
+        await this.realtime.withCommit((stage) => {
+          this.realtime.sessionEnded(stage, USER);
+          return Promise.resolve();
+        });
+      }
+    }
+    @NestModule({ providers: [LateLogout] })
+    class LateModule {}
+    const lines: string[] = [];
+    const app = await createApi({
+      database,
+      keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
+      logger: createLogger((_level, line) => lines.push(line)),
+      modules: [
+        { name: 'ws', module: defineWsModule(undefined, { url: 'amqp://memory/v', connect: broker.connect }) },
+        { name: 'late', module: LateModule },
+      ],
+    });
+    const { relay } = app.get<RelayLifecycle>(REALTIME_RELAY, { strict: false });
+    await until(() => relay?.connected === true);
+    await app.close();
+    expect(broker.published.map((message) => message.routingKey)).toEqual(['session']);
+    expect(relay?.connected).toBe(false);
+    expect(lines.join('|')).not.toContain('"code":"closed"');
   });
 });

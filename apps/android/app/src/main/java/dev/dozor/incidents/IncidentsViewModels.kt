@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
+import dev.dozor.widgets.IncidentWidgetData
+import dev.dozor.widgets.WidgetSink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +28,8 @@ data class IncidentsListState(
 class IncidentsListViewModel(
     private val repo: IncidentsRepository,
     private val userId: String,
+    private val sink: WidgetSink = WidgetSink.None,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentsListState())
@@ -67,8 +71,11 @@ class IncidentsListViewModel(
         if (!silent) _state.update { it.copy(loading = true, loadingMore = false, error = null) }
         job = viewModelScope.launch {
             try {
+                val generation = repo.sessionGeneration.value
                 val page = repo.list(filter, userId, null)
                 if (id != requestId) return@launch
+                // The open list is the source of the home-screen widgets (D6); only while this session is still the one that asked.
+                if (filter == IncidentFilter.OPEN && generation == repo.sessionGeneration.value) publishWidgets(page.items)
                 pages = 1
                 _state.update { it.copy(items = page.items, nextCursor = page.nextCursor, loading = false, error = null) }
                 repo.connectionRestored()
@@ -78,6 +85,39 @@ class IncidentsListViewModel(
                 if (id == requestId) _state.update { it.copy(loading = false, error = e.code) }
             }
         }
+    }
+
+    /** Re-reads the open incidents for the home-screen widgets only (after an action on the detail screen); the list on screen is untouched. */
+    fun refreshWidgets() {
+        viewModelScope.launch {
+            try {
+                val generation = repo.sessionGeneration.value
+                val page = repo.list(IncidentFilter.OPEN, userId, null)
+                if (generation == repo.sessionGeneration.value) publishWidgets(page.items)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                // the widgets keep what they have
+            }
+        }
+    }
+
+    private fun publishWidgets(open: List<Incident>) {
+        val untaken = open.filter { it.status == IncidentStatus.TRIGGERED }
+        // The line shows the worst untaken incident (critical first, then the newest), else the newest open one.
+        val top = untaken.firstOrNull { it.severity == Severity.CRITICAL } ?: untaken.firstOrNull() ?: open.firstOrNull()
+        sink.publishIncident(
+            userId,
+            if (top == null) null else IncidentWidgetData(
+                number = top.number,
+                title = top.title,
+                critical = top.severity == Severity.CRITICAL,
+                startedAtMillis = top.startedAtMillis,
+                openCount = open.size,
+                untakenCount = untaken.size,
+                updatedAtMillis = clock(),
+            ),
+        )
     }
 
     fun loadMore() {
@@ -126,6 +166,8 @@ data class IncidentDetailState(
 class IncidentDetailViewModel(
     private val repo: IncidentsRepository,
     private val incidentId: String,
+    /** Called after an action that reached the server or the queue, so the widgets follow (the take tile counts untaken incidents). */
+    private val onActed: () -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentDetailState())
@@ -136,6 +178,10 @@ class IncidentDetailViewModel(
 
     private var job: Job? = null
 
+    /** The session changed under this instance (sign-out): its state was wiped, so the next time the screen opens it must load again. */
+    @Volatile
+    private var stale = false
+
     init {
         load(silent = false)
         viewModelScope.launch {
@@ -144,9 +190,18 @@ class IncidentDetailViewModel(
                 if (g != seen) {
                     seen = g
                     job?.cancel()
+                    stale = true
                     _state.value = IncidentDetailState(loading = false) // nothing of the old session stays, the screen is going away
                 }
             }
+        }
+    }
+
+    /** Called when the screen opens: a view model that was wiped by a sign-out and is reopened after signing in again loads afresh. */
+    fun ensureLoaded() {
+        if (stale) {
+            stale = false
+            load(silent = false)
         }
     }
 
@@ -190,6 +245,7 @@ class IncidentDetailViewModel(
                 )
             }
             if (notice is ActionNotice.Sent || notice is ActionNotice.Rejected) load(silent = true) // show what the server says now
+            if (notice is ActionNotice.Sent) onActed()
         }
     }
 

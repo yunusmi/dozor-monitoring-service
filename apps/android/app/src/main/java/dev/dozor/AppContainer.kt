@@ -8,7 +8,16 @@ import dev.dozor.core.api.ApiClient
 import dev.dozor.core.api.ApiConfig
 import dev.dozor.core.api.OkHttpTransport
 import dev.dozor.core.api.Region
+import dev.dozor.core.session.CompositeSessionObserver
 import dev.dozor.core.storage.TokenStore
+import dev.dozor.oncall.OnCallSource
+import dev.dozor.profile.ProfileSource
+import dev.dozor.profile.ViewerProfile
+import dev.dozor.services.ServicesSource
+import dev.dozor.shell.ShellDeps
+import dev.dozor.widgets.DozorWidgets
+import dev.dozor.widgets.SharedWidgetPrefs
+import dev.dozor.widgets.WidgetStore
 import dev.dozor.incidents.IncidentsRepository
 import dev.dozor.incidents.IncidentsSource
 import dev.dozor.incidents.QueueSessionObserver
@@ -46,7 +55,8 @@ class AppContainer(context: Context) {
             config = { ApiConfig.of(Region.fromWire(session.activeRegion) ?: region, localBackendUrl) },
             transport = OkHttpTransport(OkHttpTransport.defaultClient(allowCleartext = localBackendUrl != null)),
             clientHeader = "android/${BuildConfig.VERSION_NAME}",
-            language = { if (Locale.getDefault().language == "ru") "ru" else "en" },
+            // The account's language (Q-62) once it is known, else the device's.
+            language = { viewer.me.value?.locale ?: if (Locale.getDefault().language == "ru") "ru" else "en" },
             accessToken = { session.accessToken() },
             onUnauthorized = { rejected -> session.onUnauthorized(rejected) },
             regionConfig = { ApiConfig.of(it, localBackendUrl) },
@@ -68,7 +78,28 @@ class AppContainer(context: Context) {
 
     val incidents: IncidentsRepository by lazy { IncidentsRepository(incidentsSource, actionQueue) }
 
+    /** The person as the server last said it (time zone, language); emptied when the session ends. */
+    val viewer: ViewerProfile by lazy { ViewerProfile() }
+
+    /** Data for the home-screen widgets (D6), bound to the session owner and wiped at sign-out. */
+    val widgetStore: WidgetStore by lazy { WidgetStore(SharedWidgetPrefs(app), onChanged = { DozorWidgets.updateAll(app) }) }
+
+    private val servicesSource: ServicesSource by lazy { SourceFactory.servicesSource(api) }
+    private val onCallSource: OnCallSource by lazy { SourceFactory.onCallSource(api) }
+    private val profileSource: ProfileSource by lazy {
+        SourceFactory.profileSource(api) { (session.state.value as? SessionState.SignedIn)?.user }
+    }
+
+    /** What the tabs besides Incidents need. */
+    val shellDeps: ShellDeps by lazy {
+        ShellDeps(servicesSource, onCallSource, profileSource, viewer, widgetStore, incidents.sessionGeneration)
+    }
+
     val session: SessionManager by lazy {
-        SessionManager(authSource, tokenStore, observer = QueueSessionObserver(actionQueue, incidents))
+        SessionManager(
+            authSource,
+            tokenStore,
+            observer = CompositeSessionObserver(listOf(QueueSessionObserver(actionQueue, incidents), viewer, widgetStore)),
+        )
     }
 }

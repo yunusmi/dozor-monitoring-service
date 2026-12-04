@@ -101,6 +101,9 @@ describe('withHeartbeat', () => {
     expect(withHeartbeat('amqp://u:p@h/v')).toBe('amqp://u:p@h/v?heartbeat=15');
     expect(withHeartbeat('amqps://h/v?frameMax=1')).toBe('amqps://h/v?frameMax=1&heartbeat=15');
     expect(withHeartbeat('amqp://h/v?heartbeat=5')).toBe('amqp://h/v?heartbeat=5');
+    // a password that looks like the parameter is not the parameter
+    expect(withHeartbeat('amqp://u:p&heartbeat=1@h/%2f')).toBe('amqp://u:p&heartbeat=1@h/%2f?heartbeat=15');
+    expect(withHeartbeat('not a url')).toBe('not a url');
   });
 });
 
@@ -323,9 +326,27 @@ describe('RealtimeRelay', () => {
     const dropped = () => lines.filter((line) => line.startsWith('ws.relay_message_dropped'));
     expect(dropped()).toHaveLength(2); // one per code: not_json, invalid
     await vi.advanceTimersByTimeAsync(60_000);
+    expect(dropped()).toHaveLength(3); // the 4 pending of not_json, by the timer
+    expect(dropped()[2]).toContain('"count":4');
     deliver(model.channel, Buffer.from('garbage'));
-    expect(dropped()).toHaveLength(3);
-    expect(dropped()[2]).toContain('"count":5');
+    expect(dropped()).toHaveLength(3); // a new minute has just started
     await relay.stop();
+  });
+
+  it('pending drop counts are flushed by a timer and by stop', async () => {
+    const model = new FakeModel();
+    const { relay, lines } = setup(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const dropped = () => lines.filter((line) => line.startsWith('ws.relay_message_dropped'));
+    for (let i = 0; i < 401; i += 1) deliver(model.channel, Buffer.from('garbage'));
+    expect(dropped()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(dropped()).toHaveLength(2);
+    expect(dropped()[1]).toContain('"count":400');
+    deliver(model.channel, Buffer.from('garbage'));
+    deliver(model.channel, Buffer.from('garbage'));
+    await relay.stop();
+    expect(dropped()[2]).toContain('"count":2');
   });
 });

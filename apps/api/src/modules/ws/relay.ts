@@ -110,7 +110,15 @@ const DROP_LOG_INTERVAL_MS = 60_000;
 
 /** amqplib reads the heartbeat from the query of the URL only. */
 export function withHeartbeat(url: string): string {
-  if (/[?&]heartbeat=/.test(url)) return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url; // amqplib refuses it with its own error
+  }
+  if (parsed.searchParams.has('heartbeat')) return url;
+  // Appended to the text, so that credentials, host and vhost keep their exact encoding; the first `?` starts the query (a `?` in
+  // the credentials would have to be percent-encoded).
   return `${url}${url.includes('?') ? '&' : '?'}heartbeat=${HEARTBEAT_S}`;
 }
 /** Unacknowledged messages per consumer: a burst is worked off in order, memory stays bounded. */
@@ -131,7 +139,8 @@ export class RealtimeRelay {
   #timer: NodeJS.Timeout | null = null;
   #connecting: Promise<void> | null = null;
   #attempt = 0;
-  readonly #drops = new Map<string, { count: number; since: number }>();
+  readonly #drops = new Map<string, { count: number; since: number; name: string }>();
+  #flushTimer: NodeJS.Timeout | null = null;
   #started = false;
   #closed = false;
 
@@ -155,6 +164,9 @@ export class RealtimeRelay {
   /** Stops reconnecting, cancels the consumer and closes the connection. Messages not yet handled stay with the broker (at-most-once). */
   async stop(): Promise<void> {
     this.#closed = true;
+    if (this.#flushTimer !== null) clearTimeout(this.#flushTimer);
+    this.#flushTimer = null;
+    this.#flushDrops();
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     if (this.#connecting !== null) {
@@ -265,12 +277,33 @@ export class RealtimeRelay {
   /** Counted per code; one line per code per minute with the count so far (a flood of bad messages cannot flood the log). Never content. */
   #drop(code: string, name: string): void {
     const now = (this.#options.now ?? Date.now)();
-    const entry = this.#drops.get(code) ?? { count: 0, since: now - DROP_LOG_INTERVAL_MS };
+    const entry = this.#drops.get(code) ?? { count: 0, since: now - DROP_LOG_INTERVAL_MS, name };
     entry.count += 1;
     this.#drops.set(code, entry);
-    if (now - entry.since < DROP_LOG_INTERVAL_MS) return;
-    this.#logger.warn('ws.relay_message_dropped', { name, code, count: entry.count });
+    if (now - entry.since >= DROP_LOG_INTERVAL_MS) this.#flushDrop(code, entry, now);
+    else this.#armFlush();
+  }
+
+  #flushDrop(code: string, entry: { count: number; since: number; name: string }, now: number): void {
+    if (entry.count === 0) return;
+    this.#logger.warn('ws.relay_message_dropped', { name: entry.name, code, count: entry.count });
     entry.count = 0;
     entry.since = now;
+  }
+
+  /** Counts that are still pending when the minute ends are logged by a timer, not lost when no further drop comes. */
+  #armFlush(): void {
+    if (this.#flushTimer !== null) return;
+    this.#flushTimer = setTimeout(() => {
+      this.#flushTimer = null;
+      this.#flushDrops();
+      if ([...this.#drops.values()].some((entry) => entry.count > 0)) this.#armFlush();
+    }, DROP_LOG_INTERVAL_MS);
+    this.#flushTimer.unref();
+  }
+
+  #flushDrops(): void {
+    const now = (this.#options.now ?? Date.now)();
+    for (const [code, entry] of this.#drops) this.#flushDrop(code, entry, now);
   }
 }

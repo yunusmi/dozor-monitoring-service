@@ -114,7 +114,7 @@ scope of an invite or a token.
 | user_identities | S I D | |
 | orgs | S I U | S (id) |
 | org_settings | S I U, not `sign_in_only` | S (org_id, retention) |
-| environments | S I U D | S (org_id, id) |
+| environments | S I U D (U also archived_at, 0002-06) | S (org_id, id, archived_at) |
 | memberships, invites, api_tokens, domain_verifications, secrets, secret_values, service_deps, idempotency_keys | S I U D | |
 | services | S I U D | S (org_id, id, type) |
 | service_envs | S I U D | S |
@@ -261,12 +261,12 @@ with a throwaway area (sequence, push token, hypertable with chunk, aggregate an
 
 ## The ops area (T-023)
 
-`src/models/ops`, migrations `0002-01` to `0002-05`: due times, rounds and results of checks, heartbeat signals, schedules with layers,
+`src/models/ops`, migrations `0002-01` to `0002-06`: due times, rounds and results of checks, heartbeat signals, schedules with layers,
 overrides and swap requests, escalation policies with steps and bindings, incidents with alerts, events and postmortems, maintenance windows,
 action tokens, channels, routes, templates, personal contacts, rules and devices, the outbox, status pages with components, updates and
-subscribers, SLOs and deploys. 31 tables, all tenant tables with `tenant` policies, except `user_contacts` and `devices` (rows of an account,
-read by every company the person is a member of, like `users`), and the hypertable. The models: `defineOpsModels` (see Use); rows for core:
-`toCoreOverride`, `toCoreSwap`, `toCoreOutboxMessage` (integer epoch milliseconds).
+subscribers, SLOs and deploys, and `environments.archived_at` (Q-65). 31 tables, all tenant tables with `tenant` policies, except
+`user_contacts` and `devices` (rows of an account, read by every company the person is a member of, like `users`), and the hypertable.
+The models: `defineOpsModels` (see Use); rows for core: `toCoreOverride`, `toCoreSwap`, `toCoreOutboxMessage` (integer epoch milliseconds).
 
 ### Results: Q-49 variant a
 
@@ -307,12 +307,30 @@ metadata of all companies together (chunk ranges, sizes, jobs, approximate row c
   because the app cannot write it. The id is a bigserial (USAGE on `outbox_id_seq` for the app).
 - `incidents`: the escalation sweep reads `org_id`, `id`, `status`, `escalate_at` of all companies (index `incidents_escalate_at_idx`) and decides
   each incident in the scope of its company.
+- `check_rounds`: the deadline sweep reads `org_id`, `check_id`, `env_id`, `at`, `deadline_at`, `verdict` of all companies, never `expected`
+  (index `check_rounds_deadline_idx` on `deadline_at` WHERE `verdict IS NULL`), and decides each round in the scope of its company.
+- `environments`: the scheduler and the janitor read `org_id`, `id`, `archived_at` (see archived environments).
+
+### Archived environments (Q-65)
+
+Deleting an environment archives it at once: `environments.archived_at` (migration `0002-06`, NULL = live). The app sets and clears it (restore
+within 30 days); a new environment is never archived (no INSERT right on the column). The key and the name of an archived environment stay taken
+until the janitor removes it. Skipping archived environments in lists, checks, runs and incidents is the work of the API and the worker, not of
+the database: every list query of the API filters `archived_at IS NULL`, and the scheduler skips the environments of a check that are archived
+(it reads `archived_at`; `check_due` is per check, so a check whose environments are all archived keeps its due row and runs nothing). The
+janitor (T-058) finds the environments archived more than 30 days ago by `environments_archived_at_idx` (`archived_at` WHERE NOT NULL) and
+deletes their results, aggregates, per-environment secret values, deploys and maintenance windows; the audit stays. The DELETE rights it needs
+for that (and the way to delete rows of the hypertable and of the aggregates of one environment) come with T-058, when its role is chosen.
 
 ### Incidents and escalation
 
 `one_open_per_check` (one open incident per check and environment) and `one_open_per_agent` (per agent and environment) are the preconditions
 of core/incidents. Q-56, owner answer A: the escalation policy is copied into the incident when it opens (`escalation_policy_snapshot`, NOT
-NULL, at most 64 KiB, written once: the app has no UPDATE on it) together with `escalation_plan_base`; `policy_id` stays for display. The app
+NULL, a JSON object of at most 64 KiB, written once: the app has no UPDATE on it) together with `escalation_plan_base`; `policy_id` stays for
+display. The column always holds a copy that core/oncall `readSnapshot` accepts: `{}` is no copy (`readSnapshot` refuses it and the escalation
+would retry it as "unknown" for ever). An incident that no policy matches stores the fallback of Q-40, "when nobody is on call the alert goes
+to the company admins": a copy with `policyId` `admins`, version 0, no repeat, one level whose targets are the admins as `user` targets, and
+`policy_id` NULL (`adminsSnapshot` of the fixture; a proposal for T-050, which builds it). The app
 never deletes an incident and never changes what opened it (number, kind, environment, root, agent, start). `number` is not made by the
 database: the API takes the next one, a collision fails on `incidents_number_key` and is retried.
 
@@ -333,10 +351,26 @@ database: the API takes the next one, a collision fails on `incidents_number_key
   the engine finds out by their absence (`escalation_waits` 'deleted_check'). No foreign key from results to checks either: a cascade would
   rewrite chunks; the retention drops them.
 - `at` of `incident_events`, `status_updates`, `deploys` and `heartbeat_runs` is the time of the database, not the time of the engine.
-- A status page domain is unique only once verified (`status_pages_custom_domain_key` is partial): an unverified claim blocks nobody.
+- A status page domain is unique only once verified (`status_pages_custom_domain_key` is partial): an unverified claim blocks nobody. A
+  verification belongs to its domain: when `custom_domain` changes, `domain_verified_at` becomes NULL unless the same UPDATE sets a new time
+  (trigger `status_pages_domain`); repeating the old time is not a new verification.
+- A decided round keeps its verdict: `check_rounds_verdict_once` refuses a change of a non-null verdict (23514), on top of the compare-and-set
+  of the engine.
+- A channel config holds references to secrets, never values: a key at any depth whose name contains secret, token, password, hmac, api_key or
+  apikey, or authorization (any case) must hold `{"secret": "<name>"}` and nothing else, and `secret` is refused at the top level
+  (`notification_channels_config_check`, a jsonpath). It is a second line: the contracts (`SecretRef`) are the guard, a value under an innocent
+  key passes the database.
+- A device push token is unique per account (`devices_push_token_key` on `user_id, push_token`), not globally: when a person signs out of the
+  app or another account signs in on the same device, the API must delete the row of the previous account, or that account keeps getting the
+  pushes of its companies on a device it left (T-054, T-030).
 - The database allows a swap request from a person to themselves; core/oncall refuses it (the fixture needs one member only).
 - Q-40: one person is never in both layers at once: `schedules.same_person_both_layers` is a boolean, false by default (core/oncall
-  `samePersonBothLayers`: false = 'forbid'). Q-19: `escalation_policies.repeat_pause_min` is per policy, 0 to 1440 minutes, 15 by default.
+  `samePersonBothLayers`: false = 'forbid'). The database stores `true` too; the API and the contracts refuse it (T-060). Q-19:
+  `escalation_policies.repeat_pause_min` is per policy, 0 to 1440 minutes, 15 by default.
+- Growth for the janitor and the worker (T-058). `check_rounds` gets a row per check, environment and round (every 30 s at the shortest) and
+  `heartbeat_runs` one per signal: nothing deletes them yet; the app has DELETE on both, and the worker or the janitor must prune decided
+  rounds behind the cursor and old signals. `outbox` grows by every message and cannot be purged at all: nobody has DELETE on it; the janitor
+  needs that right (for sent and dead rows) when T-058 decides its role.
 
 ## Deviations from DATA_MODEL
 
@@ -379,6 +413,9 @@ database: the API takes the next one, a collision fails on `incidents_number_key
 | schedule_overrides | kind, swap_id (text), created_at; created_by NULL when the person leaves | core/oncall, Q-44 |
 | escalation_policies | version, repeat_pause_min (0 to 1440, 15 by default) | core/oncall, Q-19 |
 | outbox | due_at, last_attempt_at, retry_delay_ms | core/notify |
+| environments | archived_at, index for the janitor | Q-65 |
+| check_rounds | the verdict is written once (trigger); the deadline sweep reads the keys (dozor_system) | core/incidents |
+| status_pages | the verification is reset when the domain changes (trigger) | a verified domain must not move to another domain |
 | incident_alerts | wake | Q-28 |
 | user_rules | primary key (org_id, user_id, severity), a member of the company | the notifier works per company |
 | devices.push_token | plain, exempted (notSecret) | the address of a device, useless without the keys of the push service |

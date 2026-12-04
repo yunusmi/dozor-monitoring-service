@@ -199,6 +199,50 @@ const coreConfig = {
   rules: { 'dozor/core-isolation': 'error' },
 };
 
+// Product code of core (not tests): no ES2023 array methods (the browser target lacks them) and Intl.DateTimeFormat only in
+// src/time. Tests may use Intl as an oracle. The property rule matches any receiver, so `.with(` is also flagged on non-arrays.
+const es2023Methods = ['toReversed', 'toSorted', 'toSpliced', 'findLast', 'findLastIndex', 'with'];
+const coreProductConfig = {
+  files: ['packages/core/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
+  // slo/day.ts (line 78) still builds Intl.DateTimeFormat itself: TEMPORARY exemption, follow-up: move it into src/time and drop it here.
+  ignores: ['packages/core/src/time/**', 'packages/core/src/slo/day.ts', '**/*.test.*', '**/*.spec.*'],
+  rules: {
+    'no-restricted-properties': [
+      'error',
+      ...es2023Methods.map((property) => ({
+        property,
+        message: `'${property}' is ES2023: not available in the browser target of core, use a copy plus the older method.`,
+      })),
+      { object: 'Intl', property: 'DateTimeFormat', message: 'Intl.DateTimeFormat only in packages/core/src/time.' },
+    ],
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: "VariableDeclarator[init.name='Intl']",
+        message: 'Do not alias or destructure Intl outside packages/core/src/time (Intl.DateTimeFormat is time-only).',
+      },
+      {
+        selector: "ImportExpression, MemberExpression[object.name='globalThis'][property.name='Intl']",
+        message: 'Intl.DateTimeFormat only in packages/core/src/time.',
+      },
+    ],
+  },
+};
+
+// Core tests: no-floating-promises stays on; only the node:test runner calls (their promise is owned by the runner) are known safe,
+// so an un-awaited assert.rejects(...) is still reported.
+const coreTestConfig = {
+  files: ['packages/core/src/**/*.test.{ts,mts,cts}'],
+  rules: {
+    '@typescript-eslint/no-floating-promises': [
+      'error',
+      {
+        allowForKnownSafeCalls: [{ from: 'package', package: 'node:test', name: ['test', 'describe', 'it', 'suite'] }],
+      },
+    ],
+  },
+};
+
 const nestConfig = {
   files: ['apps/api/**/*.{ts,mts,cts}'],
   plugins: { dozor: { rules: { 'nest-inject': nestInject } } },
@@ -287,4 +331,4 @@ export const migrationsConfig = {
   rules: { 'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none' }] },
 };
 
-export default [...baseConfigs, coreConfig, nestConfig, reactConfig, modelsConfig, migrationsConfig];
+export default [...baseConfigs, coreConfig, coreProductConfig, coreTestConfig, nestConfig, reactConfig, modelsConfig, migrationsConfig];

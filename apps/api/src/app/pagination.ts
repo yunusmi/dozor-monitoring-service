@@ -2,14 +2,8 @@
 // @dozor/database, "Times"), so the cursor keeps exactly milliseconds: a finer cursor would never match, a coarser one would skip rows
 // that share the instant (one transaction gives all its rows the same now()). The cursor is opaque to clients.
 import { DEFAULT_PAGE_LIMIT, MAX_CURSOR_LENGTH, MAX_PAGE_LIMIT } from '@dozor/contracts/common';
-import { isUuid } from '@dozor/database/client';
+import { isUuid, Op } from '@dozor/database/client';
 import { ApiError } from './errors.ts';
-
-// The operators of Sequelize 6 are registered symbols (`Op.or` is `Symbol.for('or')`, lib/operators.js). The API has no dependency on
-// sequelize of its own (only @dozor/database has), so they are named here. An integration test runs a page through a real model.
-const OR = Symbol.for('or');
-const AND = Symbol.for('and');
-const LT = Symbol.for('lt');
 
 /** A `where` part with Sequelize operators. */
 export type WherePart = Readonly<Record<string | symbol, unknown>>;
@@ -60,13 +54,13 @@ export function keysetQuery(cursor: Cursor | undefined, limit: number, atAttribu
     cursor === undefined
       ? {}
       : {
-          [OR]: [
-            { [atAttribute]: { [LT]: cursor.at } },
-            { [atAttribute]: cursor.at, [idAttribute]: { [LT]: cursor.id } },
+          [Op.or]: [
+            { [atAttribute]: { [Op.lt]: cursor.at } },
+            { [atAttribute]: cursor.at, [idAttribute]: { [Op.lt]: cursor.id } },
           ],
         };
   return {
-    where: (filters = {}) => ({ [AND]: [filters, page] }),
+    where: (filters = {}) => ({ [Op.and]: [filters, page] }),
     order: [[atAttribute, 'DESC'], [idAttribute, 'DESC']],
     limit: limit + 1,
   };

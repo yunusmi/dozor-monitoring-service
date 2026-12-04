@@ -2113,7 +2113,7 @@
       "owns": [
         "apps/worker/src/escalation/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
@@ -2124,8 +2124,10 @@
         "incident opening snapshots the stored repeat_pause_min; escalation passes onNobody notify_admins with the owner/admin user ids (Q-40, T-124)",
         "manual escalation of a never-told incident follows the Q-85(4) answer; until then record the interim"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 held incidents exhaust maxPerTick for every company; M2 a departed sole direct target pages nobody (admins fallback skipped); M3 manual escalation not idempotent (expectLevel); m4 resolver instant vs decision instant (T-212); m5 double timer loops; m6 invalid escalation only logged; m7 interim values not in DECISIONS (orchestrator); m8 sleep-based tests. Core guarantees (ack vs timer, escalated before send, restart, dozor_system reads only ids) sound.",
+      "evidence": [
+        "after merging main: worker 296/296, tc and lint clean, escalation integration 15/15 on slot t051, check-diff OK 13 files; DECISIONS row with interim values"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (M1 held rows, M2 departed targets, M3 manual idempotency, m4 T-212, m5 double loops, m6 invalid only logged, m8 sleeps); round 2 (opus): ACCEPT (m1 notifier contract -> T-219, m2 MAX_HELD bound, m3 race test comment -> T-219)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

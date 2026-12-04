@@ -1,0 +1,93 @@
+# Notifier (T-052)
+
+The notifier turns `outbox` rows into deliveries. The pieces are:
+
+- `core/` holds the relay, the consumer, the fan-out, the payloads and the texts.
+- `email/` and `webhook/` hold the senders.
+
+Postgres is the source of truth and RabbitMQ only carries claims. Delivery is **at least once**.
+
+> This file lives in `core/`, because `apps/worker/src/notifier/` itself is outside the owns of T-052.
+
+## 1. Inserting into the outbox (engine and API contract)
+
+Producers write a row with role `dozor_app`, in the same transaction as the change that causes it. That role may write only the columns below:
+
+```sql
+INSERT INTO outbox (org_id, kind, payload [, max_attempts, due_at]) VALUES ($1, 'notify', $2::jsonb)
+```
+
+- `status`, `attempts`, `next_retry_at`, `last_attempt_at` and `retry_delay_ms` belong to the notifier (`dozor_system`). Producers never set them.
+- `kind` is one of `notify`, `webhook` or `status_email`. Producers write `notify`; the fan-out writes children of kind `notify` (email) and `webhook`.
+- `payload` is a strict object, versioned with `v: 1` and told apart by `source`:
+  - **`source: 'incident'`** — `{v, source, incidentId, envId, severity, reason, audience, index?}`. It is written by `incidents/notifications.ts`.
+    - `audience` is one of `step0 | repeat | escalation | incident | recovery`.
+    - Any other audience (for example `admins`) fails validation: the row fails at once, as unreadable, and nobody is paged.
+    - New audiences must be added to `AUDIENCES` in `payload.ts` and to `eventOf` and `stepIndexOf` in `fanout.ts` before any producer writes them.
+  - **`source: 'round_invalid'`** — `{v, source, checkId, envId, roundAt, field}`. Build it with `roundInvalidPayload()`. It pages the company admins with a built-in text.
+    - `field` is a path that core named. It is never a value.
+  - **`source: 'delivery'`** — children written by the fan-out only: one row per recipient, with `parent` set to the id of the parent row and a dedup `key`.
+- `due_at` postpones the first attempt by at most `MAX_WAIT_MS` (60 min). The expiry of 60 min counts from `created_at`, or from the due time when there is one.
+- Payloads carry ids and codes only. Addresses, titles and texts are read at send time, so a recipient removed in the meantime gets nothing.
+
+## 2. Claim and take: delivery state machine
+
+1. **Relay** (`relay.ts`, every instance, every 1 s):
+   - It takes the time from Postgres with `SELECT now()`.
+   - It polls `pending AND (next_retry_at IS NULL OR next_retry_at <= now OR created_at > now+skew OR last_attempt_at > now+skew)`, using `FOR NO KEY UPDATE SKIP LOCKED`.
+   - For each row it calls core `decideSend`:
+     - **expire / fail:** writes the status.
+     - **wait:** writes `store` when core gives one (the wait after a clock step back ends only through this write).
+     - **send:** writes a **claim**: `last_attempt_at = now`, `next_retry_at = now + CLAIM_LEASE_MS (60 s)` and `retry_delay_ms = lease`. Attempts are not counted.
+   - It always logs `problems`.
+   - After the commit it publishes `{orgId, id, claimedAt, leaseUntil}` to the quorum queue `dozor.notify.deliver`, with confirms.
+   - Each message gets a broker `expiration` equal to what is left of its claim: a copy of a lapsed claim is useless, so the broker drops it.
+   - If no claim time is left after the pass, nothing is published (`notifier.claims_lapsed`).
+   - While the broker is down, the relay claims nothing.
+2. **Consumer** (`consumer.ts`) **takes** the row with a single conditional UPDATE:
+   - The condition is `status = 'pending' AND last_attempt_at = claimedAt AND next_retry_at = leaseUntil`.
+   - The take sets `next_retry_at = now + TAKE_LEASE_MS (180 s)`.
+   - Of two copies of a message, or of two instances, exactly one takes the row; the others are stale (`notifier.message_stale`).
+   - A taken row that is already past its expiry is written `expired` and is not handled.
+3. **Handler** (fan-out, email or webhook) runs with a signal that aborts `TAKE_MARGIN_MS` (30 s) before the take lapses.
+   - If this instance has no sender for the channel, the delivery waits `NO_SENDER_WAIT_MS` for another instance. No attempt is counted, and the expiry bounds the wait.
+   - The fan-out therefore writes deliveries for every channel that has a delivery kind, so instances may differ in their senders.
+4. **Result:** core `applyAttempt` decides the next state (sent, retry with backoff, failed or expired). It is written only while the take holds (conditional on the take values).
+   - `cancelled` (recipient gone, or the incident acknowledged with `cancelOnAck`) is written as `expired` without counting an attempt.
+   - A mail result `unknown` is never retried. It becomes `failed`, with a `delivery_unknown` note on the incident and a log line.
+5. Every message is acked. A lost message, a crash or a lost broker all end the same way: the claim or the take lapses and the relay claims the row again.
+   - A crash after a send and before its result is written gives one more send after the take lease.
+
+## 3. Webhook receiver contract
+
+A delivery is one `POST` of a JSON body. It is sent over https in production, never follows redirects, and times out after at most 15 s.
+
+**Headers:**
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/json` |
+| `User-Agent` | `Dozor-Webhook/1` |
+| `X-Dozor-Delivery` | `dozor-<outbox id>`: the same for every attempt of the delivery |
+| `X-Dozor-Event` | `warning`, `critical`, `escalation` or `recovery` |
+| `X-Dozor-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256>` (only when the channel has a secret) |
+
+**Verifying a delivery:**
+
+1. **Canonical string** (core `webhookCanonicalString`): `dozor-webhook-v1` LF `<t>` LF `<X-Dozor-Delivery>` LF `<raw body>`.
+   - The raw body is the exact bytes received, before any JSON parsing.
+2. **Signature:** compute HMAC-SHA256 of that string with the channel secret.
+   - Compare it in constant time with every `v1=` value; several `v1=` values may appear while a secret is being rotated.
+   - `verifyWebhook` of `@dozor/crypto/hmac` does this.
+3. **Replay window:** reject `t` outside ±300 s of your clock, the same check as core `checkReplayWindow(t, now, 300)`.
+4. **Duplicates:** delivery is **at least once**, so dedupe by `X-Dozor-Delivery`.
+   - Keep the ids seen for at least the replay window plus the outbox expiry (60 min).
+5. **Response:**
+   - 2xx counts as delivered.
+   - 408, 425, 429 and 5xx are retried. `Retry-After` is honoured, up to 1 h.
+   - Other 4xx and 3xx fail the delivery for good.
+
+**Sender behaviour:**
+
+- If a channel names a secret that is missing or unusable (`webhookSecretProblem`), the delivery fails. It is never sent unsigned.
+- Target addresses follow the network policy of `@dozor/checkers`. Every DNS answer is checked; the connection goes to the checked IP, with SNI and `Host` set to the name and the certificate checked against that name.

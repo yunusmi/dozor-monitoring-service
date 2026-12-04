@@ -15,6 +15,7 @@ import { VerifyEmailView } from './VerifyEmailPage';
 import { renderProbe } from './auth.test-utils';
 import { createFakeAuthSource, type FakeAuthOptions } from './fake';
 import { PENDING_EMAIL_KEY, markOAuthPending, rememberPendingEmail } from './validation';
+import feature from './feature';
 
 afterEach(() => {
   cleanup();
@@ -194,7 +195,8 @@ describe('sign-in and sign-up (O1)', () => {
 
     await pasteCode('111111');
     await screen.findByText(/Неверный код/);
-    expect(screen.getByText(/Осталось 4 попытки/)).toBeTruthy();
+    // the number of attempts left is not parsed out of a message
+    expect(screen.queryByText(/Осталось/)).toBeNull();
     for (const cell of screen.getAllByRole('textbox')) expect((cell as HTMLInputElement).value).toBe('');
 
     await pasteCode('482913');
@@ -242,7 +244,7 @@ describe('sign-in and sign-up (O1)', () => {
   it('OAuth sets the pending marker of the provider before leaving', async () => {
     await renderProbe(<LoginView source={createFakeAuthSource()} onExternalRedirect={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
-    expect(sessionStorage.getItem('oauth_pending:google')).toMatch(/^[\d-]+$/);
+    expect(sessionStorage.getItem('oauth_pending:google')).toMatch(/^[\d-]+\.\d+$/);
     expect(sessionStorage.getItem('oauth_pending:github')).toBeNull();
   });
 
@@ -578,7 +580,7 @@ describe('two-factor setup (A3, A4)', () => {
     expect(await screen.findByRole('status')).toBeTruthy();
     await screen.findByRole('heading', { name: 'Двухфакторная защита (2FA)' });
     fireEvent.click(screen.getByRole('button', { name: 'Настроить 2FA' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Не удалось выполнить запрос');
+    expect((await screen.findByRole('alert')).textContent).toBe('Не удалось получить ответ: действие могло уже примениться. Проверьте состояние и повторите, повтор безопасен.');
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Настроить 2FA' }));
     await screen.findByRole('img', { name: /QR-код/ });
@@ -671,7 +673,7 @@ describe('sessions (A6)', () => {
     flaky.revokeSession = () => Promise.reject(new ApiError({ code: 'internal', status: 500, message: 'x' }));
     await renderProbe(<SessionsView source={flaky} />, { path: '/probe' });
     fireEvent.click((await screen.findAllByRole('button', { name: 'Завершить' }))[0] as HTMLElement);
-    expect((await screen.findByRole('alert')).textContent).toContain('Не удалось выполнить запрос');
+    expect((await screen.findByRole('alert')).textContent).toBe('Не удалось получить ответ: действие могло уже примениться. Проверьте состояние и повторите, повтор безопасен.');
     // the list is read again after a failure too
     await waitFor(() => { expect(flaky.state.calls.filter((c) => c === 'listSessions').length).toBeGreaterThanOrEqual(2); });
   });
@@ -713,5 +715,155 @@ describe('QR code', () => {
     }
     expect(fills[0]).toEqual(['#fff', '#000', expect.stringMatching(/^-4 -4 /) as string]);
     expect(fills[1]).toEqual(fills[0]);
+  });
+});
+
+const boom = () => new ApiError({ code: 'internal', status: 500, message: 'x' });
+
+describe('unknown outcomes (the answer was lost, the action may have been applied)', () => {
+  it('2FA: the code is kept, the same key is replayed, and the message says it may be applied', async () => {
+    const source = createFakeAuthSource();
+    const original = source.enableMfa.bind(source);
+    const keys: string[] = [];
+    let first = true;
+    source.enableMfa = (code, key, signal) => {
+      keys.push(key);
+      if (first) { first = false; return Promise.reject(boom()); }
+      return original(code, key, signal);
+    };
+    await renderProbe(<SecurityView source={source} />, { path: '/probe' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить 2FA' }));
+    await pasteCode('482913');
+    expect((await screen.findByRole('alert')).textContent).toBe('Не удалось получить ответ: 2FA, возможно, уже включена. Мы проверяем состояние; если она не включилась, повторите код.');
+    await waitFor(() => { expect(source.state.calls.filter((c) => c === 'getMe').length).toBeGreaterThanOrEqual(2); });
+    // still in the setup, 2FA is not on, the entered digits are still in the cells
+    expect(screen.getAllByRole<HTMLInputElement>('textbox').map((c) => c.value).join('')).toBe('482913');
+    fireEvent.click(screen.getByRole('button', { name: 'Включить' }));
+    await screen.findByRole('heading', { name: 'Сохраните резервные коды' });
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('2FA applied but the answer lost: the profile is read again, 2FA is shown as on, with the note about the missing codes', async () => {
+    const source = createFakeAuthSource();
+    const original = source.enableMfa.bind(source);
+    source.enableMfa = async (code, key, signal) => {
+      await original(code, key, signal);
+      throw boom();
+    };
+    await renderProbe(<SecurityView source={source} />, { path: '/probe' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить 2FA' }));
+    await pasteCode('482913');
+    await screen.findByRole('heading', { name: 'Двухфакторная защита включена' });
+    expect(screen.getByText('Резервные коды не были показаны. Если вы их не сохранили, входите по коду из приложения: новые коды пока выпустить нельзя.')).toBeTruthy();
+    expect(screen.queryByText('7KQ2-91XA')).toBeNull();
+  });
+
+  it('password reset: says the password may already be changed, keeps the form, replays the same key', async () => {
+    const source = createFakeAuthSource();
+    const original = source.resetPassword.bind(source);
+    const keys: string[] = [];
+    let first = true;
+    source.resetPassword = (payload, key, signal) => {
+      keys.push(key);
+      if (first) { first = false; return Promise.reject(boom()); }
+      return original(payload, key, signal);
+    };
+    await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=demo' });
+    fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Не удалось получить ответ: пароль, возможно, уже изменён. Попробуйте войти с новым паролем.');
+    expect(input(/^Пароль/).value).toBe(SECRET_PASSWORD);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
+    await screen.findByRole('heading', { name: 'Пароль обновлён' });
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('sign-in: the "may already be applied" text, the form is kept', async () => {
+    await renderProbe(<LoginView source={createFakeAuthSource({ failWith: boom })} />);
+    const form = await fillLogin();
+    fireEvent.click(form.getByRole('button', { name: 'Войти' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Не удалось получить ответ: действие могло уже примениться. Проверьте состояние и повторите, повтор безопасен.');
+    expect(form.getByLabelText<HTMLInputElement>(/Пароль/).value).toBe(SECRET_PASSWORD);
+  });
+});
+
+describe('round 2 details', () => {
+  it('a logout that answers 401 counts as signed out', async () => {
+    const source = createFakeAuthSource();
+    source.logout = () => Promise.reject(new ApiError({ code: 'unauthenticated', status: 401, message: 'x' }));
+    rememberPendingEmail('you@company.ru');
+    const app = await renderProbe(<SessionsView source={source} />, { path: '/probe' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
+    await waitFor(() => { expect(path(app)).toBe('/login'); });
+    expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBeNull();
+  });
+
+  it('a stale marker (older than 10 minutes) does not allow an automatic exchange', async () => {
+    sessionStorage.setItem('oauth_pending:github', `nonce.${String(Date.now() - 11 * 60 * 1000)}`);
+    const source = createFakeAuthSource();
+    await renderProbe(<OAuthCallbackView source={source} provider="github" />, { path: '/probe?code=c&state=s' });
+    await screen.findByRole('heading', { name: 'Продолжить вход через GitHub?' });
+    expect(source.state.calls).toEqual([]);
+    expect(sessionStorage.getItem('oauth_pending:github')).toBeNull();
+  });
+
+  it('the code and the state leave the address at once, and the exchange still uses them', async () => {
+    markOAuthPending('github');
+    const source = createFakeAuthSource({ delayMs: 20 });
+    const app = await renderProbe(<OAuthCallbackView source={source} provider="github" />, { path: '/probe?code=secretcode&state=secretstate&next=%2Fservices' });
+    await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('secretcode'); });
+    await waitFor(() => { expect(path(app)).toBe('/services'); });
+    expect(source.state.calls.filter((c) => c.startsWith('oauth:'))).toHaveLength(1);
+  });
+
+  it('the pending email is dropped after the code is accepted', async () => {
+    rememberPendingEmail('you@company.ru');
+    await renderProbe(<VerifyEmailView source={createFakeAuthSource()} />, { path: '/probe' });
+    await pasteCode('482913');
+    await waitFor(() => { expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBeNull(); });
+  });
+
+  it('email fields carry autocomplete=username (sign-in, sign-up, the read-only invite address) and reset has a hidden username', async () => {
+    await renderProbe(<LoginView source={createFakeAuthSource()} />);
+    await screen.findByRole('heading', { name: 'С возвращением' });
+    expect(screen.getAllByLabelText(/Почта/).every((el) => el.getAttribute('autocomplete') === 'username')).toBe(true);
+    expect(screen.getByLabelText(/Рабочая почта/).getAttribute('autocomplete')).toBe('username');
+    cleanup();
+    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    expect((await screen.findByLabelText(/Почта/)).getAttribute('autocomplete')).toBe('username');
+    cleanup();
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    await screen.findByLabelText(/^Пароль/);
+    expect(document.querySelector('input[autocomplete="username"][hidden]')).not.toBeNull();
+  });
+
+  it('"not in leaks" is not ticked before the server has checked', async () => {
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
+    const item = screen.getByText('Не встречается в утечках паролей').closest('li');
+    expect(item?.className).not.toContain('auth-rule-ok');
+    expect(screen.getByText('Не короче 12 символов').closest('li')?.className).toContain('auth-rule-ok');
+  });
+
+  it('/signup has its own title', () => {
+    const routes = feature.routes ?? [];
+    const signup = routes.find((r) => r.path === '/signup');
+    const login = routes.find((r) => r.path === '/login');
+    expect(signup?.title).toEqual({ ns: 'auth', key: 'signupTitle' });
+    expect(login?.title).not.toEqual(signup?.title);
+  });
+
+  it('the object URL of the downloaded backup codes is revoked on a later tick', async () => {
+    const revoke = vi.fn();
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: revoke });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    await renderProbe(<SecurityView source={createFakeAuthSource()} />, { path: '/probe' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить 2FA' }));
+    await pasteCode('482913');
+    fireEvent.click(await screen.findByRole('button', { name: 'Скачать' }));
+    expect(revoke).not.toHaveBeenCalled();
+    await waitFor(() => { expect(revoke).toHaveBeenCalledWith('blob:x'); });
   });
 });

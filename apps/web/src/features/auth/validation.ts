@@ -87,13 +87,33 @@ export function strengthLabelKey(score: number): AuthMessageKey {
   }
 }
 
-export type AuthErrorContext = 'oauth' | 'login' | 'signup' | 'verify' | 'mfa' | 'forgot' | 'reset' | 'invite' | 'general';
+export type AuthErrorContext = 'enable' | 'oauth' | 'login' | 'signup' | 'verify' | 'mfa' | 'forgot' | 'reset' | 'invite' | 'general';
 
 /**
- * Maps API/network failures to non-enumerating user messages.
- * Never reveals whether an email exists on login, signup, or password-reset requests.
+ * Maps API/network failures to user messages.
+ * An UNKNOWN outcome (the request may have been applied) is checked first, before any other branch.
+ * Sign-in, password reset and "forgot" never say whether an address has an account. Sign-up DOES: the server answers `email_taken`
+ * (409) for an existing address and the screen shows its own text (errSignupUnavailable), which discloses the account. That is
+ * an open owner question (enumeration on sign-up), not a decision made here.
  */
+/**
+ * The request may have been applied on the server although the answer is an error: a 5xx, a 408, `idempotency_in_progress`, a 2xx
+ * that did not parse (`invalid_response`), or anything the client marked `mayHaveBeenApplied`. The Idempotency-Key is kept for these
+ * (useActionKey.settle), so a retry with the same body is safe; the user must be told, and the state read again.
+ */
+export function isUnknownOutcome(error: unknown): boolean {
+  if (isApiError(error)) {
+    return error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'idempotency_in_progress' || error.code === 'invalid_response';
+  }
+  return error instanceof Error && 'mayHaveBeenApplied' in error && error.mayHaveBeenApplied === true;
+}
+
 export function mapAuthError(error: unknown, context: AuthErrorContext): AuthMessageKey {
+  if (isUnknownOutcome(error)) {
+    if (context === 'reset') return 'errResetUnknown';
+    if (context === 'enable') return 'errEnableUnknown';
+    return 'errUnknownOutcome';
+  }
   if (error instanceof Error && error.name === 'NetworkError') return 'errNetwork';
   if (error instanceof Error && error.name === 'TimeoutError') return 'errTimeout';
   if (!isApiError(error)) return context === 'oauth' ? 'errOAuthFailed' : 'errGeneric';
@@ -175,17 +195,28 @@ export function isTransientFailure(error: unknown): boolean {
 export const OAUTH_PENDING_PREFIX = 'oauth_pending:';
 export const PENDING_EMAIL_KEY = 'dozor.auth.pendingEmail';
 
-export function markOAuthPending(provider: string): void {
+/** How long a sign-in started on this tab may take before its marker is stale. */
+export const OAUTH_PENDING_TTL_MS = 10 * 60 * 1000;
+
+export function markOAuthPending(provider: string, now: number = Date.now()): void {
   try {
     const nonce = crypto.getRandomValues(new Uint32Array(4)).join('-');
-    sessionStorage.setItem(`${OAUTH_PENDING_PREFIX}${provider}`, nonce);
+    sessionStorage.setItem(`${OAUTH_PENDING_PREFIX}${provider}`, `${nonce}.${String(now)}`);
   } catch {
     // storage blocked: the callback then asks the user to confirm, which is the safe direction
   }
 }
 
-export function hasOAuthPending(provider: string): boolean {
-  try { return sessionStorage.getItem(`${OAUTH_PENDING_PREFIX}${provider}`) !== null; } catch { return false; }
+/** True for a marker of this provider that is at most 10 minutes old (a stale or malformed one does not count). */
+export function hasOAuthPending(provider: string, now: number = Date.now()): boolean {
+  try {
+    const raw = sessionStorage.getItem(`${OAUTH_PENDING_PREFIX}${provider}`);
+    if (raw === null) return false;
+    const at = Number(raw.slice(raw.lastIndexOf('.') + 1));
+    return Number.isFinite(at) && now - at >= 0 && now - at <= OAUTH_PENDING_TTL_MS;
+  } catch {
+    return false;
+  }
 }
 
 export function clearOAuthPending(provider: string): void {
@@ -194,6 +225,10 @@ export function clearOAuthPending(provider: string): void {
 
 export function rememberPendingEmail(email: string): void {
   try { sessionStorage.setItem(PENDING_EMAIL_KEY, email); } catch { /* the code screen then asks for the address */ }
+}
+
+export function clearPendingEmail(): void {
+  try { sessionStorage.removeItem(PENDING_EMAIL_KEY); } catch { /* nothing to clear */ }
 }
 
 export function readPendingEmail(): string {

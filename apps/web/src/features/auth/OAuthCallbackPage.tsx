@@ -3,13 +3,13 @@ import { Button } from '@dozor/ui/button';
 import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useNavigate, useParams, useRouterState } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isAbort, safeNextPath, useActionKey, useSessionActions } from '../../app/public';
 import { MfaChallengeCard } from './MfaChallengeCard';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthProvider, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { clearOAuthPending, hasOAuthPending, isTransientFailure, mapAuthError, markOAuthPending } from './validation';
+import { clearOAuthPending, hasOAuthPending, isTransientFailure, isUnknownOutcome, mapAuthError, markOAuthPending } from './validation';
 import './auth.css';
 
 function parseProvider(raw: string | undefined): AuthProvider | null {
@@ -31,12 +31,16 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
   const provider = parseProvider(providerProp ?? params.provider);
-  const query = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
-  const code = query.get('code');
-  const state = query.get('state');
-  const safeNext = useMemo(() => safeNextPath(query.get('next')), [query]);
-
-  const providerError = query.get('error');
+  // The one-time code and the state are copied once and the address is replaced at once, so they do not stay in the history (or in
+  // a Referer, a screenshot, a shared link); the page works from the copy.
+  const [captured] = useState(() => {
+    const query = new URLSearchParams(searchStr);
+    return { code: query.get('code'), state: query.get('state'), next: safeNextPath(query.get('next')), error: query.get('error') };
+  });
+  const { code, state, next: safeNext, error: providerError } = captured;
+  useEffect(() => {
+    if (searchStr !== '') void navigate({ to: '.', search: {}, replace: true });
+  }, [searchStr, navigate]);
 
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState<AuthMessageKey | null>(null);
@@ -45,6 +49,10 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
   // Login CSRF: a callback address can be planted in a victim's browser (an image, a link). The exchange starts by itself only when THIS
   // tab started the sign-in (the marker set before the redirect, see LoginPage); otherwise the user must confirm it.
   const [startedHere] = useState(() => provider !== null && hasOAuthPending(provider));
+  // the marker is spent by whatever the callback does (exchange, refusal, confirmation): it never outlives this visit
+  useEffect(() => {
+    if (provider !== null) clearOAuthPending(provider);
+  }, [provider]);
   const [confirmed, setConfirmed] = useState(false);
   const completeRef = useRef<() => Promise<void>>(() => Promise.resolve());
   completeRef.current = async () => {
@@ -99,7 +107,8 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
         if (isAbort(error)) return;
         settle(error);
         if (!mountedRef.current) return;
-        setTransient(isTransientFailure(error));
+        // a lost connection or an unknown outcome is retried as it is (same key); anything else needs a fresh start
+        setTransient(isTransientFailure(error) || isUnknownOutcome(error));
         setErrorKey(mapAuthError(error, 'oauth'));
       });
   }, [provider, providerError, code, state, source, nextKey, settle, attempt, mayExchange]);
@@ -184,5 +193,5 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
 
 export default function OAuthCallbackPage() {
   const source = useAuthSource();
-  return <OAuthCallbackView source={source} />;
+  return source === null ? null : <OAuthCallbackView source={source} />;
 }

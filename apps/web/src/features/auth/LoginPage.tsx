@@ -15,7 +15,7 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthProvider, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, mapAuthError, markOAuthPending, rememberPendingEmail, validateEmail, validateLoginPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, mapAuthError, markOAuthPending, rememberPendingEmail, validateEmail, validateLoginPassword, validateNewPassword } from './validation';
 import './auth.css';
 
 export interface LoginViewProps {
@@ -127,7 +127,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
       void navigate({ href: qs.size > 0 ? `/verify-email?${qs.toString()}` : '/verify-email' });
     } catch (error) {
       signupKey.settle(error);
-      setSignupPassword('');
+      if (!isUnknownOutcome(error)) setSignupPassword('');
       const msgKey = mapAuthError(error, 'signup');
       if (isApiError(error, 'password_leaked')) {
         setSignupLeaked(true);
@@ -177,6 +177,12 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
       await completeSignIn();
     } catch (error) {
       loginKey.settle(error);
+      if (isUnknownOutcome(error)) {
+        // the sign-in may have been done (the cookie set) although the answer was lost: read the session again, keep the form for a safe retry
+        setLoginFormError(t(mapAuthError(error, 'login')));
+        try { await sessionActions.signedIn(); } catch { /* still signed out: the message above stands */ }
+        return;
+      }
       setLoginPassword('');
       if (isApiError(error, 'email_not_verified')) {
         rememberPendingEmail(cleanEmail);
@@ -254,7 +260,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                   {...control}
                   ref={signupEmailRef}
                   type="email"
-                  autoComplete="email"
+                  autoComplete="username"
                   autoFocus={isSignupPath}
                   placeholder={t('emailPlaceholder')}
                   value={signupEmail}
@@ -321,7 +327,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
                     {...control}
                     ref={loginEmailRef}
                     type="email"
-                    autoComplete="email"
+                    autoComplete="username"
                     autoFocus={!isSignupPath}
                     placeholder={t('emailPlaceholder')}
                     value={loginEmail}
@@ -370,5 +376,5 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
 
 export default function LoginPage() {
   const source = useAuthSource();
-  return <LoginView source={source} />;
+  return source === null ? null : <LoginView source={source} />;
 }

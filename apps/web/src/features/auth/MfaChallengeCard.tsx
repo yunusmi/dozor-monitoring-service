@@ -9,23 +9,13 @@ import { useRef, useState, type FormEvent } from 'react';
 import { isApiError, useActionKey } from '../../app/public';
 import { messages } from './messages';
 import type { AuthSource, AuthUser } from './source';
-import { CODE_LENGTH, mapAuthError, validateBackupCode, validateSixDigitCode } from './validation';
+import { CODE_LENGTH, isUnknownOutcome, mapAuthError, validateBackupCode, validateSixDigitCode } from './validation';
 
 export interface MfaChallengeCardProps {
   readonly ticket: string;
   readonly source: AuthSource;
   readonly onAuthenticated: (user: AuthUser) => Promise<void> | void;
   readonly onCancel: () => void;
-}
-
-const ATTEMPTS_MATCH = /(\d+)\s+attempts?\s+left/i;
-
-function extractAttemptsLeft(error: unknown): number | null {
-  if (!isApiError(error)) return null;
-  const hit = ATTEMPTS_MATCH.exec(error.message);
-  if (hit?.[1] === undefined) return null;
-  const n = Number(hit[1]);
-  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: MfaChallengeCardProps) {
@@ -68,17 +58,14 @@ export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: 
       await onAuthenticated(user);
     } catch (error) {
       actionKey.settle(error);
-      setCode('');
-      const left = extractAttemptsLeft(error);
-      if (isApiError(error, 'invalid_code') && left !== null) {
-        setFieldError(`${t('errInvalidCode')} ${t('attemptsLeft', { count: left })}`);
+      // an unknown outcome keeps the code, so a retry sends the same body under the same Idempotency-Key
+      if (!isUnknownOutcome(error)) setCode('');
+      // The number of attempts left is not shown: the contract has no field for it, and the message text is not data to parse.
+      const msgKey = mapAuthError(error, 'mfa');
+      if (isApiError(error, 'invalid_code') || isApiError(error, 'code_expired')) {
+        setFieldError(t(msgKey));
       } else {
-        const msgKey = mapAuthError(error, 'mfa');
-        if (isApiError(error, 'invalid_code') || isApiError(error, 'code_expired')) {
-          setFieldError(t(msgKey));
-        } else {
-          setFormError(t(msgKey));
-        }
+        setFormError(t(msgKey));
       }
       focusControl();
     } finally {
@@ -111,7 +98,7 @@ export function MfaChallengeCard({ ticket, source, onAuthenticated, onCancel }: 
       await onAuthenticated(user);
     } catch (error) {
       actionKey.settle(error);
-      setBackupCode('');
+      if (!isUnknownOutcome(error)) setBackupCode('');
       const msgKey = mapAuthError(error, 'mfa');
       if (isApiError(error, 'invalid_code')) setFieldError(t(msgKey));
       else setFormError(t(msgKey));

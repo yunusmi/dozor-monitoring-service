@@ -11,11 +11,11 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
-import { ErrorScreen, queryKey, useActionKey, useFormat, useSessionState, useSessionActions, type QueryScope } from '../../app/public';
+import { ErrorScreen, isApiError, queryKey, useActionKey, useFormat, useSessionState, useSessionActions, type QueryScope } from '../../app/public';
 import { messages } from './messages';
 import type { AuthSessionDevice, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { mapAuthError } from './validation';
+import { clearPendingEmail, mapAuthError } from './validation';
 import './auth.css';
 
 function SessionDeviceIcon({ session }: { readonly session: AuthSessionDevice }) {
@@ -105,10 +105,18 @@ export function SessionsView({ source }: { readonly source: AuthSource }) {
     try {
       await source.logout(logoutKey.key());
       logoutKey.settle();
+      clearPendingEmail();
       sessionActions.signedOut();
       void navigate({ to: '/login' });
     } catch (error) {
       logoutKey.settle(error);
+      if (isApiError(error, 'unauthenticated')) {
+        // the session was already gone on the server: that is a sign-out too
+        clearPendingEmail();
+        sessionActions.signedOut();
+        void navigate({ to: '/login' });
+        return;
+      }
       setActionError(t(mapAuthError(error, 'general')));
     } finally {
       setSigningOut(false);
@@ -232,5 +240,5 @@ export function SessionsView({ source }: { readonly source: AuthSource }) {
 
 export default function SessionsPage() {
   const source = useAuthSource();
-  return <SessionsView source={source} />;
+  return source === null ? null : <SessionsView source={source} />;
 }

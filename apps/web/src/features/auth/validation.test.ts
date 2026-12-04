@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, safeNextPath } from '../../app/public';
 import {
   fieldErrorFrom,
+  isUnknownOutcome,
   formatCountdown,
   mapAuthError,
   scorePassword,
@@ -127,7 +128,34 @@ describe('server errors', () => {
     expect(mapAuthError(net, 'login')).toBe('errNetwork');
     expect(mapAuthError(slow, 'login')).toBe('errTimeout');
     expect(mapAuthError(new TypeError('boom'), 'login')).toBe('errGeneric');
-    expect(mapAuthError(api('internal', 500), 'login')).toBe('errGeneric');
+    expect(mapAuthError(api('internal', 500), 'login')).toBe('errUnknownOutcome');
+    expect(mapAuthError(api('forbidden', 403), 'login')).toBe('errGeneric');
+  });
+});
+
+describe('unknown outcomes', () => {
+  it('are a 5xx, a 408, a busy key, an unreadable 2xx and anything marked mayHaveBeenApplied', () => {
+    expect(isUnknownOutcome(api('internal', 500))).toBe(true);
+    expect(isUnknownOutcome(api('unavailable', 503))).toBe(true);
+    expect(isUnknownOutcome(api('internal', 408))).toBe(true);
+    expect(isUnknownOutcome(api('idempotency_in_progress', 409))).toBe(true);
+    expect(isUnknownOutcome(api('invalid_response', 200))).toBe(true);
+    expect(isUnknownOutcome(new ApiError({ code: 'invalid_code', status: 400, message: 'x', mayHaveBeenApplied: true }))).toBe(true);
+    expect(isUnknownOutcome(Object.assign(new Error('x'), { mayHaveBeenApplied: true }))).toBe(true);
+    expect(isUnknownOutcome(api('invalid_code'))).toBe(false);
+    expect(isUnknownOutcome(api('conflict', 409))).toBe(false);
+    expect(isUnknownOutcome(new Error('x'))).toBe(false);
+  });
+
+  it('are mapped first, before the 409 and the network branches, with a text that fits the action', () => {
+    const lostConflict = new ApiError({ code: 'conflict', status: 409, message: 'x', mayHaveBeenApplied: true });
+    expect(mapAuthError(lostConflict, 'signup')).toBe('errUnknownOutcome');
+    expect(mapAuthError(api('idempotency_in_progress', 409), 'login')).toBe('errUnknownOutcome');
+    expect(mapAuthError(api('internal', 500), 'reset')).toBe('errResetUnknown');
+    expect(mapAuthError(api('internal', 500), 'enable')).toBe('errEnableUnknown');
+    expect(mapAuthError(api('internal', 500), 'oauth')).toBe('errUnknownOutcome');
+    const net = Object.assign(new Error('x'), { name: 'NetworkError', mayHaveBeenApplied: true });
+    expect(mapAuthError(net, 'login')).toBe('errUnknownOutcome');
   });
 });
 

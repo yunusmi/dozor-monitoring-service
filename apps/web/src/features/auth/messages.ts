@@ -112,12 +112,6 @@ export const messages = defineMessages('auth', {
     useBackupCodeLink: 'Войти резервным кодом',
     useTotpLink: 'Войти по коду из приложения',
     cancelMfaBtn: 'Вернуться ко входу',
-    attemptsLeft: {
-      one: 'Осталась {count} попытка',
-      few: 'Осталось {count} попытки',
-      many: 'Осталось {count} попыток',
-      other: 'Осталось {count} попытки',
-    },
 
     // A5: Invite accept
     inviteJoinHeading: 'Присоединиться к команде',
@@ -200,6 +194,11 @@ export const messages = defineMessages('auth', {
     errNetwork: 'Нет ответа от сервера. Проверьте соединение и повторите.',
     errTimeout: 'Сервер отвечает слишком долго. Повторите попытку.',
     errGeneric: 'Не удалось выполнить запрос. Попробуйте ещё раз.',
+    errUnknownOutcome: 'Не удалось получить ответ: действие могло уже примениться. Проверьте состояние и повторите, повтор безопасен.',
+    errResetUnknown: 'Не удалось получить ответ: пароль, возможно, уже изменён. Попробуйте войти с новым паролем.',
+    errEnableUnknown: 'Не удалось получить ответ: 2FA, возможно, уже включена. Мы проверяем состояние; если она не включилась, повторите код.',
+    securityCodesLost: 'Резервные коды не были показаны. Если вы их не сохранили, входите по коду из приложения: новые коды пока выпустить нельзя.',
+    signupTitle: 'Регистрация',
   },
   en: {
     brand: 'Dozor',
@@ -307,10 +306,6 @@ export const messages = defineMessages('auth', {
     useBackupCodeLink: 'Sign in with a backup code',
     useTotpLink: 'Sign in with authenticator code',
     cancelMfaBtn: 'Back to sign in',
-    attemptsLeft: {
-      one: '{count} attempt left',
-      other: '{count} attempts left',
-    },
 
     inviteJoinHeading: 'Join the team',
     inviteNameLabel: 'Name',
@@ -387,6 +382,11 @@ export const messages = defineMessages('auth', {
     errNetwork: 'No response from the server. Check your connection and try again.',
     errTimeout: 'The server took too long to respond. Try again.',
     errGeneric: 'Request failed. Please try again.',
+    errUnknownOutcome: 'No answer was received: the action may already have been applied. Check the state and try again, repeating is safe.',
+    errResetUnknown: 'No answer was received: the password may already be changed. Try signing in with the new password.',
+    errEnableUnknown: 'No answer was received: 2FA may already be on. We are checking; if it did not turn on, enter the code again.',
+    securityCodesLost: 'The backup codes were not shown. If you did not save them, sign in with the code from the app: new codes cannot be issued yet.',
+    signupTitle: 'Sign up',
   },
 });
 

@@ -15,6 +15,7 @@ import {
   CODE_LENGTH,
   RESEND_COOLDOWN_SECONDS,
   formatCountdown,
+  clearPendingEmail,
   fieldErrorFrom,
   readPendingEmail,
   mapAuthError,
@@ -87,6 +88,7 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
       await source.verifyEmail({ email: cleanEmail, code: digits }, verifyKey.key());
       verifyKey.settle();
       setCode('');
+      clearPendingEmail();
       await sessionActions.signedIn();
       void navigate({ href: safeNext ?? '/' });
     } catch (error) {
@@ -238,5 +240,5 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
 
 export default function VerifyEmailPage() {
   const source = useAuthSource();
-  return <VerifyEmailView source={source} />;
+  return source === null ? null : <VerifyEmailView source={source} />;
 }

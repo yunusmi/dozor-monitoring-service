@@ -20,7 +20,7 @@ export default defineFeature({
       path: '/signup',
       access: { kind: 'public' },
       layout: 'bare',
-      title: messages.ref('loginTitle'),
+      title: messages.ref('signupTitle'),
       component: () => import('./LoginPage'),
     },
     {

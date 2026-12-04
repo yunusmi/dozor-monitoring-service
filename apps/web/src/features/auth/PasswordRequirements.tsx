@@ -9,14 +9,16 @@ export interface PasswordRequirementsProps {
   readonly email?: string;
   readonly showChecklist?: boolean;
   readonly serverLeaked?: boolean;
+  /** The server has checked the password against leaks (only the server can). Until then the item is never ticked. */
+  readonly leakedChecked?: boolean;
 }
 
-export function PasswordRequirements({ password, email = '', showChecklist = false, serverLeaked = false }: PasswordRequirementsProps) {
+export function PasswordRequirements({ password, email = '', showChecklist = false, serverLeaked = false, leakedChecked = false }: PasswordRequirementsProps) {
   const t = messages.useT();
   const score = scorePassword(password, email);
   const longEnough = password.length >= PASSWORD_MIN_LENGTH;
   const notEmail = password.length > 0 && isPasswordNotEmail(password, email);
-  const notLeakedOk = password.length > 0 && !serverLeaked;
+  const notLeakedOk = leakedChecked && password.length > 0 && !serverLeaked;
 
   return (
     <>

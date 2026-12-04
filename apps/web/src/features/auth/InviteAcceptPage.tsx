@@ -221,6 +221,7 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
               <Input
                 {...control}
                 type="email"
+                autoComplete="username"
                 value={preview.email}
                 readOnly
                 aria-readonly="true"
@@ -268,5 +269,5 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
 
 export default function InviteAcceptPage() {
   const source = useAuthSource();
-  return <InviteAcceptView source={source} />;
+  return source === null ? null : <InviteAcceptView source={source} />;
 }

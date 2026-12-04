@@ -54,6 +54,15 @@ type Out<S extends { readonly _output: unknown }> = S['_output'];
  * 6. Password reset (A2):
  *    POST /auth/password/reset returns 204 NoContent (not SessionResponse), so after reset the UI prompts the user
  *    to sign in instead of silently creating a session.
+ * 7. Attempts left on a wrong 2FA code: the contract has no field for it (only a message text, which is not data to parse), so the
+ *    screen does not show "N attempts left". GAP for T-030: add `attempts_left` to the error body or the 400 of /auth/mfa.
+ * 8. `next` after an OAuth sign-in: the server contract above keeps `next` in the server-side state, but this client reads `next`
+ *    from the callback address (`/auth/oauth/{provider}/callback?...&next=`), as the login page and the guards use `?next=`.
+ *    DISCREPANCY to settle in T-030: either the callback redirect re-adds a `next` the server has already checked with the safeNextPath
+ *    rules, or the exchange answer returns it. The client runs safeNextPath on whatever it reads, either way.
+ * 9. Backup codes are shown once, by the answer of POST /me/mfa/enable. If that answer is lost while the server applied it, 2FA is on and
+ *    the codes are gone, and the contract has no way to issue new ones. GAP for T-030: an endpoint to regenerate the backup codes.
+ *    The security screen then says so (securityCodesLost).
  */
 
 export type AuthProvider = (typeof OAUTH_PROVIDERS)[number];

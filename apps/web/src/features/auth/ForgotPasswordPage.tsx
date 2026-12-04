@@ -115,5 +115,5 @@ export function ForgotPasswordView({ source }: { readonly source: AuthSource }) 
 
 export default function ForgotPasswordPage() {
   const source = useAuthSource();
-  return <ForgotPasswordView source={source} />;
+  return source === null ? null : <ForgotPasswordView source={source} />;
 }

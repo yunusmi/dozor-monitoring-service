@@ -19,7 +19,7 @@ import { QrCodeSvg } from './QrCodeSvg';
 import { messages } from './messages';
 import type { AuthSource, MfaSetupData } from './source';
 import { useAuthSource } from './useAuthSource';
-import { CODE_LENGTH, mapAuthError, validateSixDigitCode } from './validation';
+import { CODE_LENGTH, isUnknownOutcome, mapAuthError, validateSixDigitCode } from './validation';
 import './auth.css';
 
 function formatSecretGroups(secret: string): string {
@@ -53,6 +53,7 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
   const [enabling, setEnabling] = useState(false);
 
   const [backupCodes, setBackupCodes] = useState<readonly string[] | null>(null);
+  const [codesLost, setCodesLost] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [copiedBackup, setCopiedBackup] = useState(false);
 
@@ -110,6 +111,24 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
       await queryClient.invalidateQueries({ queryKey: meKey });
     } catch (error) {
       enableKey.settle(error);
+      if (isUnknownOutcome(error)) {
+        // The server may have turned 2FA on although the answer was lost (and then the backup codes were never shown). Keep the code,
+        // so a retry replays the same body under the same key, and read the profile again: if 2FA is on, say so.
+        setEnableError(t(mapAuthError(error, 'enable')));
+        try {
+          await queryClient.refetchQueries({ queryKey: meKey });
+          const fresh = queryClient.getQueryData<{ readonly mfa_enabled: boolean }>(meKey);
+          if (fresh?.mfa_enabled === true) {
+            setCodesLost(true);
+            setEnableError(null);
+            setSetupData(null);
+            setCode('');
+          }
+        } catch {
+          // the profile could not be read either: the message above stands, the code stays for a retry
+        }
+        return;
+      }
       setCode('');
       const msgKey = mapAuthError(error, 'mfa');
       if (isApiError(error, 'invalid_code') || isApiError(error, 'code_expired')) {
@@ -149,7 +168,8 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
     link.href = url;
     link.download = 'dozor-backup-codes.txt';
     link.click();
-    URL.revokeObjectURL(url);
+    // not in the same tick: some browsers start the download after the click handler returns
+    window.setTimeout(() => { URL.revokeObjectURL(url); }, 0);
   };
 
   if (meQuery.isPending) {
@@ -224,6 +244,7 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
             <ShieldCheck size={18} className="auth-icon-accent" aria-hidden="true" />
           </div>
           <CardText>{t('securityEnabledText')}</CardText>
+          {codesLost && <Banner tone="notice" announce="polite" title={t('securityCodesLost')} />}
         </Card>
       ) : setupData !== null ? (
         <section className="auth-card-shell auth-card-shell-wide" aria-labelledby="setup-heading">
@@ -328,5 +349,5 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
 
 export default function SecurityPage() {
   const source = useAuthSource();
-  return <SecurityView source={source} />;
+  return source === null ? null : <SecurityView source={source} />;
 }

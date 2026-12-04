@@ -11,7 +11,7 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, mapAuthError, readTokenOnce, validateConfirmPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, mapAuthError, readTokenOnce, validateConfirmPassword, validateNewPassword } from './validation';
 import './auth.css';
 
 export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
@@ -108,8 +108,11 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
       setDone(true);
     } catch (error) {
       actionKey.settle(error);
-      setPassword('');
-      setConfirm('');
+      // an unknown outcome keeps the form, so a retry replays the same body under the same Idempotency-Key
+      if (!isUnknownOutcome(error)) {
+        setPassword('');
+        setConfirm('');
+      }
       const msgKey = mapAuthError(error, 'reset');
       if (isApiError(error, 'password_leaked')) {
         setServerLeaked(true);
@@ -144,6 +147,8 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
         )}
 
         <form className="auth-form" onSubmit={(e) => { void onSubmit(e); }} noValidate>
+          {/* the address is not known on this screen (only the token); an empty username lets a password manager pair the new password with the account */}
+          <input type="text" name="username" autoComplete="username" value="" readOnly hidden tabIndex={-1} aria-hidden="true" />
           <Field label={t('passwordLabel')} error={passwordError} required>
             {(control) => (
               <Input
@@ -191,5 +196,5 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
 
 export default function ResetPasswordPage() {
   const source = useAuthSource();
-  return <ResetPasswordView source={source} />;
+  return source === null ? null : <ResetPasswordView source={source} />;
 }

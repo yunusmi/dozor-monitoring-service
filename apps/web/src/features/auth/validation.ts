@@ -257,6 +257,25 @@ export function readFragmentToken(hash: string): string | null {
   return token !== '' && token.length <= FRAGMENT_TOKEN_MAX ? token : null;
 }
 
+// Module level, so a second invocation of the initializer of the same mount (StrictMode) still sees a token that was already stripped.
+// It is bound to the history entry it came from: a render that never committed cannot hand the token to a later visit.
+let captured: { readonly token: string; readonly entry: string } | null = null;
+
+export function captureResetToken(routerHash: string, entry: string | undefined): string | null {
+  const fromAddress = readFragmentToken(window.location.hash) ?? readFragmentToken(routerHash);
+  if (fromAddress !== null) {
+    captured = entry === undefined ? null : { token: fromAddress, entry };
+    // before any request or render: the fragment leaves the history entry (the router state is cleaned by the effect)
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+    return fromAddress;
+  }
+  return captured !== null && captured.entry === entry ? captured.token : null;
+}
+
+export function dropResetToken(): void {
+  captured = null;
+}
+
 // The password typed at sign-up lives in this variable only (never in storage or the URL): from the sign-up form to the code screen,
 // then it is dropped. A reload loses it: the server then confirms the address and asks for a new password.
 let pendingSignup: { readonly email: string; readonly password: string } | null = null;

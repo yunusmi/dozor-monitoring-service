@@ -11,25 +11,8 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, isUnknownOutcome, mapAuthError, readFragmentToken, validateConfirmPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, captureResetToken, dropResetToken, mapAuthError, validateConfirmPassword, validateNewPassword } from './validation';
 import './auth.css';
-
-// Module level, so a second invocation of the initializer of the same mount (StrictMode) still sees a token that was already stripped.
-let capturedToken: string | null = null;
-
-function captureResetToken(routerHash: string): string | null {
-  const fromAddress = readFragmentToken(window.location.hash) ?? readFragmentToken(routerHash);
-  if (fromAddress !== null) {
-    capturedToken = fromAddress;
-    // before any request or render: the fragment leaves the history entry (the router state is cleaned by the effect)
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
-  }
-  return capturedToken;
-}
-
-function dropResetToken(): void {
-  capturedToken = null;
-}
 
 export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   const t = messages.useT();
@@ -42,7 +25,8 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   // The token comes in the address fragment (`#token=`): it never reaches a server in a request line, Referer or access log. It is read
   // once, before anything is rendered or sent, and the address is cleaned at once (history, screen sharing); the page then lives on the
   // state. An old link with `?token=` is never used (the query was logged on the way): it is shown as expired.
-  const [token] = useState(() => captureResetToken(routerHash));
+  const entryKey = useRouterState({ select: (s) => s.location.state.__TSR_key });
+  const [token] = useState(() => captureResetToken(routerHash, entryKey));
   const [legacyQuery] = useState(() => token === null && new URLSearchParams(searchStr).has('token'));
   useEffect(() => {
     if (searchStr.includes('token') || routerHash.includes('token')) void navigate({ to: '.', search: {}, hash: '', replace: true });

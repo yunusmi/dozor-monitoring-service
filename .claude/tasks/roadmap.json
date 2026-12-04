@@ -1734,7 +1734,7 @@
       "owns": [
         "apps/worker/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
@@ -6072,7 +6072,7 @@
         "packages/database/src/models/core/**",
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration, up-down-up on a disposable DB (skill database-migration)",
         "backfill or lazy fill decided and recorded",
@@ -6390,7 +6390,7 @@
         "apps/site/scripts/**",
         "apps/status/scripts/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "root cause found: why @astrojs/check loads @napi-rs/wasm-runtime on win32 and why @emnapi/core is missing from node_modules although pnpm-lock.yaml lists it (incomplete install, optional/peer resolution, a missing native binding)",
         "repaired WITHOUT new dependencies (if a new or changed dependency is needed, stop and report it for the owner)",
@@ -6402,8 +6402,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-04T18:20:41.316Z"
     }
   ]
 }

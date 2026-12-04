@@ -96,13 +96,17 @@ export function routesOfModule(moduleClass: Type<unknown>): RouteDefinition[] {
       throw new RouteDefinitionError(`${controller.name}: a controller has no path prefix, the descriptor has the full path`);
     }
     // Nest maps inherited handlers too, so the whole prototype chain is checked (the nearest definition of a name wins, as in JS).
-    const names = new Set<string>();
+    // Property descriptors only: a getter is never called at start (it would run code of the module with the prototype as `this`).
+    const nearest = new Map<string, PropertyDescriptor>();
     for (let proto: object | null = controller.prototype as object; proto !== null && proto !== Object.prototype; proto = Object.getPrototypeOf(proto) as object | null) {
-      for (const name of Object.getOwnPropertyNames(proto)) if (name !== 'constructor') names.add(name);
+      for (const name of Object.getOwnPropertyNames(proto)) {
+        const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+        if (name !== 'constructor' && !nearest.has(name) && descriptor !== undefined) nearest.set(name, descriptor);
+      }
     }
-    const instance = controller.prototype as Record<string, unknown>;
-    for (const name of names) {
-      const handler: unknown = instance[name];
+    for (const [name, descriptor] of nearest) {
+      // An accessor is no handler (Nest maps methods only); its getter is not run.
+      const handler: unknown = 'value' in descriptor ? descriptor.value : undefined;
       if (typeof handler !== 'function') continue;
       const route = routeOf(handler);
       if (route !== undefined) routes.push(route);

@@ -6,7 +6,7 @@
 // Behaviour is driven by the "gate" and "git" sections of .claude/harness.config.json (see lib/config.mjs).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, statfsSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig, configHash, overrideActive, ConfigError } from './lib/config.mjs';
@@ -17,10 +17,19 @@ const TOTAL_BUDGET = 4;
 const DAY_MS = 24 * 3600 * 1000;
 const TASKS_CLI = fileURLToPath(new URL('./tasks.mjs', import.meta.url));
 
+// R1: on Windows a program name without a path is looked up in the current directory first, so a planted git.exe
+// in the checkout would run. libuv and cmd.exe skip that lookup when this variable is set — set it for the gate itself
+// (its own git/node calls run with cwd inside the repository) and, through the inherited env, for every check.
+if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const git = (root, args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 
 export function repoRoot(cwd) {
   const r = git(cwd, ['rev-parse', '--show-toplevel']);
+  // git that did not start (or was killed) is a git failure, not "not a repository" (N2).
+  if (r.status === null) must(r, 'git rev-parse --show-toplevel');
+  // Only "not a git repository" is that; dubious ownership (safe.directory) or a corrupt .git is a git failure.
+  if (r.status !== 0 && !/not a git repository/i.test(String(r.stderr || ''))) must(r, 'git rev-parse --show-toplevel');
   if (r.status !== 0) throw new Error('not a git repository: ' + cwd);
   return r.stdout.trim();
 }
@@ -86,7 +95,8 @@ const isStateFile = (p) => p.startsWith('.claude/state/');
 export function changedFiles(root, base, cfg) {
   const set = new Set();
   const add = (r, what) => { for (const p of must(r, what).split('\0')) if (p && !isStateFile(p)) set.add(p); };
-  const diff = (...args) => add(git(root, ['diff', '--name-only', '-z', ...args]), 'git diff');
+  // --no-renames: a rename lists both paths, otherwise moving code into docs/ would hide the source path.
+  const diff = (...args) => add(git(root, ['diff', '--name-only', '--no-renames', '-z', ...args]), 'git diff');
   if (headOf(root)) {
     const b = resolveBase(root, base, cfg).base;
     if (revOk(root, b)) {
@@ -248,7 +258,7 @@ export function isIgnoredPath(root, p, cfg = loadConfig(root)) {
  */
 export function classify(root, files, cfg = loadConfig(root)) {
   const ctx = wsContext(root, cfg);
-  const c = { docsOnly: false, rootConfig: false, workspaces: [], harness: false, github: [], roadmap: false, extra: [], manual: [], scripts: [], uncovered: [] };
+  const c = { docsOnly: false, rootConfig: false, workspaces: [], workspaceDirs: {}, harness: false, github: [], roadmap: false, extra: [], manual: [], scripts: [], uncovered: [] };
   const ws = new Set(), extra = new Set(), manual = new Set();
   const code = files.filter((f) => !isIgnoredPath(root, f, cfg));
   c.docsOnly = code.length === 0;
@@ -262,7 +272,7 @@ export function classify(root, files, cfg = loadConfig(root)) {
     cfg.gate.extraChecks.forEach((e, i) => { if (anyGlob(e.paths, f)) { extra.add(i); mark(); } });
     cfg.gate.manualChecks.forEach((e, i) => { if (anyGlob(e.paths, f)) { manual.add(i); mark(); } });
     const w = workspaceOf(root, f, ctx);
-    if (w) { ws.add(w.name); mark(); }
+    if (w) { ws.add(w.name); c.workspaceDirs[w.name] = w.dir; mark(); }
     // Single-package repo: any other non-noCheck path belongs to the root package.
     if (!covered && ctx.single) { ws.add(rootName(root)); mark(); }
     // Scripts outside workspaces and outside already covered zones: syntax + nearby tests.
@@ -315,10 +325,23 @@ function workspaceChecks(root, c, ctx, cfg) {
     if (!checks.length) checks.push({ name: 'no checks for root package (add scripts or gate.extraChecks)', uncovered: true, ok: false, cwd: root, note: `package.json has none of the workspaceTasks scripts (${tasks.join(', ') || 'none configured'}) — add them or add gate.extraChecks` });
     return checks;
   }
-  if (!tasks.length) return [];
+  // Zero checks for changed code must not look green (I6): every changed workspace needs at least one of the
+  // workspaceTasks scripts (read from its own package.json, so a workspace deeper than the walk limit counts too),
+  // and a root config change needs at least one workspace with such a script.
+  const hasTask = (scripts) => tasks.some((t) => scripts && typeof scripts[t] === 'string');
+  const missing = c.workspaces.filter((n) => {
+    const dir = c.workspaceDirs && c.workspaceDirs[n];
+    return !hasTask(dir ? (readJson(join(root, dir, 'package.json'), {}) || {}).scripts : null);
+  });
+  if (c.rootConfig && !allWorkspaces(root, ctx).some((w) => hasTask(w.scripts))) missing.push('(root config: no workspace has them)');
+  for (const n of missing) {
+    checks.push({ name: `no checks for ${n}`, uncovered: true, ok: false, cwd: root, note: `none of the workspaceTasks scripts (${tasks.join(', ') || 'none configured'}) — add them or add gate.extraChecks` });
+  }
+  if (!tasks.length) return checks;
   if (ctx.turbo) {
     const filters = c.rootConfig ? [] : c.workspaces.map((n) => `--filter=...${n}`);
-    const turbo = { pnpm: ['pnpm', 'exec', 'turbo'], yarn: ['yarn', 'turbo'], npm: ['npm', 'exec', '--', 'turbo'] }[ctx.pm];
+    // npm exec --no: never download a missing turbo (with CI=1 and no TTY npm would assume --yes and install it).
+    const turbo = { pnpm: ['pnpm', 'exec', 'turbo'], yarn: ['yarn', 'turbo'], npm: ['npm', 'exec', '--no', '--', 'turbo'] }[ctx.pm];
     checks.push({
       name: c.rootConfig ? 'turbo: everything (root config changed)' : `turbo: ${c.workspaces.join(', ')}`,
       cmd: [...turbo, 'run', ...tasks, ...filters], cwd: root,
@@ -326,6 +349,13 @@ function workspaceChecks(root, c, ctx, cfg) {
     return checks;
   }
   const all = allWorkspaces(root, ctx);
+  // A changed workspace the walk did not find (deeper than its limit, dot-prefixed, behind a symlink) is checked too:
+  // otherwise it would have scripts, no checks and a GREEN gate (I6).
+  for (const [name, dir] of Object.entries(c.workspaceDirs || {})) {
+    if (all.some((w) => w.name === name)) continue;
+    const pkg = readJson(join(root, dir, 'package.json'), null);
+    if (pkg) all.push({ dir, name, scripts: pkg.scripts || {}, deps: Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies }) });
+  }
   let affected;
   if (c.rootConfig) affected = all;
   else {
@@ -374,6 +404,8 @@ export function plan(root, files, opts = {}) {
   if (c.harness) {
     const t = [...testFiles(root, '.claude/hooks/tests'), ...testFiles(root, 'scripts/harness/tests')];
     if (t.length) checks.push({ name: 'node --test (harness)', cmd: [process.execPath, '--test', ...t], cwd: root });
+    // A harness change with no harness tests on disk is unverified, not green (I6).
+    else checks.push({ name: 'no harness tests', uncovered: true, ok: false, cwd: root, note: 'harness files changed but .claude/hooks/tests and scripts/harness/tests have no *.test.mjs' });
   }
   if (c.roadmap) {
     checks.push({ name: 'tasks.mjs validate (roadmap.json)', cmd: [process.execPath, TASKS_CLI, 'validate'], cwd: root });
@@ -418,16 +450,38 @@ function execCheck(ch, fake) {
   // Uncovered paths are always red — before the fake branch, the fake runner never greens them.
   if (ch.uncovered) return { name: ch.name, cmd: '', ok: false, note: ch.note, durationMs: 0 };
   if (fake) return { name: ch.name, cmd: shown, ok: fake === 'pass', durationMs: 0 };
-  const env = { ...process.env, ...(ch.env || {}), ...CMD_ENV };
+  // CI=1 and a closed stdin: a check that asks a question (an install prompt, a watch mode) fails or exits instead of
+  // waiting forever for an answer nobody gives.
+  const env = { ...process.env, CI: process.env.CI || '1', ...(ch.env || {}), ...CMD_ENV };
   let full = ch.cmd;
   // pnpm may only be reachable through corepack.
   if (full[0] === 'pnpm' && !hasBinary('pnpm')) full = ['corepack', 'pnpm', ...full.slice(1)];
   let call;
   try { call = spawnable(full); } catch (e) { return { name: ch.name, cmd: shown, ok: false, note: e.message, durationMs: Date.now() - t0 }; }
   const [file, args, o] = call;
-  const r = spawnSync(file, args, { cwd: ch.cwd, env, stdio: 'inherit', ...o });
+  const r = spawnSync(file, args, { cwd: ch.cwd, env, stdio: ['ignore', 'inherit', 'inherit'], ...o });
   // A command that could not start is a failure with a reason, not a silent one.
   return { name: ch.name, cmd: shown, ok: r.status === 0, ...(r.error ? { note: `cannot start ${full[0]}: ${r.error.code || r.error.message}` } : {}), durationMs: Date.now() - t0 };
+}
+
+/** GATE_MIN_FREE_MB: unset → 2048; '0' or '' → off; anything else that is not a number ≥ 0 → the default (a typo must not switch the guard off). */
+export function minFreeMb(env = process.env) {
+  const v = env.GATE_MIN_FREE_MB;
+  if (v === undefined) return 2048;
+  if (v.trim() === '' || v.trim() === '0') return 0;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : 2048;
+}
+
+/**
+ * Free space below the limit: a reason string, else null. Checked before each check, on the repository's disk (watching
+ * during a check and other drives: T-176). A filesystem that cannot be asked is not "full".
+ */
+export function diskTooLow(root, minMb = minFreeMb(), statfs = statfsSync) {
+  if (!(minMb > 0)) return null;
+  let freeMb;
+  try { const s = statfs(root); freeMb = (Number(s.bavail) * Number(s.bsize)) / (1024 * 1024); } catch { return null; }
+  return freeMb < minMb ? `not run: ${Math.floor(freeMb)} MB free on the disk, below the limit of ${minMb} MB (GATE_MIN_FREE_MB)` : null;
 }
 
 const stateDir = (root) => join(root, '.claude', 'state');
@@ -442,8 +496,15 @@ export function runGate(cwd, opts = {}) {
   const fp = fingerprint(root, files, cfg);
   const { checks } = plan(root, files, { ...opts, config: cfg });
   const fake = process.env.GATE_FAKE_RUNNER;
-  const results = checks.map((ch) => execCheck(ch, fake === 'pass' || fake === 'fail' ? fake : null));
   const fakeMode = fake === 'pass' || fake === 'fail';
+  // Low disk space: stop before the next check instead of filling the disk (builds and test DBs write a lot).
+  const results = [];
+  let lowDisk = null;
+  for (const ch of checks) {
+    if (!lowDisk && !ch.skipped && !ch.uncovered && !fakeMode) lowDisk = diskTooLow(root);
+    if (lowDisk && !ch.skipped && !ch.uncovered) results.push({ name: ch.name, cmd: (ch.cmd || []).join(' '), ok: false, note: lowDisk, durationMs: 0 });
+    else results.push(execCheck(ch, fakeMode ? fake : null));
+  }
   const ok = results.every((r) => r.ok);
   const result = { fingerprint: fp, base: rb.base, configHash: configHash(root), ...(overrideActive() ? { configOverride: true } : {}), ok, checks: results, at: new Date().toISOString(), ...(fakeMode ? { fake: true } : {}) };
   // head of the last green run — the base when we are checked out on the integration branch itself.
@@ -472,7 +533,16 @@ const READ_ONLY_AGENTS = ['reviewer', 'Explore', 'Plan', 'claude-code-guide', 'w
 /** Pure stop-hook logic: { code, message? }. */
 export function stopHookDecision(input) {
   const agentType = String(input.agent_type || '').split(':').pop();
-  const root = (() => { try { return repoRoot(input.cwd || process.cwd()); } catch (e) { if (READ_ONLY_AGENTS.includes(agentType)) return null; throw e; } })();
+  let gitDown = null;
+  const root = (() => {
+    try { return repoRoot(input.cwd || process.cwd()); } catch (e) {
+      if (READ_ONLY_AGENTS.includes(agentType)) return null;
+      if (e instanceof GitFailure) { gitDown = e; return null; }
+      throw e;
+    }
+  })();
+  // Without a root there is no state directory for a retry budget: release, but visibly (systemMessage), not silently.
+  if (gitDown) return { code: 0, message: `gate: git is not available (${gitDown.message}) — changes were NOT checked; fix git and run \`node scripts/harness/gate.mjs run\`` };
   if (root === null) return { code: 0 };
   const cfg = loadConfig(root);
   if (READ_ONLY_AGENTS.includes(agentType) || (cfg.agents.reviewerType && agentType === cfg.agents.reviewerType)) return { code: 0 };
@@ -564,6 +634,25 @@ function readStdin() {
   try { return readFileSync(0, 'utf8'); } catch { return ''; }
 }
 
+/**
+ * Arguments of `gate run`. An empty or missing --base value, or an unknown argument, is an error (M1): silently
+ * falling back to the default base would check something other than what was asked for.
+ */
+export function parseRunArgs(rest) {
+  const opts = { skipNative: false };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === '--skip-native') opts.skipNative = true;
+    else if (a === '--base' || a.startsWith('--base=')) {
+      const v = a === '--base' ? rest[++i] : a.slice('--base='.length);
+      if (typeof v !== 'string' || !v.trim() || v.startsWith('-')) throw new Error('--base needs a ref');
+      if ('base' in opts) throw new Error('--base given twice');
+      opts.base = v;
+    } else throw new Error(`unknown argument: ${a}`);
+  }
+  return opts;
+}
+
 function main(argv) {
   const [mode, ...rest] = argv;
   if (mode === 'stop-hook') {
@@ -593,9 +682,8 @@ function main(argv) {
     return 0;
   }
   if (mode === 'run') {
-    const opts = { skipNative: rest.includes('--skip-native') };
-    const bi = rest.indexOf('--base');
-    if (bi >= 0) opts.base = rest[bi + 1];
+    let opts;
+    try { opts = parseRunArgs(rest); } catch (e) { console.error(`gate: ${e.message}`); return 1; }
     try {
       const { result, files } = runGate(process.cwd(), opts);
       printTable(result, files);
@@ -609,6 +697,16 @@ function main(argv) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/**
+ * Is this module the script node was started with? import.meta.url is the real path, argv[1] may go through a junction
+ * or symlink (I7): compare real paths, otherwise the Stop hook would silently do nothing and exit 0.
+ */
+export function isEntry(argv1, moduleUrl = import.meta.url) {
+  if (!argv1) return false;
+  if (moduleUrl === pathToFileURL(argv1).href) return true;
+  try { return realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl)); } catch { return false; }
+}
+
+if (isEntry(process.argv[1])) {
   process.exitCode = main(process.argv.slice(2));
 }

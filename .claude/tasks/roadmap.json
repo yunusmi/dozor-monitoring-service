@@ -3137,7 +3137,7 @@
         "apps/ios/Watch/**",
         "apps/ios/Pad/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "screens match the mockups"
       ],
@@ -3145,8 +3145,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:25:32.615Z"
     },
     {
       "id": "T-110",
@@ -4327,7 +4327,7 @@
         "apps/web/src/features/company/**",
         "apps/web/src/features/audit/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "X2 company and plan per the screen map",
         "X3 audit log with filters, the source column (web, api, telegram, push, system",
@@ -4336,7 +4336,9 @@
         "UI-first against packages/contracts with a fake source",
         "RU and EN, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a72edee34a7e63855, 050c921): lint, typecheck, 40/40 tests; merged c32d112"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

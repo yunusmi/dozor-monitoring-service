@@ -5299,7 +5299,7 @@
         "apps/api/test/support.ts",
         "apps/api/src/app/http.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each endpoint descriptor declares its core action",
         "RouteDefinition reads it from the descriptor",
@@ -5311,7 +5311,9 @@
         "from T-151: optional Authenticator.reread(tenant, principal, lock); the pipeline calls it for token principals inside the request transaction (share lock for mutations) and repeats the scope and env-scope checks on the fresh principal",
         "from the T-151 review: CommitCallbacks treats any thenable (not only instanceof Promise) and guards onError with try/catch; the createEnv fail case registers its callback before failing; unit tests for afterCommit after the scope ended, order, a rejection going to onError, and an account-scope route; optionally the pipeline trims callbacks registered inside a savepoint that rolled back"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a9c8ef8da942e8156); merged; after main merge contracts 253/253, api 272/272, web typecheck clean; integration 96/96 on t251/t252 (implementer); check-diff OK 34 files; follow-ups T-165, T-061, T-158, T-159"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

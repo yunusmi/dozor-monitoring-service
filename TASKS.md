@@ -44,7 +44,7 @@
 | T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a12ab131ad99eac88, b00758b): team 71/71, lint, typecheck, check-diff OK; merged; the team item of T-133 done here |  |
 | T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | ⚙️ CONFIGURED | review round 2 ACCEPT (af8b54cb4162cfe06) at c67f3ae; merged 2b543dc; ui on main lint/typecheck OK, 560/560 |  |
 | T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⚙️ CONFIGURED | n |  |
-| T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | 🟡 IN_PROGRESS |  |  |
+| T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | 🔍 IN_REVIEW | 87495cb; contracts 248/248, core 1145+29, web policies 38/38, typecheck/lint green; endpoint-table.ts added to owns; gate red only on crypto path flake (T-155) and a shell load flake |  |
 | T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | ⬜ TODO |  |  |
 | T-126 | Web services: review round 2 minors (found during the T-039 review) | frontend | T-039 | ⚙️ CONFIGURED | n |  |
 | T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | ⚙️ CONFIGURED | review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged |  |
@@ -67,6 +67,9 @@
 | T-152 | Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts | backend | T-151, T-023, T-150, T-146 | ⬜ TODO |  |  |
 | T-153 | SLO and analytics contract gaps (found during T-149): observed_min, series, analytics records, no-data burn rates, analytics.view for limited members | backend | T-149, T-147 | ⬜ TODO |  |  |
 | T-154 | Service deploys list and metrics endpoints, deployed_by optional for sessions (found during T-080) | backend | T-080, T-023 | ⬜ TODO |  |  |
+| T-155 | Crypto: password test refuses digits from the worktree path in the stack (found during T-124) | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-156 | Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124) | frontend | T-124 | ⬜ TODO |  |  |
+| T-157 | Database: escalation policies get repeat_pause_min and version (found during T-124) | backend | T-023, T-124 | ⬜ TODO |  |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | 🟡 IN_PROGRESS |  |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | ⚙️ CONFIGURED | review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726 |  |
 

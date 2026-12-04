@@ -2000,7 +2000,8 @@
         "restart-safe",
         "race tests",
         "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction",
-        "the screens of T-057 (built against a fake) work against the real endpoints"
+        "the screens of T-057 (built against a fake) work against the real endpoints",
+        "incident opening snapshots the stored repeat_pause_min; escalation passes onNobody notify_admins with the owner/admin user ids (Q-40, T-124)"
       ],
       "evidence": [],
       "review": null,
@@ -2260,7 +2261,8 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-062 (built against a fake) work against the real endpoints",
         "the screens of T-063 (built against a fake) work against the real endpoints",
-        "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)"
+        "GET /schedules/{id}/vacations (or vacations in the timeline answer) and GET /schedules/{id}/overrides, so the web R1 can show vacation covers and count overrides (T-062 review)",
+        "policies bump version on every update; the server simulate response carries recipients with the fallback marker if the web shows it (T-124)"
       ],
       "evidence": [],
       "review": null,
@@ -4616,9 +4618,10 @@
         "packages/contracts/src/policies/**",
         "packages/contracts/src/oncall/**",
         "packages/core/src/oncall/**",
-        "apps/web/src/features/policies/source.ts"
+        "apps/web/src/features/policies/source.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
         "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
@@ -4626,7 +4629,9 @@
         "contract and core tests",
         "the web policies source drops its assumption"
       ],
-      "evidence": [],
+      "evidence": [
+        "87495cb; contracts 248/248, core 1145+29, web policies 38/38, typecheck/lint green; endpoint-table.ts added to owns; gate red only on crypto path flake (T-155) and a shell load flake"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5454,6 +5459,83 @@
         "tests in contracts, api and web",
         "possible_deploy notes: a later deploy supersedes the older note instead of adding a second one, and a partial unique index on (incident_id, data->>deployId) for type note closes the concurrent duplicate (reversible migration 0003-02-deploy-note-unique.cjs) (T-080 review)",
         "linkIncidentsTo batches its lookups instead of one query set per incident (T-080 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-155",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Crypto: password test refuses digits from the worktree path in the stack (found during T-124)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/crypto/src/password/password.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "password.test.ts:140 checks the error message and its own fields, not the stack, so a path containing the secret digits cannot fail it; the test still fails if the secret leaks into the message",
+        "pnpm --filter @dozor/crypto test green from a worktree whose path contains 12"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T14:27:05.044Z"
+    },
+    {
+      "id": "T-156",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web policies: simulation pages admins when nobody is on call, shows the fallback, reads version (found during T-124)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-124"
+      ],
+      "owns": [
+        "apps/web/src/features/policies/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "simulationContext uses onNobody notify_admins with the admin user ids of the directory (Q-40)",
+        "PolicyRow carries version; model imports DEFAULT_REPEAT_PAUSE_MIN from the contract",
+        "SimulationPanel shows recipient.fallback (to admins or members, with the reason) in RU and EN",
+        "tests in policies.test.tsx"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-157",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Database: escalation policies get repeat_pause_min and version (found during T-124)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023",
+        "T-124"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-03-policy-pause.cjs",
+        "packages/database/src/models/ops/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reversible migration: escalation policy table gets repeat_pause_min int NOT NULL DEFAULT 15 CHECK 0..1440 and version int NOT NULL DEFAULT 0 (skip any column T-023 already has)",
+        "model fields and integration test; up, down, up on a slot (database-migration skill)"
       ],
       "evidence": [],
       "review": null,

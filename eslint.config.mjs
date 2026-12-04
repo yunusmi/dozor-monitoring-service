@@ -162,6 +162,11 @@ const anchoredIgnores = ['dist', 'coverage', '.turbo', '.astro'].flatMap((dir) =
   `packages/*/${dir}/**`,
 ]);
 
+const sequelizeModelSyntax = {
+  selector: "ClassDeclaration[superClass.name='Model'] > ClassBody > PropertyDefinition[static=false][declare=false]",
+  message: 'Sequelize model attributes must be declared with `declare` (useDefineForClassFields would shadow them).',
+};
+
 const baseConfigs = tseslint.config(
   { ignores: ['**/node_modules/**', ...anchoredIgnores, 'design_handoffs/**', '.claude/**'] },
 
@@ -177,10 +182,7 @@ const baseConfigs = tseslint.config(
       // Sequelize models: a class field without `declare` is (re)defined by the constructor and shadows the model attribute.
       'no-restricted-syntax': [
         'error',
-        {
-          selector: "ClassDeclaration[superClass.name='Model'] > ClassBody > PropertyDefinition[static=false][declare=false]",
-          message: 'Sequelize model attributes must be declared with `declare` (useDefineForClassFields would shadow them).',
-        },
+        sequelizeModelSyntax,
       ],
     },
   },
@@ -197,6 +199,65 @@ const coreConfig = {
   linterOptions: { noInlineConfig: true },
   plugins: { dozor: { rules: { 'core-isolation': coreIsolation } } },
   rules: { 'dozor/core-isolation': 'error' },
+};
+
+// Product code of core (not tests): no ES2023 array methods (the browser target lacks them) and no Intl.DateTimeFormat /
+// toLocale*String outside src/time. Tests may use Intl as an oracle. The property rule matches any receiver, so `.with(` is also
+// flagged on non-arrays. noInlineConfig is on, so the time exemption is a separate later block (B), not an ignore of block A.
+// Rule options REPLACE the base list, so the base Sequelize selector is spread into every no-restricted-syntax here.
+const es2023Methods = ['toReversed', 'toSorted', 'toSpliced', 'findLast', 'findLastIndex', 'with'];
+const es2023Restrictions = es2023Methods.map((property) => ({
+  property,
+  message: `'${property}' is ES2023: not available in the browser target of core, use a copy plus the older method.`,
+}));
+const intlMessage = 'Date/time formatting (Intl.DateTimeFormat, toLocale*String) only in packages/core/src/time.';
+const coreFiles = ['packages/core/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'];
+const coreTestGlobs = ['**/*.test.*', '**/*.spec.*'];
+
+// Block A: all core product code.
+const coreProductConfig = {
+  files: coreFiles,
+  ignores: coreTestGlobs,
+  rules: {
+    'no-restricted-properties': [
+      'error',
+      ...es2023Restrictions,
+      { object: 'Intl', property: 'DateTimeFormat', message: intlMessage },
+      ...['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'].map((property) => ({ property, message: intlMessage })),
+    ],
+    'no-restricted-syntax': [
+      'error',
+      sequelizeModelSyntax,
+      {
+        selector: "VariableDeclarator[init.name='Intl'], MemberExpression[object.name='globalThis'][property.name='Intl']",
+        message: 'Do not alias, destructure or reach Intl through globalThis outside packages/core/src/time.',
+      },
+    ],
+  },
+};
+
+// Block B (after A): src/time may use Intl; the ES2023 ban still applies.
+const coreTimeConfig = {
+  files: ['packages/core/src/time/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
+  ignores: coreTestGlobs,
+  rules: {
+    'no-restricted-properties': ['error', ...es2023Restrictions],
+    'no-restricted-syntax': ['error', sequelizeModelSyntax],
+  },
+};
+
+// Core tests: no-floating-promises stays on; only the node:test runner calls (their promise is owned by the runner) are known safe,
+// so an un-awaited assert.rejects(...) is still reported.
+const coreTestConfig = {
+  files: ['packages/core/src/**/*.test.{ts,mts,cts}'],
+  rules: {
+    '@typescript-eslint/no-floating-promises': [
+      'error',
+      {
+        allowForKnownSafeCalls: [{ from: 'package', package: 'node:test', name: ['test', 'describe', 'it', 'suite'] }],
+      },
+    ],
+  },
 };
 
 const nestConfig = {
@@ -287,4 +348,4 @@ export const migrationsConfig = {
   rules: { 'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none' }] },
 };
 
-export default [...baseConfigs, coreConfig, nestConfig, reactConfig, modelsConfig, migrationsConfig];
+export default [...baseConfigs, coreConfig, coreProductConfig, coreTimeConfig, coreTestConfig, nestConfig, reactConfig, modelsConfig, migrationsConfig];

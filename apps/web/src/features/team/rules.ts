@@ -1,7 +1,7 @@
 import { tokenRights, type MemberRecord, type TokenSubject } from '@dozor/core/config';
 import { Email } from '@dozor/contracts/common';
 import { hasRole, type Role } from '../../app/public';
-import type { TeamInvite, TeamMember, TeamToken } from './source';
+import type { EnvScope, TeamInvite, TeamMember, TeamToken } from './source';
 
 /** The four roles of BUSINESS_LOGIC 1, ascending. rules.test.ts keeps this list equal to the contract's. */
 export const ROLE_ORDER: readonly Role[] = ['viewer', 'engineer', 'admin', 'owner'];
@@ -125,3 +125,11 @@ export function recordOf(member: TeamMember): MemberRecord {
 }
 
 export const TOKEN_NAMES_SHOWN = 5;
+
+/** Scopes are sets: order and duplicates do not make one "changed". `null` (all environments) differs from any list. */
+export function sameScope(a: EnvScope, b: EnvScope): boolean {
+  if (a === null || b === null) return a === b;
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((id) => right.has(id));
+}

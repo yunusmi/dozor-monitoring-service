@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateHeartbeat, parseCron } from './index.ts';
-import type { HeartbeatEvents, HeartbeatInput, HeartbeatState, StartedRunRules } from './index.ts';
+import { MAX_TIME_MS } from './heartbeat.ts';
+import { HeartbeatInputError, evaluateHeartbeat, parseCron, validateHeartbeatConfig } from './index.ts';
+import type { DstPolicy, HeartbeatEvents, HeartbeatInput, HeartbeatState, StartedRunRules } from './index.ts';
+const SHIFT_POLICY: DstPolicy = { overlap: 'first', gap: 'shift' };
 
 const MIN = 60_000;
 const utc = (d: number, h: number, mi = 0): number => Date.UTC(2026, 11, d, h, mi);
@@ -266,21 +268,28 @@ test('flapping: a job that fails and is retried alternates failed and running, n
   }
 });
 
+const named = (field: string) => (e: unknown): boolean => e instanceof HeartbeatInputError && e.field === field && e instanceof RangeError;
+
 test('broken input throws instead of reading as "nothing is overdue"', () => {
   const now = utc(1, 3);
   const i = input(now);
   const missing = undefined as unknown as number;
   for (const bad of [NaN, Infinity, -1, 8.64e15, missing]) {
-    assert.throws(() => evaluateHeartbeat({ ...i, nowMs: bad }), RangeError, `now ${bad}`);
-    assert.throws(() => evaluateHeartbeat({ ...i, sinceMs: bad }), RangeError, `since ${bad}`);
+    assert.throws(() => evaluateHeartbeat({ ...i, nowMs: bad }), named('nowMs'), `now ${bad}`);
+    assert.throws(() => evaluateHeartbeat({ ...i, sinceMs: bad }), named('sinceMs'), `since ${bad}`);
     for (const kind of ['ping', 'start', 'finish', 'fail', 'firstStart'] as const) {
-      assert.throws(() => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: bad } }), /events\.\w+ is not a time/, `${kind} ${bad}`);
+      const field = `events.${kind}`;
+      assert.throws(
+        () => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: bad } }),
+        (e: unknown) => e instanceof HeartbeatInputError && e.field === field,
+        `${kind} ${bad}`,
+      );
     }
   }
   for (const bad of [NaN, Infinity, -1, missing]) assert.throws(() => evaluateHeartbeat({ ...i, graceMin: bad }), RangeError, `grace ${bad}`);
-  for (const bad of [NaN, Infinity, 0, -1, missing]) {
+  for (const bad of [NaN, Infinity, 0, -1, 1e300, MAX_TIME_MS + 1, missing]) {
     const startedRun = { ...i.startedRun, maxRunMs: bad };
-    assert.throws(() => evaluateHeartbeat({ ...i, startedRun }), RangeError, `maxRunMs ${bad}`);
+    assert.throws(() => evaluateHeartbeat({ ...i, startedRun }), named('startedRun.maxRunMs'), `maxRunMs ${bad}`);
   }
   for (const part of [{ startCovers: undefined }, { startCovers: 'everything' }, { startClearsFail: undefined }]) {
     const startedRun = { ...i.startedRun, ...part } as unknown as StartedRunRules;
@@ -293,7 +302,7 @@ test('broken input throws instead of reading as "nothing is overdue"', () => {
   assert.equal(state(utc(1, 2), { start: utc(1, 2) }, { maxRunMs: 1, graceMin: 0 }), 'running');
   assert.equal(state(utc(1, 2) + 1, { start: utc(1, 2) }, { maxRunMs: 1, graceMin: 0 }), 'missed');
   assert.equal(state(0, {}, { sinceMs: 0 }), 'ok');
-  assert.equal(state(utc(1, 3), { start: utc(1, 2) }, { startCovers: 'whole_run', maxRunMs: Number.MAX_SAFE_INTEGER }), 'running');
+  assert.equal(state(utc(1, 3), { start: utc(1, 2) }, { startCovers: 'whole_run', maxRunMs: MAX_TIME_MS }), 'running');
 });
 
 test('firstStart must belong to the open run, otherwise the age of the run is unknown', () => {
@@ -312,4 +321,42 @@ test('firstStart must belong to the open run, otherwise the age of the run is un
   // without an open run the value is not used
   assert.equal(state(utc(1, 2, 31), { start, firstStart: null, finish: start }), 'ok');
   assert.equal(state(utc(1, 2, 31), { ping: start, firstStart: utc(1, 2) }), 'ok');
+});
+
+// T-139: cron refuses fractions with its own error; heartbeat must name its own field before any cron call.
+test('a fractional time or maxRunMs is a HeartbeatInputError naming the field', () => {
+  const i = input(utc(1, 3));
+  assert.throws(() => evaluateHeartbeat({ ...i, nowMs: i.nowMs + 0.5 }), named('nowMs'));
+  assert.throws(() => evaluateHeartbeat({ ...i, sinceMs: i.sinceMs + 0.5 }), named('sinceMs'));
+  for (const kind of ['ping', 'start', 'finish', 'fail', 'firstStart'] as const) {
+    assert.throws(() => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: 1.5 } }), named(`events.${kind}`), kind);
+  }
+  assert.throws(() => evaluateHeartbeat({ ...i, startedRun: { ...i.startedRun, maxRunMs: 1000.5 } }), named('startedRun.maxRunMs'));
+  assert.throws(() => validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: 5 }, { overlap: 'first', gap: 'skip' }, 1.5), named('nowMs'));
+});
+
+test('T-139: validateHeartbeatConfig checks the range of nowMs whatever the zone or policy', () => {
+  const cfg = { cron: '0 2 * * *', tz: 'UTC', grace_min: 5 };
+  const bad = [NaN, Infinity, -1, 1.5, 9e15, MAX_TIME_MS + 1, undefined as unknown as number];
+  for (const t of bad) {
+    assert.throws(() => validateHeartbeatConfig(cfg, SHIFT_POLICY, t), named('nowMs'), `valid tz ${t}`);
+    assert.throws(() => validateHeartbeatConfig({ ...cfg, tz: 'x' }, SHIFT_POLICY, t), named('nowMs'), `invalid tz ${t}`);
+    assert.throws(() => validateHeartbeatConfig(cfg, null as unknown as DstPolicy, t), named('nowMs'), `invalid dst ${t}`);
+    assert.throws(() => validateHeartbeatConfig({ cron: '0 0 31 2 *', tz: 'UTC', grace_min: 5 }, SHIFT_POLICY, t), named('nowMs'), `never fires ${t}`);
+  }
+  assert.doesNotThrow(() => validateHeartbeatConfig(cfg, SHIFT_POLICY, 0));
+  assert.doesNotThrow(() => validateHeartbeatConfig(cfg, SHIFT_POLICY, MAX_TIME_MS));
+});
+
+test('T-139: nowMs and events exactly at MAX_TIME_MS are accepted, one more is rejected with the field name', () => {
+  const i = input(utc(1, 3));
+  const at = (e: Partial<HeartbeatInput['events']>): HeartbeatInput => ({ ...i, events: { ...i.events, ...e } });
+  assert.doesNotThrow(() => evaluateHeartbeat({ ...i, nowMs: MAX_TIME_MS }));
+  assert.throws(() => evaluateHeartbeat({ ...i, nowMs: MAX_TIME_MS + 1 }), named('nowMs'));
+  for (const kind of ['ping', 'start', 'finish', 'fail'] as const) {
+    assert.doesNotThrow(() => evaluateHeartbeat({ ...at(kind === 'start' ? { start: MAX_TIME_MS, firstStart: MAX_TIME_MS } : { [kind]: MAX_TIME_MS }), nowMs: MAX_TIME_MS }), kind);
+    assert.throws(() => evaluateHeartbeat(at({ [kind]: MAX_TIME_MS + 1 })), named(`events.${kind}`), kind);
+  }
+  assert.throws(() => evaluateHeartbeat(at({ firstStart: MAX_TIME_MS + 1 })), named('events.firstStart'));
+  assert.doesNotThrow(() => evaluateHeartbeat({ ...i, startedRun: { ...i.startedRun, maxRunMs: MAX_TIME_MS } }));
 });

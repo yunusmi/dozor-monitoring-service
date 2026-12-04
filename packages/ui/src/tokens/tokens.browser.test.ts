@@ -10,7 +10,7 @@ import { cleanupRun, runPage } from '../testing/chromium';
 // a cold browser start on a loaded machine is slow; no assertion below is about speed
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
-const KIT_EXTRA = ['--glow-problem', '--glow-dot', '--font-mono'];
+const KIT_EXTRA = ['--glow-problem', '--glow-dot', '--font-mono', '--color-accent-text'];
 
 /** Computed custom properties of <html> in both themes, read by Chromium after it parsed tokens.css and base.css. */
 let dark: Record<string, string> = {};
@@ -83,6 +83,9 @@ describe('tokens equal the handoff, as Chromium computes them', () => {
     expect(dark['--glow-problem']).toContain('24px');
     expect(dark['--glow-dot']).toBe('0 0 10px #9184d9'); // var() is resolved at computed-value time
     expect(dark['--font-mono']).toContain('monospace');
+    // accent as text: the accent itself in dark (unchanged), accent-300 in light (AA 4.5:1, T-119)
+    expect(dark['--color-accent-text']).toBe(dark['--color-accent']);
+    expect(light['--color-accent-text']).toBe('#5d5294');
   });
 });
 

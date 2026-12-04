@@ -8,14 +8,18 @@
 // its result is dropped. The same lock makes the last result of a round see every other one, so it decides the round (a writer that
 // did not wait could miss a result committed at the same moment, and the round would wait for its deadline).
 //
+// Round trips (T-222; the dev stand answers a statement in about 10 ms, so their number is the cost of a result): the lock, the company
+// row and the check in one statement; the duplicate test, the insert and the cursor in the next one (it must start after the lock, to see
+// what the writer it waited for committed); then the engine (incidents/engine.ts afterStored). writer.statements.integration.ts counts them.
+//
 // A conflict of the engine (a row changed by another transaction since it was read) rolls everything back, the result too, and the
 // whole transaction runs again (incidents/conflict.ts). The price of the one transaction: an engine error that repeats on every attempt
 // (a defect, a broken row that throws) drops the result after the job's retries; it is logged as incident.engine_gave_up.
 import type { AppDatabase } from '@dozor/database/client';
-import { insertResults, type NewResult } from '@dozor/database/models/ops';
+import type { NewResult } from '@dozor/database/models/ops';
 import { asConflict, retryOnConflict } from '../incidents/conflict.ts';
 import { IncidentEngine } from '../incidents/engine.ts';
-import { lockCheckDue, RESULT_LOOKBACK_MS } from '../incidents/store.ts';
+import { lockForResult, RESULT_LOOKBACK_MS, storeResultOnce } from '../incidents/store.ts';
 import type { RunJob } from '../jobs/job.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
@@ -84,13 +88,15 @@ export class ResultWriter {
     return retryOnConflict(
       () =>
         this.#db.tenant(job.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }): Promise<WriteOutcome> => {
-          if (!(await lockCheckDue(query, job.orgId, job.checkId))) return 'gone';
-          if ((await query(EXISTS_SQL, existsParams(job))).length > 0) return 'duplicate';
-          await insertResults(query, job.orgId, [row]);
+          const lock = await lockForResult(query, job.orgId, job.checkId);
+          if (!lock.due) return 'gone';
+          const stored = await storeResultOnce(query, job.orgId, row, new Date(job.slotAt - RESULT_LOOKBACK_MS));
+          if (!stored.inserted) return 'duplicate';
           engine.failed = false;
           try {
-            await this.#engine?.afterResult(
+            await this.#engine?.afterStored(
               { query, orgId: job.orgId },
+              { lock, stored },
               { checkId: job.checkId, envId: job.envId, roundAt: job.slotAt },
               this.#now(),
             );

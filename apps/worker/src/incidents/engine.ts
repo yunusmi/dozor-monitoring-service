@@ -34,7 +34,7 @@ import { notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
 import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
-import { type CheckRow, IncidentStore, type Query } from './store.ts';
+import { type CheckRow, type Cursor, type DecisionContext, IncidentStore, type Query, type ResultLock, type StoredResult } from './store.ts';
 
 export interface EngineOptions {
   readonly params?: EngineParams;
@@ -91,7 +91,33 @@ export class IncidentEngine {
     if (!(await store.shareCompany())) return emptyReport();
     const check = await store.check(result.checkId);
     if (check === null) return emptyReport();
-    const cursor = await store.cursor(check.id, result.envId);
+    return this.#afterStored(store, check, result, now, await store.cursor(check.id, result.envId), null);
+  }
+
+  /**
+   * afterResult for the result writer (T-222): the company row, the check, the cursor and whether the round exists were read by the
+   * writer's own statements (store.ts lockForResult, storeResultOnce) in this transaction, after the due row was locked.
+   */
+  async afterStored(
+    scope: { readonly query: Query; readonly orgId: string },
+    loaded: { readonly lock: ResultLock; readonly stored: StoredResult },
+    result: { readonly checkId: string; readonly envId: string; readonly roundAt: number },
+    now: number,
+  ): Promise<EngineReport> {
+    if (!loaded.lock.company || loaded.lock.check === null) return emptyReport();
+    const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
+    return this.#afterStored(store, loaded.lock.check, result, now, loaded.stored.cursor, loaded.stored.roundExists);
+  }
+
+  /** `roundExists` true: the round row is there already, creating it would do nothing; null: not known. */
+  async #afterStored(
+    store: IncidentStore,
+    check: CheckRow,
+    result: { readonly envId: string; readonly roundAt: number },
+    now: number,
+    cursor: Cursor,
+    roundExists: boolean | null,
+  ): Promise<EngineReport> {
     // A round older than the newest decided one is never created: it could not be decided any more (core: stale). A cursor in the
     // future is not trusted (core round.ts), so a clock that jumped ahead does not stop new rounds.
     const last = trusted(cursor.lastRoundAt, now);
@@ -115,8 +141,8 @@ export class IncidentEngine {
               envId: result.envId,
             });
           }
-        } else await store.createRound(check.id, result.envId, result.roundAt, plan.deadlineAt, plan.expected);
-      } else {
+        } else if (roundExists !== true) await store.createRound(check.id, result.envId, result.roundAt, plan.deadlineAt, plan.expected);
+      } else if (roundExists !== true) {
         const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
         const expected = expectedLocations(check.runFrom, await store.offlineAgents(agents));
         if (expected.length > 0) {
@@ -125,7 +151,8 @@ export class IncidentEngine {
         }
       }
     }
-    return this.#settle(store, check, result.envId, now);
+    // createRound changes no cursor: the one read before it is still the one of the first round decided.
+    return this.#settle(store, check, result.envId, now, cursor);
   }
 
   /** Decides what can be decided of one check in one environment (the round sweep, after a deadline). Caller holds the due row. */
@@ -136,13 +163,23 @@ export class IncidentEngine {
     return check === null ? emptyReport() : this.#settle(store, check, envId, now);
   }
 
-  async #settle(store: IncidentStore, check: CheckRow, envId: string, now: number): Promise<EngineReport> {
+  async #settle(store: IncidentStore, check: CheckRow, envId: string, now: number, cursor?: Cursor): Promise<EngineReport> {
     const report = emptyReport();
-    for (const round of await store.undecided(check.id, envId, this.#settleLimit)) {
-      const status = await this.#decideOne(store, check, envId, round, now, report);
+    // The undecided rounds and the history of the first one in one statement; a later round reads its own (the first changed them).
+    const load = await store.settleLoad(check.id, envId, this.#settleLimit, this.#historyLimitOf(check));
+    let first = true;
+    for (const round of load.undecided) {
+      const preload = first ? { history: load.history, ...(cursor === undefined ? {} : { cursor }) } : {};
+      first = false;
+      const status = await this.#decideOne(store, check, envId, round, now, report, preload);
       if (status === 'pending') break;
     }
     return report;
+  }
+
+  /** How many rounds the flapping window of the check reads back at most. */
+  #historyLimitOf(check: CheckRow): number {
+    return Math.min(this.#historyLimit, Math.max(check.flapN, check.flapM) * 3);
   }
 
   async #decideOne(
@@ -152,11 +189,12 @@ export class IncidentEngine {
     target: { readonly at: number; readonly deadlineAt: number },
     now: number,
     report: EngineReport,
+    preload: { readonly cursor?: Cursor; readonly history?: Round[] },
   ): Promise<RoundDecision['status']> {
     const p = this.#params;
     const quorum = { ...p.quorum, minLocations: check.minLocations };
     const where = { orgId: store.orgId, checkId: check.id, envId };
-    const cursor = await store.cursor(check.id, envId);
+    const cursor = preload.cursor ?? (await store.cursor(check.id, envId));
     const last = trusted(cursor.lastRoundAt, now);
     if (last !== null && target.at <= last) {
       // A round left undecided behind the cursor (a newer one was decided while it waited). Once its deadline has passed it is judged
@@ -171,22 +209,18 @@ export class IncidentEngine {
 
     const flap = { n: check.flapN, m: check.flapM, window: p.flapWindow };
     const needed = Math.max(flap.n, flap.m);
-    const limit = Math.min(this.#historyLimit, needed * 3);
-    const read = await store.history(check.id, envId, target.at, limit);
+    const limit = this.#historyLimitOf(check);
+    const read = preload.history ?? (await store.history(check.id, envId, target.at, limit));
     const history = trimHistory(read, needed, limit);
     // A round that still waits for a location decides nothing: nothing else is read for it.
     const current = history[history.length - 1];
     const judged = current?.at === target.at && current.verdict === null ? judgeRound(current, now, quorum) : null;
     if (judged?.status === 'pending') return 'pending';
 
-    const open = await store.openIncidents(envId);
+    const context = await store.decisionContext(check.id, envId, check.serviceId, now);
+    const { open, alerts, windows } = context;
     const own = open.find((i) => i.kind === 'check' && i.rootCheckId === check.id) ?? null;
-    const alerts = await store.alerts(
-      check.id,
-      open.map((i) => i.id),
-    );
-    const windows = await store.windows(now);
-    // Without another open check incident in the environment there is nothing to group into: the graph is not read.
+    // Without another open check incident in the environment there is nothing to group into: the graph is not used.
     const others = open.some((i) => i.kind === 'check' && i.id !== own?.id);
     const input = {
       at: now,
@@ -197,7 +231,7 @@ export class IncidentEngine {
       cursor,
       openIncidents: open,
       alerts,
-      dependency: { kind: 'graph' as const, dependsOn: others ? await store.dependsOn() : new Map<string, string[]>() },
+      dependency: { kind: 'graph' as const, dependsOn: others ? (context.dependsOn ?? (await store.dependsOn())) : new Map<string, string[]>() },
       maintenanceWindows: windows,
       newIncidentId: this.#newId(),
       params: p.round,
@@ -210,7 +244,7 @@ export class IncidentEngine {
     if (decision.status === 'decided') {
       const action = decision.outcome.action;
       if (action === 'open') {
-        opening = await this.#openingPolicy(store, check, envId);
+        opening = await this.#openingPolicy(store, check, envId, context);
         decision = decideRound({ ...input, escalation: opening.gap });
       } else if (own !== null && (action === 'update' || action === 'group')) {
         decision = decideRound({ ...input, escalation: await this.#gapOf(store, own) });
@@ -235,8 +269,7 @@ export class IncidentEngine {
     }
     report.decided += 1;
     const { cursor: move, outcome } = decision;
-    await store.moveCursor(move.checkId, move.envId, move.expect, move.set);
-    await store.storeVerdict(move.checkId, move.envId, move.set, move.verdict);
+    await store.decide(move.checkId, move.envId, move.expect, move.set, move.verdict);
     if (decision.warnings.length > 0) this.#logger.warn('incident.round_warnings', { ...where, warnings: decision.warnings });
     // The read is capped at max(n, m) * 3 rounds; a window still short with a full read was cut by the cap (long blind stretches).
     // A short window of a new check (fewer rounds than the cap) is normal and not reported.
@@ -249,8 +282,12 @@ export class IncidentEngine {
       this.#logger.warn('incident.quorum_misconfigured', { ...where, required: check.minLocations, selected: selectedLocations(current, p) });
     }
 
+    // fedBy of the check as read after an opening (openIncident reads it in its own statement).
+    let fed: Incident[] | null = null;
     switch (outcome.action) {
       case 'none':
+        // Nothing was changed since the context was read: fedBy is the open incidents the check owns or has an alert row in.
+        fed = fedOf(context, check.id);
         break;
       case 'close': {
         for (const closure of [...outcome.closed].sort(byIncident)) {
@@ -272,18 +309,26 @@ export class IncidentEngine {
         break;
       }
       case 'open': {
-        const refusal = openingRefusal(await store.envPlace(envId, check.serviceId));
+        const refusal = openingRefusal(context.place);
         if (refusal !== null) {
           this.#logger.warn('incident.open_refused', { ...where, reason: refusal });
           break;
         }
         // Set whenever the outcome is "open" (above); the fallback only satisfies the type.
-        const policy = opening ?? (await this.#openingPolicy(store, check, envId));
+        const policy = opening ?? (await this.#openingPolicy(store, check, envId, context));
         if (policy.problem !== null) this.#logger.warn('incident.policy_unusable', { ...where, problem: policy.problem });
-        await store.insertIncident({ incident: outcome.incident, title: titleOf(check), policy });
-        await store.appendEvents(outcome.incident.id, outcome.events);
-        await store.upsertAlert(outcome.alert);
-        await this.#send(store, notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason), report);
+        const incident = { incident: outcome.incident, title: titleOf(check), policy };
+        const payloads = notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason);
+        if (outcome.alert.isNew) {
+          // The company row is held from here to COMMIT by every opening of the company: one statement after the lock (T-222).
+          fed = (await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId })).fed;
+          report.messages += payloads.length;
+        } else {
+          await store.insertIncident(incident);
+          await store.appendEvents(outcome.incident.id, outcome.events);
+          await store.upsertAlert(outcome.alert);
+          await this.#send(store, payloads, report);
+        }
         report.opened += 1;
         break;
       }
@@ -300,7 +345,7 @@ export class IncidentEngine {
         break;
       }
     }
-    if (decision.judged.verdict === 'fail') await this.#afterFailure(store, check, envId, now, windows, report);
+    if (decision.judged.verdict === 'fail') await this.#afterFailure(store, check, envId, now, windows, report, fed);
     return 'decided';
   }
 
@@ -312,6 +357,7 @@ export class IncidentEngine {
     now: number,
     windows: readonly MaintenanceWindow[],
     report: EngineReport,
+    fed: readonly Incident[] | null,
   ): Promise<void> {
     const p = this.#params;
     const mute = (i: Incident): MuteScope => ({
@@ -320,8 +366,8 @@ export class IncidentEngine {
       suppressWhen: p.suppressWhen,
     });
     const where = { orgId: store.orgId, checkId: check.id, envId };
-    for (const fed of await store.fedBy(check.id, envId)) {
-      let incident = fed;
+    for (const one of fed ?? (await store.fedBy(check.id, envId))) {
+      let incident = one;
       if (incident.rootCheckId === check.id && incident.kind === 'check' && incident.maintenance) {
         const lift = decideMaintenanceLift({
           at: now,
@@ -373,8 +419,8 @@ export class IncidentEngine {
     this.#logger.warn('incident.unknown_notify_reason', { reason });
   };
 
-  async #openingPolicy(store: IncidentStore, check: CheckRow, envId: string): Promise<OpeningPolicy> {
-    const policyId = chooseBinding(await store.bindings(), {
+  async #openingPolicy(store: IncidentStore, check: CheckRow, envId: string, context: DecisionContext): Promise<OpeningPolicy> {
+    const policyId = chooseBinding(context.bindings, {
       serviceId: check.serviceId,
       checkKind: check.kind,
       severity: check.severity,
@@ -410,6 +456,14 @@ export function selectedLocations(round: Round | undefined, params: Pick<EngineP
   const agents = expected.filter((e) => e.source === 'agent').length;
   if (clouds === 0) return agents;
   return params.quorum.agentWithClouds === 'counts_as_location' ? clouds + agents : clouds;
+}
+
+/** store.fedBy from a decision context that nothing has changed since (its order: by id). */
+function fedOf(context: DecisionContext, checkId: string): Incident[] {
+  const alerted = new Set(context.alerts.map((a) => a.incidentId));
+  return context.open
+    .filter((i) => (i.kind === 'check' && i.rootCheckId === checkId) || alerted.has(i.id))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 const byIncident = (a: { readonly incidentId: string }, b: { readonly incidentId: string }): number =>

@@ -5052,14 +5052,15 @@
       "owns": [
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
         "the :empty rule still hides it",
         "shell and incident tests that use the group role still pass"
       ],
       "evidence": [
-        "1510fff+e5c0333; lint/typecheck green; shell+incidents 167/168 (I1 known flake); check-diff OK 3 files"
+        "1510fff+e5c0333; lint/typecheck green; shell+incidents 167/168 (I1 known flake); check-diff OK 3 files",
+        "review ACCEPT (a37932adc9f886452); merged 8dbafa6; check-diff OK 3 files"
       ],
       "review": null,
       "blockers": [],
@@ -5112,7 +5113,7 @@
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
         "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
@@ -5120,7 +5121,9 @@
         "DeleteDialog already-gone path closes before the refresh",
         "the restore test asserts the reload has not answered yet"
       ],
-      "evidence": [],
+      "evidence": [
+        "f19c0f1; lint/typecheck green; environments+app/api 188/188; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5230,7 +5233,8 @@
         "apps/api/src/app/access.ts",
         "apps/api/src/app/public-scopes.ts",
         "apps/api/src/app/http.test.ts",
-        "apps/api/src/app/access.test.ts"
+        "apps/api/src/app/access.test.ts",
+        "apps/api/src/app/route.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -5240,7 +5244,10 @@
         "numbers per Q-72",
         "T-025 security round 2 F1: errors.ts clientErrorOf maps a thrown 4xx status to a client error only before routing or for http-errors with expose===true; an upstream 401 inside a handler is logged and is a 502/500, not unauthenticated (test)",
         "T-025 security round 2 F2: access.ts checkAuthRoles allows minRole user only with session and bearer auth (not action_token, agent, path_token); test over all descriptors",
-        "T-025 security round 2 F4: document in public-scopes.ts that a lookup goes before the writing scope (a second pool connection otherwise)"
+        "T-025 security round 2 F4: document in public-scopes.ts that a lookup goes before the writing scope (a second pool connection otherwise)",
+        "T-025 general round 2 m2: the client-abort test in http.test.ts proves the request reached readJsonBody before the abort",
+        "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
+        "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters"
       ],
       "evidence": [],
       "review": null,
@@ -5270,7 +5277,8 @@
         "a member limited to some environments can call viewer-level list/get routes of services, checks and incidents, seeing only objects of their environments (objectView), while company-wide actions stay refused",
         "the route declares the object-scoped mode explicitly and the start check enforces it",
         "tests in core and api",
-        "BUSINESS_LOGIC 1.16"
+        "BUSINESS_LOGIC 1.16",
+        "T-025 general round 2 m5: checkMember for shown actions passes companyEnvIds so the core check that one of the member environments still exists runs (or the handler covers it)"
       ],
       "evidence": [],
       "review": null,

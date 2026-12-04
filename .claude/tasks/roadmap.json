@@ -7703,7 +7703,7 @@
       "owns": [
         "apps/worker/src/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an agent held by a crashed API process goes offline within about 90 s with one incident per environment",
         "no double incident when the API and the sweep both judge",

@@ -59,12 +59,13 @@
 | T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | ⚙️ CONFIGURED | review ACCEPT (a37932adc9f886452); merged 8dbafa6; check-diff OK 3 files |  |
 | T-141 | Web checks and postmortem: review minors (found during T-040 and T-083) | frontend | T-040, T-083 | ⚙️ CONFIGURED | review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review |  |
 | T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | 🔍 IN_REVIEW | f19c0f1; lint/typecheck green; environments+app/api 188/188; check-diff OK 4 files |  |
-| T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
+| T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | 🟡 IN_PROGRESS |  |  |
 | T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025, T-151 | ⬜ TODO |  |  |
-| T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | ⬜ TODO |  |  |
-| T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⬜ TODO |  |  |
+| T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | 🟡 IN_PROGRESS |  |  |
+| T-152 | Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts | backend | T-151, T-023, T-150 | ⬜ TODO |  |  |
+| T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | 🟡 IN_PROGRESS |  |  |
 | T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | 🔍 IN_REVIEW | d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files |  |
 
 ## Phase 2 — Foundation
@@ -82,13 +83,13 @@
 | T-022 | Database: access, environments, services, checks, secrets, agents + RLS | backend | T-020, T-021 | ⚙️ CONFIGURED | merged b877b83; orchestrator full integration on 7fa5d1c 1152/1152; implementer 808/808 on the touched files at 96467da; on main 434 unit tests green, tsc clean |  |
 | T-023 | Database: results hypertable, incidents, on-call, notifications, status pages, SLO, deploys | backend | T-022 | 🟡 IN_PROGRESS |  | Q-49 proof (2026-12-02): everything the owner asked holds (no rights of dozor_app on the hypertable, chunks, aggregates, internal tables; views by app.org_id isolate; compression, retention, aggregat… |
 | T-024 | Contracts: zod schemas of the REST, WebSocket and agent protocols | backend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | retry budget 2 of 2 is used; round 3 found N1-N3, three small edits, no new review round needed (the orchestrator checks the diff); waits for the owner |
-| T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-019 | 🔍 IN_REVIEW |  |  |
+| T-025 | API foundation: NestJS (Express), module autoload, tenant transaction, errors, audit, idempotency, rate limit | backend | T-022, T-024, T-019 | ⚙️ CONFIGURED | round 2 ACCEPT general (a23b06433797638f3) and security (aef8f002175c828db); integration 23/23 on dozor_t251/t252; merged a52e8dc; check-diff OK 42 files; api unit 68/68 on main |  |
 | T-026 | UI kit: Nocturne tokens, light theme, components | frontend | T-020 | ⚙️ CONFIGURED | merged into main 2026-12-02 together with the checker follow-ups | a critical finding after review round 2 (N1: the browser tests make CI red, needs a CI decision), N2-N13; not merged; waits for the owner |
 | T-027 | Web foundation: routing by feature glob, shell, theme, i18n, API client, WebSocket invalidation | frontend | T-024, T-026 | ⚙️ CONFIGURED | merged 582b7c7; demo mode served at 127.0.0.1:5199 | critical findings after review round 2 (B1-B4); gate GREEN at 482c21b with two empty astro steps; not merged; waits for the owner |
 | T-028 | Secrets crypto: AES-256-GCM envelope, key rotation, redaction in logs | backend | T-020 | ⚙️ CONFIGURED | cc585fe: the bracket blocker and key lines; 1260 bound-parameter cases in the differential test; merged 84066d5, 1242 crypto tests on main; three PEM-armoured test texts checked: none decodes to a key | retry budget 2 of 2 is used; extra round found X1 (a regression: a value before its name is shown) and X2 (Sequelize optimistic lock error shows values), a few lines each; waits for the owner |
 | T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009, T-144 | ⬜ TODO |  |  |
 | T-031 | API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150) | backend | T-029, T-016, T-017 | 🟡 IN_PROGRESS |  |  |
-| T-150 | API tokens, token authenticator, audit log, usage and exports (split from T-031) | backend | T-029, T-016, T-017 | 🟡 IN_PROGRESS |  |  |
+| T-150 | API tokens, token authenticator, audit log, usage and exports (split from T-031) | backend | T-029, T-016, T-017 | 🔍 IN_REVIEW | 1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151 |  |
 | T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017, T-147 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028, T-147 | ⬜ TODO |  |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |

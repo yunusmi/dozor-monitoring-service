@@ -1267,7 +1267,7 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "modules are discovered by directory, no shared registry",
         "SET LOCAL app.org_id per request",
@@ -1283,7 +1283,9 @@
         "idempotency uses the table of T-022; the audit diff is built without secret columns and truncated before the insert; T-025 does not use raw toJSON of a model",
         "lists page by (at, id) at the precision of the column; looking up an e-mail address never tells a signed-in member whether an account exists nor shows its name"
       ],
-      "evidence": [],
+      "evidence": [
+        "round 2 ACCEPT general (a23b06433797638f3) and security (aef8f002175c828db); integration 23/23 on dozor_t251/t252; merged a52e8dc; check-diff OK 42 files; api unit 68/68 on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -1472,7 +1474,9 @@
         "the mobile session carries the company reference (or GET /orgs lists the member companies) so the iOS and Android apps can load /orgs/{org}/members and show colleague names on the on-call screens (T-102 review: today they show placeholders)",
         "CSRF for cookie sessions: SameSite cookies plus an Origin or Sec-Fetch-Site check in the central guard, also for bodyless POSTs on {org} paths (T-025 security review)",
         "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)",
-        "main.ts allowNoModules:true is removed once modules exist (T-025 security round 2 F5)"
+        "main.ts allowNoModules:true is removed once modules exist (T-025 security round 2 F5)",
+        "logout, sign out everywhere, password change and session revoke call realtime.sessionEnded(userId) (T-056); the session cookie is sent on GET /ws (no Path=/api/v1) and cookie rotation does not break the ws recheck (coordinate with T-056)",
+        "the bearer (session) authenticator returns null for Bearer values that are not dz_at_ so API tokens reach the api_token authenticator of T-150"
       ],
       "evidence": [],
       "review": null,
@@ -1518,8 +1522,10 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_PROGRESS",
-      "evidence": [],
+      "status": "IN_REVIEW",
+      "evidence": [
+        "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5166,7 +5172,7 @@
         "apps/api/build/**",
         "apps/api/esbuild.config.*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
         "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
@@ -5176,8 +5182,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:52:42.505Z"
     },
     {
       "id": "T-144",
@@ -5300,13 +5306,51 @@
         "apps/api/src/main.ts",
         "apps/api/test/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "createApi installs the ws adapter (app.useWebSocketAdapter(new WsAdapter(app))) before app.init(), so a discovered gateway never falls back to socket.io; test that the API starts with a gateway module",
         "RequestContext.afterCommit(cb): callbacks run only after the request scope commits, never after a rollback, errors in a callback are logged and do not change the answer; tests for commit, rollback and the public-scope path",
         "the global foundation module exports AUTHENTICATORS and LIMITERS; app/index.ts exports RequestLimiters, addressKey and readCookie",
         "modules.test.ts no longer asserts that src/modules is missing; main.ts drops allowNoModules once a module exists",
         "the integration config also collects apps/api/src/modules/**/*.integration.ts so module tasks can add database tests",
+        "lint, typecheck, unit and integration suites green",
+        "optional from T-150: the pipeline re-reads an api_token creator membership inside the request transaction (closes the gap between authentication and the request)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:52:40.164Z"
+    },
+    {
+      "id": "T-152",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Audit sources per Q-62 (found during T-150): telegram, push, system in contracts, database and the action-token principal; usage descriptor in contracts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-151",
+        "T-023",
+        "T-150"
+      ],
+      "owns": [
+        "packages/contracts/src/common/primitives.ts",
+        "packages/contracts/src/orgs/**",
+        "packages/database/src/models/core/values.ts",
+        "packages/database/src/models/core/core.test.ts",
+        "packages/database/migrations/0003-01-audit-sources.cjs",
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/modules/audit/usage.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "AUDIT_SOURCES in contracts and the database values add telegram, push and system (Q-62 answer 5), keeping web, ios, android, api",
+        "a reversible migration 0003-01-audit-sources.cjs replaces audit_log_source_check and account_audit_log_source_check; up, down, up on a slot database (database-migration skill)",
+        "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
+        "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green"
       ],
       "evidence": [],
@@ -5332,7 +5376,7 @@
         "apps/api/src/app/access.ts",
         "apps/api/src/app/route.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a member limited to some environments can call viewer-level list/get routes of services, checks and incidents, seeing only objects of their environments (objectView), while company-wide actions stay refused",
         "the route declares the object-scoped mode explicitly and the start check enforces it",
@@ -5344,8 +5388,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:52:41.321Z"
     },
     {
       "id": "T-148",

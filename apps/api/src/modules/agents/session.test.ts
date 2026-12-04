@@ -1,18 +1,17 @@
 // One agent connection with a stand-in socket and store: order, acknowledgement after storage, refusals, silence, offline judgement.
 import { EventEmitter } from 'node:events';
+import { getHeapStatistics } from 'node:v8';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../app/logger.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
 import { AgentCommands } from './commands.ts';
-import { AGENT_CLOSE, AgentRegistry } from './registry.ts';
+import { AGENT_CLOSE, AgentRegistry, limitsForHeap } from './registry.ts';
+import { BYTE_BURST, FRAME_BURST, MAX_PAUSE_MS } from './budget.ts';
 import {
   AgentSession,
-  HARD_BYTES_PER_MINUTE,
-  HARD_PER_MINUTE,
-  MAX_BYTES_PER_MINUTE,
+  FAIR_SHARE_BYTES,
   MAX_PENDING,
   MAX_PENDING_BYTES,
-  MAX_PER_MINUTE,
   MAX_RUN_NOW_WAITING,
   PAUSE_BYTES,
   RESUME_BYTES,
@@ -300,83 +299,122 @@ const bigFrame = (n = 0): Buffer =>
 const OTHER = { agentId: '0190a5b0-0000-7000-8000-0000000000a2', orgId: AGENT.orgId };
 const THIRD = { agentId: '0190a5b0-0000-7000-8000-0000000000a3', orgId: AGENT.orgId };
 
-/** Sends `n` copies of `frame`, letting the session handle them every 500 (so only the budget, never MAX_PENDING, is reached). */
-async function send(socket: FakeSocket, session: AgentSession, frame: Buffer, n: number): Promise<void> {
-  for (let i = 0; i < n; i += 1) {
+/** Emits frames until the socket is paused (or closed), letting the session handle them every 500; the number emitted. */
+async function untilPaused(socket: FakeSocket, session: AgentSession, frame: Buffer, max = 100_000): Promise<number> {
+  let n = 0;
+  while (!session.isPaused && socket.closedWith === null && n < max) {
     socket.emit('message', frame, false);
-    if (i % 500 === 499) await session.idle();
+    n += 1;
+    if (n % 500 === 0) await session.idle();
   }
   await session.idle();
+  return n;
 }
 
-describe('the budget of a minute (T-070 review 2 m1, m2)', () => {
-  it('a spent frame budget pauses the socket until the minute is over instead of closing; silence does not count and last_seen_at stays fresh meanwhile', async () => {
+describe('the budget over time (T-070 review 2 m1, T-218 review 1)', () => {
+  it('an agent ahead of its rate is paused, not closed, only after its burst; each pause ends within MAX_PAUSE_MS', async () => {
     vi.useFakeTimers();
-    let clock = 1_000_000;
-    const seen = vi.fn(() => Promise.resolve('seen' as const));
-    const { socket, session } = start(fakeStore([], { seen }), () => clock);
+    const { socket, session } = start(fakeStore([]));
     await vi.advanceTimersByTimeAsync(0);
-    await send(socket, session, HEARTBEAT, MAX_PER_MINUTE - 1);
-    expect(socket.pauses).toBe(0);
-    // exactly at the budget: this frame is handled, the next ones wait
-    socket.emit('message', HEARTBEAT, false);
-    expect(socket.pauses).toBe(1);
+    // the burst: ceil(FRAME_BURST) frames, the frame that goes below zero is still read and pauses
+    expect(await untilPaused(socket, session, HEARTBEAT)).toBe(Math.ceil(FRAME_BURST));
     expect(session.isPaused).toBe(true);
-    await session.idle();
-    expect(socket.closedWith).toBeNull();
-    seen.mockClear();
-    for (let i = 0; i < 5; i += 1) {
-      clock += 10_000;
-      await vi.advanceTimersByTimeAsync(10_000);
+    // a peer that keeps to the pause is metered, never closed: each pause ends within MAX_PAUSE_MS
+    for (let round = 0; round < 6; round += 1) {
+      await vi.advanceTimersByTimeAsync(MAX_PAUSE_MS);
+      expect(session.isPaused).toBe(false);
+      expect(await untilPaused(socket, session, HEARTBEAT)).toBeGreaterThan(0);
+      expect(socket.closedWith).toBeNull();
     }
-    clock += 9_999;
-    await vi.advanceTimersByTimeAsync(9_999);
-    expect(socket.terminated).toBe(false);
-    expect(seen).toHaveBeenCalledTimes(5);
-    expect(socket.resumes).toBe(0);
-    clock += 1;
-    await vi.advanceTimersByTimeAsync(1);
-    expect(socket.resumes).toBe(1);
-    expect(session.isPaused).toBe(false);
-    // a new minute: read again, with a whole budget, and silence counts again
-    socket.emit('message', HEARTBEAT, false);
-    await session.idle();
-    expect(socket.pauses).toBe(1);
-    clock += 60_000;
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(socket.terminated).toBe(true);
   });
 
-  it('a peer that goes on sending after the pause is closed with 1013 at twice the budget, not before; the paused socket is resumed before the close', async () => {
-    const clock = 1_000_000;
-    const { socket, session } = start(fakeStore([]), () => clock);
-    await send(socket, session, HEARTBEAT, HARD_PER_MINUTE);
-    expect(socket.pauses).toBe(1);
-    expect(socket.closedWith).toBeNull();
-    socket.emit('message', HEARTBEAT, false);
+  it('a peer that does not stop while paused is closed with 1013 at a debt of a whole burst; the paused socket is resumed before the close (m2)', async () => {
+    vi.useFakeTimers();
+    const { socket, session } = start(fakeStore([]));
+    await vi.advanceTimersByTimeAsync(0);
+    let frames = 0;
+    while (socket.closedWith === null && frames < 100_000) {
+      socket.emit('message', HEARTBEAT, false);
+      frames += 1;
+      // let the chain run now and then, so only the budget (never MAX_PENDING) is reached
+      if (frames % 500 === 0) await session.idle();
+    }
     expect(socket.closedWith).toBe(AGENT_CLOSE.tryLater);
+    expect(frames).toBe(Math.floor(2 * FRAME_BURST) + 1);
     expect(socket.calls).toEqual(['pause', 'resume', `close ${AGENT_CLOSE.tryLater}`]);
   });
 
-  it('a spent byte budget pauses too; the hard cap of bytes closes at twice the budget', async () => {
-    const clock = 1_000_000;
-    const { socket, session } = start(fakeStore([], { writeResult: () => Promise.resolve('written' as const) }), () => clock);
+  it('bytes count too: large frames pause after the byte burst; the pause of the deepest byte debt is still within MAX_PAUSE_MS', async () => {
+    vi.useFakeTimers();
+    const { socket, session } = start(fakeStore([], { writeResult: () => Promise.resolve('written' as const) }));
     const big = bigFrame();
     let frames = 0;
-    while (socket.pauses === 0 && frames < 1000) {
+    while (!session.isPaused && frames < 1000) {
       socket.emit('message', big, false);
       frames += 1;
       await session.idle();
     }
-    expect(frames).toBe(Math.ceil(MAX_BYTES_PER_MINUTE / big.length));
+    expect(frames).toBe(Math.floor(BYTE_BURST / big.length) + 1);
+    // deeper, just short of the hard cap
+    while ((frames + 2) * big.length < 2 * BYTE_BURST) {
+      socket.emit('message', big, false);
+      frames += 1;
+      await session.idle();
+    }
     expect(socket.closedWith).toBeNull();
-    while (socket.closedWith === null && frames < 1000) {
-      socket.emit('message', big, false);
-      frames += 1;
-      await session.idle();
-    }
-    expect(socket.closedWith).toBe(AGENT_CLOSE.tryLater);
-    expect(frames).toBe(Math.floor(HARD_BYTES_PER_MINUTE / big.length) + 1);
+    // the first pause was set for the first, shallow debt: over after 500 ms; the next frame pauses for the deep debt, long but capped
+    await vi.advanceTimersByTimeAsync(500);
+    expect(session.isPaused).toBe(false);
+    socket.emit('message', HEARTBEAT, false);
+    expect(session.isPaused).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(session.isPaused).toBe(true);
+    await vi.advanceTimersByTimeAsync(MAX_PAUSE_MS - 5_000);
+    expect(session.isPaused).toBe(false);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('the budget is the agent\'s, not the connection\'s: a reconnect does not start with a fresh one', async () => {
+    vi.useFakeTimers();
+    const registry = new AgentRegistry();
+    const first = start(fakeStore([]), Date.now, registry);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await untilPaused(first.socket, first.session, HEARTBEAT)).toBe(Math.ceil(FRAME_BURST));
+    first.socket.close(1000);
+    const second = start(fakeStore([]), Date.now, registry);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await untilPaused(second.socket, second.session, HEARTBEAT)).toBe(1);
+    // another agent has its own budget
+    const other = start(fakeStore([]), Date.now, registry, [], [], OTHER);
+    expect(await untilPaused(other.socket, other.session, HEARTBEAT, 100)).toBe(100);
+    expect(other.session.isPaused).toBe(false);
+  });
+
+  it('silence counts while paused: a dead agent behind a paused socket is dropped at lostAfterMs, and last_seen_at is only ever the time of a real frame', async () => {
+    vi.useFakeTimers();
+    const seenAt: number[] = [];
+    const markOffline = vi.fn(() => Promise.resolve({ opened: 1, noData: 0, skipped: false, lastSeenAt: 0 }));
+    const { socket, session } = start(
+      fakeStore([], {
+        seen: (_agent, at) => {
+          seenAt.push(at);
+          return Promise.resolve('seen' as const);
+        },
+        markOffline,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await untilPaused(socket, session, HEARTBEAT);
+    const lastFrame = Date.now();
+    await vi.advanceTimersByTimeAsync(INTERIM_AGENT_PARAMS.lostAfterMs - 1);
+    expect(socket.terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.terminated).toBe(true);
+    expect(seenAt.length).toBeGreaterThan(0);
+    expect(Math.max(...seenAt)).toBeLessThanOrEqual(lastFrame);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(markOffline).toHaveBeenCalledTimes(1);
   });
 
   it('closing a socket paused for its backlog resumes it first, so ws does not wait 30 s for the close frame (m2)', () => {
@@ -391,27 +429,62 @@ describe('the budget of a minute (T-070 review 2 m1, m2)', () => {
   });
 });
 
-describe('the backlog of the process (T-070 review 2 m3)', () => {
-  it('above the global mark every session pauses (also one without backlog, and one that connects meanwhile); below the low mark all read again', async () => {
+describe('the backlog of the process (T-070 review 2 m3, T-218 review 1)', () => {
+  const NOISY_ORG = '0190a5b0-0000-7000-8000-0000000000b2';
+  const noisyAgent = (n: number) => ({ agentId: `0190a5b0-0000-7000-8000-00000000010${n}`, orgId: NOISY_ORG });
+
+  it('many noisy agents of one company cannot stall a quiet agent of another: only sessions holding a fair share pause, each for MAX_PAUSE_MS at most, then read for a grace; silence counts meanwhile', async () => {
+    vi.useFakeTimers();
+    const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB });
+    const hanging = fakeStore([], { writeResult: () => new Promise<WriteOutcome>(() => undefined) });
+    const noisy = [1, 2, 3, 4].map((n) => start(hanging, Date.now, registry, [], [], noisyAgent(n)));
+    const quietLog: string[] = [];
+    const quiet = start(fakeStore(quietLog), Date.now, registry, quietLog, [], AGENT);
+    await vi.advanceTimersByTimeAsync(0);
+    const big = bigFrame();
+    for (const one of noisy) for (let i = 0; i < 3; i += 1) one.socket.emit('message', big, false);
+    expect(registry.overloaded).toBe(true);
+    for (const one of noisy) {
+      expect(one.session.backlogBytes).toBeGreaterThanOrEqual(FAIR_SHARE_BYTES);
+      expect(one.session.isPaused).toBe(true);
+    }
+    // the quiet agent reads on, and its results are stored and acknowledged
+    quiet.socket.emit('message', resultFrame(1), false);
+    quiet.socket.emit('ping', Buffer.from([0, 0, 0, 3]));
+    await vi.advanceTimersByTimeAsync(10);
+    await quiet.session.idle();
+    expect(quiet.session.isPaused).toBe(false);
+    expect(quiet.socket.pauses).toBe(0);
+    expect(quietLog).toContain('pong 00000003');
+    // a global pause lasts MAX_PAUSE_MS at most, though the backlog is still above the mark; then a grace
+    await vi.advanceTimersByTimeAsync(MAX_PAUSE_MS - 10);
+    for (const one of noisy) expect(one.session.isPaused).toBe(false);
+    expect(registry.overloaded).toBe(true);
+    noisy[0]?.socket.emit('message', HEARTBEAT, false);
+    expect(noisy[0]?.session.isPaused).toBe(false);
+    // after the grace, the next frame of a session with a fair share pauses it again
+    await vi.advanceTimersByTimeAsync(MAX_PAUSE_MS);
+    noisy[0]?.socket.emit('message', HEARTBEAT, false);
+    expect(noisy[0]?.session.isPaused).toBe(true);
+    // silence counts during the global pause: the noisy agents, silent since their frames, are dropped at lostAfterMs
+    await vi.advanceTimersByTimeAsync(INTERIM_AGENT_PARAMS.lostAfterMs);
+    for (const one of noisy) expect(one.socket.terminated).toBe(true);
+  });
+
+  it('a session that connects while the process is above its mark reads (it holds nothing); below the low mark all paused ones read again', async () => {
     const registry = new AgentRegistry({ pauseBytes: 2 * MIB, resumeBytes: 1 * MIB });
     const release: (() => void)[] = [];
     const slow = fakeStore([], { writeResult: () => new Promise<WriteOutcome>((resolve) => release.push(() => resolve('written'))) });
     const busy = start(slow, Date.now, registry);
-    const quiet = start(fakeStore([]), Date.now, registry, [], [], OTHER);
-    await quiet.session.idle();
     let sent = 0;
     while (registry.backlogBytes <= 2 * MIB) {
       busy.socket.emit('message', bigFrame(sent), false);
       sent += 1;
     }
-    // the busy session is far below its own mark (8 MiB): the pause is the process's
     expect(busy.session.backlogBytes).toBeLessThan(PAUSE_BYTES);
-    expect(registry.overloaded).toBe(true);
     expect(busy.session.isPaused).toBe(true);
-    expect(quiet.session.isPaused).toBe(true);
     const late = start(fakeStore([]), Date.now, registry, [], [], THIRD);
-    expect(late.session.isPaused).toBe(true);
-    expect(late.socket.pauses).toBe(1);
+    expect(late.session.isPaused).toBe(false);
     await new Promise((r) => setTimeout(r, 0));
     while (registry.backlogBytes >= 1 * MIB) {
       const next = release.shift();
@@ -423,14 +496,18 @@ describe('the backlog of the process (T-070 review 2 m3)', () => {
       await new Promise((r) => setTimeout(r, 0));
     }
     expect(registry.overloaded).toBe(false);
-    for (const one of [busy, quiet, late]) {
-      expect(one.session.isPaused).toBe(false);
-      expect(one.socket.resumes).toBe(1);
-      expect(one.socket.closedWith).toBeNull();
-    }
+    expect(busy.session.isPaused).toBe(false);
+    expect(busy.socket.resumes).toBe(1);
+    expect(late.socket.pauses).toBe(0);
   });
 
-  it('the marks are checked: 0 < resume < pause, finite', () => {
+  it('the marks follow the heap limit (1/8 and 1/16), with a fallback; an explicit pair is checked: 0 < resume < pause, finite', () => {
+    expect(limitsForHeap(2 * 1024 * MIB)).toEqual({ pauseBytes: 256 * MIB, resumeBytes: 128 * MIB });
+    expect(limitsForHeap(4 * 1024 * MIB)).toEqual({ pauseBytes: 512 * MIB, resumeBytes: 256 * MIB });
+    expect(limitsForHeap(Number.NaN)).toEqual({ pauseBytes: 256 * MIB, resumeBytes: 128 * MIB });
+    expect(limitsForHeap(0)).toEqual({ pauseBytes: 256 * MIB, resumeBytes: 128 * MIB });
+    const heap = getHeapStatistics().heap_size_limit;
+    expect(new AgentRegistry().limits).toEqual({ pauseBytes: Math.floor(heap / 8), resumeBytes: Math.floor(heap / 16) });
     expect(() => new AgentRegistry({ pauseBytes: MIB, resumeBytes: MIB })).toThrow(RangeError);
     expect(() => new AgentRegistry({ pauseBytes: Number.NaN, resumeBytes: MIB })).toThrow(RangeError);
     expect(() => new AgentRegistry({ pauseBytes: MIB, resumeBytes: 0 })).toThrow(RangeError);
@@ -445,6 +522,7 @@ describe('check.run_now', () => {
   it('is sent only after a config.sync that contains the check, in the order of the connection', async () => {
     const syncs = [syncWith([]), syncWith([CHECK])];
     const { socket, session } = start(fakeStore([], { configSync: () => Promise.resolve(syncs.shift() ?? syncWith([CHECK])) }));
+    await session.idle();
     expect(await session.runNow(CHECK.toUpperCase())).toBe('sent');
     expect(parsedSent(socket)).toEqual([syncWith([]).message, syncWith([CHECK]).message, { type: 'check.run_now', check_id: CHECK }]);
   });
@@ -464,6 +542,7 @@ describe('check.run_now', () => {
   it('a removed agent is closed with 4401 and nothing is sent', async () => {
     const syncs: (BuiltSync | null)[] = [syncWith([CHECK]), null];
     const { socket, session } = start(fakeStore([], { configSync: () => Promise.resolve(syncs.shift() ?? null) }));
+    await session.idle();
     expect(await session.runNow(CHECK)).toBe('not_connected');
     expect(socket.closedWith).toBe(AGENT_CLOSE.removed);
     expect(await session.runNow(CHECK)).toBe('not_connected');
@@ -491,6 +570,35 @@ describe('check.run_now', () => {
     for (let i = 0; i < MAX_PENDING - 1; i += 1) socket.emit('message', HEARTBEAT, false);
     expect(socket.closedWith).toBeNull();
     void waiting;
+  });
+
+  it('requests waiting together share one config.sync build; a later request builds again', async () => {
+    let gate: () => void = () => undefined;
+    let builds = 0;
+    const configSync = (): Promise<BuiltSync> => {
+      builds += 1;
+      if (builds === 2) return new Promise<BuiltSync>((resolve) => (gate = () => resolve(syncWith([CHECK]))));
+      return Promise.resolve(syncWith([CHECK]));
+    };
+    const { socket, session } = start(fakeStore([], { configSync }));
+    await session.idle();
+    const asked = Array.from({ length: 5 }, () => session.runNow(CHECK));
+    await new Promise((r) => setTimeout(r, 0));
+    gate();
+    expect(await Promise.all(asked)).toEqual(['sent', 'sent', 'sent', 'sent', 'sent']);
+    expect(builds).toBe(2);
+    expect(await session.runNow(CHECK)).toBe('sent');
+    expect(builds).toBe(3);
+    expect(socket.sent.filter((text) => text.includes('check.run_now'))).toHaveLength(6);
+  });
+
+  it('a config.sync above what the agent accepts answers sync_too_large, never not_connected; nothing is asked', async () => {
+    const huge: BuiltSync = { message: { type: 'config.sync', checks: [{ id: CHECK, pad: 'x'.repeat(16 * 1024 * 1024) }], secrets_needed: [] }, skipped: 0 };
+    const { socket, session } = start(fakeStore([], { configSync: () => Promise.resolve(huge) }));
+    await session.idle();
+    expect(await session.runNow(CHECK)).toBe('sync_too_large');
+    expect(socket.sent).toEqual([]);
+    expect(socket.closedWith).toBeNull();
   });
 
   it('AgentCommands asks only a live connection of the same company', async () => {

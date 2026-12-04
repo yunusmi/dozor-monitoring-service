@@ -5,7 +5,7 @@ import { agentsCreate, agentsDelete, agentsList } from '@dozor/contracts/agents'
 import { issueToken } from '@dozor/crypto/tokens';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { AGENT_PARAMS } from './gateway.ts';
-import { closeRemoved } from './incidents.ts';
+import { AgentIncidentConflict, closeRemoved, type RemovedReport } from './incidents.ts';
 import { type AgentInstallSettings, installCommands } from './install.ts';
 import type { AgentParams } from './params.ts';
 import { AGENT_REGISTRY, type AgentRegistry } from './registry.ts';
@@ -90,7 +90,14 @@ export class AgentsController {
     // Its open "agent unavailable" incidents close with it (core resolve, reason orphaned, no recovery message): with the row locked,
     // no offline judgement or reconnection of the agent runs meanwhile (both lock the row first).
     const actorId = ctx.principal.kind === 'user' ? ctx.principal.userId : null;
-    const report = await closeRemoved(query, orgId, row.id, ctx.now.getTime(), actorId, this.params);
+    let report: RemovedReport;
+    try {
+      report = await closeRemoved(query, orgId, row.id, ctx.now.getTime(), actorId, this.params);
+    } catch (error) {
+      // Not expected with the rows locked; if it happens it is a lost race, answered as one (409, try again), never a 500.
+      if (error instanceof AgentIncidentConflict) throw new ApiError('conflict', 'a concurrent change won, try again');
+      throw error;
+    }
     if (report.corrupt > 0) this.logger.warn('agents.removed_incidents_unreadable', { agentId: row.id, count: report.corrupt });
     await models.Agent.destroy({ where: { id: row.id }, transaction });
     await ctx.audit.record({ objectType: 'agent', objectId: row.id, before: auditOf(row) });

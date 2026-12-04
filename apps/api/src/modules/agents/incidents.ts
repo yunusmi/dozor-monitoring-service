@@ -141,9 +141,10 @@ async function notify(query: Query, orgId: string, payload: Readonly<Record<stri
   await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [orgId, JSON.stringify({ v: 1, source: 'incident', ...payload })]);
 }
 
-async function openAgentIncidents(query: Query, orgId: string, agentId: string): Promise<Incident[]> {
+/** `lock`: the rows are locked (FOR NO KEY UPDATE, in id order) so no other change of them can make the conditional UPDATE miss. */
+async function openAgentIncidents(query: Query, orgId: string, agentId: string, lock = false): Promise<Incident[]> {
   const rows = await query(
-    `SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND agent_id = $2 AND kind = 'agent_offline' AND status <> 'resolved' ORDER BY id`,
+    `SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND agent_id = $2 AND kind = 'agent_offline' AND status <> 'resolved' ORDER BY id${lock ? ' FOR NO KEY UPDATE' : ''}`,
     [orgId, agentId],
   );
   return rows.map(toIncident);
@@ -315,7 +316,8 @@ export interface RemovedReport {
  * every timer cancelled, and NO recovery message, because the agent did not come back. `actorId` is the person who removed it.
  */
 export async function closeRemoved(query: Query, orgId: string, agentId: string, now: number, actorId: string | null, params: AgentParams): Promise<RemovedReport> {
-  const open = await openAgentIncidents(query, orgId, agentId);
+  // After the agent row (locked by the caller): agent row, then its incidents, the order of markOffline and closeOnline.
+  const open = await openAgentIncidents(query, orgId, agentId, true);
   let closed = 0;
   let corrupt = 0;
   for (const incident of open) {

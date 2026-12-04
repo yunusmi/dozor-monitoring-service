@@ -4,7 +4,12 @@
 //
 // The registry also keeps the bytes of frames that wait to be handled in ALL sessions of the process (T-070 review 2 m3): one session
 // is bounded (session.ts, 8 MiB pause, 16 MiB hard cap), but a thousand agents replaying after an outage are not. Above the global
-// high-water mark every session stops reading (TCP pushes back on every agent) until the total is below the low-water mark.
+// high-water mark the sessions that hold a fair share of it or more stop reading (session.ts FAIR_SHARE_BYTES; quiet agents, of any
+// company, read on) until the total is below the low-water mark, each for at most MAX_PAUSE_MS at a time.
+//
+// And the budget of each agent over time (budget.ts), here and not in the session, so that a reconnect does not reset it.
+import { getHeapStatistics } from 'node:v8';
+import { AgentBudget } from './budget.ts';
 import type { AgentPrincipal } from './store.ts';
 
 export const AGENT_REGISTRY = Symbol('dozor.agents.registry');
@@ -17,6 +22,8 @@ export type RunNowOutcome =
   | 'not_connected'
   /** Not a check of this agent as its config.sync has it (other agent, other company, disabled, archived, malformed id). */
   | 'not_assigned'
+  /** The config.sync of the agent is above what the agent accepts, so it has not got the current one: nothing is asked of it. */
+  | 'sync_too_large'
   /** The connection has as many messages waiting as it may: try later. */
   | 'busy';
 
@@ -43,19 +50,27 @@ export const AGENT_CLOSE = Object.freeze({
   goingAway: 1001,
 });
 
-/**
- * Bytes of waiting frames of all sessions of the process above which every session pauses, and below which they read again.
- * 256 MiB: 32 sessions at their own pause mark (8 MiB), or 16 at their hard cap; a waiting frame costs about two to three times its
- * bytes once parsed, so the process holds below about 768 MiB of agent messages, well inside the default heap of Node 22 on a host
- * with 4 GiB or more. 128 MiB to resume: half, so a process at the mark does not pause and resume on every frame.
- */
-export const GLOBAL_PAUSE_BYTES = 256 * 1024 * 1024;
-export const GLOBAL_RESUME_BYTES = 128 * 1024 * 1024;
-
 export interface RegistryLimits {
   readonly pauseBytes: number;
   readonly resumeBytes: number;
 }
+
+/** Used when the heap limit cannot be read: the marks of a 2 GiB heap. */
+const FALLBACK_HEAP_LIMIT = 2 * 1024 * 1024 * 1024;
+
+/**
+ * The global marks from the heap limit of the process (v8 heap_size_limit): pause at 1/8 of it, resume at 1/16. Waiting frames are
+ * Buffers outside the heap, but each costs about two to three times its bytes once parsed, so the agents' messages stay below about
+ * 3/8 of the heap. A 2 GiB heap gives 256 / 128 MiB, a 4 GiB heap 512 / 256 MiB. Half to resume, so a process at the mark does not
+ * pause and resume on every frame.
+ */
+export function limitsForHeap(heapLimit: number = getHeapStatistics().heap_size_limit): RegistryLimits {
+  const limit = Number.isFinite(heapLimit) && heapLimit >= 64 * 1024 * 1024 ? heapLimit : FALLBACK_HEAP_LIMIT;
+  return { pauseBytes: Math.floor(limit / 8), resumeBytes: Math.floor(limit / 16) };
+}
+
+/** Budgets kept for agents without a live connection at most; beyond it the full ones (nothing to remember) are forgotten. */
+const MAX_IDLE_BUDGETS = 10_000;
 
 export class AgentRegistry {
   private readonly live = new Map<string, LiveConnection>();
@@ -63,8 +78,9 @@ export class AgentRegistry {
   private stopped = false;
   private waitingBytes = 0;
   private overloadedNow = false;
+  private readonly budgets = new Map<string, AgentBudget>();
 
-  constructor(private readonly limits: RegistryLimits = { pauseBytes: GLOBAL_PAUSE_BYTES, resumeBytes: GLOBAL_RESUME_BYTES }) {
+  constructor(readonly limits: RegistryLimits = limitsForHeap()) {
     if (!(Number.isFinite(limits.pauseBytes) && Number.isFinite(limits.resumeBytes) && limits.resumeBytes > 0 && limits.resumeBytes < limits.pauseBytes)) {
       throw new RangeError('registry limits: 0 < resumeBytes < pauseBytes');
     }
@@ -79,6 +95,18 @@ export class AgentRegistry {
 
   remove(agentId: string, connection: LiveConnection): void {
     if (this.live.get(agentId) === connection) this.live.delete(agentId);
+  }
+
+  /** The budget of the agent over time, the same across its connections. */
+  budgetOf(agentId: string, now: number): AgentBudget {
+    const known = this.budgets.get(agentId);
+    if (known !== undefined) return known;
+    if (this.budgets.size >= this.live.size + MAX_IDLE_BUDGETS) {
+      for (const [id, budget] of this.budgets) if (!this.live.has(id) && budget.full(now)) this.budgets.delete(id);
+    }
+    const budget = new AgentBudget(now);
+    this.budgets.set(agentId, budget);
+    return budget;
   }
 
   has(agentId: string): boolean {

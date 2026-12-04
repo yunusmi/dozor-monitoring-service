@@ -285,6 +285,17 @@ describe('RunConsumer on its channel', () => {
     await broker.close();
   });
 
+  it('does not handle a message delivered after stop', async () => {
+    const { model, consumer, broker } = await setup();
+    const channel = model.consumers()[0]!;
+    await consumer.stop(50);
+    channel.onMessage?.(delivery());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(consumer.inFlight).toBe(0);
+    expect(channel.acked).toHaveLength(0);
+    await broker.close();
+  });
+
   it('does not subscribe again after stop', async () => {
     const { model, consumer, broker } = await setup();
     await consumer.stop(100);

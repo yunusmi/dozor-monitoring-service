@@ -5,7 +5,7 @@
 //  2. past its time (the next slot is due)      -> ack, dropped
 //  3. its result is already written             -> ack (a redelivery or a second copy: nothing runs, nothing is written)
 //  4. its key is claimed by another consumer    -> deferred by the largest delay tier within the claim and the job's deadline (it may
-//                                                  return early and defer again; that consumer writes the result, or it died)
+//                                                  return early and defer again, or up to 1 s after expiresAt and be dropped as stale; that consumer writes the result, or it died)
 //  5. run, write once, ack
 // A run or write that throws releases the claim and is deferred with backoff; after `maxAttempts` it goes to the dead-letter queue.
 // Deferring is a publish to the retry queue of a delay tier (confirmed) followed by the ack of the original. When that publish fails, the
@@ -116,8 +116,9 @@ export class RunConsumer {
       claimed = await this.#o.claims.acquire(job.key, this.#token, runLimitMs + (this.#o.writeTimeoutMs ?? 10_000));
       if (!claimed) {
         const left = await this.#o.claims.remainingMs(job.key);
-        // The largest tier that fits both the claim and the job's own deadline: rounding up could return the copy after expiresAt.
-        // A copy that comes back early finds the claim still held and defers again.
+        // The largest tier that fits both the claim and the job's own deadline: rounding up could return the copy long after expiresAt.
+        // A copy that comes back early finds the claim still held and defers again; because of the 1 s floor it may land up to 1 s after
+        // expiresAt and is then dropped as stale.
         return {
           kind: 'defer',
           reason: 'claimed',
@@ -184,6 +185,8 @@ export class RunConsumer {
             void channel.close().catch(() => undefined);
             return;
           }
+          // After stop() took its in-flight snapshot nothing may start: the broker requeues the message when the channel closes.
+          if (this.#stopping) return;
           this.#track(this.#handle(channel, message, location));
         },
         { noAck: false },

@@ -64,9 +64,9 @@ export const AlertRulesRequest = AlertRules('req');
 export const AlertRulesResponse = AlertRules('res');
 
 /** Alert rules with per-environment overrides */
-export const alertRulesGet = defineEndpoint({ ...NONE, id: 'alertRules.get', method: 'GET', path: '/api/v1/alert-rules', auth: USER, response: AlertRulesResponse, summary: 'Alert rules with per-environment overrides' });
+export const alertRulesGet = defineEndpoint({ ...NONE, id: 'alertRules.get', action: 'view', method: 'GET', path: '/api/v1/alert-rules', auth: USER, response: AlertRulesResponse, summary: 'Alert rules with per-environment overrides' });
 /** Replace the alert rules */
-export const alertRulesPut = defineEndpoint({ ...NONE, id: 'alertRules.put', minRole: 'engineer', method: 'PUT', path: '/api/v1/alert-rules', auth: USER, body: AlertRulesRequest, response: AlertRulesResponse, summary: 'Replace the alert rules' });
+export const alertRulesPut = defineEndpoint({ ...NONE, id: 'alertRules.put', action: 'rules.manage', minRole: 'engineer', method: 'PUT', path: '/api/v1/alert-rules', auth: USER, body: AlertRulesRequest, response: AlertRulesResponse, summary: 'Replace the alert rules' });
 
 export const endpoints = [alertRulesGet, alertRulesPut] as const;
 

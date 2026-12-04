@@ -37,15 +37,15 @@ export const CopyPreviewItem = z.object({
 export const CopyPreview = z.object({ items: list(CopyPreviewItem, 1000) });
 
 /** Environments */
-export const environmentsList = defineEndpoint({ ...NONE, id: 'environments.list', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(Environment, LIMITS.environments), summary: 'Environments' });
+export const environmentsList = defineEndpoint({ ...NONE, id: 'environments.list', action: 'view', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(Environment, LIMITS.environments), summary: 'Environments' });
 
 /** Create an environment */
-export const environmentsCreate = defineEndpoint({ ...NONE, id: 'environments.create', minRole: 'admin', method: 'POST', path: '/api/v1/environments', auth: USER, body: CreateEnvironmentRequest, response: Environment, summary: 'Create an environment' });
+export const environmentsCreate = defineEndpoint({ ...NONE, id: 'environments.create', action: 'environments.create', minRole: 'admin', method: 'POST', path: '/api/v1/environments', auth: USER, body: CreateEnvironmentRequest, response: Environment, summary: 'Create an environment' });
 
 /** Copy an environment with host rewriting; dry_run=true returns the preview */
 export const environmentsCopy = defineEndpoint({
     ...NONE,
-    id: 'environments.copy', minRole: 'admin',
+    id: 'environments.copy', action: 'environments.copy', minRole: 'admin',
     method: 'POST',
     path: '/api/v1/environments/{id}/copy',
     auth: USER,

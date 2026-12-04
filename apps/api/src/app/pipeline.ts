@@ -3,22 +3,25 @@
 //   2. the company of the request: `{org}` of the path, the company of the token, agent or path secret, or the X-Dozor-Org header;
 //   3. ONE transaction with app.org_id (db.tenant), or app.user_id for `minRole: 'user'` (db.user), or a tenant scope of a fresh
 //      company id with app.user_id (`newOrg` routes), or none for public routes (they get request-owned scopes, public-scopes.ts);
-//   4. in it: the member is read (share lock for a change), the role is checked against the action (core), fieldRoles, Idempotency-Key;
-//   5. the handler; an audited endpoint must have recorded audit_log; the answer is checked against the contract and stored for the key;
+//   4. in it: an API token is read again (`Authenticator.reread`) and its scopes checked again, the member is read (share lock for a
+//      change), the role is checked against the action of the descriptor (core; with the environments of the company for a limited
+//      member on a viewing route), fieldRoles, Idempotency-Key;
+//   5. the handler; an audited endpoint must have recorded audit_log; a viewing route of a limited caller must have asked viewScope or
+//      tokenViewScope; the answer is checked against the contract and stored for the key;
 //   6. COMMIT, then the callbacks of `ctx.afterCommit`, then the answer is sent. Any error rolls everything back, also the audit entry
 //      and the key, and drops the callbacks.
 // The answer leaves as a web `Response`: Nest sends its status and headers as they are (they win over @HttpCode), so a `Reply` with
 // another status of the descriptor, and the replay of a stored answer, keep their own status.
 import type { IncomingMessage } from 'node:http';
 import { type CallHandler, type ExecutionContext, Inject, Injectable, type NestInterceptor } from '@nestjs/common';
-import { actionReach } from '@dozor/core/config';
+import { type Action, actionReach } from '@dozor/core/config';
 import { type Endpoint, isUuidShaped, OrgRef, type ResponseSpec } from '@dozor/contracts/common';
-import { type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
-import { loadMember } from '@dozor/database/models/core';
+import { type Scope, type TenantScope, type UserScope, uuidv7 } from '@dozor/database/client';
+import { loadMember, type RowLock } from '@dozor/database/models/core';
 import { from, lastValueFrom, type Observable } from 'rxjs';
-import { checkMember, enforceFieldRoles } from './access.ts';
+import { checkMember, enforceFieldRoles, needsCompanyEnvs, wasViewScoped } from './access.ts';
 import { type AuditActor, AuditRecorder } from './audit.ts';
-import { authRequestOf, type Principal } from './auth.ts';
+import { type Authenticator, authRequestOf, checkTokenScope, type Principal } from './auth.ts';
 import { CommitCallbacks, type Member, Reply, type RequestContext } from './context.ts';
 import { summaryOf } from './error-filter.ts';
 import { ApiError, FoundationError } from './errors.ts';
@@ -29,7 +32,7 @@ import type { Logger } from './logger.ts';
 import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
-import { type ApiDatabase, type ApiModels, CLOCK, type Clock, DATABASE, LOGGER } from './tokens.ts';
+import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, LOGGER } from './tokens.ts';
 
 /**
  * Q-46 (open): how a request on a path without `{org}` names its company. Until it is answered the client sends the id or the slug of
@@ -65,6 +68,8 @@ function actorOf(principal: Principal): AuditActor {
   }
 }
 
+type TokenPrincipal = Extract<Principal, { readonly kind: 'token' }>;
+
 /** The person acting in a company, whose membership decides: a signed-in user or the person of an action token. */
 function personOf(principal: Principal): string | null {
   return principal.kind === 'user' || principal.kind === 'action_token' ? principal.userId : null;
@@ -76,6 +81,47 @@ function readOrgRef(value: unknown): string {
   const parsed = OrgRef.safeParse(value);
   if (!parsed.success) throw new ApiError('validation_failed', 'not a company id or slug', { field: `header.${ORG_HEADER}` });
   return parsed.data;
+}
+
+/** Rows of the rights of the caller are read with a share lock for a change, so they cannot be taken while it runs. */
+const lockOf = (endpoint: Endpoint): RowLock => (endpoint.method === 'GET' ? 'none' : 'share');
+
+/** The existing environments of the company of the scope, in its transaction. */
+async function companyEnvIdsOf(tenant: TenantScope<ApiModels>): Promise<readonly string[]> {
+  const rows = await tenant.models.Environment.findAll({ attributes: ['id'], transaction: tenant.transaction });
+  return rows.map((row) => row.id);
+}
+
+/**
+ * The caller a `shown` or `objects` route must filter for, by `viewScope` (a limited member) or `tokenViewScope` (a limited token);
+ * null when nothing needs filtering. The pipeline refuses the answer when the handler did not ask (`wasViewScoped`).
+ */
+function limitedViewer(action: Action | null, member: Member | null, principal: Principal): object | null {
+  if (action === null) return null;
+  const reach = actionReach(action);
+  if (reach !== 'shown' && reach !== 'objects') return null;
+  if (member !== null) return member.envScope === null ? null : member;
+  if (principal.kind === 'token') return principal.envScope === null ? null : principal;
+  return null;
+}
+
+/**
+ * The scope as the handler sees it: a savepoint that rolls back also drops the `afterCommit` callbacks registered while it ran, so a
+ * handler that catches the failure of a savepoint and commits the rest never announces what was undone.
+ */
+function withCommitSavepoints<S extends Scope<ApiModels>>(scope: S, commits: CommitCallbacks): S {
+  return {
+    ...scope,
+    savepoint: async <T>(fn: () => Promise<T>): Promise<T> => {
+      const mark = commits.mark();
+      try {
+        return await scope.savepoint(fn);
+      } catch (error) {
+        commits.trim(mark);
+        throw error;
+      }
+    },
+  };
 }
 
 /** The answer of the handler against the descriptor: one of its responses, the JSON checked (and stripped) by the contract schema. */
@@ -134,11 +180,17 @@ function toResponse(outcome: Outcome, personal: boolean): Response {
 
 @Injectable()
 export class RequestPipeline implements NestInterceptor {
+  /** The authenticator of API tokens, which may read a token again in the transaction of the request (`reread`). */
+  readonly #tokens: Authenticator | undefined;
+
   constructor(
     @Inject(DATABASE) private readonly database: ApiDatabase,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(LOGGER) private readonly logger: Logger,
-  ) {}
+    @Inject(AUTHENTICATORS) authenticators: readonly Authenticator[],
+  ) {
+    this.#tokens = authenticators.find((authenticator) => authenticator.kind === 'api_token');
+  }
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     return from(this.#run(context, next));
@@ -285,23 +337,31 @@ export class RequestPipeline implements NestInterceptor {
     readonly commits: CommitCallbacks;
     readonly setContext: (context: RequestContext) => void;
   }): Promise<Outcome> {
-    const { route, principal, scope } = call;
+    const { route, scope } = call;
     const { endpoint, action } = route;
     const tenant = scope !== null && 'orgId' in scope ? scope : null;
     const account = scope !== null && !('orgId' in scope) ? scope : null;
+
+    let principal = call.principal;
+    // An API token is read again in this transaction (its creator may have lost rights since the guard read it); the scope check of
+    // the guard is repeated on what is read now. A new object per request either way: `tokenViewScope` marks it.
+    if (tenant !== null && principal.kind === 'token') principal = await this.#rereadToken(tenant, principal, endpoint);
 
     let member: Member | null = null;
     const person = personOf(principal);
     // A new company has no member yet: its creator becomes one in the handler.
     if (tenant !== null && person !== null && !route.newOrg) {
-      const stored = await loadMember(tenant, person, endpoint.method === 'GET' ? 'none' : 'share');
+      const stored = await loadMember(tenant, person, lockOf(endpoint));
       if (stored === null) throw notFound();
       member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
     }
     if (action !== null) {
-      if (member !== null) checkMember(member, action);
-      else if (principal.kind === 'token') {
-        // The scope of the token was checked by the guard; a company-wide action is never for a token limited to environments.
+      if (member !== null) {
+        // A limited member on a viewing route needs one of its environments to still exist: core decides with the real ones.
+        const companyEnvIds = tenant !== null && needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined;
+        checkMember(member, action, companyEnvIds);
+      } else if (principal.kind === 'token') {
+        // A company-wide action is never for a token limited to environments.
         if (principal.envScope !== null && actionReach(action) === 'company') {
           throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
         }
@@ -329,8 +389,8 @@ export class RequestPipeline implements NestInterceptor {
       params: call.input.params,
       query: call.input.query,
       body: call.input.body,
-      tenant,
-      account,
+      tenant: tenant === null ? null : withCommitSavepoints(tenant, call.commits),
+      account: account === null ? null : withCommitSavepoints(account, call.commits),
       member,
       audit,
       scopes: scope === null ? call.scopes : null,
@@ -340,8 +400,24 @@ export class RequestPipeline implements NestInterceptor {
     const value: unknown = await lastValueFrom(call.next.handle(), { defaultValue: undefined });
     const outcome = toOutcome(endpoint, value);
     if (endpoint.audited && audit.count === 0) throw new FoundationError(`${endpoint.id} is audited and recorded no audit entry`);
+    const viewer = limitedViewer(action, member, principal);
+    if (viewer !== null && !wasViewScoped(viewer)) {
+      throw new FoundationError(`${endpoint.id} answered a caller limited to some environments without viewScope or tokenViewScope`);
+    }
     if (idempotent !== null) await idempotent.complete(outcome.status, outcome.json, endpoint.storeResponse);
     return outcome;
+  }
+
+  /** The token of the request read again by its authenticator in the transaction of the request, then checked like the guard did. */
+  async #rereadToken(tenant: TenantScope<ApiModels>, principal: TokenPrincipal, endpoint: Endpoint): Promise<Principal> {
+    const tokens = this.#tokens;
+    if (tokens?.reread === undefined) return { ...principal };
+    const fresh = await tokens.reread(tenant, principal, lockOf(endpoint));
+    if (fresh.kind !== 'token' || fresh.tokenId !== principal.tokenId || fresh.orgId !== tenant.orgId) {
+      throw new FoundationError('reread of an API token gave another principal');
+    }
+    checkTokenScope(endpoint, fresh);
+    return { ...fresh };
   }
 
   #owner(

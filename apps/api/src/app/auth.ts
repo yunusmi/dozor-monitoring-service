@@ -4,12 +4,14 @@
 // A way without an authenticator recognises nothing, so until a module brings it every such endpoint answers 401 (fail closed).
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
-import type { ApiTokenScope, AUDIT_SOURCES, AuthMethod } from '@dozor/contracts/common';
+import type { ApiTokenScope, AUDIT_SOURCES, AuthMethod, Endpoint } from '@dozor/contracts/common';
+import type { TenantScope } from '@dozor/database/client';
+import type { RowLock } from '@dozor/database/models/core';
 import { ApiError, FoundationError } from './errors.ts';
 import type { RateLimiter } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { routeOf } from './route.ts';
-import { AUTHENTICATORS, CLOCK, type Clock, LIMITERS } from './tokens.ts';
+import { type ApiModels, AUTHENTICATORS, CLOCK, type Clock, LIMITERS } from './tokens.ts';
 
 export type Principal =
   | { readonly kind: 'anonymous' }
@@ -52,6 +54,15 @@ export interface Authenticator {
    * (`unauthenticated`, `token_expired`, ...); it never falls through to the next way.
    */
   authenticate(request: AuthRequest, method: AuthMethod): Promise<Principal | null>;
+  /**
+   * Optional, for the `api_token` way: the token of `principal` read again in the transaction of the request (`tenant`), with `lock`
+   * on its rows (`share` for a change, `none` for reading), so that a creator demoted or a token narrowed between the authentication
+   * and the request is seen (T-151). Resolves to the token principal with its CURRENT scopes and environments (already narrowed to
+   * the rights of its creator); a token revoked or expired meanwhile throws an ApiError (`token_invalid`, ...). The pipeline calls it
+   * for every token request of a company, repeats the scope and environment checks on the result and hands it to the handler as
+   * `ctx.principal`.
+   */
+  reread?(tenant: TenantScope<ApiModels>, principal: Principal, lock: RowLock): Promise<Principal>;
 }
 
 /** Which principal each way must produce. */
@@ -106,6 +117,14 @@ export function callerKey(principal: Principal): string | null {
     default:
       return null;
   }
+}
+
+/** The scope check of a token against the `api_token` ways of the descriptor: one of its scopes must be one the endpoint accepts. */
+export function checkTokenScope(endpoint: Endpoint, principal: Principal): void {
+  if (principal.kind !== 'token') throw new FoundationError('not an API token');
+  const scopes: readonly string[] = principal.scopes;
+  const accepted = endpoint.auth.some((method) => method.kind === 'api_token' && method.scopes.some((scope) => scopes.includes(scope)));
+  if (!accepted) throw new ApiError('insufficient_scope', 'the token has no scope for this call');
 }
 
 /** Builds the list of authenticators: one per kind, a second one for the same kind fails the start. */

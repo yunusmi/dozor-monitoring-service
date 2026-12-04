@@ -75,6 +75,8 @@ export class MemoryDb {
   tables: Record<string, Row[]> = {};
   readonly audits: Row[] = [];
   readonly queries: string[] = [];
+  /** The answer of raw statements (`scope.query`): none by default. */
+  onQuery: ((sql: string, values: readonly unknown[]) => Row[]) | null = null;
   now = new Date('2026-12-04T12:00:00.000Z');
 
   constructor(private readonly loaded: readonly string[]) {}
@@ -125,7 +127,10 @@ export class MemoryDb {
       for (const name of ['Membership', 'Environment', 'Service', 'ServiceEnv', 'ServiceDep', 'User', 'AuditLog', 'IdempotencyKey', 'ApiToken', ...this.loaded]) {
         models[name] = this.#model(name, orgId);
       }
-      return { orgId, transaction: { LOCK: { SHARE: 'share', UPDATE: 'update' } }, models, query: () => Promise.resolve([]), savepoint: <T>(fn: () => Promise<T>) => fn() };
+      return { orgId, transaction: { LOCK: { SHARE: 'share', UPDATE: 'update' } }, models, query: (sql: string, values: readonly unknown[] = []) => {
+          this.queries.push(`query ${sql.replace(/\s+/g, ' ').slice(0, 60)}`);
+          return Promise.resolve(this.onQuery?.(sql, values) ?? []);
+        }, savepoint: <T>(fn: () => Promise<T>) => fn() };
     };
     const tenant = async (orgId: string, second: unknown, third?: unknown): Promise<unknown> => {
       const fn = (typeof second === 'function' ? second : third) as (scope: unknown) => Promise<unknown>;

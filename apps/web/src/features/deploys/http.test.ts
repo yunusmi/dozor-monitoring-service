@@ -25,6 +25,13 @@ describe('the HTTP source of K5 against the contract', () => {
     expect(row.version).toBe('1.4.3');
   });
 
+  it('a person marks without deployed_by: the body is still a CreateDeployRequest', async () => {
+    const { api, calls } = fakeApi(DEPLOY);
+    await createHttpServiceOpsSource(api).mark({ serviceId: UUID(3), envId: UUID(2), version: '1.4.3' }, 'key-123456789');
+    expect(calls[0]?.body).toEqual({ service: UUID(3), env: UUID(2), version: '1.4.3' });
+    expect(CreateDeployRequest.safeParse(calls[0]?.body).success).toBe(true);
+  });
+
   it('an unreadable answer is an error', async () => {
     await expect(createHttpServiceOpsSource(fakeApi({ nope: 1 }).api).mark({ serviceId: UUID(3), envId: UUID(2), version: 'v', deployedBy: 'a' }, 'key-123456789')).rejects.toThrow();
   });

@@ -7528,15 +7528,17 @@
         "apps/worker/README.md",
         "apps/worker/src/incidents/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a running worker fires due escalation timers",
         "shutdown stops the timer before the databases close",
         "integration test",
         "src/incidents/README.md: the Not-here line on heartbeat checks is replaced (heartbeat results reach afterResult from the heartbeat sweep since T-191)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main a18bdd5: worker 380/380, tsc 0, lint 0; integration worker + escalation 20/20 on t210; check-diff OK 4 files"
+      ],
+      "review": "round 1 ACCEPT; minors fixed in 7aa0d1a (README scheduler note, spy-based stopped check)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

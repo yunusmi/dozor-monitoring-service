@@ -20,6 +20,7 @@ export const UsageResponse = z.object({
 export const orgsUsage = defineEndpoint({
   ...NONE,
   id: 'orgs.usage',
+  action: 'view',
   method: 'GET',
   path: '/api/v1/orgs/{org}/usage',
   auth: USER,

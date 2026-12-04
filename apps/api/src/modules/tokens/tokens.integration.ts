@@ -211,6 +211,24 @@ describe('locks of a token creation', () => {
   });
 });
 
+describe('lock order of a token request and the removal of its creator', () => {
+  it('the creator removed while the token request waits for the membership: no 40P01, the token loses every right (403)', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    const { token } = await createToken(creator, a, { name: 'creator removed' });
+    let pending: Promise<{ status: number; code: string | undefined }> | undefined;
+    // Like the removal of a member: the membership is locked FOR UPDATE first; the delete then sets api_tokens.created_by to null.
+    await db.tenant(a.orgId, async ({ models, transaction }) => {
+      await models.Membership.findOne({ where: { userId: creator.userId }, transaction, lock: transaction.LOCK.UPDATE });
+      pending = call(api, probePath(a), { method: 'POST', authorization: bearer(token) }).then((answer) => ({ status: answer.status, code: answer.body.error?.code }));
+      // The request is in its transaction by now and waits for the membership (it does not hold the token row).
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await models.Membership.destroy({ where: { userId: creator.userId }, transaction });
+    });
+    expect(await pending).toEqual({ status: 403, code: 'insufficient_scope' });
+  });
+});
+
 describe('the token authenticator (Q-39)', () => {
   it('a fresh token has its scopes; the call is audited as the token from the api source; last_used_at is set', async () => {
     const made = await createToken(admin, a, { scopes: ['deploys:write', 'incidents:read'] });

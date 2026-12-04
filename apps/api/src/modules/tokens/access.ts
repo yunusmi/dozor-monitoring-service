@@ -21,18 +21,35 @@ export interface TokenAccess {
 
 type Scope = Pick<TenantScope<ApiModels>, 'models' | 'transaction'>;
 
-/** The token of this id in the company of the scope with its creator, or null when there is no such token (revoked). */
+const ATTRIBUTES = ['id', 'scopes', 'scopeKind', 'envScope', 'createdBy', 'expiresAt', 'lastUsedAt'] as const;
+
+/**
+ * The token of this id in the company of the scope with its creator, or null when there is no such token (revoked).
+ *
+ * Lock order: the membership of the creator BEFORE the token row. Removing a member locks the membership FOR UPDATE, and
+ * `ON DELETE SET NULL` then updates api_tokens.created_by; a reader that held the token FOR SHARE and waited for the membership
+ * would deadlock with it (40P01). So a locking read finds the creator without a lock, locks the membership, then locks the token
+ * and reads created_by again (it is null when the creator left meanwhile).
+ */
 export async function readTokenAccess(scope: Scope, tokenId: string, lock: RowLock): Promise<TokenAccess | null> {
   const { models, transaction } = scope;
-  const lockOption = lock === 'none' ? {} : { lock: lock === 'share' ? transaction.LOCK.SHARE : transaction.LOCK.UPDATE };
-  const row = await models.ApiToken.findOne({
-    where: { id: tokenId },
-    attributes: ['id', 'scopes', 'scopeKind', 'envScope', 'createdBy', 'expiresAt', 'lastUsedAt'],
-    transaction,
-    ...lockOption,
-  });
+  const find = (locked: boolean) =>
+    models.ApiToken.findOne({
+      where: { id: tokenId },
+      attributes: [...ATTRIBUTES],
+      transaction,
+      ...(locked ? { lock: lock === 'share' ? transaction.LOCK.SHARE : transaction.LOCK.UPDATE } : {}),
+    });
+  let row = await find(false);
   if (row === null) return null;
-  const creator = row.createdBy === null ? null : await loadMember(scope, row.createdBy, lock);
+  let creator = row.createdBy === null ? null : await loadMember(scope, row.createdBy, lock);
+  if (lock !== 'none') {
+    const before = row.createdBy;
+    row = await find(true);
+    if (row === null) return null;
+    // The creator left between the two reads: the membership is gone and created_by is null now.
+    if (row.createdBy !== before) creator = row.createdBy === null ? null : await loadMember(scope, row.createdBy, lock);
+  }
   return {
     tokenId: row.id,
     token: { scopes: [...row.scopes], envScope: toEnvScope(row), expiresAt: row.expiresAt === null ? null : row.expiresAt.getTime() },

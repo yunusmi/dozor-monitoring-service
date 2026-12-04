@@ -60,7 +60,7 @@
 | T-141 | Web checks and postmortem: review minors (found during T-040 and T-083) | frontend | T-040, T-083 | ⚙️ CONFIGURED | review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review |  |
 | T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | ⚙️ CONFIGURED | review ACCEPT (a7384d31d1bdfa1d0); merged 1a0de76; environments 71/71 in review run |  |
 | T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⚙️ CONFIGURED | review ACCEPT (a1fbd2bc1be096006) + follow-ups 68a62b0; merged 1c17425; api 73/73 and build OK on main |  |
-| T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
+| T-144 | Contracts: endpoint descriptor carries the core action (found during T-025) | backend | T-025, T-147, T-151 | ⬜ TODO |  |  |
 | T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025, T-151 | ⬜ TODO |  |  |
 | T-151 | API foundation hooks for realtime (found during T-056): ws adapter, afterCommit, exports, modules check | backend | T-025 | 🟡 IN_PROGRESS |  |  |

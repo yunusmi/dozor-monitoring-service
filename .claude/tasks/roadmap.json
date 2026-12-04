@@ -5231,19 +5231,25 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-025"
+        "T-025",
+        "T-147",
+        "T-151"
       ],
       "owns": [
         "packages/contracts/src/**",
         "apps/api/src/app/route.ts",
-        "apps/api/src/app/access.ts"
+        "apps/api/src/app/access.ts",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/index.ts",
+        "apps/api/src/app/README.md"
       ],
       "status": "TODO",
       "acceptance": [
         "each endpoint descriptor declares its core action",
         "RouteDefinition reads it from the descriptor",
         "the start still fails when the derived role differs from minRole",
-        "existing routes and tests pass"
+        "existing routes and tests pass",
+        "from T-147: index.ts re-exports viewScope and isObjectScoped; README Limited members section describes the objects reach and how handlers filter; the pipeline reads the company environment ids for shown and objects actions of a limited member and passes them to checkMember so the m5 check is central"
       ],
       "evidence": [],
       "review": null,
@@ -5611,7 +5617,8 @@
         "packages/core/src/config/rbac.ts",
         "packages/core/src/config/rbac.test.ts",
         "apps/api/src/app/access.ts",
-        "apps/api/src/app/route.ts"
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/access-objects.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

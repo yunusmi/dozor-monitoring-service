@@ -98,7 +98,7 @@
 | T-182 | Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log | backend | T-169 | ⬜ TODO |  |  |
 | T-183 | Services overview follow-ups (found during the T-032 review): p95 not above latency_max, recent ignores no_data, archived list only restorable | backend | T-032 | ⚙️ CONFIGURED | merged; api vitest 426/426, typecheck 0, lint 0; services integration on t183 12/12 (implementer); check-diff OK 4 files |  |
 | T-184 | Web: incident event reason environment_archived has an i18n text (found during the T-032 review) | frontend | T-032 | ⚙️ CONFIGURED | merged 441f63d; web incidents vitest 59/59, typecheck 0, lint 0; check-diff OK 3 files |  |
-| T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | 🟡 IN_PROGRESS |  |  |
+| T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | 🔍 IN_REVIEW |  |  |
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
 | T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | ⚙️ CONFIGURED | merged; worker vitest 63/63, typecheck 0, lint 0; check-diff OK 2 files |  |
 | T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | 🔍 IN_REVIEW |  |  |

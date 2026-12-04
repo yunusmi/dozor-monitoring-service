@@ -1,6 +1,7 @@
 // Calendar days as plain 'YYYY-MM-DD' strings and integer day numbers (days since 1970-01-01).
 // Civil-date arithmetic is done by hand: no Date objects, so no clock and no local-zone surprises.
 
+import { DAY, floorDiv, MINUTE, mod, wallClockMs } from '../time/index.ts';
 import { invalid, SloError } from './errors.ts';
 
 export type DayKey = string;
@@ -69,26 +70,6 @@ export function firstDayOfMonthIndex(index: number): DayKey {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-01`;
 }
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatterFor(timeZone: string): Intl.DateTimeFormat {
-  let f = formatters.get(timeZone);
-  if (!f) {
-    // throws RangeError on an unknown zone
-    f = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
-    formatters.set(timeZone, f);
-  }
-  return f;
-}
-
 export interface LocalTime {
   readonly day: DayKey;
   readonly hour: number;
@@ -99,11 +80,9 @@ export interface LocalTime {
 /** Local calendar day and time of an instant in an IANA time zone (half-hour and 45-minute offsets included). */
 export function localTime(ms: number, timeZone: string): LocalTime {
   if (!Number.isFinite(ms)) throw invalid('timestamp must be finite');
-  const parts = formatterFor(timeZone).formatToParts(ms);
-  const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
-  const hour = get('hour') % 24;
-  const minute = get('minute');
-  return { day: dayKey(daysFromCivil(get('year'), get('month'), get('day'))), hour, minute, minuteOfDay: hour * 60 + minute };
+  const wall = wallClockMs(ms, timeZone);
+  const minuteOfDay = Math.floor(mod(wall, DAY) / MINUTE);
+  return { day: dayKey(floorDiv(wall, DAY)), hour: Math.floor(minuteOfDay / 60), minute: minuteOfDay % 60, minuteOfDay };
 }
 
 /**

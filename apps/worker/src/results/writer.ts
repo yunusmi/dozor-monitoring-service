@@ -1,16 +1,25 @@
-// The result writer: one result per run key, written in the scope of the company through the view check_results_of_org.
+// The result writer: one result per run key, written in the scope of the company through the view check_results_of_org, and the
+// incident engine in the SAME transaction (T-050): the round of the result, its decision, the incidents, their events and outbox rows
+// commit together with the result or not at all.
 //
 // The hypertable has no unique key (and cannot have a useful one), so a duplicate is refused here: the transaction locks the check's
 // due row (FOR NO KEY UPDATE: writers of the same check wait for each other, the scheduler skips the row for that moment), looks for a
 // result of the same environment, location and round, and inserts only when there is none. A check that was deleted has no due row:
-// its result is dropped.
+// its result is dropped. The same lock makes the last result of a round see every other one, so it decides the round (a writer that
+// did not wait could miss a result committed at the same moment, and the round would wait for its deadline).
+//
+// A conflict of the engine (a row changed by another transaction since it was read) rolls everything back, the result too, and the
+// whole transaction runs again (incidents/conflict.ts).
 import type { AppDatabase } from '@dozor/database/client';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
+import { retryOnConflict } from '../incidents/conflict.ts';
+import { IncidentEngine } from '../incidents/engine.ts';
+import { lockCheckDue, RESULT_LOOKBACK_MS } from '../incidents/store.ts';
 import type { RunJob } from '../jobs/job.ts';
+import type { Logger } from '../logger.ts';
+import { silentLogger } from '../logger.ts';
 import type { RunResult } from '../runner/runner.ts';
 
-/** A copy of the same run is found when its result is younger than this before the slot (clocks of two hosts differ a little). */
-const LOOKBACK_MS = 5 * 60_000;
 const MAX_ERROR = 1000;
 const MAX_LATENCY = 600_000;
 // The table bounds the jsonb text (65536 bytes), which has a space after every colon and comma: at most 1.5 times the compact JSON.
@@ -18,17 +27,31 @@ const MAX_PAYLOAD_BYTES = 40_000;
 
 export type WriteOutcome = 'written' | 'duplicate' | 'gone';
 
-const LOCK_SQL = 'SELECT 1 AS found FROM check_due WHERE org_id = $1 AND check_id = $2 FOR NO KEY UPDATE';
 const EXISTS_SQL = `SELECT 1 AS found FROM check_results_of_org
   WHERE check_id = $1 AND env_id = $2 AND location = $3 AND round_at = $4 AND time >= $5 LIMIT 1`;
+
+export interface WriterOptions {
+  readonly scopeTimeoutMs?: number;
+  /** The incident engine; null only where a test stores results without incidents. Default: the engine with the interim parameters. */
+  readonly engine?: IncidentEngine | null;
+  readonly logger?: Logger;
+  /** Processing clock of the engine (core/incidents `at`). */
+  readonly now?: () => number;
+}
 
 export class ResultWriter {
   readonly #db: AppDatabase<unknown>;
   readonly #scopeTimeoutMs: number;
+  readonly #engine: IncidentEngine | null;
+  readonly #logger: Logger;
+  readonly #now: () => number;
 
-  constructor(db: AppDatabase<unknown>, scopeTimeoutMs = 10_000) {
+  constructor(db: AppDatabase<unknown>, options: WriterOptions = {}) {
     this.#db = db;
-    this.#scopeTimeoutMs = scopeTimeoutMs;
+    this.#scopeTimeoutMs = options.scopeTimeoutMs ?? 10_000;
+    this.#logger = options.logger ?? silentLogger;
+    this.#engine = options.engine === undefined ? new IncidentEngine({ logger: this.#logger }) : options.engine;
+    this.#now = options.now ?? Date.now;
   }
 
   /** True when the run of this job already has its result (a redelivered or repeated job is acknowledged without running). */
@@ -40,20 +63,29 @@ export class ResultWriter {
     );
   }
 
-  /** Writes the result of the run once. `at` is when the run started. */
+  /** Writes the result of the run once, and runs the incident engine on it. `at` is when the run started. */
   async write(job: RunJob, result: RunResult, at: Date): Promise<WriteOutcome> {
     const row = toRow(job, result, at);
-    return this.#db.tenant(job.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }): Promise<WriteOutcome> => {
-      if ((await query(LOCK_SQL, [job.orgId, job.checkId])).length === 0) return 'gone';
-      if ((await query(EXISTS_SQL, existsParams(job))).length > 0) return 'duplicate';
-      await insertResults(query, job.orgId, [row]);
-      return 'written';
-    });
+    return retryOnConflict(
+      () =>
+        this.#db.tenant(job.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }): Promise<WriteOutcome> => {
+          if (!(await lockCheckDue(query, job.orgId, job.checkId))) return 'gone';
+          if ((await query(EXISTS_SQL, existsParams(job))).length > 0) return 'duplicate';
+          await insertResults(query, job.orgId, [row]);
+          await this.#engine?.afterResult(
+            { query, orgId: job.orgId },
+            { checkId: job.checkId, envId: job.envId, roundAt: job.slotAt },
+            this.#now(),
+          );
+          return 'written';
+        }),
+      (conflict, attempt) => this.#logger.info('incident.conflict_retry', { reason: conflict.reason, attempt }),
+    );
   }
 }
 
 function existsParams(job: RunJob): unknown[] {
-  return [job.checkId, job.envId, job.location, new Date(job.slotAt), new Date(job.slotAt - LOOKBACK_MS)];
+  return [job.checkId, job.envId, job.location, new Date(job.slotAt), new Date(job.slotAt - RESULT_LOOKBACK_MS)];
 }
 
 /** The row of a result, bounded to what the table accepts: a runner never makes a job fail for ever on a CHECK constraint. */

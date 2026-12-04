@@ -543,9 +543,9 @@ async function execCheck(ch, fake, diskPaths) {
  * e.g. the Docker data root on another drive).
  */
 export function diskPaths(root, env = process.env) {
-  const extra = String(env.GATE_DISK_PATHS || '').split(pathDelimiter).map((s) => s.trim()).filter(Boolean);
-  return [...new Set([root, tmpdir(), ...extra])];
+  return [...new Set([root, tmpdir(), ...extraDiskPaths(env)])];
 }
+const extraDiskPaths = (env = process.env) => String(env.GATE_DISK_PATHS || '').split(pathDelimiter).map((s) => s.trim()).filter(Boolean);
 
 /** The first path whose disk is below the limit: its reason, else null. */
 export function diskTooLowAny(paths, minMb = minFreeMb(), statfs = statfsSync) {
@@ -592,7 +592,7 @@ export async function runGate(cwd, opts = {}) {
   // Low disk space: stop before the next check instead of filling the disk (builds and test DBs write a lot).
   const results = [];
   const paths = diskPaths(root);
-  for (const p of paths.slice(2)) if (!existsSync(p)) console.error(`gate: GATE_DISK_PATHS entry "${p}" does not exist — its disk is not watched`);
+  for (const p of extraDiskPaths()) if (!existsSync(p)) console.error(`gate: GATE_DISK_PATHS entry "${p}" does not exist — its disk is not watched`);
   let lowDisk = null;
   // Ctrl+C, a CI cancel (SIGTERM) or a closed terminal (SIGHUP) stop the running check AND the gate: the remaining checks
   // are not started, gate.json is written RED and the exit code says which signal (130/143/129).

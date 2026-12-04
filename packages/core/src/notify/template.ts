@@ -451,7 +451,7 @@ function renderNodes(nodes: readonly Node[], ctx: TemplateContext, s: RenderStat
       }
       if (value.escaped.length > room) {
         s.full = true;
-        // the output of a filter is not the raw value: nothing of the value was cut (the render is reported as too large)
+        // the output of a filter is not the raw value: nothing of the value was cut (the render is truncated, and email also reports too_large)
         if (!filtered) report(s, 'template.render.value_cut', n, n.path);
         value = prepare(capCodePoints(value.text, Math.floor(room / MAX_ESCAPED)), s);
       }

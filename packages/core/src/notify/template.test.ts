@@ -293,6 +293,9 @@ describe('the total output is bounded', () => {
       assert.equal(text(render('{{cause}}', { cause: `${ch(0x20, 0x200b)}${mark}1` }, 'push')), `${mark}1`, cp.toString(16));
       assert.equal(isBlank(mark), true, cp.toString(16));
     }
+    // invisible characters after a kept one go too, up to the first visible character
+    assert.equal(text(render('{{cause}}', { cause: `\n${ch(0x200b).repeat(50)}Disk full` }, 'push', { maxValueLength: 20 })), '\nDisk full');
+    assert.equal(text(render('{{cause}}', { cause: '\n\n        <html>' }, 'push')), '\n\n<html>');
     // the blank braille pattern is still removed, and is written as an escape in the source
     assert.equal(text(render('{{cause}}', { cause: '\u2800ALERT' }, 'push')), 'ALERT');
   });
@@ -308,6 +311,16 @@ describe('the total output is bounded', () => {
     assert.deepEqual(cutOf(filtered), []);
     // the raw value that does not fit is still reported
     assert.deepEqual(cutOf(render(`${head}{{cause}}`, { ...base, cause: 'x'.repeat(20) }, 'email', o)), ['template.render.value_cut']);
+  });
+  it('T-130: a filtered value that overflows is truncated and not reported as cut on push and telegram', () => {
+    const fillers = N5_VARIABLES.filter((v) => v !== 'incident.started_at' && v !== 'cause');
+    const base: TemplateContext = Object.fromEntries(fillers.map((v) => [v, 'a'.repeat(MAX_VALUE_SOURCE_LENGTH)]));
+    const head = fillers.map((v) => `{{${v}}}`).join('');
+    for (const channel of ['push', 'telegram'] as const) {
+      const r = render(`${head}{{env.name}}{{service.name}}{{incident.started_at | datetime}}`, { ...base, 'incident.started_at': Date.parse('2026-06-01T23:30Z') }, channel, { limit: big, maxValueLength: big });
+      assert.equal(r.ok && r.truncated, true, channel);
+      assert.deepEqual(problems(r).filter((c) => c === 'template.render.value_cut'), [], channel);
+    }
   });
   it('T-108: invisible leading characters are removed before the cap, so they do not use up maxValueLength', () => {
     const value = `${ch(0x200b)}${ch(0x20).repeat(8)}ALERT`;

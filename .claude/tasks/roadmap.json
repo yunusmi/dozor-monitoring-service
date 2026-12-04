@@ -7961,15 +7961,17 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "both next branches tested",
         "one definition of the backup code bounds",
         "endpoint-table hashes unchanged",
         "tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged main c248c79: contracts 270/270, tsc 0; api 660/660, lint 0, tsc only the known copy.ts error (T-200); auth integration 34/34 on dozor_t225; check-diff OK 5 files"
+      ],
+      "review": "round 1 ACCEPT (minor: me current_password could use LoginPassword)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

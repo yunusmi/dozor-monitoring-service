@@ -104,6 +104,7 @@ describe('audit log', () => {
     expect((await items(`?actor=${admin.userId}`)).sort()).toEqual(['check.create', 'check.update']);
     expect((await items('?object=check')).sort()).toEqual(['check.create', 'check.update']);
     expect(await items(`?object=${objectId}`)).toEqual(['service.update']);
+    expect(await items(`?object=${objectId.toUpperCase()}`)).toEqual(['service.update']);
     expect(await items(`?env=${a.envId}`)).toEqual(['service.update']);
     expect(await items('?object=secret_of_b')).toEqual([]);
     expect(await items(`?to=${encodeURIComponent('2000-01-01T00:00:00Z')}`)).toEqual([]);
@@ -153,6 +154,23 @@ describe('usage', () => {
 });
 
 describe('export', () => {
+  it('one export at a time and a cooldown per company: of two at once one is refused with 429', async () => {
+    api.advance(10 * 60_000);
+    try {
+      const path = `/api/v1/orgs/${a.orgId}/export`;
+      const answers = await Promise.all([call(api, path, { user: owner.userId }), call(api, path, { user: owner.userId })]);
+      expect(answers.map((x) => x.status).sort()).toEqual([200, 429]);
+      const refused = answers.find((x) => x.status === 429);
+      expect(refused?.body.error?.code).toBe('rate_limited');
+      // Right after a finished export: the cooldown of the company.
+      expect((await call(api, path, { user: owner.userId })).status).toBe(429);
+      api.advance(6 * 60_000);
+      expect((await call(api, path, { user: owner.userId })).status).toBe(200);
+    } finally {
+      api.advance(-16 * 60_000);
+    }
+  });
+
   it('owner only (Q-34): admin forbidden', async () => {
     expect((await call(api, `/api/v1/orgs/${a.orgId}/export`, { user: admin.userId })).body.error?.code).toBe('forbidden');
   });
@@ -170,7 +188,11 @@ describe('export', () => {
     expect(everything).not.toMatch(/token_hash|value_enc|heartbeat_token/);
     expect(everything).not.toContain('secret_of_b');
     expect(JSON.parse(files.get('org.json') ?? '{}')).toMatchObject({ id: a.orgId, slug: a.slug });
-    expect(JSON.parse(files.get('api_tokens.json') ?? '[]')).toEqual([expect.objectContaining({ name: 'Export me', scopes: ['deploys:write'] })]);
+    const exportedTokens = JSON.parse(files.get('api_tokens.json') ?? '[]') as Record<string, unknown>[];
+    expect(exportedTokens).toEqual([expect.objectContaining({ name: 'Export me', scopes: ['deploys:write'] })]);
+    expect(exportedTokens[0]).not.toHaveProperty('prefix');
+    expect(files.get('api_tokens.json')).not.toContain('dz_');
+    expect(JSON.parse(files.get('audit_log.json') ?? '[]')).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'service.update', object_id: objectId })]));
     expect(JSON.parse(files.get('secrets.json') ?? '[]')).toEqual([expect.objectContaining({ name: 'db-password', type: 'password' })]);
     expect(JSON.parse(files.get('members.json') ?? '[]')).toHaveLength(4);
     expect(JSON.parse(files.get('manifest.json') ?? '{}')).toMatchObject({ format: 'dozor-export/1', org_id: a.orgId });

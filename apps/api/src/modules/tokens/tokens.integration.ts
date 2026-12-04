@@ -155,6 +155,36 @@ describe('creating, listing and revoking tokens', () => {
   });
 });
 
+describe('at most 500 tokens per company', () => {
+  it('the 501st is refused with limit_reached, also when two requests race for the last place', async () => {
+    const boss = await createPerson(db);
+    const company = await createCompany(db, boss);
+    await db.tenant(company.orgId, ({ models, transaction, orgId }) =>
+      models.ApiToken.bulkCreate(
+        Array.from({ length: 499 }, (_, i) => ({
+          orgId,
+          name: `bulk ${i}`,
+          tokenHash: createHash('sha256').update(`bulk-${orgId}-${i}`).digest(),
+          mask: 'dz_ci_••••••••0000',
+          scopes: ['deploys:write' as const],
+          scopeKind: 'all' as const,
+          envScope: [],
+          createdBy: boss.userId,
+        })),
+        { transaction },
+      ),
+    );
+    const [one, two] = await Promise.all([createToken(boss, company, { name: 'race 1' }), createToken(boss, company, { name: 'race 2' })]);
+    expect([one.status, two.status].sort()).toEqual([201, 409]);
+    const third = await call(api, tokensPath(company), { method: 'POST', user: boss.userId, key: randomUUID(), body: { name: 'x', scopes: ['deploys:write'], env_scope: null, expires_at: null } });
+    expect(third.status).toBe(409);
+    expect(third.body.error?.code).toBe('limit_reached');
+    const count = await db.tenant(company.orgId, ({ models, transaction }) => models.ApiToken.count({ transaction }));
+    expect(count).toBe(500);
+    expect(ApiToken.array().parse((await call(api, tokensPath(company), { user: boss.userId })).body)).toHaveLength(500);
+  });
+});
+
 describe('the token authenticator (Q-39)', () => {
   it('a fresh token has its scopes; the call is audited as the token from the api source; last_used_at is set', async () => {
     const made = await createToken(admin, a, { scopes: ['deploys:write', 'incidents:read'] });

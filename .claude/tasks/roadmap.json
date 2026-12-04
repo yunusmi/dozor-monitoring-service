@@ -4723,7 +4723,7 @@
         "apps/web/src/features/team/team.test.tsx",
         "apps/web/vitest.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
@@ -4852,7 +4852,8 @@
       "status": "IN_PROGRESS",
       "acceptance": [
         "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
-        "test"
+        "test",
+        "incidents.test I1 (open incidents first) waits for the rows (findAllByRole/waitFor) instead of reading them right after the table appears (flake found during T-133)"
       ],
       "evidence": [],
       "review": null,

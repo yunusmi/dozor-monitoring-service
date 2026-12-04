@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -8,6 +8,10 @@ import { StatusView, canManageDomain, canManagePage } from './StatusPage';
 import { domainState } from './domain';
 import { draftFromPage, patchOf, validate } from './draft';
 import { CNAME_TARGET, parsePage, parsePreview, readToggles, writeToggles, type PageRow } from './source';
+
+// The editor re-renders the form and the live preview on every change: alone a test of this file takes up to 3 s, and under the
+// full web suite on a loaded machine one step after a refetch outlasted the default 1 s wait of findBy (T-138). Same assertions, longer wait.
+configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();

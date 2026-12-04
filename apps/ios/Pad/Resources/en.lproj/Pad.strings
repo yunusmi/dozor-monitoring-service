@@ -1,0 +1,7 @@
+/* iPad (M12). English; same keys as ru.lproj. Other strings come from the app's Localizable.strings. */
+
+"pad.empty.title" = "Select an incident";
+"pad.empty.subtitle" = "Open and recent incidents are on the left.";
+"pad.timeline" = "TIMELINE";
+"pad.timeline.empty" = "No events yet.";
+"pad.note.title" = "NOTE";

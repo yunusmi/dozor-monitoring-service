@@ -4,7 +4,7 @@ import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { canMarkDeploy, DeploysView, spanText } from './DeploysPage';
-import { createFakeServiceOpsSource, FAKE_NOW, sampleMetrics, SAMPLE_DEPLOYS } from './fake';
+import { createFakeServiceOpsSource, ENV_PROD, FAKE_NOW, sampleMetrics, SAMPLE_DEPLOYS } from './fake';
 import { P95_LIMIT_MS } from './LatencyChart';
 import type { messages } from './messages';
 import { MetricsView } from './MetricsPage';
@@ -125,7 +125,7 @@ describe('the screen K5', () => {
     fireEvent.change(within(dialog).getByLabelText(/^Версия/), { target: { value: '1.4.3' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
-    expect(source.marked[0]).toMatchObject({ serviceId: 'svc-gateway', envId: 'e-prod', version: '1.4.3' });
+    expect(source.marked[0]).toMatchObject({ serviceId: 'svc-gateway', envId: ENV_PROD, version: '1.4.3' });
     expect(document.querySelector('.dp-notice')?.textContent).toBe('Деплой 1.4.3 отмечен.');
     expect(await screen.findByText('1.4.3')).toBeTruthy();
   });

@@ -31,15 +31,14 @@ const HEAD: Readonly<Record<MessageEvent, string>> = {
   round_invalid: 'Проверка не работает: неверные данные раунда',
 };
 
-/** The fallback title of a message whose subject would be empty. */
-export const FALLBACK_SUBJECT = 'Dozor: уведомление';
+/** The title of a message whose own title is empty once made safe (blank, only control characters). */
+export const FALLBACK_TITLE = 'без названия';
 
-/** The subject: built from fixed words and the title, made safe by core; never empty. */
+/** The subject: fixed words and the title (or the fallback title), made safe by core as a whole; never empty. */
 export function subjectOf(facts: MessageFacts): string {
   const number = facts.incidentNumber === null ? '' : ` #${facts.incidentNumber}`;
-  const subject = safeSubject(`${HEAD[facts.event]}${number}: ${facts.title}`, MAX_SUBJECT_LENGTH);
-  const fallback = safeSubject(facts.title, MAX_SUBJECT_LENGTH);
-  return subject !== '' ? subject : fallback !== '' ? fallback : FALLBACK_SUBJECT;
+  const title = safeSubject(facts.title, MAX_SUBJECT_LENGTH) === '' ? FALLBACK_TITLE : facts.title;
+  return safeSubject(`${HEAD[facts.event]}${number}: ${title}`, MAX_SUBJECT_LENGTH);
 }
 
 /** The context of a template: only the variables of the product list, from the facts. */

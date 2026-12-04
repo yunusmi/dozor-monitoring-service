@@ -94,7 +94,7 @@ export type Message =
 
 /** The message of a row, or null when kind and payload do not fit together. */
 export function readMessage(kind: string, payload: unknown): Message | null {
-  const source = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'source') : undefined;
+  const source: unknown = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'source') : undefined;
   if (kind === 'notify' && source === 'incident') {
     const parsed = IncidentNotifySchema.safeParse(payload);
     return parsed.success ? { kind: 'incident', payload: parsed.data } : null;

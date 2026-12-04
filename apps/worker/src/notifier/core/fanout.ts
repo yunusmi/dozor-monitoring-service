@@ -3,17 +3,16 @@
 // Children carry the parent id and a key unique among its children; a fan-out that runs again (its result was lost) writes only the
 // children that are missing, so a parent never makes two copies of one delivery.
 import { lookupStep, OnCallError, onCallAt, type Recipient, resolveTargets, type Schedule, type Target } from '@dozor/core/oncall';
-import type { AppDatabase } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
 import { type NotifierPolicy, type Plan, planAdminPage, planIncident } from './audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
 import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules } from './load.ts';
 import { SCOPE_TIMEOUT_MS } from './params.ts';
 import { type Audience, type DeliveryChannel, type IncidentNotify, kindOf, type RoundInvalid } from './payload.ts';
-import type { Query } from './rows.ts';
+import type { Query, TenantRunner } from './rows.ts';
 
 export interface FanoutOptions {
-  readonly app: AppDatabase<unknown>;
+  readonly app: TenantRunner;
   readonly logger: Logger;
   readonly policy: NotifierPolicy;
   /** Channels with a sender in this deployment; deliveries to other channels are not written (reported). */

@@ -9,13 +9,12 @@
 // Postgres is the truth: every message is acked, also after an error. A row whose message is gone is claimed again by the relay
 // when its claim or take runs out.
 import { type AttemptOutcome, applyAttempt } from '@dozor/core/notify';
-import type { SystemDatabase } from '@dozor/database/client';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
 import { policyOf, SCOPE_TIMEOUT_MS, TAKE_LEASE_MS } from './params.ts';
 import { type DeliveryChannel, type Message, readMessage } from './payload.ts';
-import { databaseNow, lease, type Query, writeState } from './rows.ts';
+import { databaseNow, lease, type Query, type SystemRunner, writeState } from './rows.ts';
 import { assertNotifierTopology, type Claim, decodeClaim, DELIVER_QUEUE } from './topology.ts';
 
 export type DeliveryOutcome =
@@ -54,7 +53,7 @@ export interface Handlers {
 }
 
 export interface ConsumerOptions {
-  readonly system: SystemDatabase<unknown>;
+  readonly system: SystemRunner;
   readonly broker: Pick<Broker, 'onConnect'>;
   readonly handlers: Handlers;
   readonly logger: Logger;

@@ -6,7 +6,6 @@
 //   unknown   -> the body went out and the answer is missing: the mail may have arrived. Never retried automatically (Q-61: show it,
 //                a person may resend); shown on the incident as a note `delivery_unknown` and logged.
 // The scope of a mailer error is only a hint and decides nothing here (whoever chooses an address must not silence the others).
-import type { AppDatabase } from '@dozor/database/client';
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
@@ -16,10 +15,10 @@ import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate } 
 import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery } from '../core/payload.ts';
 import { emailTexts, type EmailTexts, type MessageFacts } from '../core/render.ts';
-import type { Query } from '../core/rows.ts';
+import type { Query, TenantRunner } from '../core/rows.ts';
 
 export interface EmailOptions {
-  readonly app: AppDatabase<unknown>;
+  readonly app: TenantRunner;
   readonly mailer: Pick<Mailer, 'send'>;
   readonly logger: Logger;
   /** Domain of the Message-IDs (the sending domain of the deployment), e.g. `notify.dozor.example`. */

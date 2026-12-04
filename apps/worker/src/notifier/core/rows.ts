@@ -5,6 +5,16 @@ import type { Row } from '@dozor/database/client';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
 
+/** What the notifier needs of a SystemDatabase (dozor_system): one scope with a query. */
+export interface SystemRunner {
+  system<T>(fn: (scope: { readonly query: Query }) => Promise<T>, options?: { readonly timeoutMs?: number }): Promise<T>;
+}
+
+/** What the notifier needs of an AppDatabase (dozor_app): one scope of a company with a query. */
+export interface TenantRunner {
+  tenant<T>(orgId: string, options: { readonly timeoutMs?: number }, fn: (scope: { readonly query: Query }) => Promise<T>): Promise<T>;
+}
+
 export interface OutboxRow {
   readonly orgId: string;
   readonly id: string;

@@ -8,18 +8,17 @@ import { webhookCanonicalString } from '@dozor/core/notify';
 import { DecryptError, decrypt } from '@dozor/crypto/envelope';
 import { signWebhook, webhookSecretProblem } from '@dozor/crypto/hmac';
 import type { Keyring } from '@dozor/crypto/keyring';
-import { Secret } from '@dozor/crypto/redact';
-import type { AppDatabase } from '@dozor/database/client';
+import type { Secret } from '@dozor/crypto/redact';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { loadChannel, loadIncident } from '../core/load.ts';
 import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery } from '../core/payload.ts';
-import type { Query } from '../core/rows.ts';
+import type { Query, TenantRunner } from '../core/rows.ts';
 import { type HttpOutcome, postJson, type WebhookHttpSettings } from './http.ts';
 
 export interface WebhookOptions {
-  readonly app: AppDatabase<unknown>;
+  readonly app: TenantRunner;
   readonly logger: Logger;
   readonly http: WebhookHttpSettings;
   /** Decrypts secret values (purpose secret-value). */
@@ -34,12 +33,12 @@ export type SecretRead =
   | { readonly status: 'unusable'; readonly reason: string };
 
 /** The reference of a webhook config: `hmac_secret: { secret: <name> }` (contracts WebhookConfig). */
-export function secretName(config: unknown): string | null | 'malformed' {
+export function secretName(config: unknown): { readonly name: string | null } | 'malformed' {
   if (typeof config !== 'object' || config === null) return 'malformed';
   const ref: unknown = Reflect.get(config, 'hmac_secret');
-  if (ref === undefined || ref === null) return null;
+  if (ref === undefined || ref === null) return { name: null };
   const name: unknown = typeof ref === 'object' ? Reflect.get(ref, 'secret') : undefined;
-  return typeof name === 'string' && name.length > 0 && name.length <= 200 ? name : 'malformed';
+  return typeof name === 'string' && name.length > 0 && name.length <= 200 ? { name } : 'malformed';
 }
 
 /** The value of the secret for the environment (its own value, else the common one), checked before use. */
@@ -130,8 +129,9 @@ export class WebhookSender implements MessageHandler {
     if (channel === null || !channel.enabled || channel.type !== 'webhook') return { cancel: 'channel_gone' };
     const url: unknown = typeof channel.config === 'object' && channel.config !== null ? Reflect.get(channel.config, 'url') : undefined;
     if (typeof url !== 'string') return { fail: 'webhook.config_malformed' };
-    const name = secretName(channel.config);
-    if (name === 'malformed') return { fail: 'webhook.config_malformed' };
+    const ref = secretName(channel.config);
+    if (ref === 'malformed') return { fail: 'webhook.config_malformed' };
+    const { name } = ref;
     let secret: Secret<string> | null = null;
     if (name !== null) {
       const read = await readWebhookSecret(query, this.#o.keyring, row.orgId, name, subject.envId);

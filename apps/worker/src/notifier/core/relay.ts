@@ -7,15 +7,14 @@
 // The retry state lives only in Postgres. A publish that fails, a broker that loses the message or a consumer that dies leaves the row
 // claimed: when the claim runs out the row is due again and published again. While the broker is down nothing is claimed.
 import { decideSend } from '@dozor/core/notify';
-import type { SystemDatabase } from '@dozor/database/client';
 import { type Broker, reason } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
 import { CLAIM_LEASE_MS, CLOCK_SKEW_MS, policyOf, RELAY_BATCH, RELAY_TICK_MS, SCOPE_TIMEOUT_MS } from './params.ts';
-import { coreMessage, databaseNow, lease, POLL_SQL, readOutboxRow, setStatus, storeNextRetry } from './rows.ts';
+import { coreMessage, databaseNow, lease, POLL_SQL, readOutboxRow, setStatus, storeNextRetry, type SystemRunner } from './rows.ts';
 import { type Claim, DELIVER_QUEUE, encodeClaim } from './topology.ts';
 
 export interface RelayOptions {
-  readonly system: SystemDatabase<unknown>;
+  readonly system: SystemRunner;
   readonly broker: Pick<Broker, 'publish' | 'connected'>;
   readonly logger: Logger;
   readonly tickMs?: number;

@@ -1,6 +1,5 @@
 // The notifier: the outbox relay and the delivery consumer on the broker of the worker. The composition (worker.ts, config) passes
 // the databases, the broker, the senders this deployment has and the explicit policy of the open questions (Q-21, Q-30).
-import type { AppDatabase, SystemDatabase } from '@dozor/database/client';
 import type { Broker } from '../../amqp/broker.ts';
 import type { Logger } from '../../logger.ts';
 import type { NotifierPolicy } from './audience.ts';
@@ -8,14 +7,15 @@ import { DeliveryConsumer, type MessageHandler } from './consumer.ts';
 import { FanoutHandler } from './fanout.ts';
 import type { DeliveryChannel } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
+import type { SystemRunner, TenantRunner } from './rows.ts';
 
 export type { NotifierPolicy } from './audience.ts';
 export { roundInvalidPayload } from './payload.ts';
 export { normaliseTemplate } from './render.ts';
 
 export interface NotifierDeps {
-  readonly app: AppDatabase<unknown>;
-  readonly system: SystemDatabase<unknown>;
+  readonly app: TenantRunner;
+  readonly system: SystemRunner;
   readonly broker: Pick<Broker, 'onConnect' | 'publish' | 'connected'>;
   readonly logger: Logger;
   readonly policy: NotifierPolicy;

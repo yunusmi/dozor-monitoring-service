@@ -14,8 +14,8 @@ import type {
 // The company of these tests, for the calls that are not about its environments.
 const COMPANY = ['dev', 'stage', 'prod'];
 const canChange = (s: Subject, action: string, change: ObjectChange) => canChangeIn(s, action, change, COMPANY);
-const tokenCanChange = (t: TokenSubject, scope: string, now: number, change: ObjectChange, creator: MemberRecord | null) =>
-  tokenCanChangeIn(t, scope, now, change, COMPANY, creator);
+const tokenCanChange = (t: TokenSubject, scope: string, action: string, now: number, change: ObjectChange, creator: MemberRecord | null) =>
+  tokenCanChangeIn(t, scope, action, now, change, COMPANY, creator);
 const validateInvite = (inviter: Subject, role: string, scope: EnvScope, member: string | null) => validateInviteIn(inviter, role, scope, member, COMPANY);
 const validateMemberUpdate = (actor: Subject, target: MemberRecord, role: string, scope: EnvScope, owners: number) =>
   validateMemberUpdateIn(actor, target, role, scope, owners, COMPANY);
@@ -370,9 +370,10 @@ test('Q-51: seeing a part gives no right to change, and a change needs the envir
   }
 });
 
-// What an action does with the transitions of an object (T-108): `create` and `mark` need a new object, the others one on both sides.
+// What an action does with the transitions of an object (T-108): `create` and `mark` need a new object, the others one on both
+// sides. A test runs a stored check (T-129): it neither creates nor deletes one.
 const FLOW: Record<string, 'any' | 'create' | 'update'> = {
-  'services.manage': 'any', 'checks.manage': 'any', 'checks.test': 'any', 'rules.manage': 'any', 'incidents.create': 'create',
+  'services.manage': 'any', 'checks.manage': 'any', 'checks.test': 'update', 'rules.manage': 'any', 'incidents.create': 'create',
   'incidents.ack': 'update', 'incidents.escalate': 'update', 'incidents.resolve': 'update', 'incidents.note': 'update',
   'postmortems.manage': 'update', 'deploys.mark': 'create',
 };
@@ -589,7 +590,7 @@ test('B1: a list that is not one is refused for create, move, delete and view, f
           ];
           for (const change of changes) {
             assertChange(who, action, change, false, label);
-            assert.equal(tokenCanChange(token, scope, 0, change, who), false, label);
+            assert.equal(tokenCanChange(token, scope, action, 0, change, who), false, label);
             refused++;
           }
           if (property === 'checkEnvIds') continue; // Not asked for by the view.
@@ -648,25 +649,36 @@ test('B1: an incident without a service says so, and nothing else may', () => {
   }
 });
 
+// The four transitions of an object of one kind, in the order of the rows of `TRANSITIONS`.
+const transitions = (kind: ObjectKind): [string, ObjectChange][] => [
+  ['new -> object', { before: 'new', after: IN_DEV[kind] }],
+  ['object -> object', { before: IN_DEV[kind], after: IN_DEV[kind] }],
+  ['object -> deleted', { before: IN_DEV[kind], after: 'deleted' }],
+  ['new -> deleted', { before: 'new', after: 'deleted' }],
+];
+// Written out row by row (independent of `FLOW` above and of the table of the implementation).
+const TRANSITIONS: Record<string, readonly boolean[]> = {
+  'incidents.create': [true, false, false, false], 'deploys.mark': [true, false, false, false],
+  'incidents.ack': [false, true, false, false], 'incidents.escalate': [false, true, false, false], 'incidents.resolve': [false, true, false, false],
+  'incidents.note': [false, true, false, false], 'postmortems.manage': [false, true, false, false],
+  'services.manage': [true, true, true, false], 'checks.manage': [true, true, true, false], 'checks.test': [false, true, false, false], 'rules.manage': [true, true, true, false],
+};
+
 test('T-108: a transition table per action, exactly', () => {
-  const objects: Record<ObjectKind, ChangedObject> = IN_DEV;
-  const sides = (kind: ObjectKind): [string, ObjectChange][] => [
-    ['new -> object', { before: 'new', after: objects[kind] }],
-    ['object -> object', { before: objects[kind], after: objects[kind] }],
-    ['object -> deleted', { before: objects[kind], after: 'deleted' }],
-    ['new -> deleted', { before: 'new', after: 'deleted' }],
-  ];
-  const expected: Record<string, boolean[]> = {
-    'incidents.create': [true, false, false, false], 'deploys.mark': [true, false, false, false],
-    'incidents.ack': [false, true, false, false], 'incidents.escalate': [false, true, false, false], 'incidents.resolve': [false, true, false, false],
-    'incidents.note': [false, true, false, false], 'postmortems.manage': [false, true, false, false],
-    'services.manage': [true, true, true, false], 'checks.manage': [true, true, true, false], 'checks.test': [true, true, true, false], 'rules.manage': [true, true, true, false],
-  };
-  assert.deepEqual(Object.keys(expected).sort(), [...IN_ENVIRONMENTS].sort());
+  assert.deepEqual(Object.keys(TRANSITIONS).sort(), [...IN_ENVIRONMENTS].sort());
   for (const subject of [all('owner'), all('engineer'), limited('engineer', ['dev'])]) {
-    for (const [action, row] of Object.entries(expected)) {
-      sides(KIND_OF[action] as ObjectKind).forEach(([name, change], i) => assert.equal(canChange(subject, action, change), row[i], `${action} ${name}`));
+    for (const [action, row] of Object.entries(TRANSITIONS)) {
+      transitions(KIND_OF[action] as ObjectKind).forEach(([name, change], i) => assert.equal(canChange(subject, action, change), row[i], `${action} ${name}`));
     }
+  }
+});
+
+test('T-129: checks.test runs a stored check: it neither creates one nor deletes one', () => {
+  const stored = check(['dev'], ['dev']);
+  for (const subject of [all('owner'), all('engineer'), limited('engineer', ['dev'])]) {
+    assert.equal(canChange(subject, 'checks.test', { before: stored, after: stored }), true);
+    assert.equal(canChange(subject, 'checks.test', { before: 'new', after: stored }), false);
+    assert.equal(canChange(subject, 'checks.test', { before: stored, after: 'deleted' }), false);
   }
 });
 
@@ -730,7 +742,7 @@ test('B1: an object that was not loaded does not pass for a new or a deleted one
   const token: TokenSubject = { scopes: ['checks:write'], envScope: null, expiresAt: null };
   const odd = [null, undefined, '', 'deleted', 'none', 0, false, {}, []];
   for (const who of EVERYBODY) {
-    const ask = (change: unknown) => [canChange(who, 'checks.manage', change as ObjectChange), tokenCanChange(token, 'checks:write', 0, change as ObjectChange, who)];
+    const ask = (change: unknown) => [canChange(who, 'checks.manage', change as ObjectChange), tokenCanChange(token, 'checks:write', 'checks.manage', 0, change as ObjectChange, who)];
     for (const value of odd) {
       assert.deepEqual(ask({ before: value, after: sound }), [false, false], JSON.stringify(value));
       assert.deepEqual(ask({ before: value, after: 'deleted' }), [false, false], JSON.stringify(value));
@@ -756,8 +768,8 @@ test('B1: the other inputs where a missing value must not widen: scopes, members
     assert.deepEqual(objectView(subject, service(['dev']), COMPANY), HIDDEN);
     assert.deepEqual(visibleEnvironmentIds(subject, COMPANY), []);
     assert.equal(tokenCan(token, 'checks:write', 0, envs('dev'), all('admin')), false);
-    assert.equal(tokenCanChange(token, 'checks:write', 0, change, all('admin')), false);
-    assert.equal(tokenCanChange({ ...token, envScope: null }, 'checks:write', 0, change, subject), false);
+    assert.equal(tokenCanChange(token, 'checks:write', 'checks.manage', 0, change, all('admin')), false);
+    assert.equal(tokenCanChange({ ...token, envScope: null }, 'checks:write', 'checks.manage', 0, change, subject), false);
     assert.deepEqual(validateInvite(all('admin'), 'viewer', envScope, null), ['env_scope_invalid']);
     assert.deepEqual(validateMemberUpdate(all('admin'), all('viewer'), 'viewer', envScope, 1), ['env_scope_invalid']);
     assert.deepEqual(validateTokenGrant(all('admin'), ['metrics:read'], envScope, null, 0), [{ code: 'env_scope_invalid' }]);
@@ -854,7 +866,7 @@ const REFUSED: [
   Accepts<Parameters<typeof canChangeIn>[3], undefined>,
   Accepts<Parameters<typeof canChangeIn>[3], null>,
   Accepts<Parameters<typeof canChangeIn>['length'], 3>,
-  Accepts<Parameters<typeof tokenCanChangeIn>['length'], 5>,
+  Accepts<Parameters<typeof tokenCanChangeIn>['length'], 6>,
   Accepts<Parameters<typeof tokenObjectView>['length'], 5>,
   Accepts<Parameters<typeof validateInviteAcceptance>['length'], 3>,
 ] = [
@@ -918,7 +930,7 @@ test('T2: environments that are new in a change belong to the company, those tha
     for (const subject of [all('owner'), limited('engineer', ['dev'])]) {
       assert.equal(canChangeIn(subject, 'services.manage', { before: service(['dev']), after: service(['dev']) }, company), false, JSON.stringify(company));
     }
-    assert.equal(tokenCanChangeIn({ scopes: ['services:write'], envScope: null, expiresAt: null }, 'services:write', 0, { before: service(['dev']), after: service(['dev']) }, company, all('admin')), false);
+    assert.equal(tokenCanChangeIn({ scopes: ['services:write'], envScope: null, expiresAt: null }, 'services:write', 'services.manage', 0, { before: service(['dev']), after: service(['dev']) }, company, all('admin')), false);
   }
   assert.equal(inCompany(all('owner'), 'services.manage', 'new', service([]), []), true);
   assert.equal(inCompany(limited('engineer', ['dev']), 'services.manage', 'new', service(['dev']), []), false);
@@ -1104,9 +1116,19 @@ test('T4: a token scope is about its own kind of object and about nothing else',
     for (const creator of [all('admin'), limited('admin', ['dev'])]) {
       for (const kind of KINDS) {
         const object = IN_DEV[kind];
-        const own = TOKEN_CHANGES[scope] === kind;
-        assert.equal(tokenCanChange(t, scope, 0, { before: object, after: object }, creator), own, `${scope} ${kind}`);
-        for (const other of KINDS.filter((k) => k !== kind)) assert.equal(tokenCanChange(t, scope, 0, { before: object, after: IN_DEV[other] }, creator), false, `${scope} ${kind} ${other}`);
+        for (const action of IN_ENVIRONMENTS) {
+          // The scope and the action are both about this kind; each change is one the action makes.
+          const own = TOKEN_CHANGES[scope] === kind && KIND_OF[action] === kind;
+          const label = `${scope} ${action} ${kind}`;
+          if (FLOW[action] === 'create') {
+            assert.equal(tokenCanChange(t, scope, action, 0, { before: 'new', after: object }, creator), own, label);
+            continue;
+          }
+          assert.equal(tokenCanChange(t, scope, action, 0, { before: object, after: object }, creator), own, label);
+          for (const other of KINDS.filter((k) => k !== kind)) {
+            assert.equal(tokenCanChange(t, scope, action, 0, { before: object, after: IN_DEV[other] }, creator), false, `${label} ${other}`);
+          }
+        }
         assert.equal(tokenObjectView(t, scope, 0, object as ViewedObject, COMPANY, creator).visible, TOKEN_SHOWS[scope].includes(kind), `${scope} ${kind}`);
       }
       assert.deepEqual(tokenObjectView(t, scope, 0, { kind: 'agent', envIds: ['dev'] } as unknown as ViewedObject, COMPANY, creator), HIDDEN, scope);
@@ -1134,23 +1156,33 @@ test('Q-51: a token sees and changes by the same rules, within the intersection 
     const kind = TOKEN_CHANGES[scope];
     if (kind === null) continue;
     const of = make[kind];
-    const change = (before: readonly string[] | 'none', after: readonly string[] | 'none', who: Creator, token = t, now = 999) =>
-      tokenCanChange(token, scope, now, { before: before === 'none' ? 'new' : of(before), after: after === 'none' ? 'deleted' : of(after) }, who);
-    assert.equal(change(['dev'], ['dev'], creator), true, scope);
-    assert.equal(change('none', ['dev'], creator), true, scope);
-    assert.equal(change(['dev'], 'none', creator), true, scope);
-    for (const [before, after] of [[['dev'], ['dev', 'stage']], [['dev', 'stage'], ['dev']], [['dev'], COMPANY], [COMPANY, ['dev']], [['dev'], []], ['none', 'none'], ['none', ['prod']], ['none', ['stage']]] as const) {
-      assert.equal(change(before, after, creator), false, `${scope} ${JSON.stringify([before, after])}`);
+    type End = readonly string[] | 'none';
+    const sides = (before: End, after: End): ObjectChange => ({ before: before === 'none' ? 'new' : of(before), after: after === 'none' ? 'deleted' : of(after) });
+    // The environments decide, the transition of the action may only take it away (as in `assertChange`).
+    for (const action of IN_ENVIRONMENTS.filter((a) => KIND_OF[a] === kind)) {
+      const label = `${scope} ${action}`;
+      const change = (before: End, after: End, who: Creator, token = t, now = 999) => tokenCanChange(token, scope, action, now, sides(before, after), who);
+      const allowed = (before: End, after: End) => flowOk(action, sides(before, after));
+      assert.equal(change(['dev'], ['dev'], creator), allowed(['dev'], ['dev']), label);
+      assert.equal(change('none', ['dev'], creator), allowed('none', ['dev']), label);
+      assert.equal(change(['dev'], 'none', creator), allowed(['dev'], 'none'), label);
+      for (const [before, after] of [[['dev'], ['dev', 'stage']], [['dev', 'stage'], ['dev']], [['dev'], COMPANY], [COMPANY, ['dev']], [['dev'], []], ['none', 'none'], ['none', ['prod']], ['none', ['stage']]] as const) {
+        assert.equal(change(before, after, creator), false, `${label} ${JSON.stringify([before, after])}`);
+      }
+      assert.equal(change(['dev', 'stage'], ['dev', 'stage'], all('admin')), allowed(['dev'], ['dev']), label);
+      assert.equal(change('none', ['dev', 'stage'], all('admin')), allowed('none', ['dev']), label);
+      assert.equal(change(COMPANY, ['dev'], all('admin'), { ...t, envScope: null }), allowed(['dev'], ['dev']), label);
+      assert.equal(change('none', ['foreign'], all('admin'), { ...t, envScope: null }), false, label);
+      // A change the action does make, so that a refusal below comes from the creator, the time or the scopes.
+      const [before, after]: [End, End] = FLOW[action] === 'create' ? ['none', ['dev']] : [['dev'], ['dev']];
+      assert.equal(change(before, after, creator), true, label);
+      for (const who of [null, undefined as unknown as null, all('ghost'), all('viewer'), limited('owner', ['dev']), limited('engineer', []), limited('engineer', ['prod'])]) assert.equal(change(before, after, who), false, label);
+      for (const now of [1000, NaN, Infinity]) assert.equal(change(before, after, all('admin'), t, now), false, label);
+      assert.equal(change(before, after, all('admin'), others), false, label);
     }
-    assert.equal(change(['dev', 'stage'], ['dev', 'stage'], all('admin')), true, scope);
-    assert.equal(change(COMPANY, ['dev'], all('admin'), { ...t, envScope: null }), true, scope);
-    assert.equal(change('none', ['foreign'], all('admin'), { ...t, envScope: null }), false, scope);
-    for (const who of [null, undefined as unknown as null, all('ghost'), all('viewer'), limited('owner', ['dev']), limited('engineer', []), limited('engineer', ['prod'])]) assert.equal(change(['dev'], ['dev'], who), false, scope);
-    for (const now of [1000, NaN, Infinity]) assert.equal(change(['dev'], ['dev'], all('admin'), t, now), false, scope);
-    assert.equal(change(['dev'], ['dev'], all('admin'), others), false, scope);
   }
   // T1 through a token.
-  const checks = (before: ObjectChange['before'], after: ObjectChange['after']) => tokenCanChange(t, 'checks:write', 0, { before, after }, all('admin'));
+  const checks = (before: ObjectChange['before'], after: ObjectChange['after']) => tokenCanChange(t, 'checks:write', 'checks.manage', 0, { before, after }, all('admin'));
   assert.equal(checks('new', check(['dev'], ['prod'])), false);
   assert.equal(checks(check(['dev'], ['dev']), check(['dev'], ['prod'])), false);
   assert.equal(checks('new', check(['dev'], ['dev'])), true);
@@ -1158,8 +1190,66 @@ test('Q-51: a token sees and changes by the same rules, within the intersection 
   assert.equal(tokenCan(t, 'incidents:read', 0, envs('dev', 'prod'), all('admin')), false);
   for (const scope of ['made:up', '', 'constructor']) {
     assert.deepEqual(tokenObjectView({ ...t, scopes: [scope] }, scope, 0, service(['dev']), COMPANY, all('admin')), HIDDEN);
-    assert.equal(tokenCanChange({ ...t, scopes: [scope] }, scope, 0, { before: 'new', after: service(['dev']) }, all('admin')), false);
+    assert.equal(tokenCanChange({ ...t, scopes: [scope] }, scope, 'services.manage', 0, { before: 'new', after: service(['dev']) }, all('admin')), false);
   }
+});
+
+test('T-129: a token makes only the transitions of the action it is used for, as a person does', () => {
+  const t: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope: null, expiresAt: null };
+  for (const creator of [all('owner'), all('admin'), limited('engineer', ['dev'])]) {
+    for (const scope of TOKEN_SCOPES) {
+      for (const [action, row] of Object.entries(TRANSITIONS)) {
+        const own = TOKEN_CHANGES[scope] === KIND_OF[action];
+        transitions(KIND_OF[action] as ObjectKind).forEach(([name, change], i) => {
+          assert.equal(tokenCanChange(t, scope, action, 0, change, creator), own && row[i], `${scope} ${action} ${name}`);
+        });
+      }
+    }
+  }
+});
+
+test('T-129: an incident token deletes no incident, a deploy token rewrites no deploy', () => {
+  const admin = all('admin');
+  const incidents: TokenSubject = { scopes: ['incidents:write'], envScope: null, expiresAt: null };
+  const stored = incidentOf(['dev'], ['dev']);
+  for (const action of ['incidents.create', 'incidents.ack', 'incidents.escalate', 'incidents.resolve', 'incidents.note', 'postmortems.manage']) {
+    assert.equal(tokenCanChange(incidents, 'incidents:write', action, 0, { before: stored, after: 'deleted' }, admin), false, action);
+    assert.equal(tokenCanChange(incidents, 'incidents:write', action, 0, { before: incident(['dev']), after: 'deleted' }, admin), false, action);
+  }
+  assert.equal(tokenCanChange(incidents, 'incidents:write', 'incidents.create', 0, { before: 'new', after: stored }, admin), true);
+  assert.equal(tokenCanChange(incidents, 'incidents:write', 'incidents.create', 0, { before: stored, after: stored }, admin), false);
+  assert.equal(tokenCanChange(incidents, 'incidents:write', 'incidents.resolve', 0, { before: 'new', after: stored }, admin), false);
+  assert.equal(tokenCanChange(incidents, 'incidents:write', 'incidents.resolve', 0, { before: stored, after: stored }, admin), true);
+  const deploys: TokenSubject = { scopes: ['deploys:write'], envScope: null, expiresAt: null };
+  const marked = deploy(['dev'], ['dev']);
+  assert.equal(tokenCanChange(deploys, 'deploys:write', 'deploys.mark', 0, { before: 'new', after: marked }, admin), true);
+  for (const change of [{ before: marked, after: marked }, { before: marked, after: deploy(['prod'], ['prod']) }, { before: marked, after: 'deleted' }, { before: 'new', after: 'deleted' }] as ObjectChange[]) {
+    assert.equal(tokenCanChange(deploys, 'deploys:write', 'deploys.mark', 0, change, admin), false, JSON.stringify(change));
+  }
+  // A test through a token runs a stored check, as checks.test of a person does.
+  const checks: TokenSubject = { scopes: ['checks:write'], envScope: null, expiresAt: null };
+  const probe = check(['dev'], ['dev']);
+  assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: probe, after: probe }, admin), true);
+  assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: 'new', after: probe }, admin), false);
+  assert.equal(tokenCanChange(checks, 'checks:write', 'checks.test', 0, { before: probe, after: 'deleted' }, admin), false);
+});
+
+test('T-129: deny by default: an action without a row, of another group or not an action at all', () => {
+  const t: TokenSubject = { scopes: [...TOKEN_SCOPES], envScope: null, expiresAt: null };
+  const notActions = ['made.up', '', 'constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf', 'incidents', 'incidents.delete', 'deploys.edit', 'deploys:write', 'checks:write', 'any', 'update', 'create'];
+  const odd = [undefined, null, 0, true, {}, [], ['incidents.ack']] as unknown as string[];
+  let refused = 0;
+  for (const action of [...COMPANY_WIDE, ...SHOWN, ...notActions, ...odd]) {
+    for (const scope of TOKEN_SCOPES) {
+      for (const kind of KINDS) {
+        for (const [name, change] of transitions(kind)) {
+          assert.equal(tokenCanChange(t, scope, action, 0, change, all('owner')), false, `${String(action)} ${scope} ${kind} ${name}`);
+          refused++;
+        }
+      }
+    }
+  }
+  assert.ok(refused > 1000, String(refused));
 });
 
 test('Q-39: tokenRights is the intersection, so the loss can be shown before a member is changed', () => {

@@ -782,6 +782,43 @@ describe('T-115: the session follows every change of the environment set', () =>
     expect(app.app.queryClient.getQueryData(WHOLE)).toBe('whole');
   });
 
+  const COMPANY = '00000000-0000-4000-8000-0000000000a1';
+  const seedCache = (app: Awaited<ReturnType<typeof open>>['app']) => {
+    const staging = ['dozor', COMPANY, E_STAGE, 'incidents', 'list'];
+    const prod = ['dozor', COMPANY, E_PROD, 'incidents', 'list'];
+    const whole = ['dozor', COMPANY, 'all', 'members', 'list'];
+    app.app.queryClient.setQueryData(staging, 'stage');
+    app.app.queryClient.setQueryData(prod, 'prod');
+    app.app.queryClient.setQueryData(whole, 'whole');
+    return { staging, prod, whole };
+  };
+
+  it('another tab archives the environment: the snapshot effect drops exactly its cached queries, nobody called refresh()', async () => {
+    const { app } = await open();
+    const keys = seedCache(app);
+    setSessionEnvironments(app, ['production']);
+    await app.app.services.session.load();
+    expect(app.app.queryClient.getQueryData(keys.staging)).toBeUndefined();
+    expect(app.app.queryClient.getQueryData(keys.prod)).toBe('prod');
+    expect(app.app.queryClient.getQueryData(keys.whole)).toBe('whole');
+  });
+
+  it('a load that supersedes the one of the archive still drops the cache; a restore (same id) then starts clean', async () => {
+    const { app } = await open();
+    const { session } = app.app.services;
+    const keys = seedCache(app);
+    setSessionEnvironments(app, ['production']);
+    // the first load is aborted by the second: the "before/after" of one load would see nothing
+    const first = session.load();
+    const second = session.load();
+    await Promise.all([first, second]);
+    expect(app.app.queryClient.getQueryData(keys.staging)).toBeUndefined();
+    setSessionEnvironments(app, ['production', 'staging']);
+    await session.load();
+    expect(app.app.queryClient.getQueryData(keys.staging)).toBeUndefined();
+    expect(app.app.queryClient.getQueryData(keys.prod)).toBe('prod');
+  });
+
   it('a failed session reload does not fail the write that already happened', async () => {
     const { app } = await open();
     app.fake.state.error = new Error('network');
@@ -793,7 +830,9 @@ describe('T-115: the session follows every change of the environment set', () =>
     expect(await screen.findByText('Окружение «Sandbox» создано')).toBeTruthy();
     expect(envNames(app)).toEqual(['production', 'staging']);
     // the failed probe was reported by the session, not thrown at the user
-    takeUnexpectedErrors();
+    const reported = takeUnexpectedErrors();
+    expect(reported.length).toBeGreaterThan(0);
+    expect(String(reported[0])).toContain('network');
   });
 });
 
@@ -858,9 +897,79 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     expect(await screen.findByText(/Окружение «staging» в архиве/)).toBeTruthy();
   });
 
+  const notFound = (call: string) => (c: string) => (c === call ? new ApiError({ code: 'not_found', status: 404, message: 'x' }) : null);
+
+  it('restore announces the news and ends the busy state while the session reload is still pending', async () => {
+    const app = await openWith(archivedOptions());
+    const before = app.fake.loads;
+    app.fake.state.delayMs = 1500;
+    fireEvent.click(await screen.findByRole('button', { name: 'Восстановить окружение sandbox' }));
+    expect(await screen.findByText('Окружение «sandbox» восстановлено')).toBeTruthy();
+    // the reload was asked for but has not answered yet
+    await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(before); });
+    expect(app.app.services.session.getState().status).toBe('authenticated');
+    expect(screen.queryByRole('button', { name: 'Восстановление…' })).toBeNull();
+    app.fake.state.delayMs = 0;
+  });
+
+  it('rename of an environment that is gone (404 not_found): the list and the session reload, the banner says it may be archived', async () => {
+    const source = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: notFound('rename') });
+    const app = await openWith(source);
+    const lists = source.calls.list;
+    const loads = app.fake.loads;
+    fireEvent.click(screen.getByRole('button', { name: 'Переименовать окружение staging' }));
+    const dialog = await screen.findByRole('dialog');
+    type(field('Название'), 'Stage 2');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить имя' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('Окружения больше нет');
+    expect(alert.textContent).toContain('Возможно, его уже архивировали. Список обновлён: проверьте его.');
+    await waitFor(() => { expect(source.calls.list).toBeGreaterThan(lists); expect(app.fake.loads).toBeGreaterThan(loads); });
+  });
+
+  it('create that answers 404 keeps the generic refusal and reloads nothing', async () => {
+    const source = createFakeEnvironmentsSource(SAMPLE_ENVIRONMENTS, { fail: notFound('create') });
+    const app = await openWith(source);
+    const lists = source.calls.list;
+    const loads = app.fake.loads;
+    fireEvent.click(screen.getByRole('button', { name: 'Новое окружение' }));
+    const dialog = await screen.findByRole('dialog');
+    type(field('Название'), 'Sandbox');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Создать окружение' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('Не получилось сохранить');
+    expect(alert.textContent).not.toContain('архивировали');
+    expect(source.calls.list).toBe(lists);
+    expect(app.fake.loads).toBe(loads);
+  });
+
+  it('copy: a 404 on apply and on the preview both reload and say the environment may be archived', async () => {
+    for (const call of ['copy', 'preview']) {
+      const { app, source } = await open(OWNER, { fail: notFound(call) });
+      const dialog = await openCopy();
+      fillCopy();
+      const lists = source.calls.list;
+      const loads = app.fake.loads;
+      if (call === 'preview') {
+        fireEvent.click(previewButton());
+        await within(dialog).findByText(/Исходного окружения больше нет/);
+      } else {
+        // the preview of this fake passes, only the apply fails
+        fireEvent.click(previewButton());
+        await within(dialog).findByRole('list', { name: PREVIEW_LIST });
+        fireEvent.click(applyButton());
+        const alert = await within(dialog).findByRole('alert');
+        expect(alert.textContent).toContain('Окружения больше нет');
+        expect(alert.textContent).toContain('Возможно, его уже архивировали. Список обновлён: проверьте его.');
+      }
+      await waitFor(() => { expect(source.calls.list).toBeGreaterThan(lists); expect(app.fake.loads).toBeGreaterThan(loads); });
+      cleanup();
+    }
+  });
+
   it('409 idempotency_in_progress is an unknown outcome, not a refusal', () => {
     expect(readServerProblem(new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' }))).toEqual({ kind: 'unknown' });
-    expect(readServerProblem(new ApiError({ code: 'not_found', status: 404, message: 'x' }))).toEqual({ kind: 'gone' });
+    expect(readServerProblem(new ApiError({ code: 'not_found', status: 404, message: 'x' }))).toEqual({ kind: 'gone', notFound: true });
   });
 
   it('the archive lists archived environments with the date until which they can be restored', async () => {
@@ -870,6 +979,8 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     // archived 2026-11-20 + 30 days
     expect(list.textContent).toContain('можно восстановить до');
     expect(list.textContent).toMatch(/20\s+дек/);
+    // the time too: archived 10:00 UTC (the test zone policy decides the hour shown)
+    expect(list.textContent).toMatch(/\d{2}:\d{2}/);
   });
 
   it('restore: the environment returns to the list, the archive empties, the session reloads', async () => {

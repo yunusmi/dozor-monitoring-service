@@ -119,7 +119,13 @@ jobs:
           put vhosts/ci '{}'
           put users/ci_app '{"password":"ci-only-app","tags":""}'
           put permissions/ci/ci_app '{"configure":".*","write":".*","read":".*"}'
+      - name: Test infra/dev/db.sh (fake docker, no containers touched)
+        run: sh infra/dev/db.test.sh
       - run: pnpm install --frozen-lockfile
+      # packages/ui has browser tests (*.browser.test.*): without Chromium they are red. Playwright is a devDependency of
+      # apps/web (no new dependency); the harness of the tests finds the browser in ~/.cache/ms-playwright.
+      - name: Install Chromium for the browser tests of packages/ui
+        run: pnpm --filter @dozor/web exec playwright install --with-deps chromium
       - run: pnpm lint
       - run: pnpm typecheck
       # Serial on purpose: integration tests share the one `dozor` database. A package that must run in parallel

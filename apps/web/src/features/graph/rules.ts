@@ -1,5 +1,5 @@
 import { can } from '@dozor/core/config';
-import { subjectOf, type Actor } from '../agents/rules';
+import { subjectOf, type Actor } from '../../app/public';
 
 /**
  * Confirming or changing a dependency is `services.manage` (engineer, reach `environments`): a limited member must cover the environment

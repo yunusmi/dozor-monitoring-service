@@ -19,6 +19,8 @@ final class OnCallStore: ObservableObject {
     @Published private(set) var loadState: LoadState = .idle
     @Published private(set) var isStale: Bool = false
     @Published private(set) var lastLoadedAt: Date? = nil
+    /// Set when the server refused a swap for the viewer's role (403): the button stays off. `Me` carries no role to know it earlier.
+    @Published private(set) var swapForbidden: Bool = false
 
     let source: DozorSource
     let userID: String
@@ -35,6 +37,10 @@ final class OnCallStore: ObservableObject {
         self.userID = userID
         self.viewerZone = viewerZone
         self.clock = clock
+    }
+
+    func markSwapForbidden() {
+        swapForbidden = true
     }
 
     func setViewerZone(_ zone: TimeZone) {
@@ -90,6 +96,8 @@ final class OnCallStore: ObservableObject {
         guard id != selectedID else { return }
         selectedID = id
         timeline = nil
+        // The new schedule has no timeline yet: show a spinner, never "no shifts".
+        loadState = .loading
         await refresh()
     }
 
@@ -177,8 +185,9 @@ final class SwapViewModel: ObservableObject {
     /// The viewer's own shifts: the slice must lie inside one of them.
     let ownSlots: [OnCallSlot]
     private let keys: ActionKeys
+    private let onForbidden: (() -> Void)?
 
-    init(scheduleID: String, scheduleZone: TimeZone, start: Date, end: Date, source: DozorSource, ownSlots: [OnCallSlot] = [], clock: DozorClock = DozorClock.system, keys: ActionKeys? = nil) {
+    init(scheduleID: String, scheduleZone: TimeZone, start: Date, end: Date, source: DozorSource, ownSlots: [OnCallSlot] = [], clock: DozorClock = DozorClock.system, keys: ActionKeys? = nil, onForbidden: (() -> Void)? = nil) {
         self.scheduleID = scheduleID
         self.scheduleZone = scheduleZone
         self.start = start
@@ -187,6 +196,7 @@ final class SwapViewModel: ObservableObject {
         self.clock = clock
         self.ownSlots = ownSlots
         self.keys = keys ?? ActionKeys()
+        self.onForbidden = onForbidden
     }
 
     var validation: SwapValidation {
@@ -211,6 +221,7 @@ final class SwapViewModel: ObservableObject {
             sendState = .sent
         } catch {
             keys.settle(action, error: error)
+            if (error as? APIError)?.code == "forbidden" { onForbidden?() }
             sendState = .failed((error as? APIError)?.messageKey ?? "error.generic")
         }
     }

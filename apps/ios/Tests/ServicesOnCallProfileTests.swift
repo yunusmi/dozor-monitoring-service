@@ -496,6 +496,25 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertEqual(criticalAgain.last?.onlyOnShift, true)
     }
 
+    func testRuleWithoutStepsIsNotWritable() throws {
+        let rules: UserRules = try JSONDecoder().decode(UserRules.self, from: Data(#"{"rules":[{"severity":"warning","quiet_hours":null,"only_on_shift":false}]}"#.utf8))
+        XCTAssertTrue(rules.rules[0].stepsMissing)
+        XCTAssertFalse(rules.rules[0].isWritable)
+        XCTAssertTrue(NotificationToggles.defaultRule(severity: "critical").isWritable)
+    }
+
+    func testRulesLoadFailureShowsARetryStateThenLoads() async {
+        let fake: FakeDozorSource = FakeDozorSource()
+        let store: ProfileStore = ProfileStore(source: fake, user: user, applyLanguage: { (_: String) in })
+        await fake.setNextErrorAfter(calls: 1, .offline)
+        await store.load()
+        XCTAssertEqual(store.rulesLoadState, .failed("error.offline"))
+        XCTAssertFalse(store.rulesLoaded)
+        await store.load()
+        XCTAssertEqual(store.rulesLoadState, .loaded)
+        XCTAssertTrue(store.rulesLoaded)
+    }
+
     func testTogglesLogic() {
         var rules: [UserRule] = []
         rules = NotificationToggles.setSeverity("critical", on: true, in: rules)

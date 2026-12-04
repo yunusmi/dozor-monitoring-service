@@ -134,6 +134,8 @@ T-101 adds: slider state, escalation countdown (injected clock), offline queue i
   The demo fake serves real names. Once the API exposes the company, set `orgRef` in `AppBootstrap` and nothing else changes.
 - **Silence (M4)** covers the service in ALL environments (a maintenance window has no environment); the button asks first and names the scope and
   the end time, then shows "Приглушено до HH:mm" and stays off. The window (start, end, title) is frozen with its Idempotency-Key, so a retry sends the same body.
+- **Role gap**: `Me` has no role, so the silence and swap buttons are shown to everyone; after the server answers 403 (`forbidden`) the button stays disabled and says so. A client that knows the role up front needs a field on `/me` (T-030).
+- **409 `idempotency_in_progress`** keeps the Idempotency-Key (the first try is still running; a new key would duplicate the window or swap request) and shows "still processing".
 - Demo mode: the fake serves 8 services (gateway failing), 3 environments, one "Backend" schedule (Europe/Moscow, handover Friday 10:00,
   primary and backup layers, the demo user is on call next Friday), 4 people, profile and rules.
 

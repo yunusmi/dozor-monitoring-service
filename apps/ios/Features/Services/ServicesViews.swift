@@ -308,7 +308,7 @@ struct ServiceDetailView: View {
                 Text("service.silence")
             }
             .buttonStyle(DZButtonStyle(kind: .secondary))
-            .disabled(store.silenceState == .running || store.silencedUntil != nil)
+            .disabled(store.silenceState == .running || store.silencedUntil != nil || store.silenceState == .failed("error.forbidden"))
             .confirmationDialog(Text(L10n.format("service.silence.confirm.title", store.service.name)), isPresented: $confirmsSilence, titleVisibility: .visible) {
                 Button("service.silence.confirm.action") {
                     Task { await store.silence() }

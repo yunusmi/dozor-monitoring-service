@@ -250,3 +250,4 @@
 "profile.notif.quiet.none" = "Quiet hours never apply to Critical: turn Warning on to give them something to apply to.";
 "service.truncated" = "Showing the first %ld services: the list is cut.";
 "error.idempotency_in_progress" = "The request is still being processed. Wait and try again.";
+"oncall.noPrimary" = "No primary on call";

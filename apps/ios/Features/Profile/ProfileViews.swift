@@ -89,9 +89,19 @@ struct ProfileView: View {
                 .font(DZFont.kicker)
                 .foregroundColor(DZColor.neutral400)
             if !store.rulesLoaded {
-                Text("profile.notifications.unavailable")
-                    .font(DZFont.bodySmall)
-                    .foregroundColor(DZColor.neutral400)
+                if case .loading = store.rulesLoadState {
+                    ProgressView()
+                } else {
+                    Text(L10n.string(store.rulesLoadError ?? "profile.notifications.unavailable"))
+                        .font(DZFont.bodySmall)
+                        .foregroundColor(DZColor.neutral400)
+                    Button {
+                        Task { await store.load() }
+                    } label: {
+                        Text("incident.retry")
+                    }
+                    .buttonStyle(DZButtonStyle(kind: .secondary))
+                }
             } else {
                 switchRow("profile.notif.critical", "profile.notif.critical.sub", isOn: store.criticalOn) { (on: Bool) in await store.setCritical(on) }
                 switchRow("profile.notif.warning", "profile.notif.warning.sub", isOn: store.warningOn) { (on: Bool) in await store.setWarning(on) }
@@ -232,11 +242,12 @@ struct TimeZonePickerView: View {
                             .font(DZFont.caption)
                             .foregroundColor(DZColor.neutral400)
                         if id == selection {
-                            Image(systemName: "checkmark").foregroundColor(DZColor.accent)
+                            Image(systemName: "checkmark").foregroundColor(DZColor.accent).accessibilityHidden(true)
                         }
                     }
                     .frame(minHeight: DZLayout.minTap)
                 }
+                .accessibilityAddTraits(id == selection ? [.isSelected] : [])
                 .listRowBackground(DZColor.surface)
             }
         }

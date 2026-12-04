@@ -4,12 +4,13 @@ import SwiftUI
 struct DZAvatar: View {
     let initials: String
     var highlighted: Bool = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 32
 
     var body: some View {
         Text(initials)
             .font(DZFont.kicker)
             .foregroundColor(highlighted ? DZColor.accent100 : DZColor.neutral300)
-            .frame(width: 32, height: 32)
+            .frame(width: size, height: size)
             .background(Circle().fill(highlighted ? DZColor.accent700 : DZColor.neutral800))
             .accessibilityHidden(true)
     }
@@ -20,6 +21,7 @@ struct DZAvatar: View {
 struct OnCallView: View {
     @ObservedObject var store: OnCallStore
     @State private var showsSwap: Bool = false
+    @ScaledMetric(relativeTo: .body) private var dayWidth: CGFloat = 56
 
     var body: some View {
         NavigationStack {
@@ -128,7 +130,7 @@ struct OnCallView: View {
                 if let primary: OnCallSlot = now.primary {
                     personRow(primary, role: "oncall.role.primary")
                 } else {
-                    Text("oncall.nobody")
+                    Text(LocalizedStringKey(now.backup == nil ? "oncall.nobody" : "oncall.noPrimary"))
                         .font(DZFont.body)
                         .foregroundColor(DZColor.text)
                     if let reason: String = now.nobodyReason {
@@ -203,6 +205,12 @@ struct OnCallView: View {
                     Text("oncall.swap")
                 }
                 .buttonStyle(DZButtonStyle(kind: .secondary))
+                .disabled(store.swapForbidden)
+                if store.swapForbidden {
+                    Text("error.forbidden")
+                        .font(DZFont.caption)
+                        .foregroundColor(DZColor.accent300)
+                }
             } else {
                 Text("oncall.myShift.none")
                     .font(DZFont.body)
@@ -254,7 +262,7 @@ struct OnCallView: View {
             Text(OnCallFormat.dayCaption(day.dayStart, zone: store.scheduleZone))
                 .font(DZFont.bodySmall)
                 .foregroundColor(DZColor.neutral400)
-                .frame(width: 56, alignment: .leading)
+                .frame(width: dayWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: DZSpace.s3) {
                 if day.slots.isEmpty {
                     Text("oncall.nobody.short")
@@ -304,7 +312,7 @@ struct SwapView: View {
         let now: Date = store.clock.now()
         let start: Date = max(now, shift?.startsAt ?? now)
         let end: Date = shift?.endsAt ?? start.addingTimeInterval(86_400)
-        _model = StateObject(wrappedValue: SwapViewModel(scheduleID: schedule.id, scheduleZone: schedule.zone, start: start, end: end, source: store.source, ownSlots: store.mySlots, clock: store.clock))
+        _model = StateObject(wrappedValue: SwapViewModel(scheduleID: schedule.id, scheduleZone: schedule.zone, start: start, end: end, source: store.source, ownSlots: store.mySlots, clock: store.clock, onForbidden: { [weak store] in store?.markSwapForbidden() }))
         self.candidates = store.swapCandidates
         self.store = store
         _isPresented = isPresented
@@ -398,6 +406,7 @@ struct SwapView: View {
                         Spacer(minLength: 0)
                         Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
                             .foregroundColor(chosen ? DZColor.accent : DZColor.neutral500)
+                            .accessibilityHidden(true)
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, minHeight: DZLayout.minTap, alignment: .leading)
@@ -418,9 +427,9 @@ struct SwapView: View {
                 Task { await model.send() }
             }
         } label: {
-            Text(model.sendState == .sent ? "swap.done" : "swap.send")
+            Text(LocalizedStringKey(model.sendState == .sent ? "swap.done" : "swap.send"))
         }
         .buttonStyle(DZButtonStyle(kind: .primary))
-        .disabled(model.sendState == .sending)
+        .disabled(model.sendState == .sending || store.swapForbidden)
     }
 }

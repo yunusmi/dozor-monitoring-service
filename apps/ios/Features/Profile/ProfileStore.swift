@@ -23,6 +23,12 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var me: Me? = nil
     @Published private(set) var rules: [UserRule] = []
     @Published private(set) var rulesLoaded: Bool = false
+    @Published private(set) var rulesLoadState: LoadState = .idle
+    /// Localization key of the last failed rules load (nil when none).
+    var rulesLoadError: String? {
+        if case .failed(let key) = rulesLoadState { return key }
+        return nil
+    }
     @Published private(set) var loadState: LoadState = .idle
     @Published private(set) var profileSave: SaveState = .idle
     @Published private(set) var rulesSave: SaveState = .idle
@@ -37,6 +43,8 @@ final class ProfileStore: ObservableObject {
     private let onUserChanged: (SessionUser) -> Void
     private let applyLanguage: (String) -> Void
     private var loadGeneration: Int = 0
+    /// Bumped by every rules load and every rules save: a slow answer of an older one is dropped.
+    private var rulesGeneration: Int = 0
     /// Rules removed by a switch, so turning it on again restores their steps.
     private var removedRules: [String: UserRule] = [:]
 
@@ -78,9 +86,20 @@ final class ProfileStore: ObservableObject {
             // The signed-in user (stored with the session) is enough to show the screen.
             loadState = me == nil ? .failed((error as? APIError)?.messageKey ?? "error.generic") : .loaded
         }
-        if let loadedRules: UserRules = try? await source.notificationRules(), mine == loadGeneration, rulesSave != .saving {
-            rules = loadedRules.rules
-            rulesLoaded = true
+        rulesGeneration += 1
+        let rulesMine: Int = rulesGeneration
+        if !rulesLoaded { rulesLoadState = .loading }
+        do {
+            let loadedRules: UserRules = try await source.notificationRules()
+            if rulesMine == rulesGeneration, rulesSave != .saving {
+                rules = loadedRules.rules
+                rulesLoaded = true
+                rulesLoadState = .loaded
+            }
+        } catch {
+            if rulesMine == rulesGeneration, !rulesLoaded {
+                rulesLoadState = .failed((error as? APIError)?.messageKey ?? "error.generic")
+            }
         }
     }
 
@@ -173,6 +192,12 @@ final class ProfileStore: ObservableObject {
     /// The switch moves at once; a refusal puts it back. One save at a time: a second switch waits for the first.
     private func replaceRules(_ next: [UserRule]) async {
         guard rulesSave != .saving, next != rules else { return }
+        // A rule read without its steps cannot be written back (PUT replaces the list): refuse instead of sending an empty list.
+        guard next.allSatisfy({ (rule: UserRule) -> Bool in rule.isWritable }) else {
+            rulesSave = .failed("error.generic")
+            return
+        }
+        rulesGeneration += 1
         rulesHint = nil
         let before: [UserRule] = rules
         rules = next

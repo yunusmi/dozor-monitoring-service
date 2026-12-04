@@ -94,6 +94,10 @@ struct UserRule: Equatable, Sendable {
     var steps: [NotificationStep]
     var quietHours: QuietHours?
     var onlyOnShift: Bool
+    /// True when the server sent the rule without `steps`: such a rule must not be written back as an empty list.
+    var stepsMissing: Bool = false
+
+    var isWritable: Bool { return !stepsMissing && !steps.isEmpty }
 }
 
 extension UserRule: Codable {
@@ -105,11 +109,13 @@ extension UserRule: Codable {
 
     init(from decoder: Decoder) throws {
         let c: KeyedDecodingContainer<CodingKeys> = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedSteps: [NotificationStep]? = try c.decodeIfPresent([NotificationStep].self, forKey: .steps)
         self.init(
             severity: try c.decode(String.self, forKey: .severity),
-            steps: try c.decodeIfPresent([NotificationStep].self, forKey: .steps) ?? [],
+            steps: decodedSteps ?? [],
             quietHours: try c.decodeIfPresent(QuietHours.self, forKey: .quietHours),
-            onlyOnShift: try c.decodeIfPresent(Bool.self, forKey: .onlyOnShift) ?? false
+            onlyOnShift: try c.decodeIfPresent(Bool.self, forKey: .onlyOnShift) ?? false,
+            stepsMissing: decodedSteps == nil
         )
     }
 

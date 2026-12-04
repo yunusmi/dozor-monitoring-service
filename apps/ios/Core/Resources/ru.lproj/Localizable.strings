@@ -250,3 +250,4 @@
 "profile.notif.quiet.none" = "Тихие часы не действуют на Critical: включите Warning, чтобы они к чему-то применялись.";
 "service.truncated" = "Показаны первые %ld сервисов: список обрезан.";
 "error.idempotency_in_progress" = "Запрос ещё выполняется. Подождите и повторите.";
+"oncall.noPrimary" = "Основного дежурного нет";

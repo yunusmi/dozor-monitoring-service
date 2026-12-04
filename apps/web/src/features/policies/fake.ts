@@ -49,7 +49,7 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
       await enter('create');
       if (rows.some((r) => r.name === input.name)) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict' });
       writes.push(input);
-      const row: PolicyRow = { id: `pol-${String(next++)}`, ...input, bindings: [], editable: true };
+      const row: PolicyRow = { id: `pol-${String(next++)}`, version: 1, ...input, bindings: [], editable: true };
       rows = [...rows, row];
       return row;
     },
@@ -59,7 +59,7 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
       if (old === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'not found' });
       if (rows.some((r) => r.id !== id && r.name === input.name)) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict' });
       writes.push(input);
-      const row: PolicyRow = { ...old, ...input };
+      const row: PolicyRow = { ...old, ...input, version: old.version + 1 };
       rows = rows.map((r) => (r.id === id ? row : r));
       return row;
     },
@@ -67,7 +67,7 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
       await enter('simulate');
       const row = rows.find((r) => r.id === id);
       if (row === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'not found' });
-      const plan = buildPlan({ id, version: 0, repeatTimes: row.repeatTimes, levels: row.levels }, startAt, { repeatPauseMin: row.repeatPauseMin });
+      const plan = buildPlan({ id, version: row.version, repeatTimes: row.repeatTimes, levels: row.levels }, startAt, { repeatPauseMin: row.repeatPauseMin });
       return plan.map((s) => ({ at: s.at + (options.skewMs ?? 0), targets: s.targets }));
     },
   };
@@ -77,10 +77,10 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
 /** Demo data: the people and the schedule of the mockup (R2). */
 export const SAMPLE_DIRECTORY: Directory = {
   people: [
-    { id: 'u-anya', name: 'Аня К.' },
-    { id: 'u-igor', name: 'Игорь С.' },
-    { id: 'u-mark', name: 'Марк Л.' },
-    { id: 'u-lena', name: 'Лена В.' },
+    { id: 'u-anya', name: 'Аня К.', role: 'owner' },
+    { id: 'u-igor', name: 'Игорь С.', role: 'admin' },
+    { id: 'u-mark', name: 'Марк Л.', role: 'engineer' },
+    { id: 'u-lena', name: 'Лена В.', role: 'engineer' },
   ],
   channels: [
     { id: 'ch-tg', name: 'Telegram · backend-alerts', type: 'telegram', enabled: true },
@@ -128,6 +128,7 @@ export const SAMPLE_DIRECTORY: Directory = {
 export const SAMPLE_POLICIES: readonly PolicyRow[] = [
   {
     id: 'pol-critical',
+    version: 3,
     name: 'Backend · критичные',
     repeatTimes: 2,
     repeatPauseMin: 15,
@@ -144,6 +145,7 @@ export const SAMPLE_POLICIES: readonly PolicyRow[] = [
   },
   {
     id: 'pol-warning',
+    version: 1,
     name: 'Warning · рабочее время',
     repeatTimes: 0,
     repeatPauseMin: 15,

@@ -78,18 +78,26 @@ export class PublicScopes {
     return result;
   }
 
-  /** After the checks: COMMIT (`ok`) or ROLLBACK. A failed COMMIT is thrown. */
-  async finish(ok: boolean): Promise<void> {
+  /**
+   * After the checks: COMMIT (`ok`) or ROLLBACK. A failed COMMIT is thrown. True when nothing was rolled back: the writing scope
+   * committed, or there was none. False after a rollback, also of a scope whose callback threw and whose error the handler caught
+   * (the pipeline then drops the `afterCommit` callbacks of the request).
+   */
+  async finish(ok: boolean): Promise<boolean> {
     this.#finished = true;
     const pending = this.#pending;
-    if (pending === null) return;
+    if (pending === null) return ok;
     if (ok) {
       pending.release();
-      if (pending.failed()) await pending.done.catch(() => undefined);
-      else await pending.done;
-    } else {
-      pending.abort(new FoundationError('the request failed'));
-      await pending.done.catch(() => undefined);
+      if (pending.failed()) {
+        await pending.done.catch(() => undefined);
+        return false;
+      }
+      await pending.done;
+      return true;
     }
+    pending.abort(new FoundationError('the request failed'));
+    await pending.done.catch(() => undefined);
+    return false;
   }
 }

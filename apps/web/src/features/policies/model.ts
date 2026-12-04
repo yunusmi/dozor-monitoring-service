@@ -20,8 +20,10 @@ import {
 export { MAX_DELAY_MIN, MAX_LEVELS, MAX_REPEAT_PAUSE_MIN, MAX_REPEAT_TIMES, MAX_TARGETS_PER_LEVEL };
 export type { Target };
 
-/** Q-19: the pause before a repeat cycle is per policy, 0..1440 minutes, default 15. */
-export const DEFAULT_REPEAT_PAUSE_MIN = 15;
+import { DEFAULT_REPEAT_PAUSE_MIN, isAdminRole } from './contract';
+
+/** Q-19: the pause before a repeat cycle is per policy, 0..1440 minutes (the default is the contract's). */
+export { DEFAULT_REPEAT_PAUSE_MIN };
 /** The delay a new level gets (the prototype's "5 min"). */
 export const DEFAULT_DELAY_MIN = 5;
 /** The contract's `Name` is 1..120 characters. */
@@ -36,6 +38,8 @@ export interface PolicyBinding {
 /** A saved policy as the screen holds it. `editable: false` = it holds something this client does not understand (a newer server): it is shown, never rewritten. */
 export interface PolicyRow {
   readonly id: string;
+  /** Bumped by the server on every change; an older server does not send it (read as 0). */
+  readonly version: number;
   readonly name: string;
   readonly repeatTimes: number;
   readonly repeatPauseMin: number;
@@ -51,7 +55,8 @@ export interface PolicyWrite {
   readonly levels: readonly { readonly delayMin: number; readonly targets: readonly Target[] }[];
 }
 
-export interface PersonOption { readonly id: string; readonly name: string }
+/** `role`: of the company (owner, admin, engineer, viewer); the admins are the ones paged when nobody is on call. */
+export interface PersonOption { readonly id: string; readonly name: string; readonly role: string }
 export interface ChannelOption { readonly id: string; readonly name: string; readonly type: string; readonly enabled: boolean }
 export interface ScheduleOption {
   readonly id: string;
@@ -172,9 +177,10 @@ export type SimulationResult =
   | { readonly kind: 'invalid' }
   | { readonly kind: 'failed' };
 
-/** Q-40: one person is never primary and reserve at once. Nobody on call is shown as an explicit entry (`skip`): the admins fallback is the server's. */
+/** Q-40: one person is never primary and reserve at once; when nobody is on call the company admins (the owner and the admins) are paged. */
 export function simulationContext(dir: Directory, severity: Severity) {
-  return { schedules: Object.fromEntries(dir.schedules.map((s) => [s.id, s.schedule])), severity, onNobody: 'skip' as const };
+  const admins = dir.people.filter((p) => isAdminRole(p.role)).map((p) => p.id);
+  return { schedules: Object.fromEntries(dir.schedules.map((s) => [s.id, s.schedule])), severity, onNobody: 'notify_admins' as const, admins };
 }
 
 export function runSimulation(draft: PolicyDraft, dir: Directory, startedAt: number, severity: Severity, id = 'new', version = 0): SimulationResult {

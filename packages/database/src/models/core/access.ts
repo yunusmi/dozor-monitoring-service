@@ -105,8 +105,9 @@ export const access: AreaAccess = {
       ),
       { select: ['org_id', 'raw_retention_days', 'aggregate_retention_days'] },
     ),
-    environments: tenant(siud(['org_id', 'id', 'name', 'key', 'oncall_enabled', 'copied_from'], ['name', 'oncall_enabled']), {
-      select: ['org_id', 'id'],
+    // archived_at (Q-65, migration 0002-06): set and cleared by the app, read by the scheduler and the janitor.
+    environments: tenant(siud(['org_id', 'id', 'name', 'key', 'oncall_enabled', 'copied_from'], ['name', 'oncall_enabled', 'archived_at']), {
+      select: ['org_id', 'id', 'archived_at'],
     }),
     memberships: {
       policies: {

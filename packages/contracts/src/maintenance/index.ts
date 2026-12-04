@@ -26,9 +26,9 @@ export const CreateMaintenanceRequest = z
 export const ListMaintenanceQuery = z.strictObject({ ...pageQueryShape, from: Timestamp.optional(), to: Timestamp.optional() });
 
 /** Maintenance windows */
-export const maintenanceList = defineEndpoint({ ...NONE, id: 'maintenance.list', method: 'GET', path: '/api/v1/maintenance', auth: USER, query: ListMaintenanceQuery, response: Page(MaintenanceWindow), summary: 'Maintenance windows' });
+export const maintenanceList = defineEndpoint({ ...NONE, id: 'maintenance.list', action: 'maintenance.view', method: 'GET', path: '/api/v1/maintenance', auth: USER, query: ListMaintenanceQuery, response: Page(MaintenanceWindow), summary: 'Maintenance windows' });
 
 /** Plan a maintenance window */
-export const maintenanceCreate = defineEndpoint({ ...NONE, id: 'maintenance.create', minRole: 'engineer', method: 'POST', path: '/api/v1/maintenance', auth: USER, body: CreateMaintenanceRequest, response: MaintenanceWindow, summary: 'Plan a maintenance window' });
+export const maintenanceCreate = defineEndpoint({ ...NONE, id: 'maintenance.create', action: 'maintenance.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/maintenance', auth: USER, body: CreateMaintenanceRequest, response: MaintenanceWindow, summary: 'Plan a maintenance window' });
 
 export const endpoints = [maintenanceList, maintenanceCreate] as const;

@@ -23,6 +23,6 @@ export const Deploy = z.object({
 });
 
 /** Record a deploy (CI token with deploys:write) */
-export const deploysCreate = defineEndpoint({ ...NONE, id: 'deploys.create', minRole: 'engineer', method: 'POST', path: '/api/v1/deploys', auth: userOrToken('deploys:write'), body: CreateDeployRequest, response: Deploy, summary: 'Record a deploy (CI token with deploys:write)' });
+export const deploysCreate = defineEndpoint({ ...NONE, id: 'deploys.create', action: 'deploys.mark', minRole: 'engineer', method: 'POST', path: '/api/v1/deploys', auth: userOrToken('deploys:write'), body: CreateDeployRequest, response: Deploy, summary: 'Record a deploy (CI token with deploys:write)' });
 
 export const endpoints = [deploysCreate] as const;

@@ -1,5 +1,6 @@
 // An endpoint descriptor: the single source for the API (validation, guards), the web and mobile clients and OpenAPI.
 // The id, method and path keep their literal types, so one import gives a fully typed endpoint.
+import type { Action } from '@dozor/core/config';
 import { z } from 'zod';
 import type { ApiTokenScope, Role } from './primitives.ts';
 
@@ -89,6 +90,13 @@ export interface Endpoint<
   readonly audited: boolean;
   /** The lowest role that may call it (owner > admin > engineer > viewer); null when no user role applies (public, agent, token in the path). */
   readonly minRole: MinRole | null;
+  /**
+   * The action of the rights matrix of @dozor/core/config the endpoint performs. The API derives the role from it and refuses to
+   * start when that role is not `minRole`; for a viewing action it also says whether a member limited to some environments may call
+   * it. null exactly for an endpoint without a company role (`minRole` null or `user`). Every descriptor of @dozor/contracts has it;
+   * it is undefined only for a descriptor made elsewhere (a test) that leaves the action to its route.
+   */
+  readonly action?: Action | null;
   /** Body fields that need a higher role than the endpoint itself (e.g. the custom domain of a status page: admin). */
   readonly fieldRoles: Readonly<Record<string, MinRole>>;
   readonly deprecated: boolean;
@@ -123,6 +131,11 @@ export interface EndpointDef<
   readonly audited?: boolean;
   /** Default: viewer for a user endpoint, null for public, agent, path-token and action-token ones. */
   readonly minRole?: MinRole;
+  /**
+   * The action of @dozor/core/config whose role is `minRole`. Default: null for an endpoint without a company role (`minRole` null
+   * or `user`); an endpoint with a company role names it (a test of the package checks every descriptor).
+   */
+  readonly action?: Action | null;
   readonly fieldRoles?: Readonly<Record<string, MinRole>>;
   readonly deprecated?: boolean;
   readonly summary: string;
@@ -145,6 +158,9 @@ export function defineEndpoint<
     schema: status === 204 ? null : def.response,
     binary: def.binary ?? false,
   };
+  const minRole = def.minRole ?? (def.auth.some((a) => a.kind === 'session' || a.kind === 'bearer') ? 'viewer' : null);
+  // Without a company role there is no action to name; with one, a missing action stays missing (the API refuses such a route).
+  const action = def.action !== undefined ? def.action : minRole === null || minRole === 'user' ? null : undefined;
   return {
     id: def.id,
     method: def.method,
@@ -160,7 +176,8 @@ export function defineEndpoint<
     storeResponse: def.storeResponse ?? idempotent,
     audited: def.audited ?? def.method !== 'GET',
     fieldRoles: def.fieldRoles ?? {},
-    minRole: def.minRole ?? (def.auth.some((a) => a.kind === 'session' || a.kind === 'bearer') ? 'viewer' : null),
+    minRole,
+    ...(action === undefined ? {} : { action }),
     deprecated: def.deprecated ?? false,
     summary: def.summary,
   };

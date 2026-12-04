@@ -43,15 +43,15 @@ export const ChannelTestResult = z.object({ ok: z.boolean(), error: text(1000).n
 const IdParams = z.strictObject({ id: Uuid });
 
 /** Notification channels */
-export const channelsList = defineEndpoint({ ...NONE, id: 'channels.list', method: 'GET', path: '/api/v1/channels', auth: USER, response: list(Channel, 500), summary: 'Notification channels' });
+export const channelsList = defineEndpoint({ ...NONE, id: 'channels.list', action: 'view', method: 'GET', path: '/api/v1/channels', auth: USER, response: list(Channel, 500), summary: 'Notification channels' });
 
 /** Create a channel */
-export const channelsCreate = defineEndpoint({ ...NONE, id: 'channels.create', minRole: 'admin', method: 'POST', path: '/api/v1/channels', auth: USER, body: CreateChannelRequest, response: Channel, summary: 'Create a channel' });
+export const channelsCreate = defineEndpoint({ ...NONE, id: 'channels.create', action: 'integrations.manage', minRole: 'admin', method: 'POST', path: '/api/v1/channels', auth: USER, body: CreateChannelRequest, response: Channel, summary: 'Create a channel' });
 
 /** Change a channel */
-export const channelsUpdate = defineEndpoint({ ...NONE, id: 'channels.update', minRole: 'admin', method: 'PATCH', path: '/api/v1/channels/{id}', auth: USER, params: IdParams, body: UpdateChannelRequest, response: Channel, summary: 'Change a channel' });
+export const channelsUpdate = defineEndpoint({ ...NONE, id: 'channels.update', action: 'integrations.manage', minRole: 'admin', method: 'PATCH', path: '/api/v1/channels/{id}', auth: USER, params: IdParams, body: UpdateChannelRequest, response: Channel, summary: 'Change a channel' });
 
 /** Send a test message */
-export const channelsTest = defineEndpoint({ ...NONE, id: 'channels.test', minRole: 'admin', audited: false, idempotent: false, method: 'POST', path: '/api/v1/channels/{id}/test', auth: USER, params: IdParams, response: ChannelTestResult, status: 200, summary: 'Send a test message' });
+export const channelsTest = defineEndpoint({ ...NONE, id: 'channels.test', action: 'integrations.manage', minRole: 'admin', audited: false, idempotent: false, method: 'POST', path: '/api/v1/channels/{id}/test', auth: USER, params: IdParams, response: ChannelTestResult, status: 200, summary: 'Send a test message' });
 
 export const endpoints = [channelsList, channelsCreate, channelsUpdate, channelsTest] as const;

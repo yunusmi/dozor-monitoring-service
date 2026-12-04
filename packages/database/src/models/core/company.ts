@@ -95,6 +95,8 @@ export function defineEnvironment(sequelize: Sequelize) {
     declare key: string;
     declare oncallEnabled: boolean;
     declare copiedFrom: CreationOptional<string | null>;
+    /** Q-65: archived (hidden, checks stop), restorable for 30 days; then the janitor deletes what belongs to it. */
+    declare archivedAt: CreationOptional<Date | null>;
     declare createdAt: CreationOptional<Date>;
   }
   Environment.init(
@@ -105,6 +107,7 @@ export function defineEnvironment(sequelize: Sequelize) {
       key: text('key'),
       oncallEnabled: { type: DataTypes.BOOLEAN, field: 'oncall_enabled', allowNull: false },
       copiedFrom: uuidOrNull('copied_from'),
+      archivedAt: timeOrNull('archived_at'),
       createdAt: filled('created_at'),
     },
     { sequelize, tableName: 'environments' },

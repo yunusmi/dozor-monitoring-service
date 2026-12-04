@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
-import { ApiError, isAbort, queryKey, useSession, useSessionActions } from '../../app/public';
+import { ApiError, isAbort, keyIsSettled, queryKey, useSession, useSessionActions } from '../../app/public';
 import type { EnvironmentRow, EnvironmentsSource } from './source';
 
 /** `['dozor', org, 'all', 'environments', ...]`: environments belong to the company, not to one environment. */
@@ -70,6 +70,8 @@ const FORBIDDEN_CODES: readonly string[] = ['forbidden', 'env_scope_denied', 'in
 
 /** What a failed write means for the form. The code decides, never the message text. */
 export function readServerProblem(error: unknown): ServerProblem {
+  // an answer that may not be final (5xx, 408, a lost reply, an unreadable 2xx) decides nothing, whatever code it carries
+  if (!keyIsSettled(error)) return { kind: 'unknown' };
   if (error instanceof ApiError) {
     // the first try is still running or its answer is lost: the outcome is unknown, never "not accepted" (T-041 round 2)
     if (error.code === 'idempotency_in_progress') return { kind: 'unknown' };

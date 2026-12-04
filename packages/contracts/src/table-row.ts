@@ -23,7 +23,7 @@ const authText = (a: AuthMethod): string => {
   }
 };
 
-/** One line per endpoint: id, method, path, auth + scopes, every success response, flags, which schemas exist. */
+/** One line per endpoint: id, method, path, auth + scopes, every success response, role and action, flags, which schemas exist. */
 export function tableRow(e: Endpoint): string {
   const responses = e.responses.map((r) => `${r.status}:${r.contentType}${r.binary ? ':bin' : ''}`).join(',');
   const fp = (s: z.ZodType, io: 'input' | 'output'): string => {
@@ -35,6 +35,6 @@ export function tableRow(e: Endpoint): string {
   };
   const flags = `${e.idempotent ? 'I' : '-'}${e.storeResponse ? 'R' : '-'}${e.audited ? 'A' : '-'}`;
   const schemas = `p${fp(e.params, 'input')}q${fp(e.query, 'input')}b${fp(e.body, 'input')} ${e.responses.map((r, i) => `r${r.schema === null ? '-' : fp(i === 0 ? e.response : r.schema, 'output')}`).join('')}`;
-  return `${e.id} ${e.method} ${e.path} auth=${e.auth.map(authText).join('+')} resp=${responses} role=${e.minRole ?? '-'}${Object.entries(e.fieldRoles).map(([f, r]) => ` ${f}:${r}`).join('')} flags=${flags} ${schemas}`;
+  return `${e.id} ${e.method} ${e.path} auth=${e.auth.map(authText).join('+')} resp=${responses} role=${e.minRole ?? '-'}${Object.entries(e.fieldRoles).map(([f, r]) => ` ${f}:${r}`).join('')} action=${e.action === undefined ? '?' : (e.action ?? '-')} flags=${flags} ${schemas}`;
 }
 

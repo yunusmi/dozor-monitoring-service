@@ -1,5 +1,5 @@
-// `@Route(endpoint, { action })`: the only way a handler becomes reachable. The descriptor of @dozor/contracts gives method, path,
-// status, auth, schemas, idempotency and audit; the route adds the action of core/config, from which the role is derived.
+// `@Route(endpoint)`: the only way a handler becomes reachable. The descriptor of @dozor/contracts gives method, path, status, auth,
+// schemas, idempotency, audit and the action of core/config, from which the role is derived (T-144).
 import { applyDecorators, HttpCode, RequestMapping, RequestMethod, type Type } from '@nestjs/common';
 import type { Action } from '@dozor/core/config';
 import type { Endpoint } from '@dozor/contracts/common';
@@ -12,10 +12,16 @@ const CONTROLLERS_KEY = 'controllers';
 
 export interface RouteOptions {
   /**
-   * The action of core/config the route performs; its role must equal `minRole` of the descriptor. `null` exactly for descriptors
-   * without a company role (public, agent, token in the path, `minRole: 'user'`).
+   * Optional, from before T-144: the action of the route is the one of its descriptor (`endpoint.action`). A route that still names
+   * one must name exactly that action, otherwise the API does not start. Only a descriptor without an action (made outside
+   * @dozor/contracts, a test) takes it from here.
+   * The action says which role the route needs (it must equal `minRole` of the descriptor) and whether a member limited to some
+   * environments may call it. An object-scoped action (`services.view`, `checks.view`, `incidents.view`) is the explicit mode
+   * "viewer access, filtered per object by environment": the limited member gets through, and the handler filters with `viewScope`
+   * (lists) and `objectView` (a single object, 404 when not visible). The start refuses it on anything but a viewer-level reading
+   * route (see `checkRouteAccess`).
    */
-  readonly action: Action | null;
+  readonly action?: Action | null;
   /** Open the tenant scope with the acting user as well (`app.user_id`), for handlers that write rows of the account. */
   readonly accountRows?: boolean;
   /**
@@ -28,7 +34,10 @@ export interface RouteOptions {
 
 export interface RouteDefinition {
   readonly endpoint: Endpoint;
+  /** The action of the descriptor (or, for a descriptor without one, the one the route names); null for none. */
   readonly action: Action | null;
+  /** The action the route named itself (`RouteOptions.action`); undefined when it did not. Checked against the descriptor at start. */
+  readonly routeAction?: Action | null;
   readonly accountRows: boolean;
   readonly newOrg: boolean;
 }
@@ -46,8 +55,20 @@ export function expressPath(path: string): string {
   return path.replace(/\{([A-Za-z0-9_]+)\}/g, ':$1');
 }
 
-export function Route(endpoint: Endpoint, options: RouteOptions): MethodDecorator {
-  const definition: RouteDefinition = { endpoint, action: options.action, accountRows: options.accountRows ?? false, newOrg: options.newOrg ?? false };
+/** The route of a descriptor: its action comes from the descriptor; one the route names is kept for the start-up check. */
+export function routeDefinition(endpoint: Endpoint, options: RouteOptions = {}): RouteDefinition {
+  const action = endpoint.action !== undefined ? endpoint.action : (options.action ?? null);
+  return {
+    endpoint,
+    action,
+    ...(options.action === undefined ? {} : { routeAction: options.action }),
+    accountRows: options.accountRows ?? false,
+    newOrg: options.newOrg ?? false,
+  };
+}
+
+export function Route(endpoint: Endpoint, options: RouteOptions = {}): MethodDecorator {
+  const definition = routeDefinition(endpoint, options);
   const remember: MethodDecorator = (_target, _key, descriptor) => {
     Reflect.defineMetadata(ROUTE_KEY, definition, descriptor.value as object);
   };
@@ -86,17 +107,26 @@ export function routesOfModule(moduleClass: Type<unknown>): RouteDefinition[] {
       const route = routeOf(handler);
       if (route !== undefined) routes.push(route);
       else if (Reflect.getMetadata(PATH_KEY, handler) !== undefined) {
-        throw new RouteDefinitionError(`${controller.name}.${name}: a route is declared with @Route(endpoint, { action }) only`);
+        throw new RouteDefinitionError(`${controller.name}.${name}: a route is declared with @Route(endpoint) only`);
       }
     }
   }
   return routes;
 }
 
-/** Start-up check of all routes together: each one well formed, no endpoint twice. */
+/**
+ * Start-up check of all routes together: each one well formed, no endpoint twice. A route that names an action other than the one of
+ * its descriptor fails here, so the descriptor stays the single source (a module written before T-144 may still name the same one).
+ */
 export function checkRoutes(routes: readonly RouteDefinition[]): void {
   const seen = new Set<string>();
   for (const route of routes) {
+    const declared = route.endpoint.action;
+    if (route.routeAction !== undefined && declared !== undefined && route.routeAction !== declared) {
+      throw new RouteDefinitionError(
+        `endpoint ${route.endpoint.id}: the route names the action ${String(route.routeAction)}, the descriptor ${String(declared)}`,
+      );
+    }
     checkRouteAccess(route.endpoint, route.action);
     if (route.newOrg && route.endpoint.minRole !== 'user') throw new RouteDefinitionError(`endpoint ${route.endpoint.id}: newOrg is for minRole user`);
     const key = `${route.endpoint.method} ${route.endpoint.path}`;

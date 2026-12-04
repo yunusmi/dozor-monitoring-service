@@ -12,10 +12,10 @@ export const Template = z.object({
 });
 
 /** Message template of an event for a channel type */
-export const templatesGet = defineEndpoint({ ...NONE, id: 'templates.get', method: 'GET', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, response: Template, summary: 'Message template of an event for a channel type' });
+export const templatesGet = defineEndpoint({ ...NONE, id: 'templates.get', action: 'view', method: 'GET', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, response: Template, summary: 'Message template of an event for a channel type' });
 
 /** Replace a message template */
 // minRole 'admin' of this endpoint is provisional: a product question for the owner (Q-54), not decided here.
-export const templatesPut = defineEndpoint({ ...NONE, id: 'templates.put', minRole: 'admin', method: 'PUT', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, body: PutTemplateRequest, response: Template, summary: 'Replace a message template' });
+export const templatesPut = defineEndpoint({ ...NONE, id: 'templates.put', action: 'integrations.manage', minRole: 'admin', method: 'PUT', path: '/api/v1/templates/{event}/{channel}', auth: USER, params: TemplateParams, body: PutTemplateRequest, response: Template, summary: 'Replace a message template' });
 
 export const endpoints = [templatesGet, templatesPut] as const;

@@ -23,8 +23,11 @@ interface ActionSpec {
  * - `environments`: the object lives in environments. A limited subject must cover ALL of them, before and after.
  * - `shown`: looking at a company-wide object. A limited subject may, whatever its environments are (Q-51), as long as
  *   one of them still exists. Q-57 is open: such an object names services of other environments.
+ * - `objects`: looking at services, checks or incidents, which live in environments (T-147). A limited subject may, as
+ *   long as one of its environments still exists, and sees only what lies in them: a list is filtered by
+ *   `visibleEnvironmentIds`, every object goes through `objectView` (Q-51). Only viewer-level reading actions have it.
  */
-export type ActionReach = 'company' | 'environments' | 'shown';
+export type ActionReach = 'company' | 'environments' | 'shown' | 'objects';
 
 // One entry per row-cell of the matrix in BUSINESS_LOGIC 1, then the answer to Q-34. Anything else is denied.
 const MATRIX = {
@@ -46,7 +49,7 @@ const MATRIX = {
   'incidents.note': { minRole: 'engineer', reach: 'environments' },
   'status_page.manage': { minRole: 'engineer', reach: 'company' },
   // Everything a viewer may open that has no entry of its own. Never for a limited subject: a service, a check and an
-  // incident go through `objectView`, the company-wide objects below have their own actions. Open: who may see members,
+  // incident have the `objects` actions below, the company-wide objects their own. Open: who may see members,
   // integrations and agents without changing them (Q-57); company profile, channels, routes, templates, digest, alert
   // rules and swaps of a limited member (Q-58). Until then none of them is opened to a limited member.
   view: { minRole: 'viewer', reach: 'company' },
@@ -56,6 +59,11 @@ const MATRIX = {
   'status_page.view': { minRole: 'viewer', reach: 'shown' },
   'slo.view': { minRole: 'viewer', reach: 'shown' },
   'maintenance.view': { minRole: 'viewer', reach: 'shown' },
+  // Q-51, T-147: lists and pages of services, checks and incidents (with their results, deploys and notes). A limited
+  // member gets the route; what it shows is filtered per object by `objectView` in the handler.
+  'services.view': { minRole: 'viewer', reach: 'objects' },
+  'checks.view': { minRole: 'viewer', reach: 'objects' },
+  'incidents.view': { minRole: 'viewer', reach: 'objects' },
   // Q-34, owner only
   'org.export': { minRole: 'owner', reach: 'company' },
   'org.mfa_policy': { minRole: 'owner', reach: 'company' },
@@ -119,8 +127,12 @@ export interface Subject {
  * decided by `canChange`, which takes both sides whole. `can` alone is for what has no object yet (showing a button).
  */
 export interface AccessContext {
+  /**
+   * Ignored by `shown` and `objects` actions: for those `can` answers "may open the list or page", never "may see this
+   * object" (that is `objectView`, with the object).
+   */
   readonly envIds?: readonly string[] | 'all';
-  /** The existing environments of the company: needed by `shown` actions of a limited subject, ignored by the others. */
+  /** The existing environments of the company: needed by `shown` and `objects` actions of a limited subject, else ignored. */
   readonly companyEnvIds?: readonly string[];
 }
 
@@ -150,7 +162,8 @@ export function actionReach(action: string): ActionReach | null {
 
 /**
  * Role x action x environments. Company-level actions are never given to a limited scope. Whether a limited subject sees
- * a service, a check or an incident is NOT answered here but by `objectView`.
+ * a service, a check or an incident is NOT answered here but by `objectView`: an `objects` action only says that the
+ * subject may open such a list or page at all.
  */
 export function can(subject: Subject, action: string, ctx: AccessContext = {}): boolean {
   if (!isRole(subject.role) || !isAction(action)) return false;
@@ -161,7 +174,9 @@ export function can(subject: Subject, action: string, ctx: AccessContext = {}): 
   if (scope === null) return true;
   // An owner is never limited: such a record is corrupt and gets nothing.
   if (subject.role === 'owner') return false;
-  if (spec.reach === 'shown') return isIdList(ctx.companyEnvIds) && ctx.companyEnvIds.some((id) => scope.includes(id));
+  if (spec.reach === 'shown' || spec.reach === 'objects') {
+    return isIdList(ctx.companyEnvIds) && ctx.companyEnvIds.some((id) => scope.includes(id));
+  }
   if (spec.reach === 'company') return false;
   return envsInScope(scope, ctx.envIds);
 }
@@ -354,7 +369,7 @@ function sameEnvs(a: Envs, b: Envs): boolean {
  *    place, so that an incident on it can still be closed and an administrator can repair it; it cannot get there.
  * 4. A limited subject covers every environment of both sides, its checks included, and both sides are consistent.
  */
-function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[], flow: Flow = 'any'): boolean {
+function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, companyEnvIds: readonly string[], flow: Flow): boolean {
   if (!isIdList(companyEnvIds)) return false;
   if (!flowAllows(flow, change)) return false;
   const before: Side | 'none' | null = change.before === 'new' ? 'none' : readSide(change.before);
@@ -378,12 +393,13 @@ function changeWithin(scope: EnvScope, kind: ObjectKind, change: ObjectChange, c
 
 /**
  * The transitions an action makes: `create` needs a new object and gives one, `update` an object on both sides, `any` also
- * allows deletion and has no rule. A token is not asked: its scope does not say which action it is used for.
+ * allows deletion and has no rule. A person and a token are asked the same: a token names the action it is used for.
  */
 type Flow = 'any' | 'create' | 'update';
 
 function flowAllows(flow: Flow, change: ObjectChange): boolean {
   if (flow === 'any') return true;
+  if (flow !== 'create' && flow !== 'update') return false;
   const isNew = change.before === 'new';
   return change.after !== 'deleted' && isNew === (flow === 'create');
 }
@@ -404,10 +420,18 @@ const ACTION_KIND: Readonly<Record<EnvironmentAction, ObjectKind>> = {
   'deploys.mark': 'deploy',
 };
 
+// Every action has a row; an action without one is not an environment action and is denied (`isEnvironmentAction`).
 const ACTION_FLOW: Readonly<Record<EnvironmentAction, Flow>> = {
   'services.manage': 'any',
   'checks.manage': 'any',
-  'checks.test': 'any',
+  // POST /checks/test runs an unsaved draft once (T-129 review I1): create-shaped, so the API passes
+  // `{ before: 'new', after: draft }` and every environment of the draft is checked against the company (T2) and its service
+  // (T1). Never the draft on both sides: a `before` makes its environments "known" and skips the company check (a foreign
+  // env_id would run through the agent of another company). A stored `before` and a deletion are refused. The draft is
+  // `{ kind: 'check', envIds: [env_id], serviceEnvIds }`: the stored environments of its service, read from the database in
+  // the company of the request; for a wizard draft whose service does not exist yet, `[env_id]`. A stored check is tested
+  // the same way, as `{ before: 'new', after: stored }` with `envIds: [env_id]`.
+  'checks.test': 'create',
   'rules.manage': 'any',
   'incidents.create': 'create',
   'incidents.ack': 'update',
@@ -418,8 +442,8 @@ const ACTION_FLOW: Readonly<Record<EnvironmentAction, Flow>> = {
   'deploys.mark': 'create',
 };
 
-function isEnvironmentAction(action: string): action is EnvironmentAction {
-  return Object.hasOwn(ACTION_KIND, action);
+function isEnvironmentAction(action: unknown): action is EnvironmentAction {
+  return typeof action === 'string' && Object.hasOwn(ACTION_KIND, action) && Object.hasOwn(ACTION_FLOW, action);
 }
 
 /**
@@ -556,18 +580,29 @@ export function tokenObjectView(
   return viewWithin(rights.envScope, object, companyEnvIds);
 }
 
-/** `canChange` for a token: the same rule within the intersection with its creator, for the object the scope is about. */
+/**
+ * `canChange` for a token: the same rule within the intersection with its creator. `scope` is the scope the route needs,
+ * `action` the action of the matrix the route performs (T-129): the scope must be about the kind of object of the action,
+ * and the change must be one of the transitions of that action (an incident token deletes no incident, a deploy token
+ * rewrites no deploy). An action that is not an environment action of the matrix denies.
+ */
 export function tokenCanChange(
   token: TokenSubject,
   scope: string,
+  action: string,
   now: number,
   change: ObjectChange,
   companyEnvIds: readonly string[],
   creator: MemberRecord | null,
 ): boolean {
+  if (!isEnvironmentAction(action)) return false;
   const rights = activeRights(token, scope, now, creator);
-  const kind = isTokenScope(scope) ? SCOPE_CHANGES[scope] : null;
-  return rights !== null && kind !== null && changeWithin(rights.envScope, kind, change, companyEnvIds);
+  if (rights === null || !isTokenScope(scope)) return false;
+  const kind = SCOPE_CHANGES[scope];
+  // `activeRights` has a creator with a known role. A token never does what its creator may not do in person.
+  if (kind === null || kind !== ACTION_KIND[action] || creator === null || creator === undefined || !isRole(creator.role)) return false;
+  if (RANK[creator.role] < RANK[MATRIX[action].minRole]) return false;
+  return changeWithin(rights.envScope, kind, change, companyEnvIds, ACTION_FLOW[action]);
 }
 
 export type TokenGrantError =

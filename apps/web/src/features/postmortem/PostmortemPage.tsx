@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, isAbort, isApiError, queryKey, useActionKey, useFormat, useSession } from '../../app/public';
 import { Confirm } from './Confirm';
-import { clean, exportFileName, toMarkdown } from './markdown';
+import { clean, clearBlockCache, exportFileName, toMarkdown } from './markdown';
 import { messages } from './messages';
 import { durationText, minutesBetween, mttaText, SECTION_LABEL, statusKey, UUID, type MessageKey } from './present';
 import { isEditable, knownStatus, mayManage, transitions, type KnownStatus } from './rules';
@@ -110,6 +110,8 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  // the memo of parsed texts belongs to one company: drop it when the company changes (a switch or a reset of the session) or the page closes
+  useEffect(() => clearBlockCache, [orgId]);
   useEffect(() => {
     if (focusHeading > 0) heading.current?.focus();
   }, [focusHeading]);

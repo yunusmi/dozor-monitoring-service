@@ -7,6 +7,7 @@ import { createFakeSloSource, FAKE_NOW, SAMPLE_SLOS } from './fake';
 import { buildDetail, rowSliPercent, rowVerdict, sampleRows } from './model';
 import { SloView, canManageSlo } from './SloPage';
 import { parseTarget } from './SloDialog';
+import { mapLimit } from './shared';
 import { parseSeries, parseSlo, type SloSource } from './source';
 
 const ENGINEER: RoleOptions = { role: 'engineer', unrestrictedScope: true };
@@ -294,5 +295,65 @@ describe('edit and markup', () => {
     await mount(createFakeSloSource(evil));
     expect((await screen.findAllByText('<img src=x onerror=alert(1)>Evil')).length).toBeGreaterThan(0);
     expect(document.querySelector('img')).toBeNull();
+  });
+});
+
+describe('mapLimit', () => {
+  const tick = (): Promise<void> => new Promise((r) => { setTimeout(r, 0); });
+
+  it('keeps the order and never runs more than the limit at once', async () => {
+    let live = 0;
+    let peak = 0;
+    const out = await mapLimit([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+      live++; peak = Math.max(peak, live);
+      await tick();
+      live--;
+      return n * 2;
+    });
+    expect(out).toEqual([2, 4, 6, 8, 10, 12, 14]);
+    expect(peak).toBe(3);
+  });
+
+  it('a limit of 0 or below (or NaN) still does the work, one at a time', async () => {
+    for (const limit of [0, -4, Number.NaN]) {
+      let live = 0;
+      let peak = 0;
+      const out = await mapLimit(['a', 'b', 'c'], limit, async (x) => { live++; peak = Math.max(peak, live); await tick(); live--; return x; });
+      expect(out).toEqual(['a', 'b', 'c']);
+      expect(peak).toBe(1);
+    }
+  });
+
+  it('an empty list is an empty answer', async () => {
+    expect(await mapLimit([], 0, () => Promise.resolve(1))).toEqual([]);
+  });
+
+  it('the first failure rejects and no new call is started after it', async () => {
+    const started: number[] = [];
+    await expect(mapLimit([1, 2, 3, 4, 5, 6], 2, async (n) => {
+      started.push(n);
+      await tick();
+      if (n === 1) await tick();
+      if (n === 2) throw new Error('boom');
+      return n;
+    })).rejects.toThrow('boom');
+    await tick(); await tick();
+    // 1 and 2 ran together; 2 failed, 1 finished, and nothing after them was started
+    expect(started).toEqual([1, 2]);
+  });
+
+  it('an abort (the call rejects with AbortError) stops the rest the same way', async () => {
+    const controller = new AbortController();
+    const started: number[] = [];
+    const run = mapLimit([1, 2, 3, 4, 5], 1, async (n) => {
+      started.push(n);
+      await tick();
+      if (controller.signal.aborted) throw new DOMException('aborted', 'AbortError');
+      if (n === 2) controller.abort();
+      return n;
+    });
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    await tick();
+    expect(started).toEqual([1, 2, 3]);
   });
 });

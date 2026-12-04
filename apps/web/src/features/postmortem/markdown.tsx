@@ -13,11 +13,27 @@ type Block = { kind: 'p' | 'h'; text: string } | { kind: 'ul'; items: string[] }
 /** Control, invisible and bidi-spoofing characters (ZWNJ and ZWJ stay: scripts need them). Written as escapes on purpose. */
 const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B\u200E\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/gu;
 
+/** A UTF-16 surrogate without its pair (a cut emoji): it cannot be stored as UTF-8 and is shown as a broken box. Written as escapes. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 export function clean(value: string): string {
-  return value.replace(HIDDEN, '');
+  return value.replace(HIDDEN, '').replace(LONE_SURROGATE, '\uFFFD');
 }
 
 const blockCache = new Map<string, Block[]>();
+
+/**
+ * app/public offers no "session reset / company switch" hook, so the page clears the cache itself when it unmounts or the company
+ * changes (see PostmortemView): text of one company is not kept in memory after the person has left it.
+ */
+export function clearBlockCache(): void {
+  blockCache.clear();
+}
+
+/** The number of memoised texts (tests). */
+export function blockCacheSize(): number {
+  return blockCache.size;
+}
 
 /** Memoised (a section is re-rendered on every keystroke elsewhere); the cache is small and keyed by the text. */
 export function parseBlocks(source: string): Block[] {

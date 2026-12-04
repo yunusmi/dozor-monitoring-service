@@ -38,8 +38,8 @@ export function DeleteDialog({ source, target, onClose, onDone }: DeleteDialogPr
       const next: Failure = inUse === null ? readServerProblem(error) : { kind: 'in-use', ...inUse };
       // it is gone already (another admin, or the first try went through): that is the state we wanted
       if (next.kind === 'gone') {
-        await refresh();
         onDone();
+        await refresh();
         return;
       }
       setProblem(next);

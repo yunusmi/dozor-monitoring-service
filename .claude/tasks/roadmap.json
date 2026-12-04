@@ -6492,16 +6492,20 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/ws/access.ts",
         "apps/api/src/modules/secrets/**",
-        "apps/api/src/modules/slo/**"
+        "apps/api/src/modules/slo/**",
+        "apps/api/src/modules/analytics/**",
+        "packages/database/migrations/0003-04-*",
+        "packages/database/src/models/core/recorded.ts",
+        "apps/worker/src/janitor/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
-        "pipeline companyEnvIdsOf, orgs/data.ts companyEnvIds, tokens.controller, ws/access, slo, analytics, secrets and the env-refs trigger ignore archived environments (a member PATCH, invite, token or agent cannot name only an archived environment)",
+        "tokens.controller, ws/access, slo, analytics and secrets ignore archived environments (a token cannot name only an archived environment)",
         "the accessChanged recheck after an archive drops subscriptions of the archived environment",
-        "the worker does not open incidents in an archived environment",
-        "a janitor removes archived ids from env scopes 30 days after the archive (needs an UPDATE(env_scope) grant migration for invites and api_tokens, database-migration skill)",
-        "widen owns at claim time to the exact files (pipeline.ts, orgs/data.ts, the worker) once their current owners are done",
-        "tests per reader"
+        "a reversible migration 0003-04 grants UPDATE(env_scope) on invites and api_tokens to the role the janitor uses and fixes the env-refs trigger to ignore archived environments; catalog recorded; up/down/up on slot t177 (database-migration skill)",
+        "a janitor module in apps/worker/src/janitor removes archived ids from env scopes 30 days after the archive (one statement per table, idempotent, bounded batch); wiring into worker.ts goes to T-238",
+        "tests per reader",
+        "split: pipeline companyEnvIdsOf, app/access.ts, orgs/data.ts companyEnvIds, checks/deploys access, the worker scheduler and engine, and the janitor wiring are T-238"
       ],
       "evidence": [],
       "review": null,
@@ -7922,7 +7926,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "web sign-in sends remember",
         "the MFA card shows tries left from the header",
@@ -7933,7 +7937,7 @@
         "mobile counterparts listed as follow-ups if not done"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: pairing expiry vs client clock skew (fast clock breaks pairing; slow clock shows 60 min); OAuth next through the real HTTP parser untested (with/without next, MFA, >2048); remember in the login body via HTTP; minor: remember checkbox not disabled while loading, ?tab=open not asserted, fake.ts comment",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -8269,6 +8273,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-238",
+      "title": "Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and deploys access, the worker scheduler does not schedule and the engine does not open incidents in an archived environment, janitor wired into worker.ts",
+      "status": "TODO",
+      "agent": "backend",
+      "deps": [
+        "T-177",
+        "T-158",
+        "T-202",
+        "T-222",
+        "T-210"
+      ],
+      "owns": [
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/access.ts",
+        "apps/api/src/modules/orgs/data.ts",
+        "apps/api/src/modules/checks/access.ts",
+        "apps/api/src/modules/deploys/access.ts",
+        "apps/worker/src/schedule/scheduler.ts",
+        "apps/worker/src/checks/load.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/worker.ts"
+      ],
+      "acceptance": [
+        "every listed reader ignores archived environments with a test each",
+        "the worker neither schedules checks nor opens incidents in an archived environment",
+        "the T-177 janitor runs from worker.ts on the scheduler instance"
+      ]
     }
   ]
 }

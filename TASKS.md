@@ -17,6 +17,7 @@
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
 | T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | ⚙️ CONFIGURED | merged; worker unit 149/149 after merging main, typecheck 0, lint 0; worker integration src/checks on t171 11/11; check-diff OK 31 files |  |
 | T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⚙️ CONFIGURED | merged a3b75cd; api vitest 403/403 (28 files), typecheck 0, lint 0; check-diff OK 9 files; no live broker test (fake amqplib) |  |
+| T-238 | Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and d… | backend | T-177, T-158, T-202, T-222, T-210 | ⬜ TODO |  |  |
 
 ## Phase 1 — Harness and preparation
 
@@ -137,7 +138,7 @@
 | T-221 | Notifier started by the worker (found during T-052): worker.ts and config.ts build the relay, consumers, email and webhook senders; SMTP config, Message-ID domain, webhook schemes/ports/deny list, No… | backend | T-052, T-191, T-210 | ⬜ TODO |  |  |
 | T-222 | Result writer and engine throughput (found during T-194): a 500-check outage (1000 results, 5 writers) opens all incidents in 104 s at ~10 results/s on the dev stand, the warm-up round without openin… | backend | T-194, T-191 | 🟡 IN_PROGRESS |  |  |
 | T-223 | Migration step test compares catalog contents, not line counts (found during T-169): a column-only migration leaves the dump line count unchanged because Postgres keeps dropped-column entries | backend | T-169 | 🟡 IN_PROGRESS |  |  |
-| T-224 | Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code… | frontend | T-162 | 🔍 IN_REVIEW |  |  |
+| T-224 | Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code… | frontend | T-162 | ♻️ CHANGES_REQUESTED |  |  |
 | T-225 | Auth contract follow-ups (found during the T-162 review): tests for the OAuth next branches (mfa_required carries next; a forged cookie with an unsafe next is dropped), BackupCode and LoginPassword m… | backend | T-162 | 🔍 IN_REVIEW |  |  |
 | T-226 | Heartbeat evaluator: an early /fail right after an ok fire is lost (found during the T-191 review round 2): the fallback round_at gridOf(failAt) equals the ok round at L when the /fail comes within 3… | backend | T-191 | 🟡 IN_PROGRESS |  |  |
 | T-227 | Done inside T-200 (same owns): Main api typecheck: services/copy.ts calls writeValue without notAfter (found after merging T-169): copying an environment must carry the source value's not_after | backend | T-169, T-200 | ⬜ TODO |  |  |

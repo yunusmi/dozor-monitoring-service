@@ -1,16 +1,18 @@
 // The secrets endpoints over HTTP against the real database of a slot (vitest.integration.config.ts here).
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { Secret } from '@dozor/contracts/secrets';
-import { decrypt } from '@dozor/crypto/envelope';
+import { decrypt, encrypt } from '@dozor/crypto/envelope';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { Secret as Hidden } from '@dozor/crypto/redact';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAuthority } from '../../../../../packages/checkers/src/data-shared/testing/pki.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import type { JsonObject } from '@dozor/database/models/core';
 import { createApi } from '../../app/bootstrap.ts';
-import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import type { TenantScope } from '@dozor/database/client';
+import type { ApiDatabase, ApiModels, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as secrets } from './module.ts';
 
@@ -335,5 +337,89 @@ describe('concurrency and logs', () => {
   it('no value sent in this run reached a log line', () => {
     const text = logged.join('\n');
     for (const value of ['pass-1', 'tok-prod', 'monitor:', 'nocolon', 'pasted', 'BEGIN']) expect(text).not.toContain(value);
+  });
+});
+
+/** Holds a row lock in a transaction of its own until `release`; resolves once the lock is taken. */
+async function holding(orgId: string, lock: (scope: TenantScope<ApiModels>) => Promise<unknown>): Promise<{ release: () => void; done: Promise<void> }> {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let taken: () => void = () => undefined;
+  const isTaken = new Promise<void>((resolve) => {
+    taken = resolve;
+  });
+  const done = db.tenant(orgId, async (scope) => {
+    await lock(scope);
+    taken();
+    await gate;
+  });
+  await isTaken;
+  return { release, done };
+}
+
+const pause = (ms: number): Promise<'waiting'> => new Promise((resolve) => setTimeout(() => resolve('waiting'), ms));
+
+describe('review round 1', () => {
+  it('the cap of 1000 secrets holds for two creations at once (lock on the company row)', async () => {
+    const boss = await createPerson(db);
+    const c = await createCompany(db, boss);
+    await db.tenant(c.orgId, ({ models, transaction, orgId }) =>
+      models.Secret.bulkCreate(Array.from({ length: 999 }, (_, i) => ({ orgId, name: `seed-${String(i)}`, type: 'token' as const })), { transaction }),
+    );
+    // The company row is held while both requests queue on it: without the lock both would count 999 and both would be created.
+    const held = await holding(c.orgId, ({ models, transaction, orgId }) => models.Org.findOne({ where: { id: orgId }, transaction, lock: transaction.LOCK.NO_KEY_UPDATE }));
+    const both = Promise.all([
+      create({ name: 'last-1', type: 'token', values: [{ env_id: null, value: 'v' }] }, { user: boss, company: c }),
+      create({ name: 'last-2', type: 'token', values: [{ env_id: null, value: 'v' }] }, { user: boss, company: c }),
+    ]);
+    expect(await Promise.race([both.then(() => 'done' as const), pause(500)])).toBe('waiting');
+    held.release();
+    await held.done;
+    const answers = await both;
+    expect(answers.map((answer) => answer.status).sort()).toEqual([201, 409]);
+    expect(answers.find((answer) => answer.status === 409)?.body.error?.code).toBe('limit_reached');
+    expect(await db.tenant(c.orgId, ({ models, transaction }) => models.Secret.count({ transaction }))).toBe(1000);
+  });
+
+  it('a PATCH waits for another writer of the secret (FOR NO KEY UPDATE) and then applies', async () => {
+    const id = Secret.parse((await create({ name: 'waits', type: 'token', values: [{ env_id: null, value: 'one' }] })).body).id;
+    const held = await holding(a.orgId, ({ models, transaction }) => models.Secret.findOne({ where: { id }, transaction, lock: transaction.LOCK.NO_KEY_UPDATE }));
+    const rotation = patch(id, { values: [{ env_id: null, value: 'two' }] });
+    expect(await Promise.race([rotation.then(() => 'done' as const), pause(500)])).toBe('waiting');
+    held.release();
+    await held.done;
+    expect((await rotation).status).toBe(200);
+    expect((await storedValues(a, id)).get(null)).toBe('two');
+  });
+
+  it('a rename checks the values that stay against the header uses of the new name', async () => {
+    const id = Secret.parse((await create({ name: 'renamable', type: 'token', values: [{ env_id: null, value: 'two\nlines' }] })).body).id;
+    await addCheck(a, 'http', { method: 'GET', path: '/live', headers: [{ k: 'X-Auth-Token', secret: 'renamed-target' }], expect: { status: 200 } });
+    const refused = await patch(id, { name: 'renamed-target' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatchObject({ code: 'validation_failed', field: 'body.name' });
+    expect((await patch(id, { name: 'renamed-target', values: [{ env_id: null, value: 'one-line' }] })).status).toBe(200);
+  });
+
+  it('a value that no longer decrypts is logged by its place and reason, never with a value', async () => {
+    const ca = Secret.parse((await create({ name: 'lost-key-ca', type: 'ca_cert', values: [{ env_id: null, value: CA_PEM }] })).body).id;
+    const token = Secret.parse((await create({ name: 'lost-key-token', type: 'token', values: [{ env_id: null, value: 'kept-token' }] })).body).id;
+    const other = parseKeyring(`k9:active:${randomBytes(32).toString('base64')}`);
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      for (const secretId of [ca, token]) {
+        const valueEnc = encrypt(other, { purpose: 'secret-value', orgId, secretId, environmentId: null }, new Hidden('replaced'));
+        await models.SecretValue.update({ valueEnc }, { where: { secretId }, transaction });
+      }
+    });
+    const before = logged.length;
+    expect((await call('/secrets')).status).toBe(200);
+    const retype = await patch(token, { type: 'password' });
+    expect(retype.body.error).toMatchObject({ code: 'validation_failed', field: 'body.type' });
+    const lines = logged.slice(before).filter((line) => line.includes('secrets.value_unreadable'));
+    expect(lines.some((line) => line.includes(ca) && line.includes('decrypt_failed'))).toBe(true);
+    expect(lines.some((line) => line.includes(token) && line.includes('decrypt_failed'))).toBe(true);
+    expect(lines.join('\n')).not.toMatch(/replaced|kept-token|BEGIN/);
   });
 });

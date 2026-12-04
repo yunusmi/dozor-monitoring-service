@@ -5,10 +5,10 @@
 import { Controller, Inject } from '@nestjs/common';
 import { secretsCreate, secretsDelete, secretsList, secretsUpdate } from '@dozor/contracts/secrets';
 import type { Keyring } from '@dozor/crypto/keyring';
-import { ApiError, Ctx, FoundationError, KEYRING, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { type EnvScope, mayChangeWhole, mayWriteValues, type Reader, seesSecret, shownValueEnvIds, visibleCheckIds } from './access.ts';
 import { earliestExpiry } from './ca.ts';
-import { caExpiries, companyEnvIds, countSecrets, loadSecrets, readValues, secretNameTaken, writeValue } from './store.ts';
+import { caExpiries, companyEnvIds, countSecrets, loadSecrets, lockCompany, readValues, secretNameTaken, writeValue } from './store.ts';
 import { checkUses, headerUses, webhookUses } from './usage.ts';
 import { checkValue, type SecretType, type ValueUsage, valueError } from './values.ts';
 import { type StoredSecret, secretAudit, secretView } from './view.ts';
@@ -66,14 +66,17 @@ async function usageOf(tenant: Tenant, name: string): Promise<ValueUsage> {
 
 @Controller()
 export class SecretsController {
-  constructor(@Inject(KEYRING) private readonly keyring: Keyring) {}
+  constructor(
+    @Inject(KEYRING) private readonly keyring: Keyring,
+    @Inject(LOGGER) private readonly logger: Logger,
+  ) {}
 
   /** The answer for one stored secret, as the reader may see it. */
   private async view(tenant: Tenant, reader: Reader, secret: StoredSecret): Promise<unknown> {
     const uses = (await checkUses(tenant, secret.name)).get(secret.name) ?? [];
     const envIds = reader.envScope === null ? [] : await companyEnvIds(tenant, false);
     const shown = shownValueEnvIds(reader.envScope, envsOf(secret));
-    const expiry = secret.type === 'ca_cert' ? ((await caExpiries(tenant, this.keyring, [{ id: secret.id, envIds: shown }])).get(secret.id) ?? null) : null;
+    const expiry = secret.type === 'ca_cert' ? ((await caExpiries(tenant, this.keyring, this.logger, [{ id: secret.id, envIds: shown }])).get(secret.id) ?? null) : null;
     return secretView(secret, visibleCheckIds(reader, uses, envIds), reader.envScope, expiry);
   }
 
@@ -92,7 +95,7 @@ export class SecretsController {
     const uses = await checkUses(tenant);
     const envIds = scope === null ? [] : await companyEnvIds(tenant, false);
     const cas = secrets.filter((secret) => secret.type === 'ca_cert').map((secret) => ({ id: secret.id, envIds: shownValueEnvIds(scope, envsOf(secret)) }));
-    const expiries = await caExpiries(tenant, this.keyring, cas);
+    const expiries = await caExpiries(tenant, this.keyring, this.logger, cas);
     return secrets.map((secret) => secretView(secret, visibleCheckIds(reader, uses.get(secret.name) ?? [], envIds), scope, expiries.get(secret.id) ?? null));
   }
 
@@ -105,6 +108,8 @@ export class SecretsController {
     const values = normalised(ctx.body.values);
     if (!mayWriteValues(reader.envScope, values.map((v) => v.env_id))) throw scopeDenied('body.values');
     checkPlaces(values, await companyEnvIds(tenant, true), []);
+    // Creations of one company one after the other: the count and the name check below cannot both pass for two requests.
+    await lockCompany(tenant);
     if ((await countSecrets(tenant)) >= MAX_SECRETS) throw new ApiError('limit_reached', `a company has at most ${String(MAX_SECRETS)} secrets`);
     if (await secretNameTaken(tenant, name)) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
     // A check may already name the secret (a reference saved before, or a secret deleted and created again).
@@ -149,7 +154,7 @@ export class SecretsController {
     const kept = envsOf(stored).filter((envId) => !writes.some((w) => w.env_id === envId));
     if (kept.length > 0 && (renamed || retyped)) {
       const field = retyped ? 'body.type' : 'body.name';
-      for (const plain of (await readValues(tenant, this.keyring, stored.id, kept)).values()) {
+      for (const plain of (await readValues(tenant, this.keyring, this.logger, stored.id, kept)).values()) {
         if (plain === null) throw new ApiError('validation_failed', 'a stored value cannot be read; send new values', { field });
         const checked = checkValue(type, plain.expose(), usage);
         if (!checked.ok) throw valueError(checked.problem, field);

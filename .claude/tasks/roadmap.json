@@ -404,6 +404,11 @@
       "id": "Q-70",
       "status": "open",
       "text": "Postmortems (T-083 review): (1) should PUT /incidents/{id}/postmortem carry a version (updated_at or If-Match) so concurrent edits get a 409 instead of a lost update? (2) who may unpublish a published postmortem, and may its follow-up tasks still be ticked off after publication (today published is read-only)? (3) AI draft: does it propose tasks, and does it keep or replace the existing ones? Does the server store the draft before Save? (4) may a viewer list company members to see task owner names (Q-57)?"
+    },
+    {
+      "id": "Q-71",
+      "status": "open",
+      "text": "API tokens (T-129): may a CI token with the incidents:write scope write postmortems (postmortems.manage)? Today the scope covers every incident-kind action: create, ack, escalate, resolve, note and postmortems.manage. Also: should an incident with a postmortem expose has_postmortem in IncidentDetail, so the incident page can link to it before resolution (T-137)?"
     }
   ],
   "tasks": [
@@ -4670,7 +4675,8 @@
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests",
-        "the endpoints tab links to /services/{id}/checks/new (\"Add endpoint\", T-040) for roles that may create checks"
+        "the endpoints tab links to /services/{id}/checks/new (\"Add endpoint\", T-040) for roles that may create checks",
+        "services.test live-check: assert no probe right after typing and none at PROBE_DELAY_MS-1; an internal address is not probed even after the full delay (found in the T-133 review)"
       ]
     },
     {
@@ -4851,13 +4857,15 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
         "test",
         "incidents.test I1 (open incidents first) waits for the rows (findAllByRole/waitFor) instead of reading them right after the table appears (flake found during T-133)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a61b15177ebd4a703) at 32c00bf; merged 4ad58d7; incidents 56/56, lint/typecheck OK; has_postmortem gap in Q-71"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

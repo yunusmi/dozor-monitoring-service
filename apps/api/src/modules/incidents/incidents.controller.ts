@@ -15,11 +15,13 @@ import {
   incidentsResolve,
   MAX_ALERTS,
 } from '@dozor/contracts/incidents';
+import { IncidentStatus, Severity } from '@dozor/contracts/common';
 import type { Incident } from '@dozor/core/incidents';
 import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
+import { REALTIME, type Realtime } from '../ws/module.ts';
 import { actorOf, assertMayChange, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf } from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, lockIncident, type ManualOutcome, manualEscalate, type Query, shareCompany } from './escalate.ts';
@@ -37,7 +39,10 @@ interface Locked {
 
 @Controller()
 export class IncidentsController {
-  constructor(@Inject(LOGGER) private readonly logger: Logger) {}
+  constructor(
+    @Inject(LOGGER) private readonly logger: Logger,
+    @Inject(REALTIME) private readonly realtime: Realtime,
+  ) {}
 
   @Route(incidentsList)
   async list(@Ctx() ctx: RequestContext<typeof incidentsList>): Promise<unknown> {
@@ -104,7 +109,9 @@ export class IncidentsController {
     switch (outcome.kind) {
       case 'escalated':
       case 'unchanged':
-        return this.answer(ctx, tenant, before, outcome.kind === 'escalated' ? { index: outcome.index, restart: outcome.restart, messages: outcome.messages } : { unchanged: outcome.reason });
+        return outcome.kind === 'escalated'
+          ? this.answer(ctx, tenant, before, { index: outcome.index, restart: outcome.restart, messages: outcome.messages }, 'incident.escalated')
+          : this.answer(ctx, tenant, before, { unchanged: outcome.reason }, null);
       case 'not_found':
         throw incidentNotFound();
       case 'refused':
@@ -128,6 +135,7 @@ export class IncidentsController {
     if (row === undefined) throw new FoundationError('an insert returns its row');
     // The text of a note is the member's: the audit keeps its length, not the text.
     await ctx.audit.record({ objectType: 'incident', objectId: String(before['id']), envId: String(before['env_id']), after: { note_id: id, length: ctx.body.text.length } });
+    this.realtime.publish(ctx, tenant, { type: 'incident.event', org_id: tenant.orgId, env_id: String(before['env_id']), at: ctx.now.toISOString(), data: { incident_id: String(before['id']), event_id: id, event_type: 'note' } });
     return eventView(row);
   }
 
@@ -210,7 +218,9 @@ export class IncidentsController {
     switch (outcome.kind) {
       case 'changed':
       case 'unchanged':
-        return this.answer(ctx, tenant, before, outcome.kind === 'unchanged' ? { unchanged: 'already_applied' } : {});
+        return outcome.kind === 'unchanged'
+          ? this.answer(ctx, tenant, before, { unchanged: 'already_applied' }, null)
+          : this.answer(ctx, tenant, before, {}, action === 'incidents.ack' ? 'incident.acked' : 'incident.resolved');
       case 'refused':
         throw new ApiError('invalid_state', action === 'incidents.ack' ? 'a resolved incident cannot be acknowledged' : 'the incident cannot be resolved in its state');
       case 'invalid':
@@ -219,10 +229,15 @@ export class IncidentsController {
   }
 
   /** The incident after the change, audited (a repeat is audited too: the pipeline demands an entry, its diff is empty). */
-  private async answer(ctx: RequestContext, tenant: Tenant, before: Row, extra: Readonly<Record<string, unknown>>): Promise<unknown> {
+  private async answer(ctx: RequestContext, tenant: Tenant, before: Row, extra: Readonly<Record<string, unknown>>, published: 'incident.acked' | 'incident.resolved' | 'incident.escalated' | null): Promise<unknown> {
     const after = await readIncident(tenant.query, tenant.orgId, String(before['id']));
     if (after === null) throw new FoundationError('a locked incident is still there');
     await ctx.audit.record({ objectType: 'incident', objectId: String(before['id']), envId: String(before['env_id']), before: incidentAudit(before), after: { ...incidentAudit(after), ...extra } });
+    // Clients refresh on the event (sent after COMMIT by the ws module); a repeat that changed nothing publishes nothing.
+    if (published !== null) {
+      const data = { incident_id: String(after['id']), number: Number(after['number']), status: IncidentStatus.parse(after['status']), severity: Severity.parse(after['severity']) };
+      this.realtime.publish(ctx, tenant, { type: published, org_id: tenant.orgId, env_id: String(after['env_id']), at: ctx.now.toISOString(), data } as const);
+    }
     return incidentView(after);
   }
 

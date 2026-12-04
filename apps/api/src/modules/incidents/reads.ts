@@ -77,7 +77,7 @@ export async function readEvents(query: Query, orgId: string, incidentId: string
   const rows = await query(
     `SELECT e.id, e.at, e.type, e.actor_id, e.data, ${MS_AT} AS key_at FROM incident_events e
       WHERE e.org_id = $1 AND e.incident_id = $2
-        AND NOT (e.type = 'note' AND e.data ->> 'kind' = 'possible_deploy' AND EXISTS (
+        AND (e.type <> 'note' OR (e.data ->> 'kind') IS DISTINCT FROM 'possible_deploy' OR NOT EXISTS (
               SELECT 1 FROM incident_events n
                WHERE n.org_id = e.org_id AND n.incident_id = e.incident_id AND n.type = 'note' AND n.data ->> 'kind' = 'possible_deploy'
                  AND (n.at, n.id) > (e.at, e.id)))${after}

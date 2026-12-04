@@ -168,7 +168,8 @@ export const access: AreaAccess = {
       { lookup_hash: byHash },
     ),
     secrets: tenant(siud(['org_id', 'id', 'name', 'type', 'used_by'], ['name', 'type', 'used_by'])),
-    secret_values: tenant(siud(['org_id', 'id', 'secret_id', 'env_id', 'value_enc'], ['value_enc'])),
+    // not_after (T-169, migration 0003-03): written with the value, and once by a list for a CA value saved before the column.
+    secret_values: tenant(siud(['org_id', 'id', 'secret_id', 'env_id', 'value_enc', 'not_after'], ['value_enc', 'not_after'])),
   },
   withoutRls: {
     SequelizeMeta: 'names of the applied migrations, written by sequelize-cli as dozor_owner; nobody else has a right on it',

@@ -2,7 +2,7 @@
 // of the account (app.user_id), every change writes account_audit_log in the same transaction.
 import type { ServerResponse } from 'node:http';
 import { Controller, Inject, Res } from '@nestjs/common';
-import { meGet, meMfaEnable, meMfaSetup, mePairingCode, meSessionsList, meSessionsRevoke, meUpdate } from '@dozor/contracts/me';
+import { meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { issueToken } from '@dozor/crypto/tokens';
@@ -10,7 +10,6 @@ import { enrolTotp } from '@dozor/crypto/totp';
 import type { UserScope } from '@dozor/database/client';
 import { type ApiModels, ApiError, auditSnapshot, Ctx, KEYRING, type RequestContext, Route } from '../../app/index.ts';
 import { AttemptStore } from '../auth/attempts.ts';
-import { meMfaBackupCodes, meMfaDisable, mePasswordChange, meSessionsRevokeOthers } from './endpoints.ts';
 import { afterSuccess } from '../auth/http.ts';
 import { type AuthMailer } from '../auth/mail.ts';
 import { checkTotpCode, lockCredentials, markBackupUsed, matchBackupRow, op, replaceBackupCodes, storeTotpStep, useTotpCode } from '../auth/mfa.ts';
@@ -204,7 +203,7 @@ export class MeController {
     await ctx.audit.record({ objectType: 'pairing_code', objectId: row.id, after: { expires_at: expiresAt } });
     const params = new URLSearchParams({ code: token.token.expose() });
     if (this.settings.publicUrl !== null) params.set('server', this.settings.publicUrl);
-    return { qr_payload: `dozor://pair?${params.toString()}` };
+    return { qr_payload: `dozor://pair?${params.toString()}`, expires_at: expiresAt.toISOString() };
   }
 
   // ---- helpers ----

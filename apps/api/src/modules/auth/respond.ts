@@ -1,5 +1,6 @@
 // Shared steps of the flows that end in a session, and small readers of the request.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ATTEMPTS_LEFT_HEADER } from '@dozor/contracts/auth';
 import { ApiError } from '../../app/index.ts';
 import { clientOf, deviceOf, ipOf, serializeCookie, sessionCookieName, setCookieOnSuccess, userAgentOf } from './http.ts';
 import type { SessionStart, SessionUserView, StartedSession } from './sessions.ts';
@@ -52,8 +53,6 @@ export function lockedError(ms: number): ApiError {
 
 export const invalidCredentials = (): ApiError => new ApiError('invalid_credentials', 'the email or the password is wrong');
 
-/** Header of the tries left after a wrong second factor, until the error body has a field for it (request for contracts). */
-export const ATTEMPTS_LEFT_HEADER = 'x-dozor-attempts-left';
 
 export function invalidCode(attemptsLeft?: number): ApiError {
   return new ApiError('invalid_code', 'the code is not valid', {

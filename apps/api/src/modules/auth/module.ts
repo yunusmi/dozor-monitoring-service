@@ -2,9 +2,7 @@
 // GitHub and Google, and the two authenticators of people (session cookie, bearer access token). See README.md here.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Inject, Injectable, type MiddlewareConsumer, Module, type NestMiddleware, type NestModule, RequestMethod, type Type } from '@nestjs/common';
-import { sendError } from '../../app/error-filter.ts';
-import { mapError } from '../../app/errors.ts';
-import { type ApiModuleDefinition, LOGGER, type Logger } from '../../app/index.ts';
+import { type ApiModuleDefinition, LOGGER, type Logger, mapError, sendError } from '../../app/index.ts';
 import { AuthController } from './auth.controller.ts';
 import { BearerAuthenticator, SessionAuthenticator } from './authenticators.ts';
 import { type AuthModuleOptions, defineAuthCore } from './core.ts';

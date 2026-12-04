@@ -1442,14 +1442,13 @@
         "T-025",
         "T-028",
         "T-029",
-        "T-009",
-        "T-144"
+        "T-009"
       ],
       "owns": [
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1476,14 +1475,15 @@
         "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)",
         "main.ts allowNoModules:true is removed once modules exist (T-025 security round 2 F5)",
         "logout, sign out everywhere, password change and session revoke call realtime.sessionEnded(userId) (T-056); the session cookie is sent on GET /ws (no Path=/api/v1) and cookie rotation does not break the ws recheck (coordinate with T-056)",
-        "the bearer (session) authenticator returns null for Bearer values that are not dz_at_ so API tokens reach the api_token authenticator of T-150"
+        "the bearer (session) authenticator returns null for Bearer values that are not dz_at_ so API tokens reach the api_token authenticator of T-150",
+        "started before T-144 (speculative): adapt the route declarations when T-144 lands"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:54:26.887Z"
     },
     {
       "id": "T-031",
@@ -1609,16 +1609,15 @@
       "priority": "P0",
       "title": "API secrets",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-025",
-        "T-028",
-        "T-147"
+        "T-028"
       ],
       "owns": [
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "write-only values, per-environment values, used_by",
         "CA expiry",
@@ -1627,14 +1626,15 @@
         "whenever a secret is saved or rotated while a check header uses it, secretHeaderIssues of the cloud checkers is called; otherwise a rotated secret silently refuses its checks (T-034 round 3)",
         "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
         "the web screens of T-042 (built against a fake) work against the real endpoints",
-        "the screens of T-040 (built against a fake) work against the real endpoints"
+        "the screens of T-040 (built against a fake) work against the real endpoints",
+        "started before T-147 (speculative): viewer list/get routes adopt the object-scoped mode of T-147 when it lands"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:54:28.270Z"
     },
     {
       "id": "T-034",

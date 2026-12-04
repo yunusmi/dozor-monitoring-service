@@ -186,7 +186,7 @@ export class AgentSession implements LiveConnection {
     this.runNowWaiting += 1;
     const id = parsed.data.check_id.toLowerCase();
     const box: { outcome: RunNowOutcome; failure: { readonly error: unknown } | null } = { outcome: 'not_connected', failure: null };
-    await this.enqueue(async () => {
+    await this.queue(async () => {
       try {
         const built = await this.sync();
         if (built === null || this.closed || this.socket.readyState !== OPEN) return;
@@ -303,9 +303,15 @@ export class AgentSession implements LiveConnection {
 
   /**
    * Queues `work`; `size` bytes of the frame it came from count as waiting until it is done. `frame` false: work of the server itself
-   * (sync, keeping last_seen_at, run_now), never counted against the agent's MAX_PENDING. Resolves when it is done (never rejects).
+   * (sync, keeping last_seen_at, run_now), never counted against the agent's MAX_PENDING.
    */
-  private enqueue(work: () => Promise<void>, size: number, frame = true): Promise<void> {
+  private enqueue(work: () => Promise<void>, size: number, frame = true): void {
+    // The chain never rejects (its catch closes the connection), so nothing is lost by not waiting here.
+    void this.queue(work, size, frame);
+  }
+
+  /** enqueue() that resolves when `work` is done (never rejects). */
+  private queue(work: () => Promise<void>, size: number, frame = true): Promise<void> {
     if (frame) this.pending += 1;
     this.pendingBytes += size;
     this.deps.registry.reserve(size);

@@ -1,5 +1,4 @@
-import { AnalyticsRecords as RecordsContract } from '@dozor/contracts/analytics';
-import { toClient } from '@dozor/contracts/common';
+import { AnalyticsRecords as RecordsContract, toClient } from './contract';
 import type { AlertRecord, IncidentRecord, PageRecord } from '@dozor/core/slo';
 import { str, time, type Api } from '../slo/shared';
 

@@ -1,5 +1,6 @@
 // Rows of secrets and secret_values in the transaction of the request. Values are encrypted with the envelope of @dozor/crypto
-// (purpose `secret-value`, bound to company, secret and environment) and decrypted only to check them or to read a CA expiry.
+// (purpose `secret-value`, bound to company, secret and environment) and decrypted only to check them, or once to read the expiry of a
+// CA value saved before secret_values.not_after existed (see README.md).
 import { DecryptError, decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
@@ -86,12 +87,21 @@ function unreadable(logger: Logger, secretId: string, envId: string | null, erro
 const contextOf = (orgId: string, secretId: string, envId: string | null) =>
   ({ purpose: 'secret-value', orgId, secretId, environmentId: envId }) as const;
 
-/** Writes the value of one environment (or the default): a new row, or the envelope of the existing one replaced. */
-export async function writeValue(tenant: Tenant, keyring: Keyring, secretId: string, envId: string | null, value: string): Promise<void> {
+/**
+ * Writes the value of one environment (or the default): a new row, or the envelope of the existing one replaced. `notAfter` is the
+ * earliest expiry of a `ca_cert` value as checkValue read it, null for every other type.
+ */
+export async function writeValue(tenant: Tenant, keyring: Keyring, secretId: string, envId: string | null, value: string, notAfter: Date | null): Promise<void> {
   const { models, transaction, orgId } = tenant;
   const valueEnc = encrypt(keyring, contextOf(orgId, secretId, envId), new Hidden(value));
-  const [updated] = await models.SecretValue.update({ valueEnc }, { where: { secretId, envId }, transaction });
-  if (updated === 0) await models.SecretValue.create({ orgId, secretId, envId, valueEnc }, { transaction });
+  const [updated] = await models.SecretValue.update({ valueEnc, notAfter }, { where: { secretId, envId }, transaction });
+  if (updated === 0) await models.SecretValue.create({ orgId, secretId, envId, valueEnc, notAfter }, { transaction });
+}
+
+/** The expiry of a value that stays while the secret changes its type: the reading of the new type, null unless it is `ca_cert`. */
+export async function setNotAfter(tenant: Tenant, secretId: string, envId: string | null, notAfter: Date | null): Promise<void> {
+  const { models, transaction } = tenant;
+  await models.SecretValue.update({ notAfter }, { where: { secretId, envId }, transaction });
 }
 
 /**
@@ -115,29 +125,82 @@ export async function readValues(tenant: Tenant, keyring: Keyring, logger: Logge
   return out;
 }
 
+/** A value row whose expiry is not stored yet. */
+interface Missing {
+  readonly id: string;
+  readonly secretId: string;
+  readonly envId: string | null;
+}
+
+/** The expiry of one stored CA value, read from its envelope; null (and a log line without the value) when it cannot be read. */
+function readStoredExpiry(tenant: Tenant, keyring: Keyring, logger: Logger, row: Missing & { readonly valueEnc: Buffer }): Date | null {
+  try {
+    const reading = readCaBundle(decrypt(keyring, contextOf(tenant.orgId, row.secretId, row.envId), row.valueEnc).expose());
+    if (reading.ok) return reading.expiresAt;
+    unreadable(logger, row.secretId, row.envId, null);
+  } catch (error) {
+    unreadable(logger, row.secretId, row.envId, error);
+  }
+  return null;
+}
+
 /**
- * The earliest CA expiry of each `ca_cert` secret, over the values of the given environments (null in the list: the default value).
- * Values are only stored after readCaBundle accepted them; one that does not decrypt or read any more gives no date.
+ * The expiries of CA values saved before secret_values.not_after (T-169), read once and written back in the transaction of the request.
+ * The request never waits for a lock here: FOR SHARE SKIP LOCKED on the secrets that are still `ca_cert` (a writer of the secret holds
+ * FOR NO KEY UPDATE until it commits, and a later one waits for this request, so the type cannot change under the write), then FOR NO KEY
+ * UPDATE SKIP LOCKED on the value rows (a rotation in flight is skipped). A row that could not be locked is read and answered, not
+ * written; the next list writes it. The write names only not_after, so the touch trigger keeps updated_at (migration 0003-03).
+ */
+async function fillMissingExpiries(tenant: Tenant, keyring: Keyring, logger: Logger, missing: readonly Missing[]): Promise<Map<string, Date | null>> {
+  const out = new Map<string, Date | null>();
+  if (missing.length === 0) return out;
+  const { models, transaction } = tenant;
+  const { LOCK } = transaction;
+  const attributes = ['id', 'secretId', 'envId', 'valueEnc', 'notAfter'] as const;
+  const steady = await models.Secret.findAll({
+    attributes: ['id'],
+    where: { id: [...new Set(missing.map((row) => row.secretId))], type: 'ca_cert' },
+    transaction,
+    lock: LOCK.SHARE,
+    skipLocked: true,
+  });
+  const steadyIds = new Set(steady.map((row) => row.id));
+  const lockable = missing.filter((row) => steadyIds.has(row.secretId)).map((row) => row.id);
+  const locked = lockable.length === 0 ? [] : await models.SecretValue.findAll({ attributes: [...attributes], where: { id: lockable }, transaction, lock: LOCK.NO_KEY_UPDATE, skipLocked: true });
+  const lockedIds = new Set(locked.map((row) => row.id));
+  const rest = missing.filter((row) => !lockedIds.has(row.id)).map((row) => row.id);
+  const unlocked = rest.length === 0 ? [] : await models.SecretValue.findAll({ attributes: [...attributes], where: { id: rest }, transaction });
+  for (const [rows, write] of [[locked, true], [unlocked, false]] as const) {
+    for (const row of rows) {
+      // Written by another request since the first read.
+      if (row.notAfter !== null) {
+        out.set(row.id, row.notAfter);
+        continue;
+      }
+      const expiry = readStoredExpiry(tenant, keyring, logger, row);
+      out.set(row.id, expiry);
+      if (write && expiry !== null) await models.SecretValue.update({ notAfter: expiry }, { where: { id: row.id }, transaction });
+    }
+  }
+  return out;
+}
+
+/**
+ * The earliest CA expiry of each `ca_cert` secret, over the values of the given environments (null in the list: the default value), from
+ * secret_values.not_after without decrypting. Values are only stored after readCaBundle accepted them; a value saved before the column is
+ * read once (fillMissingExpiries), one that does not decrypt or read any more gives no date.
  */
 export async function caExpiries(tenant: Tenant, keyring: Keyring, logger: Logger, secrets: readonly { id: string; envIds: readonly (string | null)[] }[]): Promise<Map<string, Date | null>> {
   const out = new Map<string, Date | null>();
   if (secrets.length === 0) return out;
-  const { models, transaction, orgId } = tenant;
+  const { models, transaction } = tenant;
   const wanted = new Map(secrets.map((secret) => [secret.id, secret.envIds]));
-  const rows = await models.SecretValue.findAll({ attributes: ['secretId', 'envId', 'valueEnc'], where: { secretId: [...wanted.keys()] }, transaction });
+  const rows = (await models.SecretValue.findAll({ attributes: ['id', 'secretId', 'envId', 'notAfter'], where: { secretId: [...wanted.keys()] }, transaction })).filter(
+    (row) => wanted.get(row.secretId)?.includes(row.envId) ?? false,
+  );
+  const filled = await fillMissingExpiries(tenant, keyring, logger, rows.filter((row) => row.notAfter === null));
   const dates = new Map<string, (Date | null)[]>();
-  for (const row of rows) {
-    if (!(wanted.get(row.secretId)?.includes(row.envId) ?? false)) continue;
-    let expiresAt: Date | null = null;
-    try {
-      const reading = readCaBundle(decrypt(keyring, contextOf(orgId, row.secretId, row.envId), row.valueEnc).expose());
-      if (reading.ok) expiresAt = reading.expiresAt;
-      else unreadable(logger, row.secretId, row.envId, null);
-    } catch (error) {
-      unreadable(logger, row.secretId, row.envId, error);
-    }
-    dates.set(row.secretId, [...(dates.get(row.secretId) ?? []), expiresAt]);
-  }
+  for (const row of rows) dates.set(row.secretId, [...(dates.get(row.secretId) ?? []), row.notAfter ?? filled.get(row.id) ?? null]);
   for (const [secretId, list] of dates) out.set(secretId, earliestExpiry(list));
   return out;
 }

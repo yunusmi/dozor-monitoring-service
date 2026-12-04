@@ -7,8 +7,7 @@ import { secretsCreate, secretsDelete, secretsList, secretsUpdate } from '@dozor
 import type { Keyring } from '@dozor/crypto/keyring';
 import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { type EnvScope, mayChangeWhole, mayWriteValues, type Reader, seesSecret, shownValueEnvIds, visibleCheckIds } from './access.ts';
-import { earliestExpiry } from './ca.ts';
-import { caExpiries, companyEnvIds, countSecrets, loadSecrets, lockCompany, readValues, secretNameTaken, writeValue } from './store.ts';
+import { caExpiries, companyEnvIds, countSecrets, loadSecrets, lockCompany, readValues, secretNameTaken, setNotAfter, writeValue } from './store.ts';
 import { checkUses, headerUses, webhookUses } from './usage.ts';
 import { checkValue, type SecretType, type ValueUsage, valueError } from './values.ts';
 import { type StoredSecret, secretAudit, secretView } from './view.ts';
@@ -50,14 +49,13 @@ function checkPlaces(values: readonly ValueWrite[], companyEnvs: readonly string
   });
 }
 
-/** Every value against the type and the uses; the earliest CA expiry of them. */
-function checkWrites(type: SecretType, values: readonly ValueWrite[], usage: ValueUsage): Date | null {
-  const expiries = values.map((value, index) => {
+/** Every value against the type and the uses; the CA expiry of each (null unless the type is `ca_cert`), stored beside it. */
+function checkWrites(type: SecretType, values: readonly ValueWrite[], usage: ValueUsage): (Date | null)[] {
+  return values.map((value, index) => {
     const checked = checkValue(type, value.value, usage);
     if (!checked.ok) throw valueError(checked.problem, `body.values.${String(index)}.value`);
     return checked.caExpiresAt;
   });
-  return earliestExpiry(expiries);
 }
 
 async function usageOf(tenant: Tenant, name: string): Promise<ValueUsage> {
@@ -114,10 +112,10 @@ export class SecretsController {
     if ((await countSecrets(tenant)) >= MAX_SECRETS) throw new ApiError('limit_reached', `a company has at most ${String(MAX_SECRETS)} secrets`);
     if (await secretNameTaken(tenant, name)) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
     // A check may already name the secret (a reference saved before, or a secret deleted and created again).
-    checkWrites(type, values, await usageOf(tenant, name));
+    const expiries = checkWrites(type, values, await usageOf(tenant, name));
 
     const row = await models.Secret.create({ orgId, name, type }, { transaction });
-    for (const value of values) await writeValue(tenant, this.keyring, row.id, value.env_id, value.value);
+    for (const [index, value] of values.entries()) await writeValue(tenant, this.keyring, row.id, value.env_id, value.value, expiries[index] ?? null);
     const created = await this.reload(tenant, row.id);
     await ctx.audit.record({ objectType: 'secret', objectId: created.id, after: secretAudit(created) });
     return this.view(tenant, reader, created);
@@ -150,20 +148,23 @@ export class SecretsController {
     if (renamed && (await secretNameTaken(tenant, name, stored.id))) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
 
     const usage = await usageOf(tenant, name);
-    checkWrites(type, writes, usage);
-    // Values that stay must fit a new type, and the uses of a new name.
+    const expiries = checkWrites(type, writes, usage);
+    // Values that stay must fit a new type, and the uses of a new name. With a new type their stored expiry is that of the new reading.
     const kept = envsOf(stored).filter((envId) => !writes.some((w) => w.env_id === envId));
+    const keptExpiries = new Map<string | null, Date | null>();
     if (kept.length > 0 && (renamed || retyped)) {
       const field = retyped ? 'body.type' : 'body.name';
-      for (const plain of (await readValues(tenant, this.keyring, this.logger, stored.id, kept)).values()) {
+      for (const [envId, plain] of await readValues(tenant, this.keyring, this.logger, stored.id, kept)) {
         if (plain === null) throw new ApiError('validation_failed', 'a stored value cannot be read; send new values', { field });
         const checked = checkValue(type, plain.expose(), usage);
         if (!checked.ok) throw valueError(checked.problem, field);
+        keptExpiries.set(envId, checked.caExpiresAt);
       }
     }
 
     if (renamed || retyped) await models.Secret.update({ name, type }, { where: { id: stored.id }, transaction });
-    for (const value of writes) await writeValue(tenant, this.keyring, stored.id, value.env_id, value.value);
+    if (retyped) for (const [envId, notAfter] of keptExpiries) await setNotAfter(tenant, stored.id, envId, notAfter);
+    for (const [index, value] of writes.entries()) await writeValue(tenant, this.keyring, stored.id, value.env_id, value.value, expiries[index] ?? null);
     const after = await this.reload(tenant, stored.id);
     const rotated = writes.map((w) => w.env_id);
     const [onlyEnv] = rotated;

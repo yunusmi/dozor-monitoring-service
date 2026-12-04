@@ -41,8 +41,10 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
   fit the field (`auth` of rabbitmq/kafka: login, `token` of k8s: token, `ca`: ca_cert, a password or header: password/token/login).
   Header values must be usable as header values in every environment the check runs in. Q-58 (open): `LIMITED_SECRET_RULE =
   'env_values_only'`: a limited caller references a secret only when it has its own value for every environment of the run.
-- **SSL per https host** (`ssl.ts`): saving an HTTP check creates one SSL check per https host:port of the base URLs of its
-  environments that the service does not have yet, in those environments, with the locations and timing of the HTTP check.
+- **SSL per https host** (`ssl.ts`): creating an HTTP check, or changing its reach (address, interval, locations, environments),
+  creates one SSL check per https host:port of the base URLs of its environments that the service does not have yet, in those
+  environments, with the locations and timing of the HTTP check. A change of the severity or other fields alone adds none: an SSL
+  check that was deleted comes back on a change of reach, not on a change of the severity (the limits of unconfirmed domains judge them).
 - **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`; shown to members engineer and up,
   never to an API token.
 - **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public
@@ -60,4 +62,17 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
 
 - SSL checks when an address is changed in the services module (no HTTP check saved): services/ is not owned by T-166.
 - Tests through an agent; tests of kafka, k8s and node from the cloud; `GET /checks/{id}/results`.
-- Limits of unverified domains (Q-06).
+
+## Limits of unconfirmed domains (T-199, Q-06)
+
+`unverified.ts`: create, change and the automatic SSL checks call `enforceUnverifiedDomainLimits` (domains/limits.ts) when a cloud
+check reaches a host no confirmed domain covers (every host: one per environment for http, the config address for the others; a change
+of address, interval, locations or environments is judged again). The other unconfirmed checks of the company are counted in the
+transaction under the company row (NO KEY UPDATE, taken before the service). `AGENT_CHECKS_EXEMPT = true` (Q-06, placeholder):
+agent-only checks and heartbeats are exempt. Gap: an address change in the services module does not re-judge its checks.
+
+Lock order (T-199 review): the company row is taken BEFORE `canChange` (`assertMayChangeCheck`), not after it. The authorization needs
+the service and the stored check, which are read and locked in the transaction (service first); taking the company row after them
+would invert the order of backend.md (company, then service) that the services module keeps. So a caller who may not save the check
+waits on the company lock before it is refused (it learns nothing from the wait). An update that changes neither the address, the
+interval, the locations nor the environments takes no company lock, is not judged, and adds no SSL checks.

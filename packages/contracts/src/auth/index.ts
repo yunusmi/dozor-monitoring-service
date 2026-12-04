@@ -1,9 +1,5 @@
 import { z } from 'zod';
-import { NoContent, Email, NONE, PASSWORD_MAX_LENGTH, PUBLIC, NewPassword, SixDigitCode, SessionResponse, defineEndpoint, text } from '../common/index.ts';
-
-/** Existing password at login: not length-checked beyond the bound, so an old account is not locked out by a rule change. */
-export const LoginPassword = text(PASSWORD_MAX_LENGTH, 1);
-export const BackupCode = text(32, 6);
+import { NoContent, Email, NONE, PUBLIC, LoginPassword, BackupCode, NewPassword, SixDigitCode, SessionResponse, defineEndpoint, text } from '../common/index.ts';
 
 export const OAUTH_PROVIDERS = ['github', 'google'] as const;
 export const OAuthProvider = z.enum(OAUTH_PROVIDERS);
@@ -15,7 +11,13 @@ export const SignupRequest = z.strictObject({ email: Email, password: NewPasswor
  * security review, pre-registration takeover).
  */
 export const VerifyEmailRequest = z.strictObject({ email: Email, code: SixDigitCode, password: LoginPassword.optional() });
-export const LoginRequest = z.strictObject({ email: Email, password: LoginPassword });
+/** `remember`: "Запомнить на 30 дней" of the web sign-in form (a longer session cookie); ignored by the apps. */
+export const LoginRequest = z.strictObject({ email: Email, password: LoginPassword, remember: z.boolean().optional() });
+/**
+ * A wrong second factor answers 400 `invalid_code` with the tries that are left in this response header (the error body has no
+ * field for it): `X-Dozor-Attempts-Left: 4`. A lock answers 423 `account_locked` with `Retry-After` instead.
+ */
+export const ATTEMPTS_LEFT_HEADER = 'x-dozor-attempts-left';
 /** `{code | backup_code}`: exactly one of the two. */
 export const MFA_TICKET_MAX = 512;
 /** Proves the first factor: issued by login or an OAuth callback that answered `mfa_required`. */
@@ -33,7 +35,20 @@ export const MfaRequiredResponse = z.object({ mfa_required: z.literal(true), mfa
 /** `{mfa_required}` | session (API.md). */
 export const LoginResponse = z.union([MfaRequiredResponse, SessionResponse]);
 
+/** OAuth callback: the same answers as login, plus the path the person came from (`?next=` of the start, checked at the start and again here). */
+export const OAuthNext = text(2048, 1);
+export const OAuthCallbackResponse = z.union([
+  MfaRequiredResponse.extend({ next: OAuthNext.optional() }),
+  SessionResponse.extend({ next: OAuthNext.optional() }),
+]);
+
 export const Accepted = z.object({ accepted: z.literal(true) });
+
+export const RefreshRequest = z.strictObject({ refresh_token: text(4096, 1) });
+/** The refresh token of an app; the web ends the session of its cookie and sends no body. */
+export const LogoutRequest = z.strictObject({ refresh_token: text(4096, 1).optional() }).optional();
+export const PairingRequest = z.strictObject({ code: text(128, 1) });
+export const ResendVerifyEmailRequest = z.strictObject({ email: Email });
 
 /** Sign up; a confirmation code is sent by email */
 export const authSignup = defineEndpoint({ ...NONE, id: 'auth.signup', method: 'POST', path: '/api/v1/auth/signup', auth: PUBLIC, body: SignupRequest, response: Accepted, summary: 'Sign up; a confirmation code is sent by email' });
@@ -48,7 +63,9 @@ export const authLogin = defineEndpoint({ ...NONE, id: 'auth.login', storeRespon
 export const authMfa = defineEndpoint({ ...NONE, id: 'auth.mfa', storeResponse: false, method: 'POST', path: '/api/v1/auth/mfa', auth: PUBLIC, body: MfaRequest, response: SessionResponse, status: 200, summary: 'Second factor: TOTP code or backup code' });
 
 /** Request a reset link (always 202, no account enumeration) */
-export const authPasswordForgot = defineEndpoint({ ...NONE, id: 'auth.passwordForgot', method: 'POST', path: '/api/v1/auth/password/forgot', auth: PUBLIC, body: ForgotPasswordRequest, response: Accepted, status: 202, summary: 'Request a reset link (always 202, no account enumeration)' });
+// Not audited: an unknown address has no account whose audit log could take the entry and the answer must be the same 202 (no
+// enumeration); a known address still writes account_audit_log.
+export const authPasswordForgot = defineEndpoint({ ...NONE, id: 'auth.passwordForgot', method: 'POST', path: '/api/v1/auth/password/forgot', auth: PUBLIC, body: ForgotPasswordRequest, response: Accepted, status: 202, audited: false, summary: 'Request a reset link (always 202, no account enumeration)' });
 
 /** Set a new password with the token from the email */
 export const authPasswordReset = defineEndpoint({ ...NONE, id: 'auth.passwordReset', method: 'POST', path: '/api/v1/auth/password/reset', auth: PUBLIC, body: ResetPasswordRequest, response: NoContent, status: 204, summary: 'Set a new password with the token from the email' });
@@ -62,9 +79,70 @@ export const authOauthCallback = defineEndpoint({
     auth: PUBLIC,
     params: z.strictObject({ provider: OAuthProvider }),
     body: OAuthCallbackRequest,
-    response: LoginResponse,
+    response: OAuthCallbackResponse,
     status: 200,
     summary: 'Finish the GitHub or Google sign-in',
   });
 
-export const endpoints = [authSignup, authVerifyEmail, authLogin, authMfa, authPasswordForgot, authPasswordReset, authOauthCallback] as const;
+/** A new email code for an address that is not confirmed yet (60 s apart); always 202, no account enumeration. */
+export const authVerifyEmailResend = defineEndpoint({
+  ...NONE,
+  id: 'auth.verifyEmailResend',
+  method: 'POST',
+  path: '/api/v1/auth/verify-email/resend',
+  auth: PUBLIC,
+  body: ResendVerifyEmailRequest,
+  response: Accepted,
+  status: 202,
+  audited: false,
+  summary: 'Send the email code again (always 202, no account enumeration)',
+});
+
+/** Rotation of the refresh token of a mobile app. */
+export const authRefresh = defineEndpoint({
+  ...NONE,
+  id: 'auth.refresh',
+  storeResponse: false,
+  method: 'POST',
+  path: '/api/v1/auth/refresh',
+  auth: PUBLIC,
+  body: RefreshRequest,
+  response: SessionResponse,
+  status: 200,
+  // A rotation every 15 minutes per app would flood the account log; sign-in, logout and a detected reuse are audited.
+  audited: false,
+  summary: 'New access and refresh tokens for a refresh token (mobile)',
+});
+
+/** Ends the session of the cookie (web), or of the refresh token in the body (apps). 204 also when there is nothing to end; audited when a session ended. */
+export const authLogout = defineEndpoint({
+  ...NONE,
+  id: 'auth.logout',
+  method: 'POST',
+  path: '/api/v1/auth/logout',
+  auth: PUBLIC,
+  body: LogoutRequest,
+  response: NoContent,
+  status: 204,
+  audited: false,
+  summary: 'Sign out this session',
+});
+
+/** The other half of `me.pairingCode`: the app that scanned the QR code gets a session (single use, until `expires_at` of that answer). */
+export const authPairing = defineEndpoint({
+  ...NONE,
+  id: 'auth.pairing',
+  storeResponse: false,
+  method: 'POST',
+  path: '/api/v1/auth/pairing',
+  auth: PUBLIC,
+  body: PairingRequest,
+  response: SessionResponse,
+  status: 200,
+  summary: 'Sign the mobile app in with the code of the QR payload',
+});
+
+export const endpoints = [
+  authSignup, authVerifyEmail, authLogin, authMfa, authPasswordForgot, authPasswordReset, authOauthCallback,
+  authVerifyEmailResend, authRefresh, authLogout, authPairing,
+] as const;

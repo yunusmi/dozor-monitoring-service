@@ -6,7 +6,10 @@ import {
   type Mode,
   ClockTime,
   NONE,
+  NewPassword,
+  PASSWORD_MAX_LENGTH,
   SixDigitCode,
+  BackupCode,
   NoContent,
   obj,
   Name,
@@ -47,7 +50,7 @@ export const SessionInfo = z.object({
 
 export const MfaSetupResponse = z.object({ otpauth_url: text(2048, 1), secret: text(128, 1) });
 export const MfaEnableRequest = z.strictObject({ code: SixDigitCode });
-export const MfaEnableResponse = z.object({ backup_codes: list(text(32, 6), 20) });
+export const MfaEnableResponse = z.object({ backup_codes: list(BackupCode, 20) });
 
 export const DEVICE_PLATFORMS = ['ios', 'android', 'web'] as const;
 export const DevicePlatform = z.enum(DEVICE_PLATFORMS);
@@ -64,7 +67,12 @@ export const Device = z.object({
   last_seen_at: Timestamp.nullable(),
 });
 
-export const PairingCode = z.object({ qr_payload: text(4096, 1) });
+/** `expires_at`: until when `auth.pairing` takes the code (single use). Always sent by the server; optional here so older clients parse. */
+export const PairingCode = z.object({ qr_payload: text(4096, 1), expires_at: Timestamp.optional() });
+
+/** A current TOTP code or a backup code confirms a change of the second factor. */
+export const SecondFactorProof = z.union([z.strictObject({ code: SixDigitCode }), z.strictObject({ backup_code: BackupCode })]);
+export const ChangePasswordRequest = z.strictObject({ current_password: text(PASSWORD_MAX_LENGTH, 1), password: NewPassword });
 
 // ---- personal notification rules (GET/PUT /me/notification-rules): DATA_MODEL user_rules ----
 export const PERSONAL_CHANNELS = ['push', 'telegram', 'email'] as const;
@@ -106,6 +114,18 @@ export const meDevicesRegister = defineEndpoint({ ...NONE, id: 'me.devices.regis
 /** QR payload to sign in to the mobile app */
 export const mePairingCode = defineEndpoint({ ...NONE, id: 'me.pairingCode', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/pairing-code', auth: USER, response: PairingCode, status: 200, summary: 'QR payload to sign in to the mobile app' });
 
+/** "Sign out everywhere else": every session of the person except the one of this request. */
+export const meSessionsRevokeOthers = defineEndpoint({ ...NONE, id: 'me.sessions.revokeOthers', minRole: 'user', method: 'DELETE', path: '/api/v1/me/sessions', auth: USER, response: NoContent, status: 204, summary: 'Sign out every other session' });
+
+/** Change the password with the current one; the other sessions end. */
+export const mePasswordChange = defineEndpoint({ ...NONE, id: 'me.password.change', minRole: 'user', method: 'POST', path: '/api/v1/me/password', auth: USER, body: ChangePasswordRequest, response: NoContent, status: 204, summary: 'Change the password' });
+
+/** A new set of backup codes (the old set stops working), shown once. */
+export const meMfaBackupCodes = defineEndpoint({ ...NONE, id: 'me.mfa.backupCodes', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/mfa/backup-codes', auth: USER, body: SecondFactorProof, response: MfaEnableResponse, status: 200, summary: 'Replace the backup codes, get the new ones once' });
+
+/** Turn the second factor off (a company policy that demands it is not modelled yet). */
+export const meMfaDisable = defineEndpoint({ ...NONE, id: 'me.mfa.disable', minRole: 'user', method: 'POST', path: '/api/v1/me/mfa/disable', auth: USER, body: SecondFactorProof, response: NoContent, status: 204, summary: 'Turn the second factor off' });
+
 /**
  * Personal notification rules. They are rules of a MEMBER (`user_rules` has `org_id`, BUSINESS_LOGIC 6), so the
  * level is `viewer` (a membership is checked), not `user`.
@@ -115,4 +135,4 @@ export const meNotificationRulesGet = defineEndpoint({ ...NONE, id: 'me.notifica
 /** Replace personal notification rules */
 export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notificationRules.put', action: 'view', minRole: 'viewer', method: 'PUT', path: '/api/v1/me/notification-rules', auth: USER, body: UserRulesBody, response: UserRulesResponse, summary: 'Replace personal notification rules' });
 
-export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut] as const;
+export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable] as const;

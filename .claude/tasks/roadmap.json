@@ -2155,7 +2155,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
@@ -2170,9 +2170,9 @@
         "a round whose input is invalid (incident.round_invalid from T-050) pages the company admins through a notifier message kind"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus, security): CHANGES_REQUESTED - M1 https webhook path untested (servername, SNI, cert name mismatch, redirect, body cap, mapped literals); m2 take does not re-check expiry; m3 no_sender uses attempts and fan-out drops channels without a local sender; m4 handler timeouts not bounded by the take lease; m5 receiver contract README missing. SSRF, HMAC, claim/take, isolation, templates, logs sound.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:12:28.810Z"
     },
@@ -7353,7 +7353,7 @@
         "apps/admin/public/**",
         "apps/admin/src/build/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "vite dev and vite build serve the panel",
         "CSP as strict as the web app's",
@@ -7361,9 +7361,9 @@
         "qa-live smoke of sign-in, health and companies (deferred to the final qa-live pass; steps in the T-206 report and STATUS)"
       ],
       "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - I1 /ws proxy forwards the tenant Cookie (vite fires only proxyReqWs on upgrade; 101 Set-Cookie not filtered); m2 no guard against a dev-mode build shipping the fake API; m3 buildCsp untested (owns widened to apps/admin/src/build/**); m4 production must also send nosniff and Referrer-Policy; m5 separate origin to DECISIONS (orchestrator); m6 qa-live deferred (acceptance amended). CSP equal or stricter than web; no env leak; no storage.",
+      "review": "round 1 (opus): CHANGES_REQUESTED - I1 ws cookie, m2 dev-build guard, m3 tests, m4 prod headers, m5 DECISIONS, m6 qa-live deferred. round 2: CHANGES_REQUESTED - I1 dev-build guard bypassed by a dotenv file setting NODE_ENV (applied after config()) and by NODE_ENV=test or staging; check config.isProduction in configResolved. Round 1 items 1, 3, 4 confirmed.",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T21:29:56.532Z"
     },

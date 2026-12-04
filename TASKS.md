@@ -119,7 +119,7 @@
 | T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
 | T-204 | Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history | backend | T-158, T-164 | ⬜ TODO |  |  |
 | T-205 | verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it | backend | T-162, T-164 | ⬜ TODO |  |  |
-| T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | 🔍 IN_REVIEW |  |  |
+| T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | 🟡 IN_PROGRESS |  |  |
 | T-207 | Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist | frontend | T-087, T-198 | ⬜ TODO |  |  |
 | T-208 | Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again | backend | T-191, T-195 | ⬜ TODO |  |  |
 | T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⬜ TODO |  |  |
@@ -181,7 +181,7 @@
 |---|---|---|---|---|---|---|
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
 | T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⚙️ CONFIGURED | after merging main: worker 296/296, tc and lint clean, escalation integration 15/15 on slot t051, check-diff OK 13 files; DECISIONS row with interim values |  |
-| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🔍 IN_REVIEW |  |  |
+| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🟡 IN_PROGRESS |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | 🟡 IN_PROGRESS |  |  |

@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateHeartbeat, parseCron } from './index.ts';
-import { HeartbeatInputError } from './heartbeat.ts';
-import { validateHeartbeatConfig } from './config.ts';
+import { HeartbeatInputError, evaluateHeartbeat, parseCron, validateHeartbeatConfig } from './index.ts';
 import type { HeartbeatEvents, HeartbeatInput, HeartbeatState, StartedRunRules } from './index.ts';
 
 const MIN = 60_000;
@@ -276,7 +274,12 @@ test('broken input throws instead of reading as "nothing is overdue"', () => {
     assert.throws(() => evaluateHeartbeat({ ...i, nowMs: bad }), RangeError, `now ${bad}`);
     assert.throws(() => evaluateHeartbeat({ ...i, sinceMs: bad }), RangeError, `since ${bad}`);
     for (const kind of ['ping', 'start', 'finish', 'fail', 'firstStart'] as const) {
-      assert.throws(() => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: bad } }), /events\.\w+ (is not a time|must be an integer)/, `${kind} ${bad}`);
+      const field = `events.${kind}`;
+      assert.throws(
+        () => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: bad } }),
+        (e: unknown) => e instanceof HeartbeatInputError && e.field === field,
+        `${kind} ${bad}`,
+      );
     }
   }
   for (const bad of [NaN, Infinity, -1, missing]) assert.throws(() => evaluateHeartbeat({ ...i, graceMin: bad }), RangeError, `grace ${bad}`);

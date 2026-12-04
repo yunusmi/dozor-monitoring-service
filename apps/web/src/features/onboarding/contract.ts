@@ -1,7 +1,7 @@
 // The only file of this feature that imports @dozor/contracts. Everything else imports from here.
 import { EnvKey, IanaTimeZone, LIMITS, Name, REGIONS, toClient } from '@dozor/contracts/common';
 import { Agent, CreateAgentRequest, CreatedAgent } from '@dozor/contracts/agents';
-import { TestCheckResponse } from '@dozor/contracts/checks';
+import { CreateCheckRequest, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import { CreateOrgRequest, MAX_ENVIRONMENTS_AT_CREATE, Org, PRODUCTION_KEY } from '@dozor/contracts/orgs';
 import { CreateServiceRequest, Service } from '@dozor/contracts/services';
 
@@ -31,12 +31,11 @@ export interface CreateServiceBody {
   readonly envs: readonly { readonly env_id: string; readonly base_url: string; readonly enabled: true }[];
 }
 
-/** Body of `POST /services/{id}/checks`: a GET of the path, answer 2xx, from one cloud location. */
+/** Body of `POST /services/{id}/checks`: a GET of the path, answer 2xx, from two cloud locations (interim; min_locations is the contract default, 2). */
 export interface CreateCheckBody {
   readonly kind: 'http';
   readonly config: { readonly method: 'GET'; readonly path: string; readonly expect: { readonly status: '2xx' } };
-  readonly run_from: readonly ['fra'];
-  readonly min_locations: 1;
+  readonly run_from: readonly ['fra', 'hel'];
 }
 
 /** Body of `POST /checks/test` for a reachability probe of host and port. */
@@ -123,4 +122,10 @@ export function assertServiceBody(body: CreateServiceBody): void {
 }
 export function assertAgentBody(body: CreateAgentBody): void {
   CreateAgentRequest.parse(body);
+}
+export function assertProbeBody(body: ProbeBody): void {
+  TestCheckRequest.parse(body);
+}
+export function assertCheckBody(body: CreateCheckBody): void {
+  CreateCheckRequest.parse(body);
 }

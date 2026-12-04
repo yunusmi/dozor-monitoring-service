@@ -1,6 +1,8 @@
 import type { useApi } from '../../app/public';
 import {
   assertAgentBody,
+  assertCheckBody,
+  assertProbeBody,
   assertOrgBody,
   assertServiceBody,
   orgIdOf,
@@ -25,7 +27,7 @@ import {
  *      check needs a saved service (the contract has no `service_id` on the test, the server README lists it as TODO). So the screen can say
  *      "the address answers", not "answers 200". The live check of the saved http check is the next step of the product.
  *   2. The probe needs the id of the production environment; it exists only after `POST /orgs` and the session reload.
- *   3. Saving the quick list is one service plus one http check per row (GET of the path of the address, 2xx, one cloud location). The SSL
+ *   3. Saving the quick list is one service plus one http check per row (GET of the path of the address, 2xx, from two cloud locations: interim, see the T-037 review; min_locations stays the contract default). The SSL
  *      check of an https host is the server's own (checks module: one SSL check per unique https host); the wizard sends none.
  *   4. "Agent connected" is `GET /agents` with the new agent `online`; there is no push to the screen. The screen polls while it waits.
  *   5. Discovery of the network of the agent has no REST endpoint (the agent reports it over its own protocol, `discover.result`), so O4
@@ -82,12 +84,16 @@ export function createHttpOnboardingSource(api: ReturnType<typeof useApi>): Onbo
       assertOrgBody(body);
       return api.request({ method: 'POST', path: '/orgs', body, idempotencyKey, parse: parseOrg });
     },
-    probe: (body, signal) => api.request({ method: 'POST', path: '/checks/test', body, idempotencyKey: api.newIdempotencyKey(), signal, parse: parseOneProbe }),
+    probe(body, signal) {
+      assertProbeBody(body);
+      return api.request({ method: 'POST', path: '/checks/test', body, idempotencyKey: api.newIdempotencyKey(), signal, parse: parseOneProbe });
+    },
     createService(body, idempotencyKey) {
       assertServiceBody(body);
       return api.request({ method: 'POST', path: '/services', body, idempotencyKey, parse: parseService });
     },
     async createCheck(serviceId, body, idempotencyKey) {
+      assertCheckBody(body);
       await api.request({ method: 'POST', path: `/services/${encodeURIComponent(serviceId)}/checks`, body, idempotencyKey, parse: (raw) => raw });
     },
     createAgent(body, idempotencyKey) {

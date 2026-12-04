@@ -12,7 +12,8 @@ import { useEffect, useState } from 'react';
 import { isAbort, useActionKey } from '../../app/public';
 import type { CreatedAgentInfo } from './contract';
 import { messages } from './messages';
-import { outcomeOf } from './outcome';
+import { useFocusOnMount } from './focus';
+import { keyMayRenew, outcomeOf } from './outcome';
 import type { OnboardingSource } from './source';
 
 type Install = 'docker' | 'helm' | 'binary';
@@ -26,19 +27,46 @@ interface Env {
   readonly name: string;
 }
 
-/** Looks at the agent list until the agent is online; a failed look is shown and tried again. */
-function useConnected(source: OnboardingSource, agent: CreatedAgentInfo | null, pollMs: number): { connected: boolean; pollFailed: boolean } {
+/** The most the screen waits for the first connection before it stops asking and offers "check again". */
+export const MAX_WAIT_MS = 15 * 60 * 1000;
+/** The longest pause between two looks after failures. */
+export const MAX_BACKOFF_MS = 60 * 1000;
+
+/**
+ * Looks at the agent list until the agent is online. A failed look is shown and the pause grows (x2 each time, at most a minute);
+ * nothing is asked while the tab is hidden; after `maxWaitMs` it stops until `again()` is called.
+ */
+function useConnected(source: OnboardingSource, agent: CreatedAgentInfo | null, pollMs: number, maxWaitMs: number) {
   const [connected, setConnected] = useState(false);
   const [pollFailed, setPollFailed] = useState(false);
+  const [gaveUp, setGaveUp] = useState(false);
+  const [round, setRound] = useState(0);
   const id = agent?.id ?? null;
   useEffect(() => {
     if (id === null) return undefined;
     const controller = new AbortController();
+    const deadline = Date.now() + maxWaitMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    const onVisible = (): void => {
+      if (!document.hidden) {
+        document.removeEventListener('visibilitychange', onVisible);
+        void look();
+      }
+    };
     const look = async (): Promise<void> => {
+      if (document.hidden) {
+        document.addEventListener('visibilitychange', onVisible);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        setGaveUp(true);
+        return;
+      }
       try {
         const online = await source.onlineAgents(controller.signal);
         if (controller.signal.aborted) return;
+        failures = 0;
         setPollFailed(false);
         if (online.has(id)) {
           setConnected(true);
@@ -46,21 +74,24 @@ function useConnected(source: OnboardingSource, agent: CreatedAgentInfo | null, 
         }
       } catch (e) {
         if (isAbort(e) || controller.signal.aborted) return;
+        failures += 1;
         setPollFailed(true);
       }
-      timer = setTimeout(() => { void look(); }, pollMs);
+      timer = setTimeout(() => { void look(); }, Math.min(MAX_BACKOFF_MS, pollMs * 2 ** Math.min(failures, 10)));
     };
+    setGaveUp(false);
     void look();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [source, id, pollMs]);
-  return { connected, pollFailed };
+  }, [source, id, pollMs, maxWaitMs, round]);
+  return { connected, pollFailed, gaveUp, again: () => { setRound((n) => n + 1); } };
 }
 
 /** O4: register an agent, show the install command (the token once), wait for the connection. The whole step may be skipped. */
-export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS }: { source: OnboardingSource; envs: readonly Env[]; onFinish: () => void; pollMs?: number }) {
+export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS, maxWaitMs = MAX_WAIT_MS }: { source: OnboardingSource; envs: readonly Env[]; onFinish: () => void; pollMs?: number; maxWaitMs?: number }) {
   const t = messages.useT();
   const action = useActionKey();
   const [install, setInstall] = useState<Install>('docker');
@@ -71,7 +102,10 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS }: { source
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copy, setCopy] = useState<'idle' | 'done' | 'failed'>('idle');
-  const { connected, pollFailed } = useConnected(source, agent, pollMs);
+  const { connected, pollFailed, gaveUp, again } = useConnected(source, agent, pollMs, maxWaitMs);
+  const heading = useFocusOnMount<HTMLHeadingElement>();
+  // after an unknown outcome the agent (and its token) may exist: the form is frozen and a retry repeats the same request with the same key
+  const [frozen, setFrozen] = useState(false);
 
   const nameBad = name.trim() === '' || name.trim().length > 120;
   const envsBad = chosen.length === 0;
@@ -86,8 +120,9 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS }: { source
       action.settle();
       setAgent(made);
     } catch (e) {
-      action.settle(e);
+      if (keyMayRenew(e)) action.settle(e);
       const outcome = outcomeOf(e);
+      if (outcome === 'maybe') setFrozen(true);
       setError(outcome === 'maybe' ? t('agentMaybeDone') : outcome === 'forbidden' ? t('agentForbidden') : t('agentCreateFailed'));
     } finally {
       setBusy(false);
@@ -109,7 +144,7 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS }: { source
     <section className="ob-step ob-agent">
       <div className="ob-col">
         <header className="ob-head">
-          <h1 className="ob-h1">{t('agentTitle')}</h1>
+          <h1 className="ob-h1" tabIndex={-1} ref={heading}>{t('agentTitle')}</h1>
           <p className="ob-lead dz-text-muted">{t('agentText')}</p>
         </header>
         <Field label={t('installLabel')}>
@@ -124,7 +159,7 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS }: { source
         </Field>
         {agent === null ? (
           <form className="ob-col" noValidate onSubmit={(e) => { e.preventDefault(); void create(); }}>
-            <div className="ob-grid2">
+            <fieldset className="ob-grid2 ob-bare" disabled={frozen || busy}>
               <Field label={t('agentName')} required error={touched && nameBad ? t('agentNameInvalid') : undefined}>
                 {(control) => <Input {...control} value={name} maxLength={120} autoComplete="off" onChange={(e) => { setName(e.target.value); }} />}
               </Field>
@@ -142,7 +177,7 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS }: { source
                 </div>
                 {touched && envsBad && <span className="ob-note ob-bad" role="alert">{t('agentEnvsNone')}</span>}
               </fieldset>
-            </div>
+            </fieldset>
             {error !== null && <Banner tone="problem" announce="assertive" title={error} />}
             <div><Button type="submit" variant="secondary" loading={busy}>{busy ? t('agentCreating') : t('agentCreate')}</Button></div>
           </form>
@@ -171,6 +206,12 @@ export function AgentStep({ source, envs, onFinish, pollMs = POLL_MS }: { source
             </li>
           </ul>
           {pollFailed && !connected && <p className="ob-note ob-bad" role="status">{t('waitPollFailed')}</p>}
+          {gaveUp && !connected && (
+            <div className="ob-col">
+              <p className="ob-note ob-bad" role="status">{t('waitGaveUp')}</p>
+              <div><Button type="button" variant="secondary" onClick={again}>{t('waitAgain')}</Button></div>
+            </div>
+          )}
         </div>
         <div className="ob-card">
           <span className="ob-kicker">{t('discoveredKicker')}</span>

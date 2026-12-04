@@ -7,7 +7,6 @@ export const messages = defineMessages('onboarding', {
     stepOf: 'Шаг {step} из {total}',
     progressLabel: 'Ход настройки',
     sourceLoading: 'Загружаем…',
-    back: 'Назад',
     next: 'Дальше',
 
     // O2
@@ -43,12 +42,11 @@ export const messages = defineMessages('onboarding', {
     sizeLarge: '30+',
     sizeHint: 'Только для подсказок в интерфейсе, на сервер не отправляется.',
     companyCreating: 'Создаём компанию…',
-    companyCreated: 'Компания создана. Название, регион и окружения теперь меняются в настройках компании.',
     companyFailed: 'Не удалось создать компанию. Проверьте поля и попробуйте ещё раз.',
     companyConflict: 'Компания с таким адресом уже есть. Измените название.',
     companyForbidden: 'У вас нет права создавать компанию.',
     companyMaybeDone: 'Не удалось подтвердить результат: компания могла быть создана. Нажмите «Дальше» ещё раз: повтор безопасен.',
-    sessionFailed: 'Компания создана, но данные профиля не обновились. Обновите страницу.',
+    sessionFailed: 'Компания создана, но данные профиля не обновились. Нажмите «Обновить».',
 
     // O3
     servicesTitle: 'Что будем проверять?',
@@ -89,6 +87,11 @@ export const messages = defineMessages('onboarding', {
     saveConflict: 'сервис с таким названием уже есть',
     saveForbidden: 'У вас нет права добавлять сервисы.',
     savedRow: 'добавлен',
+    checkNotSaved: 'сервис добавлен, проверка нет',
+    retryRow: 'Повторить',
+    reload: 'Обновить',
+    waitGaveUp: 'Агент так и не подключился. Проверьте, что команда запущена внутри сети.',
+    waitAgain: 'Проверить снова',
     noEnv: 'В компании нет окружения production: добавьте сервисы позже в разделе «Сервисы».',
 
     // O4
@@ -129,7 +132,6 @@ export const messages = defineMessages('onboarding', {
     stepOf: 'Step {step} of {total}',
     progressLabel: 'Setup progress',
     sourceLoading: 'Loading…',
-    back: 'Back',
     next: 'Next',
 
     companyTitle: 'Tell us about your company',
@@ -164,12 +166,11 @@ export const messages = defineMessages('onboarding', {
     sizeLarge: '30+',
     sizeHint: 'Only for hints in the interface; it is not sent to the server.',
     companyCreating: 'Creating the company…',
-    companyCreated: 'The company is created. Its name, region and environments are now changed in the company settings.',
     companyFailed: 'Could not create the company. Check the fields and try again.',
     companyConflict: 'A company with this address already exists. Change the name.',
     companyForbidden: 'You are not allowed to create a company.',
     companyMaybeDone: 'The result could not be confirmed: the company may have been created. Press Next again: repeating is safe.',
-    sessionFailed: 'The company is created, but the profile data did not refresh. Reload the page.',
+    sessionFailed: 'The company is created, but the profile data did not refresh. Press Reload.',
 
     servicesTitle: 'What shall we check?',
     servicesText: 'Add healthcheck addresses, one line per service. Dozor checks them right away and finds the SSL domains itself.',
@@ -209,6 +210,11 @@ export const messages = defineMessages('onboarding', {
     saveConflict: 'a service with this name already exists',
     saveForbidden: 'You are not allowed to add services.',
     savedRow: 'added',
+    checkNotSaved: 'the service is added, its check is not',
+    retryRow: 'Retry',
+    reload: 'Reload',
+    waitGaveUp: 'The agent has not connected. Check that the command runs inside the network.',
+    waitAgain: 'Check again',
     noEnv: 'The company has no production environment: add services later in "Services".',
 
     agentTitle: 'Connect the agent',

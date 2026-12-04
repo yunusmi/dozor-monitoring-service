@@ -3,6 +3,9 @@ import { isHostName, isIpLiteral, parseBaseUrl, slugify } from '@dozor/core/conf
 import { envKeyIsValid, MAX_ENVS, nameIsValid, PRODUCTION_KEY, serviceNameIsValid, timeZoneIsValid, type EnvInput } from './contract';
 
 export const MAX_NAME = 120;
+
+/** Private name spaces: the cloud is never asked to knock on them (an agent checks them). */
+const INTERNAL_SUFFIXES: readonly string[] = ['.localhost', '.local', '.internal', '.home.arpa', '.lan', '.intranet', '.corp', '.cluster.local'];
 export const STEPS_TOTAL = 4;
 
 // ---- O2 ----
@@ -84,7 +87,7 @@ export function parseAddress(raw: string): { ok: true; value: ParsedAddress } | 
   }
   const { host, port, scheme } = parsed.value;
   const bare = host.replace(/\.$/, '');
-  if (isIpLiteral(host) || bare === 'localhost' || !bare.includes('.') || !isHostName(bare, false)) return { ok: false, problem: 'internal' };
+  if (isIpLiteral(host) || bare === 'localhost' || INTERNAL_SUFFIXES.some((s) => bare.endsWith(s)) || !bare.includes('.') || !isHostName(bare, false)) return { ok: false, problem: 'internal' };
   let url: URL;
   try {
     url = new URL(parsed.value.url);

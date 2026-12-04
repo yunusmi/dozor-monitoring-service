@@ -180,7 +180,7 @@ describe('O3 first services', () => {
     await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
     expect(source.bodies).toHaveLength(2);
     expect(source.bodies[0]).toEqual({ name: 'auth', type: 'http', envs: [{ env_id: anyString, base_url: 'https://auth.padelapp.club', enabled: true }] });
-    expect(source.bodies[1]).toEqual({ kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra'], min_locations: 1 });
+    expect(source.bodies[1]).toEqual({ kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'] });
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
   });
 
@@ -199,6 +199,8 @@ describe('O3 first services', () => {
     await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
     expect(source.calls.filter((c) => c === 'createService a')).toHaveLength(1);
     expect(source.calls.filter((c) => c === 'createService b')).toHaveLength(2);
+    // the first row was saved completely: its service AND its check exist once
+    expect(source.calls.filter((c) => c.startsWith('createCheck') && c.endsWith(' /'))).toHaveLength(2);
   });
 
   it('pasting a list fills one row per line with names from the hosts', async () => {
@@ -280,5 +282,161 @@ describe('O4 agent', () => {
     await agentStep();
     const card = screen.getByText('Найдено в сети агента').parentElement as HTMLElement;
     expect(within(card).getByText(/Автообнаружение пока недоступно/)).toBeTruthy();
+  });
+});
+
+// ---- review round 1: nothing is created twice, nothing is left stuck ----
+
+const maybe = (): NetworkError => new NetworkError(new Error('down'), true);
+
+async function fillCompany(): Promise<void> {
+  await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
+  type(screen.getByLabelText(/Название компании/), 'PadelApp');
+  type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
+  click(screen.getByRole('radio', { name: 'Россия' }));
+}
+
+async function agentCreated(source: FakeOnboarding, maxWaitMs?: number): Promise<void> {
+  await mountWizard(source, WITH_COMPANY, undefined, maxWaitMs);
+  await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+  click(button('Пропустить'));
+  await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+  type(screen.getByLabelText(/Имя агента/), 'a1');
+  click(button('Получить команду'));
+}
+
+describe('anti-duplicate paths', () => {
+  it('the service is saved but its check fails: the row is frozen and the retry attaches the check to the SAME service', async () => {
+    let failOnce = true;
+    const source = await services({ fail: (call) => { if (call.startsWith('createCheck') && failOnce) { failOnce = false; return apiError(403, 'forbidden'); } return null; } });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    expect(await screen.findByText(/сервис добавлен, проверка нет/)).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Убрать строку 1' }).disabled).toBe(true);
+    click(button('Повторить'));
+    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
+    const checks = source.calls.filter((c) => c.startsWith('createCheck'));
+    expect(checks).toHaveLength(2);
+    expect(checks[0]).toBe(checks[1]);
+  });
+
+  it('an unknown outcome of createService is retried with the SAME key', async () => {
+    let failOnce = true;
+    const source = await services({ fail: (call) => { if (call.startsWith('createService') && failOnce) { failOnce = false; return maybe(); } return null; } });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    await screen.findByText(/Часть сервисов не сохранилась/);
+    click(addBtn());
+    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    expect(source.keys[0]).toBe(source.keys[1]);
+    expect(source.calls.filter((c) => c.startsWith('createService'))).toHaveLength(2);
+  });
+
+  it('the company is created but the session reload fails: the retry reloads and never creates a second company', async () => {
+    const source = createFakeOnboardingSource();
+    const app = await mountWizard(source, WITHOUT_COMPANY, { error: new Error('reload failed') });
+    await fillCompany();
+    click(button('Дальше'));
+    expect(await screen.findByText(/данные профиля не обновились/)).toBeTruthy();
+    app.fake.state = { snapshot: WITH_COMPANY };
+    click(button('Обновить'));
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    expect(source.calls.filter((c) => c === 'createCompany')).toHaveLength(1);
+    // the failed reload is reported by the session, once
+    expect(takeUnexpectedErrors()).toHaveLength(1);
+  });
+
+  it('after an unknown outcome the company form is frozen; an idempotency conflict is not a new key', async () => {
+    let n = 0;
+    const source = createFakeOnboardingSource({ fail: (call) => (call === 'createCompany' && (n += 1) === 1 ? apiError(409, 'idempotency_conflict') : null) });
+    await mountWizard(source, WITHOUT_COMPANY);
+    await fillCompany();
+    click(button('Дальше'));
+    expect((await screen.findByRole('alert')).textContent).toContain('компания могла быть создана');
+    expect(screen.getByLabelText(/Название компании/).matches(':disabled')).toBe(true);
+    click(button('Дальше'));
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    expect(source.keys[0]).toBe(source.keys[1]);
+  });
+
+  it('after an unknown outcome the agent form is frozen and the retry uses the same key', async () => {
+    let n = 0;
+    const source = createFakeOnboardingSource({ fail: (call) => (call.startsWith('createAgent') && (n += 1) === 1 ? maybe() : null) });
+    await agentCreated(source);
+    expect((await screen.findByRole('alert')).textContent).toContain('агент мог быть создан');
+    expect(screen.getByLabelText(/Имя агента/).matches(':disabled')).toBe(true);
+    click(button('Получить команду'));
+    await screen.findByLabelText('Команда установки');
+    expect(source.keys[0]).toBe(source.keys[1]);
+  });
+});
+
+describe('waiting for the agent', () => {
+  it('stops after the limit and offers "check again", which asks again', async () => {
+    const source = createFakeOnboardingSource();
+    await agentCreated(source, 80);
+    expect(await screen.findByText(/так и не подключился/)).toBeTruthy();
+    const before = source.calls.filter((c) => c === 'onlineAgents').length;
+    source.connect();
+    click(button('Проверить снова'));
+    expect(await screen.findByText('Агент a1 подключился')).toBeTruthy();
+    expect(source.calls.filter((c) => c === 'onlineAgents').length).toBeGreaterThan(before);
+  });
+
+  it('backs off after failures instead of asking every interval', async () => {
+    const source = createFakeOnboardingSource({ fail: (call) => (call === 'onlineAgents' ? new NetworkError(new Error('down')) : null) });
+    await agentCreated(source);
+    await screen.findByText(/Не удалось проверить связь с агентом/);
+    await new Promise((r) => setTimeout(r, 500));
+    // constant 20 ms would be about 25 looks; doubling gives about 5
+    expect(source.calls.filter((c) => c === 'onlineAgents').length).toBeLessThan(9);
+  });
+
+  it('asks nothing while the tab is hidden and resumes when it is shown', async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    try {
+      const source = createFakeOnboardingSource();
+      await agentCreated(source);
+      await screen.findByLabelText('Команда установки');
+      await new Promise((r) => setTimeout(r, 150));
+      expect(source.calls).not.toContain('onlineAgents');
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => { expect(source.calls).toContain('onlineAgents'); });
+    } finally {
+      Reflect.deleteProperty(document, 'hidden');
+    }
+  });
+});
+
+describe('details', () => {
+  it('each step puts the focus on its heading', async () => {
+    await mountWizard(createFakeOnboardingSource(), WITHOUT_COMPANY);
+    const first = await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
+    expect(document.activeElement).toBe(first);
+    await fillCompany();
+    click(button('Дальше'));
+    const second = await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    expect(document.activeElement).toBe(second);
+    click(button('Пропустить'));
+    const third = await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
+    expect(document.activeElement).toBe(third);
+  });
+
+  it('"Проверить все" is disabled while a probe is running', async () => {
+    const source = { ...createFakeOnboardingSource(), probe: () => new Promise<never>(() => undefined) };
+    await mountWizard(source, WITH_COMPANY);
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('проверяем…');
+    expect((button('Проверить все') as HTMLButtonElement).disabled).toBe(true);
   });
 });

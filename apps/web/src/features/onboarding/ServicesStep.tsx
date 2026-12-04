@@ -11,7 +11,8 @@ import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from
 import { isAbort, useApi } from '../../app/public';
 import { MAX_SERVICES_AT_ONCE } from './contract';
 import { messages, type OnboardingT } from './messages';
-import { outcomeOf } from './outcome';
+import { useFocusOnMount } from './focus';
+import { keyMayRenew, outcomeOf } from './outcome';
 import { currentVerdict, nameFromUrl, parseAddress, rowProblem, savableRows, splitPasted, type RowProblem, type RowResult, type ServiceRow } from './rules';
 import type { OnboardingSource } from './source';
 
@@ -21,7 +22,9 @@ const problemText = (t: OnboardingT, p: RowProblem): string =>
   p === 'https' ? t('rowNeedHttps') : p === 'internal' ? t('rowInternal') : p === 'name' ? t('rowBadName') : p === 'duplicate' ? t('rowDuplicate') : t('rowBadUrl');
 
 interface Saved {
+  /** The path the check was planned for: a retry attaches THIS check to the saved service, never one for a path typed later. */
   readonly serviceId: string;
+  readonly path: string;
   readonly checked: boolean;
 }
 
@@ -39,6 +42,7 @@ export function ServicesStep({
   onSkip: () => void;
 }) {
   const t = messages.useT();
+  const heading = useFocusOnMount<HTMLHeadingElement>();
   const api = useApi();
   const nextId = useRef(1);
   const fresh = (name = '', url = ''): ServiceRow => ({ id: nextId.current++, name, url });
@@ -121,6 +125,7 @@ export function ServicesStep({
   const pending = rows.filter((r) => saved.get(r.id)?.checked !== true);
   const doneCount = rows.filter((r) => saved.get(r.id)?.checked === true).length;
   const okCount = savableRows(rows, results).length;
+  const checking = rows.some((r) => currentVerdict(r, results.get(r.id)).verdict === 'checking');
   const asked = rows.some((r) => currentVerdict(r, results.get(r.id)).verdict !== 'idle');
 
   const saveAll = async (): Promise<void> => {
@@ -140,16 +145,16 @@ export function ServicesStep({
             { name, type: 'http', envs: [{ env_id: productionId, base_url: address.value.baseUrl, enabled: true }] },
             keyFor(`service|${row.id}|${name}|${address.value.baseUrl}`),
           );
-          entry = { serviceId: made.id, checked: false };
+          entry = { serviceId: made.id, path: address.value.path, checked: false };
           const current = entry;
           setSaved((cur) => new Map(cur).set(row.id, current));
         }
         await source.createCheck(
           entry.serviceId,
-          { kind: 'http', config: { method: 'GET', path: address.value.path, expect: { status: '2xx' } }, run_from: ['fra'], min_locations: 1 },
-          keyFor(`check|${row.id}|${entry.serviceId}|${address.value.path}`),
+          { kind: 'http', config: { method: 'GET', path: entry.path, expect: { status: '2xx' } }, run_from: ['fra', 'hel'] },
+          keyFor(`check|${row.id}|${entry.serviceId}|${entry.path}`),
         );
-        const done: Saved = { serviceId: entry.serviceId, checked: true };
+        const done: Saved = { ...entry, checked: true };
         setSaved((cur) => new Map(cur).set(row.id, done));
       } catch (e) {
         failed = true;
@@ -157,7 +162,7 @@ export function ServicesStep({
         errors.set(row.id, outcome === 'conflict' ? t('saveConflict') : t('saveFailedRow'));
         if (outcome === 'forbidden') setError(t('saveForbidden'));
         // a definite refusal ends that attempt: the next one is a new action
-        if (outcome !== 'maybe') for (const k of [...keys.current.keys()]) if (k.includes(`|${row.id}|`)) keys.current.delete(k);
+        if (keyMayRenew(e)) for (const k of [...keys.current.keys()]) if (k.includes(`|${row.id}|`)) keys.current.delete(k);
       }
     }
     setRowErrors(errors);
@@ -170,7 +175,16 @@ export function ServicesStep({
   };
 
   const verdictCell = (row: ServiceRow): ReactNode => {
-    if (saved.get(row.id)?.checked === true) return <span className="ob-res"><CheckCircle size={16} aria-hidden="true" />{t('savedRow')}</span>;
+    const entry = saved.get(row.id);
+    if (entry?.checked === true) return <span className="ob-res"><CheckCircle size={16} aria-hidden="true" />{t('savedRow')}</span>;
+    if (entry !== undefined) {
+      // the service exists but its check does not: the row is frozen and only the check is retried
+      return saving ? (
+        <span className="ob-res" role="status"><CircleNotch size={16} aria-hidden="true" className="ob-spin" />{t('saving')}</span>
+      ) : (
+        <span className="ob-res ob-res-bad" role="status"><Warning size={16} aria-hidden="true" />{t('checkNotSaved')}<Button variant="ghost" type="button" onClick={() => { void saveAll(); }}>{t('retryRow')}</Button></span>
+      );
+    }
     const r = currentVerdict(row, results.get(row.id));
     const problem = rowProblem(row, rows);
     if (problem !== null && problem !== 'empty' && (touched || r.verdict !== 'idle' || row.url.trim() !== '')) {
@@ -196,7 +210,7 @@ export function ServicesStep({
   return (
     <section className="ob-step" aria-busy={saving}>
       <header className="ob-head">
-        <h1 className="ob-h1">{t('servicesTitle')}</h1>
+        <h1 className="ob-h1" tabIndex={-1} ref={heading}>{t('servicesTitle')}</h1>
         <p className="ob-lead dz-text-muted">{t('servicesText')}</p>
       </header>
       {productionId === null && <Banner tone="problem" announce="assertive" title={t('noEnv')} />}
@@ -205,7 +219,7 @@ export function ServicesStep({
           <span>{t('colService')}</span><span>{t('colUrl')}</span><span>{t('colAnswer')}</span><span>{t('colSsl')}</span><span />
         </div>
         {rows.map((row, i) => {
-          const locked = saved.get(row.id)?.checked === true;
+          const locked = saved.get(row.id) !== undefined;
           const shown = touched || row.url.trim() !== '';
           const problem = shown ? rowProblem(row, rows) : null;
           return (
@@ -250,7 +264,7 @@ export function ServicesStep({
           {asked ? `${t('checkSummary', { ok: okCount, total: pending.length + doneCount })} ${t('onlyOkSaved')}` : t('otherSources')}
         </span>
         <Button type="button" variant="ghost" disabled={saving} onClick={onSkip}>{t('skip')}</Button>
-        <Button type="button" variant="secondary" disabled={saving || productionId === null || rows.every((r) => rowProblem(r, rows) !== null)} onClick={() => { void checkAll(); }}>
+        <Button type="button" variant="secondary" disabled={saving || checking || productionId === null || rows.every((r) => rowProblem(r, rows) !== null)} onClick={() => { void checkAll(); }}>
           <Play size={14} aria-hidden="true" />{t('checkAll')}
         </Button>
         <Button

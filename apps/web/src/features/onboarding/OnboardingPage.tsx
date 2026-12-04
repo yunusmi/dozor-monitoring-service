@@ -30,7 +30,7 @@ function Progress({ step }: { step: Step }) {
 }
 
 /** The wizard O2-O4. It works on a fresh account (no company yet) and on one that already has a company (starts at the services). */
-export function OnboardingView({ source, pollMs }: { source: OnboardingSource; pollMs?: number }) {
+export function OnboardingView({ source, pollMs, maxWaitMs }: { source: OnboardingSource; pollMs?: number; maxWaitMs?: number }) {
   const t = messages.useT();
   const { company } = useSession();
   const actions = useSessionActions();
@@ -46,12 +46,12 @@ export function OnboardingView({ source, pollMs }: { source: OnboardingSource; p
   } else if (company === null) {
     // the company was created but the session did not learn about it yet
     body = (
-      <Banner tone="problem" announce="assertive" title={t('sessionFailed')} action={<Button variant="secondary" onClick={() => { void actions.refresh(); }}>{t('next')}</Button>} />
+      <Banner tone="problem" announce="assertive" title={t('sessionFailed')} action={<Button variant="secondary" onClick={() => { void actions.refresh(); }}>{t('reload')}</Button>} />
     );
   } else if (step === 2) {
     body = <ServicesStep source={source} productionId={production?.id ?? null} onDone={() => { setStep(3); }} onSkip={() => { setStep(3); }} />;
   } else {
-    body = <AgentStep source={source} envs={environments} onFinish={finish} {...(pollMs === undefined ? {} : { pollMs })} />;
+    body = <AgentStep source={source} envs={environments} onFinish={finish} {...(pollMs === undefined ? {} : { pollMs })} {...(maxWaitMs === undefined ? {} : { maxWaitMs })} />;
   }
 
   return (

@@ -8,7 +8,7 @@ import { OnboardingView } from './OnboardingPage';
 import type { OnboardingSource } from './source';
 
 const probeMessages = defineMessages('ob-probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
-const holder: { source: OnboardingSource | null } = { source: null };
+const holder: { source: OnboardingSource | null; maxWaitMs: number | undefined } = { source: null, maxWaitMs: undefined };
 
 const loaders: ModuleLoaders = {
   '/src/features/onboarding/feature.ts': () => import('./feature'),
@@ -24,7 +24,7 @@ const loaders: ModuleLoaders = {
             access: { kind: 'signed-in' },
             layout: 'bare',
             title: probeMessages.ref('title'),
-            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} pollMs={20} />) }),
+            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} pollMs={20} {...(holder.maxWaitMs === undefined ? {} : { maxWaitMs: holder.maxWaitMs })} />) }),
           },
         ],
       }),
@@ -36,16 +36,17 @@ if (company === undefined) throw new Error('fixture');
 export const WITH_COMPANY: SessionSnapshot = { ...FAKE_SNAPSHOT, companies: [company] };
 export const WITHOUT_COMPANY: SessionSnapshot = { user: FAKE_SNAPSHOT.user, companies: [] };
 
-export const apiError = (status: number, code: 'conflict' | 'forbidden' | 'internal'): ApiError => new ApiError({ code, status, message: code });
+export const apiError = (status: number, code: 'conflict' | 'forbidden' | 'internal' | 'idempotency_conflict'): ApiError => new ApiError({ code, status, message: code });
 
 /** Mounts the wizard. `afterCreate`: the session the next load answers once the company has been created. */
-export async function mountWizard(source: OnboardingSource, snapshot: SessionSnapshot, afterCreate: SessionSnapshot = WITH_COMPANY): Promise<TestApp> {
+export async function mountWizard(source: OnboardingSource, snapshot: SessionSnapshot, afterCreate: SessionSnapshot | { error: Error } = WITH_COMPANY, maxWaitMs?: number): Promise<TestApp> {
+  holder.maxWaitMs = maxWaitMs;
   let app: TestApp | null = null;
   holder.source = {
     ...source,
     async createCompany(body, key) {
       const made = await source.createCompany(body, key);
-      if (app !== null) app.fake.state = { ...app.fake.state, snapshot: afterCreate };
+      if (app !== null) app.fake.state = 'error' in afterCreate ? { ...app.fake.state, error: afterCreate.error } : { ...app.fake.state, snapshot: afterCreate };
       return made;
     },
   };

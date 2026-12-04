@@ -1,3 +1,4 @@
+import { assertCheckBody, assertProbeBody } from './contract';
 import { describe, expect, it } from 'vitest';
 import { companyNameProblem, currentVerdict, customEnv, nameFromUrl, parseAddress, PRESET_ENVS, rowProblem, savableRows, slugPreview, splitPasted, zoneProblem, type RowResult, type ServiceRow } from './rules';
 
@@ -78,5 +79,27 @@ describe('rows', () => {
       [4, { verdict: 'ok', latencyMs: 1, forUrl: 'http://d.example.com' }],
     ]);
     expect(savableRows(rows, results).map((r) => r.id)).toEqual([1]);
+  });
+});
+
+describe('private name spaces are never sent to the cloud', () => {
+  it('refuses the private suffixes, also with a port and a path', () => {
+    for (const host of ['a.localhost', 'db.local', 'api.internal', 'nas.home.arpa', 'router.lan', 'wiki.intranet', 'erp.corp', 'svc.ns.svc.cluster.local', 'A.INTERNAL']) {
+      expect(parseAddress(`https://${host}:8443/health`)).toEqual({ ok: false, problem: 'internal' });
+    }
+  });
+  it('a public host that only looks similar is fine', () => {
+    for (const host of ['internal.example.com', 'local.example.com', 'corp-site.example.com']) expect(parseAddress(`https://${host}/`).ok).toBe(true);
+  });
+});
+
+describe('bodies are checked against the contract before sending', () => {
+  it('accepts what the wizard sends and refuses a malformed body', () => {
+    const probe = { kind: 'tcp', config: { host: 'a.example.com', port: 443 }, env_id: '00000000-0000-4000-8000-0000000000b1', run_from: 'fra' } as const;
+    expect(() => { assertProbeBody(probe); }).not.toThrow();
+    expect(() => { assertProbeBody({ ...probe, env_id: 'x' }); }).toThrow();
+    const check = { kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'] } as const;
+    expect(() => { assertCheckBody(check); }).not.toThrow();
+    expect(() => { assertCheckBody({ ...check, config: { ...check.config, path: 'api' } }); }).toThrow();
   });
 });

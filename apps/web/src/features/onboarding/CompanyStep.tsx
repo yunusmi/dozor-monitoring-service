@@ -10,7 +10,8 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useActionKey, useSessionActions } from '../../app/public';
 import { KNOWN_REGIONS, PRODUCTION_KEY, type EnvInput, type Region } from './contract';
 import { messages, type OnboardingT } from './messages';
-import { outcomeOf } from './outcome';
+import { useFocusOnMount } from './focus';
+import { keyMayRenew, outcomeOf } from './outcome';
 import { browserZone, companyNameProblem, customEnv, knownZones, PRESET_ENVS, slugPreview, zoneProblem, type EnvProblem } from './rules';
 import type { OnboardingSource } from './source';
 
@@ -37,6 +38,9 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // after an unknown outcome the company may exist: the form is frozen and a retry repeats the same request with the same key
+  const [frozen, setFrozen] = useState(false);
+  const heading = useFocusOnMount<HTMLHeadingElement>();
   // once the company exists, a retry only reloads the session: it never creates a second one
   const created = useRef(false);
 
@@ -77,8 +81,9 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
       await actions.refresh();
       onDone();
     } catch (e) {
-      action.settle(e);
+      if (keyMayRenew(e)) action.settle(e);
       const outcome = outcomeOf(e);
+      if (outcome === 'maybe') setFrozen(true);
       setError(outcome === 'maybe' ? t('companyMaybeDone') : outcome === 'conflict' ? t('companyConflict') : outcome === 'forbidden' ? t('companyForbidden') : t('companyFailed'));
     } finally {
       setBusy(false);
@@ -88,9 +93,10 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
   return (
     <form className="ob-step ob-narrow" noValidate onSubmit={(e) => { void submit(e); }} aria-busy={busy}>
       <header className="ob-head">
-        <h1 className="ob-h1">{t('companyTitle')}</h1>
+        <h1 className="ob-h1" tabIndex={-1} ref={heading}>{t('companyTitle')}</h1>
         <p className="ob-lead dz-text-muted">{t('companyText')}</p>
       </header>
+      <fieldset className="ob-lockset" disabled={frozen || busy}>
       <div className="ob-grid2">
         <Field label={t('companyName')} required error={touched ? nameText(t, nameProblem) : undefined}>
           {(control) => <Input {...control} value={name} maxLength={160} autoComplete="organization" onChange={(e) => { setName(e.target.value); }} />}
@@ -176,6 +182,7 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
           />
         )}
       </Field>
+      </fieldset>
       {error !== null && <Banner tone="problem" announce="assertive" title={error} />}
       <div className="ob-actions">
         <Button type="submit" variant="primary" loading={busy} className="ob-end">{busy ? t('companyCreating') : t('next')}</Button>

@@ -2749,8 +2749,10 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_PROGRESS",
-      "evidence": [],
+      "status": "IN_REVIEW",
+      "evidence": [
+        "2c2e2b5,0bc966e,22388ea on T-025 base; lint/typecheck green; modules 27/27; integration 8/8 on dozor_t149/t149b with T-023 schema"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4913,7 +4915,7 @@
         "apps/web/src/features/maintenance/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "maintenance/source.ts comment and contract note say the list returns stored windows (client expands weekly ones), and the list query does not drop weekly windows stored more than 30 days ago",
         "occurrenceAt follows local wall time across DST",
@@ -4923,7 +4925,9 @@
         "observed_min on SloBudget listed in the T-080 contract follow-ups",
         "deploys/fake.ts uses the shared demoEnv from app/session/fake.ts once T-148 exports it (T-138 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "final review ACCEPT (ae38a2af0269540de); merged 9194c6c; web suites on main 726/726"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5140,7 +5144,7 @@
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
         "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
@@ -5149,7 +5153,8 @@
         "the restore test asserts the reload has not answered yet"
       ],
       "evidence": [
-        "f19c0f1; lint/typecheck green; environments+app/api 188/188; check-diff OK 4 files"
+        "f19c0f1; lint/typecheck green; environments+app/api 188/188; check-diff OK 4 files",
+        "review ACCEPT (a7384d31d1bdfa1d0); merged 1a0de76; environments 71/71 in review run"
       ],
       "review": null,
       "blockers": [],
@@ -5361,6 +5366,42 @@
       "claimedAt": null
     },
     {
+      "id": "T-153",
+      "phase": 1,
+      "priority": "P2",
+      "title": "SLO and analytics contract gaps (found during T-149): observed_min, series, analytics records, no-data burn rates, analytics.view for limited members",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-149",
+        "T-147"
+      ],
+      "owns": [
+        "packages/contracts/src/slo/**",
+        "packages/contracts/src/analytics/**",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/slo/**",
+        "apps/api/src/modules/analytics/**",
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/analytics/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
+        "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
+        "a burn window or budget with no data is expressed in the contract (nullable rates or a status) instead of 0 or 409; core no_data maps to it",
+        "core gets analytics.view (viewer, reach shown) so limited members see analytics of their environments only; the analytics module uses it",
+        "the web fakes and HTTP sources follow the new contract; tests in contracts, core, api and web"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
       "id": "T-147",
       "phase": 1,
       "priority": "P2",
@@ -5411,7 +5452,7 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/team/fake.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
         "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
@@ -5419,7 +5460,8 @@
         "app/session/fake.ts exports demoEnv(key); audit fake uses it instead of its copy; postmortem fake SAMPLE_ENV_ID and team fake ME come from the shared session fake; status.test explicit 4000 ms waits removed (T-138 review)"
       ],
       "evidence": [
-        "d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files"
+        "d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files",
+        "review ACCEPT (a67a0818af51f76a7); merged e9349a4; web suites on main 726/726"
       ],
       "review": null,
       "blockers": [],

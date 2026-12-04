@@ -3,7 +3,7 @@
 // fieldRoles of a descriptor are checked here at start (every field exists in the body, every role is known) and enforced per request.
 import { ACTIONS, type Action, actionReach, can, ROLES, type Role } from '@dozor/core/config';
 import type { Endpoint, MinRole } from '@dozor/contracts/common';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { ApiError } from './errors.ts';
 
 const RANK: Readonly<Record<Role, number>> = { viewer: 0, engineer: 1, admin: 2, owner: 3 };
@@ -33,6 +33,7 @@ export class RouteDefinitionError extends Error {
 /** The keys a body schema can carry at its top level, or null when it is not an object (or a union of objects). */
 export function bodyKeys(schema: z.ZodType): ReadonlySet<string> | null {
   const def = schema._zod.def;
+  const child = (key: string): z.ZodType => Reflect.get(def, key) as z.ZodType;
   switch (def.type) {
     case 'object':
       return new Set(Object.keys((schema as z.ZodObject).shape));
@@ -43,12 +44,12 @@ export function bodyKeys(schema: z.ZodType): ReadonlySet<string> | null {
     case 'readonly':
     case 'nonoptional':
     case 'catch':
-      return bodyKeys((def as { innerType: z.ZodType }).innerType);
+      return bodyKeys(child('innerType'));
     case 'pipe':
-      return bodyKeys((def as { in: z.ZodType }).in);
+      return bodyKeys(child('in'));
     case 'union': {
       const keys = new Set<string>();
-      for (const option of (def as { options: readonly z.ZodType[] }).options) {
+      for (const option of Reflect.get(def, 'options') as readonly z.ZodType[]) {
         const inner = bodyKeys(option);
         if (inner === null) return null;
         for (const key of inner) keys.add(key);

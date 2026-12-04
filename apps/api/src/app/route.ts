@@ -70,7 +70,7 @@ export function routesOfModule(moduleClass: Type<unknown>): RouteDefinition[] {
     const proto = controller.prototype as Record<string, unknown>;
     for (const name of Object.getOwnPropertyNames(proto)) {
       if (name === 'constructor') continue;
-      const handler = Object.getOwnPropertyDescriptor(proto, name)?.value;
+      const handler: unknown = Object.getOwnPropertyDescriptor(proto, name)?.value;
       if (typeof handler !== 'function') continue;
       const route = routeOf(handler);
       if (route !== undefined) routes.push(route);

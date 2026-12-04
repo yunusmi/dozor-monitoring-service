@@ -1,7 +1,7 @@
 // audit_log of every mutation. A handler records what it changed with plain snapshots (`auditSnapshot(row, [...attributes])` or its
 // own object), never a model instance and never `toJSON` of one. The diff is built here: secret-looking keys are dropped, values are
 // made JSON, bounded and redacted, and the whole is cut to the bounds of the contract (JsonPayload) and a byte limit BEFORE the insert.
-import type { AuditSource } from '@dozor/contracts/common';
+import type { AUDIT_SOURCES } from '@dozor/contracts/common';
 import { isBoundedJsonObject, type JsonObject, type JsonValue } from '@dozor/contracts/common';
 import { createRedactor } from '@dozor/crypto/redact';
 import type { TenantScope, UserScope } from '@dozor/database/client';
@@ -13,7 +13,7 @@ export interface AuditActor {
   readonly type: 'user' | 'token' | 'system';
   /** Null only for `system`. */
   readonly id: string | null;
-  readonly source: AuditSource;
+  readonly source: (typeof AUDIT_SOURCES)[number];
 }
 
 export interface AuditEntry {

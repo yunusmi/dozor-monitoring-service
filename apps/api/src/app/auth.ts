@@ -4,9 +4,9 @@
 // A way without an authenticator recognises nothing, so until a module brings it every such endpoint answers 401 (fail closed).
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
-import type { ApiTokenScope, AuditSource, AuthMethod } from '@dozor/contracts/common';
+import type { ApiTokenScope, AUDIT_SOURCES, AuthMethod } from '@dozor/contracts/common';
 import { ApiError, FoundationError } from './errors.ts';
-import { RateLimiter } from './rate-limit.ts';
+import type { RateLimiter } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { routeOf } from './route.ts';
 import { AUTHENTICATORS, CLOCK, type Clock, LIMITERS } from './tokens.ts';
@@ -19,7 +19,7 @@ export type Principal =
       readonly userId: string;
       readonly via: 'session' | 'bearer';
       readonly sessionId: string | null;
-      readonly source: AuditSource;
+      readonly source: (typeof AUDIT_SOURCES)[number];
     }
   /** An API token of a company with its effective scopes and environments (already narrowed to the rights of its creator). */
   | {

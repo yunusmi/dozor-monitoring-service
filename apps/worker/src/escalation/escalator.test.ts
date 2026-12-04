@@ -34,6 +34,8 @@ interface Db {
   readonly check?: Row;
   readonly windows?: Row[];
   readonly company?: boolean;
+  /** The admins were paged about this incident already (its escalation_invalid note exists). */
+  readonly noted?: boolean;
 }
 
 function db(o: Db = {}) {
@@ -44,7 +46,8 @@ function db(o: Db = {}) {
     [/FROM incidents WHERE org_id = \$1 AND id = \$2$/, () => (o.root === undefined || o.root === null ? [] : [o.root])],
     [/FROM maintenance_windows/, () => o.windows ?? []],
     [/FROM checks c/, () => [o.check ?? { present: true, verdict: 'fail' }]],
-    [/^UPDATE incidents/, () => Array.from({ length: o.updated ?? 1 }, () => ({ id: INCIDENT }))],
+    [/FROM incident_events WHERE org_id = \$1 AND incident_id = \$2 AND type = 'note'/, () => (o.noted === true ? [{ found: 1 }] : [])],
+    [/^UPDATE incidents/,() => Array.from({ length: o.updated ?? 1 }, () => ({ id: INCIDENT }))],
     [/^INSERT INTO incident_events/, () => []],
     [/^INSERT INTO outbox/, () => []],
   ]);
@@ -176,25 +179,45 @@ describe('Escalator.fire (timer)', () => {
     expect(await escalator().fire({ query: notUuid.query, orgId: ORG }, 'not-a-uuid', T0)).toEqual({ kind: 'skipped' });
   });
 
-  it('a broken copy or row writes nothing, keeps the timer due and is logged at error level', async () => {
+  it('a broken copy or row keeps the timer due, is logged at error level and pages the admins once (core item 12)', async () => {
     const { logger, lines } = recordingLogger();
     const copy = db({ row: incidentRow({ escalation_policy_snapshot: { policyId: 'p', levels: [] } }) });
     expect(await escalator(INTERIM_ESCALATION_PARAMS, logger).fire({ query: copy.query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toMatchObject({
       kind: 'invalid',
       field: expect.stringMatching(/^policy\.invalid_policy/) as unknown,
+      paged: true,
     });
     expect(updateOf(copy.calls)).toBeUndefined();
-    const row = db({ row: incidentRow({ escalation_level: 'x' }) });
+    expect(outboxOf(copy.calls)).toEqual([
+      { v: 1, source: 'incident', incidentId: INCIDENT, envId: expect.any(String) as unknown, severity: 'critical', reason: 'escalation_invalid', audience: 'admins' },
+    ]);
+    const note = copy.calls.find((c) => c.sql.startsWith('INSERT INTO incident_events'));
+    expect(note?.values).toEqual(expect.arrayContaining(['note', JSON.stringify({ kind: 'escalation_invalid', field: 'policy.invalid_policy.levels' })]));
+    // Paged already: logged again, no second message.
+    const again = db({ row: incidentRow({ escalation_policy_snapshot: { policyId: 'p', levels: [] } }), noted: true });
+    expect(await escalator(INTERIM_ESCALATION_PARAMS, logger).fire({ query: again.query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toMatchObject({
+      kind: 'invalid',
+      paged: false,
+    });
+    expect(outboxOf(again.calls)).toEqual([]);
+    expect(again.calls.some((c) => c.sql.startsWith('INSERT'))).toBe(false);
+    const row = db({ row: incidentRow({ escalation_level: 'x', severity: 'major' }), noted: true });
     expect(await escalator(INTERIM_ESCALATION_PARAMS, logger).fire({ query: row.query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toEqual({
       kind: 'invalid',
-      field: 'incident.escalationLevel',
+      field: 'incident.severity',
+      paged: false,
     });
-    const nan = db({ row: incidentRow({ escalate_at: 'soon' }) });
+    // A broken severity still pages, as critical.
+    const severity = db({ row: incidentRow({ severity: 'major' }) });
+    await escalator(INTERIM_ESCALATION_PARAMS, logger).fire({ query: severity.query, orgId: ORG }, INCIDENT, T0 + 5 * MIN);
+    expect(outboxOf(severity.calls)).toEqual([expect.objectContaining({ severity: 'critical', audience: 'admins' })]);
+    const nan = db({ row: incidentRow({ escalate_at: 'soon' }), noted: true });
     expect(await escalator(INTERIM_ESCALATION_PARAMS, logger).fire({ query: nan.query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toEqual({
       kind: 'invalid',
       field: 'incident.escalateAt',
+      paged: false,
     });
-    expect(lines.filter((l) => l.level === 'error').map((l) => l.event)).toEqual(['escalation.invalid', 'escalation.invalid', 'escalation.invalid']);
+    expect(lines.filter((l) => l.level === 'error').map((l) => l.event)).toEqual(Array.from({ length: 5 }, () => 'escalation.invalid'));
     expect(JSON.stringify(lines)).not.toMatch(new RegExp(USER_A));
   });
 
@@ -247,6 +270,27 @@ describe('Escalator.manual (a person)', () => {
     expect(calls.find((c) => c.sql.includes('FOR NO KEY UPDATE'))?.sql).not.toMatch(/SKIP LOCKED/);
     const events = calls.find((c) => c.sql.startsWith('INSERT INTO incident_events'));
     expect(events?.values).toEqual(expect.arrayContaining(['escalated', ACTOR]));
+  });
+
+  it('expectLevel makes a press idempotent: another level by now sends nothing (already_applied)', async () => {
+    const seen = db();
+    expect(await escalator().manual({ query: seen.query, orgId: ORG }, INCIDENT, ACTOR, T0 + MIN, { expectLevel: 0 })).toMatchObject({
+      kind: 'escalated',
+      index: 1,
+    });
+    // The same press again (retry, redelivered callback): the incident is at level 1 now.
+    const moved = db({ row: incidentRow({ escalation_level: 1 }) });
+    expect(await escalator().manual({ query: moved.query, orgId: ORG }, INCIDENT, ACTOR, T0 + MIN, { expectLevel: 0 })).toEqual({
+      kind: 'unchanged',
+      reason: 'already_applied',
+    });
+    expect(updateOf(moved.calls)).toBeUndefined();
+    expect(outboxOf(moved.calls)).toEqual([]);
+    for (const bad of [-1, 1.5, Number.NaN]) {
+      const call = db();
+      expect(await escalator().manual({ query: call.query, orgId: ORG }, INCIDENT, ACTOR, T0, { expectLevel: bad })).toEqual({ kind: 'invalid', field: 'expectLevel' });
+      expect(call.calls).toHaveLength(0);
+    }
   });
 
   it('a finished plan starts again from its first level and stores the new plan base (Q-56)', async () => {

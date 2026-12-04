@@ -27,9 +27,11 @@ function fakes(due: readonly string[], fire: (incidentId: string, attempt: numbe
       fn(
         scope((sql, values = []) => {
           pages.push({ sql, values });
+          // As the SQL: held keys ($3) are left out, the page starts after the cursor ($4, $5), at most $2 rows.
           const limit = Number(values[1]);
-          const after = values[3] === undefined ? -1 : rows.findIndex((r) => r['id'] === values[3]);
-          return Promise.resolve(rows.slice(after + 1, after + 1 + limit));
+          const held = new Set(values[2] as string[]);
+          const start = values[4] === undefined ? 0 : rows.findIndex((r) => r['id'] === values[4]) + 1;
+          return Promise.resolve(rows.slice(start).filter((r) => !held.has(`${ORG}/${String(r['id'])}`)).slice(0, limit));
         }),
       ),
   } as unknown as SystemDatabase<unknown>;
@@ -61,9 +63,10 @@ describe('EscalationTimer', () => {
     const timer = new EscalationTimer({ ...f, now: () => 1_000, pageSize: 2 });
     expect(await timer.tick()).toEqual({ fired: 5, sent: 5, skipped: 0, failed: 0 });
     expect(f.fired).toEqual(due);
-    expect(f.pages.map((p) => p.values.slice(2))).toEqual([[], [`2026-12-05 10:00:01+00`, id(2)], [`2026-12-05 10:00:03+00`, id(4)]]);
+    expect(f.pages.map((p) => p.values.slice(2))).toEqual([[[]], [[], `2026-12-05 10:00:01+00`, id(2)], [[], `2026-12-05 10:00:03+00`, id(4)]]);
     expect(f.pages[0]?.sql).toMatch(/escalate_at <= \$1 AND status <> 'resolved'/);
-    expect(f.pages[1]?.sql).toMatch(/\(escalate_at, id\) > \(\$3::timestamptz, \$4::uuid\) ORDER BY escalate_at, id/);
+    expect(f.pages[0]?.sql).toMatch(/\(org_id::text \|\| '\/' \|\| id::text\) <> ALL \(\$3::text\[\]\)/);
+    expect(f.pages[1]?.sql).toMatch(/\(escalate_at, id\) > \(\$4::timestamptz, \$5::uuid\) ORDER BY escalate_at, id/);
     expect(f.pages[0]?.values[0]).toEqual(new Date(1_000));
   });
 
@@ -98,15 +101,68 @@ describe('EscalationTimer', () => {
     );
     let now = 10_000;
     const timer = new EscalationTimer({ ...f, now: () => now, retryAfterMs: 60_000 });
-    expect(await timer.tick()).toEqual({ fired: 4, sent: 0, skipped: 0, failed: 1 });
+    expect(await timer.tick()).toEqual({ fired: 4, sent: 0, skipped: 1, failed: 1 });
     f.fired.length = 0;
     now += 59_999;
-    expect(await timer.tick()).toEqual({ fired: 2, sent: 0, skipped: 3, failed: 0 });
+    expect(await timer.tick()).toEqual({ fired: 2, sent: 0, skipped: 1, failed: 0 });
     expect(f.fired).toEqual([id(2), id(4)]);
+    // The held ones are left out by the query itself.
+    expect(f.pages[f.pages.length - 1]?.values[2]).toEqual([1, 3, 5].map((n) => `${ORG}/${id(n)}`));
     f.fired.length = 0;
     now += 1;
     await timer.tick();
     expect(f.fired).toEqual([1, 2, 3, 4, 5].map(id));
+  });
+
+  it('more held incidents than maxPerTick never keep a healthy timer behind them from firing', async () => {
+    const broken = [1, 2, 3, 4, 5].map(id);
+    const healthy = id(6);
+    const f = fakes([...broken, healthy], (incident) =>
+      Promise.resolve<FireOutcome>(incident === healthy ? { kind: 'unchanged', reason: 'not_due' } : { kind: 'invalid', field: 'x' }),
+    );
+    const timer = new EscalationTimer({ ...f, now: () => 10_000, pageSize: 2, maxPerTick: 3 });
+    await timer.tick();
+    await timer.tick();
+    expect(f.fired).toEqual([...broken, healthy]);
+    // Five held incidents sort first, the bound is three: the healthy one still fires on every pass.
+    f.fired.length = 0;
+    expect(await timer.tick()).toMatchObject({ fired: 1 });
+    expect(f.fired).toEqual([healthy]);
+    expect(await timer.tick()).toMatchObject({ fired: 1 });
+    expect(f.fired).toEqual([healthy, healthy]);
+  });
+
+  it('reads at most maxPages pages in one pass', async () => {
+    const f = fakes([1, 2, 3, 4, 5, 6, 7].map(id), () => Promise.resolve(sent));
+    const timer = new EscalationTimer({ ...f, pageSize: 2, maxPages: 2 });
+    expect(await timer.tick()).toMatchObject({ fired: 4 });
+    expect(f.pages).toHaveLength(2);
+  });
+
+  it('a second start(), or a start while the last pass after stop() still runs, never makes a second loop', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const f = fakes([id(1)], async () => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return sent;
+    });
+    const timer = new EscalationTimer({ ...f, tickMs: 1 });
+    timer.start();
+    timer.start();
+    for (let i = 0; i < 200 && f.fired.length < 3; i += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    // Stop while a pass runs and start again at once: the running pass schedules the one next loop.
+    while (inFlight === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+    const stopping = timer.stop();
+    timer.start();
+    await stopping;
+    const before = f.fired.length;
+    for (let i = 0; i < 200 && f.fired.length < before + 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    await timer.stop();
+    expect(f.fired.length).toBeGreaterThanOrEqual(before + 4);
+    expect(most).toBe(1);
   });
 
   it('stop() ends the pass after the incident in progress and stops the schedule', async () => {

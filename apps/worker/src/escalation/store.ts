@@ -6,6 +6,33 @@ import { isUuid } from '@dozor/database/client';
 import { INCIDENT_COLUMNS, toIncident } from '../incidents/rows.ts';
 import type { Query } from '../incidents/store.ts';
 
+/** The reason of the admins' message about a timer that cannot be decided, and the kind of its note event (the once-only mark). */
+export const INVALID_REASON = 'escalation_invalid';
+
+/** The outbox row to the admins about a timer that cannot be decided: keys only, like every notify payload. */
+export interface AdminsPayload {
+  readonly v: 1;
+  readonly source: 'incident';
+  readonly incidentId: string;
+  readonly envId: string;
+  readonly severity: 'warning' | 'critical';
+  readonly reason: typeof INVALID_REASON;
+  readonly audience: 'admins';
+}
+
+/** Whether the admins were already paged about a timer of this incident that cannot be decided (its note event). */
+export async function invalidNoted(query: Query, orgId: string, incidentId: string): Promise<boolean> {
+  const rows = await query(
+    `SELECT 1 AS found FROM incident_events WHERE org_id = $1 AND incident_id = $2 AND type = 'note' AND data ->> 'kind' = $3 LIMIT 1`,
+    [orgId, incidentId, INVALID_REASON],
+  );
+  return rows.length > 0;
+}
+
+export async function insertOutbox(query: Query, orgId: string, payload: AdminsPayload): Promise<void> {
+  await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb)", [orgId, JSON.stringify(payload)]);
+}
+
 /** The incident row with the copy of its policy (Q-56 A), as the escalation reads it. */
 export interface LockedIncident {
   readonly incident: Incident;

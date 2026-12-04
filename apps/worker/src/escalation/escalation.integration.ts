@@ -1,6 +1,6 @@
 // The escalation timer, a person's escalation and the on-call resolver against the dev stand (slot DOZOR_IT_SLOT, e.g. t051): timers
 // are rows (incidents.escalate_at), an ack clears them in its own transaction, two workers and a person race the timer.
-import { acknowledge } from '@dozor/core/incidents';
+import { acknowledge, type Incident } from '@dozor/core/incidents';
 import { type PolicySnapshot, readSnapshot, type Target } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -42,7 +42,6 @@ beforeEach(async () => {
 
 const MIN = 60_000;
 const T = Math.floor(Date.now() / MIN) * MIN - 3 * 60 * MIN;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const escalator = (params: EscalationParams = INTERIM_ESCALATION_PARAMS) => new Escalator({ params });
 const timer = (now: () => number, e: Escalator = escalator()) => new EscalationTimer({ system, app, escalator: e, logger: silentLogger, now });
@@ -116,8 +115,9 @@ const stateOf = async (c: Company, id: string) => {
     escalateAt: at instanceof Date ? at.getTime() : null,
   };
 };
+/** The events of one decision share their instant, and their ids are not ordered within one millisecond: by instant, then type. */
 const eventsOf = async (c: Company, id: string) =>
-  (await q(c, 'SELECT type, data FROM incident_events WHERE incident_id = $1 ORDER BY at, id', [id])).map((r) => {
+  (await q(c, 'SELECT type, data FROM incident_events WHERE incident_id = $1 ORDER BY at, type', [id])).map((r) => {
     const data = r['data'] as Record<string, unknown>;
     const part = (key: string): string => (data[key] === undefined ? '' : `:${JSON.stringify(data[key]).replaceAll('"', '')}`);
     return `${String(r['type'])}${part('reason')}${part('index')}`;
@@ -141,20 +141,30 @@ async function member(c: Company, role: string, scope: readonly string[] = []): 
 
 /**
  * The ack of a person as the API must write it (T-055): core `acknowledge` (status, acked_at, acked_by and escalate_at = NULL: every
- * timer of the incident is cancelled) as ONE conditional UPDATE with its event, in one transaction. `hold`: keep the transaction open.
+ * timer of the incident is cancelled) as ONE conditional UPDATE with its event, in one transaction. Signals for the race tests:
+ * `beforeUpdate` gets the row the decision was made on, `afterUpdate` says the UPDATE holds the row, `hold` keeps the transaction open.
  */
-async function ack(c: Company, incidentId: string, actorId: string, at: number, hold?: Promise<void>): Promise<string> {
+interface AckSignals {
+  readonly hold?: Promise<void>;
+  readonly beforeUpdate?: (read: Incident) => void;
+  readonly afterUpdate?: () => void;
+}
+
+async function ack(c: Company, incidentId: string, actorId: string, at: number, signals: AckSignals = {}): Promise<string> {
   return retryOnConflict(() =>
     app.tenant(c.orgId, async ({ query }) => {
       const [row] = await query(`SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND id = $2`, [c.orgId, incidentId]);
       if (row === undefined) throw new Error('no incident');
-      const decision = acknowledge(toIncident(row), { at, actorId });
+      const read = toIncident(row);
+      const decision = acknowledge(read, { at, actorId });
       if (decision.kind !== 'changed') return decision.kind;
       const update = changeStatement(c.orgId, decision);
+      signals.beforeUpdate?.(read);
       if ((await query(update.sql, update.values)).length === 0) throw new EngineConflict('incident');
+      signals.afterUpdate?.();
       const events = eventsStatement(c.orgId, incidentId, decision.events, () => uuidv7());
       if (events !== null) await query(events.sql, events.values);
-      if (hold !== undefined) await hold;
+      if (signals.hold !== undefined) await signals.hold;
       return 'acked';
     }),
   );
@@ -224,6 +234,20 @@ describe('escalation timer', () => {
     expect(await stateOf(c, id)).toMatchObject({ escalated: true, level: 1 });
   });
 
+  it('a timer that cannot be decided pages the admins once (reason escalation_invalid) and stays due for a person to look at', async () => {
+    const c = await createCompany(app, 1);
+    // A copy core refuses (readSnapshot: repeatTimes must be a count).
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy(userTargets(users(3)), { repeatTimes: -1 }) });
+    expect(await timer(() => T + 5 * MIN).tick()).toMatchObject({ sent: 0 });
+    // A new process (a restart, or another worker) does not page again: the note event marks it.
+    await timer(() => T + 6 * MIN).tick();
+    expect(await outbox(c, id)).toEqual([
+      { v: 1, source: 'incident', incidentId: id, envId: c.envId, severity: 'critical', reason: 'escalation_invalid', audience: 'admins' },
+    ]);
+    expect(await eventsOf(c, id)).toEqual(['note']);
+    expect(await stateOf(c, id)).toMatchObject({ escalated: false, level: 0, escalateAt: T + 5 * MIN });
+  });
+
   it('two workers sweeping at once send every step once', async () => {
     const c = await createCompany(app, 12);
     const ids = [];
@@ -243,9 +267,11 @@ describe('ack cancels every timer in one transaction', () => {
     const actor = await member(c, 'engineer');
     const id = await insertIncident(c, { checkId: c.checkIds[0]! });
     const held = gate();
-    const acking = ack(c, id, actor, T + 5 * MIN, held.wait);
-    await sleep(300);
-    expect(await timer(() => T + 5 * MIN).tick()).toMatchObject({ sent: 0 });
+    const updated = gate();
+    const acking = ack(c, id, actor, T + 5 * MIN, { hold: held.wait, afterUpdate: updated.open });
+    // The ack's UPDATE holds the row (uncommitted): the timer still sees the old due row, and skips it.
+    await updated.wait;
+    expect(await timer(() => T + 5 * MIN).tick()).toMatchObject({ sent: 0, skipped: 1 });
     held.open();
     expect(await acking).toBe('acked');
     expect(await stateOf(c, id)).toMatchObject({ status: 'acknowledged', escalateAt: null, escalated: false });
@@ -267,8 +293,17 @@ describe('ack cancels every timer in one transaction', () => {
       return outcome;
     });
     await fired.wait;
-    const acking = ack(c, id, actor, T + 5 * MIN + 1);
-    await sleep(300);
+    // The ack decides on the row as it was before the step (the step is not committed), then its UPDATE meets the step's row lock.
+    const reading = gate();
+    const seen: Incident[] = [];
+    const acking = ack(c, id, actor, T + 5 * MIN + 1, {
+      beforeUpdate: (read) => {
+        seen.push(read);
+        reading.open();
+      },
+    });
+    await reading.wait;
+    expect(seen[0]).toMatchObject({ status: 'triggered', escalationLevel: 0, escalated: false });
     held.open();
     expect(await escalating).toMatchObject({ kind: 'sent', index: 1 });
     expect(await acking).toBe('acked');
@@ -326,6 +361,20 @@ describe('a person escalates', () => {
     expect(await manual(finished)).toMatchObject({ kind: 'escalated', index: 3, restart: true });
     expect(await stateOf(c, finished)).toMatchObject({ level: 3, planBase: 3, escalateAt: T + 6 * MIN });
     expect((await eventsOf(c, finished)).filter((x) => x.startsWith('escalated'))).toEqual(['escalated:3']);
+  });
+
+  it('two presses with the level the person saw (expectLevel) escalate once; the other is already_applied', async () => {
+    const c = await createCompany(app, 1);
+    const actor = await member(c, 'engineer');
+    const id = await insertIncident(c, { checkId: c.checkIds[0]! });
+    const e = escalator();
+    const press = () =>
+      retryOnConflict(() => app.tenant(c.orgId, async ({ query }) => e.manual({ query, orgId: c.orgId }, id, actor, T + MIN, { expectLevel: 0 })));
+    const outcomes = await Promise.all([press(), press()]);
+    expect(outcomes.map((o) => o.kind).sort()).toEqual(['escalated', 'unchanged']);
+    expect(outcomes.find((o) => o.kind === 'unchanged')).toEqual({ kind: 'unchanged', reason: 'already_applied' });
+    expect(await stateOf(c, id)).toMatchObject({ level: 1 });
+    expect((await outbox(c, id)).map((m) => m['index'])).toEqual([1]);
   });
 
   it('Q-85 (4): an incident nobody was told about gets the step only (interim), or step 0 and the step (the alternative)', async () => {
@@ -461,5 +510,31 @@ describe('on-call resolver against the stored schedules', () => {
       [owner, 'admins', 'all_on_vacation'],
       ...[wide, here].sort().map((u) => [u, 'admins', 'all_on_vacation']),
     ]);
+  });
+
+  it('a direct user who left the company is taken out before resolving: a step of only such users pages the admins', async () => {
+    const c = await createCompany(app, 1);
+    const owner = await member(c, 'owner');
+    const stays = await member(c, 'engineer');
+    const leaves = await member(c, 'engineer');
+    await q(c, 'DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [c.orgId, leaves]);
+    const snapshot = copy([[{ type: 'user', userId: stays }], [{ type: 'user', userId: leaves }, { type: 'user', userId: stays }], [{ type: 'user', userId: leaves }]]);
+    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot });
+    const resolve = (index: number) =>
+      app.tenant(c.orgId, async ({ query }) => new OnCallResolver().resolve({ query, orgId: c.orgId }, { incidentId: id, audience: 'escalation', index }, Date.now()));
+    expect(await resolve(1)).toEqual({
+      kind: 'people',
+      index: 1,
+      recipients: [{ type: 'user', userId: stays, via: null, muted: false }],
+      warnings: [],
+      departed: [leaves],
+    });
+    expect(await resolve(2)).toEqual({
+      kind: 'people',
+      index: 2,
+      recipients: [{ type: 'user', userId: owner, via: null, muted: false, fallback: { to: 'admins', reason: 'all_on_vacation' } }],
+      warnings: [],
+      departed: [leaves],
+    });
   });
 });

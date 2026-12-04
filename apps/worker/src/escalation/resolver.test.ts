@@ -111,14 +111,48 @@ describe('OnCallResolver', () => {
     expect(await resolver.resolve({ query, orgId: ORG }, { incidentId: INCIDENT, audience: 'escalation', index: 2 }, T0)).toMatchObject({
       recipients: [{ type: 'channel', channelId: CHANNEL }],
     });
+    // The only target of the step left: it is taken out before the targets are resolved, and the admins are paged instead (Q-40).
     const gone = db({ members: [USER_A] });
     expect(await resolver.resolve({ query: gone.query, orgId: ORG }, { incidentId: INCIDENT, audience: 'escalation', index: 1 }, T0)).toEqual({
       kind: 'people',
       index: 1,
-      recipients: [{ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' }],
+      recipients: [OWNER, ADMIN].map((userId) => ({ type: 'user', userId, via: null, muted: false, fallback: { to: 'admins', reason: 'all_on_vacation' } })),
       warnings: [],
       departed: [USER_B],
     });
+    // ... and without any admin an explicit nobody stays.
+    const alone = db({ members: [USER_A], admins: [] });
+    expect(await resolver.resolve({ query: alone.query, orgId: ORG }, { incidentId: INCIDENT, audience: 'escalation', index: 1 }, T0)).toMatchObject({
+      recipients: [{ type: 'nobody', reason: 'no_targets' }],
+      departed: [USER_B],
+    });
+  });
+
+  it('a step with a target who left and another target pages the other one only, and reports the one who left', async () => {
+    const mixed: PolicySnapshot = { ...COPY, levels: [{ delayMin: 0, targets: [{ type: 'user', userId: USER_B }, { type: 'channel', channelId: CHANNEL }, { type: 'user', userId: 'not-a-uuid' }] }] };
+    const incident = { env_id: ENV, severity: 'critical', escalation_level: 0, escalation_plan_base: 0, escalation_policy_snapshot: mixed };
+    const { query, calls } = db({ incident, members: [USER_A] });
+    expect(await resolver.resolve({ query, orgId: ORG }, { incidentId: INCIDENT, audience: 'step0' }, T0)).toEqual({
+      kind: 'people',
+      index: 0,
+      recipients: [{ type: 'channel', channelId: CHANNEL }],
+      warnings: [],
+      departed: [USER_B, 'not-a-uuid'],
+    });
+    // Only uuids are asked for (the column is uuid).
+    expect(calls.find((c) => c.sql.includes('user_id = ANY'))?.values[1]).toEqual([USER_B]);
+  });
+
+  it('the admins audience is the owners and admins of the environment, without a fallback mark', async () => {
+    const { query } = db();
+    expect(await resolver.resolve({ query, orgId: ORG }, { incidentId: INCIDENT, audience: 'admins' }, T0)).toEqual({
+      kind: 'admins',
+      recipients: [OWNER, ADMIN].map((userId) => ({ type: 'user', userId, via: null, muted: false })),
+      warnings: [],
+    });
+    const many = db({ admins: Array.from({ length: MAX_ADMINS + 1 }, (_, i) => `0190a1b2-c3d4-7e5f-8a9b-${String(i).padStart(12, '0')}`) });
+    const resolved = await resolver.resolve({ query: many.query, orgId: ORG }, { incidentId: INCIDENT, audience: 'admins' }, T0);
+    expect(resolved.kind === 'admins' ? [resolved.recipients.length, resolved.warnings] : null).toEqual([MAX_ADMINS, [{ code: 'admins_truncated' }]]);
   });
 
   it('the second cycle repeats the levels; after a restart an older index still resolves in its own plan', async () => {

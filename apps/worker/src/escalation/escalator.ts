@@ -29,7 +29,7 @@ import { IncidentStore, type Query } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { type EscalationParams, escalationParamsProblem } from './params.ts';
-import { checkState, lockIncident } from './store.ts';
+import { checkState, insertOutbox, invalidNoted, INVALID_REASON, lockIncident } from './store.ts';
 
 export interface EscalationScope {
   readonly query: Query;
@@ -51,8 +51,12 @@ export type FireOutcome =
   | { readonly kind: 'unchanged'; readonly reason: EscalateNoChange | 'not_due' }
   /** Another transaction holds the row (an ack, a person, another timer), or the row is gone: the next tick looks again. */
   | { readonly kind: 'skipped' }
-  /** A broken row, copy or input: nothing is written, the timer stays due and the problem is logged at error level. */
-  | { readonly kind: 'invalid'; readonly field: string };
+  /**
+   * A broken row, copy or input: the incident row is not changed and the timer stays due. The problem is logged at error level, and
+   * the admins are paged once per incident (core escalation.ts item 12: a person must hear of it): a note event of kind
+   * `escalation_invalid` and an outbox row `{ reason: 'escalation_invalid', audience: 'admins' }`. `paged`: this run wrote them.
+   */
+  | { readonly kind: 'invalid'; readonly field: string; readonly paged?: boolean };
 
 /** What a person's escalation did (the API maps it to its answer). */
 export type ManualOutcome =
@@ -122,13 +126,13 @@ export class Escalator {
     const { incident } = locked;
     const where = { orgId: scope.orgId, incidentId };
     const broken = brokenColumn(incident, ...SPEAKING);
-    if (broken !== null) return this.#invalid(where, broken);
+    if (broken !== null) return this.#timerInvalid(scope, incident, where, broken, now);
     // Nothing to look up for an incident that has no running timer (core answers the same; a broken copy would only make noise).
     if (incident.status !== 'triggered' || incident.escalateAt === null) {
       return { kind: 'unchanged', reason: incident.status === 'triggered' ? 'not_scheduled' : incident.status };
     }
     const looked = lookupFor(locked.snapshot, incident.escalationLevel + 1, incident.planBase);
-    if ('field' in looked) return this.#invalid(where, looked.field);
+    if ('field' in looked) return this.#timerInvalid(scope, incident, where, looked.field, now);
     const result = escalate(incident, {
       ...(await this.#context(store, scope, incident, now)),
       at: now,
@@ -138,7 +142,7 @@ export class Escalator {
     if (result.kind !== 'error' && result.warnings.length > 0) this.#logger.warn('escalation.warnings', { ...where, warnings: result.warnings });
     switch (result.kind) {
       case 'error':
-        return this.#invalid(where, result.error.field ?? result.error.code);
+        return this.#timerInvalid(scope, incident, where, result.error.field ?? result.error.code, now);
       case 'no_change':
         return { kind: 'unchanged', reason: result.reason };
       case 'rearm':
@@ -160,8 +164,20 @@ export class Escalator {
    * A person escalates (API POST /incidents/{id}/escalate, a push or Telegram ESCALATE button): the next step of the plan now, whatever
    * its due time (Q-40). A plan that has ended starts again from its first level (Q-56). Waits for a row another transaction holds.
    * The caller writes the audit entry of the person's action in the same transaction.
+   *
+   * `expectLevel`: the escalation level the person saw (incidents.escalation_level). When the incident is at another level by now (a
+   * retried request, a redelivered button callback, a second press, the timer that moved meanwhile) nothing is sent and the answer is
+   * unchanged/already_applied: one press pages at most one level. Without it every call takes the next step.
    */
-  async manual(scope: EscalationScope, incidentId: string, actorId: string, now: number): Promise<ManualOutcome> {
+  async manual(
+    scope: EscalationScope,
+    incidentId: string,
+    actorId: string,
+    now: number,
+    options: { readonly expectLevel?: number } = {},
+  ): Promise<ManualOutcome> {
+    const { expectLevel } = options;
+    if (expectLevel !== undefined && !(Number.isSafeInteger(expectLevel) && expectLevel >= 0)) return { kind: 'invalid', field: 'expectLevel' };
     const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
     if (!(await store.shareCompany())) return { kind: 'not_found' };
     const locked = await lockIncident(scope.query, scope.orgId, incidentId, 'wait');
@@ -171,6 +187,7 @@ export class Escalator {
     const broken = brokenColumn(incident, ...SPEAKING);
     if (broken !== null) return this.#invalid(where, broken);
     if (incident.status === 'resolved') return { kind: 'refused', code: 'illegal_transition' };
+    if (expectLevel !== undefined && incident.escalationLevel !== expectLevel) return { kind: 'unchanged', reason: 'already_applied' };
     let looked = lookupFor(locked.snapshot, incident.escalationLevel + 1, incident.planBase);
     // core escalation.ts item 6: a finished plan (the lookup gives null) is asked again as a new plan that begins at the next index.
     const restart = !('field' in looked) && looked.step === null;
@@ -236,6 +253,34 @@ export class Escalator {
     );
     await store.notify(payloads);
     return payloads.length;
+  }
+
+  /**
+   * A timer that cannot be decided: logged, and the admins of the environment are paged once per incident (the note event is the
+   * mark; the row is locked, so two workers never both write it). The incident row itself is not changed.
+   */
+  async #timerInvalid(
+    scope: EscalationScope,
+    incident: Incident,
+    where: Readonly<Record<string, unknown>>,
+    field: string,
+    now: number,
+  ): Promise<FireOutcome> {
+    this.#invalid(where, field);
+    if (await invalidNoted(scope.query, scope.orgId, incident.id)) return { kind: 'invalid', field, paged: false };
+    const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
+    await store.appendEvents(incident.id, [{ type: 'note', at: now, actorId: null, data: { kind: INVALID_REASON, field } }]);
+    await insertOutbox(scope.query, scope.orgId, {
+      v: 1,
+      source: 'incident',
+      incidentId: incident.id,
+      envId: incident.envId,
+      // A broken severity column still pages: as critical.
+      severity: incident.severity === 'warning' ? 'warning' : 'critical',
+      reason: INVALID_REASON,
+      audience: 'admins',
+    });
+    return { kind: 'invalid', field, paged: true };
   }
 
   #invalid(where: Readonly<Record<string, unknown>>, field: string): { readonly kind: 'invalid'; readonly field: string } {

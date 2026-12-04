@@ -31,7 +31,8 @@ import { toCoreSchedule } from './schedules.ts';
 
 export interface AudienceRequest {
   readonly incidentId: string;
-  readonly audience: Audience;
+  /** `admins`: a message to the company admins of the environment (escalator.ts: a timer that cannot be decided, reason escalation_invalid). */
+  readonly audience: Audience | 'admins';
   /** The step of an `escalation` message (NotifyPayload.index); not read for the other audiences. */
   readonly index?: number;
 }
@@ -46,6 +47,8 @@ export type ResolvedAudience =
       /** Direct user targets of the step who are no longer members of the company: left out, to be reported. */
       readonly departed: readonly string[];
     }
+  /** The `admins` audience: the owners and admins who may see the environment, owners first. */
+  | { readonly kind: 'admins'; readonly recipients: readonly Recipient[]; readonly warnings: readonly ResolveWarning[] }
   /** `repeat` and `recovery`: the route matrix decides, not the policy. */
   | { readonly kind: 'routes' }
   /** The incident is not there (deleted with its company or environment). */
@@ -76,6 +79,24 @@ export function planBaseOf(index: number, storedBase: number, total: number): nu
   return index >= storedBase ? storedBase : index - (index % total);
 }
 
+/**
+ * The admins paged in place of a step whose every target left the company, shaped as core pages them when nobody is on call
+ * (fallback to the admins, reason all_on_vacation, at most MAX_ADMINS); an explicit nobody when there is no admin either.
+ */
+export function adminsInstead(admins: readonly string[]): { recipients: Recipient[]; warnings: ResolveWarning[] } {
+  const ids = [...new Set(admins.filter(isUuid))];
+  const paged = ids.slice(0, MAX_ADMINS);
+  const recipients: Recipient[] = paged.map((userId) => ({
+    type: 'user',
+    userId,
+    via: null,
+    muted: false,
+    fallback: { to: 'admins', reason: 'all_on_vacation' },
+  }));
+  if (recipients.length === 0) recipients.push({ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' });
+  return { recipients, warnings: ids.length > MAX_ADMINS ? [{ code: 'admins_truncated' }] : [] };
+}
+
 export class OnCallResolver {
   readonly #logger: Logger;
 
@@ -97,6 +118,12 @@ export class OnCallResolver {
     if (row === undefined) return { kind: 'gone' };
     const envId = String(row['env_id']);
     const admins = await this.#admins(query, orgId, envId);
+    if (request.audience === 'admins') {
+      const ids = [...new Set(admins.filter(isUuid))];
+      const recipients: Recipient[] = ids.slice(0, MAX_ADMINS).map((userId) => ({ type: 'user', userId, via: null, muted: false }));
+      if (recipients.length === 0) recipients.push({ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' });
+      return { kind: 'admins', recipients, warnings: ids.length > MAX_ADMINS ? [{ code: 'admins_truncated' }] : [] };
+    }
     const where = { orgId, incidentId: request.incidentId, audience: request.audience };
     const broken = (field: string): ResolvedAudience => {
       this.#logger.error('oncall.audience_unusable', new Error('the audience cannot be resolved'), { ...where, field });
@@ -122,27 +149,27 @@ export class OnCallResolver {
       throw error;
     }
 
-    const scheduleIds = [...new Set(targets.flatMap((t) => (t.type === 'schedule' && isUuid(t.scheduleId) ? [t.scheduleId] : [])))];
+    // A direct user target who left the company (or whose id can never be a member) is nobody to page: it is taken out BEFORE the
+    // targets are resolved and reported. People reached through a schedule are members already (schedules.ts).
+    const directUsers = [...new Set(targets.flatMap((t) => (t.type === 'user' ? [t.userId] : [])))];
+    const members = await this.#members(query, orgId, directUsers.filter(isUuid));
+    const departed = directUsers.filter((userId) => !members.has(userId));
+    const reachable = targets.filter((t) => t.type !== 'user' || members.has(t.userId));
+    if (departed.length > 0) this.#logger.warn('oncall.departed_targets', { ...where, index, count: departed.length });
+    // core pages the admins only for a schedule that has nobody on call. A step whose every target left is the same situation (the
+    // people of the step are not there, as a member who left a layer is "on vacation"): it pages the admins with that reason (Q-40).
+    if (reachable.length === 0 && departed.length > 0) return { kind: 'people', index, ...adminsInstead(admins), departed };
+
+    const scheduleIds = [...new Set(reachable.flatMap((t) => (t.type === 'schedule' && isUuid(t.scheduleId) ? [t.scheduleId] : [])))];
     const schedules = await this.#schedules(query, orgId, scheduleIds, at);
     let resolution: Resolution;
     try {
-      resolution = resolveTargets(targets, at, { schedules, severity, onNobody: 'notify_admins', admins });
+      resolution = resolveTargets(reachable, at, { schedules, severity, onNobody: 'notify_admins', admins });
     } catch (error) {
       if (error instanceof OnCallError) return broken(`oncall.${error.code}.${error.field}`);
       throw error;
     }
-    // A direct user target who left the company is nobody to page (people reached through a schedule are members: see schedules.ts).
-    const directUsers = targets.flatMap((t) => (t.type === 'user' && isUuid(t.userId) ? [t.userId] : []));
-    const members = await this.#members(query, orgId, directUsers);
-    const departed: string[] = [];
-    const recipients = resolution.recipients.filter((r) => {
-      if (r.type !== 'user' || r.via !== null || r.fallback !== undefined || members.has(r.userId)) return true;
-      departed.push(r.userId);
-      return false;
-    });
-    if (recipients.length === 0) recipients.push({ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' });
-    if (departed.length > 0) this.#logger.warn('oncall.departed_targets', { ...where, index, count: departed.length });
-    return { kind: 'people', index, recipients, warnings: resolution.warnings, departed };
+    return { kind: 'people', index, recipients: resolution.recipients, warnings: resolution.warnings, departed };
   }
 
   /** Owners and admins who may see the environment (unlimited, or the environment in their scope), owners first; one more than core pages. */

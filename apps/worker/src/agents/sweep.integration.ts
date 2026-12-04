@@ -87,7 +87,7 @@ async function apiMarkOffline(query: (sql: string, values?: readonly unknown[]) 
 
 describe('AgentOfflineSweep', () => {
   it('judges an agent left online by a crashed API process: offline, one incident per environment, no_data per check', async () => {
-    const { c, agentId } = await companyWithAgent(80);
+    const { c, agentId } = await companyWithAgent(100);
     const s = sweep();
     expect(await s.tick()).toEqual({ selected: 1, offline: 1, opened: 2, skipped: 0, failed: 0 });
 
@@ -119,7 +119,7 @@ describe('AgentOfflineSweep', () => {
   });
 
   it('opens none in an environment whose agent incident is still open', async () => {
-    const { c, agentId } = await companyWithAgent(80);
+    const { c, agentId } = await companyWithAgent(100);
     await app.tenant(c.orgId, async ({ query }) => {
       await query(
         `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, status, title, started_at, escalation_policy_snapshot)
@@ -147,10 +147,28 @@ describe('AgentOfflineSweep', () => {
     }
     // judged directly (a selection that raced a fresh frame) it is fresh under the lock
     expect(await sweep().judge({ orgId: fresh.c.orgId, id: fresh.agentId })).toEqual({ status: 'skipped', reason: 'fresh' });
+    // silent 70 s: core alone would call it offline (> 60 s); the re-check under the lock keeps it for the API (inside the grace)
+    expect(await sweep().judge({ orgId: inGrace.c.orgId, id: inGrace.agentId })).toEqual({ status: 'skipped', reason: 'fresh' });
+    expect(await agentStatus(inGrace.c, inGrace.agentId)).toBe('online');
+    expect(await incidentsOf(inGrace.c)).toEqual([]);
+  });
+
+  it('leaves an agent that reconnected between the selection and the judgement alone', async () => {
+    const { c, agentId } = await companyWithAgent(100);
+    const s = sweep();
+    expect(await s.select(FIRST_KEY, 100)).toEqual([{ orgId: c.orgId, id: agentId }]);
+    // the API's connected(): online, seen now (status was online already; the time is what changed)
+    await app.tenant(c.orgId, async ({ query }) =>
+      query("UPDATE agents SET status = 'online', last_seen_at = now() WHERE org_id = $1 AND id = $2", [c.orgId, agentId]),
+    );
+    expect(await s.judge({ orgId: c.orgId, id: agentId })).toEqual({ status: 'skipped', reason: 'fresh' });
+    expect(await agentStatus(c, agentId)).toBe('online');
+    expect(await incidentsOf(c)).toEqual([]);
+    expect(await noDataOf(c)).toEqual([]);
   });
 
   it('opens nothing more when the API judges while the sweep waits for the agent row', async () => {
-    const { c, agentId } = await companyWithAgent(80);
+    const { c, agentId } = await companyWithAgent(100);
     const s = sweep();
     const selected = await s.select(FIRST_KEY, 100);
     expect(selected).toEqual([{ orgId: c.orgId, id: agentId }]);
@@ -180,7 +198,7 @@ describe('AgentOfflineSweep', () => {
   });
 
   it('the API finds nothing to do after the sweep, and two sweeps judging at once open the incidents once', async () => {
-    const { c, agentId } = await companyWithAgent(80);
+    const { c, agentId } = await companyWithAgent(100);
     const key = { orgId: c.orgId, id: agentId };
     const outcomes = await Promise.all([sweep().judge(key), sweep().judge(key)]);
     expect(outcomes).toEqual(
@@ -195,7 +213,7 @@ describe('AgentOfflineSweep', () => {
   });
 
   it('skips an agent removed between the selection and the judgement', async () => {
-    const { c, agentId } = await companyWithAgent(80);
+    const { c, agentId } = await companyWithAgent(100);
     const s = sweep();
     const [agent] = await s.select(FIRST_KEY, 100);
     expect(agent).toEqual({ orgId: c.orgId, id: agentId });
@@ -208,9 +226,9 @@ describe('AgentOfflineSweep', () => {
 
   it('walks every page in one tick and goes on after an agent that fails', async () => {
     // created first, so it is the first key: a transaction stuck on its row makes its judgement time out
-    const stuck = await companyWithAgent(80);
-    const a = await companyWithAgent(80);
-    const b = await companyWithAgent(80);
+    const stuck = await companyWithAgent(100);
+    const a = await companyWithAgent(100);
+    const b = await companyWithAgent(100);
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => {
       release = resolve;

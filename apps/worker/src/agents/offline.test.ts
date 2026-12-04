@@ -23,14 +23,14 @@ const SERVICE = '01900000-0000-7000-8000-0000000000f1';
 const NEW_A = '01900000-0000-7000-8000-0000000000a1';
 const NEW_B = '01900000-0000-7000-8000-0000000000b1';
 const T0 = Date.UTC(2026, 11, 5, 12, 0, 0);
-const SILENT = 75_000;
+const SILENT = 85_000;
 
 const online = (lastSeenAt: number, envIds: unknown = [ENV_A, ENV_B]) => ({ status: 'online', last_seen_at: new Date(lastSeenAt), env_ids: envIds });
 
 describe('selection', () => {
   it('judges after the threshold of the API plus the grace (about 90 s with the tick)', () => {
     expect(INTERIM_AGENT_OFFLINE_PARAMS.lostAfterMs).toBe(60_000);
-    expect(silentAfterMs(INTERIM_AGENT_OFFLINE_PARAMS)).toBe(75_000);
+    expect(silentAfterMs(INTERIM_AGENT_OFFLINE_PARAMS)).toBe(85_000);
     expect(silentAfterMs({ lostAfterMs: 60_000, graceMs: 0 })).toBe(60_000);
   });
 

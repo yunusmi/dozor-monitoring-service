@@ -11,7 +11,7 @@
 // agent offline and does nothing, so there is never a second incident (the unique index one_open_per_agent is the last guard).
 // Every agent is judged on its own: a throw is logged and the others go on; the agent stays online and is judged again next tick.
 import { uuidv7, type AppDatabase, type Scope, type SystemDatabase } from '@dozor/database/client';
-import { insertResults } from '@dozor/database/models/ops';
+import { insertResults, MAX_RESULTS_PER_INSERT, type NewResult } from '@dozor/database/models/ops';
 import { z } from 'zod';
 import { notificationsOf } from '../incidents/notifications.ts';
 import { NO_GAP, type OpeningPolicy, openingPolicy } from '../incidents/policy.ts';
@@ -81,8 +81,20 @@ const OFFLINE_SQL = "UPDATE agents SET status = 'offline' WHERE org_id = $1 AND 
 /** A stored title (the screens translate by kind), the same as the API's; the agent name is not repeated (it may change). */
 const TITLE = 'Agent unavailable';
 
-/** Rows per insert of no_data results (11 parameters each, far below the limit of a statement). */
-const RESULTS_PER_INSERT = 1000;
+type Query = Scope<unknown>['query'];
+
+/**
+ * The no_data results of an agent, in statements of at most MAX_RESULTS_PER_INSERT rows (resultsInsert refuses more): an agent with
+ * more (check, environment) pairs than one statement takes must still go offline, not roll back and stay online for ever.
+ */
+export async function writeResults(query: Query, orgId: string, results: readonly NewResult[]): Promise<number> {
+  let statements = 0;
+  for (let i = 0; i < results.length; i += MAX_RESULTS_PER_INSERT) {
+    await insertResults(query, orgId, results.slice(i, i + MAX_RESULTS_PER_INSERT));
+    statements += 1;
+  }
+  return statements;
+}
 
 export class AgentOfflineSweep {
   readonly #o: AgentOfflineSweepOptions;
@@ -100,7 +112,7 @@ export class AgentOfflineSweep {
     this.#o = options;
     this.#params = options.params ?? INTERIM_AGENT_OFFLINE_PARAMS;
     this.#silentMs = silentAfterMs(this.#params);
-    this.#tickMs = options.tickMs ?? 10_000;
+    this.#tickMs = options.tickMs ?? 5_000;
     this.#scopeTimeoutMs = options.scopeTimeoutMs ?? 10_000;
     this.#newId = options.newId ?? uuidv7;
   }
@@ -208,7 +220,7 @@ export class AgentOfflineSweep {
     });
     // core judges by > 60 s; the sweep only selected agents silent longer than that, so this is a broken clock, never a judgement
     if (plan.status === 'online') return { status: 'skipped', reason: 'fresh' };
-    if (plan.warnings.length > 0) this.#o.logger.warn('agent.offline_warnings', { agentId: agent.id, warnings: plan.warnings });
+    if (plan.warnings.length > 0) this.#o.logger.warn('agent.offline_warnings', { orgId: agent.orgId, agentId: agent.id, warnings: plan.warnings });
     await query(OFFLINE_SQL, [agent.orgId, agent.id]);
     let opened = 0;
     for (const env of plan.envs) {
@@ -226,7 +238,7 @@ export class AgentOfflineSweep {
       opened += 1;
     }
     const results = noDataResults(agent.id, checks, now);
-    for (let i = 0; i < results.length; i += RESULTS_PER_INSERT) await insertResults(query, agent.orgId, results.slice(i, i + RESULTS_PER_INSERT));
+    await writeResults(query, agent.orgId, results);
     return { status: 'offline', opened, noData: results.length };
   }
 }

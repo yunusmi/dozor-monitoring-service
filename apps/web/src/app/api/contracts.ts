@@ -1,6 +1,6 @@
-// The ONLY file of the web app that imports @dozor/contracts (the tests of this directory may too, to compare with it).
-// When the package changes, only this file changes. Everything else in the app imports from here; a feature gets what it needs
-// through app/public. Enforced by contracts-boundary.test.ts (its allow-list holds the features not migrated yet).
+// The shared adapter over @dozor/contracts: the types and helpers used by app/ and by more than one feature, re-exported to features
+// through app/public. Besides this file only tests and the one adapter of a feature (features/<id>/contract.ts, so its schemas stay
+// in the lazy chunk of the feature) may import the package (docs/DECISIONS.md, 2026-12-04). Enforced by contracts-boundary.test.ts.
 import { ERROR_CODES, IdempotencyKey, SecretName, SecretValue, hasControl, parseLoginSecret, toClient } from '@dozor/contracts/common';
 import { Me } from '@dozor/contracts/me';
 import { Secret } from '@dozor/contracts/secrets';

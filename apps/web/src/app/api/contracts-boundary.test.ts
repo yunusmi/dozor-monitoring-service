@@ -4,46 +4,43 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-// The boundary of app/api/contracts.ts: it is the only web file that imports @dozor/contracts (the tests of app/api may too, to
-// compare with it). A feature gets contract schemas, rules and toClient through app/public, which re-exports them from there.
+// The boundary of @dozor/contracts in the web app (docs/DECISIONS.md, 2026-12-04, T-114). A file may import the package only if it is
+//  (a) app/api/contracts.ts: shared types and helpers, re-exported to features through app/public;
+//  (b) a test file (*.test.ts / *.test.tsx anywhere);
+//  (c) the per-feature adapter features/<id>/contract.ts, one file per feature (its schemas stay in the lazy chunk of the feature;
+//      routing every schema through (a) would put all of them into the initial bundle).
+// Everything else gets contract schemas, rules and toClient through app/public or the contract.ts of its feature.
 
 const SRC = fileURLToPath(new URL('../..', import.meta.url));
 
-/** The adapter itself. */
+/** (a) The shared adapter. */
 const ADAPTER = 'app/api/contracts.ts';
-/** Tests of app/api compare the adapter with the package. */
-const ADAPTER_TESTS = /^app\/api\/[^/]+\.test\.tsx?$/;
+/** (b) A test file anywhere. */
+const TEST_FILE = /\.test\.tsx?$/;
+/** (c) The one adapter of a feature, directly in its directory. */
+const FEATURE_ADAPTER = /^features\/[^/]+\/contract\.ts$/;
 
 // To migrate: files that imported @dozor/contracts directly before the boundary was enforced (T-114). Each moves its imports to
-// app/public (re-exported from app/api/contracts.ts) and leaves this list. A file that no longer imports the package fails the
-// test below until it is removed here, so the list only shrinks. Never add to it: a new file gets what it needs through app/public.
+// the contract.ts of its feature or to app/public and leaves this list. A file that no longer imports the package fails the test
+// below until it is removed here, so the list only shrinks. Never add to it.
 const TO_MIGRATE: readonly string[] = [
   'features/agents/source.ts',
-  'features/alerting/contract.ts',
   'features/audit/source.ts',
-  'features/checks/contract.ts',
   'features/company/source.ts',
-  'features/deploys/http.test.ts',
   'features/deploys/source.ts',
-  'features/environments/contract.ts',
   'features/graph/source.ts',
   'features/heartbeat/source.ts',
-  'features/incidents/contract.ts',
-  'features/maintenance/http.test.ts',
   'features/maintenance/source.ts',
   'features/oncall/source.ts',
   'features/overview/source.ts',
   'features/postmortem/markdown.tsx',
   'features/postmortem/source.ts',
   'features/profile/source.ts',
-  'features/services/contract.ts',
-  'features/slo/http.test.ts',
   'features/slo/source.ts',
   'features/status/Dialogs.tsx',
   'features/status/Editor.tsx',
   'features/status/draft.ts',
   'features/status/source.ts',
-  'features/team/rules.test.ts',
   'features/team/rules.ts',
   'features/team/source.ts',
 ];
@@ -68,15 +65,27 @@ function sourceFiles(): string[] {
     .sort();
 }
 
+/** Files of `files` (path relative to src -> source text) that import the package. */
+function importersOf(files: Iterable<readonly [string, string]>): string[] {
+  return [...files].filter(([, source]) => contractImports(source).length > 0).map(([rel]) => rel);
+}
+
 let scanned: readonly string[] | undefined;
 /** Files under src that import the package (scanned once per run). */
 function importers(): readonly string[] {
-  scanned ??= sourceFiles().filter((rel) => contractImports(readFileSync(join(SRC, rel), 'utf8')).length > 0);
+  scanned ??= importersOf(sourceFiles().map((rel) => [rel, readFileSync(join(SRC, rel), 'utf8')] as const));
   return scanned;
 }
 
+/** May this path import the package by the rule (a), (b) or (c)? */
 function isAllowed(rel: string): boolean {
-  return rel === ADAPTER || ADAPTER_TESTS.test(rel);
+  return rel === ADAPTER || TEST_FILE.test(rel) || FEATURE_ADAPTER.test(rel);
+}
+
+/** Importers that break the rule and are not on the list to migrate. */
+function offendersOf(found: readonly string[]): string[] {
+  const allowList = new Set(TO_MIGRATE);
+  return found.filter((rel) => !isAllowed(rel) && !allowList.has(rel));
 }
 
 describe('the boundary of @dozor/contracts in the web app', () => {
@@ -108,11 +117,25 @@ describe('the boundary of @dozor/contracts in the web app', () => {
     expect(importers()).toContain(ADAPTER);
   });
 
-  it('no file outside app/api/contracts.ts (and the tests of app/api) imports the package, except the list to migrate', () => {
-    const allowList = new Set(TO_MIGRATE);
-    const offenders = importers().filter((rel) => !isAllowed(rel) && !allowList.has(rel));
-    // a new importer: take the schema or rule through app/public (add its re-export to app/api/contracts.ts), never to TO_MIGRATE
-    expect(offenders).toEqual([]);
+  it('the rule allows a feature adapter and a test, and refuses any other file of a feature (crafted sources)', () => {
+    const imports = "import { toClient } from '@dozor/contracts/common';";
+    const found = importersOf([
+      ['features/x/contract.ts', imports],
+      ['features/x/source.ts', imports],
+      ['features/x/sub/contract.ts', imports],
+      ['features/x/contracts.ts', imports],
+      ['features/x/x.test.tsx', imports],
+      ['features/x/rules.ts', "import { toClient } from '../../app/public';"],
+      ['app/api/contracts.ts', imports],
+      ['app/api/client.ts', imports],
+    ]);
+    expect(found).toEqual(['features/x/contract.ts', 'features/x/source.ts', 'features/x/sub/contract.ts', 'features/x/contracts.ts', 'features/x/x.test.tsx', 'app/api/contracts.ts', 'app/api/client.ts']);
+    expect(offendersOf(found)).toEqual(['features/x/source.ts', 'features/x/sub/contract.ts', 'features/x/contracts.ts', 'app/api/client.ts']);
+  });
+
+  it('no file imports the package outside app/api/contracts.ts, tests and features/<id>/contract.ts, except the list to migrate', () => {
+    // a new importer: take the schema through the contract.ts of the feature or app/public, never by adding it to TO_MIGRATE
+    expect(offendersOf(importers())).toEqual([]);
   });
 
   it('every file of the list to migrate still imports the package (a migrated file leaves the list)', () => {

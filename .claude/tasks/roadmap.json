@@ -7952,7 +7952,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "web sign-in sends remember",
         "the MFA card shows tries left from the header",
@@ -7962,8 +7962,10 @@
         "tests",
         "mobile counterparts listed as follow-ups if not done"
       ],
-      "evidence": [],
-      "review": "round 1: pairing expiry vs client clock skew (fast clock breaks pairing; slow clock shows 60 min); OAuth next through the real HTTP parser untested (with/without next, MFA, >2048); remember in the login body via HTTP; minor: remember checkbox not disabled while loading, ?tab=open not asserted, fake.ts comment",
+      "evidence": [
+        "merged main 9c31b75: web auth+profile+app 593/593, tsc 0, lint 0; check-diff OK 14 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (pairing clock skew, OAuth next via real parser); round 2 ACCEPT (minor: OAuthNext 2048 vs safeNextPath 2000; no test for disabled remember)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",

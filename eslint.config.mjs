@@ -236,10 +236,9 @@ const coreProductConfig = {
   },
 };
 
-// Block B (after A): src/time may use Intl; the ES2023 ban still applies. slo/day.ts (line 78) still builds
-// Intl.DateTimeFormat itself: TEMPORARY exemption, follow-up T-134 (move it into src/time and drop it here).
+// Block B (after A): src/time may use Intl; the ES2023 ban still applies.
 const coreTimeConfig = {
-  files: ['packages/core/src/time/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', 'packages/core/src/slo/day.ts'],
+  files: ['packages/core/src/time/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
   ignores: coreTestGlobs,
   rules: {
     'no-restricted-properties': ['error', ...es2023Restrictions],

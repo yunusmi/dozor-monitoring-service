@@ -4126,14 +4126,16 @@
       "owns": [
         "apps/web/src/app/build/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
         ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
         "tests for decodeSource with a Uint8Array source and for a base-prefixed href",
         "the comment says any linked stylesheet outside the bundle fails the build on purpose"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a554dbc67018e0ef8) + minors 1-2 fixed in ddcc905; build/build tests 28/28, lint, typecheck, web build; merged c2edab5"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4363,7 +4365,7 @@
       "owns": [
         "apps/web/src/features/team/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "mayHaveBeenApplied relies on error.mayHaveBeenApplied only (invalid_response of a non-2xx answer is a definite refusal)",
         "tokenWarnText reads «У токена не может быть больше прав, чем у его автора»",
@@ -4373,8 +4375,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:51:08.919Z"
     },
     {
       "id": "T-119",

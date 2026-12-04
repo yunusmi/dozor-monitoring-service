@@ -135,7 +135,7 @@
 | T-218 | Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test | backend | T-070 | 🟡 IN_PROGRESS |  |  |
 | T-219 | Escalation to notifier contract (found during T-051 review round 2): the escalation_invalid admins page written by T-051 (source incident, audience admins, reason escalation_invalid) is rejected by T… | backend | T-051, T-052 | 🟡 IN_PROGRESS |  |  |
 | T-220 | Engine enqueues the round_invalid admins page (found during T-052): incidents/engine.ts writes the round_invalid notify row the notifier already plans (roundInvalidPayload, planAdminPage) | backend | T-052, T-191 | ⬜ TODO |  |  |
-| T-221 | Notifier started by the worker (found during T-052): worker.ts and config.ts build the relay, consumers, email and webhook senders; SMTP config, Message-ID domain, webhook schemes/ports/deny list, No… | backend | T-052, T-191, T-210 | ⬜ TODO |  |  |
+| T-221 | Notifier started by the worker (found during T-052): worker.ts and config.ts build the relay, consumers, email and webhook senders; SMTP config, Message-ID domain, webhook schemes/ports/deny list, No… | backend | T-052, T-191, T-210 | 🟡 IN_PROGRESS |  |  |
 | T-222 | Result writer and engine throughput (found during T-194): a 500-check outage (1000 results, 5 writers) opens all incidents in 104 s at ~10 results/s on the dev stand, the warm-up round without openin… | backend | T-194, T-191 | 🟡 IN_PROGRESS |  |  |
 | T-223 | Migration step test compares catalog contents, not line counts (found during T-169): a column-only migration leaves the dump line count unchanged because Postgres keeps dropped-column entries | backend | T-169 | 🟡 IN_PROGRESS |  |  |
 | T-224 | Web and apps use the T-162 auth contract (found during the T-162 review): remember on sign-in, the x-dozor-attempts-left header after a wrong second factor, next from the OAuth callback, pairing code… | frontend | T-162 | 🟡 IN_PROGRESS |  |  |
@@ -217,7 +217,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | ⬜ TODO |  |  |
+| T-060 | API on-call: schedules, overrides, swaps, policies, simulate | backend | T-025, T-013, T-052 | 🟡 IN_PROGRESS |  |  |
 | T-061 | API alert rules, channels, routes, templates, digest, personal rules | backend | T-025, T-014, T-052, T-053, T-054 | ⬜ TODO |  |  |
 | T-062 | Web on-call R1 and override dialog | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-063 | Web escalation policy R2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a2a684e1c07fbadab) at 5b42835; merged f0cb817; policies 38/38, lint/typecheck clean; qa-live widths/themes deferred to the final QA pass |  |

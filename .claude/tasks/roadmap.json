@@ -2415,7 +2415,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md section",
         "both sides notified of a swap",
@@ -2431,8 +2431,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:56:28.065Z"
     },
     {
       "id": "T-061",
@@ -7858,7 +7858,7 @@
         "apps/worker/README.md",
         "packages/database/migrations/0003-2*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a built worker relays and delivers a notify row end to end on the dev stand",
         "config refuses a missing SMTP host only when email channels exist",
@@ -7870,8 +7870,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T22:56:27.126Z"
     },
     {
       "id": "T-222",

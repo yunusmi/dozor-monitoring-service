@@ -165,7 +165,7 @@ const CheckIdParams = z.strictObject({ id: Uuid });
 /** Checks of a service */
 export const checksList = defineEndpoint({
     ...NONE,
-    id: 'checks.list',
+    id: 'checks.list', action: 'checks.view',
     method: 'GET',
     path: '/api/v1/services/{id}/checks',
     auth: CHECKS,
@@ -176,19 +176,19 @@ export const checksList = defineEndpoint({
   });
 
 /** Create a check */
-export const checksCreate = defineEndpoint({ ...NONE, id: 'checks.create', minRole: 'engineer', method: 'POST', path: '/api/v1/services/{id}/checks', auth: CHECKS, params: CheckIdParams, body: CreateCheckRequest, response: Check, summary: 'Create a check' });
+export const checksCreate = defineEndpoint({ ...NONE, id: 'checks.create', action: 'checks.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/services/{id}/checks', auth: CHECKS, params: CheckIdParams, body: CreateCheckRequest, response: Check, summary: 'Create a check' });
 
 /** Change a check */
-export const checksUpdate = defineEndpoint({ ...NONE, id: 'checks.update', minRole: 'engineer', method: 'PATCH', path: '/api/v1/checks/{id}', auth: CHECKS, params: CheckIdParams, body: UpdateCheckRequest, response: Check, summary: 'Change a check' });
+export const checksUpdate = defineEndpoint({ ...NONE, id: 'checks.update', action: 'checks.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/checks/{id}', auth: CHECKS, params: CheckIdParams, body: UpdateCheckRequest, response: Check, summary: 'Change a check' });
 
 /** Delete a check */
-export const checksDelete = defineEndpoint({ ...NONE, id: 'checks.delete', minRole: 'engineer', method: 'DELETE', path: '/api/v1/checks/{id}', auth: CHECKS, params: CheckIdParams, response: NoContent, status: 204, summary: 'Delete a check' });
+export const checksDelete = defineEndpoint({ ...NONE, id: 'checks.delete', action: 'checks.manage', minRole: 'engineer', method: 'DELETE', path: '/api/v1/checks/{id}', auth: CHECKS, params: CheckIdParams, response: NoContent, status: 204, summary: 'Delete a check' });
 
 /** Run a check once without saving it */
-export const checksTest = defineEndpoint({ ...NONE, id: 'checks.test', minRole: 'engineer', audited: false, idempotent: false, method: 'POST', path: '/api/v1/checks/test', auth: USER, body: TestCheckRequest, response: TestCheckResponse, status: 200, summary: 'Run a check once without saving it' });
+export const checksTest = defineEndpoint({ ...NONE, id: 'checks.test', action: 'checks.test', minRole: 'engineer', audited: false, idempotent: false, method: 'POST', path: '/api/v1/checks/test', auth: USER, body: TestCheckRequest, response: TestCheckResponse, status: 200, summary: 'Run a check once without saving it' });
 
 /** Results: raw or aggregated by step */
-export const checksResults = defineEndpoint({ ...NONE, id: 'checks.results', method: 'GET', path: '/api/v1/checks/{id}/results', auth: USER, params: CheckIdParams, query: ResultsQuery, response: ResultsResponse, summary: 'Results: raw or aggregated by step' });
+export const checksResults = defineEndpoint({ ...NONE, id: 'checks.results', action: 'checks.view', method: 'GET', path: '/api/v1/checks/{id}/results', auth: USER, params: CheckIdParams, query: ResultsQuery, response: ResultsResponse, summary: 'Results: raw or aggregated by step' });
 
 export const endpoints = [checksList, checksCreate, checksUpdate, checksDelete, checksTest, checksResults] as const;
 

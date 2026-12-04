@@ -93,21 +93,21 @@ export const SwapRequest = z.object({
 const IdParams = z.strictObject({ id: Uuid });
 
 /** Schedules */
-export const schedulesList = defineEndpoint({ ...NONE, id: 'schedules.list', method: 'GET', path: '/api/v1/schedules', auth: USER, response: list(Schedule, 200), summary: 'Schedules' });
+export const schedulesList = defineEndpoint({ ...NONE, id: 'schedules.list', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules', auth: USER, response: list(Schedule, 200), summary: 'Schedules' });
 
 /** Create a schedule */
-export const schedulesCreate = defineEndpoint({ ...NONE, id: 'schedules.create', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules', auth: USER, body: CreateScheduleRequest, response: Schedule, summary: 'Create a schedule' });
+export const schedulesCreate = defineEndpoint({ ...NONE, id: 'schedules.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules', auth: USER, body: CreateScheduleRequest, response: Schedule, summary: 'Create a schedule' });
 
 /** Resulting segments by layer for a range */
-export const schedulesTimeline = defineEndpoint({ ...NONE, id: 'schedules.timeline', method: 'GET', path: '/api/v1/schedules/{id}/timeline', auth: USER, params: IdParams, query: TimelineQuery, response: Timeline, summary: 'Resulting segments by layer for a range' });
+export const schedulesTimeline = defineEndpoint({ ...NONE, id: 'schedules.timeline', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules/{id}/timeline', auth: USER, params: IdParams, query: TimelineQuery, response: Timeline, summary: 'Resulting segments by layer for a range' });
 
 /** Replace the on-call person for a range */
-export const schedulesOverridesCreate = defineEndpoint({ ...NONE, id: 'schedules.overrides.create', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/overrides', auth: USER, params: IdParams, body: OverrideRequest, response: Override, summary: 'Replace the on-call person for a range' });
+export const schedulesOverridesCreate = defineEndpoint({ ...NONE, id: 'schedules.overrides.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/overrides', auth: USER, params: IdParams, body: OverrideRequest, response: Override, summary: 'Replace the on-call person for a range' });
 
 /** Ask a colleague to swap a shift */
-export const schedulesSwapRequestsCreate = defineEndpoint({ ...NONE, id: 'schedules.swapRequests.create', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/swap-requests', auth: USER, params: IdParams, body: SwapRequestInput, response: SwapRequest, summary: 'Ask a colleague to swap a shift' });
+export const schedulesSwapRequestsCreate = defineEndpoint({ ...NONE, id: 'schedules.swapRequests.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/swap-requests', auth: USER, params: IdParams, body: SwapRequestInput, response: SwapRequest, summary: 'Ask a colleague to swap a shift' });
 
 /** Accept a swap request */
-export const swapRequestsAccept = defineEndpoint({ ...NONE, id: 'swapRequests.accept', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/accept', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Accept a swap request' });
+export const swapRequestsAccept = defineEndpoint({ ...NONE, id: 'swapRequests.accept', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/accept', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Accept a swap request' });
 
 export const endpoints = [schedulesList, schedulesCreate, schedulesTimeline, schedulesOverridesCreate, schedulesSwapRequestsCreate, swapRequestsAccept] as const;

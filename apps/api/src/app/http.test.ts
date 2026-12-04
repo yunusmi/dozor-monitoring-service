@@ -19,13 +19,16 @@ import {
   userOrToken,
   Uuid,
 } from '@dozor/contracts/common';
+import { orgsGet } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import type { RowLock } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { tokenViewScope, viewScope } from './access.ts';
 import type { AuthRequest, Authenticator, Principal, RequestLimiters } from './auth.ts';
 import { createApi, collectRoutes } from './bootstrap.ts';
-import { Ctx, Reply, type RequestContext } from './context.ts';
-import { ApiError } from './errors.ts';
+import { CommitCallbacks, Ctx, Reply, type RequestContext } from './context.ts';
+import { ApiError, FoundationError } from './errors.ts';
 import { createLogger } from './logger.ts';
 import type { ApiModuleDefinition } from './modules.ts';
 import { ORG_HEADER } from './pipeline.ts';
@@ -36,6 +39,13 @@ const ORG = '0190a5b0-0000-7000-8000-0000000000aa';
 const OTHER_ORG = '0190a5b0-0000-7000-8000-0000000000cc';
 const ITEM = '0190a5b0-0000-7000-8000-0000000000bb';
 const ORGS: Readonly<Record<string, string>> = { [ORG]: 'acme', [OTHER_ORG]: 'other' };
+const ENV_A = '0190a5b0-0000-7000-8000-00000000e001';
+const ENV_B = '0190a5b0-0000-7000-8000-00000000e002';
+const ENV_GONE = '0190a5b0-0000-7000-8000-00000000e009';
+/** The existing environments of the company, as the stand-in of the database and the handlers read them. */
+const COMPANY_ENVS: readonly string[] = [ENV_A, ENV_B];
+/** How often each test handler ran (a refused request does not run it). */
+const handled = { objects: 0, shown: 0 };
 
 const echo = defineEndpoint({
   ...NONE,
@@ -55,6 +65,7 @@ const whoami = defineEndpoint({ ...NONE, id: 't.whoami', minRole: 'user', method
 const update = defineEndpoint({
   ...NONE,
   id: 't.update',
+  action: 'services.manage',
   method: 'PATCH',
   path: '/api/v1/t/items/{id}',
   auth: USER,
@@ -96,12 +107,13 @@ const signup = defineEndpoint({
 const hooked = defineEndpoint({
   ...NONE,
   id: 't.hooked',
+  action: 'services.manage',
   method: 'POST',
   path: '/api/v1/t/hooked',
   auth: USER,
   minRole: 'engineer',
   idempotent: false,
-  body: z.strictObject({ outcome: z.enum(['ok', 'fail', 'off_contract', 'throws', 'rejects']) }),
+  body: z.strictObject({ outcome: z.enum(['ok', 'fail', 'off_contract', 'throws', 'rejects', 'savepoint']) }),
   response: z.object({ ok: z.literal(true) }),
   summary: 'a change with afterCommit callbacks',
 });
@@ -109,6 +121,7 @@ const orgPath = { params: z.strictObject({ org: OrgRef }), query: NONE.query, bo
 const things = defineEndpoint({
   ...orgPath,
   id: 't.things',
+  action: 'services.manage',
   method: 'POST',
   path: '/api/v1/orgs/{org}/t/things',
   auth: userOrToken('checks:write'),
@@ -120,6 +133,7 @@ const things = defineEndpoint({
 const schedules = defineEndpoint({
   ...orgPath,
   id: 't.schedules',
+  action: 'schedules.manage',
   method: 'POST',
   path: '/api/v1/orgs/{org}/t/schedules',
   auth: userOrToken('checks:write'),
@@ -133,6 +147,7 @@ const beat = defineEndpoint({ ...orgPath, id: 't.beat', method: 'GET', path: '/a
 const ack = defineEndpoint({
   ...orgPath,
   id: 't.ack',
+  action: 'incidents.ack',
   method: 'POST',
   path: '/api/v1/orgs/{org}/t/ack',
   auth: [...userOrToken('checks:write'), ...ACTION_TOKEN],
@@ -151,7 +166,34 @@ const newOrg = defineEndpoint({
   response: z.object({ org: Uuid }),
   summary: 'create a company',
 });
-const forgets = defineEndpoint({ ...NONE, id: 't.forgets', method: 'DELETE', path: '/api/v1/t/items/{id}', auth: USER, minRole: 'engineer', params: z.strictObject({ id: Uuid }), status: 204, response: NoContent, summary: 'delete' });
+const forgets = defineEndpoint({ ...NONE, id: 't.forgets', action: 'services.manage', method: 'DELETE', path: '/api/v1/t/items/{id}', auth: USER, minRole: 'engineer', params: z.strictObject({ id: Uuid }), status: 204, response: NoContent, summary: 'delete' });
+const accountHooked = defineEndpoint({
+  ...NONE,
+  id: 't.accountHooked',
+  method: 'POST',
+  path: '/api/v1/t/account-hooked',
+  auth: USER,
+  minRole: 'user',
+  idempotent: false,
+  response: z.object({ ok: z.literal(true) }),
+  summary: 'an account change with an afterCommit callback',
+});
+const viewQuery = z.strictObject({ filter: z.enum(['yes', 'no']) });
+const viewAnswer = z.object({ envs: z.array(z.string()).nullable() });
+/** A list of services: object-scoped (a limited member or token gets it, filtered per environment). */
+const objects = defineEndpoint({
+  ...NONE,
+  id: 't.objects',
+  action: 'services.view',
+  method: 'GET',
+  path: '/api/v1/t/objects',
+  auth: userOrToken('services:write'),
+  query: viewQuery,
+  response: viewAnswer,
+  summary: 'objects',
+});
+/** A company-wide object a limited member may look at. */
+const shown = defineEndpoint({ ...NONE, id: 't.shown', action: 'policies.view', method: 'GET', path: '/api/v1/t/shown', auth: USER, query: viewQuery, response: viewAnswer, summary: 'shown' });
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -163,7 +205,14 @@ class HeaderAuthenticator implements Authenticator {
   }
 }
 
-/** Stand-ins of the other ways of signing in: the principal comes as JSON in `x-test-<kind>`, unchecked (so it may be wrong). */
+/** The locks `reread` of the API token stand-in was called with, and what it answers (null: the token as authenticated). */
+const rereads: RowLock[] = [];
+let rereadAs: ((principal: Principal) => Principal) | null = null;
+
+/**
+ * Stand-ins of the other ways of signing in: the principal comes as JSON in `x-test-<kind>`, unchecked (so it may be wrong). The API
+ * token one reads the token again as `rereadAs` says (the pipeline calls `reread` of the api_token authenticator only).
+ */
 function stubAuthenticator(kind: 'api_token' | 'agent' | 'path_token' | 'action_token'): Type<Authenticator> {
   const header = `x-test-${kind.replace('_', '-')}`;
   @Injectable()
@@ -172,6 +221,11 @@ function stubAuthenticator(kind: 'api_token' | 'agent' | 'path_token' | 'action_
     authenticate(request: AuthRequest): Promise<Principal | null> {
       const raw = request.headers[header];
       return Promise.resolve(typeof raw === 'string' ? (JSON.parse(raw) as Principal) : null);
+    }
+    reread(_tenant: unknown, principal: Principal, lock: RowLock): Promise<Principal> {
+      rereads.push(lock);
+      const as = rereadAs;
+      return Promise.resolve().then(() => (as === null ? principal : as(principal)));
     }
   }
   return Stub;
@@ -182,17 +236,17 @@ const STUBS = [stubAuthenticator('api_token'), stubAuthenticator('agent'), stubA
 class TestController {
   constructor(@Inject(CLOCK) private readonly clock: Clock) {}
 
-  @Route(echo, { action: null })
+  @Route(echo)
   echo(@Ctx() ctx: RequestContext<typeof echo>): unknown {
     return { name: ctx.body.name, extra: 'stripped by the response schema' };
   }
 
-  @Route(broken, { action: null })
+  @Route(broken)
   broken(): unknown {
     return { ok: false };
   }
 
-  @Route(throws, { action: null })
+  @Route(throws)
   throws(): unknown {
     throw new Error(`database password=hunter2 at ${this.clock().toISOString()}`);
   }
@@ -202,25 +256,25 @@ class TestController {
     return { user: ctx.account?.userId };
   }
 
-  @Route(update, { action: 'services.manage' })
+  @Route(update)
   async update(@Ctx() ctx: RequestContext<typeof update>): Promise<unknown> {
     await ctx.audit.record({ objectType: 'item', objectId: ctx.params.id, before: { name: 'old' }, after: { name: ctx.body.name ?? 'old' } });
     return { id: ctx.params.id, org: ctx.tenant?.orgId, role: ctx.member?.role, scopes: ctx.scopes !== null };
   }
 
-  @Route(created, { action: null })
+  @Route(created)
   created(@Ctx() ctx: RequestContext<typeof created>): unknown {
     if (ctx.body.mode === 'other') return new Reply(200, { id: 'x', existing: true });
     if (ctx.body.mode === 'none') return new Reply(204, undefined);
     return { id: 'x' };
   }
 
-  @Route(scopes, { action: null })
+  @Route(scopes)
   scopes(@Ctx() ctx: RequestContext<typeof scopes>): unknown {
     return { scopes: ctx.scopes !== null };
   }
 
-  @Route(signup, { action: null })
+  @Route(signup)
   async signup(@Ctx() ctx: RequestContext<typeof signup>): Promise<unknown> {
     ctx.afterCommit(() => {
       scopeLog.push('after commit');
@@ -235,7 +289,7 @@ class TestController {
     return { ok: true };
   }
 
-  @Route(hooked, { action: 'services.manage' })
+  @Route(hooked)
   async hooked(@Ctx() ctx: RequestContext<typeof hooked>): Promise<unknown> {
     await ctx.audit.record({ objectType: 'thing', objectId: ITEM, before: null, after: { name: 'h' } });
     const { outcome } = ctx.body;
@@ -245,6 +299,23 @@ class TestController {
       });
     }
     if (outcome === 'rejects') ctx.afterCommit(() => Promise.reject(new Error('callback rejected, password=hunter2')));
+    if (outcome === 'savepoint') {
+      // A savepoint that rolls back takes the callbacks registered inside it along; the request goes on and commits.
+      await ctx.tenant
+        ?.savepoint(() => {
+          ctx.afterCommit(() => {
+            scopeLog.push('after commit of a savepoint that rolled back');
+          });
+          return Promise.reject(new Error('unique violation'));
+        })
+        .catch(() => undefined);
+      await ctx.tenant?.savepoint(() => {
+        ctx.afterCommit(() => {
+          scopeLog.push('after commit of a kept savepoint');
+        });
+        return Promise.resolve();
+      });
+    }
     ctx.afterCommit(() => {
       scopeLog.push('after commit');
     });
@@ -252,35 +323,36 @@ class TestController {
     return outcome === 'off_contract' ? { ok: false } : { ok: true };
   }
 
+  // A route of a module written before T-144 still names the action of its descriptor: allowed.
   @Route(things, { action: 'services.manage' })
   async things(@Ctx() ctx: RequestContext<typeof things>): Promise<unknown> {
     await ctx.audit.record({ objectType: 'thing', objectId: ITEM, before: null, after: { name: 't' } });
     return { org: ctx.tenant?.orgId, kind: ctx.principal.kind };
   }
 
-  @Route(schedules, { action: 'schedules.manage' })
+  @Route(schedules)
   async schedules(@Ctx() ctx: RequestContext<typeof schedules>): Promise<unknown> {
     await ctx.audit.record({ objectType: 'schedule', objectId: ITEM, before: null, after: { name: 's' } });
     return { org: ctx.tenant?.orgId };
   }
 
-  @Route(agentPing, { action: null })
+  @Route(agentPing)
   agent(@Ctx() ctx: RequestContext<typeof agentPing>): unknown {
     return { org: ctx.tenant?.orgId };
   }
 
-  @Route(beat, { action: null })
+  @Route(beat)
   beat(@Ctx() ctx: RequestContext<typeof beat>): unknown {
     return { org: ctx.tenant?.orgId };
   }
 
-  @Route(ack, { action: 'incidents.ack' })
+  @Route(ack)
   async ack(@Ctx() ctx: RequestContext<typeof ack>): Promise<unknown> {
     await ctx.audit.record({ objectType: 'incident', objectId: ITEM, before: null, after: { state: 'ack' } });
     return { role: ctx.member?.role };
   }
 
-  @Route(newOrg, { action: null, newOrg: true })
+  @Route(newOrg, { newOrg: true })
   async newOrg(@Ctx() ctx: RequestContext<typeof newOrg>): Promise<unknown> {
     const org = ctx.tenant?.orgId ?? '';
     await ctx.audit.record({ objectType: 'org', objectId: org, before: null, after: { name: 'n' } });
@@ -290,9 +362,34 @@ class TestController {
     return { org };
   }
 
-  @Route(forgets, { action: 'services.manage' })
+  @Route(forgets)
   forgets(): undefined {
     return undefined;
+  }
+
+  @Route(accountHooked)
+  async accountHooked(@Ctx() ctx: RequestContext<typeof accountHooked>): Promise<unknown> {
+    await ctx.audit.record({ objectType: 'note', objectId: ITEM, before: null, after: { text: 'n' } });
+    ctx.afterCommit(() => {
+      scopeLog.push('after commit');
+    });
+    return { ok: true };
+  }
+
+  /** `filter=no` forgets to ask viewScope / tokenViewScope. */
+  @Route(objects)
+  objects(@Ctx() ctx: RequestContext<typeof objects>): unknown {
+    handled.objects += 1;
+    if (ctx.query.filter === 'no' || ctx.action === null) return { envs: null };
+    if (ctx.member !== null) return { envs: viewScope(ctx.member, ctx.action, COMPANY_ENVS) };
+    return { envs: tokenViewScope(ctx.principal, ctx.action, COMPANY_ENVS) };
+  }
+
+  @Route(shown)
+  shown(@Ctx() ctx: RequestContext<typeof shown>): unknown {
+    handled.shown += 1;
+    if (ctx.query.filter === 'no' || ctx.action === null || ctx.member === null) return { envs: null };
+    return { envs: viewScope(ctx.member, ctx.action, COMPANY_ENVS) };
   }
 }
 
@@ -304,16 +401,32 @@ const testModule: ApiModuleDefinition = { name: 'test', module: TestModule, auth
 /** What the stand-in did: every scope opened, and how it ended. */
 const scopeLog: string[] = [];
 
+/** How many times the environments of the company were read. */
+const envReads: string[] = [];
+
+/** A member: its role, or its role and the environments it is limited to. */
+type StoredRole = string | { readonly role: string; readonly envScope: readonly string[] };
+
 /** A stand-in of the database: tenant and user scopes with the few model calls the pipeline makes. */
-function fakeDatabase(roles: Record<string, string>, audits: unknown[]): ApiDatabase {
+function fakeDatabase(roles: Record<string, StoredRole>, audits: unknown[]): ApiDatabase {
   const scope = (extra: { orgId?: string; userId?: string }) => ({
     transaction: { LOCK: { SHARE: 'share', UPDATE: 'update' } },
     query: () => Promise.resolve([]),
     savepoint: <T>(fn: () => Promise<T>) => fn(),
     models: {
       Membership: {
-        findOne: ({ where }: { where: { userId: string } }) =>
-          Promise.resolve(roles[where.userId] === undefined ? null : { userId: where.userId, role: roles[where.userId], scopeKind: 'all', envScope: [], teams: [] }),
+        findOne: ({ where }: { where: { userId: string } }) => {
+          const stored = roles[where.userId];
+          if (stored === undefined) return Promise.resolve(null);
+          const { role, envScope } = typeof stored === 'string' ? { role: stored, envScope: null } : stored;
+          return Promise.resolve({ userId: where.userId, role, scopeKind: envScope === null ? 'all' : 'list', envScope: envScope === null ? [] : [...envScope], teams: [] });
+        },
+      },
+      Environment: {
+        findAll: () => {
+          envReads.push(extra.orgId ?? 'none');
+          return Promise.resolve(COMPANY_ENVS.map((id) => ({ id })));
+        },
       },
       Org: {
         findOne: ({ where }: { where: { id?: string; slug?: string } }) => {
@@ -323,6 +436,7 @@ function fakeDatabase(roles: Record<string, string>, audits: unknown[]): ApiData
         },
       },
       AuditLog: { create: (row: unknown) => Promise.resolve(audits.push(row)) },
+      AccountAuditLog: { create: (row: unknown) => Promise.resolve(audits.push(row)) },
     },
     ...extra,
   });
@@ -357,12 +471,26 @@ const logger = createLogger((_level, line) => logged.push(line));
 const USER_ID = '0190a5b0-0000-7000-8000-000000000001';
 const VIEWER = '0190a5b0-0000-7000-8000-000000000002';
 const ADMIN = '0190a5b0-0000-7000-8000-000000000003';
+/** A viewer limited to ENV_A; one limited to an environment that no longer exists; an engineer limited to ENV_A. */
+const LIMITED = '0190a5b0-0000-7000-8000-000000000004';
+const LIMITED_GONE = '0190a5b0-0000-7000-8000-000000000005';
+const LIMITED_ENGINEER = '0190a5b0-0000-7000-8000-000000000006';
 const audits: unknown[] = [];
 let app: INestApplication;
 let base = '';
 
 beforeAll(async () => {
-  const database = fakeDatabase({ [USER_ID]: 'engineer', [VIEWER]: 'viewer', [ADMIN]: 'admin' }, audits);
+  const database = fakeDatabase(
+    {
+      [USER_ID]: 'engineer',
+      [VIEWER]: 'viewer',
+      [ADMIN]: 'admin',
+      [LIMITED]: { role: 'viewer', envScope: [ENV_A] },
+      [LIMITED_GONE]: { role: 'viewer', envScope: [ENV_GONE] },
+      [LIMITED_ENGINEER]: { role: 'engineer', envScope: [ENV_A] },
+    },
+    audits,
+  );
   app = await createApi({ database, keyring, logger, modules: [testModule], limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } } });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -629,7 +757,253 @@ describe('scopes of the request', () => {
   });
 });
 
+describe('afterCommit: account scope, savepoints and the callbacks themselves', () => {
+  it('a minRole user route runs its callbacks after the COMMIT of the account scope', async () => {
+    scopeLog.length = 0;
+    expect((await call('/api/v1/t/account-hooked', { method: 'POST', user: USER_ID })).status).toBe(201);
+    expect(scopeLog).toEqual(['open user', 'commit user', 'after commit']);
+  });
+
+  it('a savepoint that rolled back drops the callbacks registered inside it; a kept one keeps them', async () => {
+    scopeLog.length = 0;
+    const answer = await call('/api/v1/t/hooked', { method: 'POST', user: USER_ID, body: JSON.stringify({ outcome: 'savepoint' }), headers: { [ORG_HEADER]: ORG } });
+    expect(answer.status).toBe(201);
+    expect(scopeLog).toEqual(['open tenant', 'commit tenant', 'after commit of a kept savepoint', 'after commit']);
+  });
+
+  it('runs the callbacks once, in the order they were registered', () => {
+    const commits = new CommitCallbacks();
+    const order: number[] = [];
+    for (const n of [1, 2, 3]) commits.add(() => void order.push(n));
+    const errors: unknown[] = [];
+    commits.committed((error) => errors.push(error));
+    commits.committed((error) => errors.push(error));
+    expect(order).toEqual([1, 2, 3]);
+    expect(errors).toEqual([]);
+  });
+
+  it('refuses a callback after the scope ended, committed or rolled back', () => {
+    const committed = new CommitCallbacks();
+    committed.committed(() => undefined);
+    expect(() => committed.add(() => undefined)).toThrow(FoundationError);
+    const dropped = new CommitCallbacks();
+    let ran = false;
+    dropped.add(() => {
+      ran = true;
+    });
+    dropped.discard();
+    expect(() => dropped.add(() => undefined)).toThrow(/after the scope of the request ended/);
+    dropped.committed(() => undefined);
+    expect(ran).toBe(false);
+  });
+
+  it('a throw, a rejected promise and a rejecting thenable that is no Promise all go to onError; the others still run', async () => {
+    const commits = new CommitCallbacks();
+    const ran: string[] = [];
+    const thenable = { then: (_ok: unknown, fail: (reason: unknown) => void) => fail(new Error('thenable')) };
+    commits.add(() => {
+      throw new Error('thrown');
+    });
+    commits.add(() => Promise.reject(new Error('rejected')));
+    commits.add(() => thenable as unknown as Promise<void>);
+    commits.add(() => {
+      ran.push('last');
+    });
+    const errors: string[] = [];
+    commits.committed((error) => errors.push(error instanceof Error ? error.message : String(error)));
+    expect(ran).toEqual(['last']);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(errors.sort()).toEqual(['rejected', 'thenable', 'thrown']);
+  });
+
+  it('an onError that throws itself stops neither the other callbacks nor the request', async () => {
+    const commits = new CommitCallbacks();
+    const ran: string[] = [];
+    commits.add(() => {
+      throw new Error('first');
+    });
+    commits.add(() => Promise.reject(new Error('second')));
+    commits.add(() => {
+      ran.push('third');
+    });
+    expect(() =>
+      commits.committed(() => {
+        throw new Error('the logger is broken');
+      }),
+    ).not.toThrow();
+    expect(ran).toEqual(['third']);
+    // The rejection reaches the throwing onError too; it must not become an unhandled rejection (vitest fails the run on one).
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  it('trim drops what was registered after the mark, nothing after the scope ended', () => {
+    const commits = new CommitCallbacks();
+    const ran: number[] = [];
+    commits.add(() => void ran.push(1));
+    const mark = commits.mark();
+    commits.add(() => void ran.push(2));
+    commits.trim(mark);
+    commits.add(() => void ran.push(3));
+    commits.committed(() => undefined);
+    commits.trim(0);
+    expect(ran).toEqual([1, 3]);
+  });
+});
+
+describe('limited members and tokens on viewing routes (T-147, T-144)', () => {
+  const get = (path: string, init: { user?: string; as?: As } = {}) => call(path, { ...init, headers: { [ORG_HEADER]: ORG } });
+
+  it('a limited member gets an object-scoped list filtered by viewScope; the environments of the company are read for it', async () => {
+    envReads.length = 0;
+    expect(await get('/api/v1/t/objects?filter=yes', { user: LIMITED })).toMatchObject({ status: 200, body: { envs: [ENV_A] } });
+    expect(envReads).toEqual([ORG]);
+    envReads.length = 0;
+    expect(await get('/api/v1/t/objects?filter=yes', { user: VIEWER })).toMatchObject({ status: 200, body: { envs: null } });
+    expect(await get('/api/v1/t/shown?filter=yes', { user: LIMITED })).toMatchObject({ status: 200, body: { envs: [ENV_A] } });
+    // Only a limited member on a viewing route needs them.
+    expect(envReads).toEqual([ORG]);
+  });
+
+  it('a limited member none of whose environments exists is refused by the central check, before the handler', async () => {
+    for (const path of ['/api/v1/t/objects?filter=yes', '/api/v1/t/shown?filter=yes']) {
+      const before = { ...handled };
+      const answer = await get(path, { user: LIMITED_GONE });
+      expect(answer.status, path).toBe(403);
+      expect(errorOf(answer.body).code, path).toBe('env_scope_denied');
+      expect(handled, path).toEqual(before);
+    }
+  });
+
+  it('a handler that does not ask viewScope for a limited member fails and rolls back; an unlimited member needs no filter', async () => {
+    for (const path of ['/api/v1/t/objects?filter=no', '/api/v1/t/shown?filter=no']) {
+      scopeLog.length = 0;
+      logged.length = 0;
+      const answer = await get(path, { user: LIMITED });
+      expect(answer.status, path).toBe(500);
+      expect(errorOf(answer.body).code, path).toBe('internal');
+      expect(scopeLog, path).toEqual(['open tenant', 'rollback tenant']);
+      expect(logged.join('\n'), path).toContain('without viewScope');
+      expect((await get(path, { user: VIEWER })).status, path).toBe(200);
+      expect((await get(path, { user: USER_ID })).status, path).toBe(200);
+    }
+  });
+
+  it('a limited token gets the list filtered by tokenViewScope; without it the answer is refused; none of its environments: denied', async () => {
+    expect(await get('/api/v1/t/objects?filter=yes', { as: asToken(ORG, ['services:write'], [ENV_A, ENV_GONE]) })).toMatchObject({
+      status: 200,
+      body: { envs: [ENV_A] },
+    });
+    expect(await get('/api/v1/t/objects?filter=yes', { as: asToken(ORG, ['services:write']) })).toMatchObject({ status: 200, body: { envs: null } });
+    expect((await get('/api/v1/t/objects?filter=no', { as: asToken(ORG, ['services:write']) })).status).toBe(200);
+    expect((await get('/api/v1/t/objects?filter=no', { as: asToken(ORG, ['services:write'], [ENV_A]) })).status).toBe(500);
+    const gone = await get('/api/v1/t/objects?filter=yes', { as: asToken(ORG, ['services:write'], [ENV_GONE]) });
+    expect(gone.status).toBe(403);
+    expect(errorOf(gone.body).code).toBe('env_scope_denied');
+  });
+
+  it('the helpers refuse a route that is not a viewing one, a caller of another kind and a malformed token scope', () => {
+    expect(() => viewScope({ role: 'engineer', envScope: [ENV_A] }, 'services.manage', COMPANY_ENVS)).toThrow(FoundationError);
+    expect(() => tokenViewScope({ kind: 'agent', agentId: ITEM, orgId: ORG }, 'services.view', COMPANY_ENVS)).toThrow(/for API tokens/);
+    const token: Principal = { kind: 'token', tokenId: ITEM, orgId: ORG, scopes: ['services:write'], envScope: ['', ENV_A] };
+    expect(() => tokenViewScope(token, 'services.view', COMPANY_ENVS)).toThrow(/limited to some environments/);
+  });
+
+  it('an action of the environments of a limited engineer passes the central check', async () => {
+    const answer = await call(`/api/v1/t/items/${ITEM}`, { method: 'PATCH', user: LIMITED_ENGINEER, body: JSON.stringify({ name: 'x' }), headers: { [ORG_HEADER]: ORG } });
+    expect(answer.status).toBe(200);
+    const companyWide = await call(`/api/v1/orgs/${ORG}/t/schedules`, { method: 'POST', user: LIMITED_ENGINEER });
+    expect(errorOf(companyWide.body).code).toBe('env_scope_denied');
+  });
+});
+
+describe('an API token read again in the transaction of the request (Authenticator.reread)', () => {
+  const token = asToken(ORG, ['checks:write']);
+  const send = (path: string, as: As = token) => call(`/api/v1/orgs/${ORG}/t/${path}`, { method: 'POST', as });
+
+  it('is called with a share lock for a change and none for reading', async () => {
+    rereads.length = 0;
+    expect((await send('things')).status).toBe(201);
+    expect((await call('/api/v1/t/objects?filter=yes', { as: asToken(ORG, ['services:write']), headers: { [ORG_HEADER]: ORG } })).status).toBe(200);
+    expect(rereads).toEqual(['share', 'none']);
+  });
+
+  it('repeats the scope and environment checks on the token as read now, and hands that one to the handler', async () => {
+    try {
+      rereadAs = (principal) => ({ ...principal, scopes: ['deploys:write'] }) as Principal;
+      const scope = await send('things');
+      expect(scope.status).toBe(403);
+      expect(errorOf(scope.body).code).toBe('insufficient_scope');
+      rereadAs = (principal) => ({ ...principal, envScope: [ENV_A] }) as Principal;
+      const companyWide = await send('schedules');
+      expect(companyWide.status).toBe(403);
+      expect(errorOf(companyWide.body).code).toBe('env_scope_denied');
+      expect((await send('things')).status).toBe(201);
+      rereadAs = (principal) => ({ ...principal, envScope: [ENV_B] }) as Principal;
+      const listed = await call('/api/v1/t/objects?filter=yes', { as: asToken(ORG, ['services:write'], [ENV_A]), headers: { [ORG_HEADER]: ORG } });
+      expect(listed).toMatchObject({ status: 200, body: { envs: [ENV_B] } });
+    } finally {
+      rereadAs = null;
+    }
+  });
+
+  it('a token revoked meanwhile is refused; another principal from reread is an internal error', async () => {
+    try {
+      rereadAs = () => {
+        throw new ApiError('token_invalid', 'the API token is not valid');
+      };
+      const revoked = await send('things');
+      expect(revoked.status).toBe(401);
+      expect(errorOf(revoked.body).code).toBe('token_invalid');
+      rereadAs = (principal) => ({ ...principal, tokenId: '0190a5b0-0000-7000-8000-00000000a0a1' }) as Principal;
+      expect((await send('things')).status).toBe(500);
+      rereadAs = () => ({ kind: 'agent', agentId: ITEM, orgId: ORG });
+      expect((await send('things')).status).toBe(500);
+    } finally {
+      rereadAs = null;
+    }
+  });
+});
+
 describe('start-up checks', () => {
+  /** The routes of a module with one controller that binds `endpoint` with `options`. */
+  const bind = (endpoint: Parameters<typeof Route>[0], options?: Parameters<typeof Route>[1]) => {
+    @Controller()
+    class One {
+      @Route(endpoint, options)
+      get(): unknown {
+        return {};
+      }
+    }
+    @Module({ controllers: [One] })
+    class OneModule {}
+    return () => collectRoutes([{ name: 'one', module: OneModule }]);
+  };
+
+  it('takes the action from the descriptor; a route may name the same one, never another', () => {
+    const declared = defineEndpoint({ ...NONE, id: 't.declared', action: 'services.manage', method: 'POST', path: '/api/v1/t/declared', auth: USER, minRole: 'engineer', response: z.object({}), summary: 'd' });
+    expect(bind(declared)().map((route) => route.action)).toEqual(['services.manage']);
+    expect(bind(declared, { action: 'services.manage' })().map((route) => route.action)).toEqual(['services.manage']);
+    // Same role (engineer), another action: refused all the same.
+    expect(bind(declared, { action: 'checks.manage' })).toThrow(/the route names the action checks.manage, the descriptor services.manage/);
+    expect(bind(declared, { action: null })).toThrow(/the route names the action null/);
+    const open = defineEndpoint({ ...NONE, id: 't.open', method: 'GET', path: '/api/v1/t/open', auth: PUBLIC, response: z.object({}), summary: 'o' });
+    expect(bind(open, { action: 'view' })).toThrow(/the route names the action view, the descriptor null/);
+    expect(bind(open)().map((route) => route.action)).toEqual([null]);
+  });
+
+  it('a descriptor of @dozor/contracts carries its action', () => {
+    expect(bind(orgsGet)().map((route) => route.action)).toEqual(['view']);
+    expect(bind(orgsGet, { action: 'view' })).not.toThrow();
+    expect(bind(orgsGet, { action: 'audit.view' })).toThrow(/the route names the action audit.view/);
+  });
+
+  it('refuses a descriptor whose action gives another role than its minRole, and a role descriptor without any action', () => {
+    const wrong = defineEndpoint({ ...NONE, id: 't.wrong', action: 'services.manage', method: 'GET', path: '/api/v1/t/wrong', auth: USER, minRole: 'admin', response: z.object({}), summary: 'w' });
+    expect(bind(wrong)).toThrow(/gives role engineer, the descriptor says admin/);
+    const none = defineEndpoint({ ...NONE, id: 't.none', method: 'GET', path: '/api/v1/t/none', auth: USER, minRole: 'admin', response: z.object({}), summary: 'n' });
+    expect(bind(none)).toThrow(/needs an action/);
+    expect(bind(none, { action: 'audit.view' })().map((route) => route.action)).toEqual(['audit.view']);
+  });
   it('refuses a route whose action gives another role than its descriptor', () => {
     const adminOnly = defineEndpoint({ ...NONE, id: 't.admin', method: 'GET', path: '/api/v1/t/admin', auth: USER, minRole: 'admin', response: z.object({}), summary: 'a' });
     @Controller()

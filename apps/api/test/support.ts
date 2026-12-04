@@ -25,6 +25,7 @@ export const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
 export const listEnvs = defineEndpoint({
   ...NONE,
   id: 'it.envs',
+  action: 'view',
   method: 'GET',
   path: '/api/v1/it/environments',
   auth: USER,
@@ -34,6 +35,7 @@ export const listEnvs = defineEndpoint({
 export const createEnv = defineEndpoint({
   ...NONE,
   id: 'it.envs.create',
+  action: 'environments.create',
   method: 'POST',
   path: '/api/v1/it/environments',
   auth: USER,
@@ -45,6 +47,7 @@ export const createEnv = defineEndpoint({
 export const pageAudit = defineEndpoint({
   ...NONE,
   id: 'it.audit',
+  action: 'audit.view',
   method: 'GET',
   path: '/api/v1/orgs/{org}/it-audit',
   auth: USER,
@@ -57,6 +60,7 @@ export const pageAudit = defineEndpoint({
 export const lookupMember = defineEndpoint({
   ...NONE,
   id: 'it.member',
+  action: 'members.manage',
   method: 'POST',
   path: '/api/v1/it/member-lookup',
   auth: USER,
@@ -82,6 +86,7 @@ export const accountNote = defineEndpoint({
 export const upsertEnv = defineEndpoint({
   ...NONE,
   id: 'it.envs.upsert',
+  action: 'environments.create',
   method: 'POST',
   path: '/api/v1/it/environments-upsert',
   auth: USER,
@@ -94,6 +99,7 @@ export const upsertEnv = defineEndpoint({
 export const createEnvByPath = defineEndpoint({
   ...NONE,
   id: 'it.orgs.envs.create',
+  action: 'environments.create',
   method: 'POST',
   path: '/api/v1/orgs/{org}/it-environments',
   auth: USER,
@@ -170,7 +176,7 @@ function afterCommitRecord(ctx: RequestContext, kind: string, id: string, read: 
 
 @Controller()
 class ItController {
-  @Route(listEnvs, { action: 'view' })
+  @Route(listEnvs)
   async envs(@Ctx() ctx: RequestContext<typeof listEnvs>): Promise<unknown> {
     const tenant = ctx.tenant;
     if (tenant === null) throw new Error('no tenant');
@@ -178,7 +184,7 @@ class ItController {
     return { org: tenant.orgId, envs: rows.map((row) => row.id) };
   }
 
-  @Route(createEnv, { action: 'environments.create' })
+  @Route(createEnv)
   async create(@Ctx() ctx: RequestContext<typeof createEnv>): Promise<unknown> {
     const tenant = ctx.tenant;
     if (tenant === null) throw new Error('no tenant');
@@ -190,12 +196,13 @@ class ItController {
     if (ctx.body.skipAudit !== true) {
       await ctx.audit.record({ objectType: 'environment', objectId: row.id, envId: row.id, after: auditSnapshot(row, ['id', 'name', 'key']) });
     }
-    if (ctx.body.fail === true) throw new ApiError('invalid_state', 'asked to fail after writing');
     afterCommitRecord(ctx, 'env', row.id, (db) => db.tenant(tenant.orgId, ({ models, transaction }) => models.Environment.count({ where: { id: row.id }, transaction })));
+    // After the callback is registered: a rollback must drop it.
+    if (ctx.body.fail === true) throw new ApiError('invalid_state', 'asked to fail after writing');
     return { id: row.id, name: row.name, run: runs.createEnv };
   }
 
-  @Route(pageAudit, { action: 'audit.view' })
+  @Route(pageAudit)
   async audit(@Ctx() ctx: RequestContext<typeof pageAudit>): Promise<unknown> {
     const tenant = ctx.tenant;
     if (tenant === null) throw new Error('no tenant');
@@ -211,7 +218,7 @@ class ItController {
     return toPage(rows, ctx.query.limit, (row) => ({ at: row.at, id: row.id }), (row) => ({ id: row.id, action: row.action }));
   }
 
-  @Route(upsertEnv, { action: 'environments.create' })
+  @Route(upsertEnv)
   async upsert(@Ctx() ctx: RequestContext<typeof upsertEnv>): Promise<unknown> {
     const tenant = ctx.tenant;
     if (tenant === null) throw new Error('no tenant');
@@ -229,7 +236,7 @@ class ItController {
     return { id: row.id, run: runs.createEnv };
   }
 
-  @Route(createEnvByPath, { action: 'environments.create' })
+  @Route(createEnvByPath)
   async createByPath(@Ctx() ctx: RequestContext<typeof createEnvByPath>): Promise<unknown> {
     const tenant = ctx.tenant;
     if (tenant === null) throw new Error('no tenant');
@@ -242,14 +249,14 @@ class ItController {
     return { id: row.id, run: runs.createEnv };
   }
 
-  @Route(accountSecret, { action: null })
+  @Route(accountSecret)
   async secret(@Ctx() ctx: RequestContext<typeof accountSecret>): Promise<unknown> {
     runs.secret += 1;
     await ctx.audit.record({ objectType: 'secret', after: { label: ctx.body.label } });
     return { secret: randomBytes(16).toString('hex') };
   }
 
-  @Route(createOrg, { action: null, newOrg: true })
+  @Route(createOrg, { newOrg: true })
   async createOrg(@Ctx() ctx: RequestContext<typeof createOrg>): Promise<unknown> {
     const tenant = ctx.tenant;
     if (tenant === null || ctx.principal.kind !== 'user') throw new Error('no tenant');
@@ -264,7 +271,7 @@ class ItController {
     return { id: orgId, slug, run: runs.org };
   }
 
-  @Route(signUp, { action: null })
+  @Route(signUp)
   async signUp(@Ctx() ctx: RequestContext<typeof signUp>): Promise<unknown> {
     const scopes = ctx.scopes;
     if (scopes === null) throw new Error('a public route has request-owned scopes');
@@ -277,7 +284,7 @@ class ItController {
     return ctx.body.offContract === true ? { id: 'not-a-uuid' } : { id: userId };
   }
 
-  @Route(lookupMember, { action: 'members.manage' })
+  @Route(lookupMember)
   async member(@Ctx() ctx: RequestContext<typeof lookupMember>): Promise<unknown> {
     const tenant = ctx.tenant;
     if (tenant === null) throw new Error('no tenant');
@@ -285,7 +292,7 @@ class ItController {
     return { found: member !== null, role: member?.role ?? null };
   }
 
-  @Route(accountNote, { action: null })
+  @Route(accountNote)
   async note(@Ctx() ctx: RequestContext<typeof accountNote>): Promise<unknown> {
     runs.note += 1;
     await ctx.audit.record({ objectType: 'note', after: { text: ctx.body.text } });

@@ -490,20 +490,17 @@ test('T-128: a bad instant is a typed CronInstantRangeError with a stable code, 
   assert.equal(nextFire(daily, 'UTC', -86_400_000 * 36_500, SHIFT), -86_400_000 * 36_499);
 });
 
-// T-139: at the largest accepted instant the search still walks the whole horizon and never ends in an untyped error.
-test('the largest accepted instant walks the whole horizon with a gap-skipping schedule without an untyped error', () => {
+// T-139: at the largest accepted instant the search still walks the whole horizon and does not throw at all.
+// cron.ts does not export its limit, so it is derived here: MAX_DATE_MS - (HORIZON_DAYS + 3) * DAY_MS, HORIZON_DAYS = 41 * 366.
+test('the largest accepted instant walks the whole horizon with a gap-skipping schedule without throwing', () => {
   const MAX = 8.64e15 - (41 * 366 + 3) * 86_400_000;
   const rare = sched('* 2 8-14 3 */7');
   const skip: DstPolicy = { overlap: 'first', gap: 'skip' };
   for (const t of [MAX, -MAX]) {
-    for (const call of [() => nextFire(rare, 'America/New_York', t, skip), () => previousFire(rare, 'America/New_York', t, skip), () => firesInZone(rare, 'America/New_York', t, skip)]) {
-      try {
-        const r = call();
-        assert.ok(r === null || typeof r === 'boolean' || (Number.isInteger(r) && Math.abs(r) <= 8.64e15), `answer ${String(r)}`);
-      } catch (e) {
-        assert.ok(e instanceof CronInstantRangeError, `untyped error at ${t}: ${String(e)}`);
-      }
+    for (const r of [nextFire(rare, 'America/New_York', t, skip), previousFire(rare, 'America/New_York', t, skip)]) {
+      assert.ok(r === null || (Number.isInteger(r) && Math.abs(r) <= 8.64e15), `answer ${String(r)} at ${t}`);
     }
+    assert.equal(typeof firesInZone(rare, 'America/New_York', t, skip), 'boolean');
   }
   assert.throws(() => nextFire(rare, 'America/New_York', MAX + 1, skip), CronInstantRangeError);
 });

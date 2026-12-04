@@ -80,7 +80,7 @@ export interface HeartbeatEvaluation {
 }
 
 // Far enough for a schedule and near enough for Intl (the search for a fire looks 41 years ahead).
-const MAX_TIME_MS = Date.UTC(9000, 0, 1);
+export const MAX_TIME_MS = Date.UTC(9000, 0, 1);
 
 /** A heartbeat input that is not a valid integer-millisecond time (or maxRunMs); `field` names it. */
 export class HeartbeatInputError extends RangeError {
@@ -93,7 +93,7 @@ export class HeartbeatInputError extends RangeError {
 }
 
 // NaN and undefined compare as false and would read as "nothing is overdue"; a fraction would only fail later, in cron.
-function assertTime(name: string, t: number): void {
+export function assertTime(name: string, t: number): void {
   if (typeof t !== 'number' || !Number.isInteger(t)) throw new HeartbeatInputError(name, `${name} must be an integer number of milliseconds`);
   if (!(t >= 0 && t <= MAX_TIME_MS)) throw new HeartbeatInputError(name, `${name} is not a time`);
 }
@@ -107,8 +107,8 @@ function assertInput(input: HeartbeatInput): void {
     if (t !== null) assertTime(`events.${kind}`, t);
   }
   if (!(input.graceMin >= 0 && Number.isFinite(input.graceMin))) throw new RangeError('graceMin must not be negative');
-  if (startedRun.maxRunMs !== null && !(Number.isInteger(startedRun.maxRunMs) && startedRun.maxRunMs > 0)) {
-    throw new HeartbeatInputError('startedRun.maxRunMs', 'maxRunMs must be a positive integer number of milliseconds or null');
+  if (startedRun.maxRunMs !== null && !(Number.isInteger(startedRun.maxRunMs) && startedRun.maxRunMs > 0 && startedRun.maxRunMs <= MAX_TIME_MS)) {
+    throw new HeartbeatInputError('startedRun.maxRunMs', 'maxRunMs must be a positive integer number of milliseconds (at most MAX_TIME_MS) or null');
   }
   if (typeof startedRun.startClearsFail !== 'boolean') throw new RangeError('startClearsFail must be a boolean');
 }

@@ -5836,14 +5836,16 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**",
-        "apps/api/src/app/index.ts"
+        "apps/api/src/app/index.ts",
+        "apps/api/src/app/README.md"
       ],
       "status": "TODO",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",
         "web/mobile fakes still match",
-        "tests"
+        "tests",
+        "README line about handlers calling loadTokenAccess updated: the pipeline re-reads token principals via Authenticator.reread (T-165)"
       ],
       "evidence": [],
       "review": null,
@@ -5920,7 +5922,7 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/audit/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "tokens authenticator implements reread (loadTokenAccess with the given lock, then tokenRights)",
         "handlers stop re-reading the token themselves",

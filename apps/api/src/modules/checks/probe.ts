@@ -77,9 +77,13 @@ export function cloudProbeTools(): ProbeTools {
   return { dns: nodeDnsTransport, dialer: nodeDialer, clock: systemClock, policy: cloudPolicy(), families: [4, 6] };
 }
 
-/** The contract default of timeout_ms; the longest test a person may ask for (the run holds the request and its transaction). */
+/** The contract default of timeout_ms. */
 export const TEST_DEFAULT_TIMEOUT_MS = 5000;
-export const TEST_MAX_TIMEOUT_MS = 30_000;
+/**
+ * The longest test a person may ask for. Q-87 (open, interim value): 10 s while the run holds the request and its transaction (a
+ * database connection; gate.ts bounds how many at once); the final bound comes with T-202, which moves the probe out of the transaction.
+ */
+export const TEST_MAX_TIMEOUT_MS = 10_000;
 /** What the contract lets the answer carry. */
 const PREVIEW_CHARS = 4096;
 const MiB = 1024 * 1024;

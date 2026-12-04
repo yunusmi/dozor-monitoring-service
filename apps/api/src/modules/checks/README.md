@@ -43,10 +43,16 @@ GET    /checks/not-running                   → {items[{id, kind, name, service
   'env_values_only'`: a limited caller references a secret only when it has its own value for every environment of the run.
 - **SSL per https host** (`ssl.ts`): saving an HTTP check creates one SSL check per https host:port of the base URLs of its
   environments that the service does not have yet, in those environments, with the locations and timing of the HTTP check.
-- **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`; shown to members engineer and up.
+- **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`; shown to members engineer and up,
+  never to an API token.
 - **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public
   addresses only; names resolved once and every answer checked; redirects re-checked by the checker; data checkers connect to the
   address `guardedDial` approved. A refused internal address and a name that does not exist give the same answer (`ENOTFOUND`).
+  The run holds the transaction of its request (until T-202), so `gate.ts` allows one run per caller and two per process and
+  refuses the rest at once (429 `rate_limited`, Retry-After), never queued; `timeout_ms` at most 10 s (Q-87, interim). A run that
+  uses secrets is audited (`checks.test`: kind, normalised target, environment, `references` = secret names; never values).
+- **Order of a change.** canChange first (and the own environment list), then everything that reads the secrets it names: a caller
+  who may not save the check learns nothing of their names or types.
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,
   `agent_offline` (agent locations only, none usable).
 

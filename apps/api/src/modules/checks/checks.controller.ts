@@ -2,7 +2,8 @@
 // Reading (`checks.view`, reach `objects`): the service and every check go through objectView with the environments of the company
 // read in the request; a limited caller sees only checks with an environment in scope, and only those environments of their lists.
 // Changing (`checks.manage`): canChange / tokenCanChange with the stored check and the stored environments of its service, read and
-// locked in the transaction of the change (service first, then the check). The test (`checks.test`) is create-shaped (core rbac.ts).
+// locked in the transaction of the change (service first, then the check), checked before the secrets the check names are read. The
+// test (`checks.test`) is create-shaped (core rbac.ts), bounded per caller and process (gate.ts), audited when it uses secrets.
 import { Controller, Inject } from '@nestjs/common';
 import { checksCreate, checksDelete, checksList, checksUpdate } from '@dozor/contracts/checks';
 import { decrypt, encrypt } from '@dozor/crypto/envelope';
@@ -16,6 +17,7 @@ import { assertSees, listScope, tenantOf } from '../services/access.ts';
 import { companyEnvIds, loadService, shareCompany, type StoredService } from '../services/store.ts';
 import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
 import { checksGet, checksNotRunning, checksTestWithService, MAX_NOT_RUNNING } from './descriptors.ts';
+import { TEST_RUNS, type TestRuns } from './gate.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
 import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, runTest, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS } from './probe.ts';
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
@@ -95,6 +97,50 @@ function withNormalisedHost(draft: TestDraft): TestDraft {
   }
 }
 
+/** Where a test run goes, for its audit record: the normalised host and port, or the URL. */
+function testTarget(draft: TestDraft, baseUrl: string | null): string | null {
+  switch (draft.kind) {
+    case 'http':
+      return baseUrl === null ? null : `${baseUrl.replace(/\/+$/u, '')}${draft.config.path}`;
+    case 'ssl':
+    case 'tcp':
+    case 'postgres':
+    case 'redis':
+      return `${draft.config.host}:${String(draft.config.port)}`;
+    case 'dns':
+      return draft.config.name;
+    case 'rabbitmq':
+      return draft.config.mgmt_url;
+    case 'kafka':
+      return draft.config.brokers.join(',');
+    case 'k8s':
+      return draft.config.api_url;
+    case 'node':
+      return draft.config.url;
+    case 'heartbeat':
+      return null;
+  }
+}
+
+/** Who holds a slot of the gate of test runs: the person (in any company), else the token. */
+function callerKey(ctx: RequestContext): string {
+  if (ctx.member !== null) return `user:${ctx.member.userId}`;
+  const principal = ctx.principal;
+  switch (principal.kind) {
+    case 'user':
+    case 'action_token':
+      return `user:${principal.userId}`;
+    case 'token':
+      return `token:${principal.tokenId}`;
+    case 'agent':
+      return `agent:${principal.agentId}`;
+    case 'path_token':
+      return `path:${principal.objectId}`;
+    case 'anonymous':
+      return 'anonymous';
+  }
+}
+
 @Controller()
 export class NotRunningController {
   /** Q-62: checks that run nowhere, with the reason. Routed before `/checks/{id}`. */
@@ -128,6 +174,7 @@ export class ChecksController {
     @Inject(KEYRING) private readonly keyring: Keyring,
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(PROBE_TOOLS) private readonly tools: ProbeTools,
+    @Inject(TEST_RUNS) private readonly runs: TestRuns,
   ) {}
 
   /** The heartbeat token for a caller who may see the ping URL, else null. */
@@ -179,9 +226,11 @@ export class ChecksController {
     return this.shown(ctx, tenant, check, service, envIds);
   }
 
-  /** Everything a saved check must satisfy beyond its contract; the config comes back with its hosts normalised. */
+  /**
+   * Everything a saved check must satisfy beyond its contract; the config comes back with its hosts normalised. Called only after
+   * canChange allowed the change (and checkOwnEnvs passed): a caller who may not save learns nothing of the secrets it names.
+   */
   private async validated(ctx: RequestContext, tenant: Tenant, fields: Fields, service: StoredService, envIds: readonly string[], stored: StoredCheck | null): Promise<Fields> {
-    checkOwnEnvs(fields.envIds, service, envIds);
     await checkAgents(tenant, fields.runFrom);
     const via = viaOf(fields.runFrom);
     const config = checkAddresses(fields.kind, fields.config, via);
@@ -245,9 +294,7 @@ export class ChecksController {
       throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
     }
     const body = ctx.body;
-    const fields = await this.validated(
-      ctx,
-      tenant,
+    const asked: Fields =
       body.kind === 'heartbeat'
         ? { kind: body.kind, config: asJson(body.config), intervalS: 30, timeoutMs: 5000, severity: body.severity, runFrom: [], envIds: lower(body.env_ids), flapN: 2, flapM: 3, minLocations: 1 }
         : {
@@ -261,12 +308,11 @@ export class ChecksController {
             flapN: body.flap_n,
             flapM: body.flap_m,
             minLocations: body.min_locations,
-          },
-      service,
-      envIds,
-      null,
-    );
-    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: 'new', after: checkObject(fields.envIds, serviceEnvIdsOf(service), envIds) }, envIds);
+          };
+    // canChange before anything that reads secrets (their names and types): a caller who may not save the check probes nothing.
+    checkOwnEnvs(asked.envIds, service, envIds);
+    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: 'new', after: checkObject(asked.envIds, serviceEnvIdsOf(service), envIds) }, envIds);
+    const fields = await this.validated(ctx, tenant, asked, service, envIds, null);
 
     const id = uuidv7(ctx.now.getTime());
     let heartbeat: { heartbeatTokenHash: Buffer; heartbeatTokenEnc: Buffer } | null = null;
@@ -322,9 +368,11 @@ export class ChecksController {
             minLocations: body.min_locations ?? stored.minLocations,
           };
     if (merged.flapN > merged.flapM) throw new ApiError('validation_failed', 'flap_n must not exceed flap_m', { field: 'body.flap_n' });
-    const fields = await this.validated(ctx, tenant, merged, service, envIds, stored);
+    // canChange before anything that reads secrets (their names and types): a caller who may not save the check probes nothing.
+    checkOwnEnvs(merged.envIds, service, envIds);
     const svcEnvs = serviceEnvIdsOf(service);
-    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: checkObject(stored.envIds, svcEnvs, envIds), after: checkObject(fields.envIds, svcEnvs, envIds) }, envIds);
+    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: checkObject(stored.envIds, svcEnvs, envIds), after: checkObject(merged.envIds, svcEnvs, envIds) }, envIds);
+    const fields = await this.validated(ctx, tenant, merged, service, envIds, stored);
     await models.Check.update(
       {
         config: fields.config,
@@ -355,8 +403,16 @@ export class ChecksController {
     return undefined;
   }
 
+  /**
+   * A test run holds the transaction of its request while it probes (until T-202): the gate bounds the runs at once per caller and per
+   * process and refuses the rest at once (gate.ts), before any work of the request.
+   */
   @Route(checksTestWithService)
   async test(@Ctx() ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
+    return this.runs.run(callerKey(ctx), () => this.runTestOf(ctx));
+  }
+
+  private async runTestOf(ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const envIds = await companyEnvIds(tenant);
     const draft = ctx.body;
@@ -393,6 +449,17 @@ export class ChecksController {
     assertLimitedMayUse(callerScope(ctx), refs, secrets, [envId]);
     const values = await valuesForRun(tenant, this.keyring, this.logger, refs, secrets, envId);
     // The normalised host is what runs (as core reads it), never the text as typed.
-    return runTest(this.tools, { draft: withNormalisedHost(draft), baseUrl, timeoutMs, secrets: values });
+    const run = withNormalisedHost(draft);
+    if (refs.length > 0) {
+      // A run that sends secret values somewhere is audited: what, where, in which environment, and the names of the secrets it
+      // references (never the values). The key is `references`: a key naming a secret is redacted by the recorder as a whole.
+      await ctx.audit.record({
+        action: 'checks.test',
+        objectType: 'check',
+        envId,
+        after: { kind: run.kind, target: testTarget(run, baseUrl), env_id: envId, references: [...new Set(refs.map((ref) => ref.name))].sort() },
+      });
+    }
+    return runTest(this.tools, { draft: run, baseUrl, timeoutMs, secrets: values });
   }
 }

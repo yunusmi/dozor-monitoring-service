@@ -14,6 +14,7 @@ import { apiModule as secrets } from '../secrets/module.ts';
 import { apiModule as services } from '../services/module.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
+import { TEST_RUN_RETRY_S, TestRuns } from './gate.ts';
 import { checksModule } from './module.ts';
 import { cloudPolicy } from './probe.ts';
 
@@ -34,6 +35,7 @@ class AuthModule {}
 
 interface Answer {
   readonly status: number;
+  readonly retryAfter: string | null;
   readonly body: Record<string, unknown> & { error?: { code: string; field?: string } };
 }
 
@@ -52,6 +54,8 @@ const dns = {
   },
 };
 
+/** The gate of test runs of the app: a test holds slots of it to see the refusals. */
+const runs = new TestRuns();
 let db: ApiDatabase;
 let app: INestApplication;
 let base: string;
@@ -61,14 +65,15 @@ let viewer: Person;
 let a: Company;
 let devEnv: string;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person } = {}): Promise<Answer> {
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId };
+  const headers: Record<string, string> =
+    options.token === undefined ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
   if (method === 'POST' || method === 'PATCH' || method === 'PUT') headers['idempotency-key'] = randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
   const text = await response.text();
-  return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Answer['body']) };
+  return { status: response.status, retryAfter: response.headers.get('retry-after'), body: text === '' ? {} : (JSON.parse(text) as Answer['body']) };
 }
 
 async function newService(name: string, envs: { env_id: string; base_url: string | null; enabled: boolean }[]): Promise<string> {
@@ -98,7 +103,7 @@ beforeAll(async () => {
       secrets,
       tokens,
       ws,
-      { name: 'checks', module: checksModule({ dns, dialer, clock: systemClock, policy: cloudPolicy(), families: [4] }) },
+      { name: 'checks', module: checksModule({ dns, dialer, clock: systemClock, policy: cloudPolicy(), families: [4] }, runs) },
       { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
     ],
   });
@@ -164,6 +169,22 @@ describe('CRUD and SSL per https host', () => {
     expect(stored?.config).not.toHaveProperty('token');
     expect((await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 0 31 2 *', tz: 'UTC' } } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.cron' });
   });
+
+  it('heartbeat: an API token never sees the token, not even of a heartbeat it creates', async () => {
+    const svc = await newService('cron-token', [{ env_id: a.envId, base_url: null, enabled: true }]);
+    const id = (await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron: '0 3 * * *', tz: 'UTC' } } })).body['id'] as string;
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'TF checks', scopes: ['checks:write'], env_scope: null, expires_at: null } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = made.body['token'] as string;
+    const read = await call(`/checks/${id}`, { token });
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body['config']).not.toHaveProperty('token');
+    // The control: the owner sees it on the same check.
+    expect(String(((await call(`/checks/${id}`)).body['config'] as Record<string, unknown>)['token'])).toMatch(/^dz_hb_/);
+    const own = await call(`/services/${svc}/checks`, { method: 'POST', token, body: { kind: 'heartbeat', config: { cron: '0 4 * * *', tz: 'UTC' } } });
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+    expect(own.body['config']).not.toHaveProperty('token');
+  });
 });
 
 describe('limited members (Q-51)', () => {
@@ -202,9 +223,17 @@ describe('secret references', () => {
     });
     expect((await call(`/services/${svc}/checks`, { method: 'POST', body: rabbit('nope') })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.auth.secret' });
     expect((await call(`/services/${svc}/checks`, { method: 'POST', body: rabbit('mq-pass') })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.auth.secret' });
-    expect((await call(`/services/${svc}/checks`, { method: 'POST', body: rabbit('mq-login') })).status).toBe(201);
+    const shared = await call(`/services/${svc}/checks`, { method: 'POST', body: rabbit('mq-login') });
+    expect(shared.status).toBe(201);
     expect((await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: rabbit('mq-login', devEnv) })).body.error?.code).toBe('env_scope_denied');
     expect((await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: rabbit('mq-dev', devEnv) })).status).toBe(201);
+    // A member who may not save the check learns nothing of the secrets it names: canChange answers first, for an unknown name, a
+    // wrong type and a good one alike (create in prod; change of a check that runs in prod too).
+    for (const name of ['nope', 'mq-pass', 'mq-login']) {
+      expect((await call(`/services/${svc}/checks`, { method: 'POST', user: devOnly, body: rabbit(name, a.envId) })).body.error?.code, name).toBe('env_scope_denied');
+      const patch = { kind: 'rabbitmq', config: { mgmt_url: 'https://mq.example.com', auth: { secret: name }, vhost: '/' } };
+      expect((await call(`/checks/${String(shared.body['id'])}`, { method: 'PATCH', user: devOnly, body: patch })).body.error?.code, name).toBe('env_scope_denied');
+    }
   });
 
   it('a save waits for a secret held NO KEY UPDATE (as a secret PATCH holds it): the reference takes FOR SHARE', async () => {
@@ -256,6 +285,61 @@ describe('POST /checks/test', () => {
     expect((await call('/checks/test', { method: 'POST', user: viewer, body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' } })).body.error?.code).toBe('forbidden');
     const agent = `agent:${randomUUID()}`;
     expect((await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: agent } })).body.error?.code).toBe('invalid_state');
+  });
+
+  it('Q-58: a dev-only member tests with a secret only when it has a dev value; a run with secrets is audited by name, never by value', async () => {
+    const VALUE = 'hidden-value-7d3f';
+    expect((await call('/secrets', { method: 'POST', body: { name: 'pg-default', type: 'password', values: [{ env_id: null, value: VALUE }] } })).status).toBe(201);
+    expect((await call('/secrets', { method: 'POST', body: { name: 'pg-dev', type: 'password', values: [{ env_id: devEnv, value: VALUE }] } })).status).toBe(201);
+    const pg = (secret: string, env: string) => ({
+      kind: 'postgres',
+      config: { host: 'DB.Audit.Example.com.', port: 5432, db: 'app', user: 'app', password: { secret }, ssl: true, reject_unauthorized: true },
+      env_id: env,
+      run_from: 'fra',
+    });
+    expect((await call('/checks/test', { method: 'POST', user: devOnly, body: pg('pg-default', devEnv) })).body.error?.code).toBe('env_scope_denied');
+    const own = await call('/checks/test', { method: 'POST', user: devOnly, body: pg('pg-dev', devEnv) });
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    expect(own.body).toMatchObject({ ok: false, error: 'ENOTFOUND' });
+    // A run without secrets writes nothing.
+    expect((await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'quiet.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' } })).status).toBe(200);
+    const rows = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { action: 'checks.test' }, transaction }));
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row).toMatchObject({ objectType: 'check', objectId: null, envId: devEnv, actorId: devOnly.userId });
+    expect(row?.diff).toEqual({ after: { kind: 'postgres', target: 'db.audit.example.com:5432', env_id: devEnv, references: ['pg-dev'] } });
+    const diff = JSON.stringify(row?.diff);
+    expect(diff).not.toContain(VALUE);
+    expect(diff).not.toContain('quiet.example.com');
+  });
+
+  it('the gate: one run per caller, two per process; the rest is refused at once with 429 and Retry-After', async () => {
+    const body = { kind: 'tcp', config: { host: 'gate.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' };
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const ownerRun = runs.run(`user:${owner.userId}`, () => held);
+    try {
+      const mine = await call('/checks/test', { method: 'POST', body });
+      expect(mine.status).toBe(429);
+      expect(mine.body.error?.code).toBe('rate_limited');
+      expect(mine.retryAfter).toBe(String(TEST_RUN_RETRY_S));
+      // Another caller still has a slot of the process.
+      expect((await call('/checks/test', { method: 'POST', user: devOnly, body: { ...body, env_id: devEnv } })).status).toBe(200);
+      const otherRun = runs.run('user:someone-else', () => held);
+      try {
+        const full = await call('/checks/test', { method: 'POST', user: devOnly, body: { ...body, env_id: devEnv } });
+        expect(full.status).toBe(429);
+        expect(full.retryAfter).toBe(String(TEST_RUN_RETRY_S));
+      } finally {
+        release();
+        await otherRun;
+      }
+    } finally {
+      release();
+      await ownerRun;
+    }
+    expect(runs.running).toBe(0);
+    expect((await call('/checks/test', { method: 'POST', body })).status).toBe(200);
   });
 });
 

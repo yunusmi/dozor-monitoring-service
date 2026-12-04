@@ -18,9 +18,10 @@ const PUBLIC_B = '93.184.216.35';
 
 interface DnsRow {
   readonly a?: readonly string[];
+  readonly aaaa?: readonly string[];
   readonly error?: string;
 }
-/** A DNS of the test: name -> A answers or an error code (a function: the answer of the n-th question). Counts the questions. */
+/** A DNS of the test: name -> A/AAAA answers or an error code (a function: the answer of the n-th question). Records the questions. */
 function fakeDns(table: Readonly<Record<string, DnsRow | ((n: number) => DnsRow)>>) {
   const asked: string[] = [];
   const fail = (code: string): Promise<readonly string[]> => Promise.reject(Object.assign(new Error(code), { code }));
@@ -30,7 +31,7 @@ function fakeDns(table: Readonly<Record<string, DnsRow | ((n: number) => DnsRow)
     const row: DnsRow | undefined = typeof entry === 'function' ? entry(asked.filter((x) => x === `${q.name}/${q.type}`).length) : entry;
     if (row === undefined) return fail('ENOTFOUND');
     if (row.error !== undefined) return fail(row.error);
-    const answer = q.type === 'A' ? row.a : undefined;
+    const answer = q.type === 'A' ? row.a : q.type === 'AAAA' ? row.aaaa : undefined;
     return answer === undefined || answer.length === 0 ? fail('ENODATA') : Promise.resolve(answer);
   };
   return { dns: { query }, asked };
@@ -49,9 +50,9 @@ const recordingDialer: Dialer = {
     }),
 };
 
-function tools(table: Parameters<typeof fakeDns>[0]): ProbeTools & { asked: string[] } {
+function tools(table: Parameters<typeof fakeDns>[0], families: ProbeTools['families'] = [4]): ProbeTools & { asked: string[] } {
   const { dns, asked } = fakeDns(table);
-  return { dns, dialer: recordingDialer, clock: systemClock, policy: cloudPolicy(), families: [4], asked };
+  return { dns, dialer: recordingDialer, clock: systemClock, policy: cloudPolicy(), families, asked };
 }
 
 const tcp = (host: string): TestDraft => ({ kind: 'tcp', config: { host, port: 443 }, env_id: '00000000-0000-4000-8000-000000000001', run_from: 'fra' });
@@ -113,8 +114,7 @@ describe('POST /checks/test: SSRF', () => {
     expect(dialled).toEqual([PUBLIC_B]);
   });
 
-  it('data checkers: a refused address and a missing name end in the same answer, nothing is connected', async () => {
-    dialled.length = 0;
+  it('data checkers: a refused address and a missing name end in the same answer, both decided by the guard', async () => {
     const t = tools({ 'db.internal.example.com': { a: ['10.0.0.9'] } });
     const pg = (host: string): TestDraft => ({
       kind: 'postgres',
@@ -131,6 +131,22 @@ describe('POST /checks/test: SSRF', () => {
     // An octal spelling is refused by its form, the same for an internal and a public address: it says nothing about the network.
     const publicLiteral = await runTest(t, { draft: pg('0135.0270.0330.042'), baseUrl: null, timeoutMs: 2000, secrets });
     expect({ ...literal, latency_ms: 0 }).toEqual({ ...publicLiteral, latency_ms: 0 });
+    // The data checkers connect on their own (not through the dialer of the tools): what proves the guard decided is that each name
+    // went through its DNS exactly once (guardedAddress, whose refusals are tested below), and the literals never reached it.
+    expect(t.asked).toEqual(['db.internal.example.com/A', 'nothing.example.com/A']);
+  });
+
+  it('a DNS check through a resolver at an internal address answers like a missing resolver name', async () => {
+    dialled.length = 0;
+    const t = tools({ 'ns.internal.example.com': { a: ['10.0.0.53'] }, 'example.com': { a: [PUBLIC_A] } });
+    const dns = (resolver: string): TestDraft => ({ kind: 'dns', config: { name: 'example.com', type: 'A', resolver }, env_id: '00000000-0000-4000-8000-000000000001', run_from: 'fra' });
+    const missing = await run(t, dns('ns.missing.example.com'));
+    expect(missing).toEqual(NOT_FOUND);
+    for (const resolver of ['ns.internal.example.com', '10.0.0.53', '127.0.0.1', '169.254.169.254', '::1']) {
+      expect(await run(t, dns(resolver)), resolver).toEqual(missing);
+    }
+    // No question went to example.com: the forbidden resolvers were never asked.
+    expect(t.asked.filter((q) => q.startsWith('example.com/'))).toEqual([]);
     expect(dialled).toEqual([]);
   });
 
@@ -142,6 +158,24 @@ describe('POST /checks/test: SSRF', () => {
     await expect(guardedAddress(t, 'half.example.com', 5432, 1000, signal)).rejects.toThrow('unreachable');
     await expect(guardedAddress(t, '[::ffff:10.0.0.1]', 5432, 1000, signal)).rejects.toThrow('unreachable');
     await expect(guardedAddress(t, PUBLIC_B, 5432, 1000, signal)).resolves.toBe(PUBLIC_B);
+  });
+
+  it('guardedAddress with IPv4 and IPv6: an internal AAAA refuses the name even beside a public A', async () => {
+    const t = tools(
+      {
+        'v6.example.com': { a: [PUBLIC_A], aaaa: ['fd00::1'] },
+        'loop6.example.com': { aaaa: ['::1'] },
+        'mapped6.example.com': { aaaa: ['::ffff:10.0.0.1'] },
+        'ok6.example.com': { a: [PUBLIC_A], aaaa: ['2606:2800:220:1:248:1893:25c8:1946'] },
+      },
+      [4, 6],
+    );
+    const signal = new AbortController().signal;
+    for (const name of ['v6.example.com', 'loop6.example.com', 'mapped6.example.com', 'none6.example.com']) {
+      await expect(guardedAddress(t, name, 5432, 1000, signal), name).rejects.toThrow('unreachable');
+    }
+    await expect(guardedAddress(t, 'ok6.example.com', 5432, 1000, signal)).resolves.toBe(PUBLIC_A);
+    expect(t.asked).toContain('v6.example.com/AAAA');
   });
 
   it('a redirect to a refused address and a redirect to a missing name give the same answer', () => {

@@ -210,11 +210,11 @@ describe('notifier', () => {
     const c = await createCompany(app, 0);
     const sender = countingSender(5);
     // Each batch goes out twice (a duplicate of the broker): both instances consume copies of the same claims. The claim is shorter
-    // than in production but longer than the queue wait of this test: a claim that lapses while its message still waits makes that
-    // message stale and the row is published again (see the risk of the report: a backlog longer than the claim).
+    // than in production (60 s) but longer than a pass of the relay on the dev stand (100 claims take about 1.5 s): a claim shorter
+    // than the pass lapses before its publish (logged as notifier.claims_lapsed, claimed again later).
     const twice = (real: (messages: readonly OutgoingMessage[]) => Promise<void>, messages: readonly OutgoingMessage[]) => real([...messages, ...messages]);
-    const a = await instance('notifier-it-a', { email: sender, claimLeaseMs: 1_000, publish: twice });
-    const b = await instance('notifier-it-b', { email: sender, claimLeaseMs: 1_000, publish: twice });
+    const a = await instance('notifier-it-a', { email: sender, claimLeaseMs: 10_000, publish: twice });
+    const b = await instance('notifier-it-b', { email: sender, claimLeaseMs: 10_000, publish: twice });
     try {
       const ids = await insertDeliveries(c, 120);
       await settle('every row to be sent', () => allIn(c, ids, 'sent'), c, ids, [a, b]);
@@ -374,7 +374,10 @@ describe('notifier and the incident engine', () => {
         const all = await rows();
         return all.length === 3 && all.every((row) => row['status'] === 'sent');
       }, 20_000, 'the incident and its two mails to be sent').catch(async (error: unknown) => {
-        const seen = (await rows()).map((row) => [row['status'], row['payload'] !== null && typeof row['payload'] === 'object' ? Reflect.get(row['payload'], 'source') : null]);
+        const seen = (await rows()).map((row): unknown[] => {
+          const source: unknown = row['payload'] !== null && typeof row['payload'] === 'object' ? Reflect.get(row['payload'], 'source') : null;
+          return [row['status'], source];
+        });
         throw new Error(`${error instanceof Error ? error.message : 'timeout'}: ${JSON.stringify({ seen, events: [...logger.events(), ...n.logger.events()], lines: [...logger.lines, ...n.logger.lines].filter((l) => l.level !== 'info').slice(0, 5) })}`);
       });
       expect(sent.map((m) => m.to).sort()).toEqual(['cto@example.test', 'ops@example.test']);

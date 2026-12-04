@@ -7783,7 +7783,7 @@
         "apps/worker/src/notifier/core/README.md",
         "apps/worker/src/notifier/core/fanout.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
         "the shape is one zod schema shared by writer and reader",
@@ -7995,7 +7995,7 @@
         "apps/worker/src/checks/heartbeat/evaluate.ts",
         "apps/worker/src/checks/heartbeat/evaluate.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a /fail within 30 s after an ok fire opens a round at once (round_at after the last judged round, e.g. max(gridOf(failAt), lastJudged + 1 ms) or failAt)",
         "unit test with a ping just after fire L and a /fail 10 s later"

@@ -2010,7 +2010,7 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/integration/incidents.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "closing by the database on every successful run",
         "unique open incident",
@@ -6314,7 +6314,8 @@
       ],
       "owns": [
         "scripts/harness/gate.mjs",
-        "scripts/harness/tests/gate.test.mjs"
+        "scripts/harness/tests/gate.test.mjs",
+        ".claude/skills/quality-gate/SKILL.md"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -6331,7 +6332,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-04T18:18:13.585Z"
+      "claimedAt": "2026-12-04T18:18:13.585Z",
+      "notes": "Review round 1: the astro-check criterion is met by T-180 (site/status typecheck fails unless astro check really ran clean); the test-time criterion is split out to T-190."
     },
     {
       "id": "T-177",
@@ -6654,7 +6656,7 @@
         "apps/worker/src/amqp/broker.ts",
         "apps/worker/src/amqp/broker.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the heartbeat reaches the AMQP connection (URL query or supported option), a test proves the value passed to connect",
         "a connect timeout is set so an unreachable broker does not stall start/stop for the OS SYN timeout"
@@ -6712,6 +6714,32 @@
         "ops.test.ts 'the policy copies of the fixture are what core/oncall readSnapshot accepts' is green",
         "the fixture policy version matches the core rule (starts at 1)",
         "full packages/database unit suite green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-190",
+      "phase": 1,
+      "priority": "P2",
+      "title": "gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently",
+      "agent": "orchestrator",
+      "model": "sonnet",
+      "deps": [
+        "T-176"
+      ],
+      "owns": [
+        "scripts/harness/tests/gate.test.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "gate.test.mjs finishes in under 60 s on an idle machine (174 s at T-176)",
+        "no test loses coverage",
+        "deterministic"
       ],
       "evidence": [],
       "review": null,

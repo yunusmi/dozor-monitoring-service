@@ -100,9 +100,10 @@
 | T-184 | Web: incident event reason environment_archived has an i18n text (found during the T-032 review) | frontend | T-032 | 🟡 IN_PROGRESS |  |  |
 | T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | ⬜ TODO |  |  |
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
-| T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | 🟡 IN_PROGRESS |  |  |
+| T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | 🔍 IN_REVIEW |  |  |
 | T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | ⬜ TODO |  |  |
 | T-189 | Database ops fixture: policy copies fail core readSnapshot after T-157 made policy version start at 1 (found during T-154; red on main) | backend | T-154 | ⬜ TODO |  |  |
+| T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -147,7 +148,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | 🟡 IN_PROGRESS |  |  |
+| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | 🔍 IN_REVIEW |  |  |
 | T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⬜ TODO |  |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⬜ TODO |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |

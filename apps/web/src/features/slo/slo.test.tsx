@@ -4,7 +4,7 @@ import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeSloSource, FAKE_NOW, SAMPLE_SLOS } from './fake';
-import { buildDetail, rowSliPercent, rowVerdict, sampleRows } from './model';
+import { buildDetail, rowLeftShare, rowSliPercent, rowVerdict, sampleRows } from './model';
 import { SloView, canManageSlo } from './SloPage';
 import { parseTarget } from './SloDialog';
 import { mapLimit } from './shared';
@@ -78,20 +78,22 @@ describe('rules', () => {
     expect(() => parseSeries({ now: new Date(FAKE_NOW).toISOString(), buckets: [{ start: 'bad' }], windows: [] })).toThrow();
   });
 
-  it('verdict of a row comes from core: strictly under 20% left is a warning, exactly 20% is normal, a missing budget is unknown', () => {
+  it('verdict of a row comes from left_pct of the server: strictly under 20% left is a warning, exactly 20% is normal, 0 is exhausted', () => {
     const base = SAMPLE_SLOS[0];
     if (base?.budget === null || base === undefined) throw new Error('fixture');
-    // 99.5% over 30 days: 216 minutes of budget
-    const at = (usedMin: number, observedMin = 43_200) => rowVerdict({ ...base, budget: { ...base.budget as NonNullable<typeof base.budget>, usedMin, observedMin } });
-    expect(at(172.8)).toBe('normal');
-    expect(at(172.9)).toBe('warning');
-    expect(at(216)).toBe('exhausted');
-    expect(at(300)).toBe('exhausted');
-    // used_min is the failed share over the whole window: the list spends that share of the observed time, like the detail
-    expect(at(300, 100)).toBe('normal');
-    expect(at(864, 21_600)).toBe('exhausted');
+    const b = base.budget;
+    const at = (leftPct: number | null, observedMin = 43_200) => rowVerdict({ ...base, budget: { ...b, leftPct, observedMin } });
+    expect(at(100)).toBe('normal');
+    expect(at(20)).toBe('normal');
+    expect(at(19.9)).toBe('warning');
+    expect(at(0.1)).toBe('warning');
+    expect(at(0)).toBe('exhausted');
+    expect(at(Number.NaN)).toBe('unknown');
+    expect(at(null)).toBe('unknown');
+    expect(at(50, 0)).toBe('unknown');
+    expect(rowLeftShare({ ...base, budget: { ...b, leftPct: 24 } })).toBeCloseTo(0.24, 12);
     expect(rowVerdict({ ...base, budget: null })).toBe('unknown');
-    expect(rowVerdict({ ...base, budget: { ...base.budget, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBe('unknown');
+    expect(rowVerdict({ ...base, budget: { ...b, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBe('unknown');
   });
 
   it('the SLI of a row is the good share of the events (used over the whole window); without observed time there is none', () => {
@@ -105,24 +107,24 @@ describe('rules', () => {
     expect(rowSliPercent({ ...base, budget: { ...b, noData: true, usedMin: null, leftPct: null, observedMin: 0 } })).toBeNull();
   });
 
-  it('a check of every 5 minutes: the list and the detail of the same SLO give one verdict, fully or half observed', () => {
+  it('an SLO observed 15 of 30 days at 1.04% failed, target 99%: normal in the list (left_pct) and in the detail', () => {
     const base = SAMPLE_SLOS[0];
     if (base?.budget === null || base === undefined) throw new Error('fixture');
     const row = { ...base, target: 99, windowDays: 30 };
     const DAY = 86_400_000;
-    // 288 results a day, 3 failed: used_min of the server is 3/288 of the window, 450 of a budget of 432 minutes
-    const share = 3 / 288;
-    for (const observedDays of [30, 15]) {
-      const buckets = Array.from({ length: 30 }, (_, i) => {
-        const observedMs = i < 30 - observedDays ? 0 : DAY;
-        return { startMs: FAKE_NOW - (30 - i) * DAY, endMs: FAKE_NOW - (29 - i) * DAY, observedMs, downMs: observedMs * share };
-      });
-      const listed = { ...row, budget: { ...base.budget, usedMin: share * 43_200, observedMin: observedDays * 1440 } };
-      const detail = buildDetail(listed, { nowMs: FAKE_NOW, buckets, windows: [] });
-      if (detail.budget.status !== 'ok') throw new Error('detail without data');
-      expect(rowVerdict(listed)).toBe(detail.budget.verdict);
-      expect(rowVerdict(listed)).toBe(observedDays === 30 ? 'exhausted' : 'normal');
-    }
+    const share = 0.0104;
+    // the server: budget 432 min, observed 21 600 min, used = 1.04% of that = 224.64 min, left 47.99%
+    const usedMin = share * 21_600;
+    const listed = { ...row, budget: { ...base.budget, budgetMin: 432, usedMin, leftPct: ((432 - usedMin) / 432) * 100, observedMin: 21_600 } };
+    const buckets = Array.from({ length: 30 }, (_, i) => {
+      const observedMs = i < 15 ? 0 : DAY;
+      return { startMs: FAKE_NOW - (30 - i) * DAY, endMs: FAKE_NOW - (29 - i) * DAY, observedMs, downMs: observedMs * share };
+    });
+    const detail = buildDetail(listed, { nowMs: FAKE_NOW, buckets, windows: [] });
+    if (detail.budget.status !== 'ok') throw new Error('detail without data');
+    expect(rowVerdict(listed)).toBe('normal');
+    expect(detail.budget.verdict).toBe('normal');
+    expect(rowLeftShare(listed) ?? Number.NaN).toBeCloseTo(detail.budget.leftShare, 9);
   });
 
   it('samples rows evenly and keeps the first and the last', () => {

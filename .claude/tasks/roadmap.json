@@ -539,6 +539,11 @@
       "id": "Q-97",
       "status": "open",
       "text": "Automatic SSL checks on a service address change (T-200): when the caller may change services but not checks (a services:write-only token, a role without checks.manage), interim the address changes and no SSL check is made, without an error. Alternatives: refuse the change, or create the SSL check anyway as a system action. Also: no SSL check is made when the service has no HTTP check yet, and removing an address keeps its SSL checks. Note: because every address change re-plans all addresses (as the checks module does), an auto SSL check a person deleted comes back on the next address change in any environment."
+    },
+    {
+      "id": "Q-98",
+      "status": "open",
+      "text": "Operator (admin panel) database access (T-197 blocked). The current database checks allow only three roles (dozor_owner, dozor_app, dozor_system) and forbid SECURITY DEFINER functions; FORCE RLS hides all rows from the owner, so cross-company aggregates cannot be built without a new security design. Recommendation: (1) a new login role dozor_operator (NOBYPASSRLS, no grants on tenant tables) used only by the admin API; (2) a non-login role dozor_stats that owns reviewed SECURITY DEFINER aggregate functions (search_path pinned, EXECUTE only for dozor_operator, only counts/aggregates and company id/name/slug returned) and gets SELECT-only RLS policies TO dozor_stats on exactly the tables those functions read; (3) catalog checks extended to allow exactly these declared functions and policies; (4) operators, operator_audit_log (append-only, trigger refuses UPDATE/DELETE) and abuse_flags readable only by dozor_operator; (5) the sign-up IP in a separate table org_signups (inet, deleted after 90 days) instead of orgs.created_from_ip, because tenants can SELECT every orgs column. Also needs Q-24 (operator registry: interim a table of hashed operator credentials separate from users). Changes infra/dev roles and packages/database client checks, so it needs the owner yes."
     }
   ],
   "tasks": [
@@ -7086,7 +7091,7 @@
         "packages/database/migrations/0003-1*",
         "packages/database/src/models/admin/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "every admin action has a table to be audited into",
         "cross-company reads return aggregates only and are reviewed SECURITY DEFINER functions with search_path",
@@ -7094,7 +7099,9 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "Q-98 and Q-24: needs a new DB role (dozor_operator), a definer role for FORCE-RLS tables, and catalog/area/infra changes outside its owns before any migration; no code written (implementer report 2026-12-05)"
+      ],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T21:29:55.691Z"

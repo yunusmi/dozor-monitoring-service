@@ -107,6 +107,7 @@
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | ⬜ TODO |  |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | 🟡 IN_PROGRESS |  |  |
+| T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -151,7 +152,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | 🔍 IN_REVIEW |  |  |
+| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | 🟡 IN_PROGRESS |  |  |
 | T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⬜ TODO |  |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⬜ TODO |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
@@ -256,14 +257,14 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-16** Severity raise Warning -> Critical on an open incident (I1 INC-144): not described in BUSINESS_LOGIC. Same incident, immediate notification?
 - **Q-17** Domain dozor.dev and store names are not verified (CONTEXT.md). Email provider, APNs and FCM accounts: which?
 - **Q-18** Should design_handoffs/ (16 MB with screenshots) be committed? Not committed and ignored by git for now
-- **Q-20** Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to "later". With min_locations = 2 and one point no HTTP incident ever opens
+- **Q-20** Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to "later". With min_locations = 2 and one point no HTTP incident ever opens \| Interim since T-050: the incident engine uses core baseline underProvisioned=block (spec: confirmed by at least min_locations points), so a check with fewer run_from locations than min_locations never opens an in…
 - **Q-21** Which channels win: the routes matrix (BUSINESS_LOGIC 4), the channels of a policy step (R2) or the personal rules (X1, BUSINESS_LOGIC 6)? DATA_MODEL has no place for step channels
 - **Q-22** AI: "similar incidents" as a source and "the model sees only this incident" exclude each other (BUSINESS_LOGIC 11, N2)
 - **Q-23** Deploy link: 30 min after a deploy (BUSINESS_LOGIC 10) or 2 h (N2, EN2)?
 - **Q-24** Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key Also: DATABASE_MIGRATION_URL and the system role in the server environment?
 - **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? (The closing part is answered, see Q-43)
 - **Q-26** Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions
-- **Q-27** Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure)
+- **Q-27** Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure) \| T-050 interim windowAfterClose=keep with 2-of-3: a check alternating fail/ok closes and reopens (pages opened) about every other round.
 - **Q-29** Incident opened during maintenance and still failing after the window ends: notify then? Incident opened before the window: mute during it?
 - **Q-30** only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning? Also: directly named people; postponed push, Telegram and email all arrive at the same minute after quiet hours
 - **Q-31** May an incident of a service go into the dependency incident when the service already has its own open one? Is recovery sent for maintenance incidents?
@@ -305,3 +306,4 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-82** T-032 M4: copying an environment with copy.checks=false. Source checks that follow their service stay pinned to the environments they had before the copy, so the new environment gets the service without those checks. The alternative is a switched-off check row in the new environment, but that switches the whole service off there. Is the current behaviour (pinning) acceptable?
 - **Q-83** Main checkout node_modules is stale: pnpm kept an old skipped list, so @emnapi/core is missing and astro check cannot load (found during T-180). Repair: pnpm install --frozen-lockfile --force at the root, about 1 minute, changes no git files, but rewrites the shared node_modules. I will run it when no agents are running, unless you object.
 - **Q-84** T-179: environment copy with copy.rules=true. The data model has no environment-scoped rules: thresholds (interval, timeout, severity, flap_n/m, min_locations) are columns on checks and are copied by copy.checks; on-call schedules and escalation policies are company-wide (no env_id). Proposal: copy.rules and on-call schedules are reported in the dry-run preview and audit as not_copied with a reas…
+- **Q-85** Incident engine choices made as interim in T-050 (to confirm): (1) policy binding precedence when several bindings match: service beats kind beats severity, ties by policy id; (2) grouping through a healthy service (A depends on B depends on C, C fails, B healthy): A is grouped under C (transitive); (3) repeating maintenance windows: the repeat format is not specified, only the stored occurrence …

@@ -2028,7 +2028,7 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/integration/incidents.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "closing by the database on every successful run",
         "unique open incident",
@@ -2040,8 +2040,10 @@
         "a manual escalation of a never-told incident: send step 0 first or record the choice (T-095 review, minor 2)",
         "check_rounds rows (expected locations, deadline) are created somewhere: the T-035 scheduler does not create them and dozor_system has no INSERT on check_rounds - decide the place (scheduler with a grant migration, or the incident engine) and record it in DECISIONS (found during T-035)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files"
+      ],
+      "review": "round 2 (opus) APPROVED; round 2 minors fixed in 5bf570b (stored verdict when judged, no future rounds and no cursor jump on clock skew, window_short log, admins copy filtered by environment scope, real selected count, engine_gave_up only for engine/conflict); admins copy recorded in DECISIONS; single-location note in Q-20; follow-ups T-052, T-058, T-070, T-074, T-194, T-196",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

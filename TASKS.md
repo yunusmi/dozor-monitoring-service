@@ -50,7 +50,7 @@
 | T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | 🔍 IN_REVIEW |  |  |
 | T-132 | Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review) | frontend | T-115 | 🟡 IN_PROGRESS |  |  |
 | T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | ⬜ TODO |  |  |
-| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | ⬜ TODO |  |  |
+| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | 🟡 IN_PROGRESS |  |  |
 | T-135 | Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review) | frontend | T-081 | ⬜ TODO |  |  |
 | T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | ⬜ TODO |  |  |
 | T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⬜ TODO |  |  |

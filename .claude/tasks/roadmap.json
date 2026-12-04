@@ -4735,7 +4735,7 @@
         "packages/core/src/time/**",
         "eslint.config.mjs"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "slo/day.ts uses a formatter from src/time",
         "the coreProductConfig.ignores entry for slo/day.ts is gone",
@@ -4745,8 +4745,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T11:29:52.655Z"
     },
     {
       "id": "T-135",

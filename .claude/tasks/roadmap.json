@@ -1777,7 +1777,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "save only after a successful test, any edit resets it",
         "path must start with /",
@@ -1785,7 +1785,9 @@
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a5626fa1a1c7a3f33) at 61d1a43; merged e6cc423; checks 95/95, build OK, dist grep 0 fake hits; web lint/typecheck on main OK; full web suite red only in T-138 areas"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -2737,14 +2739,16 @@
       "owns": [
         "apps/web/src/features/postmortem/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "draft, review, published",
         "export",
         "data goes through a source interface: HTTP source typed by packages/contracts schemas, a fake source for tests and demo mode (as features/search and features/secrets)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tracked in T-138"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4249,7 +4253,8 @@
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
-        "a lint rule (or test) enforces the chosen boundary"
+        "a lint rule (or test) enforces the chosen boundary",
+        "keyIsSettled is exported through app/public for features (found during T-132 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4718,7 +4723,7 @@
         "apps/web/src/features/team/team.test.tsx",
         "apps/web/vitest.config.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
@@ -4844,17 +4849,18 @@
       "owns": [
         "apps/web/src/features/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the incident page shows a Postmortem link to /incidents/{incidentId}/postmortem when the incident is resolved (and for an existing postmortem), visible to viewers",
-        "test"
+        "test",
+        "incidents.test I1 (open incidents first) waits for the rows (findAllByRole/waitFor) instead of reading them right after the table appears (flake found during T-133)"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:09:37.860Z"
     },
     {
       "id": "T-138",
@@ -4938,6 +4944,64 @@
         "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
         "the :empty rule still hides it",
         "shell and incident tests that use the group role still pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-141",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web checks and postmortem: review minors (found during T-040 and T-083)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-040",
+        "T-083"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/postmortem/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "checks outcomeUnknown matches keyIsSettled exactly: an unreadable 4xx (invalid_response, mayHaveBeenApplied false) is a definite refusal with a new key, tested",
+        "the checks race test waits for the test request to start instead of a fixed sleep",
+        "postmortem blockCache is cleared on session reset or company switch, tested",
+        "lone surrogates in postmortem text are replaced or reported before save, tested"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T12:09:38.910Z"
+    },
+    {
+      "id": "T-142",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web environments: review round 2 minors (found during T-132)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-132",
+        "T-114"
+      ],
+      "owns": [
+        "apps/web/src/features/environments/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
+        "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
+        "readServerProblem starts with keyIsSettled from app/public, so any unknown outcome is checked before conflict/not_found/forbidden, tested",
+        "DeleteDialog already-gone path closes before the refresh",
+        "the restore test asserts the reload has not answered yet"
       ],
       "evidence": [],
       "review": null,

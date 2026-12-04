@@ -4126,7 +4126,7 @@
       "owns": [
         "apps/web/src/app/build/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a kit marker counts only when it starts a selector (rule start or after a comma, not after a combinator) and ends at a class boundary",
         ".x .dz-btn{} and .dz-menu-wrap{} in lazy CSS pass, .dz-btn{} fails",
@@ -4190,7 +4190,7 @@
         "eslint.config.mjs",
         "packages/core/package.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no-floating-promises stays on for core tests with allowForKnownSafeCalls for node:test test/describe/it (an un-awaited assert.rejects is caught)",
         "a rule forbids Intl.DateTimeFormat outside packages/core/src/time",
@@ -4678,6 +4678,34 @@
       "acceptance": [
         "services.test.tsx:371 SLOW findByText, alerting 'G2 alert rules > dirty state' and team 'shows loading, then an error with a retry that works' do not fail under full-suite load: fake timers or explicit waits, not longer timeouts alone",
         "the full web suite passes 3 times in a row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-134",
+      "phase": 1,
+      "priority": "P2",
+      "title": "core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-109"
+      ],
+      "owns": [
+        "packages/core/src/slo/**",
+        "packages/core/src/time/**",
+        "eslint.config.mjs"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "slo/day.ts uses a formatter from src/time",
+        "the coreProductConfig.ignores entry for slo/day.ts is gone",
+        "core lint and tests green"
       ],
       "evidence": [],
       "review": null,

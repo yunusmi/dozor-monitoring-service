@@ -259,3 +259,4 @@ Closed: 7 — `tasks.mjs render --scope all`
 - **Q-74** Realtime (T-056): do members limited to some environments receive on-call schedule changes (schedule.changed has no environment)? The gateway assumes yes.
 - **Q-75** Realtime (T-056): which origins may open /ws with the cookie session: only the API host itself (current default) or a configured list for proxy/CDN setups? Also the cookie must not be Path=/api/v1 (T-030).
 - **Q-76** Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?
+- **Q-77** Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?

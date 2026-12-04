@@ -434,6 +434,11 @@
       "id": "Q-76",
       "status": "open",
       "text": "Realtime (T-056): add the close codes 4401 (signed out), 4403 (no access) and 4408 to the contracts and API.md (relates to Q-46)?"
+    },
+    {
+      "id": "Q-77",
+      "status": "open",
+      "text": "Company data export (T-150): may the owner export members' names and emails, and should agent IP addresses be included (left out now)? Should limited members see the usage cards?"
     }
   ],
   "tasks": [

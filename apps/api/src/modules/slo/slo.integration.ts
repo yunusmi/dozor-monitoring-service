@@ -243,9 +243,10 @@ describe('SLOs in the database', () => {
     expect(series.buckets.reduce((sum, b) => sum + b.observed_ms, 0)).toBe(observedMin * MIN);
     const oldBucket = series.buckets.find((b) => Date.parse(b.start) <= now.getTime() - 29.4 * 24 * HOUR && Date.parse(b.end) > now.getTime() - 29.5 * 24 * HOUR);
     expect(oldBucket?.observed_ms).toBeGreaterThanOrEqual(HOUR);
-    // the verdict of the list (failed share of used_min over the observed time) and of the detail (sum of the buckets) through core
+    // the verdict of the list (used_min of /budget is already on the observed time, T-185) and of the detail (sum of the buckets) through core:
+    // one verdict; the spent time agrees approximately (equal when events are even), here within 5 minutes
     const used = Number(budget['used_min']);
-    const list = errorBudget({ targetMilli: 99_000, windowDays: 30, usedMs: (used * observedMin * MIN) / (30 * 24 * 60), observedMs: observedMin * MIN });
+    const list = errorBudget({ targetMilli: 99_000, windowDays: 30, usedMs: used * MIN, observedMs: observedMin * MIN });
     const detail = errorBudget({ targetMilli: 99_000, windowDays: 30, usedMs: series.buckets.reduce((sum, b) => sum + b.down_ms, 0), observedMs: observedMin * MIN });
     expect(list.status === 'ok' && detail.status === 'ok' ? [list.verdict, Math.abs(list.usedMs - detail.usedMs) < 5 * MIN] : null).toEqual([detail.status === 'ok' ? detail.verdict : null, true]);
   });

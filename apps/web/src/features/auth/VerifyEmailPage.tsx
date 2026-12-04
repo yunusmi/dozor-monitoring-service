@@ -16,6 +16,8 @@ import {
   RESEND_COOLDOWN_SECONDS,
   formatCountdown,
   clearPendingEmail,
+  clearPendingSignupPassword,
+  readPendingSignupPassword,
   fieldErrorFrom,
   isUnknownOutcome,
   readPendingEmail,
@@ -38,6 +40,10 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
     const stored = readPendingEmail();
     return validateEmail(stored) === null ? stored.trim() : '';
   });
+  // The password typed at sign-up: in memory only (never storage or URL), dropped after the confirmation or when the page is left.
+  // After a reload it is gone: the server then confirms the address and asks for a new password (shown below).
+  const [signupPassword] = useState(() => (initialEmail === '' ? null : readPendingSignupPassword(initialEmail)));
+  useEffect(() => clearPendingSignupPassword, []);
   const safeNext = useMemo(() => safeNextPath(params.get('next')), [params]);
 
   const verifyKey = useActionKey();
@@ -53,6 +59,9 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
   const [resending, setResending] = useState(false);
   // After an unknown outcome the session is read again: if the server did confirm the address, the user is signed in and goes on.
   const [recheck, setRecheck] = useState(false);
+  // The address is confirmed but the server cleared the password (none was sent): the person is told to set a new one.
+  const [passwordReset, setPasswordReset] = useState(false);
+  const sentPassword = useRef(false);
   const [cooldown, setCooldown] = useState(resendCooldownSeconds);
 
   const emailRef = useRef<HTMLInputElement>(null);
@@ -61,7 +70,9 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
   useEffect(() => {
     if (recheck && sessionState.status === 'authenticated') {
       clearPendingEmail();
-      void navigate({ href: safeNext ?? '/' });
+      clearPendingSignupPassword();
+      if (sentPassword.current) void navigate({ href: safeNext ?? '/' });
+      else setPasswordReset(true);
     }
   }, [recheck, sessionState.status, navigate, safeNext]);
 
@@ -96,12 +107,17 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
     const cleanEmail = email.trim();
     setSubmitting(true);
     try {
-      await source.verifyEmail({ email: cleanEmail, code: digits }, verifyKey.key());
+      // only with the address it was typed for
+      const password = signupPassword !== null && cleanEmail.toLowerCase() === initialEmail.toLowerCase() ? signupPassword : null;
+      sentPassword.current = password !== null;
+      await source.verifyEmail(password === null ? { email: cleanEmail, code: digits } : { email: cleanEmail, code: digits, password }, verifyKey.key());
       verifyKey.settle();
       setCode('');
       clearPendingEmail();
+      clearPendingSignupPassword();
+      if (password === null) setPasswordReset(true);
       await sessionActions.signedIn();
-      void navigate({ href: safeNext ?? '/' });
+      if (password !== null) void navigate({ href: safeNext ?? '/' });
     } catch (error) {
       verifyKey.settle(error);
       if (isUnknownOutcome(error)) {
@@ -164,6 +180,25 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
       setResending(false);
     }
   };
+
+  if (passwordReset) {
+    return (
+      <div className="auth-bare-wrap">
+        <section className="auth-card-shell" aria-labelledby="verify-heading">
+          <EnvelopeOpen size={36} className="auth-icon-accent" aria-hidden="true" />
+          <div className="auth-header">
+            <h1 id="verify-heading" className="auth-title">{t('verifyPasswordResetTitle')}</h1>
+            <p className="auth-subtitle">{t('verifyPasswordResetText')}</p>
+          </div>
+          <div className="auth-actions">
+            <Button variant="primary" onClick={() => { void navigate({ href: safeNext ?? '/' }); }}>
+              {t('verifyContinueBtn')}
+            </Button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="auth-bare-wrap">

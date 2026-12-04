@@ -1182,7 +1182,7 @@
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/core/company.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "hypertable, continuous aggregates and retention",
         "one_open_per_check index",
@@ -1211,7 +1211,9 @@
         "incidents.escalation_policy_snapshot jsonb NOT NULL with CHECK octet_length(::text) <= 65536 (shape from core/oncall snapshotPolicy, Q-56 = A) and incidents.escalation_plan_base int NOT NULL DEFAULT 0 (T-013 step 2)",
         "Q-19: escalation_policies.repeat_pause_min int NOT NULL DEFAULT 15 CHECK 0..1440; Q-40: schedules.same_person_both_layers boolean NOT NULL DEFAULT false (validation refuses true); Q-62: one retention 30/400 days; sessions and tokens kept 90 days for the janitor (T-058)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review fixes accepted; merged 449b050; DB integration on t231/t232: 1950/1951, the one failure is the extension meta-test hitting its hard-coded 40 min nested-run limit under load (the same 4 files passed in the outer run); after main merge database 533/533, core fail 0, tc clean; check-diff OK 24 files; meta-test rerun in the final gate (T-170)"
+      ],
       "review": null,
       "blockers": [
         "Q-49 proof (2026-12-02): everything the owner asked holds (no rights of dozor_app on the hypertable, chunks, aggregates, internal tables; views by app.org_id isolate; compression, retention, aggregates work), but the acceptance item 'no USAGE on _timescaledb_internal' cannot hold: Timescale 2.17 needs USAGE for every querying role (PUBLIC grant), revoking it breaks every query. Also Timescale metadata functions show cross-company totals and sizes (not rows) to a raw app connection; the SQL filter refuses them. Owner: A) keep variant a, drop the USAGE item, accept the metadata residual risk; or B) variant b"
@@ -1716,7 +1718,7 @@
       "id": "T-035",
       "phase": 2,
       "priority": "P0",
-      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer",
+      "title": "Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172)",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -1727,29 +1729,22 @@
         "T-008"
       ],
       "owns": [
-        "apps/worker/src/app/**",
-        "apps/worker/src/scheduler/**",
-        "apps/worker/src/checks/**"
+        "apps/worker/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no duplicate runs with two instances",
         "survives restart",
         "results land in check_results with location",
         "RabbitMQ only distributes work: durable quorum queues, publisher confirms, manual ack, prefetch, dead-letter queue, reconnect; due times live in Postgres and are claimed with FOR UPDATE SKIP LOCKED",
-        "a message redelivered or delivered twice does not run a check or write a result twice",
-        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
-        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
-        "the screens of T-038 (built against a fake) work against the real endpoints",
-        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
-        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
+        "a message redelivered or delivered twice does not run a check or write a result twice"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:53:56.526Z"
     },
     {
       "id": "T-036",
@@ -2775,7 +2770,7 @@
         "apps/api/src/modules/deploys/**",
         "apps/api/src/modules/maintenance/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "deploy linked to incidents within 30 min",
         "the screens of T-081 (built against a fake) work against the real endpoints",
@@ -2785,7 +2780,8 @@
       ],
       "evidence": [
         "dc74514..b4fd435 on T-025 base; lint/typecheck green; modules 37/37; integration 3/3 on dozor_t080 with T-023 merged locally; check-diff OK 14 files",
-        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations"
+        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations",
+        "review ACCEPT; adaptation review ACCEPT (aa63bc6e598cb5526); merged 38ca5a3 with T-165 lock order; after main merge api 344/344, tc/lint clean, integration 108/108 on t080; check-diff OK 13 files; endpoints answer 500 (fail closed) until T-152 loads the ops models"
       ],
       "review": null,
       "blockers": [],
@@ -2798,10 +2794,11 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "evidence": [
         "2c2e2b5,0bc966e,22388ea on T-025 base; lint/typecheck green; modules 27/27; integration 8/8 on dozor_t149/t149b with T-023 schema",
-        "review ACCEPT (a7bc8624decbcd507), 27/27 module tests; merge after T-023 and T-151, rerun slo.integration on merged migrations"
+        "review ACCEPT (a7bc8624decbcd507), 27/27 module tests; merge after T-023 and T-151, rerun slo.integration on merged migrations",
+        "review ACCEPT (a7bc8624decbcd507); adapted to main in ede218c (descriptor actions, viewScope on slo routes, shared integration config); merged 8676177; after main merge api 304/304, tc clean; integration 104/104 on t149 with merged migrations (implementer); check-diff OK 13 files"
       ],
       "review": null,
       "blockers": [],
@@ -4688,7 +4685,7 @@
         "apps/web/src/features/auth/**",
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
@@ -4700,10 +4697,14 @@
         "from T-160: errNetwork/errTimeout either removed or reached",
         "from T-160: tests that fail without the change"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 + final fix (0ee073a) checked by the orchestrator; reviewer ae947a7271ee03dfc; merged 8dd3a6a; after main merge web src/app+profile+auth 543/543, tc/build clean, dist grep 0; ui 568 (implementer); check-diff OK 31 files; qa-live deferred"
+      ],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "review (ae947a7271ee03dfc): baseline from stale cached data after an off-shift gap; minors 2-6"
+      ],
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T15:58:06.186Z"
     },
@@ -5317,22 +5318,25 @@
         "T-025"
       ],
       "owns": [
-        "packages/database/src/index.ts",
+        "packages/database/src/client/index.ts",
         "packages/database/README.md",
-        "apps/api/src/app/pagination.ts"
+        "apps/api/src/app/pagination.ts",
+        "packages/database/src/client/op.test.ts"
       ],
-      "status": "TODO",
+      "status": "CONFIGURED",
       "acceptance": [
-        "@dozor/database re-exports Sequelize Op",
+        "@dozor/database/client re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",
         "the README no longer says audit diffs come from toJSON"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the diff (Op re-export from @dozor/database/client, pagination uses Op, op.test, README audit diff and nested timeout lines); merged 3d091a2; after main merge api 277/277, database tc clean; database 534 (implementer); check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:01.080Z"
     },
     {
       "id": "T-146",
@@ -5370,12 +5374,14 @@
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
         "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
         "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
-        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire"
+        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire -> moved to T-173"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "security review (a5fb6d837655cb496): path_token pings share an in-flight bucket; anonymous callers uncapped; default 6 too tight; minors"
+      ],
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:24:05.207Z"
     },
@@ -5456,7 +5462,8 @@
         "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
-        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules"
+        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules",
+        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi"
       ],
       "evidence": [],
       "review": null,
@@ -5486,7 +5493,7 @@
         "apps/web/src/features/slo/**",
         "apps/web/src/features/analytics/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
         "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
@@ -5500,8 +5507,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:21:57.015Z"
     },
     {
       "id": "T-154",
@@ -5521,7 +5528,7 @@
         "apps/web/src/features/deploys/**",
         "packages/database/migrations/0003-02-deploy-note-unique.cjs"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
         "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
@@ -5534,8 +5541,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:30:14.856Z"
     },
     {
       "id": "T-155",
@@ -5607,9 +5614,11 @@
       ],
       "owns": [
         "packages/contracts/src/policies/**",
-        "packages/core/src/oncall/**"
+        "packages/core/src/oncall/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/web/src/features/policies/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "T-023 already stores repeat_pause_min (0..1440, default 15) and version (>=1, default 1); the contract Policy.version (min 0) and core follow the database (min 1), or a reasoned alternative is recorded in DECISIONS",
         "tests in contracts and core"
@@ -5618,8 +5627,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:05.942Z"
     },
     {
       "id": "T-158",
@@ -5675,17 +5684,20 @@
       "owns": [
         "packages/checkers/src/cloud/index.ts",
         "packages/contracts/src/secrets/**",
-        "apps/api/src/modules/secrets/**"
+        "apps/api/src/modules/secrets/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
         "decide and record in DECISIONS: secrets.used_by is dropped or maintained by check writes (T-032); the API derives used_by meanwhile",
-        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B)",
+        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B) -> moved to T-169 (needs a migration)",
         "secrets routes drop the route-level action now carried by the descriptors (T-144)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae5cc02c16c53baa7); merged b744294; after main merge api 277/277, contracts 253/253, tc clean; checkers 3187/3187 (implementer); check-diff OK 7 files; item 4 moved to T-169"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5834,14 +5846,16 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**",
-        "apps/api/src/app/index.ts"
+        "apps/api/src/app/index.ts",
+        "apps/api/src/app/README.md"
       ],
       "status": "TODO",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",
         "web/mobile fakes still match",
-        "tests"
+        "tests",
+        "README line about handlers calling loadTokenAccess updated: the pipeline re-reads token principals via Authenticator.reread (T-165)"
       ],
       "evidence": [],
       "review": null,
@@ -5918,7 +5932,7 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/audit/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens authenticator implements reread (loadTokenAccess with the given lock, then tokenRights)",
         "handlers stop re-reading the token themselves",
@@ -5926,7 +5940,9 @@
         "tokens and audit routes drop the route-level action where the descriptor has it",
         "orgsUsage descriptor keeps or moves its action"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae2afba48d1aa4f25), minors fixed in 7036d19; merged 6b41c50; after main merge api 275/275, tc clean; integration 97/97 on t150 (implementer); check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5990,8 +6006,203 @@
         "the screens of T-040 (built against a fake) work against the real endpoints",
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "blocked by Q-46 (X-Dozor-Org header) until answered"
+        "blocked by Q-46 (X-Dozor-Org header) until answered",
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)"
       ]
+    },
+    {
+      "id": "T-168",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: move helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, list error state) into app/public or a shared helper (found during T-076 review, left by T-125)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-125"
+      ],
+      "owns": [
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/graph/**",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/profile/contract.ts",
+        "apps/web/src/features/profile/source.ts",
+        "apps/web/src/app/api/contracts-boundary.test.ts"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "one copy of each helper",
+        "the three features import it",
+        "tests pass unchanged",
+        "profile: move the @dozor/contracts import of source.ts into features/profile/contract.ts and drop profile from TO_MIGRATE (T-125 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T17:07:40.999Z"
+    },
+    {
+      "id": "T-169",
+      "phase": 1,
+      "priority": "P2",
+      "title": "secret_values.not_after: migration 0003-03 (nullable timestamptz, backfill of ca_cert rows), model attribute; the secrets API fills it on write and lists without decrypting (found during T-159)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023",
+        "T-159"
+      ],
+      "owns": [
+        "packages/database/migrations/0003-03-secret-values-not-after.cjs",
+        "packages/database/src/models/core/**",
+        "apps/api/src/modules/secrets/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "reversible migration, up-down-up on a disposable DB (skill database-migration)",
+        "backfill or lazy fill decided and recorded",
+        "writeValue fills notAfter",
+        "caExpiries reads the column",
+        "the readCaBundle double parse goes",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:14:19.790Z"
+    },
+    {
+      "id": "T-170",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Database: the extension meta-test nested-run timeout is configurable (DOZOR_IT_NESTED_TIMEOUT_MS) and the final gate reruns it on a quiet machine (found during T-023)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-023"
+      ],
+      "owns": [
+        "packages/database/src/client/integration/extension.integration.ts"
+      ],
+      "status": "CONFIGURED",
+      "acceptance": [
+        "timeout from env with the current default",
+        "README note",
+        "the meta-test passes in the final gate run"
+      ],
+      "evidence": [
+        "orchestrator review of the diff (DOZOR_IT_NESTED_TIMEOUT_MS feeds INTEGRATION_TIMEOUT_MS and run() default); merged 73be708; database tc and lint clean; the meta-test itself reruns in the final gate"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T16:54:15.168Z"
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-171",
+      "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
+      "agent": "backend",
+      "model": "opus",
+      "deps": [
+        "T-035"
+      ],
+      "owns": [
+        "apps/worker/src/checks/**"
+      ],
+      "acceptance": [
+        "heartbeat evaluation: all event fields and sinceMs from one snapshot of the log; a throw is caught per check and becomes visible (no_data or an own alert), never a silent outage; dueFireMs null without an open run is a configuration error",
+        "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
+        "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)"
+      ]
+    },
+    {
+      "status": "TODO",
+      "notes": [],
+      "id": "T-172",
+      "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-035",
+        "T-056"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "acceptance": [
+        "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
+        "tests with malformed and mixed-case messages",
+        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs"
+      ]
+    },
+    {
+      "id": "T-173",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limits (found during T-146)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-146"
+      ],
+      "owns": [
+        "packages/crypto/src/**",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/support.test.ts",
+        "apps/api/src/app/README.md",
+        "apps/api/.env.example"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stored hashes of bodies with secret values cannot be dictionary-searched",
+        "an old SHA-256 row still matches for 24h",
+        "tests",
+        "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note",
+        "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-174",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: a mutation refused with 429 rate_limited by the in-flight gate (refused before the body is read) is retried once after Retry-After with the same idempotency key (found during the T-146 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-146"
+      ],
+      "owns": [
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/app/api/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only 429 rate_limited is retried, once, honoring Retry-After",
+        "the same Idempotency-Key",
+        "other errors unchanged",
+        "keyIsSettled semantics unchanged",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

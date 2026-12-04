@@ -8,10 +8,9 @@ import { Tag } from '@dozor/ui/tag';
 import { Envelope } from '@phosphor-icons/react/dist/ssr/Envelope';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ErrorScreen, isAbort, isApiError, queryKey, useApi, useI18n, useSession } from '../../app/public';
+import { createBrowserDesktopApi, ErrorScreen, isAbort, isApiError, queryKey, useApi, useI18n, useSession, type DesktopApi } from '../../app/public';
 import { DesktopCard } from './DesktopCard';
 import { messages, type MessageKey } from './messages';
-import { createBrowserDesktopApi, type DesktopApi } from './notify';
 import { PairingCard } from './PairingCard';
 import { createHttpProfileSource, type PersonalRule, type ProfileMe, type ProfileSource } from './source';
 import './profile.css';
@@ -94,16 +93,19 @@ function SettingsForm({ me, source, onSaved, onStale }: { me: ProfileMe; source:
   const [failure, setFailure] = useState<MessageKey | null>(null);
   const [saved, setSaved] = useState(false);
   const zones = useMemo(() => timeZoneOptions(me.timezone), [me.timezone]);
-  // a refetch (after an unknown outcome, or from another tab) brings the stored values: show them, and follow a changed language
-  const seen = useRef(me.locale);
+  // A refetch (after an unknown outcome, or a change from another tab) brings the stored values. A field the person has NOT edited
+  // (it still shows the previous stored value) takes the new one; an edited (dirty) field keeps what the person typed. A changed
+  // language is followed by the interface.
+  const stored = useRef({ name: me.name ?? '', timezone: me.timezone, locale: me.locale });
   useEffect(() => {
-    setName(me.name ?? '');
-    setTimezone(me.timezone);
-    setLocaleChoice(me.locale);
-    if (seen.current !== me.locale) {
-      seen.current = me.locale;
-      if (me.locale !== uiLocale) setLocale(me.locale);
-    }
+    const before = stored.current;
+    const next = { name: me.name ?? '', timezone: me.timezone, locale: me.locale };
+    if (before.name === next.name && before.timezone === next.timezone && before.locale === next.locale) return;
+    stored.current = next;
+    setName((current) => (current === before.name ? next.name : current));
+    setTimezone((current) => (current === before.timezone ? next.timezone : current));
+    setLocaleChoice((current) => (current === before.locale ? next.locale : current));
+    if (before.locale !== next.locale && next.locale !== uiLocale) setLocale(next.locale);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the stored values drive this
   }, [me.name, me.timezone, me.locale]);
   const trimmed = name.trim();

@@ -20,7 +20,6 @@
 .profile-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .profile-qr-box { padding: 0; line-height: 0; border-radius: var(--radius-md); overflow: hidden; max-width: 100%; }
-.profile-qr { display: block; max-width: 100%; height: auto; }
 .profile-snooze { display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 1023px) {
   .profile-page { grid-template-columns: minmax(0, 1fr); }

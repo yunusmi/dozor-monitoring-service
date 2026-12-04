@@ -1,12 +1,11 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../app/public';
+import { ApiError, parseShift, readPrefs, shouldNotify, writePrefs, type DesktopDecisionInput } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeDesktopApi, createFakeProfileSource, SAMPLE_ME, type FakeDesktop, type FakeOptions } from './fake';
-import { shouldNotify, readPrefs, writePrefs, type DesktopDecisionInput } from './notify';
 import { ProfileView } from './ProfilePage';
-import { PAIRING_TTL_MS, parseMe, parsePairing, parseRules, parseShift } from './source';
+import { PAIRING_TTL_MS, parseMe, parsePairing, parseRules } from './source';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
 
@@ -121,6 +120,29 @@ describe('the saved state survives the refresh of the profile', () => {
   });
 });
 
+describe('a refetch of the profile (T-066 review)', () => {
+  it('overwrites only the fields the person has not edited: an edited one keeps what was typed', async () => {
+    const { source, app } = await mount();
+    fireEvent.change(await screen.findByLabelText('Часовой пояс'), { target: { value: 'Europe/Berlin' } });
+    // another tab (or the server after an unknown outcome) changed the stored name AND the time zone
+    await source.updateMe({ name: 'Анна Новая', timezone: 'Asia/Vladivostok' });
+    await app.app.queryClient.invalidateQueries();
+    await waitFor(() => { expect(screen.getByLabelText<HTMLInputElement>('Имя').value).toBe('Анна Новая'); });
+    expect(screen.getByLabelText<HTMLSelectElement>('Часовой пояс').value).toBe('Europe/Berlin');
+    expect(screen.getByLabelText<HTMLSelectElement>('Язык').value).toBe('ru');
+  });
+
+  it('a field edited back to the stored value is not dirty and follows the next refetch', async () => {
+    const { source, app } = await mount();
+    const name = await screen.findByLabelText<HTMLInputElement>('Имя');
+    fireEvent.change(name, { target: { value: 'черновик' } });
+    fireEvent.change(name, { target: { value: SAMPLE_ME.name ?? '' } });
+    await source.updateMe({ name: 'Анна Новая' });
+    await app.app.queryClient.invalidateQueries();
+    await waitFor(() => { expect(screen.getByLabelText<HTMLInputElement>('Имя').value).toBe('Анна Новая'); });
+  });
+});
+
 describe('the route', () => {
   it('is for any signed-in person and has a settings nav entry', async () => {
     const feature = (await import('./feature')).default;
@@ -142,8 +164,11 @@ describe('QR pairing', () => {
 
   it('draws black on white and never writes the token into the page or the stores', async () => {
     const { app, qr } = await show();
-    expect(qr.querySelector('rect')?.getAttribute('fill')).toBe('white');
-    expect(qr.querySelector('path')?.getAttribute('fill')).toBe('black');
+    // the kit renderer: black on white with the quiet zone, whatever the theme
+    expect(qr.getAttribute('class')).toContain('dz-qr');
+    expect(qr.querySelector('rect')?.getAttribute('fill')).toBe('#fff');
+    expect(qr.querySelector('path')?.getAttribute('fill')).toBe('#000');
+    expect(qr.querySelector('path')?.getAttribute('d')?.startsWith('M4 4h1v1h-1z')).toBe(true);
     const everything = [
       document.body.innerHTML,
       document.title,

@@ -16,6 +16,8 @@ export const Secret = z.object({
   type: SecretType,
   used_by: list(Uuid, 1000),
   value_env_ids: list(Uuid.nullable(), MAX_SECRET_ENVS),
+  /** The earliest end of validity of a `ca_cert` secret's certificates (null for other types or when unreadable). */
+  ca_expires_at: Timestamp.nullable().optional(),
   updated_at: Timestamp,
 });
 

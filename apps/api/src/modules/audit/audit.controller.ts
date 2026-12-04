@@ -44,7 +44,7 @@ function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
 export class AuditController {
   constructor(@Inject(HEAVY_READS) private readonly heavy: HeavyReads) {}
 
-  @Route(orgsAudit, { action: 'audit.view' })
+  @Route(orgsAudit)
   async list(@Ctx() ctx: RequestContext<typeof orgsAudit>): Promise<unknown> {
     const { models, transaction } = tenantOf(ctx);
     const filters = auditWhere(ctx.query);
@@ -112,7 +112,7 @@ export class AuditController {
     return chunks.join('');
   }
 
-  @Route(orgsUsage, { action: 'view' })
+  @Route(orgsUsage)
   async usage(@Ctx() ctx: RequestContext<typeof orgsUsage>): Promise<unknown> {
     const { models, transaction } = tenantOf(ctx);
     // One after another: the statements share the one transaction of the request.
@@ -132,7 +132,7 @@ export class AuditController {
     };
   }
 
-  @Route(orgsExport, { action: 'org.export' })
+  @Route(orgsExport)
   async export(@Ctx() ctx: RequestContext<typeof orgsExport>): Promise<Buffer> {
     const tenant = tenantOf(ctx);
     // One export per process at a time, and a cooldown per company (gate.ts).

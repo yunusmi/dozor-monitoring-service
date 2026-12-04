@@ -45,14 +45,14 @@ function tenantOf(ctx: RequestContext): NonNullable<RequestContext['tenant']> {
 
 @Controller()
 export class TokensController {
-  @Route(orgsApiTokensList, { action: 'tokens.manage' })
+  @Route(orgsApiTokensList)
   async list(@Ctx() ctx: RequestContext<typeof orgsApiTokensList>): Promise<unknown> {
     const { models, transaction } = tenantOf(ctx);
     const rows = await models.ApiToken.findAll({ attributes: [...LISTED], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit: MAX_TOKENS, transaction });
     return rows.map((row) => tokenView(stored(row)));
   }
 
-  @Route(orgsApiTokensCreate, { action: 'tokens.manage' })
+  @Route(orgsApiTokensCreate)
   async create(@Ctx() ctx: RequestContext<typeof orgsApiTokensCreate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const { models, transaction, orgId } = tenant;
@@ -96,7 +96,7 @@ export class TokensController {
     return { ...tokenView(token), token: issued.token.expose() };
   }
 
-  @Route(orgsApiTokensRevoke, { action: 'tokens.manage' })
+  @Route(orgsApiTokensRevoke)
   async revoke(@Ctx() ctx: RequestContext<typeof orgsApiTokensRevoke>): Promise<undefined> {
     const { models, transaction } = tenantOf(ctx);
     const row = await models.ApiToken.findOne({ where: { id: ctx.params.id }, attributes: [...LISTED], transaction, lock: transaction.LOCK.UPDATE });

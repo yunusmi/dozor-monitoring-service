@@ -18,3 +18,4 @@ export { DbError, type DbErrorCode } from './errors.ts';
 export { type Row } from './lease.ts';
 export { type ConnectionParams, DatabaseConfigError, type DatabaseConfigCode, type DatabaseOptions, parseDatabaseUrl, type TlsParams } from './params.ts';
 export { isUuid, uuidv7 } from './uuid.ts';
+export { Op } from 'sequelize';

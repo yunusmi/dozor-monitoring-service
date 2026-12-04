@@ -181,7 +181,7 @@ Defaults and triggers truncate, so a time is never in the future. A value the AP
 - Secrets only as envelopes of `@dozor/crypto` (a CHECK verifies the frame of format v1), tokens only as 32-byte hashes, passwords as argon2id,
   short codes as argon2id or a keyed MAC. The heartbeat token is a hash plus an envelope; `config` cannot have a key `token`.
 - `toJSON`, `JSON.stringify` and printing an instance leave out every column named `*_hash`, `*_enc`, `*_mac` and `response_body`. Reading one by name, `get()` of one
-  attribute and `raw: true` give it. T-025 builds audit diffs from `toJSON` only.
+  attribute and `raw: true` give it. Audit diffs are not built from `toJSON`: the API (`apps/api/src/app/audit.ts`, `buildDiff`) takes plain before/after snapshots of the object from the caller, keeps only the differing keys, drops secret-looking keys, and replaces a diff over 64 KiB with `{truncated: true}`.
 - `service_envs.base_url` is `http(s)://host[:port][/...]` or `host[:port]`, also several with commas; nothing else is stored. `address_via`: http://,
   IP addresses and host names with `_` are stored only as 'agent', and an http check from the cloud cannot use such a row (two triggers, both lock
   the service). This is the second line: the rules belong to core/config, the decision at the moment of the request to the checker (SSRF).

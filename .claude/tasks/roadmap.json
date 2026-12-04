@@ -8606,13 +8606,14 @@
       ],
       "owns": [
         "apps/api/src/modules/tokens/access.ts",
-        "apps/api/src/modules/incidents/access.ts"
+        "apps/api/src/modules/incidents/**"
       ],
       "status": "TODO",
       "acceptance": [
         "one reader of created_by",
         "incidents uses TokenAccess.creatorId",
-        "tests"
+        "tests",
+        "T-055 review round 2 minors: unit test assertMayChange refused unlimited token on a live env -> forbidden; waitForLockWait filters datname and the FOR NO KEY UPDATE query; loadTokenAccess before lockIncident (company -> membership/token -> incident) to avoid the repeat-ack vs member-removal deadlock; resolve passes the user (not the token) as actor or a comment ties it to ackOnResolve leave_null"
       ],
       "evidence": [],
       "review": null,

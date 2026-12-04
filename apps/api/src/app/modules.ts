@@ -30,18 +30,12 @@ function isDefinition(value: unknown): value is ApiModuleDefinition {
   return typeof name === 'string' && typeof module === 'function' && (authenticators === undefined || Array.isArray(authenticators));
 }
 
-export interface DiscoveryOptions {
-  /** A missing directory is no modules instead of a failed start. Only while the API has no module at all (until T-030). */
-  readonly allowMissing?: boolean;
-}
-
-/** Every module under `dir`, sorted by name. Dot-files (.gitkeep, .DS_Store) are ignored; a missing `dir` fails unless allowed. */
-export async function discoverModules(dir: string, options: DiscoveryOptions = {}): Promise<ApiModuleDefinition[]> {
+/** Every module under `dir`, sorted by name. Dot-files (.gitkeep, .DS_Store) are ignored; a missing `dir` fails the start. */
+export async function discoverModules(dir: string): Promise<ApiModuleDefinition[]> {
   let entries: string[];
   try {
     entries = readdirSync(dir);
   } catch (error) {
-    if (Reflect.get(error as object, 'code') === 'ENOENT' && options.allowMissing === true) return [];
     if (Reflect.get(error as object, 'code') === 'ENOENT') throw new ModuleDiscoveryError('the modules directory does not exist');
     throw error;
   }

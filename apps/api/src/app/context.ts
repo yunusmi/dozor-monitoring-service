@@ -42,6 +42,44 @@ export interface RequestContext<E extends Endpoint = Endpoint> {
    * Null on every other route: a handler never opens a second scope (another company, an e-mail lookup, a second connection).
    */
   readonly scopes: PublicScopes | null;
+  /**
+   * Runs `callback` once after the scope of the request COMMITted (the tenant or user scope, the one of a new company, or the one of
+   * `ctx.scopes`), before the answer is sent; never after a rollback (an error, a 4xx, a failed contract or audit check). Only for
+   * effects outside the database that must follow a committed change: a realtime event, a cache drop. A throw or a rejected promise
+   * is logged and changes nothing of the answer; a promise is not awaited. A replayed Idempotency-Key answer runs no handler, so
+   * nothing is called again. Inside `scope.savepoint(...)`, register only after the savepoint resolved: one rolled back to by itself
+   * leaves the request committing, and its callbacks would still run.
+   */
+  afterCommit(callback: () => void | Promise<void>): void;
+}
+
+/** The callbacks of `ctx.afterCommit` of one request: run once after its COMMIT, or dropped. */
+export class CommitCallbacks {
+  #callbacks: (() => void | Promise<void>)[] | null = [];
+
+  add(callback: () => void | Promise<void>): void {
+    if (this.#callbacks === null) throw new FoundationError('afterCommit is called after the scope of the request ended');
+    this.#callbacks.push(callback);
+  }
+
+  /** After COMMIT: every callback in order; one that throws or rejects goes to `onError` and the others still run. */
+  committed(onError: (error: unknown) => void): void {
+    const callbacks = this.#callbacks ?? [];
+    this.#callbacks = null;
+    for (const callback of callbacks) {
+      try {
+        const result = callback();
+        if (result instanceof Promise) result.catch(onError);
+      } catch (error) {
+        onError(error);
+      }
+    }
+  }
+
+  /** After a rollback: nothing runs. */
+  discard(): void {
+    this.#callbacks = null;
+  }
 }
 
 /** Another success answer than the primary one of the descriptor (one of its `responses`), or a body that is not JSON. */

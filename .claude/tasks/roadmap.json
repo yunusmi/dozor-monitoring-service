@@ -6570,15 +6570,17 @@
         "apps/api/src/modules/services/services.test.ts",
         "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "p95 from the 1h histogram is capped by latency_max of the same rows (fast services do not show ~95 ms)",
         "recent/state counts total minus no_data, a service whose last 24 h are all no_data is no_data",
         "GET /environments/archived returns only rows still restorable (restorable_until in the future) and never fails the 1000 cap",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; api vitest 426/426, typecheck 0, lint 0; services integration on t183 12/12 (implementer); check-diff OK 4 files"
+      ],
+      "review": "reviewer accepted (sonnet)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -6740,14 +6742,16 @@
         "packages/database/src/models/ops/area.ts",
         "packages/database/src/models/ops/ops.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "ops.test.ts 'the policy copies of the fixture are what core/oncall readSnapshot accepts' is green",
         "the fixture policy version matches the core rule (starts at 1)",
         "full packages/database unit suite green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; database unit 535/535 (main red test fixed), typecheck 0, lint 0; check-diff OK 1 file"
+      ],
+      "review": "reviewer accepted (sonnet)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

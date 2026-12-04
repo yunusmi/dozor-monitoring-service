@@ -2960,7 +2960,9 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-057 (built against a fake) work against the real endpoints",
         "the screens of T-092 (built against a fake) work against the real endpoints",
-        "the StatusPage answer carries the domain verification challenge (TXT name and value) so the web can show it before the first check (T-092 review); a shared leave guard (useLeaveGuard) moves from features/alerting to app/public once T-064 merges"
+        "the StatusPage answer carries the domain verification challenge (TXT name and value) so the web can show it before the first check (T-092 review); a shared leave guard (useLeaveGuard) moves from features/alerting to app/public once T-064 merges",
+        "public API prefix per Q-68 (the landing shows it, apps/site/src/lib/content.ts)",
+        "CORS policy for the public status API so a status widget can be embedded in a customer app (T-093 review m6)"
       ],
       "evidence": [],
       "review": null,

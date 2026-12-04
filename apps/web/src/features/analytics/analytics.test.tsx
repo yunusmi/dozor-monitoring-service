@@ -25,18 +25,22 @@ const mount = (source: AnalyticsSource = createFakeAnalyticsSource(), role: Role
 
 describe('records', () => {
   const rec = { id: 'i1', check_id: 'c1', severity: 'critical', started_at: '2026-12-01T00:00:00Z', acked_at: null, acked_by: null, resolved_at: null, maintenance: false };
-  it('reads the assumed answer', () => {
+  it('reads the answer of the contract', () => {
     const out = parseRecords({ incidents: [rec], alerts: [{ check_id: 'c1', at: '2026-12-01T00:00:00Z', suppressed: false }], pages: [{ user_id: 'u', at: '2026-12-01T00:00:00Z' }], names: { checks: { c1: 'gw' }, users: {} }, previous_available: false });
     expect(out.incidents[0]?.severity).toBe('critical');
     expect(out.checkNames.get('c1')).toBe('gw');
     expect(out.previousAvailable).toBe(false);
+    // an incident of an agent has no check; pages null is "not recorded", not an empty list
+    const agent = parseRecords({ incidents: [{ ...rec, check_id: null }], alerts: [], pages: null, names: { checks: {}, users: {} }, previous_available: true });
+    expect(agent.incidents[0]?.checkId).toBe('');
+    expect(agent.pages).toBeNull();
   });
   it('one unreadable row fails the whole answer', () => {
-    expect(() => parseRecords({ incidents: [{ ...rec, severity: 'fatal' }], alerts: [], pages: [] })).toThrow();
-    expect(() => parseRecords({ incidents: [{ ...rec, started_at: 'yesterday' }], alerts: [], pages: [] })).toThrow();
+    expect(() => parseRecords({ incidents: [{ ...rec, severity: 'fatal' }], alerts: [], pages: [], names: { checks: {}, users: {} }, previous_available: true })).toThrow();
+    expect(() => parseRecords({ incidents: [{ ...rec, started_at: 'yesterday' }], alerts: [], pages: [], names: { checks: {}, users: {} }, previous_available: true })).toThrow();
     expect(() => parseRecords({ incidents: [], alerts: [{ check_id: 'c' }], pages: [] })).toThrow();
     expect(() => parseRecords(null)).toThrow();
-    expect(() => parseRecords({ incidents: 'no', alerts: [], pages: [] })).toThrow();
+    expect(() => parseRecords({ incidents: 'no', alerts: [], pages: [], names: { checks: {}, users: {} }, previous_available: true })).toThrow();
   });
 });
 
@@ -72,6 +76,13 @@ describe('the screen I2', () => {
     await mount(createFakeAnalyticsSource({ records: { ...sampleRecords(), previousAvailable: false } }));
     await screen.findByText('Инцидентов');
     expect(screen.getAllByText('нет данных за прошлый период')).toHaveLength(3);
+  });
+
+  it('without paging records the load says so instead of an empty table', async () => {
+    await mount(createFakeAnalyticsSource({ records: { ...sampleRecords(), pages: null } }));
+    expect(await screen.findByText(/Кого и когда вызывали, сервис пока не записывает/)).toBeTruthy();
+    expect(screen.queryByRole('table', { name: 'Нагрузка на дежурных' })).toBeNull();
+    expect(screen.getByText('Инцидентов')).toBeTruthy();
   });
 
   it('an empty period is a quiet empty state, not a chart of zeros', async () => {

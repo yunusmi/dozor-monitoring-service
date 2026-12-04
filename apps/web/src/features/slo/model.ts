@@ -47,12 +47,18 @@ export type RowVerdict = 'normal' | 'warning' | 'exhausted' | 'unknown';
 
 const MIN_MS = 60_000;
 
-/** The budget of a list row through core (`errorBudget`), on the observed time when the server says it, else on the whole window. */
+/**
+ * The budget of a list row through core (`errorBudget`), on the OBSERVED time like the detail page. The server counts events:
+ * `used_min` is the failed share of them over the whole window, so the spent time is that share of `observed_min` (hours with an event,
+ * the same hours the series has): the detail sums observed time x failed share per bucket, and both give one verdict. `no_data`
+ * (no event at all) stays no data, never a full budget.
+ */
 function rowBudget(row: SloRow): ErrorBudget | null {
   if (row.budget === null) return null;
+  if (row.budget.noData || row.budget.usedMin === null || row.budget.observedMin <= 0) return { status: 'no_data' };
   const windowMin = row.windowDays * 1440;
-  const observedMin = Math.min(windowMin, row.budget.observedMin ?? windowMin);
-  const usedMin = Math.min(row.budget.usedMin, observedMin);
+  const observedMin = Math.min(row.budget.observedMin, windowMin);
+  const usedMin = (Math.min(row.budget.usedMin, windowMin) * observedMin) / windowMin;
   try {
     return errorBudget({ targetMilli: parseTargetMilli(row.target.toFixed(3)), windowDays: row.windowDays, usedMs: usedMin * MIN_MS, observedMs: observedMin * MIN_MS });
   } catch {
@@ -72,10 +78,12 @@ export function rowLeftShare(row: SloRow): number | null {
   return b === null || b.status === 'no_data' ? null : b.leftShare;
 }
 
-/** SLI of a list row on the OBSERVED time, as the detail page has it; without `observed_min` there is no honest number, so none. */
+/** SLI of a list row: the good share of the window's events (`used_min` over the whole window); none without an observed minute. */
 export function rowSliPercent(row: SloRow): number | null {
-  if (row.budget === null || row.budget.observedMin === null || row.budget.observedMin <= 0) return null;
-  return floorPercent(Math.max(0, 1 - Math.min(row.budget.usedMin, row.budget.observedMin) / row.budget.observedMin), 2);
+  const b = row.budget;
+  if (b === null || b.noData || b.usedMin === null || b.observedMin <= 0) return null;
+  const windowMin = row.windowDays * 1440;
+  return floorPercent(Math.max(0, 1 - Math.min(b.usedMin, windowMin) / windowMin), 2);
 }
 
 /** Even rows for the table alternative of the chart: at most `max`, always the first and the last point. */

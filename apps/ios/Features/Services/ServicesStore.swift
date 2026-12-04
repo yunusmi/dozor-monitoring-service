@@ -36,11 +36,26 @@ final class ServicesStore: ObservableObject {
     static let maxPages: Int = 10
     static let pageLimit: Int = 200
     private var generation: Int = 0
+    /// The widget tile (M10). Nil: no widgets (demo, tests).
+    private let extras: WidgetPublishing?
+    private var servicesGate: PublishGate<WidgetServicesData> = PublishGate<WidgetServicesData>(refreshEvery: ExtrasLogic.servicesRenewal)
 
-    init(source: DozorSource, timeZone: TimeZone = TimeZone.current, clock: DozorClock = DozorClock.system) {
+    init(source: DozorSource, timeZone: TimeZone = TimeZone.current, clock: DozorClock = DozorClock.system, extras: WidgetPublishing? = nil) {
         self.source = source
         self.timeZone = timeZone
         self.clock = clock
+        self.extras = extras
+    }
+
+    /// Hands the loaded environment to the widgets, unless nothing visible changed since the last hand-over (WidgetKit reload budget).
+    /// Not published: a truncated list (its counts would be wrong) and a list without states (the graph call failed: "0 из N" would be a lie).
+    private func publishExtras() {
+        guard let extras: WidgetPublishing = extras, let env: DozorEnvironment = selectedEnvironment, !isTruncated else { return }
+        guard !states.isEmpty || services.isEmpty else { return }
+        let now: Date = clock.now()
+        let data: WidgetServicesData = ExtrasLogic.servicesData(envName: env.name, services: services, states: states, updatedAt: now)
+        guard servicesGate.shouldPublish(ExtrasLogic.content(data), now: now) else { return }
+        extras.publishServices(data)
     }
 
     func setTimeZone(_ zone: TimeZone) {
@@ -92,6 +107,7 @@ final class ServicesStore: ObservableObject {
             loadState = .loaded
             isStale = false
             lastLoadedAt = clock.now()
+            publishExtras()
         } catch {
             guard mine == generation else { return }
             // A failed refresh keeps what is on screen, marked with its age.

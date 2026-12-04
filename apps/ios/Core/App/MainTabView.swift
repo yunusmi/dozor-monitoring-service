@@ -5,7 +5,8 @@ import SwiftUI
 @MainActor
 struct MainTabView: View {
     let user: SessionUser
-    @StateObject private var incidents: IncidentsStore
+    /// Owned by the session (created at restore, shared with widgets and watch): the view only observes it.
+    @ObservedObject private var incidents: IncidentsStore
     @StateObject private var services: ServicesStore
     @StateObject private var onCall: OnCallStore
     @StateObject private var profile: ProfileStore
@@ -14,9 +15,9 @@ struct MainTabView: View {
     init(user: SessionUser, session: SessionManager) {
         self.user = user
         let zone: TimeZone = IncidentFormat.timeZone(named: user.timezone)
-        _incidents = StateObject(wrappedValue: IncidentsStore.make(session: session, user: user))
-        _services = StateObject(wrappedValue: ServicesStore(source: session.source, timeZone: zone))
-        _onCall = StateObject(wrappedValue: OnCallStore(source: session.source, userID: user.id, viewerZone: zone))
+        self.incidents = session.incidentsStore(for: user)
+        _services = StateObject(wrappedValue: ServicesStore(source: session.source, timeZone: zone, extras: session.extras))
+        _onCall = StateObject(wrappedValue: OnCallStore(source: session.source, userID: user.id, viewerZone: zone, extras: session.extras))
         _profile = StateObject(wrappedValue: ProfileStore(source: session.source, user: user, onUserChanged: { [weak session] (changed: SessionUser) in
             session?.updateUser(changed)
         }))
@@ -24,7 +25,7 @@ struct MainTabView: View {
 
     var body: some View {
         TabView {
-            IncidentsListView(store: incidents)
+            AdaptiveIncidentsView(store: incidents)
                 .tabItem { Label("tab.incidents", systemImage: "exclamationmark.triangle") }
             ServicesListView(store: services)
                 .tabItem { Label("tab.services", systemImage: "square.stack.3d.up") }

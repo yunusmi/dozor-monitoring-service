@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { ChannelModel } from 'amqplib';
 import { describe, expect, it, vi } from 'vitest';
 import { silentLogger } from '../logger.ts';
-import { Broker, BrokerUnavailableError } from './broker.ts';
+import { Broker, BrokerUnavailableError, CONNECT_TIMEOUT_MS, withHeartbeat } from './broker.ts';
 
 /** A connection with a confirm channel that accepts the topology and confirms (or refuses) every publish. */
 class FakeModel extends EventEmitter {
@@ -115,6 +115,76 @@ describe('Broker', () => {
     models[0]?.lose();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(connect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('withHeartbeat', () => {
+  it('adds the heartbeat to a URL without a query', () => {
+    expect(withHeartbeat('amqp://127.0.0.1')).toContain('heartbeat=15');
+    expect(new URL(withHeartbeat('amqp://u:p@host:5672/%2F')).searchParams.get('heartbeat')).toBe('15');
+  });
+
+  it('keeps an existing query, credentials, vhost and amqps', () => {
+    const url = new URL(withHeartbeat('amqps://user:s3cret@host:5671/vh?frameMax=0x1000&channelMax=5'));
+    expect(url.protocol).toBe('amqps:');
+    expect(url.username).toBe('user');
+    expect(url.password).toBe('s3cret');
+    expect(url.pathname).toBe('/vh');
+    expect(url.searchParams.get('frameMax')).toBe('0x1000');
+    expect(url.searchParams.get('channelMax')).toBe('5');
+    expect(url.searchParams.get('heartbeat')).toBe('15');
+  });
+
+  it('lets an explicit heartbeat in the URL win', () => {
+    const url = 'amqp://host/?heartbeat=30&x=1';
+    expect(withHeartbeat(url)).toBe(url);
+    expect(withHeartbeat('amqp://host/?heartbeat=0')).toBe('amqp://host/?heartbeat=0');
+  });
+
+  it('is not fooled by a password containing "&heartbeat="', () => {
+    const url = new URL(withHeartbeat('amqp://user:pa%26heartbeat%3D99ss@host/'));
+    expect(url.searchParams.get('heartbeat')).toBe('15');
+    expect(decodeURIComponent(url.password)).toBe('pa&heartbeat=99ss');
+    const raw = new URL(withHeartbeat('amqp://user:pa&heartbeat=99ss@host/'));
+    expect(raw.searchParams.get('heartbeat')).toBe('15');
+    expect(raw.password).toContain('heartbeat');
+  });
+
+  it('leaves an unparsable URL to amqplib', () => {
+    expect(withHeartbeat('not a url')).toBe('not a url');
+  });
+});
+
+describe('Broker connect arguments', () => {
+  it('passes the heartbeat in the URL and a socket timeout', async () => {
+    const { broker, connect } = setup();
+    await broker.start();
+    const [url, socketOptions] = connect.mock.calls[0] as unknown as [string, Record<string, unknown>];
+    expect(new URL(url).searchParams.get('heartbeat')).toBe('15');
+    expect(socketOptions).not.toHaveProperty('heartbeat');
+    expect(socketOptions.timeout).toBe(CONNECT_TIMEOUT_MS);
+    expect(socketOptions.clientProperties).toEqual({ connection_name: 'test' });
+    await broker.close();
+  });
+
+  it('close does not hang on a connect that never settles', async () => {
+    const broker = new Broker({
+      url: 'amqp://127.0.0.1',
+      logger: silentLogger,
+      connectionName: 'test',
+      connect: () => new Promise<ChannelModel>(() => undefined),
+    });
+    const started = broker.start();
+    started.catch(() => undefined);
+    vi.useFakeTimers();
+    try {
+      const closing = broker.close();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await closing;
+      await expect(started).rejects.toThrow(BrokerUnavailableError);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

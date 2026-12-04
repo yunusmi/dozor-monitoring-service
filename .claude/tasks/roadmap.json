@@ -8350,13 +8350,15 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/worker.ts",
         "apps/worker/src/agents/sweep.ts",
-        "apps/api/src/modules/agents/incidents.ts"
+        "apps/api/src/modules/agents/incidents.ts",
+        "apps/api/src/modules/agents/agents.controller.ts"
       ],
       "acceptance": [
         "every listed reader ignores archived environments with a test each",
         "the worker neither schedules checks nor opens incidents in an archived environment",
         "the T-177 janitor runs from worker.ts on the scheduler instance",
-        "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)"
+        "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)",
+        "the agents API maps or prevents 23503 (agents_env_refs) when an update adds an archived environment (found during T-177)"
       ]
     },
     {

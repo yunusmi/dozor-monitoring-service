@@ -6168,7 +6168,7 @@
       "claimedAt": "2026-12-04T16:54:15.168Z"
     },
     {
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": [],
       "id": "T-171",
       "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
@@ -6740,7 +6740,7 @@
         "packages/database/src/models/ops/area.ts",
         "packages/database/src/models/ops/ops.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ops.test.ts 'the policy copies of the fixture are what core/oncall readSnapshot accepts' is green",
         "the fixture policy version matches the core rule (starts at 1)",
@@ -6796,7 +6796,9 @@
         "apps/worker/src/main.ts",
         "apps/worker/src/config.ts",
         "apps/worker/README.md",
-        "apps/worker/.env.example"
+        "apps/worker/.env.example",
+        "packages/core/src/incidents/quorum.ts",
+        "packages/core/src/incidents/quorum.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -6805,7 +6807,9 @@
         "HeartbeatSweep starts and stops with the scheduler when WORKER_SCHEDULER is on",
         "ENCRYPTION_KEY is read in config.ts (typed error) and documented in README and .env.example",
         "the incident engine accepts heartbeat results (location 'heartbeat', round_at = fire instant, one row per enabled environment) - integration test",
-        "README Not-here line about rounds points to src/incidents/README.md"
+        "README Not-here line about rounds points to src/incidents/README.md",
+        "heartbeat round deadline is at least fire + grace + SETTLE_MS + margin (T-171 advises fire + grace + 65 s) in core quorum, so a missed result written by the heartbeat sweep is never judged blind first; still within MAX_ROUND_SPAN_MS at grace 1440 min; tests",
+        "apps/worker/README.md links src/runner/README.md and src/incidents/README.md"
       ],
       "evidence": [],
       "review": null,

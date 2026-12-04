@@ -19,7 +19,11 @@ const FILE = '0003-02-deploy-note-unique.cjs';
 const INDEX = 'incident_events_deploy_note_key';
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 900_000 });
 
-let db: App;
+let db: App | undefined;
+const conn = (): App => {
+  if (db === undefined) throw new Error('the database is not open');
+  return db;
+};
 let company: Company;
 let incidentId: string;
 
@@ -31,14 +35,23 @@ const forced = (): Promise<boolean | undefined> =>
   owner(async (rows) => (await rows<{ f: boolean }>(`SELECT relforcerowsecurity AS f FROM pg_class WHERE oid = 'public.incident_events'::regclass`))[0]?.f);
 // The owner is under FORCE ROW LEVEL SECURITY and sees no rows without a company: the rows are read as the company.
 const deployNotes = async (deployId: string): Promise<string[]> =>
-  (await db.tenant(company.orgId, ({ query }) => query(`SELECT id FROM incident_events WHERE type = 'note' AND data->>'deployId' = $1 ORDER BY id`, [deployId]))).map((r) =>
+  (await conn().tenant(company.orgId, ({ query }) => query(`SELECT id FROM incident_events WHERE type = 'note' AND data->>'deployId' = $1 ORDER BY id`, [deployId]))).map((r) =>
     String(r['id']),
   );
 const eventCount = async (): Promise<number> =>
-  Number((await db.tenant(company.orgId, ({ query }) => query('SELECT count(*)::int AS n FROM incident_events')))[0]?.['n']);
+  Number((await conn().tenant(company.orgId, ({ query }) => query('SELECT count(*)::int AS n FROM incident_events')))[0]?.['n']);
+/** Takes migrations back one at a time until 0003-02 is gone, whatever comes after it. */
+const undoDown = async (): Promise<void> => {
+  for (let step = 0; step <= migrationFiles().length; step += 1) {
+    const applied = await owner(async (rows) => (await rows<{ n: number }>(`SELECT count(*)::int AS n FROM "SequelizeMeta" WHERE name = '${FILE}'`))[0]?.n);
+    if (applied === 0) return;
+    cliOk(MAIN, 'db:migrate:undo');
+  }
+  throw new Error(`${FILE} could not be taken back`);
+};
 const addNote = async (deployId: string): Promise<string> => {
   const id = uuidv7();
-  await db.tenant(company.orgId, ({ query }) =>
+  await conn().tenant(company.orgId, ({ query }) =>
     query(`INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', NULL, $4)`, [
       company.orgId,
       id,
@@ -50,32 +63,34 @@ const addNote = async (deployId: string): Promise<string> => {
 };
 
 beforeAll(async () => {
-  expect(migrationFiles().at(-1)).toBe(FILE);
   undoAll(MAIN);
   cliOk(MAIN, 'db:migrate');
   db = appDatabase({}, MAIN);
   company = await createCompany(db);
-  const [incident] = await db.tenant(company.orgId, ({ query }) => query('SELECT id FROM incidents WHERE number = 1'));
+  const [incident] = await conn().tenant(company.orgId, ({ query }) => query('SELECT id FROM incidents WHERE number = 1'));
   incidentId = String(incident?.['id']);
 });
 afterAll(async () => {
-  await db.close();
-  undoAll(MAIN);
-  cliOk(MAIN, 'db:migrate');
+  try {
+    await db?.close();
+  } finally {
+    undoAll(MAIN);
+    cliOk(MAIN, 'db:migrate');
+  }
 });
 
 describe('0003-02-deploy-note-unique over repeated deploy notes', () => {
   it('refuses with the count and changes nothing, then runs when the repeat is gone', async () => {
     const deployId = `deploy-${uuidv7()}`;
     const other = `deploy-${uuidv7()}`;
-    cliOk(MAIN, 'db:migrate:undo');
+    await undoDown();
     expect(await indexCount()).toBe(0);
 
     const first = await addNote(deployId);
     const second = await addNote(deployId);
     // One note of another deploy and a note of a person (no deployId) are not repeats.
     const single = await addNote(other);
-    await db.tenant(company.orgId, ({ query }) =>
+    await conn().tenant(company.orgId, ({ query }) =>
       query(`INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', NULL, $4)`, [
         company.orgId,
         uuidv7(),
@@ -122,6 +137,6 @@ describe('0003-02-deploy-note-unique over repeated deploy notes', () => {
     expect(await indexCount()).toBe(1);
     expect(await forced()).toBe(true);
     // The index does its work now: a second note for the deploy fails.
-    await expect(addNote(deployId)).rejects.toThrow(/incident_events_deploy_note_key|23505|duplicate/);
+    await expect(addNote(deployId)).rejects.toThrow(/incident_events_deploy_note_key|23505/);
   });
 });

@@ -3618,7 +3618,8 @@
         "agent image signing (cosign) and SBOM in the release pipeline (T-075 review)",
         "helm lint, helm template (allowCidrs empty and set; region and url both or none; token.value; networkPolicy.enabled; ca.existingSecret) and kubeconform of infra/agent/helm in CI; openssl verify of a real release (T-075 review)",
         "infra/agent/README: bash fences for read -s and <(...); the Linux run command uses DOZOR_REGION; values.yaml notes NodeLocal DNSCache, OpenShift DNS (port 5353), and that empty dns labels widen the rule (T-075 review round 2)",
-        "infra/agent/README: the token step is a separate command that works in bash and zsh (no single pasted block starting with read -s; T-076 review)"
+        "infra/agent/README: the token step is a separate command that works in bash and zsh (no single pasted block starting with read -s; T-076 review)",
+        "RabbitMQ vhost permissions: only the worker user may write to the dozor.realtime exchange; the API user gets configure+read only (T-172 review); broker max_message_size bounds realtime messages"
       ],
       "evidence": [],
       "review": null,
@@ -6163,7 +6164,7 @@
       "claimedAt": "2026-12-04T18:31:03.640Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-172",
       "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",
@@ -6183,7 +6184,8 @@
         "the WS upgrade (ws/gateway.ts) keys its address limit by the forwarded address behind TRUSTED_PROXIES, like HTTP (addressKey), not by the socket address (T-146 review)"
       ],
       "claimedBy": "backend",
-      "claimedAt": "2026-12-04T18:31:04.211Z"
+      "claimedAt": "2026-12-04T18:31:04.211Z",
+      "retries": 1
     },
     {
       "id": "T-173",
@@ -6212,7 +6214,8 @@
         "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note",
         "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)",
         "pipeline.ts: remove the dead finish(true) branch and its stale comment (T-146 review round 2)",
-        "at start, log a warning when the API apparently runs behind a proxy (X-Forwarded-For seen or config hint) without TRUSTED_PROXIES: all anonymous clients then share one in-flight bucket of the proxy address; also in the README deployment notes"
+        "at start, log a warning when the API apparently runs behind a proxy (X-Forwarded-For seen or config hint) without TRUSTED_PROXIES: all anonymous clients then share one in-flight bucket of the proxy address; also in the README deployment notes",
+        "AMQP_URL of the API is read in app/config.ts (ConfigError, same brokerUrl rule as the worker) and the ws module takes it from config, not process.env (T-172 review); the rate-limit.ts comment about WebSocket upgrades keying by the socket address is updated (they key by the forwarded address since T-172)"
       ],
       "evidence": [],
       "review": null,
@@ -6302,7 +6305,7 @@
         "scripts/harness/gate.mjs",
         "scripts/harness/tests/gate.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "N3-N8 of the T-005 review (no candidate ref, revOk on exit 128, budget key and the rest, see the T-005 review in the session transcript) are fixed with regression tests or recorded as accepted",
         "gate.test.mjs runs in under a minute on an idle machine (split or share fixtures)",
@@ -6600,6 +6603,59 @@
         "reversible migration adds the index",
         "up-down-up on a slot DB",
         "recorded migration hash updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-187",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-181"
+      ],
+      "owns": [
+        "apps/worker/src/amqp/broker.ts",
+        "apps/worker/src/amqp/broker.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the heartbeat reaches the AMQP connection (URL query or supported option), a test proves the value passed to connect",
+        "a connect timeout is set so an unreachable broker does not stall start/stop for the OS SYN timeout"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-188",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-172"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a logout or revoke on API instance A closes or rechecks sockets on instance B within seconds, not after the 120 s recheck",
+        "an event published through the API on instance A reaches subscribers on B",
+        "the publishing instance does not deliver its own message twice",
+        "tests with two app instances over a fake or real broker"
       ],
       "evidence": [],
       "review": null,

@@ -4,10 +4,15 @@
 //   dev:      http://127.0.0.1:5174 (strict: it fails instead of moving to another port; apps/web owns vite's default 5173)
 //   preview:  http://127.0.0.1:4174
 //   production: its own host (for example admin.<domain>), never a path under the tenant host. Its reverse proxy sends the header form
-//   of the CSP from dist/csp.txt and routes /api/admin/* to the API.
-// API in dev: /api (REST) and /ws are proxied to DOZOR_API_ORIGIN (default http://127.0.0.1:3000), so the browser sees one origin and
-//   needs no CORS. The proxy drops the Cookie request header and the Set-Cookie response header: on one host the browser sends cookies
-//   to every port, so without this a tenant session of apps/web (on 127.0.0.1:5173) would reach the operator API and the other way round.
+//   of the CSP from dist/csp.txt and routes /api/admin/* to the API. That proxy MUST send on EVERY response (not only index.html): the
+//   CSP from dist/csp.txt (it includes frame-ancestors 'none'), X-Content-Type-Options: nosniff, Referrer-Policy: no-referrer and
+//   X-Frame-Options: DENY.
+// API in dev: /api (REST) is proxied to DOZOR_API_ORIGIN (default http://127.0.0.1:3000), so the browser sees one origin and needs no
+//   CORS. The proxy drops the Cookie request header and the Set-Cookie response header: on one host the browser sends cookies to every
+//   port, so without this a tenant session of apps/web (on 127.0.0.1:5173) would reach the operator API and the other way round.
+//   There is NO /ws proxy on purpose: the panel opens no WebSocket, and a vite websocket upgrade bypasses the cookie stripping above
+//   (only proxyReqWs fires, and the 101 headers go to the browser unfiltered), so a /ws route would forward the tenant cookie.
+//   Add one only together with its own proxyReqWs handling.
 // Nothing is shared with apps/web
 //   - localStorage / sessionStorage are per origin, and a different port or host is a different origin. This app writes to neither
 //     (the operator credential lives in memory only, src/auth/credential.ts) and has no storage key, in particular not `dozor.theme`.
@@ -23,26 +28,10 @@ import react from '@vitejs/plugin-react';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { defineConfig, type Plugin, type ProxyOptions } from 'vite';
+import { assertNoInlineScript, buildCsp } from './src/build/csp.ts';
+import { assertProductionBuild } from './src/build/guards.ts';
 
 const apiOrigin = process.env['DOZOR_API_ORIGIN'] ?? 'http://127.0.0.1:3000';
-
-const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)[^>]*>[\s\S]*?<\/script>/i;
-
-/** The policy of the operator panel. A meta element cannot carry frame-ancestors, so the header form adds it. */
-export function buildCsp(forHeader: boolean): string {
-  return [
-    "default-src 'none'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "font-src 'self'",
-    "img-src 'self' data:",
-    "connect-src 'self'",
-    "base-uri 'none'",
-    "form-action 'self'",
-    "object-src 'none'",
-    ...(forHeader ? ["frame-ancestors 'none'"] : []),
-  ].join('; ');
-}
 
 function cspPlugin(): Plugin {
   let outDir = '';
@@ -55,7 +44,7 @@ function cspPlugin(): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler(html) {
-        if (INLINE_SCRIPT.test(html)) throw new Error('CSP: index.html of the admin app must not contain an inline script');
+        assertNoInlineScript(html);
         const meta = `<meta http-equiv="Content-Security-Policy" content="${buildCsp(false)}" />`;
         return html.replace(/(<meta charset[^>]*>)/i, `$1\n    ${meta}`);
       },
@@ -76,30 +65,30 @@ const securityHeaders = {
   'Referrer-Policy': 'no-referrer',
 };
 
-/** Proxy target that never carries cookies in either direction (see the header comment). */
-function cookieFreeProxy(ws: boolean): ProxyOptions {
-  return {
-    target: apiOrigin,
-    changeOrigin: false,
-    ws,
-    configure(proxy) {
-      proxy.on('proxyReq', (req) => req.removeHeader('cookie'));
-      proxy.on('proxyRes', (res) => {
-        delete res.headers['set-cookie'];
-      });
-    },
-  };
-}
+/** Proxy of the REST API that never carries cookies in either direction (see the header comment). */
+const apiProxy: ProxyOptions = {
+  target: apiOrigin,
+  changeOrigin: false,
+  configure(proxy) {
+    proxy.on('proxyReq', (req) => req.removeHeader('cookie'));
+    proxy.on('proxyRes', (res) => {
+      delete res.headers['set-cookie'];
+    });
+  },
+};
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => {
+  assertProductionBuild({ command, mode, nodeEnv: process.env['NODE_ENV'] });
+  return {
   plugins: [react(), cspPlugin()],
   server: {
     host: '127.0.0.1',
     port: 5174,
     strictPort: true,
     headers: securityHeaders,
-    proxy: { '/api': cookieFreeProxy(false), '/ws': cookieFreeProxy(true) },
+    proxy: { '/api': apiProxy },
   },
   preview: { host: '127.0.0.1', port: 4174, strictPort: true, headers: securityHeaders },
   build: { sourcemap: false, cssCodeSplit: true, chunkSizeWarningLimit: 400 },
+  };
 });

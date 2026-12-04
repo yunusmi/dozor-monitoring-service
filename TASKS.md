@@ -13,7 +13,7 @@
 | T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | ⚙️ CONFIGURED | review round 2 ACCEPT (a05dc404105550061) at 6515ae9; merged fe00975; core on main lint/typecheck OK, tests 1139/1139; checks.test is a create-shaped draft probe (API guide at rbac.ts:412) |  |
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⚙️ CONFIGURED | round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents) |  |
-| T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | 🔍 IN_REVIEW |  |  |
+| T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | ⚙️ CONFIGURED | merged; api unit 582/582 after merging main, typecheck 0, lint 0; checks integration on t166 13/13; check-diff OK 16 files |  |
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
 | T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | ⚙️ CONFIGURED | merged; worker unit 149/149 after merging main, typecheck 0, lint 0; worker integration src/checks on t171 11/11; check-diff OK 31 files |  |
 | T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⚙️ CONFIGURED | merged a3b75cd; api vitest 403/403 (28 files), typecheck 0, lint 0; check-diff OK 9 files; no live broker test (fake amqplib) |  |
@@ -98,7 +98,7 @@
 | T-182 | Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log | backend | T-169 | ⬜ TODO |  |  |
 | T-183 | Services overview follow-ups (found during the T-032 review): p95 not above latency_max, recent ignores no_data, archived list only restorable | backend | T-032 | ⚙️ CONFIGURED | merged; api vitest 426/426, typecheck 0, lint 0; services integration on t183 12/12 (implementer); check-diff OK 4 files |  |
 | T-184 | Web: incident event reason environment_archived has an i18n text (found during the T-032 review) | frontend | T-032 | ⚙️ CONFIGURED | merged 441f63d; web incidents vitest 59/59, typecheck 0, lint 0; check-diff OK 3 files |  |
-| T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | 🟡 IN_PROGRESS |  |  |
+| T-185 | SLO /budget judges on observed time (found during the T-153 review): left_pct and used_min on the same basis as the web; docs say approximately | backend | T-153 | 🔍 IN_REVIEW |  |  |
 | T-186 | Index incident_alerts (org_id, first_at) for analytics (found during T-153) | backend | T-153 | ⬜ TODO |  |  |
 | T-187 | Worker AMQP heartbeat is ignored (found during the T-172 review): amqplib takes heartbeat only from the URL query | backend | T-181 | ⚙️ CONFIGURED | merged; worker vitest 63/63, typecheck 0, lint 0; check-diff OK 2 files |  |
 | T-188 | Realtime across API instances (found during the T-172 review): API-side publish, accessChanged and sessionEnded go through dozor.realtime with echo suppression | backend | T-172 | 🔍 IN_REVIEW |  |  |
@@ -108,12 +108,12 @@
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⚙️ CONFIGURED | merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⬜ TODO |  |  |
-| T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | 🟡 IN_PROGRESS |  |  |
+| T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | 🔍 IN_REVIEW |  |  |
 | T-196 | Incident events use the engine clock: dozor_app INSERT grant on incident_events.at (found during the T-050 review M4) | backend | T-050 | ⬜ TODO |  |  |
 | T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | ⬜ TODO |  |  |
 | T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
-| T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | ⬜ TODO |  |  |
-| T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | ⬜ TODO |  |  |
+| T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | 🟡 IN_PROGRESS |  |  |
+| T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | 🟡 IN_PROGRESS |  |  |
 | T-201 | Checks contract gaps (found during T-166): move the local TODO-contracts descriptors of checks into packages/contracts: POST /checks/test service_id and timeout_ms, GET /checks/{id}, GET /checks/not-… | backend | T-166 | ⬜ TODO |  |  |
 | T-202 | Network probes outside the request transaction (found during the T-086 review): foundation helper runs step 1 (stamp, commit), the probe, then step 2 (write outcome if the row still exists); used by … | backend | T-086, T-166 | ⬜ TODO |  |  |
 | T-203 | Check test runs resolve through a public resolver; DENY_CIDRS filled before production (found during the T-166 review) | backend | T-166 | ⬜ TODO |  |  |
@@ -121,6 +121,9 @@
 | T-205 | verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it | backend | T-162, T-164 | ⬜ TODO |  |  |
 | T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | ⬜ TODO |  |  |
 | T-207 | Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist | frontend | T-087, T-198 | ⬜ TODO |  |  |
+| T-208 | Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again | backend | T-191, T-195 | ⬜ TODO |  |  |
+| T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⬜ TODO |  |  |
+| T-210 | Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close | backend | T-051, T-191 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -166,7 +169,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
-| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🟡 IN_PROGRESS |  |  |
+| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🔍 IN_REVIEW |  |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🟡 IN_PROGRESS |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
@@ -196,7 +199,7 @@
 | T-071 | Agent: connection, scheduler, result buffer, discovery with consent | implementer | T-024, T-028, T-034, T-072, T-073 | ⚙️ CONFIGURED | merged; on main 86 agent tests green, tsc clean, build and --help ok (orchestrator); main gate GREEN before the merge |  |
 | T-072 | Checkers: Postgres, Redis, RabbitMQ | backend | T-020, T-011 | ⚙️ CONFIGURED | correction (review of T-018): the merged version still has B1, a queue list of 256 KiB blocks the event loop for 0.9 s; fixed in T-018 before any use |  |
 | T-073 | Checkers: Kafka, Kubernetes, node-exporter | backend | T-020, T-011 | ⚙️ CONFIGURED | clean run at 5834522 with free space: 1768 tests, gate GREEN 43 of 43, 0 cached; merged 6d42a74; on main lint, typecheck and 2037 tests of @dozor/checkers green (with T-018) |  |
-| T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | 🟡 IN_PROGRESS |  |  |
+| T-074 | Heartbeat receiver and runs | backend | T-025, T-011, T-050 | 🔍 IN_REVIEW |  |  |
 | T-075 | Agent packaging: Docker, Helm, binary, signed update | implementer | T-071 | ⚙️ CONFIGURED | merged; orchestrator: docker run --read-only --cap-drop ALL --help exit 0, user 65532, no ports; on main agent tests green, tsc clean; main gate GREEN before the merge |  |
 | T-076 | Web agents T3, heartbeat X5, dependency graph K2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review ACCEPT + install fixes e3459e9; merged 9714b4d; main full web run: agents, heartbeat and graph tests green (the red files on main are audit/company/deploys/states, T-138) |  |
 | T-018 | Checkers data: follow-ups of the T-072 review | backend | T-072 | ⚙️ CONFIGURED | merged 104fe19; lint, typecheck and 761 tests of @dozor/checkers green on main; VERIFIED waits for a full gate on main |  |
@@ -212,7 +215,7 @@
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⬜ TODO |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⬜ TODO |  |  |
 | T-086 | Anti-abuse, domain ownership, super-admin API and health Q4, Q5 | backend | T-031, T-032 | ⚙️ CONFIGURED | merged; api unit 554/554 after merging main (with T-030), typecheck 0, lint 0; domains+admin integration on t086 12/12; check-diff OK 21 files |  |
-| T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | 🔍 IN_REVIEW |  |  |
+| T-087 | Operator panel Q4, Q5 | frontend | T-086, T-026 | ⚙️ CONFIGURED | merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel) |  |
 
 ## Phase 7 — Public: status page, landing, docs
 
@@ -323,3 +326,7 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-86** Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man i…
 - **Q-87** T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 10 s (…
 - **Q-88** Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows "link expired, request a new one" and never sends the query token. Accept, or honour them once?
+- **Q-89** May a person escalate an incident that is muted by the maintenance label or a maintenance window? Interim (T-051): allow (manualWhileMuted).
+- **Q-90** What does environments.oncall_enabled mean? Should escalation (and paging at opening) stop in an environment with on-call disabled? Today neither the engine nor the escalation timer reads it (T-051).
+- **Q-91** An escalation step targets a user who has left the company: skip silently, page nobody for that step, or fall back to the company admins? Interim (T-051): explicit nobody for that target, listed as departed.
+- **Q-92** Should people paged by an escalation policy who cannot see the incident environment (limited members, Q-51) be filtered out? Interim (T-051): only the admin fallback is filtered by environment scope.

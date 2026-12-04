@@ -494,6 +494,26 @@
       "id": "Q-88",
       "status": "open",
       "text": "Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows \"link expired, request a new one\" and never sends the query token. Accept, or honour them once?"
+    },
+    {
+      "id": "Q-89",
+      "status": "open",
+      "text": "May a person escalate an incident that is muted by the maintenance label or a maintenance window? Interim (T-051): allow (manualWhileMuted)."
+    },
+    {
+      "id": "Q-90",
+      "status": "open",
+      "text": "What does environments.oncall_enabled mean? Should escalation (and paging at opening) stop in an environment with on-call disabled? Today neither the engine nor the escalation timer reads it (T-051)."
+    },
+    {
+      "id": "Q-91",
+      "status": "open",
+      "text": "An escalation step targets a user who has left the company: skip silently, page nobody for that step, or fall back to the company admins? Interim (T-051): explicit nobody for that target, listed as departed."
+    },
+    {
+      "id": "Q-92",
+      "status": "open",
+      "text": "Should people paged by an escalation policy who cannot see the incident environment (limited members, Q-51) be filtered out? Interim (T-051): only the admin fallback is filtered by environment scope."
     }
   ],
   "tasks": [
@@ -2068,7 +2088,7 @@
       "owns": [
         "apps/worker/src/escalation/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
@@ -2212,7 +2232,8 @@
         "the screens of T-100 (built against a fake) work against the real endpoints",
         "the screens of T-110 (built against a fake) work against the real endpoints",
         "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)",
-        "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)"
+        "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)",
+        "manual escalation from the API behaves exactly like the worker Escalator.manual of T-051 (shared code in a package, or the same rules with shared tests); the T-057 screens work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
@@ -2310,7 +2331,8 @@
         "digest at configured time and timezone",
         "retention and deletion: expired sessions and tokens, companies after 7 days, accounts; the grants for them (Q-62)",
         "janitor: environments archived more than 30 days ago lose their check results, aggregates, per-environment secret values, deploys and maintenance windows (Q-65); audit entries stay",
-        "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)"
+        "check_rounds retention: rounds older than the results retention (or beyond max flap_m non-blind rounds per check/env) are deleted by the janitor (T-050 review I5)",
+        "heartbeat_runs retention: old runs pruned (dozor_app has DELETE), window per the spec or a parameter (found during T-074)"
       ],
       "evidence": [],
       "review": null,
@@ -2739,14 +2761,14 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
         "rate limit",
         "X5 shows the URL again from the encrypted token; only roles that may see it, audited (Q-42)",
         "the screens of T-076 (built against a fake) work against the real endpoints",
-        "heartbeat results reach the incident engine (afterResult) in the result transaction (T-050, see T-191)"
+        "heartbeat results reach the incident engine (afterResult) in the result transaction (T-050, see T-191) - the worker heartbeat sweep writes these results, so the engine call is done in T-191; T-074 only writes the runs the sweep reads"
       ],
       "evidence": [],
       "review": null,
@@ -3074,12 +3096,14 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "separate app, no tenant session reuse"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; admin tests 49/49, typecheck 0, lint 0; check-diff OK 18 files (worktree .claude/worktrees/T-087-panel)"
+      ],
+      "review": "round 1 (sonnet) ACCEPT; 6 minors fixed in 3041b6e (dynamic import of the fake under DEV, absent flags fail closed, stale snapshot marked, unknown parts get the attention card, document lang, cancelQueries before clear). Built against a typed fake; shell in T-206, real API and remaining Q5 sections in T-207 after T-198",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -6028,7 +6052,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6060,8 +6084,11 @@
       ],
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T19:01:08.147Z",
-      "review": "round 1 (opus): CHANGES_REQUESTED - B1 test run holds a pooled connection up to 30 s (pool 10 vs 16 in flight); M2 test run sends secret values to a caller-chosen host unaudited; m3 secret names/types probeable before authorization; m4 API resolver for test runs, DENY_CIDRS empty (follow-up T-203); m5 not-running N+1 (T-201); m6 test gaps. SSRF paths, objectView, locks, heartbeat token found sound.",
-      "retries": 1
+      "review": "round 2 (opus) ACCEPT: test runs gated (1 per caller, 2 per process, 429 immediately, 10 s cap), secret use audited as checks.test, authorization before secret validation, test gaps closed. Follow-ups: T-199 unverified domain limits, T-200 SSL checks from services, T-201 contracts and not-running N+1, T-202 probes outside the transaction (audit commit before probe, per-company cap), T-203 public resolver and DENY_CIDRS; Q-87 interim choices",
+      "retries": 1,
+      "evidence": [
+        "merged; api unit 582/582 after merging main, typecheck 0, lint 0; checks integration on t166 13/13; check-diff OK 16 files"
+      ]
     },
     {
       "status": "TODO",
@@ -6092,7 +6119,8 @@
         "blocked by Q-46 (X-Dozor-Org header) until answered",
         "the screens of T-038 (built against a fake) work against the real endpoints",
         "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)",
-        "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)"
+        "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)",
+        "the T-076 heartbeat fake matches the real API: answers {ok:true}, unknown tokens a uniform 404, POST only, token from the check (T-074)"
       ]
     },
     {
@@ -6657,9 +6685,11 @@
         "apps/api/src/modules/slo/README.md",
         "apps/web/src/features/slo/model.ts",
         "apps/web/src/features/slo/source.ts",
-        "packages/contracts/src/slo/index.ts"
+        "packages/contracts/src/slo/index.ts",
+        "apps/api/src/modules/slo/slo.test.ts",
+        "apps/web/src/features/slo/slo.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "/budget left_pct and used_min are computed on observed time (core errorBudget with spent = failed share x observed_min)",
         "the web uses left_pct directly",
@@ -6830,7 +6860,16 @@
         "apps/worker/.env.example",
         "packages/core/src/incidents/quorum.ts",
         "packages/core/src/incidents/quorum.test.ts",
-        "apps/worker/src/jobs/consumer.ts"
+        "apps/worker/src/jobs/consumer.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/jobs/prefetch.test.ts",
+        "apps/worker/src/jobs/consumer-channel.test.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/src/incidents/rounds.ts",
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/checks/heartbeat/sweep.ts",
+        "apps/worker/src/integration/heartbeat-incidents.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -6954,7 +6993,7 @@
         "apps/worker/src/runner/state-store.integration.ts",
         "apps/worker/src/runner/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",
@@ -7067,7 +7106,7 @@
       "owns": [
         "apps/api/src/modules/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",
@@ -7077,8 +7116,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:38:16.472Z"
     },
     {
       "id": "T-200",
@@ -7093,7 +7132,7 @@
       "owns": [
         "apps/api/src/modules/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a new https base_url on an environment creates one SSL check per host:port the service does not have, audited checks.sslAuto",
         "integration test"
@@ -7102,8 +7141,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T20:38:17.380Z"
     },
     {
       "id": "T-201",
@@ -7302,6 +7341,95 @@
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
         "write actions are confirmed and audited server-side",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-208",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-191",
+        "T-195"
+      ],
+      "owns": [
+        "apps/worker/src/runner/index.ts",
+        "apps/worker/src/main.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one place sizes the pool",
+        "the prefetch cap uses the runner's real thread count",
+        "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-209",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning config.token",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-074",
+        "T-201"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every reveal is audited without the token",
+        "the list and get of checks no longer carry the token",
+        "web X5 uses the new endpoint (note for T-167)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-210",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-051",
+        "T-191"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a running worker fires due escalation timers",
+        "shutdown stops the timer before the databases close",
+        "integration test"
       ],
       "evidence": [],
       "review": null,

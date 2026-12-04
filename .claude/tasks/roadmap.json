@@ -2088,21 +2088,21 @@
       "owns": [
         "apps/worker/src/escalation/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ack cancels all timers in one transaction",
         "escalated is set before sending",
         "restart-safe",
         "race tests",
         "timers are rows in Postgres (no delayed messages in the broker): ack cancels them in the same transaction",
-        "the screens of T-057 (built against a fake) work against the real endpoints",
+        "the screens of T-057 (built against a fake) work against the real endpoints - moved to T-055 (no incidents API in T-051 owns)",
         "incident opening snapshots the stored repeat_pause_min; escalation passes onNobody notify_admins with the owner/admin user ids (Q-40, T-124)",
         "manual escalation of a never-told incident follows the Q-85(4) answer; until then record the interim"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 held incidents exhaust maxPerTick for every company; M2 a departed sole direct target pages nobody (admins fallback skipped); M3 manual escalation not idempotent (expectLevel); m4 resolver instant vs decision instant (T-212); m5 double timer loops; m6 invalid escalation only logged; m7 interim values not in DECISIONS (orchestrator); m8 sleep-based tests. Core guarantees (ack vs timer, escalated before send, restart, dozor_system reads only ids) sound.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:12:24.343Z"
     },
@@ -7456,6 +7456,34 @@
       "acceptance": [
         "a body-less route reads at most a few bytes",
         "heartbeat ping with curl -d succeeds or answers a documented error",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-212",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notification payload carries the decision instant and plan base (found during the T-051 review): the resolver resolves on-call at the decision at, not at the outbox created_at",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-051",
+        "T-052"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/notifications.ts",
+        "apps/worker/src/escalation/resolver.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "near an on-call handoff the person paged is the one on call at the decision instant",
+        "payload carries at and planBase",
         "tests"
       ],
       "evidence": [],

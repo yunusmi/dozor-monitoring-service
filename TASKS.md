@@ -125,6 +125,7 @@
 | T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⬜ TODO |  |  |
 | T-210 | Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close | backend | T-051, T-191 | ⬜ TODO |  |  |
 | T-211 | Per-endpoint body limits (found during the T-074 review): routes without a body refuse any body before buffering (no 1 MiB read), heartbeat pings accept form-urlencoded or no content type so curl -d … | backend | T-074 | ⬜ TODO |  |  |
+| T-212 | Notification payload carries the decision instant and plan base (found during the T-051 review): the resolver resolves on-call at the decision at, not at the outbox created_at | backend | T-051, T-052 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -170,7 +171,7 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
-| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🔍 IN_REVIEW |  |  |
+| T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | 🟡 IN_PROGRESS |  |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🟡 IN_PROGRESS |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |

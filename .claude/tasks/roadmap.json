@@ -2794,7 +2794,7 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
@@ -2803,8 +2803,10 @@
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "heartbeat results reach the incident engine (afterResult) in the result transaction (T-050, see T-191) - the worker heartbeat sweep writes these results, so the engine call is done in T-191; T-074 only writes the runs the sweep reads"
       ],
-      "evidence": [],
-      "review": "round 1 (opus): CHANGES_REQUESTED - M1 heartbeat_runs insert without the org KEY SHARE lock (deadlock with company deletion, rule violation); m2 log test cannot fail; m3 wrong comment on refused pings; m4 body limits per endpoint (T-211); m5 per-company cap (Q-72); m6 proxy log redaction (deploy checklist). No existence/company oracle, RLS and constant-time compare sound.",
+      "evidence": [
+        "after merging main: api 621/621, tc and lint clean, heartbeat integration 15/15 on dozor_t074, check-diff OK 8 files"
+      ],
+      "review": "round 1 (opus): CHANGES_REQUESTED (M1 org lock order, m2 log test, m3 comment); round 2 (opus): ACCEPT (minor: pending() 500 ms may flake under load, comment at heartbeat.integration.ts:315, test name 263)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -7449,7 +7451,8 @@
         "the list and get of checks no longer carry the token",
         "web X5 uses the new endpoint (note for T-167)",
         "tests",
-        "the X5 snippet uses curl -fsS -X POST without -d (T-074 review)"
+        "the X5 snippet uses curl -fsS -X POST without -d (T-074 review)",
+        "T-074 review 2 minors: heartbeat.integration.ts pending() treats done-within-500 ms as proof (await the DELETE with a longer timeout instead), the comment at :315 and the 429/404 test name at :263; signals.ts header mentions the org lock"
       ],
       "evidence": [],
       "review": null,
@@ -7589,14 +7592,16 @@
         "apps/web/src/features/slo/SloDialog.tsx",
         "apps/web/src/features/slo/contract.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "src/app/api/contracts-boundary.test.ts green",
         "no behaviour change",
         "web slo and analytics tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "after merging main: web typecheck and lint clean; contracts-boundary test, slo and analytics 55/55 (implementer) and boundary 8/8 (reviewer); the full web run printed no summary (investigated separately); check-diff OK 4 files"
+      ],
+      "review": "round 1 (sonnet): ACCEPT (minor: features/slo/source.ts and the TO_MIGRATE list remain direct importers, allowed by the boundary test)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

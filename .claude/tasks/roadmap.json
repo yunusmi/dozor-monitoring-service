@@ -4694,21 +4694,24 @@
         "apps/web/src/features/auth/**",
         "packages/ui/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "incident events reach shouldNotify (deny by default: switch on, permission granted, on shift, isError counts as off shift)",
         "the tab title counter and the icon from M13",
         "one QR renderer in @dozor/ui (modules.get(y, x), black on white, quiet zone) used by profile pairing and auth 2FA setup",
         "tests",
         "profile form: a changed refetch overwrites only fields that are not dirty (compare with the previous stored value), with a test (T-066 review round 2)",
-        "move the helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, the list error state) into app/public or a shared feature helper (T-076 review)"
+        "move the helpers shared by agents, heartbeat and graph (useActor, scope, subjectOf, the list error state) into app/public or a shared feature helper (T-076 review)",
+        "from T-160: a failed GET of the invite preview shows a network or server error, not 'the action may already have been applied'",
+        "from T-160: errNetwork/errTimeout either removed or reached",
+        "from T-160: tests that fail without the change"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T15:58:06.186Z"
     },
     {
       "id": "T-126",
@@ -5775,13 +5778,13 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "a failed GET of the invite preview shows a network or server error, not 'the action may already have been applied'",
         "errNetwork/errTimeout either removed or reached",
         "tests that fail without the change"
       ],
-      "evidence": [],
+      "evidence": "folded into T-125 (same owns apps/web/src/features/auth/**)",
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5859,7 +5862,7 @@
         "apps/web/src/features/environments/messages.ts",
         "apps/web/src/features/environments/CopyDialog.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "dist grep for padelapp finds nothing",
         "RU/EN placeholders updated",
@@ -5869,8 +5872,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T15:58:06.516Z"
     }
   ]
 }

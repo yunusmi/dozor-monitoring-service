@@ -4,7 +4,7 @@ import { parseConfigSync } from '@dozor/contracts/agent-protocol';
 import { hasOnlyIdentifierKeys, parseBoundedJson } from './bounded-json.ts';
 import { installCommands, installSettingsFrom, PLACEHOLDER_INSTALL } from './install.ts';
 import { AGENT_JSON_BOUNDS, decodeAgentMessage, MAX_AGENT_MESSAGE_BYTES } from './protocol.ts';
-import { outcomeOf, readResult, roundOf } from './results.ts';
+import { outcomeOf, readResult, type ResultMessage, roundOf } from './results.ts';
 import { buildConfigSync, secretNames } from './store.ts';
 
 const CHECK = '0190a5b0-0000-7000-8000-000000000001';
@@ -14,7 +14,7 @@ const NOW = Date.parse('2026-12-05T10:00:00.000Z');
 const TIMING = { maxSkewMs: 600_000, maxAgeMs: 86_400_000 };
 
 const frame = (value: unknown): Buffer => Buffer.from(JSON.stringify(value), 'utf8');
-const result = (payload: Record<string, unknown> | null, ok = false) => ({ type: 'result' as const, check_id: CHECK, env_id: ENV, ok, latency_ms: 12, error: ok ? null : 'boom', payload });
+const result = (payload: ResultMessage['payload'], ok = false) => ({ type: 'result' as const, check_id: CHECK, env_id: ENV, ok, latency_ms: 12, error: ok ? null : 'boom', payload });
 
 describe('bounded JSON of agents', () => {
   it('reads what JSON.parse reads for protocol messages', () => {

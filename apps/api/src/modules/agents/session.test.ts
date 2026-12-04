@@ -47,7 +47,8 @@ function fakeStore(log: string[], overrides: Partial<SessionStore> = {}): Sessio
     configSync: () => Promise.resolve(SYNC),
     writeResult: async (_agent, message): Promise<WriteOutcome> => {
       await new Promise((resolve) => setTimeout(resolve, 5));
-      log.push(`stored ${message.payload?.['n'] === undefined ? '' : String(message.payload['n'])}`);
+      const n = message.payload?.['n'];
+      log.push(`stored ${typeof n === 'number' ? n : ''}`);
       return 'written';
     },
     markOffline: () => Promise.resolve({ opened: 1, noData: 2, skipped: false }),
@@ -114,7 +115,7 @@ describe('an agent connection', () => {
     expect(session.counts.get('refused')).toBe(1);
   });
 
-  it('too many messages waiting closes with 1013', async () => {
+  it('too many messages waiting closes with 1013', () => {
     const log: string[] = [];
     const { socket, session } = start(fakeStore(log, { writeResult: () => new Promise<WriteOutcome>(() => undefined) }));
     for (let i = 0; i <= MAX_PENDING + 1; i += 1) socket.emit('message', resultFrame(i), false);
@@ -149,7 +150,7 @@ describe('an agent connection', () => {
     expect(statuses).toEqual(['online', 'offline']);
   });
 
-  it('a second connection of the same agent replaces the first (4409)', async () => {
+  it('a second connection of the same agent replaces the first (4409)', () => {
     const registry = new AgentRegistry();
     const first = start(fakeStore([]), Date.now, registry);
     const second = start(fakeStore([]), Date.now, registry);

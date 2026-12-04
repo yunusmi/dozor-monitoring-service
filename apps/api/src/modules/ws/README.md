@@ -68,9 +68,11 @@ constructor(@Inject(REALTIME) private readonly realtime: Realtime) {}
   realtime.publish(stage, scope, event); }))`. `db.tenant` resolves only after COMMIT; a rejection drops the events.
 - HTTP handlers: the RequestContext is the hook (`ctx.afterCommit` of the foundation runs after the COMMIT of the request scope,
   never after a rollback): `this.realtime.publish(ctx, ctx.tenant!, event)`.
-- `publishCommitted(event)`: for a feed of facts committed elsewhere (the worker).
+- `publishCommitted(event)`: for a fact already committed that this process learnt alone; it is sent to the other instances too. A
+  feed that every instance consumes by itself must not use it (each instance would send it on): the relay writes to the in-process bus.
 - `accessChanged(hook, orgId, userId | null)` and `sessionEnded(hook, userId)`: take the same commit hook as `publish` and go out
   only after the COMMIT (a rolled back removal does not close anything).
+- With `AMQP_URL` set, all four reach the connections of every API instance (below, "several API instances"); without it, of this one.
 
 **For T-030 (auth) and the members module**: logout, session revoke, "sign out everywhere", password reset and refresh-token revoke
 call `sessionEnded(ctx, userId)`; removing a member or changing its role or environment scope calls `accessChanged(ctx, orgId, userId)`;
@@ -87,8 +89,8 @@ treat the stream as complete or ordered (open question below: a per-object versi
 
 ## Feeding from the worker (T-035, T-172) and several API instances
 
-The bus (`bus.ts`) is in-process: events produced in this API process reach the connections of this process. The relay (`relay.ts`,
-T-172) brings in what other processes publish:
+The in-process bus (`bus.ts`) brings events produced in this API process to the connections of this process. The relay (`relay.ts`,
+T-172) brings in what other processes publish, and (T-188, point 5) sends out what this process commits:
 
 1. The worker writes check results, incidents and escalations with an **outbox row in the same transaction** (event JSON, org_id).
 2. The outbox relay of the worker publishes committed rows to the RabbitMQ topic exchange **`dozor.realtime`** (durable), persistent
@@ -111,10 +113,29 @@ T-172) brings in what other processes publish:
    Events are validated by the contract and every id of the envelope is lower-cased, exactly as `publishCommitted` does; access and
    session ids are lower-cased too. A message that fails (too large, not JSON, wrong shape, unknown field) is acked and dropped, and
    counted per code and logged as `ws.relay_message_dropped {name, code, count}` at most once per code per minute (`too_large`, `not_json`, `invalid`, `unknown_field`, `routing_mismatch`): never its content. The connect has a 10 s socket timeout, the heartbeat (15 s) goes in the URL query, and `stop` waits at most 2 s for a connect in flight (a late connection closes itself).
-5. API-side `publish` stays on the in-process bus for now: a connection on instance B does not yet see a change committed on instance A
-   through the API (only worker facts are relayed). Sending API facts through the exchange as well (`REALTIME_BUS` is the one place to
-   swap) needs the exchange to carry them without echo to their own instance; not done. Delivery stays at-most-once: clients refetch
-   on every reconnect.
+5. **What the API commits goes to the other instances too (T-188).** `publish`, `publishCommitted`, `accessChanged` and `sessionEnded`
+   write to the cluster bus (`ClusterBus`, provider `REALTIME_CLUSTER_BUS`): the message is delivered to the connections of this
+   process at once (in-process bus `REALTIME_BUS`) and sent by the relay (`RealtimeRelay.send`) to `dozor.realtime` in the same body
+   and routing keys as above, with the AMQP header **`x-dozor-origin: <instance id>`** (a random UUID per process). Every queue gets
+   every message, including the sender's own; the sender acks its own copy unread (**echo suppression**: only an exact string equal
+   to its id; anything else is parsed and checked like a worker message), so each instance delivers a message once. What the relay
+   receives enters only the in-process bus and is never sent on. The header is no credential: a forged one can only make an instance
+   skip a message (its connections fall back to the recheck), never deliver or grant anything.
+   - **Nothing from the broker widens access.** An `access`/`session` message only makes the connections named in it check again
+     against the database (`recheck`, as the periodic one does); an event goes only to subscriptions the delivery rules allow. A
+     message from the broker never subscribes, never adds an environment and never names who may see what.
+   - **Outage.** `send` never throws and never blocks the request. Without a broker connection the messages wait in memory, oldest
+     first, at most `MAX_PENDING` (1 000) and at most `PENDING_MAX_AGE_MS` (120 s, one recheck interval); more or older ones are
+     dropped. At most `MAX_UNCONFIRMED` (1 000) are published and not yet confirmed; the rest wait. A refused (nacked) message, or one
+     unconfirmed when its channel closed, is not sent again. A publish on a closing channel keeps the message for the next connection.
+     Counted per code and logged as `ws.relay_publish_dropped {name, code, count}` at most once per code per minute (`too_large`,
+     `overflow`, `expired`, `nacked`, `internal`); `stop` logs `ws.relay_pending_discarded {count}`. The API keeps serving its own
+     connections throughout; the other instances fall back to their periodic recheck (~2 minutes) for what was lost.
+   - **Reconnect gap.** A queue lives only while its instance is connected: a message sent while another instance is reconnecting is
+     lost for that instance (its recheck covers it). Delivery stays at-most-once: clients refetch on every reconnect.
+   - Order: messages of one instance keep their order on the broker; between instances there is no order (events are hints, above).
+   - Tests: `cluster.test.ts` (two applications over the in-memory broker of `testing.ts`) and `cluster.integration.ts` (two
+     applications over the RabbitMQ vhost and the database of the slot, `test/vitest.integration.config.ts`).
 
 Addresses: an upgrade does not pass Express, so the gateway applies the address limit itself with the rule of HTTP (`address.ts`): the
 socket address, and only behind `TRUSTED_PROXIES` (the `trust proxy` of the app) the nearest address of `X-Forwarded-For` that is not

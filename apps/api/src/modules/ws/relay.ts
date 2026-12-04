@@ -5,6 +5,12 @@
 // contract, and ids are lower-cased as the API does for its own events. A message that fails any of it is dropped (acked, never
 // requeued) and counted by reason (one log line per reason per minute), never by content. Only the ids of the envelope are
 // lower-cased: the worker must send lower-case ids inside `data` too. Delivery is at-most-once: clients refetch on every reconnect.
+//
+// T-188: the relay also sends what THIS process commits (`send`, called by ClusterBus after the local delivery) to the same exchange,
+// marked with the random id of this process in the header ORIGIN_HEADER. Its own queue receives that copy too and drops it unread
+// (echo suppression), so the publishing instance delivers each message once. While the broker is away the messages wait in a bounded
+// queue for a while (MAX_PENDING, PENDING_MAX_AGE_MS); older ones are dropped and counted, the periodic recheck covers them.
+import { randomUUID } from 'node:crypto';
 import { type ChannelModel, type ConfirmChannel, type ConsumeMessage, connect as amqpConnect } from 'amqplib';
 import { z } from 'zod';
 import { WsServerEvent } from '@dozor/contracts/ws';
@@ -18,7 +24,18 @@ export const REALTIME_BINDING = '#';
 /** A message is a few hundred bytes; anything bigger is refused before it is parsed. */
 export const MAX_RELAY_BYTES = 16 * 1024;
 
+/** AMQP header with the id of the API process that sent the message; a process drops the messages that carry its own id. */
+export const ORIGIN_HEADER = 'x-dozor-origin';
+/** Outgoing messages waiting for the broker (not connected, or too many unconfirmed): the oldest beyond this are dropped. */
+export const MAX_PENDING = 1_000;
+/** A waiting message older than this is dropped: the periodic recheck (120 s) and the refetch on reconnect have covered it by then. */
+export const PENDING_MAX_AGE_MS = 120_000;
+/** Messages published and not yet confirmed by the broker; beyond this, new ones wait in the pending queue. */
+export const MAX_UNCONFIRMED = 1_000;
+
 export type RelayDropReason = 'too_large' | 'not_json' | 'invalid' | 'unknown_field' | 'routing_mismatch';
+/** Why an outgoing message of this process never reached the broker. */
+export type RelaySendDropReason = 'too_large' | 'overflow' | 'expired' | 'nacked' | 'internal';
 
 export class RelayMessageError extends Error {
   override readonly name = 'RelayMessageError';
@@ -77,6 +94,21 @@ export function parseRelayMessage(body: Buffer, routingKey?: string): BusMessage
   }
 }
 
+/** A bus message of this process in the wire format above (the inverse of parseRelayMessage), with its routing key. */
+export function toWire(message: BusMessage): { readonly routingKey: string; readonly body: Buffer } {
+  switch (message.kind) {
+    case 'event':
+      return { routingKey: `event.${message.event.org_id.toLowerCase()}`, body: Buffer.from(JSON.stringify({ kind: 'event', event: message.event })) };
+    case 'access':
+      return {
+        routingKey: `access.${message.orgId.toLowerCase()}`,
+        body: Buffer.from(JSON.stringify({ kind: 'access', org_id: message.orgId.toLowerCase(), user_id: message.userId === null ? null : message.userId.toLowerCase() })),
+      };
+    case 'session':
+      return { routingKey: 'session', body: Buffer.from(JSON.stringify({ kind: 'session', user_id: message.userId.toLowerCase() })) };
+  }
+}
+
 export interface RelayBackoff {
   readonly initialMs: number;
   readonly maxMs: number;
@@ -99,6 +131,30 @@ export interface RelayOptions {
   readonly random?: () => number;
   readonly connect?: (url: string, socketOptions: object) => Promise<ChannelModel>;
   readonly now?: () => number;
+  /** The id of this process in ORIGIN_HEADER (tests); by default a random UUID per relay. */
+  readonly instanceId?: string;
+}
+
+/** The connection a message of this process is published on, and how many of its messages the broker has not confirmed yet. */
+interface Outlet {
+  readonly model: ChannelModel;
+  readonly channel: ConfirmChannel;
+  unconfirmed: number;
+}
+
+interface Pending {
+  readonly routingKey: string;
+  readonly body: Buffer;
+  readonly at: number;
+}
+
+type DropEvent = 'ws.relay_message_dropped' | 'ws.relay_publish_dropped';
+interface DropCount {
+  readonly event: DropEvent;
+  readonly code: string;
+  readonly name: string;
+  count: number;
+  since: number;
 }
 
 const HEARTBEAT_S = 15;
@@ -139,19 +195,119 @@ export class RealtimeRelay {
   #timer: NodeJS.Timeout | null = null;
   #connecting: Promise<void> | null = null;
   #attempt = 0;
-  readonly #drops = new Map<string, { count: number; since: number; name: string }>();
+  readonly #drops = new Map<string, DropCount>();
   #flushTimer: NodeJS.Timeout | null = null;
   #started = false;
   #closed = false;
+  /** Where messages of this process go; null while not connected. */
+  #outlet: Outlet | null = null;
+  readonly #pending: Pending[] = [];
+  #echoes = 0;
+  #sent = 0;
+  /** The id of this process in ORIGIN_HEADER: not a secret, a forged copy can only make this process skip a message. */
+  readonly instanceId: string;
 
   constructor(options: RelayOptions, bus: RealtimeBus, logger: Logger) {
     this.#options = options;
     this.#bus = bus;
     this.#logger = logger;
+    this.instanceId = options.instanceId ?? randomUUID();
   }
 
   get connected(): boolean {
     return this.#model !== null;
+  }
+
+  /** Own messages that came back from the broker and were skipped (tests and diagnostics). */
+  get echoesSkipped(): number {
+    return this.#echoes;
+  }
+
+  /** Own messages handed to the broker (tests and diagnostics). */
+  get sent(): number {
+    return this.#sent;
+  }
+
+  /** Own messages waiting for the broker (tests and diagnostics). */
+  get pending(): number {
+    return this.#pending.length;
+  }
+
+  /**
+   * Sends a message this process committed to the other instances. Never throws and never blocks: without a broker connection (or
+   * with too many unconfirmed messages) it waits in a bounded queue; this process has already delivered it to its own connections.
+   */
+  send(message: BusMessage): void {
+    if (this.#closed) return;
+    let wire: { readonly routingKey: string; readonly body: Buffer };
+    try {
+      wire = toWire(message);
+    } catch (error) {
+      this.#drop('ws.relay_publish_dropped', 'internal', error instanceof Error ? error.name : typeof error);
+      return;
+    }
+    // The other instances would drop it as too large: not sent at all.
+    if (wire.body.length > MAX_RELAY_BYTES) {
+      this.#drop('ws.relay_publish_dropped', 'too_large', 'RelayMessageError');
+      return;
+    }
+    const now = this.#now();
+    // The queue is in time order: expired ones are at its head.
+    for (let head = this.#pending[0]; head !== undefined && now - head.at > PENDING_MAX_AGE_MS; head = this.#pending[0]) {
+      this.#pending.shift();
+      this.#drop('ws.relay_publish_dropped', 'expired', 'RelayMessageError');
+    }
+    if (this.#pending.length >= MAX_PENDING) {
+      this.#pending.shift();
+      this.#drop('ws.relay_publish_dropped', 'overflow', 'RelayMessageError');
+    }
+    this.#pending.push({ ...wire, at: now });
+    this.#flushPending();
+  }
+
+  #now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
+  /** Publishes waiting messages, oldest first, while connected and below MAX_UNCONFIRMED. */
+  #flushPending(): void {
+    const outlet = this.#outlet;
+    if (outlet === null) return;
+    const now = this.#now();
+    while (this.#pending.length > 0 && outlet.unconfirmed < MAX_UNCONFIRMED && this.#outlet === outlet) {
+      const next = this.#pending.shift();
+      if (next === undefined) break;
+      if (now - next.at > PENDING_MAX_AGE_MS) {
+        this.#drop('ws.relay_publish_dropped', 'expired', 'RelayMessageError');
+        continue;
+      }
+      // Taken from the queue and counted before the call, so that a confirmation arriving at once cannot publish it a second time.
+      outlet.unconfirmed += 1;
+      try {
+        outlet.channel.publish(
+          REALTIME_EXCHANGE,
+          next.routingKey,
+          next.body,
+          { contentType: 'application/json', persistent: false, headers: { [ORIGIN_HEADER]: this.instanceId } },
+          (error: unknown) => {
+            outlet.unconfirmed -= 1;
+            // At-most-once, like the rest of the feed: a refused message is counted, not sent again.
+            if (error !== null && error !== undefined) this.#drop('ws.relay_publish_dropped', 'nacked', error instanceof Error ? error.name : typeof error);
+            if (this.#outlet === outlet) this.#flushPending();
+          },
+        );
+      } catch (error) {
+        // The channel is closing (amqplib throws on a closed channel): the message goes back to the head of the queue for the next
+        // connection, this outlet is not used again, and the connection is closed so that the reconnect follows in any case.
+        outlet.unconfirmed -= 1;
+        this.#pending.unshift(next);
+        if (this.#outlet === outlet) this.#outlet = null;
+        this.#logger.warn('ws.relay_publish_failed', { reason: reason(error) });
+        void outlet.model.close().catch(() => undefined);
+        return;
+      }
+      this.#sent += 1;
+    }
   }
 
   /** Starts connecting in the background (it never blocks the start of the API) and keeps reconnecting with backoff until `stop`. */
@@ -164,6 +320,10 @@ export class RealtimeRelay {
   /** Stops reconnecting, cancels the consumer and closes the connection. Messages not yet handled stay with the broker (at-most-once). */
   async stop(): Promise<void> {
     this.#closed = true;
+    this.#outlet = null;
+    // Own messages still waiting are not sent any more: the other instances fall back to their periodic recheck.
+    if (this.#pending.length > 0) this.#logger.warn('ws.relay_pending_discarded', { count: this.#pending.length });
+    this.#pending.length = 0;
     if (this.#flushTimer !== null) clearTimeout(this.#flushTimer);
     this.#flushTimer = null;
     this.#flushDrops();
@@ -212,10 +372,12 @@ export class RealtimeRelay {
     const connect = this.#options.connect ?? ((url: string, socketOptions: object) => amqpConnect(url, socketOptions));
     const model = await connect(withHeartbeat(this.#options.url), { timeout: CONNECT_TIMEOUT_MS, clientProperties: { connection_name: 'dozor-api-realtime-relay' } });
     let lost = false;
+    let outlet: Outlet | null = null;
     const onLost = (): void => {
       if (lost) return;
       lost = true;
       if (this.#model === model) this.#model = null;
+      if (outlet !== null && this.#outlet === outlet) this.#outlet = null;
       if (!this.#closed) {
         this.#logger.warn('ws.relay_connection_lost', {});
         this.#schedule();
@@ -232,13 +394,19 @@ export class RealtimeRelay {
       });
       // A lost channel on a live connection: drop the connection, the reconnect brings everything back.
       channel.on('close', () => {
+        // Nothing more is published on it; waiting messages wait for the next connection.
+        if (outlet !== null && this.#outlet === outlet) this.#outlet = null;
         if (!lost && !this.#closed) void model.close().catch(() => undefined);
       });
       await this.#declare(channel);
       if (this.#closed) throw new FoundationError('the relay was stopped while connecting');
       if (lost) throw new FoundationError('the connection was lost while connecting');
       this.#model = model;
+      outlet = { model, channel, unconfirmed: 0 };
+      this.#outlet = outlet;
       this.#logger.info('ws.relay_connected', {});
+      // What this process committed while the broker was away goes out now (oldest first, the expired ones are dropped).
+      this.#flushPending();
     } catch (error) {
       lost = true;
       if (this.#model === model) this.#model = null;
@@ -262,10 +430,15 @@ export class RealtimeRelay {
   #handle(channel: ConfirmChannel, message: ConsumeMessage | null): void {
     // null: the broker cancelled the consumer (queue deleted); the channel closes and the reconnect follows.
     if (message === null) return;
-    try {
-      this.#bus.publish(parseRelayMessage(message.content, message.fields.routingKey));
-    } catch (error) {
-      this.#drop(error instanceof RelayMessageError ? error.code : 'internal', error instanceof Error ? error.name : typeof error);
+    if (this.#isOwn(message)) {
+      // This process delivered it to its own connections when it was committed: not a second time.
+      this.#echoes += 1;
+    } else {
+      try {
+        this.#bus.publish(parseRelayMessage(message.content, message.fields.routingKey));
+      } catch (error) {
+        this.#drop('ws.relay_message_dropped', error instanceof RelayMessageError ? error.code : 'internal', error instanceof Error ? error.name : typeof error);
+      }
     }
     try {
       channel.ack(message);
@@ -274,26 +447,41 @@ export class RealtimeRelay {
     }
   }
 
-  /** Counted per code; one line per code per minute with the count so far (a flood of bad messages cannot flood the log). Never content. */
-  #drop(code: string, name: string): void {
-    const now = (this.#options.now ?? Date.now)();
-    const entry = this.#drops.get(code) ?? { count: 0, since: now - DROP_LOG_INTERVAL_MS, name };
+  /** Only an exact string equal to the id of this process: anything else (none, another type) is a message of somebody else. */
+  #isOwn(message: ConsumeMessage): boolean {
+    // Read defensively: whatever the broker hands over, a missing part means "not ours", never an exception in the consumer.
+    const properties: unknown = Reflect.get(message, 'properties');
+    if (typeof properties !== 'object' || properties === null) return false;
+    const headers: unknown = Reflect.get(properties, 'headers');
+    if (typeof headers !== 'object' || headers === null) return false;
+    const origin: unknown = Reflect.get(headers, ORIGIN_HEADER);
+    return typeof origin === 'string' && origin === this.instanceId;
+  }
+
+  /**
+   * Counted per log event and code; one line per code per minute with the count so far (a flood of bad messages cannot flood the log).
+   * Never content. Events: `ws.relay_message_dropped` (incoming), `ws.relay_publish_dropped` (own messages that never reached the broker).
+   */
+  #drop(event: DropEvent, code: string, name: string): void {
+    const now = this.#now();
+    const key = `${event} ${code}`;
+    const entry = this.#drops.get(key) ?? { event, code, count: 0, since: now - DROP_LOG_INTERVAL_MS, name };
     entry.count += 1;
-    this.#drops.set(code, entry);
-    if (now - entry.since >= DROP_LOG_INTERVAL_MS) this.#flushDrop(code, entry, now);
+    this.#drops.set(key, entry);
+    if (now - entry.since >= DROP_LOG_INTERVAL_MS) this.#flushDrop(entry, now);
     else this.#armFlush();
   }
 
-  #flushDrop(code: string, entry: { count: number; since: number; name: string }, now: number): void {
+  #flushDrop(entry: DropCount, now: number): void {
     if (entry.count === 0) return;
-    this.#logger.warn('ws.relay_message_dropped', { name: entry.name, code, count: entry.count });
+    this.#logger.warn(entry.event, { name: entry.name, code: entry.code, count: entry.count });
     entry.count = 0;
     entry.since = now;
   }
 
   /** Counts that are still pending when the minute ends are logged by a timer, not lost when no further drop comes. */
   #armFlush(): void {
-    if (this.#flushTimer !== null) return;
+    if (this.#flushTimer !== null || this.#closed) return;
     this.#flushTimer = setTimeout(() => {
       this.#flushTimer = null;
       this.#flushDrops();
@@ -303,7 +491,7 @@ export class RealtimeRelay {
   }
 
   #flushDrops(): void {
-    const now = (this.#options.now ?? Date.now)();
-    for (const [code, entry] of this.#drops) this.#flushDrop(code, entry, now);
+    const now = this.#now();
+    for (const entry of this.#drops.values()) this.#flushDrop(entry, now);
   }
 }

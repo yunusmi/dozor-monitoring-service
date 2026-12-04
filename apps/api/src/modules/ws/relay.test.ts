@@ -1,8 +1,22 @@
 import { EventEmitter } from 'node:events';
 import type { ChannelModel, ConsumeMessage } from 'amqplib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WsServerEvent } from '@dozor/contracts/ws';
 import type { BusMessage, RealtimeBus } from './bus.ts';
-import { MAX_RELAY_BYTES, parseRelayMessage, REALTIME_EXCHANGE, RealtimeRelay, RelayMessageError, relayDelay, withHeartbeat } from './relay.ts';
+import {
+  MAX_PENDING,
+  MAX_RELAY_BYTES,
+  MAX_UNCONFIRMED,
+  ORIGIN_HEADER,
+  PENDING_MAX_AGE_MS,
+  parseRelayMessage,
+  REALTIME_EXCHANGE,
+  RealtimeRelay,
+  RelayMessageError,
+  relayDelay,
+  toWire,
+  withHeartbeat,
+} from './relay.ts';
 
 const ORG = '0190A5B0-0000-7000-8000-00000000000A';
 const ENV = '0190A5B0-0000-7000-8000-0000000000A1';
@@ -119,10 +133,26 @@ describe('relayDelay', () => {
 
 // ---- the relay against a fake broker ----------------------------------------------------------------------------------------------
 
+interface Published {
+  readonly exchange: string;
+  readonly routingKey: string;
+  readonly content: Buffer;
+  readonly options: { headers?: Record<string, unknown>; contentType?: string; persistent?: boolean };
+  readonly confirm: (error: unknown) => void;
+}
+
 class FakeChannel extends EventEmitter {
   readonly acked: unknown[] = [];
   consumer: ((message: ConsumeMessage | null) => void) | null = null;
   readonly calls: string[] = [];
+  readonly published: Published[] = [];
+  /** Set to make publish throw like amqplib on a closed channel. */
+  publishThrows = false;
+  publish(exchange: string, routingKey: string, content: Buffer, options: Published['options'], confirm: (error: unknown) => void): boolean {
+    if (this.publishThrows) throw new Error('Channel closed');
+    this.published.push({ exchange, routingKey, content, options, confirm });
+    return true;
+  }
   assertExchange(name: string, type: string): Promise<void> {
     this.calls.push(`exchange ${name} ${type}`);
     return Promise.resolve();
@@ -158,8 +188,8 @@ class FakeModel extends EventEmitter {
     return Promise.resolve();
   }
 }
-const deliver = (channel: FakeChannel, content: Buffer, routingKey = 'session'): void => {
-  channel.consumer?.({ content, fields: { routingKey } } as unknown as ConsumeMessage);
+const deliver = (channel: FakeChannel, content: Buffer, routingKey = 'session', headers?: Record<string, unknown>): void => {
+  channel.consumer?.({ content, fields: { routingKey }, ...(headers === undefined ? {} : { properties: { headers } }) } as unknown as ConsumeMessage);
 };
 
 describe('RealtimeRelay', () => {
@@ -170,7 +200,7 @@ describe('RealtimeRelay', () => {
     vi.useRealTimers();
   });
 
-  function setup(connect: () => Promise<FakeModel>, observe?: (url: string, options: object) => void) {
+  function setup(connect: () => Promise<FakeModel>, observe?: (url: string, options: object) => void, instanceId?: string) {
     const published: BusMessage[] = [];
     const bus: RealtimeBus = { publish: (message) => published.push(message), subscribe: () => () => undefined };
     const lines: string[] = [];
@@ -183,7 +213,7 @@ describe('RealtimeRelay', () => {
       { url: 'amqp://user:pw-secret@broker/vhost', random: () => 0, backoff: { initialMs: 100, maxMs: 1000, factor: 2 }, now: () => Date.now(), connect: ((url: string, options: object) => {
           observe?.(url, options);
           return connect();
-        }) as unknown as () => Promise<ChannelModel> },
+        }) as unknown as () => Promise<ChannelModel>, ...(instanceId === undefined ? {} : { instanceId }) },
       bus,
       logger,
     );
@@ -348,5 +378,236 @@ describe('RealtimeRelay', () => {
     deliver(model.channel, Buffer.from('garbage'));
     await relay.stop();
     expect(dropped()[2]).toContain('"count":2');
+  });
+
+  // ---- messages of this process (T-188) ---------------------------------------------------------------------------------------------
+
+  const SELF = '0190a5b0-0000-7000-8000-00000000ffff';
+  const session: BusMessage = { kind: 'session', userId: USER.toLowerCase() };
+  const decoded = (p: Published): unknown => JSON.parse(p.content.toString('utf8'));
+
+  it('sends a message of this process to the exchange with its routing key, marked with the id of this process', async () => {
+    const model = new FakeModel();
+    const { relay } = setup(() => Promise.resolve(model), undefined, SELF);
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    relay.send({ kind: 'access', orgId: ORG, userId: null });
+    relay.send(session);
+    expect(model.channel.published.map((p) => [p.exchange, p.routingKey, p.options.headers?.[ORIGIN_HEADER], p.options.contentType])).toEqual([
+      [REALTIME_EXCHANGE, `access.${ORG.toLowerCase()}`, SELF, 'application/json'],
+      [REALTIME_EXCHANGE, 'session', SELF, 'application/json'],
+    ]);
+    expect(decoded(model.channel.published[1] as Published)).toEqual({ kind: 'session', user_id: USER.toLowerCase() });
+    expect(relay.sent).toBe(2);
+    await relay.stop();
+  });
+
+  it('a random id per relay when none is given', () => {
+    const a = setup(() => Promise.reject(new Error('down'))).relay;
+    const b = setup(() => Promise.reject(new Error('down'))).relay;
+    expect(a.instanceId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(a.instanceId).not.toBe(b.instanceId);
+  });
+
+  it('skips its own copy coming back (echo), passes copies of other processes and unmarked ones', async () => {
+    const model = new FakeModel();
+    const { relay, published, lines } = setup(() => Promise.resolve(model), undefined, SELF);
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const content = body({ kind: 'session', user_id: USER });
+    deliver(model.channel, content, 'session', { [ORIGIN_HEADER]: SELF });
+    expect(published).toEqual([]);
+    expect(relay.echoesSkipped).toBe(1);
+    deliver(model.channel, content, 'session', { [ORIGIN_HEADER]: '0190a5b0-0000-7000-8000-00000000eeee' });
+    deliver(model.channel, content, 'session', {});
+    deliver(model.channel, content, 'session');
+    // Only an exact string is this process: a byte array with the same text is somebody else's (and is parsed and checked).
+    deliver(model.channel, content, 'session', { [ORIGIN_HEADER]: Buffer.from(SELF) });
+    deliver(model.channel, content, 'session', { [ORIGIN_HEADER]: SELF.toUpperCase() });
+    expect(published).toHaveLength(5);
+    expect(relay.echoesSkipped).toBe(1);
+    expect(model.channel.acked).toHaveLength(6);
+    expect(lines.filter((line) => line.startsWith('ws.relay_message_dropped'))).toEqual([]);
+    await relay.stop();
+  });
+
+  it('a foreign copy is still checked: the origin header never lets a malformed message through', async () => {
+    const model = new FakeModel();
+    const { relay, published, lines } = setup(() => Promise.resolve(model), undefined, SELF);
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    deliver(model.channel, body({ kind: 'session', user_id: 'not-an-id' }), 'session', { [ORIGIN_HEADER]: 'another' });
+    expect(published).toEqual([]);
+    expect(lines.some((line) => line.startsWith('ws.relay_message_dropped') && line.includes('"code":"invalid"'))).toBe(true);
+    await relay.stop();
+  });
+
+  it('waits while the broker is away and sends in order once connected', async () => {
+    const model = new FakeModel();
+    const attempts: (FakeModel | Error)[] = [new Error('down'), model];
+    const { relay } = setup(() => {
+      const next = attempts.shift();
+      return next instanceof FakeModel ? Promise.resolve(next) : Promise.reject(next ?? new Error('none'));
+    });
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(relay.connected).toBe(false);
+    relay.send({ kind: 'access', orgId: ORG, userId: USER });
+    relay.send(session);
+    expect(relay.pending).toBe(2);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(relay.connected).toBe(true);
+    expect(model.channel.published.map((p) => p.routingKey)).toEqual([`access.${ORG.toLowerCase()}`, 'session']);
+    expect(relay.pending).toBe(0);
+    await relay.stop();
+  });
+
+  it('a waiting message older than PENDING_MAX_AGE_MS is dropped and counted, never sent', async () => {
+    const model = new FakeModel();
+    let up = false;
+    const { relay, lines } = setup(() => (up ? Promise.resolve(model) : Promise.reject(new Error('down'))));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    relay.send(session);
+    await vi.advanceTimersByTimeAsync(PENDING_MAX_AGE_MS - 1_000);
+    relay.send({ kind: 'access', orgId: ORG, userId: null });
+    await vi.advanceTimersByTimeAsync(1_001);
+    up = true;
+    await vi.advanceTimersByTimeAsync(1_000); // the next attempt (backoff capped at 1 s)
+    expect(relay.connected).toBe(true);
+    expect(model.channel.published.map((p) => p.routingKey)).toEqual([`access.${ORG.toLowerCase()}`]);
+    expect(lines.filter((line) => line.startsWith('ws.relay_publish_dropped'))).toEqual([
+      'ws.relay_publish_dropped {"name":"RelayMessageError","code":"expired","count":1}',
+    ]);
+    await relay.stop();
+  });
+
+  it('the waiting queue is bounded: the oldest are dropped and counted', async () => {
+    const { relay, lines } = setup(() => Promise.reject(new Error('down')));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < MAX_PENDING + 3; i += 1) relay.send(session);
+    expect(relay.pending).toBe(MAX_PENDING);
+    await relay.stop();
+    const dropped = lines.filter((line) => line.startsWith('ws.relay_publish_dropped'));
+    expect(dropped.join('\n')).toContain('"code":"overflow"');
+    expect(dropped.reduce((sum, line) => sum + Number(/"count":(\d+)/.exec(line)?.[1] ?? 0), 0)).toBe(3);
+    expect(lines.filter((line) => line.startsWith('ws.relay_pending_discarded'))).toEqual([`ws.relay_pending_discarded {"count":${MAX_PENDING}}`]);
+  });
+
+  it('at most MAX_UNCONFIRMED in flight: the rest waits for confirmations', async () => {
+    const model = new FakeModel();
+    const { relay } = setup(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < MAX_UNCONFIRMED + 2; i += 1) relay.send(session);
+    expect(model.channel.published).toHaveLength(MAX_UNCONFIRMED);
+    expect(relay.pending).toBe(2);
+    model.channel.published[0]?.confirm(null);
+    expect(model.channel.published).toHaveLength(MAX_UNCONFIRMED + 1);
+    model.channel.published[1]?.confirm(null);
+    expect(model.channel.published).toHaveLength(MAX_UNCONFIRMED + 2);
+    expect(relay.pending).toBe(0);
+    await relay.stop();
+  });
+
+  it('a confirmation that arrives inside publish does not send a message twice', async () => {
+    const model = new FakeModel();
+    const publish = model.channel.publish.bind(model.channel);
+    model.channel.publish = (exchange, routingKey, content, options, confirm) => {
+      const result = publish(exchange, routingKey, content, options, confirm);
+      confirm(null);
+      return result;
+    };
+    const { relay } = setup(() => Promise.resolve(model));
+    relay.send(session);
+    relay.send({ kind: 'access', orgId: ORG, userId: null });
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(model.channel.published.map((p) => p.routingKey)).toEqual(['session', `access.${ORG.toLowerCase()}`]);
+    await relay.stop();
+  });
+
+  it('a refused message is counted and not sent again (at-most-once)', async () => {
+    const model = new FakeModel();
+    const { relay, lines } = setup(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    relay.send(session);
+    model.channel.published[0]?.confirm(new Error('message nacked'));
+    expect(model.channel.published).toHaveLength(1);
+    expect(lines.some((line) => line.startsWith('ws.relay_publish_dropped') && line.includes('"code":"nacked"'))).toBe(true);
+    await relay.stop();
+  });
+
+  it('a publish that throws keeps the message for the next connection, sent there once', async () => {
+    const first = new FakeModel();
+    const second = new FakeModel();
+    const models = [first, second];
+    const { relay } = setup(() => Promise.resolve(models.shift() ?? second));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    first.channel.publishThrows = true;
+    relay.send(session);
+    relay.send({ kind: 'access', orgId: ORG, userId: null });
+    expect(relay.pending).toBe(2);
+    // The relay closed that connection itself, so the reconnect follows even if the broker never reports the channel as lost.
+    expect(first.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(relay.connected).toBe(true);
+    expect(first.channel.published).toEqual([]);
+    expect(second.channel.published.map((p) => p.routingKey)).toEqual(['session', `access.${ORG.toLowerCase()}`]);
+    await relay.stop();
+  });
+
+  it('a closed channel stops publishing on it at once', async () => {
+    const first = new FakeModel();
+    const second = new FakeModel();
+    const models = [first, second];
+    const { relay } = setup(() => Promise.resolve(models.shift() ?? second));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    first.channel.emit('close');
+    relay.send(session);
+    expect(first.channel.published).toEqual([]);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(second.channel.published.map((p) => p.routingKey)).toEqual(['session']);
+    await relay.stop();
+  });
+
+  it('an event too large for the other instances is not sent; nothing is sent after stop', async () => {
+    const model = new FakeModel();
+    const { relay, lines } = setup(() => Promise.resolve(model));
+    relay.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const huge = { ...incident, org_id: ORG.toLowerCase(), env_id: ENV.toLowerCase(), data: { ...incident.data, pad: 'x'.repeat(MAX_RELAY_BYTES) } };
+    relay.send({ kind: 'event', event: huge as unknown as WsServerEvent });
+    expect(model.channel.published).toEqual([]);
+    expect(lines.some((line) => line.startsWith('ws.relay_publish_dropped') && line.includes('"code":"too_large"'))).toBe(true);
+    expect(lines.join('\n')).not.toContain('xxxxxxxx');
+    await relay.stop();
+    relay.send(session);
+    expect(model.channel.published).toEqual([]);
+    expect(relay.pending).toBe(0);
+  });
+});
+
+describe('toWire', () => {
+  it('is read back by parseRelayMessage as the same message, with its routing key, lower-cased', () => {
+    const event = parseRelayMessage(body({ kind: 'event', event: incident }));
+    const messages: BusMessage[] = [
+      event,
+      { kind: 'access', orgId: ORG, userId: USER },
+      { kind: 'access', orgId: ORG, userId: null },
+      { kind: 'session', userId: USER },
+    ];
+    for (const message of messages) {
+      const wire = toWire(message);
+      const lower = message.kind === 'access' ? { ...message, orgId: message.orgId.toLowerCase(), userId: message.userId?.toLowerCase() ?? null } : message.kind === 'session' ? { ...message, userId: message.userId.toLowerCase() } : message;
+      expect(parseRelayMessage(wire.body, wire.routingKey)).toEqual(lower);
+    }
+    expect(toWire({ kind: 'access', orgId: ORG, userId: null }).routingKey).toBe(`access.${ORG.toLowerCase()}`);
+    expect(toWire(event).routingKey).toBe(`event.${ORG.toLowerCase()}`);
+    expect(toWire({ kind: 'session', userId: USER }).routingKey).toBe('session');
   });
 });

@@ -267,7 +267,7 @@ export class IncidentEngine {
       cursor,
       openIncidents: open,
       alerts,
-      dependency: { kind: 'graph' as const, dependsOn: others ? (context.dependsOn ?? (await store.dependsOn())) : new Map<string, string[]>() },
+      dependency: { kind: 'graph' as const, dependsOn: others ? (context.dependsOn ?? new Map<string, string[]>()) : new Map<string, string[]>() },
       maintenanceWindows: windows,
       newIncidentId: this.#newId(),
       params: p.round,
@@ -357,16 +357,10 @@ export class IncidentEngine {
         if (policy.problem !== null) this.#logger.warn('incident.policy_unusable', { ...where, problem: policy.problem });
         const incident = { incident: outcome.incident, title: titleOf(check), policy };
         const payloads = notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason);
-        if (outcome.alert.isNew) {
-          // The company row is held from here to COMMIT by every opening of the company: one statement after the lock (T-222).
-          fed = (await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens)).fed;
-          report.messages += payloads.length;
-        } else {
-          await store.insertIncident(incident);
-          await store.appendEvents(outcome.incident.id, outcome.events);
-          await store.upsertAlert(outcome.alert);
-          await this.#send(store, payloads, report);
-        }
+        // The company row is held from here to COMMIT by every opening of the company: one statement after the lock (T-222). The alert
+        // of an opening is always new (core opening.ts); openIncident refuses any other.
+        fed = (await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens)).fed;
+        report.messages += payloads.length;
         report.opened += 1;
         break;
       }

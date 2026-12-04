@@ -49,8 +49,10 @@ export interface ResultLock {
 /**
  * lockCheckDue, then IncidentStore.shareCompany, then IncidentStore.check, in one round trip (T-222). The lock order stays: the company
  * row is locked only after the due row (its CTE reads `due`, so it runs after it). Only the locked rows are re-read after a wait (READ
- * COMMITTED): the check row may be as old as the start of this statement, which writers of results never change. Every read that must
- * see the result committed by a writer this one waited for (duplicates, rounds, cursor) runs in a LATER statement.
+ * COMMITTED): the check row is read with the snapshot of this statement, taken BEFORE any wait for the due row. An edit of the check
+ * committed during that wait (an API change of run_from, flap_n, ...) is not seen by this result, although the writer it waited for may
+ * have seen it; this result is judged with the check as it was when its statement started, the next one sees the edit. Every read that
+ * must see the result committed by a writer this one waited for (duplicates, rounds, cursor) runs in a LATER statement.
  */
 export async function lockForResult(query: Query, orgId: string, checkId: string): Promise<ResultLock> {
   const rows = await query(
@@ -237,6 +239,11 @@ export interface NewIncident {
 
 const date = (at: number): Date => new Date(at);
 
+/** The one query of the windows that suppress alerts and have not ended at the parameter `at` (IncidentStore.windows, decisionContext). */
+const windowsSql = (at: string): string =>
+  `SELECT starts_at, ends_at, service_ids FROM maintenance_windows WHERE org_id = $1 AND suppress_alerts AND ends_at > ${at}
+    ORDER BY starts_at LIMIT 1000`;
+
 /** The grace of a heartbeat config, read with the same contract as the heartbeat sweep (default 15 min); null when it is invalid. */
 function graceOf(kind: unknown, config: unknown): number | null {
   if (kind !== 'heartbeat') return null;
@@ -313,38 +320,40 @@ export class IncidentStore {
   }
 
   /**
-   * openIncidents, alerts of the check in them, windows, dependsOn, envPlace and bindings in one round trip (T-222), each as its own
-   * method reads it. The graph is read only while a check incident is open in the environment.
+   * Everything a decided round reads besides its history, in one round trip (T-222): the open incidents of the environment (oldest
+   * first) with the alert row of the check in each, and ONE context row (ctx_part 'c') with the windows (windowsSql), the confirmed
+   * dependency graph (only while a check incident is open), the place of the environment, the bindings and the admins of the copy.
+   * The context is not repeated on the incident rows: the result has exactly one row more than there are open incidents.
    */
   async decisionContext(checkId: string, envId: string, serviceId: string, at: number): Promise<DecisionContext> {
+    const none = INCIDENT_COLUMNS.split(',').map(() => 'NULL').join(', ');
     const rows = await this.#query(
       `WITH open AS (SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND env_id = $2 AND status <> 'resolved')
-       SELECT o.*, a.incident_id AS alert_incident_id, a.wake AS alert_wake, ctx.*
-         FROM (SELECT
-           (SELECT json_agg(json_build_array(floor(extract(epoch FROM w.starts_at) * 1000), floor(extract(epoch FROM w.ends_at) * 1000),
-                     w.service_ids) ORDER BY w.starts_at)
-              FROM (SELECT starts_at, ends_at, service_ids FROM maintenance_windows
-                     WHERE org_id = $1 AND suppress_alerts AND ends_at > $4 ORDER BY starts_at LIMIT 1000) w) AS ctx_windows,
-           CASE WHEN EXISTS (SELECT 1 FROM open WHERE kind = 'check') THEN
-             coalesce((SELECT json_agg(json_build_array(service_id, depends_on_id) ORDER BY service_id, depends_on_id)
-                         FROM service_deps WHERE org_id = $1 AND confirmed_at IS NOT NULL), '[]'::json) END AS ctx_deps,
-           (SELECT json_build_object('archived', e.archived_at IS NOT NULL, 'in_service',
-                     EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = e.org_id AND se.service_id = $5 AND se.env_id = e.id))
-              FROM environments e WHERE e.org_id = $1 AND e.id = $2) AS ctx_place,
-           (SELECT json_agg(json_build_object('policy_id', policy_id, 'service_id', service_id, 'check_kind', check_kind,
-                     'severity', severity))
-              FROM policy_bindings WHERE org_id = $1) AS ctx_bindings,
-           (SELECT json_agg(m.user_id ORDER BY m.role = 'owner' DESC, m.user_id)
-              FROM (SELECT user_id, role FROM memberships
-                     WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR $2::uuid = ANY (env_scope))
-                     ORDER BY role = 'owner' DESC, user_id LIMIT 100) m) AS ctx_admins) AS ctx
-         LEFT JOIN open o ON true
-         LEFT JOIN incident_alerts a ON a.org_id = $1 AND a.incident_id = o.id AND a.check_id = $3
-        ORDER BY o.started_at, o.id`,
+       SELECT 'o' AS ctx_part, o.*, a.incident_id AS alert_incident_id, a.wake AS alert_wake, NULL::json AS ctx_windows,
+              NULL::json AS ctx_deps, NULL::json AS ctx_place, NULL::json AS ctx_bindings, NULL::json AS ctx_admins
+         FROM open o LEFT JOIN incident_alerts a ON a.org_id = $1 AND a.incident_id = o.id AND a.check_id = $3
+       UNION ALL
+       SELECT 'c', ${none}, NULL, NULL,
+         (SELECT json_agg(json_build_array(floor(extract(epoch FROM w.starts_at) * 1000), floor(extract(epoch FROM w.ends_at) * 1000),
+                   w.service_ids) ORDER BY w.starts_at)
+            FROM (${windowsSql('$4')}) w),
+         CASE WHEN EXISTS (SELECT 1 FROM open WHERE kind = 'check') THEN
+           coalesce((SELECT json_agg(json_build_array(service_id, depends_on_id) ORDER BY service_id, depends_on_id)
+                       FROM service_deps WHERE org_id = $1 AND confirmed_at IS NOT NULL), '[]'::json) END,
+         (SELECT json_build_object('archived', e.archived_at IS NOT NULL, 'in_service',
+                   EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = e.org_id AND se.service_id = $5 AND se.env_id = e.id))
+            FROM environments e WHERE e.org_id = $1 AND e.id = $2),
+         (SELECT json_agg(json_build_object('policy_id', policy_id, 'service_id', service_id, 'check_kind', check_kind, 'severity', severity))
+            FROM policy_bindings WHERE org_id = $1),
+         (SELECT json_agg(m.user_id ORDER BY m.role = 'owner' DESC, m.user_id)
+            FROM (SELECT user_id, role FROM memberships
+                   WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR $2::uuid = ANY (env_scope))
+                   ORDER BY role = 'owner' DESC, user_id LIMIT 100) m)
+       ORDER BY ctx_part, started_at, id`,
       [this.#orgId, envId, checkId, date(at), serviceId],
     );
-    const first = rows[0] ?? {};
-    const open = rows.filter((row) => row['id'] !== null && row['id'] !== undefined);
+    const first = rows.find((row) => row['ctx_part'] === 'c') ?? {};
+    const open = rows.filter((row) => row['ctx_part'] === 'o');
     const windows = (Array.isArray(first['ctx_windows']) ? (first['ctx_windows'] as unknown[]) : []).map((w) => {
       const [startsAt, endsAt, serviceIds] = Array.isArray(w) ? (w as unknown[]) : [];
       return {
@@ -387,19 +396,6 @@ export class IncidentStore {
     };
   }
 
-  /** Whether the environment exists, is archived, and is one of the service (any row of service_envs, a disabled one too). */
-  async envPlace(envId: string, serviceId: string): Promise<EnvPlace> {
-    const rows = await this.#query(
-      `SELECT e.archived_at,
-              EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = e.org_id AND se.service_id = $3 AND se.env_id = e.id) AS in_service
-         FROM environments e WHERE e.org_id = $1 AND e.id = $2`,
-      [this.#orgId, envId, serviceId],
-    );
-    const row = rows[0];
-    if (row === undefined) return { exists: false, archived: false, inService: false };
-    return { exists: true, archived: row['archived_at'] !== null, inService: row['in_service'] === true };
-  }
-
   async offlineAgents(agentIds: readonly string[]): Promise<Set<string>> {
     if (agentIds.length === 0) return new Set();
     const rows = await this.#query("SELECT id FROM agents WHERE org_id = $1 AND id = ANY ($2::uuid[]) AND status = 'offline'", [
@@ -427,16 +423,6 @@ export class IncidentStore {
        ON CONFLICT DO NOTHING`,
       [this.#orgId, checkId, envId, date(at), date(deadlineAt), JSON.stringify(expected)],
     );
-  }
-
-  /** Undecided rounds of the check in the environment, oldest first. */
-  async undecided(checkId: string, envId: string, limit: number): Promise<{ at: number; deadlineAt: number }[]> {
-    const rows = await this.#query(
-      `SELECT at, deadline_at FROM check_rounds WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND verdict IS NULL
-        ORDER BY at LIMIT $4`,
-      [this.#orgId, checkId, envId, limit],
-    );
-    return rows.map((row) => ({ at: ms(row['at']) ?? Number.NaN, deadlineAt: ms(row['deadline_at']) ?? Number.NaN }));
   }
 
   /** The rounds up to `at` (newest `limit`), oldest -> newest, with the results of those that are not decided. */
@@ -471,14 +457,6 @@ export class IncidentStore {
     return rows.map((row) => toRound(row, results.get(ms(row['at']) ?? Number.NaN) ?? []));
   }
 
-  async openIncidents(envId: string): Promise<Incident[]> {
-    const rows = await this.#query(
-      `SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND env_id = $2 AND status <> 'resolved' ORDER BY started_at, id`,
-      [this.#orgId, envId],
-    );
-    return rows.map(toIncident);
-  }
-
   async incident(id: string): Promise<Incident | null> {
     const rows = await this.#query(`SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND id = $2`, [this.#orgId, id]);
     return rows[0] === undefined ? null : toIncident(rows[0]);
@@ -508,75 +486,17 @@ export class IncidentStore {
     return rows.map(toIncident);
   }
 
-  async alerts(checkId: string, incidentIds: readonly string[]): Promise<ExistingAlert[]> {
-    if (incidentIds.length === 0) return [];
-    const rows = await this.#query(
-      'SELECT incident_id, check_id, wake FROM incident_alerts WHERE org_id = $1 AND check_id = $2 AND incident_id = ANY ($3::uuid[])',
-      [this.#orgId, checkId, incidentIds],
-    );
-    return rows.map((row) => ({
-      incidentId: String(row['incident_id']),
-      checkId: String(row['check_id']),
-      wake: row['wake'] as ExistingAlert['wake'],
-    }));
-  }
-
-  /** Confirmed edges only (a traffic edge counts after a person confirmed it, Q-39). */
-  async dependsOn(): Promise<Map<string, string[]>> {
-    const rows = await this.#query(
-      'SELECT service_id, depends_on_id FROM service_deps WHERE org_id = $1 AND confirmed_at IS NOT NULL ORDER BY service_id, depends_on_id',
-      [this.#orgId],
-    );
-    const graph = new Map<string, string[]>();
-    for (const row of rows) {
-      const from = String(row['service_id']);
-      graph.set(from, [...(graph.get(from) ?? []), String(row['depends_on_id'])]);
-    }
-    return graph;
-  }
-
   /**
    * Windows that suppress alerts and have not ended. A repeating window (`repeat`) is matched by its stored occurrence only: the format
    * of a repeat rule is not fixed by the spec, so no further occurrence is expanded here.
    */
   async windows(at: number): Promise<MaintenanceWindow[]> {
-    const rows = await this.#query(
-      `SELECT starts_at, ends_at, service_ids FROM maintenance_windows
-        WHERE org_id = $1 AND suppress_alerts AND ends_at > $2 ORDER BY starts_at LIMIT 1000`,
-      [this.#orgId, date(at)],
-    );
+    const rows = await this.#query(windowsSql('$2'), [this.#orgId, date(at)]);
     return rows.map((row) => ({
       startsAt: ms(row['starts_at']) ?? Number.NaN,
       endsAt: ms(row['ends_at']) ?? Number.NaN,
       serviceIds: strings(row['service_ids']),
       suppressAlerts: true,
-    }));
-  }
-
-  /**
-   * Owners and admins of the company who may see the environment of the incident (unlimited, or the environment in their scope),
-   * owners first: the targets of the copy of an incident without a policy (Q-40).
-   */
-  async admins(envId: string): Promise<string[]> {
-    const rows = await this.#query(
-      `SELECT user_id FROM memberships
-        WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR $2::uuid = ANY (env_scope))
-        ORDER BY role = 'owner' DESC, user_id LIMIT 100`,
-      [this.#orgId, envId],
-    );
-    return rows.map((row) => String(row['user_id']));
-  }
-
-  async bindings(): Promise<BindingRow[]> {
-    const rows = await this.#query('SELECT policy_id, service_id, check_kind, severity FROM policy_bindings WHERE org_id = $1', [
-      this.#orgId,
-    ]);
-    const orNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-    return rows.map((row) => ({
-      policyId: String(row['policy_id']),
-      serviceId: orNull(row['service_id']),
-      checkKind: orNull(row['check_kind']),
-      severity: orNull(row['severity']),
     }));
   }
 
@@ -759,57 +679,6 @@ export class IncidentStore {
       ((row['kind'] === 'check' && row['root_check_id'] === fed.checkId) || (alert.checkId === fed.checkId && alert.incidentId === row['id']));
     const found = rows.filter((row) => row['created'] !== true || feeds(row));
     return { number: Number(created?.['number']), fed: found.map(toIncident).sort(byId) };
-  }
-
-  /**
-   * Inserts a new incident. Openings of one company are serialised by FOR NO KEY UPDATE on its row, so the next number cannot be taken
-   * twice; it does not conflict with the KEY SHARE of foreign-key inserts. The unique index one_open_per_check is the precondition of
-   * the opening (a violation is a conflict).
-   */
-  async insertIncident(n: NewIncident): Promise<number> {
-    await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
-    const i = n.incident;
-    const t = (v: number | null): Date | null => (v === null ? null : date(v));
-    const rows = await this.#query(
-      `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, agent_id, severity, status, title,
-         started_at, acked_at, acked_by, resolved_at, escalated, escalation_level, escalation_plan_base, last_notified_at, last_step_at,
-         last_alert_at, policy_id, escalate_at, escalation_waits, maintenance, grouped_into, opened_round_at, closed_round_at,
-         escalation_policy_snapshot)
-       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-         $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::jsonb)
-       RETURNING number`,
-      [
-        this.#orgId,
-        i.id,
-        i.kind,
-        i.envId,
-        i.rootCheckId,
-        i.rootServiceId,
-        i.agentId,
-        i.severity,
-        i.status,
-        n.title,
-        date(i.startedAt),
-        t(i.ackedAt),
-        i.ackedBy,
-        t(i.resolvedAt),
-        i.escalated,
-        i.escalationLevel,
-        i.planBase,
-        t(i.lastNotifiedAt),
-        t(i.lastStepAt),
-        t(i.lastAlertAt),
-        n.policy.policyId,
-        t(i.escalateAt),
-        i.escalationWaits,
-        i.maintenance,
-        i.groupedInto,
-        t(i.openedRoundAt),
-        t(i.closedRoundAt),
-        JSON.stringify(n.policy.snapshot),
-      ],
-    );
-    return Number(rows[0]?.['number']);
   }
 
   /** The conditional UPDATE of one change and its events. */

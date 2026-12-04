@@ -21,7 +21,7 @@ import type { AppDatabase } from '@dozor/database/client';
 import type { NewResult } from '@dozor/database/models/ops';
 import { asConflict, retryOnConflict } from '../incidents/conflict.ts';
 import { IncidentEngine } from '../incidents/engine.ts';
-import { lockForResult, RESULT_LOOKBACK_MS, type RoundToCreate, storeResultOnce } from '../incidents/store.ts';
+import { lockForResult, RESULT_LOOKBACK_MS, type RoundToCreate, type StoredResult, storeResultOnce } from '../incidents/store.ts';
 import type { RunJob } from '../jobs/job.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
@@ -102,7 +102,14 @@ export class ResultWriter {
             engine.failed = true;
             throw error;
           }
-          const stored = await storeResultOnce(query, job.orgId, row, new Date(job.slotAt - RESULT_LOOKBACK_MS), plan);
+          let stored: StoredResult;
+          try {
+            stored = await storeResultOnce(query, job.orgId, row, new Date(job.slotAt - RESULT_LOOKBACK_MS), plan);
+          } catch (error) {
+            // The statement also creates the round of the engine: its failure is reported as the engine's, as createRound's was.
+            engine.failed = plan !== null;
+            throw error;
+          }
           if (!stored.inserted) return 'duplicate';
           try {
             await this.#engine?.afterStored(

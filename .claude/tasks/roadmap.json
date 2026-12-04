@@ -3010,7 +3010,7 @@
         "apps/api/src/modules/admin/**",
         "apps/api/src/modules/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "separate operator role",
         "suspicious sign-ups flagged",
@@ -3020,8 +3020,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:08.649Z"
     },
     {
       "id": "T-087",
@@ -5985,7 +5985,7 @@
       "claimedAt": "2026-12-04T16:24:06.339Z"
     },
     {
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-166",
       "title": "API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032)",
@@ -6014,7 +6014,9 @@
         "saving a check that references secrets takes the referenced secret rows FOR SHARE (conflicts with the secrets PATCH NO KEY UPDATE), so a rename or retype cannot race a new reference (T-033 review C)",
         "handlers of objects routes call viewScope; per-environment results are filtered by objectView().envIds; tests for limited members",
         "GET /checks/not-running (Q-62) is built here (moved from T-032 by its review)"
-      ]
+      ],
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:08.147Z"
     },
     {
       "status": "TODO",
@@ -6371,7 +6373,7 @@
       "owns": [
         "packages/core/src/access/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only after the owner answers Q-58",
         "core tokenObjectView shows a single service to services:write within the token env scope",
@@ -6382,8 +6384,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:09.116Z"
     },
     {
       "id": "T-179",
@@ -6398,7 +6400,7 @@
       "owns": [
         "apps/api/src/modules/services/copy.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
@@ -6409,8 +6411,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:09.586Z"
     },
     {
       "id": "T-180",
@@ -6522,7 +6524,7 @@
         "apps/api/src/modules/services/overview.ts",
         "apps/api/src/modules/services/environments.controller.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "p95 from the 1h histogram is capped by latency_max of the same rows (fast services do not show ~95 ms)",
         "recent/state counts total minus no_data, a service whose last 24 h are all no_data is no_data",
@@ -6533,8 +6535,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:10.088Z"
     },
     {
       "id": "T-184",
@@ -6549,7 +6551,7 @@
       "owns": [
         "apps/web/src/features/incidents/Events.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "Events.tsx shows a ru/en text for reason environment_archived",
         "test"
@@ -6558,8 +6560,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T19:01:10.557Z"
     },
     {
       "id": "T-185",
@@ -6633,7 +6635,7 @@
         "apps/worker/src/amqp/broker.ts",
         "apps/worker/src/amqp/broker.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the heartbeat reaches the AMQP connection (URL query or supported option), a test proves the value passed to connect",
         "a connect timeout is set so an unreachable broker does not stall start/stop for the OS SYN timeout"
@@ -6642,8 +6644,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:01:11.110Z"
     },
     {
       "id": "T-188",

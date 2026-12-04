@@ -68,24 +68,108 @@ describe('sign-up', () => {
     await post('/api/v1/auth/signup', { email, password: PASSWORD });
     const code = await codeOf(email);
     expect((await post('/api/v1/auth/signup', { email, password: PASSWORD })).status).toBe(201);
-    expect((await post('/api/v1/auth/verify-email', { email, code })).status).toBe(200);
+    expect((await post('/api/v1/auth/verify-email', { email, code, password: PASSWORD })).status).toBe(200);
   });
+});
 
-  it('(3) a repeated sign-up never replaces the password of the pending one; it sends a new code', async () => {
+describe('pre-registration takeover (round 2, item 1)', () => {
+  const attacker = 'the attacker knows this one';
+  const victim = 'only the victim knows this';
+
+  it('the normal flow: sign-up, then verify with the password of the sign-up, gives a session and keeps the password', async () => {
     const email = newEmail();
     await post('/api/v1/auth/signup', { email, password: PASSWORD });
-    const first = await codeOf(email);
-    api.advance(61_000);
-    const before = api.mails.length;
-    await post('/api/v1/auth/signup', { email, password: 'a different long password' });
-    const second = await codeOf(email);
-    expect(api.mails.length).toBe(before + 1);
-    expect((await post('/api/v1/auth/verify-email', { email, code: second })).status).toBe(200);
-    if (first !== second) expect((await post('/api/v1/auth/verify-email', { email, code: first })).status).not.toBe(200);
-    expect((await post('/api/v1/auth/login', { email, password: 'a different long password' })).body.error?.code).toBe('invalid_credentials');
+    const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email), password: PASSWORD });
+    expect(verified.status).toBe(200);
+    expect(cookieOf(verified, 'dozor_session')).toBeDefined();
+    expect(api.mails.some((m) => m.to === email && m.kind === 'password_reset')).toBe(false);
     expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).status).toBe(200);
   });
 
+  it('verify without the password (or with another one) confirms, clears the stored password and mails a reset link', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const verified = await post('/api/v1/auth/verify-email', { email, code: await codeOf(email) });
+    expect(verified.status).toBe(200);
+    const reset = await waitForMail(api, email, 'password_reset');
+    expect(reset.kind === 'password_reset' ? reset.resetUrl : '').toContain('#token=');
+    expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).body.error?.code).toBe('invalid_credentials');
+  });
+
+  it('attacker first, then the victim with resend and verify: the password of the attacker never logs in', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: attacker });
+    api.advance(61_000);
+    const before = api.mails.length;
+    const again = await post('/api/v1/auth/signup', { email, password: victim });
+    expect(again.status).toBe(201);
+    expect(again.body).toEqual({ accepted: true });
+    await waitForMail(api, email, 'signup_existing');
+    // No new code went out with the second sign-up: only the "you already have an account" mail.
+    expect(api.mails.slice(before).map((m) => m.kind)).toEqual(['signup_existing']);
+    api.advance(61_000);
+    expect((await post('/api/v1/auth/verify-email/resend', { email })).status).toBe(202);
+    const code = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'verify_code');
+    if (code?.kind !== 'verify_code') throw new Error('no code');
+    expect((await post('/api/v1/auth/verify-email', { email, code: code.code, password: victim })).status).toBe(200);
+    expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
+    const link = await waitForMail(api, email, 'password_reset');
+    if (link.kind !== 'password_reset') throw new Error('kind');
+    expect((await post('/api/v1/auth/password/reset', { token: link.token, password: victim })).status).toBe(204);
+    expect((await post('/api/v1/auth/login', { email, password: victim })).status).toBe(200);
+    expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
+  });
+
+  it('attacker first, then the victim with the reset link: the password of the attacker never logs in', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: attacker });
+    const attackerCode = await codeOf(email);
+    api.advance(61_000);
+    await post('/api/v1/auth/signup', { email, password: victim });
+    const notice = await waitForMail(api, email, 'signup_existing');
+    expect(notice.kind).toBe('signup_existing');
+    api.advance(61_000);
+    await post('/api/v1/auth/password/forgot', { email });
+    const link = await waitForMail(api, email, 'password_reset');
+    if (link.kind !== 'password_reset') throw new Error('kind');
+    expect((await post('/api/v1/auth/password/reset', { token: link.token, password: victim })).status).toBe(204);
+    expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
+    expect((await post('/api/v1/auth/login', { email, password: victim })).status).toBe(200);
+    expect((await post('/api/v1/auth/verify-email', { email, code: attackerCode, password: attacker })).body.error?.code).toBe('invalid_code');
+  });
+
+  it('victim first, attacker second: the password of the victim works, the one of the attacker does not', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: victim });
+    const code = await codeOf(email);
+    api.advance(61_000);
+    await post('/api/v1/auth/signup', { email, password: attacker });
+    await waitForMail(api, email, 'signup_existing');
+    // The second sign-up made no new code: the first one still works.
+    expect([...api.mails].reverse().find((m) => m.to === email && m.kind === 'verify_code')).toMatchObject({ code });
+    expect((await post('/api/v1/auth/verify-email', { email, code, password: victim })).status).toBe(200);
+    expect((await post('/api/v1/auth/login', { email, password: victim })).status).toBe(200);
+    expect((await post('/api/v1/auth/login', { email, password: attacker })).body.error?.code).toBe('invalid_credentials');
+  });
+
+  it('verify-email answers alike for unknown, unconfirmed and confirmed addresses over 7 tries (round 2, item 2)', async () => {
+    const unconfirmed = newEmail();
+    await post('/api/v1/auth/signup', { email: unconfirmed, password: PASSWORD });
+    const code = await codeOf(unconfirmed);
+    const { email: confirmed } = await signedUp(api);
+    const tries = async (email: string) => {
+      const out: unknown[] = [];
+      for (let i = 0; i < 7; i += 1) out.push((await post('/api/v1/auth/verify-email', { email, code: otherThan(code) })).body.error);
+      return out;
+    };
+    const a = await tries(newEmail());
+    expect(a.map((e) => (e as { code: string }).code)).toEqual(['invalid_code', 'invalid_code', 'invalid_code', 'invalid_code', 'invalid_code', 'account_locked', 'account_locked']);
+    expect(await tries(unconfirmed)).toEqual(a);
+    expect(await tries(confirmed)).toEqual(a);
+  });
+});
+
+describe('email codes', () => {
   it('(2b) email code tries count per person across codes: 5 wrong, then even the right new code is locked out', async () => {
     const email = newEmail();
     await post('/api/v1/auth/signup', { email, password: PASSWORD });

@@ -27,8 +27,21 @@ address rate limit of the foundation and the lock above keep that short. Raise `
 
 A password reset or change, and an OAuth identity that takes over an unconfirmed account, end every reset link, email code and MFA
 ticket of the person (`voidPendingProofs`). The OAuth takeover also clears the password of the unconfirmed sign-up and ends its
-sessions (pre-hijack). A repeated sign-up never replaces the password of a pending one; it sends a new code (within the 60 s pause:
-nothing). Reset links carry the token in the fragment (`/reset-password#token=...`, web T-164).
+sessions (pre-hijack). Reset links carry the token in the fragment (`/reset-password#token=...`, web T-164).
+
+## Pre-registration (sign-up by someone who is not the mailbox owner)
+
+- A sign-up for an address that has an account, confirmed or not, changes nothing: no code, no password. The mailbox gets
+  `signup_existing` with the reset link; the answer is the same 201 as for a new address. A reset proves the mailbox, sets the
+  password and confirms the address.
+- A code proves the mailbox, not who chose the stored password (whoever typed the address first). verify-email therefore keeps the
+  stored password only when the request carries it (`password`, optional in `VerifyEmailRequest`; the web sends the one of its sign-up
+  form, T-164). Without it, or with another one, the address is confirmed and the mailbox owner gets a session, but the stored password
+  is cleared, every link, code, ticket and session ends, and a reset link is mailed (set your password). The answer is the usual
+  session, so the contract response does not change.
+- Until the web sends the password, every confirmation takes the second way: the person is signed in and sets a password with the link.
+- Every wrong verify-email try counts per process for every address (`<email key>:verify-email`), on top of the per-person count in
+  the database: unknown, unconfirmed and confirmed addresses answer alike (5 x invalid_code, then account_locked).
 
 ## Refresh tokens
 

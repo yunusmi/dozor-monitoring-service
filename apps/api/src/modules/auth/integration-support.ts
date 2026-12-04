@@ -157,7 +157,7 @@ export async function signedUp(api: TestAuthApi, email = newEmail()): Promise<{ 
   if (signup.status !== 201) throw new Error(`signup ${signup.status}`);
   const mail = await waitForMail(api, email, 'verify_code');
   if (mail.kind !== 'verify_code') throw new Error('no code');
-  const verified = await call(api, '/api/v1/auth/verify-email', { method: 'POST', body: { email, code: mail.code } });
+  const verified = await call(api, '/api/v1/auth/verify-email', { method: 'POST', body: { email, code: mail.code, password: PASSWORD } });
   const cookie = cookieOf(verified, 'dozor_session');
   if (verified.status !== 200 || cookie === undefined) throw new Error(`verify ${verified.status}`);
   return { email, cookie, userId: String((verified.body['user'] as { id: string }).id) };

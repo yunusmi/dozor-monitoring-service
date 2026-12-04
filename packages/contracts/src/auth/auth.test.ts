@@ -23,6 +23,13 @@ describe('auth requests', () => {
     expect(mk('1234567')).toBe(false);
     expect(mk('12345a')).toBe(false);
   });
+  it('email confirmation may carry the password of the sign-up (T-030 security review), nothing else', () => {
+    const ok = (body: Record<string, unknown>) => VerifyEmailRequest.safeParse({ email: 'a@b.co', code: '123456', ...body }).success;
+    expect(ok({})).toBe(true);
+    expect(ok({ password: 'correct horse battery staple' })).toBe(true);
+    expect(ok({ password: '' })).toBe(false);
+    expect(ok({ remember: true })).toBe(false);
+  });
   it('second factor: a code or a backup code, not both and not neither', () => {
     const ticket = 'ticket-from-login';
     expect(MfaRequest.safeParse({ ticket, code: '123456' }).success).toBe(true);

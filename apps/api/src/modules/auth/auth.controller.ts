@@ -102,16 +102,14 @@ export class AuthController {
       const { models, transaction } = scope;
       const user = await models.User.findOne({ where: { id: existing }, attributes: ['id', 'email', 'locale', 'emailVerifiedAt'], transaction });
       if (user === null) throw new ApiError('internal', 'the account disappeared');
-      // A sign-up that was never confirmed keeps its password (never overwritten: T-030 security review); the code is sent again (a
-      // new one, the old one stops). Someone who forgot the password of that sign-up uses "forgot password".
-      const code = user.emailVerifiedAt === null && mailAllowed ? await this.#newEmailCode(scope, user.email, now) : null;
+      // Taken, confirmed or not: nothing of the account changes (no code, no password; T-030 security review round 2). The mailbox
+      // gets the "you already have an account" mail with the reset link: a reset proves the mailbox, sets the password and confirms.
       await ctx.audit.recordIn(scope, { action: 'auth.signup', objectType: 'user', objectId: existing, after: { attempt: user.emailVerifiedAt === null ? 'unconfirmed_address' : 'taken_address' } });
-      return { to: user.email, locale: user.locale, code, confirmed: user.emailVerifiedAt !== null };
+      return { to: user.email, locale: user.locale };
     });
     if (mailAllowed) {
-      const { to, locale, code, confirmed } = outcome;
-      if (code !== null) afterSuccess(response, () => this.mail.send({ kind: 'verify_code', to, locale, code }));
-      else if (confirmed) afterSuccess(response, () => this.mail.send({ kind: 'signup_existing', to, locale, resetUrl: this.#link('/forgot-password') }));
+      const { to, locale } = outcome;
+      afterSuccess(response, () => this.mail.send({ kind: 'signup_existing', to, locale, resetUrl: this.#link('/forgot-password') }));
     }
     return { accepted: true };
   }
@@ -143,15 +141,17 @@ export class AuthController {
     const scopes = scopesOf(ctx);
     const now = ctx.now;
     const { email, code } = ctx.body;
-    const userId = await findUserIdByEmail(scopes, email);
-    if (userId === null) {
-      // The same 5 tries for an address without an account (per process), so a lock tells nothing about an account.
-      const key = `${emailKey(email)}:verify-email`;
-      const lock = this.throttle.lockedFor(key, now.getTime());
-      if (lock > 0) throw lockedError(lock);
+    // Every wrong try of every address is counted here too (per process): unknown, unconfirmed and confirmed addresses give the same
+    // answers, invalid_code five times and then account_locked (no enumeration, T-030 security review round 2).
+    const key = `${emailKey(email)}:verify-email`;
+    const lock = this.throttle.lockedFor(key, now.getTime());
+    if (lock > 0) throw lockedError(lock);
+    const wrongTry = (): ApiError => {
       this.throttle.fail(key, now.getTime());
-      throw invalidCode();
-    }
+      return invalidCode();
+    };
+    const userId = await findUserIdByEmail(scopes, email);
+    if (userId === null) throw wrongTry();
     // Counted before the check, per person across codes (a new code gives no new tries).
     const reserved = await this.attempts.reserveEmailCode(userId);
     if (!reserved.ok) throw lockedError(reserved.lockedMs);
@@ -167,16 +167,40 @@ export class AuthController {
       if (now >= row.expiresAt) return { kind: 'expired' as const };
       const [used] = await models.EmailCode.update({ consumedAt: now }, { where: { id: row.id, userId, consumedAt: null }, transaction });
       if (used !== 1) return { kind: 'invalid' as const };
+      // The code proves the mailbox, not who chose the stored password (whoever typed the address first). It stays only when this
+      // request carries it; otherwise it is cleared, with every link, code and ticket, and a reset link goes to the mailbox.
+      const credentials = await models.UserCredential.findOne({ where: { userId }, attributes: ['passwordHash'], transaction });
+      const given = ctx.body.password;
+      const kept = given !== undefined && credentials?.passwordHash != null && (await verifyPassword(this.hasher, credentials.passwordHash, given)).ok;
       await models.User.update({ emailVerifiedAt: now }, { where: { id: userId, emailVerifiedAt: null }, transaction });
+      let resetToken: string | null = null;
+      if (!kept) {
+        await models.UserCredential.update({ passwordHash: null, passwordChangedAt: now, failedPasswordAttempts: 0, passwordLockedUntil: null }, { where: { userId }, transaction });
+        await voidPendingProofs(scope, now);
+        await this.sessions.revokeAll(scope, now, null);
+        const token = issueToken('passwordReset');
+        await models.PasswordResetToken.create({ userId, tokenHash: token.hash, expiresAt: after(now, AUTH_LIMITS.passwordResetMs) }, { transaction });
+        resetToken = token.token.expose();
+      }
       const started = await this.sessions.start(scope, sessionInput(request, userId, false, now));
-      await ctx.audit.recordIn(scope, { action: 'auth.verifyEmail', objectType: 'user', objectId: userId, after: { email_verified: true, session_id: started.sessionId } });
-      return { kind: 'ok' as const, started, user: await sessionUser(scope, userId) };
+      await ctx.audit.recordIn(scope, { action: 'auth.verifyEmail', objectType: 'user', objectId: userId, after: { email_verified: true, session_id: started.sessionId, password_kept: kept } });
+      const contact = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale'], transaction });
+      const reset = resetToken === null || contact === null ? null : { to: contact.email, locale: contact.locale, token: resetToken };
+      return { kind: 'ok' as const, started, user: await sessionUser(scope, userId), reset };
     });
     if (outcome.kind === 'wrong') {
       await this.attempts.emailCodeFailed(userId, outcome.codeId, now);
-      throw invalidCode();
-    }    if (outcome.kind === 'expired') throw new ApiError('code_expired', 'the code has expired, ask for a new one', { field: 'body.code' });
-    if (outcome.kind === 'invalid') throw invalidCode();
+      throw wrongTry();
+    }
+    if (outcome.kind === 'expired') throw new ApiError('code_expired', 'the code has expired, ask for a new one', { field: 'body.code' });
+    if (outcome.kind === 'invalid') throw wrongTry();
+    this.throttle.succeed(key);
+    const reset = outcome.reset;
+    if (reset !== null) {
+      // "Set your password": the session of the mailbox owner, and the link to choose a password.
+      const resetUrl = this.#link(`/reset-password#token=${encodeURIComponent(reset.token)}`);
+      afterSuccess(response, () => this.mail.send({ kind: 'password_reset', to: reset.to, locale: reset.locale, resetUrl, token: reset.token }));
+    }
     return deliverSession(response, this.settings, outcome.started, outcome.user);
   }
 

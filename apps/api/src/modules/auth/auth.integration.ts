@@ -44,7 +44,7 @@ describe('sign-up and email code', () => {
     expect(early.body.error?.code).toBe('email_not_verified');
     const wrong = await post('/api/v1/auth/verify-email', { email, code: mail.code === '000000' ? '111111' : '000000' });
     expect(wrong.body.error?.code).toBe('invalid_code');
-    const verified = await post('/api/v1/auth/verify-email', { email, code: mail.code });
+    const verified = await post('/api/v1/auth/verify-email', { email, code: mail.code, password: PASSWORD });
     expect(verified.status).toBe(200);
     expect(verified.body['tokens']).toBeUndefined();
     const set = verified.cookies.find((c) => c.startsWith('dozor_session='));

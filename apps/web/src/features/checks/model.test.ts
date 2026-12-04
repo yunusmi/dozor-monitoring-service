@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest';
+import { CHECK_KINDS, type CheckKind } from './contract';
+import { FAKE_SERVICE } from './fake';
+import { build, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, type Draft } from './model';
+
+const ctx = { nowMs: Date.UTC(2026, 11, 4, 12), timezone: 'Europe/Moscow' };
+const draftOf = (kind: CheckKind, values: Record<string, string> = {}, extra: Partial<Draft> = {}): Draft => {
+  const base = newDraft(kind, FAKE_SERVICE, ctx, ['fra', 'hel']);
+  return { ...base, values: { ...base.values, ...values }, ...extra };
+};
+const errorsOf = (draft: Draft) => Object.keys(build(draft, FAKE_SERVICE, ctx).errors);
+
+/** What a person has to type for each kind to get a valid check (the rest has defaults). */
+const FILLED: Readonly<Record<CheckKind, Record<string, string>>> = {
+  http: { path: '/push-api/health' },
+  ssl: { host: 'gateway.padelapp.club' },
+  dns: { name: 'gateway.padelapp.club', resolver: '1.1.1.1', expect_cidr: '84.201.0.0/16' },
+  tcp: { host: 'smtp.padelapp.club', port: '587', banner: '220' },
+  postgres: { host: 'rc1a-pg.mdb.yandexcloud.net', port: '6432', db: 'padel', user: 'monitor_ro', password: 'pg-monitor-password', ca: 'yc-root-ca' },
+  redis: { host: 'redis.internal', username: 'monitor', password: 'redis-password', tls: '1', min_hit_rate: '80', max_mem_pct: '90' },
+  rabbitmq: { mgmt_url: 'http://rabbit.internal:15672', auth: 'rabbitmq-admin' },
+  kafka: { brokers: 'kafka-1:9092, kafka-2:9092', sasl: 'scram-sha-512', auth: 'kafka-mon', groups: 'events-*', min_brokers: '2' },
+  k8s: { api_url: 'https://k8s.internal:6443', token: 'k8s-token', namespace: 'prod', selector: 'app.kubernetes.io/part-of=padel' },
+  node: { url: 'http://10.0.0.5:9100' },
+  heartbeat: { cron: '*/5 * * * *' },
+};
+
+describe('every kind of the contract', () => {
+  it.each(CHECK_KINDS)('%s: a filled form is a valid body and a valid test body', (kind) => {
+    const built = build(draftOf(kind, FILLED[kind]), FAKE_SERVICE, ctx);
+    expect(built.errors).toEqual({});
+    expect(built.body?.kind).toBe(kind);
+    const test = testBody(built.body!, FAKE_SERVICE.envs[0]!.envId, 'fra');
+    expect(test).not.toBeNull();
+  });
+
+  it.each(CHECK_KINDS.filter((k) => k !== 'heartbeat' && k !== 'http' && k !== 'node'))('%s: an empty form says which fields are required', (kind) => {
+    expect(build(draftOf(kind), FAKE_SERVICE, ctx).body).toBeNull();
+  });
+
+  it('http: the draft that is empty apart from the defaults is invalid only by what is wrong (the path "/" is fine)', () => {
+    expect(build(draftOf('http'), FAKE_SERVICE, ctx).body).not.toBeNull();
+  });
+
+  it('a heartbeat has no interval, timeout or locations in its body', () => {
+    const body = build(draftOf('heartbeat', FILLED.heartbeat, { runFrom: [] }), FAKE_SERVICE, ctx).body!;
+    expect(body).not.toHaveProperty('interval_s');
+    expect(body).not.toHaveProperty('run_from');
+    expect(body.config).toMatchObject({ cron: '*/5 * * * *', tz: 'Europe/Moscow', grace_min: 15 });
+  });
+});
+
+describe('http', () => {
+  it.each(['health', '', 'ftp://x', 'x/y'])('refuses a path that does not start with "/": %j', (path) => {
+    expect(errorsOf(draftOf('http', { path }))).toContain('path');
+  });
+  it('refuses "//host", a backslash and whitespace in the path', () => {
+    for (const path of ['//evil', '/a b', '/a\\b', '/a#b']) expect(errorsOf(draftOf('http', { path }))).toContain('path');
+  });
+  it('status takes a code, a class and a list; anything else is refused', () => {
+    const body = (status: string) => build(draftOf('http', { status }), FAKE_SERVICE, ctx).body?.config['expect'];
+    expect(body('204')).toEqual({ status: 204 });
+    expect(body('2xx')).toEqual({ status: '2xx' });
+    expect(body('200, 204')).toEqual({ status: [200, 204] });
+    for (const bad of ['', 'ok', '99', '600', '7xx']) expect(errorsOf(draftOf('http', { status: bad }))).toContain('status');
+  });
+  it('a JSON condition needs a path that parses; the value is optional', () => {
+    expect(errorsOf(draftOf('http', { jsonOn: '1', jsonPath: '' }))).toContain('jsonPath');
+    expect(errorsOf(draftOf('http', { jsonOn: '1', jsonPath: '$.[' }))).toContain('jsonPath');
+    expect(build(draftOf('http', { jsonOn: '1', jsonPath: '$.status', jsonEquals: 'ok' }), FAKE_SERVICE, ctx).body?.config['expect']).toEqual({ status: 200, json_path: '$.status', equals: 'ok' });
+  });
+  it('a header that would be a credential only takes a secret', () => {
+    const row = { id: 'h1', name: 'Authorization', mode: 'literal' as const, value: 'Bearer abc', secret: '', prefix: '' };
+    expect(errorsOf(draftOf('http', {}, { headers: [row] }))).toContain('header:h1');
+    const ok = { ...row, mode: 'secret' as const, secret: 'gateway-health-token', prefix: 'Bearer ' };
+    expect(build(draftOf('http', {}, { headers: [ok] }), FAKE_SERVICE, ctx).body?.config['headers']).toEqual([{ k: 'Authorization', secret: 'gateway-health-token', prefix: 'Bearer ' }]);
+  });
+});
+
+describe('common settings', () => {
+  it('interval below 30 s, above a day or not a number is refused (rule of core)', () => {
+    for (const interval of ['29', '86401', '1.5', 'abc', '']) expect(errorsOf(draftOf('http', { interval }))).toContain('interval');
+    expect(errorsOf(draftOf('http', { interval: '30' }))).not.toContain('interval');
+  });
+  it('timeout needs 1 to 600000 ms', () => {
+    for (const timeout of ['0', '600001', 'x']) expect(errorsOf(draftOf('http', { timeout }))).toContain('timeout');
+  });
+  it('needs a location and an environment', () => {
+    expect(errorsOf(draftOf('http', {}, { runFrom: [] }))).toContain('runFrom');
+    expect(errorsOf(draftOf('http', {}, { envIds: [] }))).toContain('envIds');
+  });
+  it('all environments of the service are sent as null, a part of them as a list', () => {
+    const all = FAKE_SERVICE.envs.map((e) => e.envId);
+    expect(build(draftOf('http'), FAKE_SERVICE, ctx).body?.['env_ids']).toBeNull();
+    expect(build(draftOf('http', {}, { envIds: [all[0]!] }), FAKE_SERVICE, ctx).body?.['env_ids']).toEqual([all[0]]);
+  });
+  it('min_locations never exceeds the chosen locations', () => {
+    expect(build(draftOf('http', {}, { runFrom: ['fra'] }), FAKE_SERVICE, ctx).body?.['min_locations']).toBe(1);
+    expect(build(draftOf('http'), FAKE_SERVICE, ctx).body?.['min_locations']).toBe(2);
+  });
+});
+
+describe('rules between fields', () => {
+  it('ssl: critical period not above the warning one', () => {
+    expect(errorsOf(draftOf('ssl', { ...FILLED.ssl, warn_days: '3', crit_days: '14' }))).toContain('crit_days');
+  });
+  it('redis: a user needs a password; kafka: min brokers within the list, critical lag not below warning', () => {
+    expect(errorsOf(draftOf('redis', { host: 'r', username: 'u' }))).toContain('password');
+    expect(errorsOf(draftOf('kafka', { ...FILLED.kafka, min_brokers: '3' }))).toContain('min_brokers');
+    expect(errorsOf(draftOf('kafka', { ...FILLED.kafka, max_lag: '5000', crit_lag: '100' }))).toContain('crit_lag');
+  });
+  it('kafka: a SASL mechanism needs its login secret', () => {
+    expect(errorsOf(draftOf('kafka', { ...FILLED.kafka, auth: '' }))).toContain('auth');
+    expect(build(draftOf('kafka', { ...FILLED.kafka, sasl: '', auth: '' }), FAKE_SERVICE, ctx).body).not.toBeNull();
+  });
+  it('node: thresholds keep the critical level stricter; cpu may have none', () => {
+    expect(errorsOf(draftOf('node', { ...FILLED.node, disk_w: '95', disk_c: '80' }))).toContain('disk_c');
+    const body = build(draftOf('node', { ...FILLED.node, cpu_c: '' }), FAKE_SERVICE, ctx).body;
+    expect(body?.config['cpu']).toEqual([90, null]);
+  });
+  it('dns: a CIDR only goes with A and AAAA and has to be of that family', () => {
+    expect(errorsOf(draftOf('dns', { ...FILLED.dns, type: 'A', expect_cidr: '2001:db8::/32' }))).toContain('expect_cidr');
+    expect(build(draftOf('dns', { ...FILLED.dns, type: 'MX', expect_cidr: 'junk' }), FAKE_SERVICE, ctx).body).not.toBeNull();
+  });
+  it('heartbeat: a schedule that never fires and an unknown zone are refused', () => {
+    expect(errorsOf(draftOf('heartbeat', { cron: '0 0 31 2 *' }))).toContain('cron');
+    expect(errorsOf(draftOf('heartbeat', { cron: '* * * * *', tz: 'Mars/Base' }))).toContain('tz');
+    expect(errorsOf(draftOf('heartbeat', { cron: '* *' }))).toContain('cron');
+  });
+  it('a secret is sent as a reference by name and never as a value', () => {
+    const body = build(draftOf('postgres', FILLED.postgres), FAKE_SERVICE, ctx).body!;
+    expect(body.config['password']).toEqual({ secret: 'pg-monitor-password' });
+    expect(body.config['ca']).toEqual({ secret: 'yc-root-ca' });
+  });
+});
+
+describe('booleans', () => {
+  it.each(CHECK_KINDS)('%s: every boolean switched off still gives a valid body', (kind) => {
+    const off = Object.fromEntries(SPECS[kind].fields.filter((f) => f.type === 'bool').map((f) => [f.id, '']));
+    const filled = { ...FILLED[kind], ...off };
+    // a secret that only a switched-on boolean shows (the CA) is not asked for when the switch is off
+    const built = build(draftOf(kind, filled), FAKE_SERVICE, ctx);
+    expect(built.errors).toEqual({});
+    expect(built.body).not.toBeNull();
+  });
+  it('postgres without SSL sends reject_unauthorized false (the contract requires it) and no CA', () => {
+    const body = build(draftOf('postgres', { ...FILLED.postgres, ssl: '' }), FAKE_SERVICE, ctx).body!;
+    expect(body.config).toMatchObject({ ssl: false, reject_unauthorized: false });
+    expect(body.config).not.toHaveProperty('ca');
+  });
+});
+
+describe('errors of fields that are not on the screen', () => {
+  it('a field of the contract that no control shows has no field of its own', () => {
+    const pg = draftOf('postgres', { ...FILLED.postgres, ssl: '' });
+    expect(fieldFromApi(pg, 'config.reject_unauthorized')).toBeNull();
+    expect(fieldFromApi(pg, 'min_locations')).toBeNull();
+    expect(fieldFromApi(pg, 'flap_n')).toBeNull();
+    expect(fieldFromApi({ ...pg, values: { ...pg.values, ssl: '1' } }, 'config.reject_unauthorized')).toBe('reject_unauthorized');
+    expect(fieldFromApi(pg, 'interval_s')).toBe('interval');
+    expect(fieldFromApi(draftOf('heartbeat', FILLED.heartbeat), 'interval_s')).toBeNull();
+    expect(fieldFromApi(draftOf('http'), 'config.expect.status')).toBe('status');
+    expect(fieldFromApi(draftOf('http'), undefined)).toBeNull();
+  });
+});
+
+describe('headers', () => {
+  it('a missing name is the error of the name, a missing secret the error of the value', () => {
+    const row = { id: 'h1', name: '', mode: 'secret' as const, value: '', secret: '', prefix: '' };
+    expect(errorsOf(draftOf('http', {}, { headers: [row] }))).toEqual(['header:h1:name']);
+    expect(errorsOf(draftOf('http', {}, { headers: [{ ...row, name: 'X-Token' }] }))).toEqual(['header:h1']);
+  });
+});
+
+describe('signature', () => {
+  it('changes with any edit, including the environment of the test, its address and the enabled environments', () => {
+    const d = draftOf('http');
+    const e1 = FAKE_SERVICE.envs[0]!.envId;
+    const s = signature(d, e1, 'fra', FAKE_SERVICE);
+    expect(signature(d, e1, 'fra', FAKE_SERVICE)).toBe(s);
+    expect(signature({ ...d, values: { ...d.values, path: '/x' } }, e1, 'fra', FAKE_SERVICE)).not.toBe(s);
+    expect(signature({ ...d, runFrom: ['fra'] }, e1, 'fra', FAKE_SERVICE)).not.toBe(s);
+    expect(signature(d, FAKE_SERVICE.envs[1]!.envId, 'fra', FAKE_SERVICE)).not.toBe(s);
+    const moved = { ...FAKE_SERVICE, envs: FAKE_SERVICE.envs.map((e, i) => (i === 0 ? { ...e, baseUrl: 'https://other.example' } : e)) };
+    expect(signature(d, e1, 'fra', moved)).not.toBe(s);
+    const off = { ...FAKE_SERVICE, envs: FAKE_SERVICE.envs.map((e, i) => (i === 1 ? { ...e, enabled: false } : e)) };
+    expect(signature(d, e1, 'fra', off)).not.toBe(s);
+    expect(initialValues('http', ctx)['path']).toBe('/');
+  });
+});

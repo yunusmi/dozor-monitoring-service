@@ -37,7 +37,7 @@
 | T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | ⚙️ CONFIGURED | review ACCEPT (a554dbc67018e0ef8) + minors 1-2 fixed in ddcc905; build/build tests 28/28, lint, typecheck, web build; merged c2edab5 |  |
 | T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | ⚙️ CONFIGURED | e |  |
 | T-109 | Lint for core: node:test calls as known-safe promises, Intl only in src/time, no ES2023 methods in product code (found during the T-019 review) | backend | T-019 | ⚙️ CONFIGURED | review round 2 ACCEPT (a93f6911a97937210, ad3da78); repo-wide lint 15/15; merged 590d9c3 |  |
-| T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | ⬜ TODO |  |  |
+| T-114 | Web: feature code gets contract types and toClient through app/api/contracts.ts and app/public (found during the T-042 review) | frontend | T-042 | 🟡 IN_PROGRESS |  |  |
 | T-115 | Web: session and environment switcher refresh after an environment is created, copied, renamed or deleted (found during the T-041 review) | frontend | T-041 | ⚙️ CONFIGURED | review ACCEPT (ac8f37fa9f30809c9): lint, typecheck, 879/880 twice with a different unrelated timing flake each run (T-133); merged eb4a4b2; major 1 and minors moved to T-132 |  |
 | T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | ⚙️ CONFIGURED | merged; on main core 1112 tests green, typecheck clean |  |
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a72edee34a7e63855, 050c921): lint, typecheck, 40/40 tests; merged c32d112 |  |
@@ -50,12 +50,12 @@
 | T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | ⚙️ CONFIGURED | review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged |  |
 | T-132 | Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review) | frontend | T-115 | 🔍 IN_REVIEW |  |  |
 | T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | 🟡 IN_PROGRESS |  |  |
-| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | 🔍 IN_REVIEW |  |  |
+| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | ⚙️ CONFIGURED | review ACCEPT (a781a1800d672a87e) + fixes c190d16; merged ffaa3be; core on main lint/typecheck OK, tests 1130/1130 |  |
 | T-135 | Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review) | frontend | T-081 | ⬜ TODO |  |  |
 | T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | ⬜ TODO |  |  |
 | T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⬜ TODO |  |  |
 | T-138 | Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests) | frontend | T-115, T-117 | 🟡 IN_PROGRESS |  |  |
-| T-139 | core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review) | backend | T-128 | 🟡 IN_PROGRESS |  |  |
+| T-139 | core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review) | backend | T-128 | 🔍 IN_REVIEW |  |  |
 | T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation

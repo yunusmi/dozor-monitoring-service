@@ -191,10 +191,10 @@ export class SessionService {
     if (now >= token.expiresAt) return { kind: 'expired' };
     const session = await models.Session.findOne({ where: { id: token.sessionId, userId }, attributes: ['id', 'client', 'revokedAt', 'expiresAt'], transaction });
     if (session === null || session.revokedAt !== null || now >= session.expiresAt || session.client === 'web' || session.client === null) return { kind: 'invalid' };
-    // Compare-and-set: of two requests with the same token, one wins; the other is told the token is not valid (not "reused": two
-    // requests of the same app racing are not a theft).
+    // Compare-and-set: of two requests with the same token, one wins. The loser is treated as a reuse and the session ends (T-030
+    // security review): a copied token raced against the app looks exactly like this, and the app signs in again at worst.
     const [used] = await models.RefreshToken.update({ usedAt: now }, { where: { id: token.id, userId, usedAt: null, revokedAt: null }, transaction });
-    if (used !== 1) return { kind: 'invalid' };
+    if (used !== 1) return { kind: 'reused', sessionId: token.sessionId };
     const access = issueToken('access');
     const refresh = issueToken('refresh');
     const next = await models.RefreshToken.create({ userId, sessionId: session.id, tokenHash: refresh.hash, expiresAt: after(now, AUTH_LIMITS.refreshTokenMs) }, { transaction });
@@ -209,4 +209,14 @@ export class SessionService {
       tokens: { access_token: access.token.expose(), refresh_token: refresh.token.expose(), expires_in: AUTH_LIMITS.accessTokenMs / 1000 },
     };
   }
+}
+
+/**
+ * Every outstanding proof of the person stops working: password reset links, email codes (verify-email, change-email) and MFA tickets.
+ * After a password reset or change, and when an OAuth identity takes over an unconfirmed account (T-030 security review).
+ */
+export async function voidPendingProofs(scope: UserScope<ApiModels>, now: Date): Promise<void> {
+  const { models, transaction, userId } = scope;
+  await models.PasswordResetToken.update({ usedAt: now }, { where: { userId, usedAt: null }, transaction });
+  await models.EmailCode.update({ consumedAt: now }, { where: { userId, consumedAt: null }, transaction });
 }

@@ -1,0 +1,208 @@
+// The findings of the T-030 security review, each with a test that fails without its fix (real database of a slot,
+// test/vitest.integration.config.ts of the API).
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { appDatabase } from '../../../test/support.ts';
+import type { ApiDatabase } from '../../app/index.ts';
+import { call, cookieOf, newEmail, PASSWORD, signedUp, startAuthApi, type TestAuthApi, totpAt, waitForMail } from './integration-support.ts';
+
+let database: ApiDatabase;
+let api: TestAuthApi;
+
+beforeAll(async () => {
+  database = appDatabase();
+  api = await startAuthApi(database);
+});
+
+afterAll(async () => {
+  await api.close();
+  await database.close();
+});
+
+const post = (path: string, body: unknown, extra: Parameters<typeof call>[2] = {}) => call(api, path, { method: 'POST', body, ...extra });
+
+async function codeOf(email: string): Promise<string> {
+  const mail = await waitForMail(api, email, 'verify_code');
+  if (mail.kind !== 'verify_code') throw new Error('kind');
+  return mail.code;
+}
+
+const otherThan = (code: string): string => (code === '000000' ? '111111' : '000000');
+
+async function mfaUser(): Promise<{ email: string; cookie: string; userId: string; secret: string; codes: string[] }> {
+  const user = await signedUp(api);
+  const secret = String((await post('/api/v1/me/mfa/setup', undefined, { cookie: user.cookie })).body['secret']);
+  const enable = await post('/api/v1/me/mfa/enable', { code: totpAt(secret, api.now()) }, { cookie: user.cookie });
+  if (enable.status !== 200) throw new Error(`enable ${enable.status}`);
+  return { ...user, secret, codes: enable.body['backup_codes'] as string[] };
+}
+
+/** A 6-digit code that is none of the TOTP codes the server accepts now. */
+function wrongTotp(secret: string): string {
+  const live = new Set([-30_000, 0, 30_000].map((d) => totpAt(secret, api.now() + d)));
+  for (const candidate of ['000000', '111111', '222222', '333333']) if (!live.has(candidate)) return candidate;
+  throw new Error('no wrong code');
+}
+
+async function oauthWith(email: string, subject: string) {
+  const start = await call(api, '/api/v1/auth/oauth/github', { site: 'none' });
+  const cookie = start.cookies[0]?.split(';')[0] ?? '';
+  const state = new URL(start.headers.get('location') ?? '').searchParams.get('state') ?? '';
+  api.identity = { subject, email, emailVerified: true, name: null };
+  return post('/api/v1/auth/oauth/github/callback', { code: 'good', state }, { cookie });
+}
+
+describe('sign-up', () => {
+  it('(1) an OAuth identity takes over an unconfirmed account: the password, the code and the sessions of that sign-up die', async () => {
+    const email = newEmail();
+    const attackerPassword = 'the attacker knows this one';
+    expect((await post('/api/v1/auth/signup', { email, password: attackerPassword })).status).toBe(201);
+    const attackerCode = await codeOf(email);
+    const victim = await oauthWith(email, `gh-victim-${email}`);
+    expect(victim.status).toBe(200);
+    expect((await post('/api/v1/auth/login', { email, password: attackerPassword })).body.error?.code).toBe('invalid_credentials');
+    expect((await post('/api/v1/auth/verify-email', { email, code: attackerCode })).body.error?.code).toBe('invalid_code');
+  });
+
+  it('(2a) within the pause no new code is made: the code that was mailed keeps working', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const code = await codeOf(email);
+    expect((await post('/api/v1/auth/signup', { email, password: PASSWORD })).status).toBe(201);
+    expect((await post('/api/v1/auth/verify-email', { email, code })).status).toBe(200);
+  });
+
+  it('(3) a repeated sign-up never replaces the password of the pending one; it sends a new code', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const first = await codeOf(email);
+    api.advance(61_000);
+    const before = api.mails.length;
+    await post('/api/v1/auth/signup', { email, password: 'a different long password' });
+    const second = await codeOf(email);
+    expect(api.mails.length).toBe(before + 1);
+    expect((await post('/api/v1/auth/verify-email', { email, code: second })).status).toBe(200);
+    if (first !== second) expect((await post('/api/v1/auth/verify-email', { email, code: first })).status).not.toBe(200);
+    expect((await post('/api/v1/auth/login', { email, password: 'a different long password' })).body.error?.code).toBe('invalid_credentials');
+    expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).status).toBe(200);
+  });
+
+  it('(2b) email code tries count per person across codes: 5 wrong, then even the right new code is locked out', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const first = await codeOf(email);
+    for (let i = 0; i < 3; i += 1) expect((await post('/api/v1/auth/verify-email', { email, code: otherThan(first) })).body.error?.code).toBe('invalid_code');
+    api.advance(61_000);
+    expect((await post('/api/v1/auth/verify-email/resend', { email })).status).toBe(202);
+    const second = await codeOf(email);
+    expect(second === first ? 'same' : 'new').toBe('new');
+    for (let i = 0; i < 2; i += 1) expect((await post('/api/v1/auth/verify-email', { email, code: otherThan(second) })).body.error?.code).toBe('invalid_code');
+    const locked = await post('/api/v1/auth/verify-email', { email, code: second });
+    expect(locked.status).toBe(423);
+    expect(locked.body.error?.code).toBe('account_locked');
+    // An address without an account answers the same way after 5 tries.
+    const unknown = newEmail();
+    for (let i = 0; i < 5; i += 1) expect((await post('/api/v1/auth/verify-email', { email: unknown, code: '123456' })).body.error?.code).toBe('invalid_code');
+    expect((await post('/api/v1/auth/verify-email', { email: unknown, code: '123456' })).body.error).toEqual(locked.body.error);
+  });
+
+  it('(5) a code of a confirmed address never signs in (a reset confirmed it and used the codes up)', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const code = await codeOf(email);
+    api.advance(61_000);
+    await post('/api/v1/auth/password/forgot', { email });
+    const mail = await waitForMail(api, email, 'password_reset');
+    if (mail.kind !== 'password_reset') throw new Error('kind');
+    expect((await post('/api/v1/auth/password/reset', { token: mail.token, password: 'a brand new long password' })).status).toBe(204);
+    const late = await post('/api/v1/auth/verify-email', { email, code });
+    expect(late.body.error?.code).toBe('invalid_code');
+    expect(late.cookies).toEqual([]);
+  });
+
+  it('(6) an expired code is reported only to someone who knows it', async () => {
+    const email = newEmail();
+    await post('/api/v1/auth/signup', { email, password: PASSWORD });
+    const code = await codeOf(email);
+    api.advance(16 * 60_000);
+    expect((await post('/api/v1/auth/verify-email', { email, code: otherThan(code) })).body.error?.code).toBe('invalid_code');
+    expect((await post('/api/v1/auth/verify-email', { email, code })).body.error?.code).toBe('code_expired');
+  });
+});
+
+describe('parallel guesses (4)', () => {
+  it('20 parallel wrong passwords: at most 5 are evaluated, the rest are refused by the lock', async () => {
+    const { email } = await signedUp(api);
+    const answers = await Promise.all(Array.from({ length: 20 }, (_, i) => post('/api/v1/auth/login', { email, password: `wrong password number ${i}` })));
+    const statuses = answers.map((a) => a.status);
+    expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(5);
+    expect(statuses.filter((s) => s !== 401 && s !== 423)).toEqual([]);
+    expect((await post('/api/v1/auth/login', { email, password: PASSWORD })).status).toBe(423);
+  });
+
+  it('20 parallel wrong TOTP codes: at most 5 are evaluated', async () => {
+    const { email, secret } = await mfaUser();
+    const ticket = String((await post('/api/v1/auth/login', { email, password: PASSWORD })).body['mfa_ticket']);
+    const wrong = wrongTotp(secret);
+    const answers = await Promise.all(Array.from({ length: 20 }, () => post('/api/v1/auth/mfa', { ticket, code: wrong })));
+    const codes = answers.map((a) => a.body.error?.code);
+    // Four answer invalid_code (attempts left 4..1); the fifth evaluated one and every refused one answer account_locked.
+    expect(codes.filter((c) => c === 'invalid_code').length).toBeLessThanOrEqual(4);
+    expect(codes.filter((c) => c !== 'invalid_code' && c !== 'account_locked')).toEqual([]);
+    expect((await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, api.now()) })).body.error?.code).toBe('account_locked');
+  });
+
+  it('one backup code twice in parallel on /auth/mfa: one session, the code used once', async () => {
+    const { email, userId, codes } = await mfaUser();
+    const ticket = String((await post('/api/v1/auth/login', { email, password: PASSWORD })).body['mfa_ticket']);
+    const answers = await Promise.all([0, 1].map(() => post('/api/v1/auth/mfa', { ticket, backup_code: codes[3] ?? '' })));
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 400]);
+    const used = await database.user(userId, ({ models, transaction }) => models.BackupCode.count({ where: { userId }, transaction }));
+    const unused = await database.user(userId, ({ models, transaction }) => models.BackupCode.count({ where: { userId, usedAt: null }, transaction }));
+    expect(used - unused).toBe(1);
+  });
+
+  it('(9) the refresh race: the loser ends the session, so the tokens of the winner die too', async () => {
+    const { email } = await signedUp(api);
+    const login = await post('/api/v1/auth/login', { email, password: PASSWORD }, { client: 'ios', site: 'none' });
+    const tokens = login.body['tokens'] as { refresh_token: string };
+    const answers = await Promise.all([0, 1].map(() => post('/api/v1/auth/refresh', { refresh_token: tokens.refresh_token }, { site: 'none' })));
+    const sorted = [...answers].sort((a, b) => a.status - b.status);
+    expect(sorted.map((a) => a.status)).toEqual([200, 401]);
+    expect(sorted[1]?.body.error?.code).toBe('token_invalid');
+    const winner = sorted[0]?.body['tokens'] as { access_token: string; refresh_token: string };
+    expect((await call(api, '/api/v1/me', { bearer: winner.access_token, site: 'none' })).status).toBe(401);
+    expect((await post('/api/v1/auth/refresh', { refresh_token: winner.refresh_token }, { site: 'none' })).body.error?.code).toBe('token_invalid');
+  });
+});
+
+describe('outstanding proofs (10)', () => {
+  it('a reset voids the other reset links; a password change voids reset links and MFA tickets', async () => {
+    const { email, cookie, secret } = await mfaUser();
+    api.advance(61_000);
+    await post('/api/v1/auth/password/forgot', { email });
+    const first = await waitForMail(api, email, 'password_reset');
+    api.advance(61_000);
+    await post('/api/v1/auth/password/forgot', { email });
+    const second = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'password_reset');
+    if (first.kind !== 'password_reset' || second?.kind !== 'password_reset' || first.token === second.token) throw new Error('two links');
+    expect(second.resetUrl).toContain('#token=');
+    const password = 'a brand new long password';
+    expect((await post('/api/v1/auth/password/reset', { token: second.token, password })).status).toBe(204);
+    expect((await post('/api/v1/auth/password/reset', { token: first.token, password: 'yet another long password' })).body.error?.code).toBe('token_invalid');
+
+    // A new session (the reset ended the old one), a pending MFA ticket and a reset link; then the password changes.
+    expect((await call(api, '/api/v1/me', { cookie })).status).toBe(401);
+    const ticket = String((await post('/api/v1/auth/login', { email, password })).body['mfa_ticket']);
+    const signedIn = await post('/api/v1/auth/mfa', { ticket, code: totpAt(secret, api.now() + 30_000) });
+    const session = cookieOf(signedIn, 'dozor_session');
+    if (session === undefined) throw new Error('no session');
+    const pending = String((await post('/api/v1/auth/login', { email, password })).body['mfa_ticket']);
+    api.advance(61_000);
+    await post('/api/v1/auth/password/forgot', { email });
+    const third = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'password_reset');
+    if (third?.kind !== 'password_reset') throw new Error('kind');
+    expect((await post('/api/v1/me/password', { current_password: password, password: 'the newest long password' }, { cookie: session })).status).toBe(204);
+    expect((await post('/api/v1/auth/password/reset', { token: third.token, password: 'yet another long password' })).body.error?.code).toBe('token_invalid');
+    expect((await post('/api/v1/auth/mfa', { ticket: pending, code: totpAt(secret, api.now() + 60_000) })).body.error?.code).toBe('token_invalid');
+  });
+});

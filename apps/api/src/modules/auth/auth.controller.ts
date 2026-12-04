@@ -37,7 +37,7 @@ import {
   lockedError,
   sessionInput,
 } from './respond.ts';
-import { SessionService, sessionUser } from './sessions.ts';
+import { SessionService, sessionUser, voidPendingProofs } from './sessions.ts';
 import { AUTH_LIMITS, type AuthSettings } from './settings.ts';
 import { emailKey, type LoginThrottle, type MailCooldown } from './throttle.ts';
 import { AUTH_MAIL, AUTH_SETTINGS, LOGIN_THROTTLE, MAIL_COOLDOWN, OAUTH_CLIENT, PASSWORD_HASHER } from './tokens.ts';
@@ -82,6 +82,7 @@ export class AuthController {
     const passwordHash = await hashPassword(this.hasher, password);
     const now = ctx.now;
     const existing = await findUserIdByEmail(scopes, email);
+    // A new code only goes with a mail: within the pause no code is made (a code nobody received would only add guesses).
     const mailAllowed = this.cooldown.take(emailKey(email), now.getTime()) === 0;
     if (existing === null) {
       const userId = uuidv7(now.getTime());
@@ -90,32 +91,27 @@ export class AuthController {
         const { models, transaction } = scope;
         await models.User.create({ id: userId, email, locale, timezone: 'Europe/Moscow' }, { transaction });
         await models.UserCredential.create({ userId, passwordHash, passwordChangedAt: now }, { transaction });
-        const issued = await this.#newEmailCode(scope, email, now);
+        const issued = mailAllowed ? await this.#newEmailCode(scope, email, now) : null;
         await ctx.audit.recordIn(scope, { action: 'auth.signup', objectType: 'user', objectId: userId, after: { locale, email_verified: false } });
         return issued;
       });
-      if (mailAllowed) afterSuccess(response, () => this.mail.send({ kind: 'verify_code', to: email, locale, code }));
+      if (code !== null) afterSuccess(response, () => this.mail.send({ kind: 'verify_code', to: email, locale, code }));
       return { accepted: true };
     }
     const outcome = await scopes.user(existing, async (scope) => {
       const { models, transaction } = scope;
       const user = await models.User.findOne({ where: { id: existing }, attributes: ['id', 'email', 'locale', 'emailVerifiedAt'], transaction });
       if (user === null) throw new ApiError('internal', 'the account disappeared');
-      let code: string | null = null;
-      if (user.emailVerifiedAt === null) {
-        // A sign-up that was never confirmed: the latest sign-up wins (its password, a new code). Only the mailbox confirms it.
-        const [updated] = await models.UserCredential.update({ passwordHash, passwordChangedAt: now }, { where: { userId: existing }, transaction });
-        if (updated === 0) await models.UserCredential.create({ userId: existing, passwordHash, passwordChangedAt: now }, { transaction });
-        code = await this.#newEmailCode(scope, user.email, now);
-      }
+      // A sign-up that was never confirmed keeps its password (never overwritten: T-030 security review); the code is sent again (a
+      // new one, the old one stops). Someone who forgot the password of that sign-up uses "forgot password".
+      const code = user.emailVerifiedAt === null && mailAllowed ? await this.#newEmailCode(scope, user.email, now) : null;
       await ctx.audit.recordIn(scope, { action: 'auth.signup', objectType: 'user', objectId: existing, after: { attempt: user.emailVerifiedAt === null ? 'unconfirmed_address' : 'taken_address' } });
-      return { to: user.email, locale: user.locale, code };
+      return { to: user.email, locale: user.locale, code, confirmed: user.emailVerifiedAt !== null };
     });
     if (mailAllowed) {
-      const { to, locale, code } = outcome;
-      afterSuccess(response, () =>
-        this.mail.send(code === null ? { kind: 'signup_existing', to, locale, resetUrl: this.#link('/forgot-password') } : { kind: 'verify_code', to, locale, code }),
-      );
+      const { to, locale, code, confirmed } = outcome;
+      if (code !== null) afterSuccess(response, () => this.mail.send({ kind: 'verify_code', to, locale, code }));
+      else if (confirmed) afterSuccess(response, () => this.mail.send({ kind: 'signup_existing', to, locale, resetUrl: this.#link('/forgot-password') }));
     }
     return { accepted: true };
   }
@@ -148,13 +144,27 @@ export class AuthController {
     const now = ctx.now;
     const { email, code } = ctx.body;
     const userId = await findUserIdByEmail(scopes, email);
-    if (userId === null) throw invalidCode();
+    if (userId === null) {
+      // The same 5 tries for an address without an account (per process), so a lock tells nothing about an account.
+      const key = `${emailKey(email)}:verify-email`;
+      const lock = this.throttle.lockedFor(key, now.getTime());
+      if (lock > 0) throw lockedError(lock);
+      this.throttle.fail(key, now.getTime());
+      throw invalidCode();
+    }
+    // Counted before the check, per person across codes (a new code gives no new tries).
+    const reserved = await this.attempts.reserveEmailCode(userId);
+    if (!reserved.ok) throw lockedError(reserved.lockedMs);
     const outcome = await scopes.user(userId, async (scope) => {
       const { models, transaction } = scope;
+      const user = await models.User.findOne({ where: { id: userId }, attributes: ['emailVerifiedAt'], transaction });
+      // A confirmed address has nothing to confirm: a left-over code never signs in (it would skip the second factor).
+      if (user === null || user.emailVerifiedAt !== null) return { kind: 'invalid' as const };
       const row = await models.EmailCode.findOne({ where: { userId, purpose: 'verify-email', consumedAt: null }, attributes: ['id', 'email', 'codeMac', 'expiresAt'], transaction });
       if (row === null || row.email.toLowerCase() !== email.toLowerCase()) return { kind: 'invalid' as const };
-      if (now >= row.expiresAt) return { kind: 'expired' as const };
+      // The code first, its age after: "expired" is said only to someone who knows the code.
       if (!verifyEmailCode(this.keyring, { purpose: 'verify-email', userId, email: row.email }, code, row.codeMac)) return { kind: 'wrong' as const, codeId: row.id };
+      if (now >= row.expiresAt) return { kind: 'expired' as const };
       const [used] = await models.EmailCode.update({ consumedAt: now }, { where: { id: row.id, userId, consumedAt: null }, transaction });
       if (used !== 1) return { kind: 'invalid' as const };
       await models.User.update({ emailVerifiedAt: now }, { where: { id: userId, emailVerifiedAt: null }, transaction });
@@ -165,8 +175,7 @@ export class AuthController {
     if (outcome.kind === 'wrong') {
       await this.attempts.emailCodeFailed(userId, outcome.codeId, now);
       throw invalidCode();
-    }
-    if (outcome.kind === 'expired') throw new ApiError('code_expired', 'the code has expired, ask for a new one', { field: 'body.code' });
+    }    if (outcome.kind === 'expired') throw new ApiError('code_expired', 'the code has expired, ask for a new one', { field: 'body.code' });
     if (outcome.kind === 'invalid') throw invalidCode();
     return deliverSession(response, this.settings, outcome.started, outcome.user);
   }
@@ -183,20 +192,21 @@ export class AuthController {
     const key = emailKey(email);
     const addressLock = this.throttle.lockedFor(key, now.getTime());
     const userId = await findUserIdByEmail(scopes, email);
+    // While locked nothing is checked and nothing is revealed, not even whether the password was right; the same for both kinds of
+    // address (no argon2 work either way).
+    if (addressLock > 0) throw lockedError(addressLock);
     if (userId === null) {
       await verifyPassword(this.hasher, null, password);
-      if (addressLock > 0) throw lockedError(addressLock);
       this.throttle.fail(key, now.getTime());
       throw invalidCredentials();
     }
+    // Counted before the check (its own committed transaction): parallel guesses get at most 5 evaluated.
+    const reserved = await this.attempts.reserve(userId, 'password', now);
+    if (!reserved.ok) throw lockedError(reserved.lockedMs);
     const outcome = await scopes.user(userId, async (scope) => {
       const { models, transaction } = scope;
       const credentials = await models.UserCredential.findOne({ where: { userId }, transaction });
       const checked = await verifyPassword(this.hasher, credentials?.passwordHash ?? null, password);
-      const accountLock = credentials?.passwordLockedUntil == null ? 0 : credentials.passwordLockedUntil.getTime() - now.getTime();
-      const lock = Math.max(addressLock, accountLock);
-      // While locked nothing is revealed, not even whether the password was right (no guessing through the lock).
-      if (lock > 0) return { kind: 'locked' as const, ms: lock };
       if (!checked.ok || credentials === null) return { kind: 'wrong' as const };
       const user = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'emailVerifiedAt'], transaction });
       if (user === null) return { kind: 'wrong' as const };
@@ -214,16 +224,14 @@ export class AuthController {
       return { kind: 'session' as const, started, user: await sessionUser(scope, userId) };
     });
     switch (outcome.kind) {
-      case 'locked':
-        throw lockedError(outcome.ms);
-      case 'wrong': {
-        // The fifth failure of the account (also counted by other processes) locks it; this answer stays the same as for any failure,
+      case 'wrong':
+        // The reservation counted it (the fifth locks the account, in every process); this answer stays the same as for any failure,
         // and as for an unknown address (whose failures only the throttle counts).
-        await this.attempts.passwordFailed(userId, now);
         this.throttle.fail(key, now.getTime());
         throw invalidCredentials();
-      }
       case 'unverified':
+        // A correct password: the counter starts again (the scope of this request rolls back with the error).
+        await this.attempts.reset(userId, 'password');
         this.throttle.succeed(key);
         throw new ApiError('email_not_verified', 'confirm the email address first');
       case 'mfa':
@@ -244,18 +252,21 @@ export class AuthController {
     const claims = readTicket(body.ticket);
     if (claims === null) throw tokenInvalid('body.ticket');
     const usingTotp = 'code' in body;
+    // Counted before the check, in a transaction of its own that first reads the ticket: someone without a live ticket cannot use up
+    // the tries of the person. Before the scope of the request, so that a request holds one connection at a time.
+    const reserved = await this.attempts.reserveIf(claims.userId, 'mfa', now, async (scope) => (await findTicket(scope, body.ticket, now)) !== null);
+    if (reserved === null) throw tokenInvalid('body.ticket');
+    if (!reserved.ok) throw lockedError(reserved.lockedMs);
     const outcome = await scopes.user(claims.userId, async (scope) => {
       const { models, transaction } = scope;
       const ticketId = await findTicket(scope, body.ticket, now);
       if (ticketId === null) return { kind: 'invalid' as const };
       const credentials = await models.UserCredential.findOne({ where: { userId: claims.userId }, transaction });
       if (credentials === null || credentials.totpEnabledAt === null || credentials.totpSecretEnc === null) return { kind: 'invalid' as const };
-      const lock = credentials.mfaLockedUntil === null ? 0 : credentials.mfaLockedUntil.getTime() - now.getTime();
-      if (lock > 0) return { kind: 'locked' as const, ms: lock };
       const ok = 'code' in body
         ? await useTotpCode(scope, this.keyring, credentials.totpSecretEnc, credentials.totpLastStep, body.code, now)
         : await useBackupCode(scope, this.keyring, body.backup_code, now);
-      if (!ok) return { kind: 'wrong' as const };
+      if (!ok) return { kind: 'wrong' as const, attemptsLeft: reserved.attemptsLeft };
       if (!(await consumeTicket(scope, ticketId, now))) return { kind: 'invalid' as const };
       await models.UserCredential.update({ failedMfaAttempts: 0, mfaLockedUntil: null }, { where: { userId: claims.userId }, transaction });
       const started = await this.sessions.start(scope, sessionInput(request, claims.userId, claims.remember, now));
@@ -265,12 +276,10 @@ export class AuthController {
     switch (outcome.kind) {
       case 'invalid':
         throw tokenInvalid('body.ticket');
-      case 'locked':
-        throw lockedError(outcome.ms);
       case 'wrong': {
-        const recorded = await this.attempts.mfaFailed(claims.userId, now);
-        if (recorded.locked) throw lockedError(AUTH_LIMITS.lockMs);
-        const error = invalidCode(recorded.attemptsLeft);
+        // The fifth reserved try set the lock already.
+        if (outcome.attemptsLeft === 0) throw lockedError(AUTH_LIMITS.lockMs);
+        const error = invalidCode(outcome.attemptsLeft);
         throw usingTotp ? error : new ApiError('invalid_code', error.message, { field: 'body.backup_code', headers: error.headers });
       }
       default:
@@ -298,7 +307,8 @@ export class AuthController {
       return { to: user.email, locale: user.locale, token: token.token.expose() };
     });
     if (outcome !== null) {
-      const resetUrl = this.#link(`/reset-password?token=${encodeURIComponent(outcome.token)}`);
+      // In the fragment: never sent to a server, so not in access logs or a Referer (web follow-up T-164).
+      const resetUrl = this.#link(`/reset-password#token=${encodeURIComponent(outcome.token)}`);
       afterSuccess(response, () => this.mail.send({ kind: 'password_reset', to: outcome.to, locale: outcome.locale, resetUrl, token: outcome.token }));
     }
     return { accepted: true };
@@ -325,6 +335,8 @@ export class AuthController {
       if (used !== 1) throw tokenInvalid('body.token');
       const passwordHash = await hashPassword(this.hasher, ctx.body.password);
       await this.#setPassword(scope, passwordHash, now);
+      // Other reset links, email codes and MFA tickets die with the old password (a left-over code could sign in without the second factor).
+      await voidPendingProofs(scope, now);
       // The link proved the mailbox.
       if (user.emailVerifiedAt === null) await models.User.update({ emailVerifiedAt: now }, { where: { id: userId }, transaction });
       const ended = await this.sessions.revokeAll(scope, now, null);
@@ -468,6 +480,16 @@ export class AuthController {
       if (mode === 'create' && email !== null) {
         await models.User.create({ id: accountId, email, emailVerifiedAt: now, name: identity.name?.slice(0, 120) ?? null, locale: localeOf(request), timezone: 'Europe/Moscow' }, { transaction });
         await models.UserCredential.create({ userId: accountId }, { transaction });
+      }
+      if (mode === 'link') {
+        const current = await models.User.findOne({ where: { id: accountId }, attributes: ['emailVerifiedAt'], transaction });
+        if (current !== null && current.emailVerifiedAt === null) {
+          // An unconfirmed account was made by whoever typed the address, maybe not its owner (pre-hijack): the provider proves the
+          // owner, so everything that sign-up set up goes. Its password, its codes and links, and any session.
+          await models.UserCredential.update({ passwordHash: null, passwordChangedAt: now, failedPasswordAttempts: 0, passwordLockedUntil: null }, { where: { userId: accountId }, transaction });
+          await voidPendingProofs(scope, now);
+          await this.sessions.revokeAll(scope, now, null);
+        }
       }
       if (mode !== 'known') {
         await models.UserIdentity.create({ userId: accountId, provider, subject: identity.subject }, { transaction });

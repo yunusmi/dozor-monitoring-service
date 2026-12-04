@@ -2,6 +2,7 @@
 
 | Date | Decision | Why | By |
 |---|---|---|---|
+| 2026-12-04 | auth `attempts.ts` opens its own scopes (`database.user`) to count guesses before they are checked and to end a session after a refresh-token reuse: these writes must commit while the answer is an error, and public routes have no such scope. Follow-up for the foundation: `ctx.scopes.userNow(userId, fn)` that commits at once, then attempts.ts uses it | T-030 security review item 13 | backend (T-030) |
 | 2026-12-01 | Product decisions of the owner are listed in the handoff `CONTEXT.md` (accepted decisions) | single source | owner |
 | 2026-12-01 | API modules, web features and core domains are separate directories discovered without a shared registry | parallel agents get disjoint `owns` | orchestrator, technical |
 | 2026-12-01 | `packages/core` has no dependencies and its tests run under `node --experimental-strip-types` | work can start before the dependency list is approved (Q-01); logic is testable without a database | orchestrator, technical |

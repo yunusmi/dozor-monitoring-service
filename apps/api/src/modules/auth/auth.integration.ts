@@ -255,7 +255,7 @@ describe('password reset', () => {
     expect((await post('/api/v1/auth/password/forgot', { email })).status).toBe(202);
     const mail = await waitForMail(api, email, 'password_reset');
     if (mail.kind !== 'password_reset') throw new Error('kind');
-    expect(mail.resetUrl).toMatch(/^http:\/\/127\.0\.0\.1:5173\/reset-password\?token=dz_rst_/);
+    expect(mail.resetUrl).toMatch(/^http:\/\/127\.0\.0\.1:5173\/reset-password#token=dz_rst_/);
     const password = 'a brand new long password';
     expect((await post('/api/v1/auth/password/reset', { token: mail.token, password })).status).toBe(204);
     expect((await post('/api/v1/auth/password/reset', { token: mail.token, password: 'yet another long password' })).body.error?.code).toBe('token_invalid');

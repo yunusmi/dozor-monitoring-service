@@ -17,7 +17,7 @@ import { checkTotpCode, lockCredentials, markBackupUsed, matchBackupRow, op, rep
 import { assertNewPassword, hashPassword, verifyPassword } from '../auth/passwords.ts';
 import { SESSION_EVENTS, type SessionEvents } from '../auth/realtime.ts';
 import { clearSessionCookie, invalidCode, lockedError } from '../auth/respond.ts';
-import { SessionService } from '../auth/sessions.ts';
+import { SessionService, voidPendingProofs } from '../auth/sessions.ts';
 import { AUTH_LIMITS, type AuthSettings, TOTP } from '../auth/settings.ts';
 import { AUTH_MAIL, AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
 
@@ -113,20 +113,19 @@ export class MeController {
     const { scope, sessionId } = accountOf(ctx);
     const { models, transaction, userId } = scope;
     const now = ctx.now;
-    const credentials = await models.UserCredential.findOne({ where: { userId }, attributes: ['passwordHash', 'passwordLockedUntil'], transaction });
-    const lock = credentials?.passwordLockedUntil == null ? 0 : credentials.passwordLockedUntil.getTime() - now.getTime();
+    // Counted like a login, before the check and in its own transaction (this scope has not touched the credentials row yet).
+    const reserved = await this.attempts.reserve(userId, 'password', now);
+    if (!reserved.ok) throw lockedError(reserved.lockedMs);
+    const credentials = await models.UserCredential.findOne({ where: { userId }, attributes: ['passwordHash'], transaction });
     const checked = await verifyPassword(this.hasher, credentials?.passwordHash ?? null, ctx.body.current_password);
-    if (lock > 0) throw lockedError(lock);
-    if (!checked.ok) {
-      // Counted like a failed login (its own transaction: this answer rolls the request back).
-      await this.attempts.passwordFailed(userId, now);
-      throw new ApiError('invalid_credentials', 'the current password is wrong', { field: 'body.current_password' });
-    }
+    if (!checked.ok) throw new ApiError('invalid_credentials', 'the current password is wrong', { field: 'body.current_password' });
     const user = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale'], transaction });
     if (user === null) throw new ApiError('unauthenticated', 'not signed in');
     assertNewPassword(ctx.body.password, user.email);
     const passwordHash = await hashPassword(this.hasher, ctx.body.password);
     await models.UserCredential.update({ passwordHash, passwordChangedAt: now, failedPasswordAttempts: 0, passwordLockedUntil: null }, { where: { userId }, transaction });
+    // Reset links, email codes and MFA tickets made for the old password stop working.
+    await voidPendingProofs(scope, now);
     const ended = await this.sessions.revokeAll(scope, now, sessionId);
     await ctx.audit.record({ objectType: 'user', objectId: userId, after: { password_changed: true, sessions_ended: ended } });
     this.events.sessionEnded(ctx, userId);
@@ -161,10 +160,8 @@ export class MeController {
     if (credentials === null || credentials.totpSecretEnc === null || credentials.totpEnabledAt !== null) {
       throw new ApiError('invalid_state', 'start the setup of the second factor first');
     }
-    this.#assertNotLocked(credentials.mfaLockedUntil, now);
-    if (!(await useTotpCode(scope, this.keyring, credentials.totpSecretEnc, credentials.totpLastStep, ctx.body.code, now))) {
-      await this.#mfaFailed(userId, now);
-    }
+    const reserved = await this.#reserveMfa(userId, now);
+    if (!(await useTotpCode(scope, this.keyring, credentials.totpSecretEnc, credentials.totpLastStep, ctx.body.code, now))) this.#wrongCode(reserved, 'body.code');
     await lockCredentials(scope);
     await models.UserCredential.update({ totpEnabledAt: now, failedMfaAttempts: 0, mfaLockedUntil: null }, { where: { userId }, transaction });
     const codes = await replaceBackupCodes(scope, this.keyring);
@@ -228,24 +225,26 @@ export class MeController {
     };
   }
 
-  #assertNotLocked(until: Date | null, now: Date): void {
-    if (until !== null && until.getTime() > now.getTime()) throw lockedError(until.getTime() - now.getTime());
+  /** One try of the second factor, counted before the check in its own transaction (the scope holds no lock on the row yet). */
+  async #reserveMfa(userId: string, now: Date): Promise<number> {
+    const reserved = await this.attempts.reserve(userId, 'mfa', now);
+    if (!reserved.ok) throw lockedError(reserved.lockedMs);
+    return reserved.attemptsLeft;
   }
 
-  /** Counts a wrong second factor in its own transaction and throws. The scope of the request holds no lock on the row yet. */
-  async #mfaFailed(userId: string, now: Date, field = 'body.code'): Promise<never> {
-    const recorded = await this.attempts.mfaFailed(userId, now);
-    if (recorded.locked) throw lockedError(AUTH_LIMITS.lockMs);
-    const error = invalidCode(recorded.attemptsLeft);
+  /** A wrong second factor: the try is counted already; the last one leaves the lock set by its reservation. */
+  #wrongCode(attemptsLeft: number, field: string): never {
+    if (attemptsLeft === 0) throw lockedError(AUTH_LIMITS.lockMs);
+    const error = invalidCode(attemptsLeft);
     throw new ApiError('invalid_code', error.message, { field, headers: error.headers });
   }
 
   /**
    * A current TOTP code or an unused backup code; the second factor must be on. Order matters (backend rules on locks):
-   *  1. the code is checked without any row lock, and a wrong one is counted in a transaction of its own (AttemptStore);
+   *  1. the try is reserved (counted) in a transaction of its own (AttemptStore), then the code is checked without any row lock;
    *  2. then the credentials row is taken FOR NO KEY UPDATE, which serialises every change of the second factor of this person;
    *  3. only then the code is used by compare-and-set. A code that lost a race here (used, or deleted by a new set) is refused
-   *     without counting: the lock is held now, and the AttemptStore would wait for it.
+   *     as invalid_code (its try was counted by the reservation).
    * Taking the lock after using a backup row would deadlock two regenerations (each holds a row the other's DELETE needs).
    * Returns with the credentials row locked.
    */
@@ -253,13 +252,14 @@ export class MeController {
     const { models, transaction, userId } = scope;
     const credentials = await models.UserCredential.findOne({ where: { userId }, transaction });
     if (credentials === null || credentials.totpEnabledAt === null || credentials.totpSecretEnc === null) throw new ApiError('invalid_state', 'the second factor is off');
-    this.#assertNotLocked(credentials.mfaLockedUntil, now);
+    const reserved = await this.#reserveMfa(userId, now);
     const field = 'code' in body ? 'body.code' : 'body.backup_code';
     const step = 'code' in body ? checkTotpCode(this.keyring, userId, credentials.totpSecretEnc, credentials.totpLastStep, body.code, now) : null;
     const backupRow = 'code' in body ? null : await matchBackupRow(scope, this.keyring, body.backup_code);
-    if (step === null && backupRow === null) await this.#mfaFailed(userId, now, field);
+    if (step === null && backupRow === null) this.#wrongCode(reserved, field);
     await lockCredentials(scope);
     const used = step !== null ? await storeTotpStep(scope, step) : backupRow !== null && (await markBackupUsed(scope, backupRow, now));
     if (!used) throw new ApiError('invalid_code', 'the code is not valid', { field });
+    await models.UserCredential.update({ failedMfaAttempts: 0, mfaLockedUntil: null }, { where: { userId }, transaction });
   }
 }

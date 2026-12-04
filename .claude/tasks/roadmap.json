@@ -4417,7 +4417,7 @@
       "owns": [
         "packages/ui/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "axe contrast passes for Button ghost and primary, Tag outline and Card kicker in the light theme (WCAG AA 4.5:1 for text)",
         "the axe region finding at 390 px traced and fixed in the kit or reported with the owner",
@@ -4907,6 +4907,32 @@
         "evaluateHeartbeat, maxRunMs and validateHeartbeatConfig require integer ms and name the right field instead of a CronInstantRangeError",
         "the cron-dst.test.ts:402 comment no longer says cron does not validate",
         "a test at the largest accepted instant walks the horizon without an untyped error"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-140",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-119"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
+        "the :empty rule still hides it",
+        "shell and incident tests that use the group role still pass"
       ],
       "evidence": [],
       "review": null,

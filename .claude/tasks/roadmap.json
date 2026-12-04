@@ -483,7 +483,7 @@
     {
       "id": "Q-86",
       "status": "open",
-      "text": "Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead?"
+      "text": "Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man in the middle can read the password - refuse that too from the cloud?"
     }
   ],
   "tasks": [
@@ -5542,7 +5542,7 @@
         "apps/web/src/features/analytics/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
         "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
@@ -5552,8 +5552,10 @@
         "a latency SLO threshold above 10 000 ms is either capped in the contract or read from raw rows (the hourly histogram ends at 10 s; T-149 review)",
         "oncall_load counted per page needs a paging record (T-149 review)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; contracts 258/258 incl. endpoint table; api 434/434, typecheck 0, lint 0; slo+analytics integration on t149 10/10; web slo+analytics 47/47, typecheck 0, lint 0; check-diff OK 27 files"
+      ],
+      "review": "reviewer round 2 ACCEPT; follow-ups T-185 (budget on observed time, docs wording), T-186 (incident_alerts index)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -6802,7 +6804,8 @@
         "apps/worker/README.md",
         "apps/worker/.env.example",
         "packages/core/src/incidents/quorum.ts",
-        "packages/core/src/incidents/quorum.test.ts"
+        "packages/core/src/incidents/quorum.test.ts",
+        "apps/worker/src/jobs/consumer.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -6813,7 +6816,9 @@
         "the incident engine accepts heartbeat results (location 'heartbeat', round_at = fire instant, one row per enabled environment) - integration test",
         "README Not-here line about rounds points to src/incidents/README.md",
         "heartbeat round deadline is at least fire + grace + SETTLE_MS + margin (T-171 advises fire + grace + 65 s) in core quorum, so a missed result written by the heartbeat sweep is never judged blind first; still within MAX_ROUND_SPAN_MS at grace 1440 min; tests",
-        "apps/worker/README.md links src/runner/README.md and src/incidents/README.md"
+        "apps/worker/README.md links src/runner/README.md and src/incidents/README.md",
+        "runs in flight never exceed the runner pool size: the consumer prefetch per location is capped at poolSize / locations, or the worker refuses to start (T-171 review N1); test",
+        "runner README notes that without a cgroup memory limit the pool budget is the whole machine"
       ],
       "evidence": [],
       "review": null,

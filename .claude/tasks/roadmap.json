@@ -2793,10 +2793,11 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "evidence": [
         "2c2e2b5,0bc966e,22388ea on T-025 base; lint/typecheck green; modules 27/27; integration 8/8 on dozor_t149/t149b with T-023 schema",
-        "review ACCEPT (a7bc8624decbcd507), 27/27 module tests; merge after T-023 and T-151, rerun slo.integration on merged migrations"
+        "review ACCEPT (a7bc8624decbcd507), 27/27 module tests; merge after T-023 and T-151, rerun slo.integration on merged migrations",
+        "review ACCEPT (a7bc8624decbcd507); adapted to main in ede218c (descriptor actions, viewScope on slo routes, shared integration config); merged 8676177; after main merge api 304/304, tc clean; integration 104/104 on t149 with merged migrations (implementer); check-diff OK 13 files"
       ],
       "review": null,
       "blockers": [],
@@ -5318,15 +5319,18 @@
       "owns": [
         "packages/database/src/client/index.ts",
         "packages/database/README.md",
-        "apps/api/src/app/pagination.ts"
+        "apps/api/src/app/pagination.ts",
+        "packages/database/src/client/op.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "@dozor/database/client re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",
         "the README no longer says audit diffs come from toJSON"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the diff (Op re-export from @dozor/database/client, pagination uses Op, op.test, README audit diff and nested timeout lines); merged 3d091a2; after main merge api 277/277, database tc clean; database 534 (implementer); check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5356,7 +5360,7 @@
         "apps/api/src/app/route.ts",
         "apps/api/src/app/idempotency.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
@@ -5369,7 +5373,7 @@
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
         "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
         "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
-        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire"
+        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire -> moved to T-173"
       ],
       "evidence": [],
       "review": null,
@@ -5455,7 +5459,8 @@
         "the action_token Principal carries source push|telegram and pipeline actorOf uses it instead of the hardcoded api; tests",
         "the orgsUsage descriptor moves from apps/api/src/modules/audit/usage.ts into packages/contracts/src/orgs and the endpoint list, so OpenAPI includes it",
         "lint, typecheck, unit and integration suites green",
-        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules"
+        "after T-023: ApiModels (apps/api/src/app/tokens.ts) and createAppDatabase (bootstrap.ts) include the ops models, so modules use tenant.models directly; the models.ts accessors of deploys and maintenance (T-080) are removed in a follow-up of those modules",
+        "PRIORITY: deploys and maintenance (T-080) answer 500 until ApiModels = CoreModels & OpsModels and bootstrap defines both (app/tokens.ts, bootstrap.ts:181); integration test through createApi"
       ],
       "evidence": [],
       "review": null,
@@ -5485,7 +5490,7 @@
         "apps/web/src/features/slo/**",
         "apps/web/src/features/analytics/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
         "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
@@ -5499,8 +5504,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:21:57.015Z"
     },
     {
       "id": "T-154",
@@ -5606,7 +5611,9 @@
       ],
       "owns": [
         "packages/contracts/src/policies/**",
-        "packages/core/src/oncall/**"
+        "packages/core/src/oncall/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/web/src/features/policies/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -5677,7 +5684,7 @@
         "apps/api/src/modules/secrets/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
@@ -5685,7 +5692,9 @@
         "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B) -> moved to T-169 (needs a migration)",
         "secrets routes drop the route-level action now carried by the descriptors (T-144)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae5cc02c16c53baa7); merged b744294; after main merge api 277/277, contracts 253/253, tc clean; checkers 3187/3187 (implementer); check-diff OK 7 files; item 4 moved to T-169"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5920,7 +5929,7 @@
         "apps/api/src/modules/tokens/**",
         "apps/api/src/modules/audit/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "tokens authenticator implements reread (loadTokenAccess with the given lock, then tokenRights)",
         "handlers stop re-reading the token themselves",
@@ -5928,7 +5937,9 @@
         "tokens and audit routes drop the route-level action where the descriptor has it",
         "orgsUsage descriptor keeps or moves its action"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (ae2afba48d1aa4f25), minors fixed in 7036d19; merged 6b41c50; after main merge api 275/275, tc clean; integration 97/97 on t150 (implementer); check-diff OK 8 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5993,7 +6004,8 @@
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "blocked by Q-46 (X-Dozor-Org header) until answered",
-        "the screens of T-038 (built against a fake) work against the real endpoints"
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)"
       ]
     },
     {
@@ -6015,7 +6027,7 @@
         "apps/web/src/features/profile/source.ts",
         "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one copy of each helper",
         "the three features import it",
@@ -6045,7 +6057,7 @@
         "packages/database/src/models/core/**",
         "apps/api/src/modules/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration, up-down-up on a disposable DB (skill database-migration)",
         "backfill or lazy fill decided and recorded",
@@ -6058,8 +6070,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:14:19.790Z"
     },
     {
       "id": "T-170",
@@ -6074,13 +6086,15 @@
       "owns": [
         "packages/database/src/client/integration/extension.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "timeout from env with the current default",
         "README note",
         "the meta-test passes in the final gate run"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the diff (DOZOR_IT_NESTED_TIMEOUT_MS feeds INTEGRATION_TIMEOUT_MS and run() default); merged 73be708; database tc and lint clean; the meta-test itself reruns in the final gate"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -6122,8 +6136,40 @@
       ],
       "acceptance": [
         "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
-        "tests with malformed and mixed-case messages"
+        "tests with malformed and mixed-case messages",
+        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs"
       ]
+    },
+    {
+      "id": "T-173",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limits (found during T-146)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-146"
+      ],
+      "owns": [
+        "packages/crypto/src/**",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/support.test.ts",
+        "apps/api/src/app/README.md",
+        "apps/api/.env.example"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stored hashes of bodies with secret values cannot be dictionary-searched",
+        "an old SHA-256 row still matches for 24h",
+        "tests",
+        "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

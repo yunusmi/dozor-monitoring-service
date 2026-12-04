@@ -5677,14 +5677,16 @@
       "owns": [
         "packages/checkers/src/cloud/index.ts",
         "packages/contracts/src/secrets/**",
-        "apps/api/src/modules/secrets/**"
+        "apps/api/src/modules/secrets/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "docs/DECISIONS.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "@dozor/checkers/cloud exports secretHeaderIssues, secretForHeader and SecretInHeader; the secrets module imports them from the package, not by a relative path into the source",
         "Secret in contracts gets ca_expires_at (nullable, optional); the API returns it; the web secrets screen shows it if the mockup has it",
         "decide and record in DECISIONS: secrets.used_by is dropped or maintained by check writes (T-032); the API derives used_by meanwhile",
-        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B)",
+        "secret_values.not_after is filled on write (migration in the database zone) so GET /secrets does not decrypt and parse CA values; the double parse in ca.ts goes (T-033 review B) -> moved to T-169 (needs a migration)",
         "secrets routes drop the route-level action now carried by the descriptors (T-144)"
       ],
       "evidence": [],

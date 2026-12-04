@@ -413,7 +413,7 @@
     {
       "id": "Q-72",
       "status": "open",
-      "text": "API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number? (4) rate limits today: 1200/min per address, 600/min per caller; confirm."
+      "text": "API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number? (4) rate limits today: 1200/min per address, 600/min per caller; confirm. Heartbeat (T-074 review): the 600/min per-address window is shared by every job behind one NAT (Kubernetes, CI runners) and, behind a proxy without TRUSTED_PROXIES, by every customer; a refused ping becomes a missed heartbeat. No per-company cap on heartbeat pings yet."
     },
     {
       "id": "Q-73",
@@ -2761,7 +2761,7 @@
       "owns": [
         "apps/api/src/modules/heartbeat/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "start, finish, fail",
         "constant-time token lookup",
@@ -2771,9 +2771,9 @@
         "heartbeat results reach the incident engine (afterResult) in the result transaction (T-050, see T-191) - the worker heartbeat sweep writes these results, so the engine call is done in T-191; T-074 only writes the runs the sweep reads"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1 (opus): CHANGES_REQUESTED - M1 heartbeat_runs insert without the org KEY SHARE lock (deadlock with company deletion, rule violation); m2 log test cannot fail; m3 wrong comment on refused pings; m4 body limits per endpoint (T-211); m5 per-company cap (Q-72); m6 proxy log redaction (deploy checklist). No existence/company oracle, RLS and constant-time compare sound.",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:12:30.357Z"
     },
@@ -7400,7 +7400,8 @@
         "every reveal is audited without the token",
         "the list and get of checks no longer carry the token",
         "web X5 uses the new endpoint (note for T-167)",
-        "tests"
+        "tests",
+        "the X5 snippet uses curl -fsS -X POST without -d (T-074 review)"
       ],
       "evidence": [],
       "review": null,
@@ -7430,6 +7431,32 @@
         "a running worker fires due escalation timers",
         "shutdown stops the timer before the databases close",
         "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-211",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Per-endpoint body limits (found during the T-074 review): routes without a body refuse any body before buffering (no 1 MiB read), heartbeat pings accept form-urlencoded or no content type so curl -d works",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-074"
+      ],
+      "owns": [
+        "apps/api/src/app/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a body-less route reads at most a few bytes",
+        "heartbeat ping with curl -d succeeds or answers a documented error",
+        "tests"
       ],
       "evidence": [],
       "review": null,

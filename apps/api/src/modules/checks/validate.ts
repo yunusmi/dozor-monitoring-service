@@ -44,7 +44,7 @@ export function normaliseHost(host: string, via: CheckVia): { readonly ok: true;
   return isHostName(parsed.name, via === 'agent') ? { ok: true, host: parsed.name, ip: null } : { ok: false, reason: 'invalid' };
 }
 
-function hostOrThrow(host: unknown, via: CheckVia, field: string): string {
+export function hostOrThrow(host: unknown, via: CheckVia, field: string): string {
   if (typeof host !== 'string') throw invalid(field, 'a host is required');
   const result = normaliseHost(host, via);
   if (result.ok) return result.host;

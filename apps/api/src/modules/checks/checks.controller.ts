@@ -1,0 +1,398 @@
+// Checks of a service: list, one, create, change, delete, a test run without saving, and the checks that run nowhere (Q-62).
+// Reading (`checks.view`, reach `objects`): the service and every check go through objectView with the environments of the company
+// read in the request; a limited caller sees only checks with an environment in scope, and only those environments of their lists.
+// Changing (`checks.manage`): canChange / tokenCanChange with the stored check and the stored environments of its service, read and
+// locked in the transaction of the change (service first, then the check). The test (`checks.test`) is create-shaped (core rbac.ts).
+import { Controller, Inject } from '@nestjs/common';
+import { checksCreate, checksDelete, checksList, checksUpdate } from '@dozor/contracts/checks';
+import { decrypt, encrypt } from '@dozor/crypto/envelope';
+import type { Keyring } from '@dozor/crypto/keyring';
+import { Secret as Hidden } from '@dozor/crypto/redact';
+import { issueToken } from '@dozor/crypto/tokens';
+import { uuidv7 } from '@dozor/database/client';
+import type { JsonObject } from '@dozor/database/models/core';
+import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
+import { assertSees, listScope, tenantOf } from '../services/access.ts';
+import { companyEnvIds, loadService, shareCompany, type StoredService } from '../services/store.ts';
+import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
+import { checksGet, checksNotRunning, checksTestWithService, MAX_NOT_RUNNING } from './descriptors.ts';
+import { notRunningReason, runEnvIdsOf } from './not-running.ts';
+import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, runTest, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS } from './probe.ts';
+import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
+import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
+import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCheck, loadChecksOf, type StoredCheck, type Tenant } from './store.ts';
+import { agentIdsOf, checkAddresses, checkHeartbeat, checkHttpEndpoints, checkTiming, hostOrThrow, viaOf } from './validate.ts';
+import { checkAudit, checkLabel, checkView } from './view.ts';
+
+/** The list of a service holds at most this many checks (contract), so a service has at most this many. */
+export const MAX_CHECKS_PER_SERVICE = 1000;
+/** At most this many checks are looked at for the not-running list; more and the answer says `truncated`. */
+const NOT_RUNNING_SCAN = 20_000;
+/**
+ * Who sees the ping URL of a heartbeat (the token, Q-42: stored hashed and encrypted so it can be shown again). The contract says "only
+ * for roles that may see the ping URL" without naming them: T-166 shows it to members who may manage checks (engineer and up), never
+ * to an API token. A product parameter, listed in the report.
+ */
+const HEARTBEAT_TOKEN_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'engineer']);
+
+interface Fields {
+  readonly kind: CheckKind;
+  readonly config: JsonObject;
+  readonly intervalS: number;
+  readonly timeoutMs: number;
+  readonly severity: 'warning' | 'critical';
+  readonly runFrom: readonly string[];
+  readonly envIds: readonly string[] | null;
+  readonly flapN: number;
+  readonly flapM: number;
+  readonly minLocations: number;
+}
+
+const lower = (ids: readonly string[] | null): string[] | null => (ids === null ? null : ids.map((id) => id.toLowerCase()));
+const isRecord = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function asJson(value: unknown): JsonObject {
+  if (!isRecord(value)) throw new FoundationError('a check config parsed by the contract is an object');
+  return value;
+}
+
+/** An own list: every id once, each an environment of the service (live). */
+function checkOwnEnvs(envIds: readonly string[] | null, service: StoredService, companyEnvIds: readonly string[]): void {
+  if (envIds === null) return;
+  const seen = new Set<string>();
+  envIds.forEach((id, index) => {
+    const field = `body.env_ids.${String(index)}`;
+    if (seen.has(id)) throw new ApiError('validation_failed', 'an environment is named twice', { field });
+    seen.add(id);
+    if (!companyEnvIds.includes(id) || !service.envs.some((env) => env.envId === id)) throw new ApiError('validation_failed', 'not an environment of this service', { field });
+  });
+}
+
+async function checkAgents(tenant: Tenant, runFrom: readonly string[]): Promise<void> {
+  const ids = agentIdsOf(runFrom);
+  const found = await loadAgents(tenant, ids);
+  runFrom.forEach((location, index) => {
+    if (location.startsWith('agent:') && !found.has(location.slice('agent:'.length).toLowerCase())) {
+      throw new ApiError('validation_failed', 'not an agent of this company', { field: `body.run_from.${String(index)}` });
+    }
+  });
+}
+
+/** The draft of a test with the host a run uses (as core reads it), never the text as typed. */
+function withNormalisedHost(draft: TestDraft): TestDraft {
+  const host = (value: string): string => hostOrThrow(value, 'cloud', 'body.config.host');
+  switch (draft.kind) {
+    case 'ssl':
+      return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
+    case 'tcp':
+      return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
+    case 'postgres':
+      return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
+    case 'redis':
+      return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
+    default:
+      return draft;
+  }
+}
+
+@Controller()
+export class NotRunningController {
+  /** Q-62: checks that run nowhere, with the reason. Routed before `/checks/{id}`. */
+  @Route(checksNotRunning)
+  async notRunning(@Ctx() ctx: RequestContext<typeof checksNotRunning>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    listScope(ctx, envIds);
+    const checks = await loadAllChecks(tenant, NOT_RUNNING_SCAN + 1);
+    const services = new Map<string, StoredService>();
+    for (const serviceId of new Set(checks.map((check) => check.serviceId))) {
+      const service = await loadService(tenant, serviceId);
+      if (service !== null) services.set(serviceId, service);
+    }
+    const agents = await loadAgents(tenant, [...new Set(checks.flatMap((check) => agentIdsOf(check.runFrom)))]);
+    const items: unknown[] = [];
+    for (const check of checks.slice(0, NOT_RUNNING_SCAN)) {
+      const service = services.get(check.serviceId);
+      if (service === undefined) continue;
+      const reason = notRunningReason(check, service, envIds, agents);
+      if (reason === null || !seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds).visible) continue;
+      items.push({ id: check.id, kind: check.kind, name: checkLabel(check), service_id: service.id, service_name: service.name, reason });
+    }
+    return { items: items.slice(0, MAX_NOT_RUNNING), truncated: items.length > MAX_NOT_RUNNING || checks.length > NOT_RUNNING_SCAN };
+  }
+}
+
+@Controller()
+export class ChecksController {
+  constructor(
+    @Inject(KEYRING) private readonly keyring: Keyring,
+    @Inject(LOGGER) private readonly logger: Logger,
+    @Inject(PROBE_TOOLS) private readonly tools: ProbeTools,
+  ) {}
+
+  /** The heartbeat token for a caller who may see the ping URL, else null. */
+  private token(ctx: RequestContext, tenant: Tenant, check: StoredCheck): string | null {
+    if (check.kind !== 'heartbeat' || check.heartbeatTokenEnc === null || ctx.member === null || !HEARTBEAT_TOKEN_ROLES.has(ctx.member.role)) return null;
+    return decrypt(this.keyring, { purpose: 'heartbeat-token', orgId: tenant.orgId, checkId: check.id }, check.heartbeatTokenEnc).expose();
+  }
+
+  /** The answer for one check as this caller sees it (only the environments in view of an own list). */
+  private shown(ctx: RequestContext, tenant: Tenant, check: StoredCheck, service: StoredService, envIds: readonly string[]): Record<string, unknown> {
+    const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds);
+    return checkView(check, callerScope(ctx) === null ? null : view.envIds, this.token(ctx, tenant, check));
+  }
+
+  /** A stored check and its service the caller sees, else a 404 (as if it did not exist). Locks: the service, then the check. */
+  private async seen(ctx: RequestContext, tenant: Tenant, id: string, envIds: readonly string[], lock: 'none' | 'change' | 'delete'): Promise<{ check: StoredCheck; service: StoredService }> {
+    const first = await loadCheck(tenant, id);
+    if (first === null) throw checkNotFound();
+    const service = await loadService(tenant, first.serviceId, lock === 'none' ? 'none' : 'change');
+    const check = lock === 'none' ? first : await loadCheck(tenant, id, lock);
+    if (service === null || check === null || check.serviceId !== service.id) throw checkNotFound();
+    if (!seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds).visible) throw checkNotFound();
+    return { check, service };
+  }
+
+  @Route(checksList)
+  async list(@Ctx() ctx: RequestContext<typeof checksList>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    listScope(ctx, envIds);
+    const service = assertSees(ctx, await loadService(tenant, ctx.params.id.toLowerCase()), envIds);
+    const env = ctx.query.env?.toLowerCase();
+    const out: unknown[] = [];
+    for (const check of await loadChecksOf(tenant, [service.id])) {
+      const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds);
+      // Every count and filter goes by what the caller sees: a check outside the scope is not there, `env` narrows the visible ones.
+      if (!view.visible || (env !== undefined && !view.envIds.includes(env))) continue;
+      out.push(checkView(check, callerScope(ctx) === null ? null : view.envIds, this.token(ctx, tenant, check)));
+    }
+    return out;
+  }
+
+  @Route(checksGet)
+  async get(@Ctx() ctx: RequestContext<typeof checksGet>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    listScope(ctx, envIds);
+    const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
+    return this.shown(ctx, tenant, check, service, envIds);
+  }
+
+  /** Everything a saved check must satisfy beyond its contract; the config comes back with its hosts normalised. */
+  private async validated(ctx: RequestContext, tenant: Tenant, fields: Fields, service: StoredService, envIds: readonly string[], stored: StoredCheck | null): Promise<Fields> {
+    checkOwnEnvs(fields.envIds, service, envIds);
+    await checkAgents(tenant, fields.runFrom);
+    const via = viaOf(fields.runFrom);
+    const config = checkAddresses(fields.kind, fields.config, via);
+    if (fields.kind === 'heartbeat') checkHeartbeat(config, ctx.now.getTime());
+    else checkTiming(fields);
+    const runEnvIds = runEnvIdsOf({ envIds: fields.envIds }, service, envIds);
+    if (fields.kind === 'http') checkHttpEndpoints(config, service.envs, runEnvIds, via);
+    // The secrets it names: locked FOR SHARE, of the right type; Q-58 for a limited caller on what is new (a reference, or an
+    // environment it now runs in); header values usable in every environment it runs in.
+    const refs = secretRefs(config);
+    const secrets = await lockReferenced(tenant, fields.kind, refs);
+    const before = new Set(stored === null ? [] : secretRefs(stored.config).map((ref) => ref.name));
+    const storedRun = stored === null ? [] : runEnvIdsOf(stored, service, envIds);
+    const widened = runEnvIds.some((id) => !storedRun.includes(id));
+    assertLimitedMayUse(callerScope(ctx), widened ? refs : refs.filter((ref) => !before.has(ref.name)), secrets, runEnvIds);
+    await assertHeadersUsable(tenant, this.keyring, this.logger, refs, secrets, runEnvIds);
+    return { ...fields, config };
+  }
+
+  /** The SSL checks the https hosts of a saved HTTP check need (ssl.ts), each one a change of its own through canChange and audited. */
+  private async addSslChecks(ctx: RequestContext, tenant: Tenant, http: StoredCheck, service: StoredService, envIds: readonly string[]): Promise<void> {
+    if (http.kind !== 'http') return;
+    const { models, transaction, orgId } = tenant;
+    const existing = await loadChecksOf(tenant, [service.id]);
+    const plans = plannedSslChecks(service, runEnvIdsOf(http, service, envIds), viaOf(http.runFrom), existing);
+    if (existing.length + plans.length > MAX_CHECKS_PER_SERVICE) throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
+    for (const plan of plans) {
+      await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: 'new', after: checkObject(plan.envIds, serviceEnvIdsOf(service), envIds) }, envIds);
+      const row = await models.Check.create(
+        {
+          orgId,
+          serviceId: service.id,
+          kind: 'ssl',
+          config: { host: plan.host, port: plan.port, ...SSL_DEFAULTS },
+          intervalS: http.intervalS,
+          timeoutMs: http.timeoutMs,
+          severity: 'critical',
+          runFrom: [...http.runFrom],
+          envIds: [...plan.envIds],
+          flapN: http.flapN,
+          flapM: http.flapM,
+          minLocations: http.minLocations,
+        },
+        { transaction },
+      );
+      const created = await loadCheck(tenant, row.id);
+      if (created === null) throw new FoundationError('a check written in this transaction is missing');
+      await ctx.audit.record({ action: 'checks.sslAuto', objectType: 'check', objectId: created.id, after: checkAudit(created) });
+    }
+  }
+
+  @Route(checksCreate)
+  async create(@Ctx() ctx: RequestContext<typeof checksCreate>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { models, transaction, orgId } = tenant;
+    // Parents of the insert: the company (KEY SHARE), its environments (KEY SHARE), the service (NO KEY UPDATE, as the trigger does).
+    await shareCompany(tenant);
+    const envIds = await companyEnvIds(tenant, true);
+    const service = assertSees(ctx, await loadService(tenant, ctx.params.id.toLowerCase(), 'change'), envIds);
+    if ((await countChecksOf(tenant, service.id)) >= MAX_CHECKS_PER_SERVICE) {
+      throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
+    }
+    const body = ctx.body;
+    const fields = await this.validated(
+      ctx,
+      tenant,
+      body.kind === 'heartbeat'
+        ? { kind: body.kind, config: asJson(body.config), intervalS: 30, timeoutMs: 5000, severity: body.severity, runFrom: [], envIds: lower(body.env_ids), flapN: 2, flapM: 3, minLocations: 1 }
+        : {
+            kind: body.kind,
+            config: asJson(body.config),
+            intervalS: body.interval_s,
+            timeoutMs: body.timeout_ms,
+            severity: body.severity,
+            runFrom: body.run_from,
+            envIds: lower(body.env_ids),
+            flapN: body.flap_n,
+            flapM: body.flap_m,
+            minLocations: body.min_locations,
+          },
+      service,
+      envIds,
+      null,
+    );
+    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: 'new', after: checkObject(fields.envIds, serviceEnvIdsOf(service), envIds) }, envIds);
+
+    const id = uuidv7(ctx.now.getTime());
+    let heartbeat: { heartbeatTokenHash: Buffer; heartbeatTokenEnc: Buffer } | null = null;
+    if (fields.kind === 'heartbeat') {
+      const issued = issueToken('heartbeat');
+      heartbeat = { heartbeatTokenHash: issued.hash, heartbeatTokenEnc: encrypt(this.keyring, { purpose: 'heartbeat-token', orgId, checkId: id }, new Hidden(issued.token.expose())) };
+    }
+    await models.Check.create(
+      {
+        orgId,
+        id,
+        serviceId: service.id,
+        kind: fields.kind,
+        config: fields.config,
+        severity: fields.severity,
+        runFrom: [...fields.runFrom],
+        envIds: fields.envIds === null ? null : [...fields.envIds],
+        ...(fields.kind === 'heartbeat'
+          ? (heartbeat ?? {})
+          : { intervalS: fields.intervalS, timeoutMs: fields.timeoutMs, flapN: fields.flapN, flapM: fields.flapM, minLocations: fields.minLocations }),
+      },
+      { transaction },
+    );
+    const created = await loadCheck(tenant, id);
+    if (created === null) throw new FoundationError('a check written in this transaction is missing');
+    await ctx.audit.record({ objectType: 'check', objectId: created.id, after: checkAudit(created) });
+    await this.addSslChecks(ctx, tenant, created, service, envIds);
+    return this.shown(ctx, tenant, created, service, envIds);
+  }
+
+  @Route(checksUpdate)
+  async update(@Ctx() ctx: RequestContext<typeof checksUpdate>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { models, transaction } = tenant;
+    const envIds = await companyEnvIds(tenant, true);
+    const { check: stored, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'change');
+    const body = ctx.body;
+    if (body.kind !== stored.kind) throw new ApiError('validation_failed', 'the kind of a check does not change', { field: 'body.kind' });
+    const envList = body.env_ids === undefined ? stored.envIds : lower(body.env_ids);
+    const merged: Fields =
+      body.kind === 'heartbeat'
+        ? { ...stored, config: body.config === undefined ? stored.config : asJson(body.config), severity: body.severity ?? stored.severity, envIds: envList }
+        : {
+            ...stored,
+            config: body.config === undefined ? stored.config : asJson(body.config),
+            intervalS: body.interval_s ?? stored.intervalS,
+            timeoutMs: body.timeout_ms ?? stored.timeoutMs,
+            severity: body.severity ?? stored.severity,
+            runFrom: body.run_from ?? stored.runFrom,
+            envIds: envList,
+            flapN: body.flap_n ?? stored.flapN,
+            flapM: body.flap_m ?? stored.flapM,
+            minLocations: body.min_locations ?? stored.minLocations,
+          };
+    if (merged.flapN > merged.flapM) throw new ApiError('validation_failed', 'flap_n must not exceed flap_m', { field: 'body.flap_n' });
+    const fields = await this.validated(ctx, tenant, merged, service, envIds, stored);
+    const svcEnvs = serviceEnvIdsOf(service);
+    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: checkObject(stored.envIds, svcEnvs, envIds), after: checkObject(fields.envIds, svcEnvs, envIds) }, envIds);
+    await models.Check.update(
+      {
+        config: fields.config,
+        severity: fields.severity,
+        envIds: fields.envIds === null ? null : [...fields.envIds],
+        ...(fields.kind === 'heartbeat'
+          ? {}
+          : { intervalS: fields.intervalS, timeoutMs: fields.timeoutMs, runFrom: [...fields.runFrom], flapN: fields.flapN, flapM: fields.flapM, minLocations: fields.minLocations }),
+      },
+      { where: { id: stored.id }, transaction },
+    );
+    const after = await loadCheck(tenant, stored.id);
+    if (after === null) throw new FoundationError('a check written in this transaction is missing');
+    await ctx.audit.record({ objectType: 'check', objectId: stored.id, before: checkAudit(stored), after: checkAudit(after) });
+    await this.addSslChecks(ctx, tenant, after, service, envIds);
+    return this.shown(ctx, tenant, after, service, envIds);
+  }
+
+  @Route(checksDelete)
+  async remove(@Ctx() ctx: RequestContext<typeof checksDelete>): Promise<undefined> {
+    const tenant = tenantOf(ctx);
+    const { models, transaction } = tenant;
+    const envIds = await companyEnvIds(tenant);
+    const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'delete');
+    await assertMayChangeCheck(ctx, tenant, 'checks.manage', { before: checkObject(check.envIds, serviceEnvIdsOf(service), envIds), after: 'deleted' }, envIds);
+    await models.Check.destroy({ where: { id: check.id }, transaction });
+    await ctx.audit.record({ objectType: 'check', objectId: check.id, before: checkAudit(check) });
+    return undefined;
+  }
+
+  @Route(checksTestWithService)
+  async test(@Ctx() ctx: RequestContext<typeof checksTestWithService>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const envIds = await companyEnvIds(tenant);
+    const draft = ctx.body;
+    const envId = draft.env_id.toLowerCase();
+    if (!envIds.includes(envId)) throw new ApiError('validation_failed', 'not an environment of this company', { field: 'body.env_id' });
+    let service: StoredService | null = null;
+    if (draft.service_id !== undefined) service = assertSees(ctx, await loadService(tenant, draft.service_id.toLowerCase()), envIds);
+    else if (draft.kind === 'http') throw new ApiError('validation_failed', 'an HTTP check is tested against the address of its service', { field: 'body.service_id' });
+    // core rbac.ts: `{ before: 'new', after: draft }`, the draft in the one environment of the run, beside the stored environments of
+    // its service (or only that environment for a draft without a service).
+    await assertMayChangeCheck(ctx, tenant, 'checks.test', { before: 'new', after: { kind: 'check', envIds: [envId], serviceEnvIds: service === null ? [envId] : serviceEnvIdsOf(service) } }, envIds);
+
+    if (draft.kind === 'heartbeat') {
+      // Nothing to run: a heartbeat is passive. The test says whether the schedule can fire.
+      checkHeartbeat(asJson(draft.config), ctx.now.getTime());
+      return { ok: true, status: null, latency_ms: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, body_preview: null, assertions: [{ name: 'schedule', ok: true }], error: null };
+    }
+    if (draft.run_from.startsWith('agent:')) throw new ApiError('invalid_state', 'a test through an agent is not available yet', { field: 'body.run_from' });
+    if (!runsFromTheCloud(draft.kind)) throw new ApiError('invalid_state', 'this kind of check cannot be tested from the cloud yet', { field: 'body.kind' });
+    const timeoutMs = draft.timeout_ms ?? TEST_DEFAULT_TIMEOUT_MS;
+    if (timeoutMs > TEST_MAX_TIMEOUT_MS) throw new ApiError('validation_failed', `a test runs at most ${String(TEST_MAX_TIMEOUT_MS)} ms`, { field: 'body.timeout_ms' });
+
+    const config = checkAddresses(draft.kind, asJson(draft.config), 'cloud');
+    let baseUrl: string | null = null;
+    if (draft.kind === 'http') {
+      const env = service?.envs.find((e) => e.envId === envId);
+      if (env === undefined || env.baseUrl === null) throw new ApiError('validation_failed', 'the service has no address in this environment', { field: 'body.env_id' });
+      if (env.addressVia === 'agent') throw new ApiError('invalid_state', 'an address that only an agent may use is not checked from the cloud', { field: 'body.run_from' });
+      checkHttpEndpoints(config, [env], [envId], 'cloud');
+      baseUrl = env.baseUrl;
+    }
+    const refs = secretRefs(config);
+    const secrets = await lockReferenced(tenant, draft.kind, refs);
+    assertLimitedMayUse(callerScope(ctx), refs, secrets, [envId]);
+    const values = await valuesForRun(tenant, this.keyring, this.logger, refs, secrets, envId);
+    // The normalised host is what runs (as core reads it), never the text as typed.
+    return runTest(this.tools, { draft: withNormalisedHost(draft), baseUrl, timeoutMs, secrets: values });
+  }
+}

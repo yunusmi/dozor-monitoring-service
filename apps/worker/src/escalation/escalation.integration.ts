@@ -119,7 +119,8 @@ const stateOf = async (c: Company, id: string) => {
 const eventsOf = async (c: Company, id: string) =>
   (await q(c, 'SELECT type, data FROM incident_events WHERE incident_id = $1 ORDER BY at, id', [id])).map((r) => {
     const data = r['data'] as Record<string, unknown>;
-    return `${String(r['type'])}${data['reason'] === undefined ? '' : `:${String(data['reason'])}`}${data['index'] === undefined ? '' : `:${String(data['index'])}`}`;
+    const part = (key: string): string => (data[key] === undefined ? '' : `:${JSON.stringify(data[key]).replaceAll('"', '')}`);
+    return `${String(r['type'])}${part('reason')}${part('index')}`;
   });
 
 /** A member of the company (a membership row is inserted by the user who joins, tenant_join). */
@@ -397,7 +398,10 @@ describe('the stored policy reaches the timer', () => {
     await timer(() => openedAt + 7 * MIN - 1).tick();
     expect((await outbox(c, id)).map((m) => m['reason'])).toEqual(['opened']);
     await timer(() => openedAt + 7 * MIN).tick();
-    expect((await outbox(c, id)).map((m) => `${String(m['reason'])}:${String(m['index'] ?? '')}`)).toEqual(['opened:', 'escalation:1']);
+    expect((await outbox(c, id)).map((m) => [m['reason'], m['index']])).toEqual([
+      ['opened', undefined],
+      ['escalation', 1],
+    ]);
     expect(await stateOf(c, id)).toMatchObject({ level: 1, escalateAt: null });
     // The second cycle pages the same level: the resolver finds the target of level 1 again.
     const resolved = await app.tenant(c.orgId, async ({ query }) =>
@@ -437,7 +441,7 @@ describe('on-call resolver against the stored schedules', () => {
       // The only member of the second schedule leaves the company.
       await query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [c.orgId, leaving]);
     });
-    const snapshot = copy([[{ type: 'schedule', scheduleId: first!, layer: 'primary' }], [{ type: 'schedule', scheduleId: second!, layer: 'primary' }]]);
+    const snapshot = copy([[{ type: 'schedule', scheduleId: first, layer: 'primary' }], [{ type: 'schedule', scheduleId: second, layer: 'primary' }]]);
     const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot });
     const resolve = (audience: 'step0' | 'escalation', index?: number) =>
       app.tenant(c.orgId, async ({ query }) =>

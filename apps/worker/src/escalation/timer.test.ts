@@ -110,15 +110,16 @@ describe('EscalationTimer', () => {
   });
 
   it('stop() ends the pass after the incident in progress and stops the schedule', async () => {
-    let timer: EscalationTimer | null = null;
-    let stopping: Promise<void> | null = null;
+    const holder: { timer: EscalationTimer | null; stopping: Promise<void>[] } = { timer: null, stopping: [] };
     const f = fakes([1, 2, 3].map(id), () => {
-      stopping ??= timer?.stop() ?? null;
+      if (holder.timer !== null && holder.stopping.length === 0) holder.stopping.push(holder.timer.stop());
       return Promise.resolve(sent);
     });
-    timer = new EscalationTimer({ ...f, tickMs: 1 });
+    const timer = new EscalationTimer({ ...f, tickMs: 1 });
+    holder.timer = timer;
     expect(await timer.tick()).toMatchObject({ fired: 1 });
-    await stopping;
+    await Promise.all(holder.stopping);
+    expect(holder.stopping).toHaveLength(1);
     expect(f.fired).toEqual([id(1)]);
   });
 

@@ -12,7 +12,7 @@
 | T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a9a325de45d74615e): core 1125/1125, lint, typecheck, check-diff OK; merged |  |
 | T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | ⚙️ CONFIGURED | review round 2 ACCEPT (a05dc404105550061) at 6515ae9; merged fe00975; core on main lint/typecheck OK, tests 1139/1139; checks.test is a create-shaped draft probe (API guide at rbac.ts:412) |  |
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
-| T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | 🔍 IN_REVIEW |  |  |
+| T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⚙️ CONFIGURED | round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents) |  |
 
 ## Phase 1 — Harness and preparation
 
@@ -56,7 +56,7 @@
 | T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⚙️ CONFIGURED | review ACCEPT (a61b15177ebd4a703) at 32c00bf; merged 4ad58d7; incidents 56/56, lint/typecheck OK; has_postmortem gap in Q-71 |  |
 | T-138 | Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests) | frontend | T-115, T-117 | ⚙️ CONFIGURED | review ACCEPT (aa833631bcc207bd5) at 69bf103; merged ca9a14d; implementer full web suite after merging main 1268/1268; affected 6 files 127/127 in review; main full suite rerun in progress |  |
 | T-139 | core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review) | backend | T-128 | ⚙️ CONFIGURED | review round 2 ACCEPT (a2c4033c2e3d485a2) at 885ce85; merged 15e6099; core on main lint/typecheck OK, tests 1134/1134; validateHeartbeatConfig now rejects nowMs < 0 (same bound as evaluateHeartbeat) |  |
-| T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | 🟡 IN_PROGRESS |  |  |
+| T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | 🔍 IN_REVIEW | 1510fff+e5c0333; lint/typecheck green; shell+incidents 167/168 (I1 known flake); check-diff OK 3 files |  |
 | T-141 | Web checks and postmortem: review minors (found during T-040 and T-083) | frontend | T-040, T-083 | ⚙️ CONFIGURED | review ACCEPT (af38e6cac764e9ab9) at 59cbed2; merged 09539cd; on main checks+postmortem 149/149; lint/typecheck clean in review |  |
 | T-142 | Web environments: review round 2 minors (found during T-132) | frontend | T-132, T-114 | 🟡 IN_PROGRESS |  |  |
 | T-143 | API: production bundle lists the modules (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
@@ -64,7 +64,7 @@
 | T-145 | Database: re-export Op for modules, README audit diff line (found during T-025) | backend | T-025 | ⬜ TODO |  |  |
 | T-146 | API: per-caller in-flight cap, TRUSTED_PROXIES, custom DB CA (found during the T-025 security review) | backend | T-025 | ⬜ TODO |  |  |
 | T-147 | Core + API: viewer object routes for limited members (found during the T-025 review I1) | backend | T-025 | ⬜ TODO |  |  |
-| T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | 🟡 IN_PROGRESS |  |  |
+| T-148 | Web test setup: one async wait timeout and named demo ids (found during T-138) | frontend | T-138 | 🔍 IN_REVIEW | d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files |  |
 
 ## Phase 2 — Foundation
 
@@ -92,7 +92,7 @@
 | T-033 | API secrets | backend | T-025, T-028, T-147 | ⬜ TODO |  |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
-| T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🟡 IN_PROGRESS |  |  |
+| T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | 🔍 IN_REVIEW | round-2 fixes aaf1ddc; round 3 review requested |  |
 | T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | ⬜ TODO |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |

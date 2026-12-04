@@ -131,10 +131,10 @@ describe('tokens of a member (tokenRights of @dozor/core)', () => {
   it('warns when narrowing the environments cuts into a token', () => {
     const before = { role: 'admin', envScope: null };
     // tok-tf has no scope of its own: it follows the creator, so narrowing cuts it; tok-ci is limited to prod+staging
-    expect(ids(tokensAffected('u-anya', tokens, before, { role: 'admin', envScope: ['e-prod'] }, NOW))).toEqual(['tok-ci', 'tok-tf']);
-    expect(tokensAffected('u-anya', tokens, before, { role: 'admin', envScope: ['e-prod', 'e-stage'] }, NOW).map((t) => t.id)).toEqual(['tok-tf']);
+    expect(ids(tokensAffected('u-anya', tokens, before, { role: 'admin', envScope: ['00000000-0000-4000-8000-0000000000b1'] }, NOW))).toEqual(['tok-ci', 'tok-tf']);
+    expect(tokensAffected('u-anya', tokens, before, { role: 'admin', envScope: ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2'] }, NOW).map((t) => t.id)).toEqual(['tok-tf']);
     // widening loses nothing
-    expect(tokensAffected('u-anya', tokens, { role: 'admin', envScope: ['e-prod'] }, before, NOW)).toEqual([]);
+    expect(tokensAffected('u-anya', tokens, { role: 'admin', envScope: ['00000000-0000-4000-8000-0000000000b1'] }, before, NOW)).toEqual([]);
   });
 
   it('ignores a token that already has no rights', () => {

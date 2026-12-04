@@ -4,7 +4,7 @@
 //
 // Adding a feature = adding a directory with `feature.ts` (see features/contract.ts); nothing else is edited.
 export { defineFeature } from './features/contract';
-export type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport, FeatureModule, FeatureRoute, NavEntry, FeatureCommand, RouteAccess } from './features/contract';
+export type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport, FeatureModule, FeatureRoute, NavEntry, CappedCount, FeatureCommand, RouteAccess } from './features/contract';
 export { defineMessages } from './i18n/messages';
 export { useFormat, useI18n } from './i18n/context';
 export { queryKey } from './api/keys';

@@ -1,7 +1,9 @@
 // The ONLY file of the web app that imports @dozor/contracts (the tests of this directory may too, to compare with it).
-// When the package changes, only this file changes. Everything else in the app imports from here.
-import { ERROR_CODES, IdempotencyKey, toClient } from '@dozor/contracts/common';
+// When the package changes, only this file changes. Everything else in the app imports from here; a feature gets what it needs
+// through app/public. Enforced by contracts-boundary.test.ts (its allow-list holds the features not migrated yet).
+import { ERROR_CODES, IdempotencyKey, SecretName, SecretValue, hasControl, parseLoginSecret, toClient } from '@dozor/contracts/common';
 import { Me } from '@dozor/contracts/me';
+import { Secret } from '@dozor/contracts/secrets';
 import { MAX_WS_ENVS, WS_EVENT_TYPES, parseServerEvent, type ServerEvent } from '@dozor/contracts/ws';
 
 /** Closed list of machine-readable error codes of the server. */
@@ -29,3 +31,8 @@ export function parseMeResponse(raw: unknown) {
 export function isValidIdempotencyKey(key: string): boolean {
   return IdempotencyKey.safeParse(key).success;
 }
+
+// For features (re-exported by app/public): the client form of a schema, and the schemas and rules a feature validates with.
+export { toClient };
+/** Secrets (S6): the row schema, the name and value rules, and the login value (`user:password`) checks. */
+export { Secret, SecretName, SecretValue, hasControl, parseLoginSecret };

@@ -1,8 +1,9 @@
 // POST /api/v1/deploys and GET/POST /api/v1/maintenance on the real database of a slot (RLS, grants, triggers, SQL of the filters).
-// Run: see vitest.integration.config.ts here. Needs the ops tables and models of T-023.
+// Run with the shared config: pnpm --filter @dozor/api exec vitest run --config test/vitest.integration.config.ts
 import type { INestApplication } from '@nestjs/common';
 import { createAppDatabase, parseDatabaseUrl, uuidv7 } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
+import { defineOpsModels } from '@dozor/database/models/ops';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { url } from '../../../test/slots.ts';
 import type { ApiDatabase } from '../../app/index.ts';
@@ -12,13 +13,11 @@ import { call, startApi } from './testing.ts';
 
 type Models = Record<string, { create(values: object, options: object): Promise<unknown>; findAll(options: object): Promise<Record<string, unknown>[]> }>;
 
-/** Core plus the ops models of T-023, named by a variable so that the typecheck passes before T-023 is merged. */
-async function database(): Promise<ApiDatabase> {
-  const opsPath = '@dozor/database/models/ops';
-  const ops = (await import(opsPath)) as { defineOpsModels: (sequelize: unknown) => Record<string, unknown> };
+/** Core plus the ops models (deploys, incidents, maintenance windows): the foundation still defines core only (app/tokens.ts). */
+function database(): ApiDatabase {
   return createAppDatabase(
     { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 4, acquireTimeoutMs: 15_000, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t080' },
-    (sequelize) => ({ ...defineCoreModels(sequelize), ...ops.defineOpsModels(sequelize) }),
+    (sequelize) => ({ ...defineCoreModels(sequelize), ...defineOpsModels(sequelize) }),
   );
 }
 
@@ -40,7 +39,7 @@ async function inOrg<T>(userId: string, fn: (models: Models, transaction: unknow
 }
 
 beforeAll(async () => {
-  db = await database();
+  db = database();
   for (const [id, name] of [[ENGINEER, 'Аня К.'], [LIMITED, 'Limited']] as const) {
     await db.user(id, ({ models, transaction }) => models.User.create({ id, email: `${id.slice(-8)}@example.invalid`, locale: 'ru', timezone: 'Europe/Moscow', name }, { transaction }));
   }

@@ -55,9 +55,9 @@ function isLinkTo(data: unknown, deployId: string): boolean {
 
 /**
  * After a deploy is stored: every incident of its environment that started within the window after it and whose best link (core) is
- * this deploy gets the note, once. Returns the ids of the incidents that were linked now.
+ * this deploy gets the note, once. Returns the incidents linked now with the ids of their new events.
  */
-export async function linkIncidentsTo(tenant: Tenant, models: DeployModels, deploy: DeployRecord): Promise<string[]> {
+export async function linkIncidentsTo(tenant: Tenant, models: DeployModels, deploy: DeployRecord): Promise<{ incidentId: string; eventId: string }[]> {
   const incidents = await models.Incident.findAll({
     where: {
       envId: deploy.envId,
@@ -68,7 +68,7 @@ export async function linkIncidentsTo(tenant: Tenant, models: DeployModels, depl
     limit: MAX_LINKED_INCIDENTS,
     transaction: tenant.transaction,
   });
-  const linked: string[] = [];
+  const linked: { incidentId: string; eventId: string }[] = [];
   for (const incident of incidents) {
     const result = await deployLinkOf(tenant, models, incident);
     if (result.status !== 'linked' || result.link.deployId !== deploy.id) continue;
@@ -80,11 +80,11 @@ export async function linkIncidentsTo(tenant: Tenant, models: DeployModels, depl
     if (notes.some((note) => isLinkTo(note.data, deploy.id))) continue;
     // The event of core (`note`, `{kind: possible_deploy, deployId, version}`); its time is the time of the database.
     const { link } = result;
-    await models.IncidentEvent.create(
+    const created = await models.IncidentEvent.create(
       { orgId: tenant.orgId, incidentId: incident.id, type: 'note', actorId: null, data: { kind: 'possible_deploy', deployId: link.deployId, version: link.version } },
       { transaction: tenant.transaction },
     );
-    linked.push(incident.id);
+    linked.push({ incidentId: incident.id, eventId: created.id });
   }
   return linked;
 }

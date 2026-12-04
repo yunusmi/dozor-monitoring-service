@@ -1,11 +1,13 @@
 // Deploy marks (BUSINESS_LOGIC 10, API.md `POST /deploys`): CI with an API token `deploys:write`, or a person from the service page (K5).
-import { Controller, Module } from '@nestjs/common';
+import { Controller, Inject, Module } from '@nestjs/common';
 import { type Deploy, deploysCreate } from '@dozor/contracts/deploys';
 import { isUuid } from '@dozor/database/client';
 import { loadServiceEnvIds } from '@dozor/database/models/core';
 import type { z } from 'zod';
 import { ApiError, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
 import { decideDeploy, deployCaller, refusal, seesService, stampedBy } from './access.ts';
+import { REALTIME, type Realtime } from '../ws/publisher.ts';
+import { loadTokenAccess } from '../tokens/access.ts';
 import { linkIncidentsTo } from './link.ts';
 import { type DeployRecord, deployModels, type Tenant } from './models.ts';
 
@@ -37,13 +39,17 @@ async function findService(tenant: Tenant, ref: string): Promise<string | null> 
 
 @Controller()
 class DeploysController {
-  @Route(deploysCreate, { action: 'deploys.mark' })
+  constructor(@Inject(REALTIME) private readonly realtime: Realtime) {}
+
+  @Route(deploysCreate)
   async create(@Ctx() ctx: RequestContext<typeof deploysCreate>): Promise<z.input<typeof Deploy>> {
     const tenant = ctx.tenant;
     if (tenant === null) throw new FoundationError('deploys.create runs in a company');
     const models = deployModels(tenant);
     const { transaction } = tenant;
-    const caller = deployCaller(ctx.principal, ctx.member);
+    // A token is read again with its creator in this transaction (share lock): a right lost since the authentication is seen.
+    const access = ctx.principal.kind === 'token' ? await loadTokenAccess(tenant, ctx.principal, 'share') : null;
+    const caller = deployCaller(ctx.principal, ctx.member, access);
 
     // One statement at a time: the queries share the transaction of the request.
     const serviceId = await findService(tenant, ctx.body.service);
@@ -59,7 +65,7 @@ class DeploysController {
       if (caller.subject.envScope !== null) throw refusal('env_out_of_scope');
       throw new ApiError('not_found', 'no such environment', { field: 'body.env' });
     }
-    const decision = decideDeploy(caller.subject, { envId, serviceEnvIds, companyEnvIds });
+    const decision = decideDeploy(caller, { envId, serviceEnvIds, companyEnvIds }, ctx.now.getTime());
     if (decision !== 'allowed') throw refusal(decision);
 
     let deployedBy = ctx.body.deployed_by;
@@ -90,9 +96,19 @@ class DeploysController {
         version: row.version,
         source: row.source,
         ...(caller.kind === 'token' ? { deployed_by: row.deployedBy } : {}),
-        linked_incidents: linked,
+        linked_incidents: linked.map((link) => link.incidentId),
       },
     });
+    // Invalidation hints for the open incident pages, sent after the COMMIT of the request (a rollback drops them).
+    for (const link of linked) {
+      this.realtime.publish(ctx, tenant, {
+        type: 'incident.event',
+        org_id: tenant.orgId,
+        env_id: row.envId,
+        at: row.at.toISOString(),
+        data: { incident_id: link.incidentId, event_id: link.eventId, event_type: 'note' },
+      });
+    }
     return deployAnswer(row);
   }
 }

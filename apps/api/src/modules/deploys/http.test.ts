@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Principal } from '../../app/index.ts';
 import { DEPLOY_LINK_WINDOW_MS } from './link.ts';
 import { apiModule } from './module.ts';
-import { call, MemoryDb, startApi } from './testing.ts';
+import { call, MemoryDb, published, startApi } from './testing.ts';
 
 const ORG = '0190a5b0-0000-7000-8000-0000000000aa';
 const OTHER = '0190a5b0-0000-7000-8000-0000000000cc';
@@ -20,8 +20,13 @@ const VIEWER = '0190a5b0-0000-7000-8000-000000000003';
 const NAMELESS = '0190a5b0-0000-7000-8000-000000000004';
 const PATH = '/api/v1/deploys';
 
-const token = (scopes: string[], envScope: string[] | null = null): Principal =>
-  ({ kind: 'token', tokenId: '0190a5b0-0000-7000-8000-00000000a0a0', orgId: ORG, scopes, envScope }) as Principal;
+const TOKEN = '0190a5b0-0000-7000-8000-00000000a0a0';
+/** The principal of the guard and the stored token the handler reads again (created by the unlimited admin NAMELESS). */
+function token(scopes: string[], envScope: string[] | null = null, stored: { scopes?: string[]; envScope?: string[] | null } = {}): Principal {
+  const kept = stored.envScope === undefined ? envScope : stored.envScope;
+  db.insert('ApiToken', { orgId: ORG, id: TOKEN, scopes: stored.scopes ?? scopes, scopeKind: kept === null ? 'all' : 'list', envScope: kept ?? [], createdBy: NAMELESS, expiresAt: null, lastUsedAt: null });
+  return { kind: 'token', tokenId: TOKEN, orgId: ORG, scopes, envScope } as Principal;
+}
 const body = (over: Record<string, unknown> = {}) => ({ service: 'gateway', env: 'production', version: '1.4.3', deployed_by: 'typed by the client', ...over });
 
 let db: MemoryDb;
@@ -31,6 +36,7 @@ let base = '';
 function seed(): void {
   db.tables = {};
   db.audits.length = 0;
+  published.length = 0;
   db.insert('Environment', { orgId: ORG, id: PROD, key: 'production', name: 'Production' });
   db.insert('Environment', { orgId: ORG, id: STAGE, key: 'staging', name: 'Staging' });
   db.insert('Environment', { orgId: OTHER, id: FOREIGN_ENV, key: 'abroad', name: 'Abroad' });
@@ -114,9 +120,20 @@ describe('environments and services', () => {
     expect(db.rows('Deploy')).toHaveLength(1);
   });
 
+  it('a token is read again in the transaction: a right revoked or narrowed since the authentication counts', async () => {
+    const narrowed = await call(base, PATH, { token: token(['deploys:write'], null, { envScope: [STAGE] }) }, { method: 'POST', body: body() });
+    expect(narrowed).toMatchObject({ status: 403, body: { error: { code: 'env_scope_denied' } } });
+    db.tables['ApiToken'] = [];
+    const revoked = await call(base, PATH, { token: { kind: 'token', tokenId: TOKEN, orgId: ORG, scopes: ['deploys:write'], envScope: null } }, { method: 'POST', body: body() });
+    expect(revoked).toMatchObject({ status: 401, body: { error: { code: 'token_invalid' } } });
+    expect(db.rows('Deploy')).toHaveLength(0);
+    expect(published).toEqual([]);
+  });
+
   it('a token limited to staging is held to it like a person', async () => {
     const res = await call(base, PATH, { token: token(['deploys:write'], [STAGE]) }, { method: 'POST', body: body() });
     expect(res).toMatchObject({ status: 403, body: { error: { code: 'env_scope_denied' } } });
+    db.tables['ApiToken'] = [];
     expect((await call(base, PATH, { token: token(['deploys:write'], []) }, { method: 'POST', body: body({ env: 'staging' }) })).status).toBe(404);
   });
 
@@ -152,6 +169,10 @@ describe('link to incidents (core findDeployLink, 30 minutes)', () => {
       expect.objectContaining({ orgId: ORG, incidentId: '0190a5b0-0000-7000-8000-00000000c001', type: 'note', actorId: null, data: { kind: 'possible_deploy', deployId: id, version: '1.4.3' } }),
     ]);
     expect(JSON.stringify(db.audits[0]?.['diff'])).toContain('"linked_incidents"');
+    const eventId = db.rows('IncidentEvent')[0]?.['id'];
+    expect(published).toEqual([
+      { type: 'incident.event', org_id: ORG, env_id: PROD, at: db.now.toISOString(), data: { incident_id: '0190a5b0-0000-7000-8000-00000000c001', event_id: eventId, event_type: 'note' } },
+    ]);
     expect(JSON.stringify(db.audits[0]?.['diff'])).toContain('0190a5b0-0000-7000-8000-00000000c001');
   });
 

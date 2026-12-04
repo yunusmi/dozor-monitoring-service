@@ -4,7 +4,7 @@
 import { Controller, Module } from '@nestjs/common';
 import { type MaintenanceWindow, maintenanceCreate, maintenanceList } from '@dozor/contracts/maintenance';
 import type { z } from 'zod';
-import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type Page, Route, toPage, type RequestContext } from '../../app/index.ts';
+import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type Page, Route, toPage, type RequestContext, viewScope } from '../../app/index.ts';
 import { maintenanceModels, type Tenant } from './models.ts';
 import { listWhere, serviceIdsOf, visibleServices, windowAnswer } from './rules.ts';
 
@@ -17,18 +17,20 @@ function tenantOf(ctx: RequestContext): Tenant {
 
 @Controller()
 class MaintenanceController {
-  @Route(maintenanceList, { action: 'maintenance.view' })
+  @Route(maintenanceList)
   async list(@Ctx() ctx: RequestContext<typeof maintenanceList>): Promise<Page<WindowAnswer>> {
     const tenant = tenantOf(ctx);
     const member = ctx.member;
     if (member === null) throw new ApiError('forbidden', 'not allowed');
     const { MaintenanceWindow: Windows } = maintenanceModels(tenant);
     const { transaction } = tenant;
+    // `maintenance.view` is a `shown` action: the foundation requires `viewScope` for a limited member (null: every environment).
+    const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], transaction })).map((row) => row.id);
+    const envIds = viewScope(member, 'maintenance.view', companyEnvIds);
     let visible: ReadonlySet<string> | null = null;
-    if (member.envScope !== null) {
-      const companyEnvIds = (await tenant.models.Environment.findAll({ attributes: ['id'], transaction })).map((row) => row.id);
-      const rows = await tenant.models.ServiceEnv.findAll({ where: { envId: [...member.envScope] }, attributes: ['serviceId', 'envId'], transaction });
-      visible = visibleServices({ role: member.role, envScope: member.envScope }, rows, companyEnvIds);
+    if (envIds !== null) {
+      const rows = await tenant.models.ServiceEnv.findAll({ where: { envId: [...envIds] }, attributes: ['serviceId', 'envId'], transaction });
+      visible = visibleServices({ role: member.role, envScope: envIds }, rows, companyEnvIds);
       if (visible?.size === 0) return { items: [], next_cursor: null };
     }
     const where = listWhere({ from: ctx.query.from, to: ctx.query.to }, visible);
@@ -43,7 +45,7 @@ class MaintenanceController {
     return toPage(rows, ctx.query.limit, (row) => ({ at: row.startsAt, id: row.id }), (row) => windowAnswer(row, visible));
   }
 
-  @Route(maintenanceCreate, { action: 'maintenance.manage' })
+  @Route(maintenanceCreate)
   async create(@Ctx() ctx: RequestContext<typeof maintenanceCreate>): Promise<WindowAnswer> {
     const tenant = tenantOf(ctx);
     // The central check refuses a company-wide action to a limited member; asked again here, deny by default.

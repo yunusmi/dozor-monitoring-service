@@ -3,11 +3,12 @@
 // The real database is test of *.integration.ts.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Injectable, type INestApplication, Module } from '@nestjs/common';
+import { Global, Injectable, type INestApplication, Module } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase, ApiModuleDefinition, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
+import { type CommitHook, type EventScope, REALTIME, type Realtime } from '../ws/publisher.ts';
 
 export type Row = Record<string, unknown>;
 type Where = Readonly<Record<string | symbol, unknown>>;
@@ -121,7 +122,7 @@ export class MemoryDb {
   database(): ApiDatabase {
     const scopeOf = (orgId: string) => {
       const models: Record<string, unknown> = {};
-      for (const name of ['Membership', 'Environment', 'Service', 'ServiceEnv', 'ServiceDep', 'User', 'AuditLog', 'IdempotencyKey', ...this.loaded]) {
+      for (const name of ['Membership', 'Environment', 'Service', 'ServiceEnv', 'ServiceDep', 'User', 'AuditLog', 'IdempotencyKey', 'ApiToken', ...this.loaded]) {
         models[name] = this.#model(name, orgId);
       }
       return { orgId, transaction: { LOCK: { SHARE: 'share', UPDATE: 'update' } }, models, query: () => Promise.resolve([]), savepoint: <T>(fn: () => Promise<T>) => fn() };
@@ -166,7 +167,16 @@ function headerAuthenticator(kind: 'session' | 'api_token', header: string) {
 export const SessionStub = headerAuthenticator('session', 'x-test-user');
 export const TokenStub = headerAuthenticator('api_token', 'x-test-token');
 
-@Module({ providers: [SessionStub, TokenStub], exports: [SessionStub, TokenStub] })
+/** Events published after a commit (the realtime of the ws module, stubbed). */
+export const published: unknown[] = [];
+const realtimeStub: Pick<Realtime, 'publish'> = {
+  publish(hook: CommitHook, _scope: EventScope, event: unknown) {
+    hook.afterCommit(() => published.push(event));
+  },
+};
+
+@Global()
+@Module({ providers: [SessionStub, TokenStub, { provide: REALTIME, useValue: realtimeStub }], exports: [SessionStub, TokenStub, REALTIME] })
 class StubAuthModule {}
 
 export const stubAuth: ApiModuleDefinition = { name: 'stubauth', module: StubAuthModule, authenticators: [SessionStub, TokenStub] };

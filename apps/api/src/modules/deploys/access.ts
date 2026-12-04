@@ -1,29 +1,30 @@
 // Who records a deploy and whether they may (pure, no I/O). Deny by default: anything that is not a member with a role or an API token
 // with `deploys:write` is refused, and every allowed answer comes from core (`objectView`, `canChange` of `deploys.mark`).
-import { canChange, objectView, type Subject } from '@dozor/core/config';
+import { canChange, type ObjectChange, objectView, type Subject, tokenCanChange } from '@dozor/core/config';
 import { ApiError, type Member, type Principal } from '../../app/index.ts';
+import { currentRights, type TokenAccess } from '../tokens/access.ts';
 
 /** The most a stamped `deployed_by` may hold (the contract and the column: 200 characters). */
 export const DEPLOYED_BY_MAX = 200;
 
 export type DeployCaller =
   | { readonly kind: 'member'; readonly userId: string; readonly subject: Subject }
-  /** `deployed_by` of a token is what CI says (the contract); its rights are those the authenticator narrowed to its creator. */
-  | { readonly kind: 'token'; readonly tokenId: string; readonly subject: Subject };
+  /**
+   * `deployed_by` of a token is what CI says (the contract). `access` is the token and its creator read again in the transaction of
+   * the request (tokens module, `loadTokenAccess` with a share lock); `subject` is an engineer with the token's current environments,
+   * used only to order the refusals, the decision is `tokenCanChange`.
+   */
+  | { readonly kind: 'token'; readonly tokenId: string; readonly subject: Subject; readonly access: TokenAccess };
 
-/**
- * The caller of POST /deploys. A token is asked with the same rule as a person doing `deploys.mark`: the scope `deploys:write` needs an
- * engineer (core SCOPE_MIN_ROLE), and the authenticator has already cut its scopes and environments to what its creator may do now, so
- * it stands for an engineer with the token's environments. `canChange` of `deploys.mark` is create-only (core ACTION_FLOW).
- * TODO(T-031): switch to `tokenCanChange` with the action (main, T-129) once the token principal carries its creator.
- */
-export function deployCaller(principal: Principal, member: Member | null): DeployCaller {
+/** The caller of POST /deploys. Deny by default: a person needs the membership of the request, a token `deploys:write` now. */
+export function deployCaller(principal: Principal, member: Member | null, access: TokenAccess | null): DeployCaller {
   if (principal.kind === 'user' && member !== null && member.userId === principal.userId) {
     return { kind: 'member', userId: member.userId, subject: { role: member.role, envScope: member.envScope } };
   }
-  if (principal.kind === 'token') {
-    if (!principal.scopes.includes('deploys:write')) throw new ApiError('insufficient_scope', 'the token has no scope for this call');
-    return { kind: 'token', tokenId: principal.tokenId, subject: { role: 'engineer', envScope: principal.envScope } };
+  if (principal.kind === 'token' && access !== null && access.tokenId === principal.tokenId) {
+    const rights = currentRights(access);
+    if (!rights.scopes.includes('deploys:write')) throw new ApiError('insufficient_scope', 'the token has no scope for this call');
+    return { kind: 'token', tokenId: access.tokenId, subject: { role: 'engineer', envScope: rights.envScope }, access };
   }
   throw new ApiError('forbidden', 'not allowed');
 }
@@ -50,16 +51,16 @@ export type DeployDecision ='allowed' | 'service_not_visible' | 'env_out_of_scop
  * 3. a deploy of a service in an environment it is not in is a client error;
  * 4. core decides (`deploys.mark`, before `new`, after the deploy).
  */
-export function decideDeploy(subject: Subject, target: DeployTarget): DeployDecision {
+export function decideDeploy(caller: DeployCaller, target: DeployTarget, now: number): DeployDecision {
+  const { subject } = caller;
   if (!seesService(subject, target.serviceEnvIds, target.companyEnvIds)) return 'service_not_visible';
   if (subject.envScope !== null && !subject.envScope.includes(target.envId)) return 'env_out_of_scope';
   if (!target.serviceEnvIds.includes(target.envId)) return 'service_not_in_env';
-  const allowed = canChange(
-    subject,
-    'deploys.mark',
-    { before: 'new', after: { kind: 'deploy', envIds: [target.envId], serviceEnvIds: target.serviceEnvIds } },
-    target.companyEnvIds,
-  );
+  const change: ObjectChange = { before: 'new', after: { kind: 'deploy', envIds: [target.envId], serviceEnvIds: target.serviceEnvIds } };
+  const allowed =
+    caller.kind === 'member'
+      ? canChange(subject, 'deploys.mark', change, target.companyEnvIds)
+      : tokenCanChange(caller.access.token, 'deploys:write', 'deploys.mark', now, change, target.companyEnvIds, caller.access.creator);
   return allowed ? 'allowed' : 'denied';
 }
 

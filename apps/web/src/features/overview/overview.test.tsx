@@ -212,15 +212,15 @@ describe('roles and environments', () => {
     });
     await renderApp({ path: '/', fake: { snapshot: snapshotWithRole('owner', { unrestrictedScope: true }) }, boot: { loaders: { ...probeLoaders, '/src/features/overview/feature.ts': () => Promise.resolve({ default: overview }) } } });
     await screen.findByRole('table', { name: 'Сервисы' });
-    expect(source.calls.map((c) => c.envId)).toEqual(['e-prod']);
+    expect(source.calls.map((c) => c.envId)).toEqual(['00000000-0000-4000-8000-0000000000b1']);
     fireEvent.click(screen.getByRole('button', { name: /Компания и окружение/ }));
     fireEvent.click((await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'staging') as HTMLElement);
-    await waitFor(() => { expect(source.calls.map((c) => c.envId)).toEqual(['e-prod', 'e-stage']); }, { timeout: 5000 });
+    await waitFor(() => { expect(source.calls.map((c) => c.envId)).toEqual(['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2']); }, { timeout: 5000 });
     const before = source.calls.length;
     await screen.findByRole('table', { name: 'Сервисы' });
     act(() => { source.emit(); });
     await waitFor(() => { expect(source.calls.length).toBe(before + 1); });
-    expect(source.calls.at(-1)?.envId).toBe('e-stage');
+    expect(source.calls.at(-1)?.envId).toBe('00000000-0000-4000-8000-0000000000b2');
   });
 
   it('hides the stale-data banner while offline', async () => {

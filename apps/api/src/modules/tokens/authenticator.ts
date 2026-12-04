@@ -1,0 +1,44 @@
+// `Authorization: Bearer dz_ci_...` (also dz_tf_, dz_rd_): the API token of a company. The value is checked for form and checksum
+// without the database, found by its SHA-256 (only the hash is stored), and then read with the CURRENT membership of its creator in
+// the company of the token. The principal carries the intersection (Q-39, `tokenRights` of core): a creator who was demoted, limited
+// to fewer environments or left takes those rights from the token at the next call. A creator who left gives no scope at all, and
+// the guard answers insufficient_scope. Deny by default: anything unknown, revoked or expired is refused, never passed on.
+import { Inject, Injectable } from '@nestjs/common';
+import { parseToken } from '@dozor/crypto/tokens';
+import { findApiTokenByHash } from '@dozor/database/models/core';
+import { type ApiDatabase, ApiError, type AuthRequest, type Authenticator, CLOCK, type Clock, DATABASE, type Principal } from '../../app/index.ts';
+import { currentRights, readTokenAccess } from './access.ts';
+import { API_TOKEN_KINDS, apiTokenOf, shouldTouch } from './rights.ts';
+
+const invalid = (): ApiError => new ApiError('token_invalid', 'the API token is not valid');
+
+@Injectable()
+export class ApiTokenAuthenticator implements Authenticator {
+  readonly kind = 'api_token' as const;
+
+  constructor(
+    @Inject(DATABASE) private readonly database: ApiDatabase,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
+
+  async authenticate(request: AuthRequest): Promise<Principal | null> {
+    const value = apiTokenOf(request.headers.authorization);
+    if (value === null) return null;
+    const parsed = parseToken(value, ...API_TOKEN_KINDS);
+    if (parsed === null) throw invalid();
+    const hit = await findApiTokenByHash(this.database, parsed.hash);
+    if (hit === null) throw invalid();
+    const now = this.clock();
+    return this.database.tenant(hit.orgId, async (scope) => {
+      const access = await readTokenAccess(scope, hit.apiTokenId, 'none');
+      // Revoked between the lookup and now.
+      if (access === null) throw invalid();
+      if (access.expiresAt !== null && now.getTime() >= access.expiresAt.getTime()) throw new ApiError('token_expired', 'the API token has expired');
+      const rights = currentRights(access);
+      if (shouldTouch(access.lastUsedAt, now)) {
+        await scope.models.ApiToken.update({ lastUsedAt: now }, { where: { id: access.tokenId }, transaction: scope.transaction });
+      }
+      return { kind: 'token', tokenId: access.tokenId, orgId: scope.orgId, scopes: [...rights.scopes], envScope: rights.envScope === null ? null : [...rights.envScope] };
+    });
+  }
+}

@@ -1990,7 +1990,7 @@
       "owns": [
         "apps/worker/src/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "closing by the database on every successful run",
         "unique open incident",
@@ -2006,8 +2006,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:05.393Z"
     },
     {
       "id": "T-051",
@@ -6126,7 +6126,7 @@
       "claimedAt": "2026-12-04T16:54:15.168Z"
     },
     {
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-171",
       "title": "Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035)",
@@ -6144,10 +6144,12 @@
         "checks run where a crash of one check cannot take down the others (child process or worker thread with a limit), found in T-034 and T-072",
         "cloud checks read the same secret header rule as the API (SECRET_IN_HEADER exact while Q-53 is open, apps/api/src/modules/secrets/header-rule.ts) (T-033)",
         "plug the runner into apps/worker/src/runner/index.ts (checkRunner() returns null until then, so a worker with WORKER_LOCATIONS refuses to start; found during T-035); heartbeat checks are scheduled"
-      ]
+      ],
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:03.640Z"
     },
     {
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-172",
       "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",
@@ -6165,7 +6167,9 @@
         "tests with malformed and mixed-case messages",
         "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs",
         "the WS upgrade (ws/gateway.ts) keys its address limit by the forwarded address behind TRUSTED_PROXIES, like HTTP (addressKey), not by the socket address (T-146 review)"
-      ]
+      ],
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:04.211Z"
     },
     {
       "id": "T-173",
@@ -6434,7 +6438,7 @@
         "apps/worker/src/schedule/scheduler.ts",
         "apps/worker/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "after consume resolves during stop(), the new channel is cancelled and closed instead of registered (unit test with a fake channel)",
         "a copy deferred because of a claim waits the largest tier not longer than min(claim left, expiresAt - now), at least 1 s, or a 30 s tier exists, so it does not come back stale (unit test), README updated",
@@ -6444,8 +6448,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T18:31:04.882Z"
     },
     {
       "id": "T-182",

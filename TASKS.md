@@ -15,8 +15,8 @@
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⚙️ CONFIGURED | round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents) |  |
 | T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | ⬜ TODO |  |  |
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
-| T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | ⬜ TODO |  |  |
-| T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⬜ TODO |  |  |
+| T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | 🟡 IN_PROGRESS |  |  |
+| T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 1 — Harness and preparation
 
@@ -94,7 +94,7 @@
 | T-178 | Core: SCOPE_SHOWS['services:write'] shows the service, so the services module uses tokenObjectView instead of the T-032 viewer stand-in (blocked by Q-58) | backend | T-032 | ⬜ TODO |  |  |
 | T-179 | Environment copy: copy.rules (spec default true) and on-call schedules are copied, or the answer and the audit say they were not (found during the T-032 review) | backend | T-032 | ⬜ TODO |  |  |
 | T-180 | astro check in apps/site and apps/status silently checks nothing: @astrojs/check fails to load (@napi-rs/wasm-runtime cannot find @emnapi/core) and astro prints [ERROR] but exits 0 (found during T-17… | implementer |  | 🟡 IN_PROGRESS |  |  |
-| T-181 | Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope | backend | T-035 | ⬜ TODO |  |  |
+| T-181 | Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope | backend | T-035 | 🟡 IN_PROGRESS |  |  |
 | T-182 | Secrets follow-ups from the T-169 review: database README for not_after and the narrowed trigger, deploy note against mixed API versions, batched lazy fill, no false not_a_ca_bundle log | backend | T-169 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -140,7 +140,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⬜ TODO |  |  |
+| T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | 🟡 IN_PROGRESS |  |  |
 | T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⬜ TODO |  |  |
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⬜ TODO |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |

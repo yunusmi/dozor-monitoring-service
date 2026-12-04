@@ -16,6 +16,10 @@ settings:
     CODE_SIGN_STYLE: Automatic
     # Set your own team in Xcode (Signing & Capabilities) to run on a device; the simulator needs none.
     DEVELOPMENT_TEAM: ""
+# T-104 extras: the widget extension (+ the unit tests of widget/watch logic) and the watchOS app.
+include:
+  - Widgets/targets.yml
+  - Watch/targets.yml
 targets:
   Dozor:
     type: application
@@ -24,7 +28,20 @@ targets:
       - path: Core
         excludes:
           - "Resources/Info.plist"
+          - "Resources/Dozor.entitlements"
       - path: Features
+      # iPad "pult" (M12) and its Pad.strings table.
+      - path: Pad
+      # Widget data model + store (shared with the extension) and the app side of the widgets.
+      - path: Widgets/Shared
+      - path: Widgets/App
+      # Watch payloads (shared with the watch app) and the iPhone side of WatchConnectivity.
+      - path: Watch/Shared
+      - path: Watch/Phone
+    dependencies:
+      # Embedded: the widget extension (PlugIns) and the watch app (Watch).
+      - target: DozorWidgets
+      - target: DozorWatch
     info:
       path: Core/Resources/Info.plist
       properties:
@@ -35,6 +52,17 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # The watch hands an incident over to the phone ("Открыть на iPhone", Watch/App).
+        NSUserActivityTypes: [dev.dozor.incident]
+        # dozor://services | oncall | incidents: the links of the widgets.
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.dozor.app
+            CFBundleURLSchemes: [dozor]
         ITSAppUsesNonExemptEncryption: false
         # Debug-only local backend host:port (plain http). Ignored by release builds, which require https.
         DozorDebugHost: $(DOZOR_DEBUG_HOST)
@@ -43,8 +71,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dozor.app
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: Core/Resources/Info.plist
+        # App Group group.dev.dozor.app (widget data). Needs a team on a device; the simulator runs without one.
+        CODE_SIGN_ENTITLEMENTS: Core/Resources/Dozor.entitlements
         ENABLE_PREVIEWS: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
       configs:

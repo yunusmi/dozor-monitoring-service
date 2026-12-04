@@ -19,6 +19,11 @@ export interface QueryTexts {
   readonly retry: string;
 }
 
+/** The texts of a list's loading and error from the common keys of a feature (loading, loadErrorTitle, loadErrorText, retry). */
+export function listQueryTexts(t: (key: 'loading' | 'loadErrorTitle' | 'loadErrorText' | 'retry') => string): QueryTexts {
+  return { loading: t('loading'), errorTitle: t('loadErrorTitle'), errorText: t('loadErrorText'), retry: t('retry') };
+}
+
 /** Loading and error of a list, with a retry. The loaded state is the caller's. */
 export function QueryState({ query, texts, children }: { query: UseQueryResult<unknown>; texts: QueryTexts; children: ReactNode }) {
   if (query.isPending) return <p role="status" aria-busy="true" className="dz-text-muted" style={{ margin: 0, fontSize: 13 }}>{texts.loading}</p>;

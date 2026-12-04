@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_MEMBERS, MAX_OVERRIDES, MAX_RESTRICTIONS, MAX_VACATIONS, validatePolicy, validateSchedule } from './index.ts';
+import { MAX_MEMBERS, MAX_OVERRIDES, MAX_RESTRICTIONS, MAX_VACATIONS, isPlannable, validatePolicy, validateSchedule } from './index.ts';
 import type { Policy, Schedule, ValidationContext } from './index.ts';
 
 const ctx: ValidationContext = {
@@ -182,4 +182,11 @@ test('policy: an unknown target type and a malformed version are reported', () =
   Reflect.set(group, 'type', 'group');
   assert.deepEqual(codes(validatePolicy({ ...good, levels: [{ delayMin: 1, targets: [group] }] }, ctx)), ['levels[0].targets[0].type:bad_target_type']);
   assert.deepEqual(codes(validatePolicy({ ...good, version: Number.NaN }, ctx)), ['version:bad_version']);
+  assert.deepEqual(codes(validatePolicy({ ...good, version: 0 }, ctx)), ['version:bad_version']);
+  assert.deepEqual(codes(validatePolicy({ ...good, version: 1 }, ctx)), []);
+});
+
+test('policy: the initial version is 1 (as in the database), 0 is not plannable', () => {
+  assert.equal(isPlannable({ ...good, version: 1 }), true);
+  assert.equal(isPlannable({ ...good, version: 0 }), false);
 });

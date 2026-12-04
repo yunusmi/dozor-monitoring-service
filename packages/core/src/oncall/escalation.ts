@@ -86,7 +86,7 @@ export function isPlannable(p: Policy): boolean {
   const levels = list(p.levels);
   const n = levels.length;
   if (n < 1 || n > MAX_LEVELS) return false;
-  if (!isId(p.id) || !isIntIn(p.version, 0, Number.MAX_SAFE_INTEGER) || !isIntIn(p.repeatTimes, 0, MAX_REPEAT_TIMES)) return false;
+  if (!isId(p.id) || !isIntIn(p.version, 1, Number.MAX_SAFE_INTEGER) || !isIntIn(p.repeatTimes, 0, MAX_REPEAT_TIMES)) return false;
   return levels.every((lv, i) => Array.isArray(lv?.targets) && lv.targets.length <= MAX_TARGETS_PER_LEVEL && isIntIn(lv.delayMin, i === n - 1 ? 0 : MIN_DELAY_MIN, MAX_DELAY_MIN));
 }
 
@@ -743,7 +743,7 @@ function copyPolicy(x: unknown, id: unknown, repeatPauseMin: unknown): PolicySna
   const levelsIn = p.levels;
   if (!Array.isArray(levelsIn) || levelsIn.length < 1 || levelsIn.length > MAX_LEVELS) return bad('levels');
   const policyId = copyId(id, 'policyId');
-  if (!isIntIn(p.version, 0, Number.MAX_SAFE_INTEGER)) return bad('version');
+  if (!isIntIn(p.version, 1, Number.MAX_SAFE_INTEGER)) return bad('version');
   if (!isIntIn(p.repeatTimes, 0, MAX_REPEAT_TIMES)) return bad('repeatTimes');
   if (!isIntIn(repeatPauseMin, 0, MAX_REPEAT_PAUSE_MIN)) return bad('repeatPauseMin');
   const levels: PolicyLevel[] = [];

@@ -1,5 +1,5 @@
 // The surface of the foundation for modules: `import { Route, Ctx, ... } from '../../app/index.ts'`. See README.md here.
-export { checkAuthRoles, checkMember, enforceFieldRoles, roleOfAction, type MemberRights } from './access.ts';
+export { checkAuthRoles, checkMember, enforceFieldRoles, isObjectScoped, roleOfAction, tokenViewScope, viewScope, type MemberRights } from './access.ts';
 export { auditSnapshot, buildDiff, type AuditEntry, type AuditRecorder } from './audit.ts';
 export { readCookie, type AuthRequest, type Authenticator, type Principal, type RequestLimiters } from './auth.ts';
 export { Ctx, Reply, type Member, type RequestContext } from './context.ts';

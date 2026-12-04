@@ -46,7 +46,7 @@ export const Policy = z.object({
    * Bumped by the server on every change of the policy. An open incident keeps the copy of the version it started with
    * (Q-56 A); the version tells that copy from the live policy.
    */
-  version: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+  version: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
   name: Name,
   repeat_times: repeatTimes,
   /** Minutes between the last step of a cycle and the first step of the repeat (Q-19). */
@@ -81,15 +81,15 @@ export const SimulateResponse = list(SimulatedStep, MAX_SIMULATED_STEPS);
 const IdParams = z.strictObject({ id: SnapshotRefId });
 
 /** Escalation policies */
-export const policiesList = defineEndpoint({ ...NONE, id: 'policies.list', method: 'GET', path: '/api/v1/escalation-policies', auth: USER, response: list(Policy, 200), summary: 'Escalation policies' });
+export const policiesList = defineEndpoint({ ...NONE, id: 'policies.list', action: 'policies.view', method: 'GET', path: '/api/v1/escalation-policies', auth: USER, response: list(Policy, 200), summary: 'Escalation policies' });
 
 /** Create a policy */
-export const policiesCreate = defineEndpoint({ ...NONE, id: 'policies.create', minRole: 'engineer', method: 'POST', path: '/api/v1/escalation-policies', auth: USER, body: CreatePolicyRequest, response: Policy, summary: 'Create a policy' });
+export const policiesCreate = defineEndpoint({ ...NONE, id: 'policies.create', action: 'policies.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/escalation-policies', auth: USER, body: CreatePolicyRequest, response: Policy, summary: 'Create a policy' });
 
 /** Change a policy */
-export const policiesUpdate = defineEndpoint({ ...NONE, id: 'policies.update', minRole: 'engineer', method: 'PATCH', path: '/api/v1/escalation-policies/{id}', auth: USER, params: IdParams, body: UpdatePolicyRequest, response: Policy, summary: 'Change a policy' });
+export const policiesUpdate = defineEndpoint({ ...NONE, id: 'policies.update', action: 'policies.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/escalation-policies/{id}', auth: USER, params: IdParams, body: UpdatePolicyRequest, response: Policy, summary: 'Change a policy' });
 
 /** Who is notified and when */
-export const policiesSimulate = defineEndpoint({ ...NONE, id: 'policies.simulate', audited: false, idempotent: false, method: 'POST', path: '/api/v1/escalation-policies/{id}/simulate', auth: USER, params: IdParams, body: SimulateRequest, response: SimulateResponse, status: 200, summary: 'Who is notified and when' });
+export const policiesSimulate = defineEndpoint({ ...NONE, id: 'policies.simulate', action: 'policies.view', audited: false, idempotent: false, method: 'POST', path: '/api/v1/escalation-policies/{id}/simulate', auth: USER, params: IdParams, body: SimulateRequest, response: SimulateResponse, status: 200, summary: 'Who is notified and when' });
 
 export const endpoints = [policiesList, policiesCreate, policiesUpdate, policiesSimulate] as const;

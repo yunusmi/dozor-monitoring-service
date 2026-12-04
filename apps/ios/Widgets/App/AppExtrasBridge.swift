@@ -17,6 +17,9 @@ final class AppExtrasBridge {
     private weak var store: IncidentsStore?
     private var owner: String? = nil
     private var subscription: AnyCancellable? = nil
+    /// Same visible content is not written again (every write reloads all widget timelines: a limited budget).
+    private var incidentsGate: PublishGate<WidgetIncidentsData> = PublishGate<WidgetIncidentsData>(refreshEvery: ExtrasLogic.incidentsRenewal)
+    private var watchGate: PublishGate<WatchContext> = PublishGate<WatchContext>(refreshEvery: ExtrasLogic.incidentsRenewal)
 
     init(widgets: WidgetSnapshotStore, watch: PhoneWatchBridge) {
         self.widgets = widgets
@@ -31,6 +34,10 @@ final class AppExtrasBridge {
         self.owner = owner
         // True when the stored widget owner was another account (or none): that data is wiped now.
         let storedOwnerChanged: Bool = widgets.startSession(owner: owner)
+        if storedOwnerChanged || previousOwner != owner {
+            incidentsGate.reset()
+            watchGate.reset()
+        }
         watch.activate()
         if storedOwnerChanged || (previousOwner != nil && previousOwner != owner) {
             // The watch may still show the previous account's incidents: clear them BEFORE this account accepts commands.
@@ -43,7 +50,7 @@ final class AppExtrasBridge {
             return await bridge.handle(command)
         }, signedIn: true)
         subscription = store.$incidents
-            .combineLatest(store.$pending, store.$lastLoadedAt)
+            .combineLatest(store.$pending, store.$lastLoadedAt, store.$openTotal)
             .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 Task { @MainActor in
@@ -57,6 +64,8 @@ final class AppExtrasBridge {
         subscription = nil
         store = nil
         owner = nil
+        incidentsGate.reset()
+        watchGate.reset()
         widgets.endSession()
         watch.setHandler(nil, signedIn: false)
         watch.activate()
@@ -77,7 +86,8 @@ final class AppExtrasBridge {
 
     // MARK: incidents
 
-    private func publishIncidents() {
+    /// Internal for tests: the store subscription calls it after a debounce.
+    func publishIncidents() {
         guard let store: IncidentsStore = store, let owner: String = owner else { return }
         // Nothing loaded yet in this session: keep what the widgets and the watch have.
         guard let loadedAt: Date = store.lastLoadedAt else { return }
@@ -91,8 +101,19 @@ final class AppExtrasBridge {
                 startedAt: item.startedAt
             )
         }
-        widgets.publishIncidents(owner: owner, WidgetLogic.incidentsData(open: candidates, updatedAt: loadedAt))
-        watch.publish(WatchLogic.context(incidents: AppExtrasBridge.watchItems(open, store: store), updatedAt: loadedAt))
+        var data: WidgetIncidentsData = WidgetLogic.incidentsData(open: candidates, updatedAt: loadedAt)
+        var context: WatchContext = WatchLogic.context(incidents: AppExtrasBridge.watchItems(open, store: store), updatedAt: loadedAt)
+        // The count is the server's open filter, not the pages that happen to be loaded.
+        if let total: Int = store.displayedOpenTotal {
+            data.openCount = total
+            context.openCount = total
+        }
+        if incidentsGate.shouldPublish(ExtrasLogic.content(data), now: loadedAt) {
+            widgets.publishIncidents(owner: owner, data)
+        }
+        if watchGate.shouldPublish(ExtrasLogic.content(context), now: loadedAt) {
+            watch.publish(context)
+        }
     }
 
     private static func watchItems(_ incidents: [Incident], store: IncidentsStore) -> [WatchIncident] {
@@ -127,7 +148,8 @@ final class AppExtrasBridge {
         case .ack:
             // Only an untaken incident of THIS account, as the phone shows it now (queued actions applied).
             let current: [WatchIncident] = AppExtrasBridge.watchItems(store.displayedIncidents, store: store)
-            if let refusal: WatchOutcome = WatchLogic.ackRefusal(incidentID: command.incidentID, current: current) {
+            let queuedAcks: Set<String> = Set(store.pending.filter { (action: QueuedAction) -> Bool in action.kind == .ack }.map { (action: QueuedAction) -> String in action.incidentID })
+            if let refusal: WatchOutcome = WatchLogic.ackRefusal(incidentID: command.incidentID, current: current, queuedAcks: queuedAcks) {
                 return WatchReply(outcome: refusal)
             }
             let result: IncidentsStore.ActionResult = await store.perform(.ack, incidentID: command.incidentID)

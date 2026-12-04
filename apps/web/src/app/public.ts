@@ -3,6 +3,9 @@
 //   import { defineFeature, defineMessages, queryKey, useApi, useSession, useFormat, IncidentActions } from '../../app/public';
 //
 // Adding a feature = adding a directory with `feature.ts` (see features/contract.ts); nothing else is edited.
+import type { Subject } from '@dozor/core/config';
+import type { QueryScope } from './api/keys';
+import { useSession } from './services';
 export { defineFeature } from './features/contract';
 export type { PaletteSearchItem, PaletteSearchProps, PaletteSearchReport, FeatureModule, FeatureRoute, NavEntry, CappedCount, FeatureCommand, RouteAccess } from './features/contract';
 export { defineMessages } from './i18n/messages';
@@ -24,6 +27,9 @@ export { IncidentActions } from './shell/BottomSlot';
 export { useLayout } from './shell/layout';
 export type { Layout } from './shell/layout';
 export { useOpenPalette } from './shell/Shell';
+// M13 desktop notifications: one rule and one stored choice for the profile switch and the shell's incident alerts.
+export { createBrowserDesktopApi, DEFAULT_PREFS, parseShift, readPrefs, shouldNotify, SNOOZE_CHOICES_MIN, writePrefs } from './shell/desktop';
+export type { AlertSeverity, DesktopApi, DesktopDecisionInput, DesktopPermission, DesktopPrefs, DesktopShowOptions, ShiftState } from './shell/desktop';
 export { safeNextPath } from './router/guards';
 export { useTheme } from './theme/ThemeProvider';
 // The states of X7/X8 for any screen: an empty list, the offline banner, notices about agents, channels, secrets and updates.
@@ -35,3 +41,27 @@ export type { OfflineBannerProps, NoticeBannerProps } from '../features/states/B
 export { useOnline } from '../features/states/useOnline';
 export { ErrorScreen } from '../features/states/ErrorScreen';
 export type { ErrorKind } from '../features/states/ErrorScreen';
+
+// Who is acting and the company-level query scope, one copy for the features that decide by role (agents, heartbeat, graph).
+export interface Actor {
+  readonly role: string;
+  /** false: the member sees only some environments. */
+  readonly unrestrictedScope: boolean;
+  /** The environments the member sees (the server applies env_scope to this list); only used when the scope is limited. */
+  readonly environmentIds: readonly string[];
+  /** Every environment of the company the actor knows about (for a limited member the same list: what they see). */
+  readonly companyEnvironmentIds: readonly string[];
+}
+/** An unrestricted member is `null` (every environment); a limited one is the list of what they see, never "all". */
+export function subjectOf(actor: Actor): Subject {
+  return { role: actor.role, envScope: actor.unrestrictedScope ? null : actor.environmentIds };
+}
+export function useActor(): Actor {
+  const { company } = useSession();
+  const ids = (company?.environments ?? []).map((e) => e.id);
+  return { role: company?.role ?? '', unrestrictedScope: company?.unrestrictedScope === true, environmentIds: ids, companyEnvironmentIds: ids };
+}
+export function useCompanyScope(): QueryScope {
+  const { company } = useSession();
+  return { orgId: company?.id ?? '', envId: null };
+}

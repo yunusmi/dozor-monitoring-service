@@ -16,6 +16,8 @@ export const Secret = z.object({
   type: SecretType,
   used_by: list(Uuid, 1000),
   value_env_ids: list(Uuid.nullable(), MAX_SECRET_ENVS),
+  /** The earliest end of validity of a `ca_cert` secret's certificates (null for other types or when unreadable). */
+  ca_expires_at: Timestamp.nullable().optional(),
   updated_at: Timestamp,
 });
 
@@ -44,15 +46,15 @@ const IdParams = z.strictObject({ id: Uuid });
 
 /** Secrets (names and types, never values) */
 // minRole 'admin' of this endpoint is provisional: a product question for the owner (Q-54), not decided here.
-export const secretsList = defineEndpoint({ ...NONE, id: 'secrets.list', minRole: 'admin', method: 'GET', path: '/api/v1/secrets', auth: USER, response: list(Secret, 1000), summary: 'Secrets (names and types, never values)' });
+export const secretsList = defineEndpoint({ ...NONE, id: 'secrets.list', action: 'secrets.manage', minRole: 'admin', method: 'GET', path: '/api/v1/secrets', auth: USER, response: list(Secret, 1000), summary: 'Secrets (names and types, never values)' });
 
 /** Create a secret; the value is write-only */
-export const secretsCreate = defineEndpoint({ ...NONE, id: 'secrets.create', minRole: 'admin', method: 'POST', path: '/api/v1/secrets', auth: USER, body: CreateSecretRequest, response: Secret, summary: 'Create a secret; the value is write-only' });
+export const secretsCreate = defineEndpoint({ ...NONE, id: 'secrets.create', action: 'secrets.manage', minRole: 'admin', method: 'POST', path: '/api/v1/secrets', auth: USER, body: CreateSecretRequest, response: Secret, summary: 'Create a secret; the value is write-only' });
 
 /** Change a secret or replace its values */
-export const secretsUpdate = defineEndpoint({ ...NONE, id: 'secrets.update', minRole: 'admin', method: 'PATCH', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, body: UpdateSecretRequest, response: Secret, summary: 'Change a secret or replace its values' });
+export const secretsUpdate = defineEndpoint({ ...NONE, id: 'secrets.update', action: 'secrets.manage', minRole: 'admin', method: 'PATCH', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, body: UpdateSecretRequest, response: Secret, summary: 'Change a secret or replace its values' });
 
 /** Delete a secret */
-export const secretsDelete = defineEndpoint({ ...NONE, id: 'secrets.delete', minRole: 'admin', method: 'DELETE', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, response: NoContent, status: 204, summary: 'Delete a secret' });
+export const secretsDelete = defineEndpoint({ ...NONE, id: 'secrets.delete', action: 'secrets.manage', minRole: 'admin', method: 'DELETE', path: '/api/v1/secrets/{id}', auth: USER, params: IdParams, response: NoContent, status: 204, summary: 'Delete a secret' });
 
 export const endpoints = [secretsList, secretsCreate, secretsUpdate, secretsDelete] as const;

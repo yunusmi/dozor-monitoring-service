@@ -138,18 +138,18 @@ export const AuditQuery = z.strictObject({
 export const orgsCreate = defineEndpoint({ ...NONE, id: 'orgs.create', minRole: 'user', method: 'POST', path: '/api/v1/orgs', auth: USER, body: CreateOrgRequest, response: Org, summary: 'Create a company' });
 
 /** Company */
-export const orgsGet = defineEndpoint({ ...NONE, id: 'orgs.get', method: 'GET', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, response: Org, summary: 'Company' });
+export const orgsGet = defineEndpoint({ ...NONE, id: 'orgs.get', action: 'view', method: 'GET', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, response: Org, summary: 'Company' });
 
 /** Change company settings */
-export const orgsUpdate = defineEndpoint({ ...NONE, id: 'orgs.update', minRole: 'admin', method: 'PATCH', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, body: UpdateOrgRequest, response: Org, summary: 'Change company settings' });
+export const orgsUpdate = defineEndpoint({ ...NONE, id: 'orgs.update', action: 'org.settings', minRole: 'admin', method: 'PATCH', path: '/api/v1/orgs/{org}', auth: USER, params: OrgParams, body: UpdateOrgRequest, response: Org, summary: 'Change company settings' });
 
 /** Members */
-export const orgsMembersList = defineEndpoint({ ...NONE, id: 'orgs.members.list', method: 'GET', path: '/api/v1/orgs/{org}/members', auth: USER, params: OrgParams, response: list(Member, 1000), summary: 'Members' });
+export const orgsMembersList = defineEndpoint({ ...NONE, id: 'orgs.members.list', action: 'view', method: 'GET', path: '/api/v1/orgs/{org}/members', auth: USER, params: OrgParams, response: list(Member, 1000), summary: 'Members' });
 
 /** Change role, environment scope, teams of a member */
 export const orgsMembersUpdate = defineEndpoint({
     ...NONE,
-    id: 'orgs.members.update', minRole: 'admin',
+    id: 'orgs.members.update', action: 'roles.manage', minRole: 'admin',
     method: 'PATCH',
     path: '/api/v1/orgs/{org}/members/{user}',
     auth: USER,
@@ -162,7 +162,7 @@ export const orgsMembersUpdate = defineEndpoint({
 /** Remove a member */
 export const orgsMembersRemove = defineEndpoint({
     ...NONE,
-    id: 'orgs.members.remove', minRole: 'admin',
+    id: 'orgs.members.remove', action: 'members.manage', minRole: 'admin',
     method: 'DELETE',
     path: '/api/v1/orgs/{org}/members/{user}',
     auth: USER,
@@ -173,7 +173,7 @@ export const orgsMembersRemove = defineEndpoint({
   });
 
 /** Invite by email (link valid for 7 days) */
-export const orgsInvitesCreate = defineEndpoint({ ...NONE, id: 'orgs.invites.create', minRole: 'admin', method: 'POST', path: '/api/v1/orgs/{org}/invites', auth: USER, params: OrgParams, body: InviteRequest, response: Invite, summary: 'Invite by email (link valid for 7 days)' });
+export const orgsInvitesCreate = defineEndpoint({ ...NONE, id: 'orgs.invites.create', action: 'members.manage', minRole: 'admin', method: 'POST', path: '/api/v1/orgs/{org}/invites', auth: USER, params: OrgParams, body: InviteRequest, response: Invite, summary: 'Invite by email (link valid for 7 days)' });
 
 /** Accept an invite: creates the account */
 export const invitesAccept = defineEndpoint({
@@ -190,15 +190,15 @@ export const invitesAccept = defineEndpoint({
   });
 
 /** API tokens (without values) */
-export const orgsApiTokensList = defineEndpoint({ ...NONE, id: 'orgs.apiTokens.list', minRole: 'admin', method: 'GET', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, response: list(ApiToken, 500), summary: 'API tokens (without values)' });
+export const orgsApiTokensList = defineEndpoint({ ...NONE, id: 'orgs.apiTokens.list', action: 'tokens.manage', minRole: 'admin', method: 'GET', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, response: list(ApiToken, 500), summary: 'API tokens (without values)' });
 
 /** Create an API token; the value is shown once */
-export const orgsApiTokensCreate = defineEndpoint({ ...NONE, id: 'orgs.apiTokens.create', minRole: 'admin', storeResponse: false, method: 'POST', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, body: CreateApiTokenRequest, response: CreatedApiToken, summary: 'Create an API token; the value is shown once' });
+export const orgsApiTokensCreate = defineEndpoint({ ...NONE, id: 'orgs.apiTokens.create', action: 'tokens.manage', minRole: 'admin', storeResponse: false, method: 'POST', path: '/api/v1/orgs/{org}/api-tokens', auth: USER, params: OrgParams, body: CreateApiTokenRequest, response: CreatedApiToken, summary: 'Create an API token; the value is shown once' });
 
 /** Revoke an API token */
 export const orgsApiTokensRevoke = defineEndpoint({
     ...NONE,
-    id: 'orgs.apiTokens.revoke', minRole: 'admin',
+    id: 'orgs.apiTokens.revoke', action: 'tokens.manage', minRole: 'admin',
     method: 'DELETE',
     path: '/api/v1/orgs/{org}/api-tokens/{id}',
     auth: USER,
@@ -211,7 +211,7 @@ export const orgsApiTokensRevoke = defineEndpoint({
 /** Audit log; format=csv exports */
 export const orgsAudit = defineEndpoint({
     ...NONE,
-    id: 'orgs.audit', minRole: 'admin',
+    id: 'orgs.audit', action: 'audit.view', minRole: 'admin',
     method: 'GET',
     path: '/api/v1/orgs/{org}/audit',
     auth: USER,
@@ -226,7 +226,7 @@ export const orgsAudit = defineEndpoint({
 /** Export all company data as a zip of JSON files */
 export const orgsExport = defineEndpoint({
     ...NONE,
-    id: 'orgs.export', minRole: 'owner',
+    id: 'orgs.export', action: 'org.export', minRole: 'owner',
     method: 'GET',
     path: '/api/v1/orgs/{org}/export',
     auth: USER,
@@ -238,6 +238,6 @@ export const orgsExport = defineEndpoint({
   });
 
 /** Leave the company: any member; "not the last owner" is a rule of core, the API answers with an error */
-export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
+export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', action: 'view', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
 
 export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, invitesAccept, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsLeave] as const;

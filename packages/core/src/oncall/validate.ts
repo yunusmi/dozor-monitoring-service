@@ -51,7 +51,7 @@ export function validatePolicy(policy: Policy, ctx: ValidationContext): Issue[] 
   // The same id rules and size bound as the copy an incident takes when it opens (see `snapshotPolicy`): a policy that passes
   // here never fails there. If it does fail there anyway, T-050 refuses to open the incident and reports it.
   if (!isSnapshotId(policy.id)) add('id', 'bad_id');
-  if (!isIntIn(policy.version, 0, Number.MAX_SAFE_INTEGER)) add('version', 'bad_version');
+  if (!isIntIn(policy.version, 1, Number.MAX_SAFE_INTEGER)) add('version', 'bad_version');
   if (!isIntIn(policy.repeatTimes, 0, MAX_REPEAT_TIMES)) add('repeatTimes', 'repeat_times_invalid');
   if (policy.levels.length === 0) add('levels', 'no_levels');
   if (policy.levels.length > MAX_LEVELS) add('levels', 'too_many_levels');

@@ -17,6 +17,7 @@ import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type Request
 import { assertMayChange, assertSees, changedService, envIdsOf, listScope, serviceView as seeService, tenantOf } from './access.ts';
 import { servicesUpdateDep } from './descriptors.ts';
 import { checkAddress } from './addresses.ts';
+import { addSslChecksFor } from './ssl-auto.ts';
 import {
   checkEnvIdsOf,
   companyEnvIds,
@@ -177,6 +178,8 @@ export class ServicesController {
     const updated = await reload(tenant, stored.id);
     const row = updated.envs.find((env) => env.envId === envId);
     if (row === undefined) throw new FoundationError('a service environment written in this transaction is missing');
+    // A new https address: the SSL checks it needs (ssl-auto.ts), in this transaction, each audited as checks.sslAuto.
+    await addSslChecksFor(ctx, tenant, updated, envIds);
     await ctx.audit.record({
       action: 'services.setEnv',
       objectType: 'service',

@@ -410,3 +410,83 @@ describe('what blocks an archive (Q-65 (3))', () => {
     }
   });
 });
+
+describe('SSL checks that follow an address (T-200)', () => {
+  const sslOf = (serviceId: string) =>
+    db.tenant(a.orgId, async ({ models, transaction }) =>
+      (await models.Check.findAll({ where: { serviceId, kind: 'ssl' }, order: [['createdAt', 'ASC'], ['id', 'ASC']], transaction })).map((c) => ({
+        host: c.config['host'],
+        port: c.config['port'],
+        warn: c.config['warn_days'],
+        crit: c.config['crit_days'],
+        intervalS: c.intervalS,
+        timeoutMs: c.timeoutMs,
+        runFrom: c.runFrom,
+        envIds: c.envIds,
+        flapN: c.flapN,
+        flapM: c.flapM,
+        minLocations: c.minLocations,
+        severity: c.severity,
+        id: c.id,
+      })),
+    );
+  const addHttp = (serviceId: string) =>
+    db.tenant(a.orgId, async ({ models, transaction, orgId }) =>
+      (await models.Check.create({ orgId, serviceId, kind: 'http', config: {}, intervalS: 120, timeoutMs: 7000, runFrom: ['fra', 'hel'], envIds: null, flapN: 3, flapM: 5, minLocations: 2 }, { transaction })).id,
+    );
+  const put = (serviceId: string, env: string, baseUrl: string | null, options: { user?: Person; token?: string } = {}) =>
+    call(`/services/${serviceId}/envs/${env}`, { method: 'PUT', body: { base_url: baseUrl, enabled: true }, ...options });
+
+  it('a new https address gets one SSL check per host:port the service lacks, from its HTTP check, audited', async () => {
+    const svc = await newService('ssl-auto', []);
+    expect(await sslOf(svc)).toEqual([]);
+    await addHttp(svc);
+    // A change of address plans; the HTTP check follows every environment of its service.
+    expect((await put(svc, devEnv, 'https://ssl-b.example.com:8443')).status).toBe(200);
+    const [first, ...rest] = await sslOf(svc);
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({ host: 'ssl-b.example.com', port: 8443, warn: 14, crit: 3, intervalS: 120, timeoutMs: 7000, runFrom: ['fra', 'hel'], envIds: [devEnv], flapN: 3, flapM: 5, minLocations: 2, severity: 'critical' });
+    const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { action: 'checks.sslAuto', objectId: first?.id }, transaction }));
+    expect(audit).toHaveLength(1);
+    // The same address again, and the same host:port in another environment: nothing new (never widened).
+    expect((await put(svc, devEnv, 'https://ssl-b.example.com:8443')).status).toBe(200);
+    expect((await put(svc, a.envId, 'https://SSL-B.example.com:8443')).status).toBe(200);
+    expect(await sslOf(svc)).toHaveLength(1);
+    // A different port is a different certificate; the prod address first set here also makes its own.
+    expect((await put(svc, a.envId, 'https://ssl-b.example.com')).status).toBe(200);
+    expect((await sslOf(svc)).map((c) => [c.host, c.port])).toEqual([['ssl-b.example.com', 8443], ['ssl-b.example.com', 443]]);
+    // Removing or switching off an address deletes nothing.
+    expect((await put(svc, devEnv, null)).status).toBe(200);
+    expect((await put(svc, a.envId, 'http://plain.example.com')).status).toBe(400);
+    expect(await sslOf(svc)).toHaveLength(2);
+  });
+
+  it('a service without an HTTP check gets no SSL check, nor does a plain http address', async () => {
+    const svc = await newService('ssl-none', [inProd('ssl-n.example.com')]);
+    expect((await put(svc, devEnv, 'https://ssl-n2.example.com')).status).toBe(200);
+    expect(await sslOf(svc)).toEqual([]);
+  });
+
+  it('an HTTP check with an own list that lacks the environment does not bring an SSL check there', async () => {
+    const svc = await newService('ssl-own', [inProd('ssl-o.example.com')]);
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) => models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'], envIds: [a.envId] }, { transaction }));
+    expect((await put(svc, devEnv, 'https://ssl-o2.example.com')).status).toBe(200);
+    expect((await sslOf(svc)).map((c) => [c.host, c.envIds])).toEqual([['ssl-o.example.com', [a.envId]]]);
+  });
+
+  it('a token without checks rights still sets the address and creates no SSL check; a failed change creates none', async () => {
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'TF ssl', scopes: ['services:write'], env_scope: null, expires_at: null } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = made.body['token'] as string;
+    const svc = await newService('ssl-token', [inProd('ssl-t.example.com')]);
+    await addHttp(svc);
+    expect((await put(svc, devEnv, 'https://ssl-t2.example.com', { token })).status).toBe(200);
+    expect(await sslOf(svc)).toEqual([]);
+    // An engineer (checks.manage) gets them.
+    expect((await put(svc, devEnv, 'https://ssl-t3.example.com', { user: engineer })).status).toBe(200);
+    expect(await sslOf(svc)).toHaveLength(2);
+    // The same transaction: a refused change (invalid address) leaves no SSL check behind.
+    expect((await put(svc, a.envId, 'https://exa mple.com')).status).toBe(400);
+    expect(await sslOf(svc)).toHaveLength(2);
+  });
+});

@@ -94,3 +94,18 @@ against the rules of core, field named), `conflict` (taken name or key, `prod`/`
 
 - Readers outside this module skipping `archived_at`, and the janitor: T-177. `copy.rules`: T-179. Token reads in core: T-178.
 - An address only an agent may use (`address_via: agent`, Q-39) cannot be set through the API: the contract has no field for it.
+
+## SSL checks that follow an address (T-200, `ssl-auto.ts`)
+
+`PUT /services/{id}/envs/{env}` calls `plannedSslChecks` of the checks module after the address row is written, in the same
+transaction (service row locked first). Each missing https `host:port` of the enabled addresses gets an SSL check made like the
+checks module makes it (`SSL_DEFAULTS` 14/3 days, severity critical, audited `checks.sslAuto`); existing checks are never changed or
+widened.
+- **Template.** The oldest HTTP check of the service that runs in the environment of the address (own list or the service's). A
+  service with no such HTTP check gets nothing: there is nothing to copy locations, interval, timeout and flapping from, and no
+  default is invented. `POST /services` creates a new service with no checks, so it plans nothing.
+- **Any change plans.** The plan covers every address of the service, so a later change also creates checks missing for older ones.
+- **No right to manage checks** (a token with only `services:write`, a role without `checks.manage`): the address is set, no SSL check
+  is created, no error.
+- **Removal.** Removing, switching off or replacing an address deletes no SSL check (the old one stays until a person deletes it).
+- **Limit.** Over 1000 checks of a service: 409-class `limit_reached`, the address change rolls back.

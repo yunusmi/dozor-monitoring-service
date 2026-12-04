@@ -155,6 +155,8 @@
 | T-240 | Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imp… | backend | T-055, T-222, T-219 | ⬜ TODO |  |  |
 | T-241 | Wire the agent offline sweep into the worker (found during T-216): worker.ts builds AgentOfflineSweep next to the heartbeat sweep on the scheduler instance, starts it and awaits stop() on shutdown | backend | T-216, T-210 | ⬜ TODO |  |  |
 | T-242 | One home for the agent offline rules (found during T-216): the API markOffline (apps/api/src/modules/agents/incidents.ts) and the worker sweep share SQL, title and INTERIM_AGENT_PARAMS from a package… | backend | T-216, T-218 | ⬜ TODO |  |  |
+| T-243 | Send a signed-in user without a company to /onboarding (found during T-037): the noCompany screen in app/router/pages.tsx and the post-sign-up redirect lead to the wizard | frontend | T-037 | ⬜ TODO |  |  |
+| T-244 | Onboarding O3/O4 against the full API (found during T-037): real http probe before the service exists (needs T-201 POST /checks/test without a saved service or with service_id), agent discovery resul… | frontend | T-037, T-201 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -183,7 +185,7 @@
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, result writer (check runner split to T-171, relay to T-172) | backend | T-023, T-034, T-028, T-033, T-008 | ⚙️ CONFIGURED | review round 2 ACCEPT (a608304898a4cc064); after main merge worker unit 49/49, tc 0, lint 0, IT t035 12/12; check-diff OK 32 files; round-2 minors in T-181 |  |
 | T-036 | Web auth: O1, A1-A6 | gemini | T-027, T-024 | ⚙️ CONFIGURED | review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp … |  |
-| T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | 🟡 IN_PROGRESS |  |  |
+| T-037 | Web onboarding: O2-O4 | frontend | T-027, T-031, T-032, T-036, T-070 | 🔍 IN_REVIEW |  |  |
 | T-038 | Web overview A1 with W1-W2 | frontend | T-027, T-024 | ⚙️ CONFIGURED | 0 |  |
 | T-039 | Web services: S2, S3, S5, K4, K6 | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged 8f6788f; on main 30 web files, 688 tests, tsc clean, build ok, dist grep of fake strings 0 |  |
 | T-040 | Web endpoint form S4 and check forms G1, K1 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a5626fa1a1c7a3f33) at 61d1a43; merged e6cc423; checks 95/95, build OK, dist grep 0 fake hits; web lint/typecheck on main OK; full web suite red only in T-138 areas |  |
@@ -370,3 +372,4 @@ Closed: 8 — `tasks.mjs render --scope all`
 - **Q-99** Incident to status page (T-055): POST /incidents/{id}/status-page - which of the company status pages gets the update (all pages showing an affected service, a chosen page, the default page)? Not built.
 - **Q-100** API token as actor (T-055): when an API token acks, resolves, escalates or writes a note, the interim writes the token id into acked_by / actor_id, which otherwise name users. Alternatives: the token creator, or a separate actor_kind column. Interim TOKEN_ACTOR = token_id. Review finding: incidents.acked_by has a foreign key to memberships(org_id,user_id), so a token id cannot be written there; t…
 - **Q-101** Incident assignee filter (T-055): the web sends a member id as assignee; the interim matches it against acked_by (who acknowledged). Should assignee mean the person who acked, the person currently paged (on-call at the current step), or an explicit assignment (new field)?
+- **Q-102** Onboarding company size (T-037): the O2 mockup asks for the company size (1-5, 6-30, 30+), but POST /orgs has no field for it. Store it (new orgs column, used for what?) or drop it from the wizard? Interim: shown and kept on screen only. Also the onboarding region has no default (region is immutable; the default is open).

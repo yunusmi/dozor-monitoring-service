@@ -559,6 +559,11 @@
       "id": "Q-101",
       "status": "open",
       "text": "Incident assignee filter (T-055): the web sends a member id as assignee; the interim matches it against acked_by (who acknowledged). Should assignee mean the person who acked, the person currently paged (on-call at the current step), or an explicit assignment (new field)?"
+    },
+    {
+      "id": "Q-102",
+      "status": "open",
+      "text": "Onboarding company size (T-037): the O2 mockup asks for the company size (1-5, 6-30, 30+), but POST /orgs has no field for it. Store it (new orgs column, used for what?) or drop it from the wizard? Interim: shown and kept on screen only. Also the onboarding region has no default (region is immutable; the default is open)."
     }
   ],
   "tasks": [
@@ -1914,7 +1919,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "prototype 2 behaviour: http:// rejected, next blocked until one check passes, agent can be skipped"
       ],
@@ -8423,6 +8428,60 @@
         "one definition imported by both",
         "no behaviour change",
         "api and worker agent tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-243",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Send a signed-in user without a company to /onboarding (found during T-037): the noCompany screen in app/router/pages.tsx and the post-sign-up redirect lead to the wizard",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-037"
+      ],
+      "owns": [
+        "apps/web/src/app/router/pages.tsx",
+        "apps/web/src/app/router/pages.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no company -> /onboarding",
+        "a user with a company never lands there",
+        "test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-244",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Onboarding O3/O4 against the full API (found during T-037): real http probe before the service exists (needs T-201 POST /checks/test without a saved service or with service_id), agent discovery results over REST, O4 notifications step; company size per Q-102",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-037",
+        "T-201"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "O3 shows the http status and time",
+        "discovery card fed by the API when an endpoint exists (backend task first)",
+        "step 4 of 4 built"
       ],
       "evidence": [],
       "review": null,

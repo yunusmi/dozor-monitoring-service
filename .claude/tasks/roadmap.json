@@ -274,7 +274,7 @@
     },
     {
       "id": "Q-46",
-      "text": "API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report); /me/orgs and who is on call now: the web foundation guesses their shape",
+      "text": "API: how the company is chosen on paths without {org}; how the client says web (cookie) or mobile (tokens); which endpoints accept API tokens and does write imply read; one action token for ack, escalate and snooze; endpoints the screens need but API.md lacks (list in the T-024 report); /me/orgs and who is on call now: the web foundation guesses their shape | T-025: the API takes the company on paths without {org} from the X-Dozor-Org header (id or slug); the web panel sends no such header today (apps/web/src/app/assumptions.ts item 4), so those calls will fail with validation_failed until one side changes.",
       "status": "open"
     },
     {
@@ -318,7 +318,7 @@
     },
     {
       "id": "Q-54",
-      "text": "API rights: who edits notification routes, templates and the digest (now admin, alert rules are engineer); may engineers see the names of secrets (now admin only); what a repeated idempotency key returns for an operation whose answer is not stored",
+      "text": "API rights: who edits notification routes, templates and the digest (now admin, alert rules are engineer); may engineers see the names of secrets (now admin only); what a repeated idempotency key returns for an operation whose answer is not stored | T-025 review: a repeated Idempotency-Key whose answer was not stored (storeResponse:false, >512 KiB, non-JSON) must not answer idempotency_conflict, because the web client then renews the key and duplicates the action; placeholder until decided: 409 idempotency_in_progress.",
       "status": "open"
     },
     {
@@ -413,7 +413,7 @@
     {
       "id": "Q-72",
       "status": "open",
-      "text": "API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number?"
+      "text": "API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number? (4) rate limits today: 1200/min per address, 600/min per caller; confirm."
     }
   ],
   "tasks": [
@@ -1418,7 +1418,8 @@
         "T-025",
         "T-028",
         "T-029",
-        "T-009"
+        "T-009",
+        "T-144"
       ],
       "owns": [
         "apps/api/src/modules/auth/**",
@@ -1507,7 +1508,8 @@
         "T-016",
         "T-034",
         "T-033",
-        "T-017"
+        "T-017",
+        "T-147"
       ],
       "owns": [
         "apps/api/src/modules/services/**"
@@ -1553,7 +1555,8 @@
       "model": "sonnet",
       "deps": [
         "T-025",
-        "T-028"
+        "T-028",
+        "T-147"
       ],
       "owns": [
         "apps/api/src/modules/secrets/**"
@@ -1631,7 +1634,8 @@
         "T-034",
         "T-028",
         "T-033",
-        "T-008"
+        "T-008",
+        "T-147"
       ],
       "owns": [
         "apps/worker/src/app/**",
@@ -5139,6 +5143,36 @@
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
         "optional custom CA for a remote database, tested",
         "numbers per Q-72"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-147",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Core + API: viewer object routes for limited members (found during the T-025 review I1)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-025"
+      ],
+      "owns": [
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/app/access.ts",
+        "apps/api/src/app/route.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a member limited to some environments can call viewer-level list/get routes of services, checks and incidents, seeing only objects of their environments (objectView), while company-wide actions stay refused",
+        "the route declares the object-scoped mode explicitly and the start check enforces it",
+        "tests in core and api",
+        "BUSINESS_LOGIC 1.16"
       ],
       "evidence": [],
       "review": null,

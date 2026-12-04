@@ -45,37 +45,22 @@ export function buildDetail(row: SloRow, series: SloSeries): SloDetail {
 
 export type RowVerdict = 'normal' | 'warning' | 'exhausted' | 'unknown';
 
-const MIN_MS = 60_000;
+/** left < 20% of the budget is a warning (core: strictly under, exactly 20% is normal). */
+const WARNING_LEFT_PCT = 20;
 
-/**
- * The budget of a list row through core (`errorBudget`), on the OBSERVED time like the detail page. The server counts events:
- * `used_min` is the failed share of them over the whole window, so the spent time is that share of `observed_min` (hours with an event,
- * the same hours the series has): the detail sums observed time x failed share per bucket, and both give one verdict. `no_data`
- * (no event at all) stays no data, never a full budget.
- */
-function rowBudget(row: SloRow): ErrorBudget | null {
-  if (row.budget === null) return null;
-  if (row.budget.noData || row.budget.usedMin === null || row.budget.observedMin <= 0) return { status: 'no_data' };
-  const windowMin = row.windowDays * 1440;
-  const observedMin = Math.min(row.budget.observedMin, windowMin);
-  const usedMin = (Math.min(row.budget.usedMin, windowMin) * observedMin) / windowMin;
-  try {
-    return errorBudget({ targetMilli: parseTargetMilli(row.target.toFixed(3)), windowDays: row.windowDays, usedMs: usedMin * MIN_MS, observedMs: observedMin * MIN_MS });
-  } catch {
-    return null;
-  }
-}
-
-/** Verdict of a list row: the one of core, so the 20% edge is core's and not a copy. */
-export function rowVerdict(row: SloRow): RowVerdict {
-  const b = rowBudget(row);
-  return b === null || b.status === 'no_data' ? 'unknown' : b.verdict;
-}
-
-/** Share of the budget left (0..1) of a list row, from core; null without a reading. */
+/** Share of the budget left (0..1) of a list row: `left_pct` of the server, judged on observed time; null without a reading. */
 export function rowLeftShare(row: SloRow): number | null {
-  const b = rowBudget(row);
-  return b === null || b.status === 'no_data' ? null : b.leftShare;
+  const b = row.budget;
+  if (b === null || b.noData || b.leftPct === null || b.observedMin <= 0 || !Number.isFinite(b.leftPct)) return null;
+  return Math.min(100, Math.max(0, b.leftPct)) / 100;
+}
+
+/** Verdict of a list row from `left_pct` (0 is exhausted, under 20 a warning); the server computed it with core on observed time. */
+export function rowVerdict(row: SloRow): RowVerdict {
+  const share = rowLeftShare(row);
+  if (share === null) return 'unknown';
+  const pct = share * 100;
+  return pct <= 0 ? 'exhausted' : pct < WARNING_LEFT_PCT ? 'warning' : 'normal';
 }
 
 /** SLI of a list row: the good share of the window's events (`used_min` over the whole window); none without an observed minute. */

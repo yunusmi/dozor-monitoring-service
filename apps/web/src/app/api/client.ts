@@ -50,6 +50,28 @@ export const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 export { isValidIdempotencyKey };
 
+/** Longest wait before the single retry of a 429 `rate_limited`; a larger Retry-After is cut to this. */
+export const MAX_RETRY_AFTER_MS = 10_000;
+/** Wait when Retry-After is missing or not a number of seconds. */
+export const DEFAULT_RETRY_AFTER_MS = 1_000;
+
+function retryAfterMs(header: string | null): number {
+  if (header === null || !/^\s*\d+(\.\d+)?\s*$/.test(header)) return DEFAULT_RETRY_AFTER_MS;
+  return Math.min(Number(header) * 1000, MAX_RETRY_AFTER_MS);
+}
+
+/** Wait of a refused 429 `rate_limited` answer, by error (the refusal happened before the body was read: the action had no effect). */
+const rateLimitWait = new WeakMap<ApiError, number>();
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted === true) return reject(new AbortedError());
+    const onAbort = () => { clearTimeout(timer); reject(new AbortedError()); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /** AbortSignal.any with a fallback for browsers without it. */
 function anySignal(signals: readonly AbortSignal[]): AbortSignal {
   if (typeof AbortSignal.any === 'function') return AbortSignal.any([...signals]);
@@ -116,7 +138,22 @@ export class ApiClient {
     return (this.opts.newId ?? (() => crypto.randomUUID()))();
   }
 
+  /**
+   * A mutation refused with 429 `rate_limited` (in-flight cap, refused before the body was read) is sent ONCE more after Retry-After,
+   * with the same headers, so the same Idempotency-Key. Any other failure surfaces as it is.
+   */
   async request<T>(options: RequestOptions<T>): Promise<T> {
+    try {
+      return await this.send(options);
+    } catch (error) {
+      const wait = error instanceof ApiError && error.status === 429 && error.code === 'rate_limited' ? rateLimitWait.get(error) : undefined;
+      if (wait === undefined || isSafeMethod(options.method ?? 'GET')) throw error;
+      await sleep(wait, options.signal);
+      return this.send(options);
+    }
+  }
+
+  private async send<T>(options: RequestOptions<T>): Promise<T> {
     const method = options.method ?? 'GET';
     const unsafe = !isSafeMethod(method);
     const timeoutMs = options.timeoutMs ?? this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -169,6 +206,7 @@ export class ApiClient {
       if (epoch !== this.epoch) throw new AbortedError();
       if (!response.ok) {
         const err = apiErrorFrom(response.status, parsed);
+        if (response.status === 429) rateLimitWait.set(err, retryAfterMs(response.headers.get('retry-after')));
         if (response.status === 401 && err.code === 'unauthenticated' && options.skipUnauthenticatedHandler !== true) {
           this.fireUnauthenticated(epoch);
         }

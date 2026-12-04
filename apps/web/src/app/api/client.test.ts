@@ -456,3 +456,71 @@ describe('csrf strategies', () => {
     expect(e.code).toBe('forbidden');
   });
 });
+
+describe('ApiClient 429 rate_limited retry', () => {
+  const limited = (retryAfter?: string, code = 'rate_limited'): Response =>
+    new Response(JSON.stringify({ error: { code, message: 'm' } }), {
+      status: 429,
+      headers: { 'Content-Type': 'application/json', ...(retryAfter === undefined ? {} : { 'Retry-After': retryAfter }) },
+    });
+  const post = (client: ApiClient) => client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, parse: identity });
+
+  it('429 then 200: one retry after Retry-After with the same key, success', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const { client, calls } = setup(() => (++n === 1 ? limited('3') : json(200, { ok: 1 })));
+    const result = post(client);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toEqual({ ok: 1 });
+    expect(calls).toHaveLength(2);
+    expect(headersOf(calls[1])['Idempotency-Key']).toBe(KEY);
+    expect(headersOf(calls[0])['Idempotency-Key']).toBe(KEY);
+  });
+
+  it('429 twice: the error surfaces after exactly one retry', async () => {
+    vi.useFakeTimers();
+    const { client, calls } = setup(() => limited('1'));
+    const result = post(client);
+    const assertion = expect(result).rejects.toMatchObject({ status: 429, code: 'rate_limited' });
+    await vi.advanceTimersByTimeAsync(5000);
+    await assertion;
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a missing or invalid Retry-After waits 1 s; a huge one is cut to 10 s', async () => {
+    for (const [header, ms] of [[undefined, 1000], ['soon', 1000], ['-5', 1000], ['3600', 10_000]] as const) {
+      vi.useFakeTimers();
+      let n = 0;
+      const { client, calls } = setup(() => (++n === 1 ? limited(header) : json(200, {})));
+      const result = post(client);
+      await vi.advanceTimersByTimeAsync(ms - 1);
+      expect(calls, String(header)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await result;
+      expect(calls, String(header)).toHaveLength(2);
+      vi.useRealTimers();
+    }
+  });
+
+  it('429 with another code, 500 and 409 are not retried', async () => {
+    for (const make of [() => limited('1', 'forbidden'), () => json(500, { error: { code: 'internal', message: 'm' } }), () => json(409, { error: { code: 'conflict', message: 'm' } })]) {
+      const { client, calls } = setup(make);
+      await expect(post(client)).rejects.toBeInstanceOf(ApiError);
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  it('a caller abort during the wait ends it without a second request', async () => {
+    vi.useFakeTimers();
+    const { client, calls } = setup(() => limited('5'));
+    const ctl = new AbortController();
+    const result = client.request({ method: 'POST', path: '/x', idempotencyKey: KEY, signal: ctl.signal, parse: identity });
+    const assertion = expect(result).rejects.toBeInstanceOf(AbortedError);
+    await vi.advanceTimersByTimeAsync(1000);
+    ctl.abort();
+    await assertion;
+    expect(calls).toHaveLength(1);
+  });
+});

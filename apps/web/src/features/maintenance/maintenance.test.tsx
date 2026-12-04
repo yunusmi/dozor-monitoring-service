@@ -235,6 +235,23 @@ describe('time zones, DST, weekly windows and markup', () => {
     expect(screen.queryByRole('heading', { name: 'Прошли' })).toBeNull();
   });
 
+  it('a weekly window keeps its local wall time across a clock change (Europe/Berlin, spring and autumn)', () => {
+    const weekly = (start: string, end: string) => ({ id: 'mw-d', title: 'W', startsAtMs: Date.parse(start), endsAtMs: Date.parse(end), serviceIds: ['svc-gateway'], message: '', suppressAlerts: true, repeat: 'weekly' });
+    // Thu 26 Mar 10:00-11:00 CET (+1); clocks go forward on 29 Mar, so Thu 2 Apr 10:00 is CEST (+2) = 08:00Z, not 09:00Z
+    const spring = weekly('2026-03-26T09:00:00Z', '2026-03-26T10:00:00Z');
+    const next = occurrenceAt(spring, Date.parse('2026-03-30T00:00:00Z'), 'Europe/Berlin');
+    expect(new Date(next.startsAtMs).toISOString()).toBe('2026-04-02T08:00:00.000Z');
+    expect(new Date(next.endsAtMs).toISOString()).toBe('2026-04-02T09:00:00.000Z');
+    // it is running at 08:30Z that day, and is over (the next one is a week on) at 09:00Z
+    expect(sectionOf(occurrenceAt(spring, Date.parse('2026-04-02T08:30:00Z'), 'Europe/Berlin'), Date.parse('2026-04-02T08:30:00Z'))).toBe('now');
+    expect(new Date(occurrenceAt(spring, Date.parse('2026-04-02T09:00:00Z'), 'Europe/Berlin').startsAtMs).toISOString()).toBe('2026-04-09T08:00:00.000Z');
+    // Thu 22 Oct 10:00 CEST (+2) = 08:00Z; clocks go back on 25 Oct, so Thu 29 Oct 10:00 is CET = 09:00Z
+    const autumn = weekly('2026-10-22T08:00:00Z', '2026-10-22T09:00:00Z');
+    expect(new Date(occurrenceAt(autumn, Date.parse('2026-10-26T00:00:00Z'), 'Europe/Berlin').startsAtMs).toISOString()).toBe('2026-10-29T09:00:00.000Z');
+    // the same rule in UTC has no shift at all
+    expect(new Date(occurrenceAt(spring, Date.parse('2026-03-30T00:00:00Z')).startsAtMs).toISOString()).toBe('2026-04-02T09:00:00.000Z');
+  });
+
   it('markup in a title, a message and a service name is text', async () => {
     const evil = { ...(SAMPLE_WINDOWS[0] as (typeof SAMPLE_WINDOWS)[number]), title: '<b>bold</b><img src=x onerror=alert(1)>', message: '<script>alert(1)</script>' };
     await mount(createFakeMaintenanceSource([evil]));

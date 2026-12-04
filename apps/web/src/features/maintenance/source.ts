@@ -7,7 +7,8 @@ import { listServiceRefs, readPages, type Api, type ServiceRef } from '../slo/sh
  * ASSUMPTIONS, one place to change:
  *  - The contract has NO change and NO cancel of a window (only list and create), so the screen only plans; a wrong window is fixed by the backend (gap).
  *  - `repeat` is free text in the contract. The screen sends exactly `weekly` for "repeat every week" and shows `weekly` as such; any other text is shown as it is.
- *    The list shows the stored window only; the occurrences of a repeating window are expanded by the server (the core rules say so).
+ *    The list returns the STORED windows (one row per window, not per occurrence); the client expands a weekly one to the occurrence
+ *    that matters now (`occurrenceAt`, local wall time of the company zone), so the list query does not narrow weekly windows by time: they come however old.
  *  - "Show on the status page and notify subscribers 24 h ahead" is not a field: the server does it for every window (BUSINESS_LOGIC 7), so the form only says it.
  *  - Writes need engineer and an unrestricted environment scope (rbac `maintenance.manage`, reach company); the server decides again.
  *  - The services are `GET /services` (names only).
@@ -36,7 +37,7 @@ export interface WindowInput {
 }
 
 export interface MaintenanceSource {
-  /** Windows that end at or after `fromMs` (the screen asks for the last 30 days and everything ahead). */
+  /** Stored windows: those that end at or after `fromMs` (the screen asks for the last 30 days and everything ahead) and EVERY weekly one (the client expands it). */
   list(fromMs: number, signal: AbortSignal): Promise<readonly WindowRow[]>;
   services(signal: AbortSignal): Promise<readonly ServiceRef[]>;
   create(input: WindowInput, idempotencyKey: string): Promise<WindowRow>;
@@ -56,7 +57,9 @@ export function parseWindow(raw: unknown): WindowRow | null {
 
 export function createHttpMaintenanceSource(api: Api): MaintenanceSource {
   return {
-    list: (fromMs, signal) => readPages(api, '/maintenance', signal, parseWindow, { from: new Date(fromMs).toISOString() }),
+    // the contract's `from` would also drop a weekly window stored long ago (its occurrences are ahead), and there is no filter on `repeat`:
+    // read all and narrow here
+    list: async (fromMs, signal) => (await readPages(api, '/maintenance', signal, parseWindow)).filter((w) => w.endsAtMs >= fromMs || w.repeat === REPEAT_WEEKLY),
     services: (signal) => listServiceRefs(api, signal),
     create: (input, idempotencyKey) =>
       api.request({

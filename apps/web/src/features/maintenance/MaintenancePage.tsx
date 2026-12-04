@@ -12,11 +12,12 @@ import { queryKey, useApi, useI18n, useSession } from '../../app/public';
 import { QueryState, retryOnce, useDemoOrHttp } from '../slo/shared';
 import { MaintenanceDialog } from './MaintenanceDialog';
 import { messages } from './messages';
+import { addLocalWeeks } from './time';
 import { createHttpMaintenanceSource, REPEAT_WEEKLY, type MaintenanceSource, type WindowRow } from './source';
 import './maintenance.css';
 
 const DAY = 86_400_000;
-/** The list shows what ended in the last 30 days (raw data is kept 30 days, Q-62) and everything ahead. */
+/** The list shows what ended in the last 30 days (raw data is kept 30 days, Q-62) and everything ahead, and every weekly window however old. */
 const PAST_DAYS = 30;
 
 /** Writes: engineer and up AND an unrestricted scope (rbac `maintenance.manage` reaches the whole company). Unknown role: no. */
@@ -30,14 +31,18 @@ const WEEK = 7 * DAY;
 
 /**
  * The occurrence of a window that matters at `nowMs`: the window itself, or for a weekly one the occurrence running now, else the next one.
- * Weeks are 7 x 24 h from the stored window (a clock change shifts the local time of a later occurrence by the size of the shift: the server
- * expands the real occurrences, this only decides what the list shows and whether "muted now" is true).
+ * Occurrences keep the local wall time of the zone of the company across a clock change (the server expands the real occurrences from the
+ * same rule; this decides what the list shows and whether "muted now" is true).
  */
-export function occurrenceAt(w: WindowRow, nowMs: number): WindowRow {
+export function occurrenceAt(w: WindowRow, nowMs: number, timeZone = 'UTC'): WindowRow {
   if (w.repeat !== REPEAT_WEEKLY || w.endsAtMs - w.startsAtMs <= 0 || w.endsAtMs - w.startsAtMs >= WEEK) return w;
-  let k = Math.max(0, Math.floor((nowMs - w.startsAtMs) / WEEK));
-  if (w.endsAtMs + k * WEEK <= nowMs) k += 1;
-  return k === 0 ? w : { ...w, startsAtMs: w.startsAtMs + k * WEEK, endsAtMs: w.endsAtMs + k * WEEK };
+  // the UTC estimate is off by the size of a clock change at most, so one occurrence either side of it is looked at
+  const guess = Math.max(0, Math.floor((nowMs - w.startsAtMs) / WEEK));
+  for (let k = Math.max(0, guess - 1); k <= guess + 1; k++) {
+    const endsAtMs = k === 0 ? w.endsAtMs : addLocalWeeks(w.endsAtMs, k, timeZone);
+    if (endsAtMs > nowMs) return k === 0 ? w : { ...w, startsAtMs: addLocalWeeks(w.startsAtMs, k, timeZone), endsAtMs };
+  }
+  return w;
 }
 
 export function sectionOf(w: WindowRow, nowMs: number): Section {
@@ -71,7 +76,7 @@ function WindowTable({ section, rows, names, nowMs }: { section: Section; rows: 
           </thead>
           <tbody>
             {rows.map((stored) => {
-              const w = occurrenceAt(stored, nowMs);
+              const w = occurrenceAt(stored, nowMs, zone);
               const known = w.serviceIds.map((id) => names.get(id) ?? t('serviceUnknown'));
               const shown = known.slice(0, 3);
               const muted = w.suppressAlerts && w.serviceIds.some((id) => isSuppressedByMaintenance([{ startsAt: w.startsAtMs, endsAt: w.endsAtMs, serviceIds: w.serviceIds, suppressAlerts: w.suppressAlerts }], id, nowMs));
@@ -115,15 +120,16 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
   const [dialog, setDialog] = useState(false);
   const [notice, setNotice] = useState('');
 
+  const zone = company?.timezone ?? 'UTC';
   const rows = useMemo(() => list.data ?? [], [list.data]);
   const groups = useMemo(() => {
     const by: Record<Section, WindowRow[]> = { now: [], next: [], past: [] };
-    for (const w of rows) by[sectionOf(occurrenceAt(w, clock), clock)].push(w);
-    by.now.sort((a, b) => occurrenceAt(a, clock).endsAtMs - occurrenceAt(b, clock).endsAtMs);
-    by.next.sort((a, b) => occurrenceAt(a, clock).startsAtMs - occurrenceAt(b, clock).startsAtMs);
+    for (const w of rows) by[sectionOf(occurrenceAt(w, clock, zone), clock)].push(w);
+    by.now.sort((a, b) => occurrenceAt(a, clock, zone).endsAtMs - occurrenceAt(b, clock, zone).endsAtMs);
+    by.next.sort((a, b) => occurrenceAt(a, clock, zone).startsAtMs - occurrenceAt(b, clock, zone).startsAtMs);
     by.past.sort((a, b) => b.startsAtMs - a.startsAtMs);
     return by;
-  }, [rows, clock]);
+  }, [rows, clock, zone]);
 
   const stale = (): void => { void client.invalidateQueries({ queryKey: key }); };
   const texts = { loading: t('loading'), errorTitle: t('errorTitle'), errorText: t('errorText'), retry: t('retry') };

@@ -12,6 +12,15 @@ export const P95_LIMIT_MS = 2000;
 const MAX_LABELS = 6;
 const LABEL_GAP = 56;
 const LABEL_CHARS = 10;
+/** A bar is never wider than this (viewBox units): a chart with a single point must not be one slab. */
+export const MAX_BAR_W = 24;
+
+/** The points that belong to the chart: finite, inside the period, ONE per instant (the later one wins), in time order. */
+export function chartPoints(points: readonly MetricPoint[], fromMs: number, toMs: number): MetricPoint[] {
+  const byTime = new Map<number, MetricPoint>();
+  for (const p of points) if (Number.isFinite(p.atMs) && p.atMs >= fromMs && p.atMs <= toMs) byTime.set(p.atMs, p);
+  return [...byTime.values()].sort((a, b) => a.atMs - b.atMs);
+}
 const short = (v: string): string => (v.length > LABEL_CHARS ? `${v.slice(0, LABEL_CHARS - 1)}…` : v);
 
 export function msText(t: ReturnType<typeof messages.useT>, ms: number | null, fmt: (n: number) => string): string {
@@ -24,9 +33,10 @@ export function msText(t: ReturnType<typeof messages.useT>, ms: number | null, f
  * lightest. p95 above the limit is the only accent. Deploys of the period are vertical marks. The text alternative is the summary of the
  * figure and the table of the same points.
  */
-export function LatencyChart({ points, deploys, fromMs, toMs }: { points: readonly MetricPoint[]; deploys: readonly DeployRow[]; fromMs: number; toMs: number }) {
+export function LatencyChart({ points: given, deploys, fromMs, toMs }: { points: readonly MetricPoint[]; deploys: readonly DeployRow[]; fromMs: number; toMs: number }) {
   const t = messages.useT();
   const format = useFormat();
+  const points = chartPoints(given, fromMs, toMs);
   if (points.length === 0) return <p className="dv-quiet">{t('chartEmpty')}</p>;
   const max = Math.max(...points.map((p) => p.p99), P95_LIMIT_MS);
   const plotW = W - PAD.left - PAD.right;
@@ -34,17 +44,18 @@ export function LatencyChart({ points, deploys, fromMs, toMs }: { points: readon
   // bars and deploy marks share ONE scale: the time. A bar is as wide as the step of the points (the smallest gap), less a hairline.
   let step = toMs - fromMs;
   for (let i = 1; i < points.length; i++) step = Math.min(step, (points[i] as MetricPoint).atMs - (points[i - 1] as MetricPoint).atMs);
-  const barW = Math.max(1, (step / (toMs - fromMs)) * plotW - (points.length > 60 ? 1 : 2));
+  const barW = Math.min(MAX_BAR_W, Math.max(1, (step / (toMs - fromMs)) * plotW - (points.length > 60 ? 1 : 2)));
   const y = (ms: number): number => PAD.top + plotH - (ms / max) * plotH;
   const x = (ms: number): number => PAD.left + (Math.min(toMs, Math.max(fromMs, ms)) - fromMs) / (toMs - fromMs) * plotW;
   const fmt = (n: number): string => format.number(n, { maximumFractionDigits: 1 });
   const p95s = points.map((p) => p.p95);
   const inRange = deploys.filter((d) => d.atMs >= fromMs && d.atMs <= toMs).sort((a, b) => a.atMs - b.atMs);
-  const labelled = new Set<string>();
+  // by position in the list: two deploys may carry the same id in a bad answer, each is still one mark
+  const labelled = new Set<number>();
   let lastLabelX = -Infinity;
-  for (const d of inRange) {
-    if (labelled.size < MAX_LABELS && x(d.atMs) - lastLabelX >= LABEL_GAP) { labelled.add(d.id); lastLabelX = x(d.atMs); }
-  }
+  inRange.forEach((d, i) => {
+    if (labelled.size < MAX_LABELS && x(d.atMs) - lastLabelX >= LABEL_GAP) { labelled.add(i); lastLabelX = x(d.atMs); }
+  });
   const over = points.filter((p) => p.p95 > P95_LIMIT_MS).length;
   const last = points[points.length - 1] as MetricPoint;
   const summary = t('chartSummary', { min: msText(t, Math.min(...p95s), fmt), max: msText(t, Math.max(...p95s), fmt), last: msText(t, last.p95, fmt), limit: msText(t, P95_LIMIT_MS, fmt), over, deploys: inRange.length });
@@ -69,10 +80,10 @@ export function LatencyChart({ points, deploys, fromMs, toMs }: { points: readon
             </g>
           );
         })}
-        {inRange.map((d) => (
-          <g key={d.id}>
+        {inRange.map((d, i) => (
+          <g key={`${d.id}-${String(i)}`}>
             <line className="dv-mark" x1={x(d.atMs)} x2={x(d.atMs)} y1={PAD.top - 4} y2={y(0)} />
-            {labelled.has(d.id) && <text className="dv-axis" x={Math.min(x(d.atMs) + 3, W - 60)} y={PAD.top - 4}>{short(d.version)}</text>}
+            {labelled.has(i) && <text className="dv-axis" x={Math.min(x(d.atMs) + 3, W - 60)} y={PAD.top - 4}>{short(d.version)}</text>}
           </g>
         ))}
         <text className="dv-axis" x={PAD.left} y={H - 4}>{axis(fromMs)}</text>

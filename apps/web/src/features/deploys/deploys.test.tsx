@@ -5,11 +5,12 @@ import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { canMarkDeploy, DeploysView, spanText } from './DeploysPage';
 import { createFakeServiceOpsSource, ENV_PROD, FAKE_NOW, sampleMetrics, SAMPLE_DEPLOYS } from './fake';
-import { P95_LIMIT_MS } from './LatencyChart';
+import { chartPoints, MAX_BAR_W, P95_LIMIT_MS } from './LatencyChart';
 import type { messages } from './messages';
 import { MetricsView } from './MetricsPage';
 import { parseDeploy, parseMetrics, type ServiceOpsSource } from './source';
 
+const H = 3_600_000;
 const ENGINEER: RoleOptions = { role: 'engineer', unrestrictedScope: true };
 const VIEWER: RoleOptions = { role: 'viewer', unrestrictedScope: true };
 
@@ -17,8 +18,12 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   document.documentElement.removeAttribute('data-theme');
+  // only the clock: the chart ends at the time of the data (query.dataUpdatedAt), and the fake data are built around FAKE_NOW
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(FAKE_NOW);
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
   expect(takeUnexpectedErrors()).toEqual([]);
@@ -26,7 +31,7 @@ afterEach(() => {
 void probeLoaders;
 
 const deploys = (source: ServiceOpsSource = createFakeServiceOpsSource(), role: RoleOptions = ENGINEER) => renderProbe(<DeploysView source={source} serviceId="svc-gateway" />, role);
-const metrics = (source: ServiceOpsSource = createFakeServiceOpsSource(), role: RoleOptions = VIEWER) => renderProbe(<MetricsView source={source} serviceId="svc-gateway" now={() => FAKE_NOW} />, role);
+const metrics = (source: ServiceOpsSource = createFakeServiceOpsSource(), role: RoleOptions = VIEWER) => renderProbe(<MetricsView source={source} serviceId="svc-gateway" />, role);
 
 describe('rules', () => {
   it('marking a deploy needs engineer and the environment in scope', () => {
@@ -200,7 +205,7 @@ describe('the screen K3', () => {
   });
 
   it('English', async () => {
-    await renderProbe(<MetricsView source={createFakeServiceOpsSource()} serviceId="svc-gateway" now={() => FAKE_NOW} />, { ...VIEWER, locale: 'en' });
+    await renderProbe(<MetricsView source={createFakeServiceOpsSource()} serviceId="svc-gateway" />, { ...VIEWER, locale: 'en' });
     expect(await screen.findByText('Requests/s')).toBeTruthy();
     expect(screen.getByText('Slow and failing routes')).toBeTruthy();
   });
@@ -222,15 +227,50 @@ describe('chart axes, labels and markup', () => {
   });
 
   it('a refetch moves the right edge: the chart takes the time of the data, not of the mount', async () => {
-    let t = FAKE_NOW;
-    await renderProbe(<MetricsView source={createFakeServiceOpsSource()} serviceId="svc-gateway" now={() => t} />, VIEWER);
+    await renderProbe(<MetricsView source={createFakeServiceOpsSource()} serviceId="svc-gateway" />, VIEWER);
     await screen.findByRole('img', { name: /Диаграмма задержки/ });
-    t = FAKE_NOW + 3_600_000;
+    vi.setSystemTime(FAKE_NOW + 3_600_000);
     fireEvent.click(screen.getByRole('radio', { name: '7 дн' }));
     await waitFor(() => {
       const labels = [...document.querySelectorAll('svg text.dv-axis')].map((n) => n.textContent ?? '');
       expect(labels.join('|')).toContain('3 дек., 16:00');
     });
+  });
+
+  it('the right edge is the time of the data, and a refetch of the same range moves it', async () => {
+    const source = createFakeServiceOpsSource();
+    await renderProbe(<MetricsView source={source} serviceId="svc-gateway" />, VIEWER);
+    const svg = await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    expect([...svg.querySelectorAll('text.dv-axis')].map((n) => n.textContent ?? '').join('|')).toContain('3 дек., 15:00');
+    vi.setSystemTime(FAKE_NOW + 2 * 3_600_000);
+    fireEvent.click(screen.getByRole('radio', { name: '7 дн' }));
+    fireEvent.click(screen.getByRole('radio', { name: '24 ч' }));
+    await waitFor(() => {
+      expect([...document.querySelectorAll('svg text.dv-axis')].map((n) => n.textContent ?? '').join('|')).toContain('3 дек., 17:00');
+    });
+  });
+
+  it('the chart drops out-of-range points and keeps one bar per instant, none wider than the cap', async () => {
+    const m = sampleMetrics('24h');
+    const first = m.points[0] as (typeof m.points)[number];
+    const dup = { ...first, p95: 900 };
+    const base = { ...m, points: [first, dup, { ...first, atMs: FAKE_NOW - 3 * 86_400_000 }, { ...first, atMs: FAKE_NOW + 3_600_000 }] };
+    expect(chartPoints(base.points, FAKE_NOW - 86_400_000, FAKE_NOW)).toEqual([dup]);
+    const source = { ...createFakeServiceOpsSource(), metrics: () => Promise.resolve(base) };
+    await renderProbe(<MetricsView source={source} serviceId="svc-gateway" />, VIEWER);
+    const svg = await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    expect(svg.querySelectorAll('rect.dv-bar-neutral, rect.dv-bar-accent')).toHaveLength(1);
+    const widths = [...svg.querySelectorAll('rect.dv-bar-neutral, rect.dv-bar-accent')].map((r) => Number(r.getAttribute('width')));
+    expect(widths.every((w) => w <= MAX_BAR_W)).toBe(true);
+    fireEvent.click(screen.getByText('Показать таблицу'));
+    expect(within(await screen.findByRole('table', { name: 'Задержка и ошибки по времени' })).getAllByRole('row')).toHaveLength(2);
+  });
+
+  it('two deploys with the same id are two marks without a key clash', async () => {
+    const twin = [SAMPLE_DEPLOYS[0] as (typeof SAMPLE_DEPLOYS)[number], { ...(SAMPLE_DEPLOYS[0] as (typeof SAMPLE_DEPLOYS)[number]), atMs: FAKE_NOW - 3 * H }];
+    await metrics(createFakeServiceOpsSource(twin));
+    const svg = await screen.findByRole('img', { name: /Диаграмма задержки/ });
+    expect(svg.querySelectorAll('line.dv-mark')).toHaveLength(2);
   });
 
   it('many deploys do not bury the chart in labels, and long versions are cut', async () => {

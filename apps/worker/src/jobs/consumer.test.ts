@@ -43,7 +43,7 @@ function memoryWriter() {
 
 function consumer(change: Partial<ConsumerOptions> = {}) {
   const writer = memoryWriter();
-  const run = vi.fn((_job: RunJob, _signal: AbortSignal): Promise<RunResult> => Promise.resolve(ok)); // eslint-disable-line @typescript-eslint/no-unused-vars
+  const run = vi.fn<(job: RunJob, signal: AbortSignal) => Promise<RunResult>>(() => Promise.resolve(ok));
   const claims = memoryClaims(() => NOW);
   const instance = new RunConsumer({
     broker: { onConnect: () => undefined, publish: () => Promise.resolve() },

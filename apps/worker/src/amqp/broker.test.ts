@@ -1,0 +1,119 @@
+import { EventEmitter } from 'node:events';
+import type { ChannelModel } from 'amqplib';
+import { describe, expect, it, vi } from 'vitest';
+import { silentLogger } from '../logger.ts';
+import { Broker, BrokerUnavailableError } from './broker.ts';
+
+/** A connection with a confirm channel that accepts the topology and confirms (or refuses) every publish. */
+class FakeModel extends EventEmitter {
+  confirm: (error: Error | null) => void = () => undefined;
+  readonly published: string[] = [];
+  nack = false;
+  readonly channel = Object.assign(new EventEmitter(), {
+    assertExchange: () => Promise.resolve({}),
+    assertQueue: () => Promise.resolve({}),
+    bindQueue: () => Promise.resolve({}),
+    publish: (
+      _exchange: string,
+      routingKey: string,
+      _body: Buffer,
+      _options: object,
+      callback: (error: Error | null) => void,
+    ) => {
+      this.published.push(routingKey);
+      queueMicrotask(() => callback(this.nack ? new Error('nack') : null));
+      return true;
+    },
+  });
+  createConfirmChannel = () => Promise.resolve(this.channel);
+  close = vi.fn(() => {
+    this.emit('close');
+    return Promise.resolve();
+  });
+  /** The broker went away. */
+  lose(): void {
+    this.emit('close', new Error('connection lost'));
+  }
+}
+
+function setup(failures = 0) {
+  const models: FakeModel[] = [];
+  let left = failures;
+  const connect = vi.fn(() => {
+    if (left > 0) {
+      left -= 1;
+      return Promise.reject(new Error('ECONNREFUSED'));
+    }
+    const model = new FakeModel();
+    models.push(model);
+    return Promise.resolve(model as unknown as ChannelModel);
+  });
+  const broker = new Broker({
+    url: 'amqp://127.0.0.1',
+    logger: silentLogger,
+    connectionName: 'test',
+    backoff: { initialMs: 1, maxMs: 4, factor: 2 },
+    connect,
+  });
+  return { broker, connect, models };
+}
+
+const message = { exchange: 'dozor.run', routingKey: 'fra', body: Buffer.from('{}'), options: {} };
+
+describe('Broker', () => {
+  it('retries the first connection with backoff, then runs every setup', async () => {
+    const { broker, connect, models } = setup(3);
+    const ran = vi.fn(() => Promise.resolve());
+    broker.onConnect(ran);
+    await broker.start();
+    expect(connect).toHaveBeenCalledTimes(4);
+    expect(ran).toHaveBeenCalledTimes(1);
+    expect(broker.connected).toBe(true);
+    await broker.publish([message, message]);
+    expect(models[0]?.published).toEqual(['fra', 'fra']);
+    await broker.close();
+  });
+
+  it('reconnects after a lost connection and runs the setups again', async () => {
+    const { broker, models } = setup();
+    const ran = vi.fn(() => Promise.resolve());
+    broker.onConnect(ran);
+    await broker.start();
+    models[0]?.lose();
+    expect(broker.connected).toBe(false);
+    await expect(broker.publish([message])).rejects.toThrow(BrokerUnavailableError);
+    await vi.waitFor(() => expect(broker.connected).toBe(true));
+    expect(models).toHaveLength(2);
+    expect(ran).toHaveBeenCalledTimes(2);
+    await broker.publish([message]);
+    expect(models[1]?.published).toEqual(['fra']);
+    await broker.close();
+  });
+
+  it('fails a publish the broker does not confirm', async () => {
+    const { broker, models } = setup();
+    await broker.start();
+    models[0]!.nack = true;
+    await expect(broker.publish([message])).rejects.toThrow(BrokerUnavailableError);
+    await broker.close();
+  });
+
+  it('a setup that fails closes the connection and is tried again', async () => {
+    const { broker, models } = setup();
+    let calls = 0;
+    broker.onConnect(() => (calls++ === 0 ? Promise.reject(new Error('PRECONDITION_FAILED')) : Promise.resolve()));
+    await broker.start();
+    expect(models).toHaveLength(2);
+    expect(models[0]?.close).toHaveBeenCalled();
+    await broker.close();
+  });
+
+  it('does not reconnect after close', async () => {
+    const { broker, connect, models } = setup();
+    await broker.start();
+    await broker.close();
+    models[0]?.lose();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+});

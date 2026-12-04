@@ -5914,9 +5914,10 @@
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**",
         "apps/api/src/app/index.ts",
-        "apps/api/src/app/README.md"
+        "apps/api/src/app/README.md",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "modules import the descriptors from @dozor/contracts",
         "no local descriptors left",
@@ -5928,8 +5929,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:59:00.293Z"
     },
     {
       "id": "T-163",
@@ -5972,7 +5973,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reset page reads #token and strips it from history",
         "old ?token links still work once or show expired, per DECISIONS",
@@ -5983,8 +5984,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T19:59:00.904Z"
     },
     {
       "id": "T-165",
@@ -6937,7 +6938,7 @@
         "apps/worker/src/runner/state-store.ts",
         "apps/worker/src/runner/state-store.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "checker state is kept in Redis keyed like the run key (org, check, env, location) with a TTL",
         "two workers alternating runs of one check keep the timers",
@@ -6948,8 +6949,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T19:59:05.222Z"
     },
     {
       "id": "T-196",

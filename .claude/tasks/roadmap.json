@@ -399,6 +399,11 @@
       "id": "Q-69",
       "status": "open",
       "text": "Landing and app addresses (T-093): where does the app live (app.dozor.dev?) so the site links Sign in / Create account to it (today https://dozor.dev/login and /signup, which would collide with the site at /)? App Store / Google Play links: none yet, the site shows \"About the app\". Inter font on the site needs @dozor/ui and @fontsource/inter as dependencies of apps/site (both already in the repo): allowed? Should the site go public only at launch, since it describes the public API, Terraform/OpenAPI and mobile apps that are not built yet? Keep the headline \"break through Do Not Disturb\" before Apple grants the Critical Alerts entitlement (Q-15)?"
+    },
+    {
+      "id": "Q-70",
+      "status": "open",
+      "text": "Postmortems (T-083 review): (1) should PUT /incidents/{id}/postmortem carry a version (updated_at or If-Match) so concurrent edits get a 409 instead of a lost update? (2) who may unpublish a published postmortem, and may its follow-up tasks still be ticked off after publication (today published is read-only)? (3) AI draft: does it propose tasks, and does it keep or replace the existing ones? Does the server store the draft before Save? (4) may a viewer list company members to see task owner names (Q-57)?"
     }
   ],
   "tasks": [

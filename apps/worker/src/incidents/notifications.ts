@@ -1,0 +1,83 @@
+// What a decision sends: one outbox row per "notified" event of every change, by the reason of that event (core escalation.ts,
+// contract item 3), and one recovery row per closure that wants one. A group outcome has two changes (the root and the own incident):
+// each sends by its own events, so the `notify` flag of the outcome is never what decides who gets a message.
+import type { Closure, IncidentEventDraft, Severity } from '@dozor/core/incidents';
+
+/**
+ * Who a message goes to; the notifier (T-052) resolves the people and channels.
+ *  - `step0`: the audience of an opening notification of the incident (oncall step index 0 through the routing). Opening, the end of the
+ *    maintenance label and a `first_notice` (step 0 of an incident never told) all go here, never to the targets of a later step and
+ *    never along the repeat routes.
+ *  - `repeat`: the repeat routes of the incident.
+ *  - `escalation`: the targets of the step `index` (written by the escalation timer, T-051).
+ *  - `incident`: the current audience of the incident (a severity raise, the one wake of a critical check in a quiet incident, Q-28).
+ *  - `recovery`: the recovery routes.
+ */
+export type Audience = 'step0' | 'repeat' | 'escalation' | 'incident' | 'recovery';
+
+const AUDIENCE: Readonly<Record<string, Audience>> = {
+  opened: 'step0',
+  maintenance_ended: 'step0',
+  first_notice: 'step0',
+  repeat: 'repeat',
+  escalation: 'escalation',
+  severity_raised: 'incident',
+  critical_in_quiet_root: 'incident',
+};
+
+/** The payload of an outbox row of kind `notify`: keys only, never names, addresses or texts of a result. */
+export interface NotifyPayload {
+  readonly v: 1;
+  readonly source: 'incident';
+  readonly incidentId: string;
+  readonly envId: string;
+  readonly severity: Severity;
+  readonly reason: string;
+  readonly audience: Audience;
+  /** The escalation step, for `escalation` only. */
+  readonly index?: number;
+}
+
+export interface Notified {
+  readonly incidentId: string;
+  readonly envId: string;
+  readonly severity: Severity;
+  readonly events: readonly IncidentEventDraft[];
+}
+
+/** The messages of one change. A reason this code does not know is sent to the current audience of the incident and reported. */
+export function notificationsOf(change: Notified, unknownReason: (reason: string) => void = () => undefined): NotifyPayload[] {
+  const out: NotifyPayload[] = [];
+  for (const event of change.events) {
+    if (event.type !== 'notified') continue;
+    const reason = typeof event.data['reason'] === 'string' ? event.data['reason'] : 'unknown';
+    const known = AUDIENCE[reason];
+    if (known === undefined) unknownReason(reason);
+    const index = event.data['index'];
+    out.push({
+      v: 1,
+      source: 'incident',
+      incidentId: change.incidentId,
+      envId: change.envId,
+      severity: change.severity,
+      reason,
+      audience: known ?? 'incident',
+      ...(known === 'escalation' && typeof index === 'number' ? { index } : {}),
+    });
+  }
+  return out;
+}
+
+/** The recovery message of a closure, or nothing (a manual or orphaned closing, or a maintenance record under Q-31). */
+export function recoveryOf(closure: Closure, envId: string, severity: Severity): NotifyPayload | null {
+  if (!closure.notifyRecovery) return null;
+  return {
+    v: 1,
+    source: 'incident',
+    incidentId: closure.incidentId,
+    envId,
+    severity,
+    reason: 'recovery',
+    audience: 'recovery',
+  };
+}

@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 process.env.HARNESS_ALLOW_CONFIG_OVERRIDE = '1'; // tests set HARNESS_CONFIG ad hoc (honoured only with this flag)
+process.env.GATE_MIN_FREE_MB = '0'; // real runs must not depend on the free space of the test machine (the disk test sets its own)
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { classify, plan, changedFiles, repoRoot, fingerprint, spawnable, stopHookDecision as decideStop, parseRunArgs, diskTooLow, isEntry } from '../gate.mjs';
+import { classify, plan, changedFiles, repoRoot, fingerprint, spawnable, stopHookDecision as decideStop, parseRunArgs, diskTooLow, isEntry, minFreeMb } from '../gate.mjs';
 
 const changedFilesOf = (dir) => changedFiles(repoRoot(dir));
 const GATE = join(dirname(fileURLToPath(import.meta.url)), '..', 'gate.mjs');
@@ -499,7 +500,8 @@ test('yarn workspaces without turbo', () => {
 test('turbo with yarn/npm uses the matching launcher', () => {
   const { dir, w } = npmRepo('npm');
   w('turbo.json', '{}');
-  assert.deepEqual(plan(dir, ['apps/web/a.ts'], {}).checks[0].cmd.slice(0, 5), ['npm', 'exec', '--', 'turbo', 'run']);
+  // --no: npm must never download a missing turbo (CI=1 and no TTY would otherwise mean --yes)
+  assert.deepEqual(plan(dir, ['apps/web/a.ts'], {}).checks[0].cmd.slice(0, 6), ['npm', 'exec', '--no', '--', 'turbo', 'run']);
   withConfig({ gate: { packageManager: 'yarn' } }, () => {
     assert.deepEqual(plan(dir, ['apps/web/a.ts'], {}).checks[0].cmd.slice(0, 3), ['yarn', 'turbo', 'run']);
   });
@@ -977,12 +979,70 @@ test('I7: gate.mjs started through a junction/symlink runs (usage, exit 1), not 
   const real = dirname(GATE);
   const link = join(mkdtempSync(join(tmpdir(), 'gate-link-')), 'h');
   symlinkSync(real, link, 'junction');
-  const r = spawnSync(NODE, [join(link, 'gate.mjs')], { encoding: 'utf8' });
-  assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /usage/);
-  assert.equal(isEntry(join(link, 'gate.mjs'), pathToFileURL(GATE).href), true);
-  assert.equal(isEntry(join(real, 'tasks.mjs'), pathToFileURL(GATE).href), false);
-  assert.equal(isEntry(undefined), false);
+  try {
+    const r = spawnSync(NODE, [join(link, 'gate.mjs')], { encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /usage/);
+    assert.equal(isEntry(join(link, 'gate.mjs'), pathToFileURL(GATE).href), true);
+    assert.equal(isEntry(join(real, 'tasks.mjs'), pathToFileURL(GATE).href), false);
+    assert.equal(isEntry(undefined), false);
+  } finally {
+    rmSync(link, { force: true }); // removes the link only, not the harness it points to
+  }
+});
+
+test('I6: npm workspaces without turbo: a changed workspace deeper than the walk limit is still checked', () => {
+  withConfig({ gate: { packageManager: 'npm' } }, () => {
+    const deep = 'packages/a/b/c/d/e/f';
+    const { dir, w } = repo('deep', {
+      'package.json': '{"name":"root","workspaces":["packages/**"]}',
+      [`${deep}/package.json`]: '{"name":"@x/deep","scripts":{"test":"t"}}', [`${deep}/src/x.ts`]: '1',
+    });
+    rmSync(join(dir, 'turbo.json')); // without turbo the gate walks the workspaces itself
+    sh(dir, 'commit', '-qam', 'no turbo');
+    w(`${deep}/src/x.ts`, '2');
+    const checks = plan(dir, changedFilesOf(dir)).checks;
+    assert.ok(checks.some((c) => c.name === 'npm run test (@x/deep)'), JSON.stringify(checks.map((c) => c.name)));
+  });
+});
+
+test('N2: a git failure other than "not a repository" is a git failure, not a silent release', () => {
+  const { dir, w } = repo('dubious');
+  w('apps/api/a.ts', '1');
+  // git's own switch for "the repository belongs to another user" (safe.directory refusal)
+  const env = { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' };
+  const probe = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', env });
+  if (probe.status === 0) return; // safe.directory=* on this machine: nothing to provoke
+  assert.match(probe.stderr, /dubious ownership/);
+  const r = spawnSync(NODE, [GATE, 'stop-hook'], { cwd: dir, encoding: 'utf8', env, input: JSON.stringify({ cwd: dir, session_id: 'n2b' }) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /internal stop-hook error/);
+  assert.match(JSON.parse(r.stdout).systemMessage, /dubious ownership/);
+  const g = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env: { ...env, GATE_FAKE_RUNNER: 'pass' } });
+  assert.equal(g.status, 1);
+  assert.doesNotMatch(g.stdout, /GREEN/);
+});
+
+test('GATE_MIN_FREE_MB: unset -> 2048, 0 or empty -> off, a typo keeps the default', () => {
+  const m = (v) => minFreeMb(v === undefined ? {} : { GATE_MIN_FREE_MB: v });
+  assert.equal(m(undefined), 2048);
+  assert.equal(m('0'), 0);
+  assert.equal(m(''), 0);
+  assert.equal(m('500'), 500);
+  assert.equal(m('abc'), 2048);
+  assert.equal(m('-5'), 2048);
+});
+
+test('R1: a git.exe planted in the checkout does not replace the real git', { skip: process.platform !== 'win32' }, () => {
+  const { dir, w } = repo('planted-git');
+  w('apps/api/a.ts', '1');
+  copyFileSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe'), join(dir, 'git.exe'));
+  writeFileSync(join(dir, '.git', 'info', 'exclude'), 'git.exe\n');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^NoDefaultCurrentDirectoryInExePath$/i.test(k)));
+  env.GATE_FAKE_RUNNER = 'pass';
+  const r = spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /GREEN/);
 });
 
 test('M1: run arguments: an empty or missing --base, a repeated one or an unknown argument is an error', () => {

@@ -28,6 +28,8 @@ export function repoRoot(cwd) {
   const r = git(cwd, ['rev-parse', '--show-toplevel']);
   // git that did not start (or was killed) is a git failure, not "not a repository" (N2).
   if (r.status === null) must(r, 'git rev-parse --show-toplevel');
+  // Only "not a git repository" is that; dubious ownership (safe.directory) or a corrupt .git is a git failure.
+  if (r.status !== 0 && !/not a git repository/i.test(String(r.stderr || ''))) must(r, 'git rev-parse --show-toplevel');
   if (r.status !== 0) throw new Error('not a git repository: ' + cwd);
   return r.stdout.trim();
 }
@@ -338,7 +340,8 @@ function workspaceChecks(root, c, ctx, cfg) {
   if (!tasks.length) return checks;
   if (ctx.turbo) {
     const filters = c.rootConfig ? [] : c.workspaces.map((n) => `--filter=...${n}`);
-    const turbo = { pnpm: ['pnpm', 'exec', 'turbo'], yarn: ['yarn', 'turbo'], npm: ['npm', 'exec', '--', 'turbo'] }[ctx.pm];
+    // npm exec --no: never download a missing turbo (with CI=1 and no TTY npm would assume --yes and install it).
+    const turbo = { pnpm: ['pnpm', 'exec', 'turbo'], yarn: ['yarn', 'turbo'], npm: ['npm', 'exec', '--no', '--', 'turbo'] }[ctx.pm];
     checks.push({
       name: c.rootConfig ? 'turbo: everything (root config changed)' : `turbo: ${c.workspaces.join(', ')}`,
       cmd: [...turbo, 'run', ...tasks, ...filters], cwd: root,
@@ -346,6 +349,13 @@ function workspaceChecks(root, c, ctx, cfg) {
     return checks;
   }
   const all = allWorkspaces(root, ctx);
+  // A changed workspace the walk did not find (deeper than its limit, dot-prefixed, behind a symlink) is checked too:
+  // otherwise it would have scripts, no checks and a GREEN gate (I6).
+  for (const [name, dir] of Object.entries(c.workspaceDirs || {})) {
+    if (all.some((w) => w.name === name)) continue;
+    const pkg = readJson(join(root, dir, 'package.json'), null);
+    if (pkg) all.push({ dir, name, scripts: pkg.scripts || {}, deps: Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies }) });
+  }
   let affected;
   if (c.rootConfig) affected = all;
   else {
@@ -454,11 +464,20 @@ function execCheck(ch, fake) {
   return { name: ch.name, cmd: shown, ok: r.status === 0, ...(r.error ? { note: `cannot start ${full[0]}: ${r.error.code || r.error.message}` } : {}), durationMs: Date.now() - t0 };
 }
 
+/** GATE_MIN_FREE_MB: unset → 2048; '0' or '' → off; anything else that is not a number ≥ 0 → the default (a typo must not switch the guard off). */
+export function minFreeMb(env = process.env) {
+  const v = env.GATE_MIN_FREE_MB;
+  if (v === undefined) return 2048;
+  if (v.trim() === '' || v.trim() === '0') return 0;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : 2048;
+}
+
 /**
- * Free space below the limit: a reason string, else null. Limit in MB from GATE_MIN_FREE_MB (default 2048; 0 turns
- * the check off). A filesystem that cannot be asked is not "full".
+ * Free space below the limit: a reason string, else null. Checked before each check, on the repository's disk (watching
+ * during a check and other drives: T-176). A filesystem that cannot be asked is not "full".
  */
-export function diskTooLow(root, minMb = Number(process.env.GATE_MIN_FREE_MB ?? 2048), statfs = statfsSync) {
+export function diskTooLow(root, minMb = minFreeMb(), statfs = statfsSync) {
   if (!(minMb > 0)) return null;
   let freeMb;
   try { const s = statfs(root); freeMb = (Number(s.bavail) * Number(s.bsize)) / (1024 * 1024); } catch { return null; }

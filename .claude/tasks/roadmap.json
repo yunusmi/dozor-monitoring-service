@@ -7703,14 +7703,16 @@
       "owns": [
         "apps/worker/src/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "an agent held by a crashed API process goes offline within about 90 s with one incident per environment",
         "no double incident when the API and the sweep both judge",
         "integration test"
       ],
-      "evidence": [],
-      "review": "round 1: RESULTS_PER_INSERT 1000 > MAX_RESULTS_PER_INSERT 500 (agents with >500 pairs never go offline); grace ~4 s effective because last_seen_at is written every 10 s (grace 25 s, tick 5 s); re-check test too weak (70 s silent and reconnect cases); offline_warnings log lacks orgId. Follow-up T-246",
+      "evidence": [
+        "merged main 54c1bea: worker 398/398, tsc 0, lint 0; agents integration 8/8 on t216; check-diff OK 6 files"
+      ],
+      "review": "round 1 CHANGES_REQUESTED (results batch > 500, grace, re-check tests, log orgId); round 2 ACCEPT (minor: reconnect test could use now()-70s)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

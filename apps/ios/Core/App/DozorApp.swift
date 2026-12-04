@@ -3,11 +3,17 @@ import SwiftUI
 @main
 struct DozorApp: App {
     @StateObject private var session: SessionManager = AppBootstrap.makeSessionManager()
+    @StateObject private var router: DeepLinkRouter = DeepLinkRouter()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(session)
+                .environmentObject(router)
+                .onOpenURL { (url: URL) in router.handle(url: url) }
+                .onContinueUserActivity(DeepLinkParser.incidentActivityType) { (activity: NSUserActivity) in
+                    router.handle(activity: activity)
+                }
                 .tint(DZColor.accent)
         }
     }

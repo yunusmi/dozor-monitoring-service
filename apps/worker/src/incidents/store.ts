@@ -276,11 +276,16 @@ export class IncidentStore {
     }));
   }
 
-  /** Owners and admins of the company, owners first: the targets of the copy of an incident without a policy (Q-40). */
-  async admins(): Promise<string[]> {
+  /**
+   * Owners and admins of the company who may see the environment of the incident (unlimited, or the environment in their scope),
+   * owners first: the targets of the copy of an incident without a policy (Q-40).
+   */
+  async admins(envId: string): Promise<string[]> {
     const rows = await this.#query(
-      "SELECT user_id FROM memberships WHERE org_id = $1 AND role IN ('owner', 'admin') ORDER BY role = 'owner' DESC, user_id LIMIT 100",
-      [this.#orgId],
+      `SELECT user_id FROM memberships
+        WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR $2::uuid = ANY (env_scope))
+        ORDER BY role = 'owner' DESC, user_id LIMIT 100`,
+      [this.#orgId, envId],
     );
     return rows.map((row) => String(row['user_id']));
   }

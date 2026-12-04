@@ -377,4 +377,65 @@ describe('incident engine', () => {
     expect(lifted?.['maintenance']).toBe(false);
     expect(await outbox(c)).toEqual([expect.objectContaining({ reason: 'maintenance_ended', audience: 'step0' })]);
   });
+
+  it('a result dated in the future creates no round and never moves the cursor past the real rounds after it', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const check = c.checkIds[0]!;
+    const w = writer();
+    clock = slot(0) + 1_000;
+    const ahead = slot(0) + 86_400_000;
+    // A result of a scheduler whose clock jumped a day ahead, and a round row left from such a time.
+    expect(await w.write(jobOf(c, check, 'fra', ahead), fail, new Date(ahead))).toBe('written');
+    await q(c, 'INSERT INTO check_rounds (org_id, check_id, env_id, at, deadline_at, expected) VALUES ($1, $2, $3, $4, $5, $6::jsonb)', [
+      c.orgId,
+      check,
+      c.envId,
+      new Date(ahead + INTERVAL_MS),
+      new Date(ahead + 2 * INTERVAL_MS),
+      JSON.stringify([{ location: 'fra', source: 'cloud', offline: false }]),
+    ]);
+    for (const n of [0, 1]) await round(w, c, check, n, { fra: fail, hel: fail });
+    const rows = await q(c, 'SELECT at, verdict FROM check_rounds WHERE check_id = $1 ORDER BY at', [check]);
+    expect(rows.map((r) => [(r['at'] as Date).getTime(), r['verdict']])).toEqual([
+      [slot(0), 'fail'],
+      [slot(1), 'fail'],
+      [ahead + INTERVAL_MS, null],
+    ]);
+    const [cursor] = await q(c, 'SELECT last_round_at FROM round_cursors WHERE check_id = $1', [check]);
+    expect((cursor?.['last_round_at'] as Date).getTime()).toBe(slot(1));
+    expect(await incidents(c)).toHaveLength(1);
+  });
+
+  it('the copy of an incident without a policy names the owners and the admins who may see its environment', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const [owner, wide, here, elsewhere, engineer] = Array.from({ length: 5 }, () => uuidv7());
+    // A membership row may only be inserted by the user who joins (tenant_join), so each member joins in its own scope.
+    const member = (userId: string, role: string, scope: readonly string[]) =>
+      app.tenant(c.orgId, { userId }, async ({ query }) => {
+        await query("INSERT INTO users (id, email, locale, timezone) VALUES ($1, $2, 'ru', 'Europe/Moscow')", [
+          userId,
+          `${userId}@example.invalid`,
+        ]);
+        await query('INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, $3, $4, $5)', [
+          c.orgId,
+          userId,
+          role,
+          scope.length === 0 ? 'all' : 'list',
+          scope,
+        ]);
+      });
+    await member(owner!, 'owner', []);
+    await member(wide!, 'admin', []);
+    await member(here!, 'admin', [c.envId]);
+    await member(elsewhere!, 'admin', [c.disabledEnvId]);
+    await member(engineer!, 'engineer', []);
+    const w = writer();
+    for (const n of [0, 1]) await round(w, c, c.checkIds[0]!, n, { fra: fail, hel: fail });
+    const [row] = await q(c, 'SELECT escalation_policy_snapshot FROM incidents');
+    const copy = readSnapshot(row?.['escalation_policy_snapshot']);
+    const targets = copy.levels[0]?.targets.map((t) => (t.type === 'user' ? t.userId : t.type));
+    expect(targets).toEqual([owner, ...[wide, here].sort()]);
+  });
 });

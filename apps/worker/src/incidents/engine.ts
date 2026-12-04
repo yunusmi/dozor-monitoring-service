@@ -23,6 +23,7 @@ import {
   MAX_ROUNDS,
   type MaintenanceWindow,
   type MuteScope,
+  type Round,
   type RoundDecision,
 } from '@dozor/core/incidents';
 import { uuidv7 } from '@dozor/database/client';
@@ -92,7 +93,11 @@ export class IncidentEngine {
     // A round older than the newest decided one is never created: it could not be decided any more (core: stale). A cursor in the
     // future is not trusted (core round.ts), so a clock that jumped ahead does not stop new rounds.
     const last = trusted(cursor.lastRoundAt, now);
-    if (last === null || result.roundAt > last) {
+    if (inFuture(result.roundAt, now)) {
+      // A round further ahead than clocks disagree is broken (core round.ts refuses it as invalid). It is not created, so it can never
+      // move the cursor past the real rounds that come before it; the result itself is stored.
+      this.#logger.warn('incident.round_in_future', { orgId: store.orgId, checkId: check.id, envId: result.envId });
+    } else if (last === null || result.roundAt > last) {
       const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
       const expected = expectedLocations(check.runFrom, await store.offlineAgents(agents));
       if (expected.length > 0) {
@@ -147,10 +152,12 @@ export class IncidentEngine {
     const flap = { n: check.flapN, m: check.flapM, window: p.flapWindow };
     const needed = Math.max(flap.n, flap.m);
     const limit = Math.min(this.#historyLimit, needed * 3);
-    const history = trimHistory(await store.history(check.id, envId, target.at, limit), needed, limit);
+    const read = await store.history(check.id, envId, target.at, limit);
+    const history = trimHistory(read, needed, limit);
     // A round that still waits for a location decides nothing: nothing else is read for it.
     const current = history[history.length - 1];
-    if (current?.at === target.at && current.verdict === null && judgeRound(current, now, quorum).status === 'pending') return 'pending';
+    const judged = current?.at === target.at && current.verdict === null ? judgeRound(current, now, quorum) : null;
+    if (judged?.status === 'pending') return 'pending';
 
     const open = await store.openIncidents(envId);
     const own = open.find((i) => i.kind === 'check' && i.rootCheckId === check.id) ?? null;
@@ -183,7 +190,7 @@ export class IncidentEngine {
     if (decision.status === 'decided') {
       const action = decision.outcome.action;
       if (action === 'open') {
-        opening = await this.#openingPolicy(store, check);
+        opening = await this.#openingPolicy(store, check, envId);
         decision = decideRound({ ...input, escalation: opening.gap });
       } else if (own !== null && (action === 'update' || action === 'group')) {
         decision = decideRound({ ...input, escalation: await this.#gapOf(store, own) });
@@ -192,11 +199,12 @@ export class IncidentEngine {
     switch (decision.status) {
       case 'invalid': {
         // The check is not monitored until the input is fixed (core round.ts); a person must hear of it. Logged at error level (paging
-        // the admins needs a message kind of the notifier, see the README). The round is closed as blind, so it takes no place in the
-        // window, later rounds go on and the sweep does not find it again.
+        // the admins needs a message kind of the notifier, see the README). The round is closed with the verdict judgeRound gave it (the
+        // problem was elsewhere, e.g. a broken own incident row), or as blind when it could not be judged, so later rounds go on and
+        // the sweep does not find it again. A round in the future never moves the cursor (it would skip the real rounds before it).
         this.#logger.error('incident.round_invalid', new Error('round input is invalid'), { ...where, field: decision.field });
-        await store.moveCursor(check.id, envId, cursor.lastRoundAt, target.at);
-        await store.storeVerdict(check.id, envId, target.at, 'blind');
+        if (!inFuture(target.at, now)) await store.moveCursor(check.id, envId, cursor.lastRoundAt, target.at);
+        await store.storeVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
         return 'invalid';
       }
       case 'stale':
@@ -210,10 +218,15 @@ export class IncidentEngine {
     await store.moveCursor(move.checkId, move.envId, move.expect, move.set);
     await store.storeVerdict(move.checkId, move.envId, move.set, move.verdict);
     if (decision.warnings.length > 0) this.#logger.warn('incident.round_warnings', { ...where, warnings: decision.warnings });
+    // The read is capped at max(n, m) * 3 rounds; a window still short with a full read was cut by the cap (long blind stretches).
+    // A short window of a new check (fewer rounds than the cap) is normal and not reported.
+    if (decision.window.counted < decision.window.needed && read.length >= limit) {
+      this.#logger.warn('incident.window_short', { ...where, counted: decision.window.counted, needed: decision.window.needed });
+    }
     if (decision.judged.misconfigured && !this.#misconfigured.has(`${store.orgId}/${check.id}`)) {
       // Fewer locations than min_locations: under "block" the quorum is never met (core quorum.ts). Once per check and process.
       this.#misconfigured.add(`${store.orgId}/${check.id}`);
-      this.#logger.warn('incident.quorum_misconfigured', { ...where, required: check.minLocations, selected: decision.judged.required });
+      this.#logger.warn('incident.quorum_misconfigured', { ...where, required: check.minLocations, selected: selectedLocations(current, p) });
     }
 
     switch (outcome.action) {
@@ -245,7 +258,7 @@ export class IncidentEngine {
           break;
         }
         // Set whenever the outcome is "open" (above); the fallback only satisfies the type.
-        const policy = opening ?? (await this.#openingPolicy(store, check));
+        const policy = opening ?? (await this.#openingPolicy(store, check, envId));
         if (policy.problem !== null) this.#logger.warn('incident.policy_unusable', { ...where, problem: policy.problem });
         await store.insertIncident({ incident: outcome.incident, title: titleOf(check), policy });
         await store.appendEvents(outcome.incident.id, outcome.events);
@@ -340,7 +353,7 @@ export class IncidentEngine {
     this.#logger.warn('incident.unknown_notify_reason', { reason });
   };
 
-  async #openingPolicy(store: IncidentStore, check: CheckRow): Promise<OpeningPolicy> {
+  async #openingPolicy(store: IncidentStore, check: CheckRow, envId: string): Promise<OpeningPolicy> {
     const policyId = chooseBinding(await store.bindings(), {
       serviceId: check.serviceId,
       checkKind: check.kind,
@@ -349,7 +362,7 @@ export class IncidentEngine {
     const rows = policyId === null ? null : await store.policy(policyId);
     // The admins are read only when the incident gets their copy (no policy bound, or the bound one cannot be copied).
     const copied = openingPolicy(rows, []);
-    return copied.snapshot.policyId === ADMINS_POLICY_ID ? openingPolicy(rows, await store.admins()) : copied;
+    return copied.snapshot.policyId === ADMINS_POLICY_ID ? openingPolicy(rows, await store.admins(envId)) : copied;
   }
 
   /** The wait after step 0 in the copy of an existing incident (a release or a lift arms its timer with it). */
@@ -359,10 +372,24 @@ export class IncidentEngine {
   }
 }
 
-/** core round.ts: an instant on the round clock further in the future than clocks can disagree is broken and not trusted. Mirrored
- * exactly (core does not export it): v > at + MAX_CLOCK_SKEW_MS. */
+/** core round.ts inFuture: an instant on the round clock further in the future than clocks can disagree is broken. Mirrored exactly
+ * (core does not export it): v > at + MAX_CLOCK_SKEW_MS. */
+function inFuture(v: number | null, at: number): boolean {
+  return v !== null && v > at + MAX_CLOCK_SKEW_MS;
+}
+
+/** A cursor in the future is not trusted (core round.ts). */
 function trusted(v: number | null, at: number): number | null {
-  return v !== null && v > at + MAX_CLOCK_SKEW_MS ? null : v;
+  return inFuture(v, at) ? null : v;
+}
+
+/** How many locations the quorum of a round is counted over (core quorum.ts judgeRound, `selected`). */
+export function selectedLocations(round: Round | undefined, params: Pick<EngineParams, 'quorum'>): number {
+  const expected = round?.expected ?? [];
+  const clouds = expected.filter((e) => e.source === 'cloud').length;
+  const agents = expected.filter((e) => e.source === 'agent').length;
+  if (clouds === 0) return agents;
+  return params.quorum.agentWithClouds === 'counts_as_location' ? clouds + agents : clouds;
 }
 
 const byIncident = (a: { readonly incidentId: string }, b: { readonly incidentId: string }): number =>

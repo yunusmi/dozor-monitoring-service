@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChangedObject } from '@dozor/core/config';
 import { openingRefusal } from './access.ts';
 import { asConflict, EngineConflict, retryOnConflict } from './conflict.ts';
-import { titleOf } from './engine.ts';
+import { selectedLocations, titleOf } from './engine.ts';
 import { notificationsOf, recoveryOf } from './notifications.ts';
 import { INTERIM_ENGINE_PARAMS } from './params.ts';
 import { readSnapshot } from '@dozor/core/oncall';
@@ -431,6 +431,18 @@ describe('conflicts', () => {
       }),
     ).rejects.toBeInstanceOf(DbError);
     expect(calls).toBe(1);
+  });
+});
+
+describe('selected locations of a round', () => {
+  it('are the clouds, or clouds and agents when an agent counts as a location, or the agents of an agent-only check', () => {
+    const r = round(1, { fra: 'ok', hel: 'ok' });
+    const withAgent = { ...r, expected: [...r.expected, { location: `agent:${AGENT}`, source: 'agent' as const, offline: false }] };
+    const params = (agentWithClouds: 'confirms_alone' | 'counts_as_location') => ({ quorum: { ...INTERIM_ENGINE_PARAMS.quorum, agentWithClouds } });
+    expect(selectedLocations(withAgent, params('confirms_alone'))).toBe(2);
+    expect(selectedLocations(withAgent, params('counts_as_location'))).toBe(3);
+    expect(selectedLocations({ ...r, expected: withAgent.expected.slice(2) }, params('confirms_alone'))).toBe(1);
+    expect(selectedLocations(undefined, params('confirms_alone'))).toBe(0);
   });
 });
 

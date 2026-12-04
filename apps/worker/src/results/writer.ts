@@ -13,7 +13,7 @@
 // (a defect, a broken row that throws) drops the result after the job's retries; it is logged as incident.engine_gave_up.
 import type { AppDatabase } from '@dozor/database/client';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
-import { retryOnConflict } from '../incidents/conflict.ts';
+import { asConflict, retryOnConflict } from '../incidents/conflict.ts';
 import { IncidentEngine } from '../incidents/engine.ts';
 import { lockCheckDue, RESULT_LOOKBACK_MS } from '../incidents/store.ts';
 import type { RunJob } from '../jobs/job.ts';
@@ -67,27 +67,37 @@ export class ResultWriter {
   /** Writes the result of the run once, and runs the incident engine on it. `at` is when the run started. */
   async write(job: RunJob, result: RunResult, at: Date): Promise<WriteOutcome> {
     const row = toRow(job, result, at);
+    const engine = { failed: false };
     try {
-      return await this.#write(job, row);
+      return await this.#write(job, row, engine);
     } catch (error) {
       // The result is not stored either (one transaction): the consumer retries the job, a deterministic failure drops the result.
-      this.#logger.error('incident.engine_gave_up', error, { checkId: job.checkId, envId: job.envId });
+      // Only a failure of the engine is reported here; anything else is the consumer's run.failed.
+      if (engine.failed || asConflict(error) !== null) {
+        this.#logger.error('incident.engine_gave_up', error, { checkId: job.checkId, envId: job.envId });
+      }
       throw error;
     }
   }
 
-  #write(job: RunJob, row: NewResult): Promise<WriteOutcome> {
+  #write(job: RunJob, row: NewResult, engine: { failed: boolean }): Promise<WriteOutcome> {
     return retryOnConflict(
       () =>
         this.#db.tenant(job.orgId, { timeoutMs: this.#scopeTimeoutMs }, async ({ query }): Promise<WriteOutcome> => {
           if (!(await lockCheckDue(query, job.orgId, job.checkId))) return 'gone';
           if ((await query(EXISTS_SQL, existsParams(job))).length > 0) return 'duplicate';
           await insertResults(query, job.orgId, [row]);
-          await this.#engine?.afterResult(
-            { query, orgId: job.orgId },
-            { checkId: job.checkId, envId: job.envId, roundAt: job.slotAt },
-            this.#now(),
-          );
+          engine.failed = false;
+          try {
+            await this.#engine?.afterResult(
+              { query, orgId: job.orgId },
+              { checkId: job.checkId, envId: job.envId, roundAt: job.slotAt },
+              this.#now(),
+            );
+          } catch (error) {
+            engine.failed = true;
+            throw error;
+          }
           return 'written';
         }),
       (conflict, attempt) => this.#logger.info('incident.conflict_retry', { reason: conflict.reason, attempt }),

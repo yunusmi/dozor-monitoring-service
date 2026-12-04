@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -8,6 +8,7 @@ import { renderServices, type Member } from './harness.test-utils';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   expect(takeUnexpectedErrors()).toEqual([]);
 });
@@ -22,7 +23,13 @@ const OWNER: Member = { role: 'owner' };
 const ROWS = sampleServices();
 const GATEWAY = ROWS.find((r) => r.name === 'gateway');
 if (GATEWAY === undefined) throw new Error('fixture');
-const SLOW = { timeout: PROBE_DELAY_MS + 3000 };
+
+// The probe waits PROBE_DELAY_MS after the typing pauses. The wait is driven by a fake clock (only setTimeout/clearTimeout, installed
+// after the screen is up) instead of real time, so a loaded machine cannot make the answer miss a findBy timeout.
+const probeClock = (): void => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
+// findBy* of Testing Library waits on setTimeout, which is faked here: vi.waitFor drives the fake clock itself.
+const shown = (text: string): Promise<void> => vi.waitFor(() => { expect(screen.getByText(text)).toBeTruthy(); });
+const elapse = async (ms: number): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
 function make(options: FakeOptions = {}, rows = ROWS) {
   return createFakeServicesSource(rows, options);
@@ -343,35 +350,43 @@ describe('S5 the wizard', () => {
 
   it('live check: after a pause the address is probed; reachable is quiet, no answer is a warning that does not block', async () => {
     const { source } = await openWizard();
+    probeClock();
     type(addr('production'), 'https://push.padelapp.club/api');
-    expect(await screen.findByText('проверяем…')).toBeTruthy();
-    await screen.findByText('доступен · 24 мс', {}, SLOW);
+    expect(screen.getByText('проверяем…')).toBeTruthy();
+    await elapse(PROBE_DELAY_MS);
+    await shown('доступен · 24 мс');
     expect(source.calls.probes).toEqual([{ kind: 'tcp', config: { host: 'push.padelapp.club', port: 443 }, env_id: PROD.id, run_from: 'fra' }]);
     type(addr('staging'), 'push-down.example:5432');
-    expect(await screen.findByText('не отвечает', {}, SLOW)).toBeTruthy();
+    await elapse(PROBE_DELAY_MS);
+    await shown('не отвечает');
     expect(screen.getByText(/проверять будет агент/)).toBeTruthy();
     type(nameBox(), 'push');
     submit();
-    await waitFor(() => { expect(source.calls.creates).toHaveLength(1); });
+    await vi.waitFor(() => { expect(source.calls.creates).toHaveLength(1); });
   });
 
   it('live check: typing does not fire a probe per key', async () => {
     const { source } = await openWizard();
+    probeClock();
     type(addr('production'), 'a.example');
     type(addr('production'), 'a.exampl');
     type(addr('production'), 'b.example');
-    await screen.findByText('доступен · 24 мс', {}, SLOW);
+    await elapse(PROBE_DELAY_MS);
+    await shown('доступен · 24 мс');
     expect(source.calls.probes.map((p) => p.config.host)).toEqual(['b.example']);
   });
 
   it('live check: a probe that failed says "could not check", not "no answer", and can be repeated', async () => {
     let failing = true;
     const { source } = await openWizard(OWNER, { fail: (c) => (c === 'probe' && failing ? new ApiError({ code: 'rate_limited', status: 429, message: 'slow down' }) : null) });
+    probeClock();
     type(addr('production'), 'push.example');
-    expect(await screen.findByText('проверить не удалось', {}, SLOW)).toBeTruthy();
+    await elapse(PROBE_DELAY_MS);
+    await shown('проверить не удалось');
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Проверить ещё раз' }));
-    await screen.findByText('доступен · 24 мс', {}, SLOW);
+    await elapse(PROBE_DELAY_MS);
+    await shown('доступен · 24 мс');
     expect(source.calls.probes).toHaveLength(2);
   });
 
@@ -504,21 +519,22 @@ describe('review fixes', () => {
     await renderServices(source, OWNER, '/probe/new');
     await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
     const box = screen.getByRole<HTMLInputElement>('textbox', { name: 'Адрес в окружении production' });
+    probeClock();
     for (const internal of ['http://localhost', 'localhost:5432', 'db.internal', 'a_b.example', '10.0.0.5', '[::1]:80', '2001:db8::1', 'printer.local', 'redis']) {
       type(box, internal);
-      expect(await screen.findByText('адрес внутренний — его проверит агент')).toBeTruthy();
+      await shown('адрес внутренний — его проверит агент');
     }
     // a public http:// address is not internal: only an agent checks it
     type(box, 'http://a.example');
-    expect(await screen.findByText('проверит только агент')).toBeTruthy();
+    await shown('проверит только агент');
     expect(screen.queryByText('адрес внутренний — его проверит агент')).toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, PROBE_DELAY_MS + 300));
+    await elapse(PROBE_DELAY_MS + 300);
     expect(source.calls.probes).toHaveLength(0);
     // an internal address may still be saved: an agent checks it
     type(screen.getByRole('textbox', { name: /Название/ }), 'internal-db');
     type(box, 'db.internal:5432');
     fireEvent.click(screen.getByRole('button', { name: 'Дальше: эндпоинты' }));
-    await waitFor(() => { expect(source.calls.creates).toHaveLength(1); });
+    await vi.waitFor(() => { expect(source.calls.creates).toHaveLength(1); });
   });
 
   it('a stale probe answer is never shown for the address that replaced it', async () => {
@@ -526,11 +542,14 @@ describe('review fixes', () => {
     await renderServices(source, OWNER, '/probe/new');
     await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
     const box = screen.getByRole<HTMLInputElement>('textbox', { name: 'Адрес в окружении production' });
+    probeClock();
     type(box, 'slow.example');
-    await waitFor(() => { expect(source.calls.probes).toHaveLength(1); }, SLOW);
+    await elapse(PROBE_DELAY_MS);
+    expect(source.calls.probes).toHaveLength(1);
     type(box, 'b-down.example');
-    expect(await screen.findByText('не отвечает', {}, SLOW)).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await elapse(PROBE_DELAY_MS);
+    await shown('не отвечает');
+    await elapse(1200);
     expect(screen.queryByText(/доступен/)).toBeNull();
     expect(screen.getByText('не отвечает')).toBeTruthy();
   });

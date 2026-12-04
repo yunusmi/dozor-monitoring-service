@@ -55,8 +55,8 @@ export function NameDialog({ mode, source, existing, target, onClose, onDone }: 
       action.settle(error);
       const problem = readServerProblem(error);
       setServer(problem);
-      // an unknown outcome: the change may be saved, so look at the server's list instead of guessing
-      if (problem.kind === 'unknown') await refresh();
+      // an unknown outcome or a vanished environment (404, archived elsewhere): the change may be saved, so look at the server's list instead of guessing
+      if (problem.kind === 'unknown' || problem.kind === 'gone') await refresh();
     },
   });
 

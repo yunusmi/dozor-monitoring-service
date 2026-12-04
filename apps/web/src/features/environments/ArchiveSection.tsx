@@ -14,7 +14,7 @@ import { readServerProblem, useArchivedList, useRefreshEnvironments, type Server
 export const RESTORE_DAYS = 30;
 const DAY_MS = 86_400_000;
 
-/** The last day an archived environment can be restored, or null when the archive time is unknown (then no date is promised). */
+/** The moment (date and time) up to which an archived environment can be restored, or null when the archive time is unknown (then no date is promised). */
 export function restoreDeadline(row: EnvironmentRow): Date | null {
   if (row.archivedAt === null) return null;
   const at = Date.parse(row.archivedAt);
@@ -81,7 +81,7 @@ export function ArchiveSection({ source, onRestored }: ArchiveSectionProps) {
               <div className="env-row-main">
                 <span className="env-row-name">{env.name}</span>
                 <span className="env-row-key env-mono">{t('keyPrefix')}: {env.key}</span>
-                {deadline !== null && <span className="env-quiet">{t('restoreUntil', { date: f.date(deadline, { dateStyle: 'medium' }) })}</span>}
+                {deadline !== null && <span className="env-quiet">{t('restoreUntil', { date: f.dateTime(deadline) })}</span>}
               </div>
               <div className="env-row-actions">
                 <Button

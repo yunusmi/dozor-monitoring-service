@@ -83,10 +83,11 @@ export function readServerProblem(error: unknown): ServerProblem {
   return { kind: 'unknown' };
 }
 
-type Translate = (key: 'saveFailedTitle' | 'saveFailedText' | 'forbiddenText' | 'maybeSavedTitle' | 'maybeSavedText') => string;
+type Translate = (key: 'saveFailedTitle' | 'saveFailedText' | 'forbiddenText' | 'maybeSavedTitle' | 'maybeSavedText' | 'goneTitle' | 'goneText') => string;
 
 /** The banner for a problem that is not a field error: a refusal, no right, or an outcome nobody knows. */
 export function failureText(problem: ServerProblem, t: Translate): { title: string; text: string } {
+  if (problem.kind === 'gone') return { title: t('goneTitle'), text: t('goneText') };
   if (problem.kind === 'unknown') return { title: t('maybeSavedTitle'), text: t('maybeSavedText') };
   return { title: t('saveFailedTitle'), text: problem.kind === 'forbidden' ? t('forbiddenText') : t('saveFailedText') };
 }

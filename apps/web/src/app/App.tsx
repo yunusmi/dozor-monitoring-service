@@ -3,7 +3,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { MAX_SUBSCRIBED_ENVS } from './api/contracts';
 import { isRetryable } from './api/errors';
-import { isScopedKey } from './api/keys';
+import { isScopedKey, KEY_ROOT } from './api/keys';
 import { startRealtime, type ChannelLike, type RealtimeOptions } from './api/realtime';
 import { Boundary } from './Boundary';
 import { appMessages } from './i18n/app-messages';
@@ -102,6 +102,9 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
   // way back to A its pages are not fed from the cache of the old rights. Cache keys carry the company: ['dozor', companyId, ...].
   const snapshot = state.status === 'authenticated' ? state.snapshot : null;
   const lastRights = useRef<Map<string, string>>(new Map());
+  // The environments of the previous snapshot as `companyId/envId`: one that LEFT the snapshot (archived here, in another tab, or by a
+  // load that superseded the one of refresh()) loses its cached queries, so a restore within the window (same id) never shows old data.
+  const lastEnvironments = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (snapshot === null) return;
     const known = lastRights.current;
@@ -113,6 +116,15 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
       known.delete(id);
       queryClient.removeQueries({ predicate: (query) => !isScopedKey(query.queryKey) || query.queryKey[1] === id });
     }
+    const environments = new Set<string>();
+    for (const c of snapshot.companies) for (const e of c.environments) environments.add(`${c.id}/${e.id}`);
+    for (const pair of lastEnvironments.current) {
+      if (environments.has(pair)) continue;
+      const [companyId, envId] = pair.split('/');
+      // exactly this environment's keys: the company's 'all' keys and the other environments stay
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] === KEY_ROOT && query.queryKey[1] === companyId && query.queryKey[2] === envId });
+    }
+    lastEnvironments.current = environments;
     for (const c of snapshot.companies) {
       const rights = `${c.role}|${c.unrestrictedScope}`;
       const before = known.get(c.id);

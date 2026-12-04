@@ -102,8 +102,8 @@ export function CopyDialog({ source, sources, existing, initialSourceId, onClose
       action.settle(error);
       const problem = readServerProblem(error);
       setServer(problem);
-      // an unknown outcome: the copy may exist already, so look at the server's list instead of guessing
-      if (problem.kind === 'unknown') await refresh();
+      // an unknown outcome or a vanished environment (404, archived elsewhere): the copy may exist already, so look at the server's list instead of guessing
+      if (problem.kind === 'unknown' || problem.kind === 'gone') await refresh();
     },
   });
 

@@ -1,0 +1,312 @@
+import Foundation
+
+/// In-memory backend for previews, tests and the demo mode. Mirrors the server rules that matter to the UI.
+/// Demo accounts (password for all: `demo-password-123`):
+///   demo@dozor.dev   plain account
+///   mfa@dozor.dev    asks for the second factor; TOTP `123456`, backup codes `backup-0001`, `backup-0002` (single use)
+///   new@dozor.dev    unverified: login answers email_not_verified; the email code is `123456`
+actor FakeDozorSource: DozorSource {
+    static let demoPassword: String = "demo-password-123"
+    static let validCode: String = "123456"
+
+    struct Account {
+        var password: String
+        var verified: Bool
+        var mfaEnabled: Bool
+        var backupCodes: Set<String>
+    }
+
+    private(set) var accounts: [String: Account]
+    private(set) var calls: [String] = []
+    /// Keys received per call, in order (tests check that a retry reuses the key).
+    private(set) var keys: [String] = []
+    private(set) var revokeCount: Int = 0
+    /// Delay before every answer, so the demo shows busy states (tests keep 0).
+    private let latency: UInt64
+    /// When set, the next call throws it once.
+    var nextError: APIError?
+
+    // Incidents (demo data below). Newest first.
+    private(set) var incidents: [Incident]
+    private var eventsByIncident: [String: [IncidentEvent]]
+    /// Answers already given per Idempotency-Key: a repeat of the same key returns the same answer and changes nothing.
+    private var replies: [String: Incident]
+    private var noteReplies: [String: IncidentEvent]
+    private(set) var snoozes: [(incidentID: String, minutes: Int)] = []
+    private let now: @Sendable () -> Date
+
+    init(latencyMilliseconds: UInt64 = 0, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.latency = latencyMilliseconds * 1_000_000
+        self.now = now
+        self.replies = [:]
+        self.noteReplies = [:]
+        let seeded: (incidents: [Incident], events: [String: [IncidentEvent]]) = FakeDozorSource.demoIncidents(now: now())
+        self.incidents = seeded.incidents
+        self.eventsByIncident = seeded.events
+        self.accounts = [
+            "demo@dozor.dev": Account(password: FakeDozorSource.demoPassword, verified: true, mfaEnabled: false, backupCodes: []),
+            "mfa@dozor.dev": Account(password: FakeDozorSource.demoPassword, verified: true, mfaEnabled: true, backupCodes: ["backup-0001", "backup-0002"]),
+            "new@dozor.dev": Account(password: FakeDozorSource.demoPassword, verified: false, mfaEnabled: false, backupCodes: [])
+        ]
+    }
+
+    func setNextError(_ error: APIError?) {
+        nextError = error
+    }
+
+    /// The error is thrown by the call after the next `calls` calls (tests of ordered sends).
+    func setNextErrorAfter(calls: Int, _ error: APIError) {
+        delayedError = (skip: max(0, calls), error: error)
+    }
+    private var delayedError: (skip: Int, error: APIError)?
+
+    private func begin(_ name: String) async throws {
+        calls.append(name)
+        if latency > 0 { try? await Task.sleep(nanoseconds: latency) }
+        if let error: APIError = nextError {
+            nextError = nil
+            throw error
+        }
+        if let delayed = delayedError {
+            if delayed.skip == 0 {
+                delayedError = nil
+                throw delayed.error
+            }
+            delayedError = (skip: delayed.skip - 1, error: delayed.error)
+        }
+    }
+
+    private func fail(_ status: Int, _ code: String) -> APIError {
+        return APIError.server(status: status, code: code, message: code, field: nil)
+    }
+
+    private func session(for email: String) -> SessionResponse {
+        let user: SessionUser = SessionUser(id: "00000000-0000-4000-8000-000000000001", email: email, name: nil, locale: "ru", timezone: "Europe/Moscow")
+        let tokens: MobileTokens = MobileTokens(accessToken: "fake-access-" + UUID().uuidString, refreshToken: "fake-refresh-" + UUID().uuidString, expiresIn: 900)
+        return SessionResponse(user: user, tokens: tokens)
+    }
+
+    private func normalized(_ email: String) -> String {
+        return email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    func login(email: String, password: String, idempotencyKey: String) async throws -> LoginOutcome {
+        keys.append(idempotencyKey)
+        try await begin("login")
+        let key: String = normalized(email)
+        guard let account: Account = accounts[key], account.password == password else { throw fail(401, "invalid_credentials") }
+        guard account.verified else { throw fail(403, "email_not_verified") }
+        if account.mfaEnabled { return .mfaRequired(ticket: "fake-ticket:" + key) }
+        return .session(session(for: key))
+    }
+
+    func signup(email: String, password: String, idempotencyKey: String) async throws {
+        keys.append(idempotencyKey)
+        try await begin("signup")
+        let key: String = normalized(email)
+        guard accounts[key] == nil else { throw fail(409, "email_taken") }
+        guard password.utf16.count >= 12 else { throw fail(422, "password_weak") }
+        accounts[key] = Account(password: password, verified: false, mfaEnabled: false, backupCodes: [])
+    }
+
+    func verifyEmail(email: String, code: String, idempotencyKey: String) async throws -> SessionResponse {
+        keys.append(idempotencyKey)
+        try await begin("verifyEmail")
+        let key: String = normalized(email)
+        guard var account: Account = accounts[key] else { throw fail(422, "invalid_code") }
+        guard code == FakeDozorSource.validCode else { throw fail(422, "invalid_code") }
+        account.verified = true
+        accounts[key] = account
+        return session(for: key)
+    }
+
+    func submitMfa(ticket: String, factor: MfaFactor, idempotencyKey: String) async throws -> SessionResponse {
+        keys.append(idempotencyKey)
+        try await begin("submitMfa")
+        let prefix: String = "fake-ticket:"
+        guard ticket.hasPrefix(prefix) else { throw fail(401, "token_invalid") }
+        let key: String = String(ticket.dropFirst(prefix.count))
+        guard var account: Account = accounts[key], account.mfaEnabled else { throw fail(401, "token_invalid") }
+        switch factor {
+        case .totp(let code):
+            guard code == FakeDozorSource.validCode else { throw fail(422, "invalid_code") }
+        case .backup(let code):
+            guard account.backupCodes.contains(code) else { throw fail(422, "invalid_code") }
+            account.backupCodes.remove(code)
+            accounts[key] = account
+        }
+        return session(for: key)
+    }
+
+    func requestPasswordReset(email: String, idempotencyKey: String) async throws {
+        keys.append(idempotencyKey)
+        try await begin("requestPasswordReset")
+        // always accepted: no account enumeration (API: always 202)
+    }
+
+    func revokeCurrentSession() async throws {
+        try await begin("revokeCurrentSession")
+        revokeCount += 1
+    }
+
+    // MARK: incidents
+
+    static let demoUserID: String = "00000000-0000-4000-8000-000000000001"
+    static let demoEnvID: String = "00000000-0000-4000-8000-0000000000e1"
+    static let criticalIncidentID: String = "00000000-0000-4000-8000-000000000147"
+    static let warningIncidentID: String = "00000000-0000-4000-8000-000000000146"
+    static let resolvedIncidentID: String = "00000000-0000-4000-8000-000000000145"
+    static let olderResolvedIncidentID: String = "00000000-0000-4000-8000-000000000144"
+
+    /// Demo incidents after the prototype: INC-147 critical (the escalation timer runs), INC-146 warning, two resolved.
+    static func demoIncidents(now: Date) -> (incidents: [Incident], events: [String: [IncidentEvent]]) {
+        func event(_ n: Int, _ incident: String, _ ago: TimeInterval, _ type: String, text: String? = nil) -> IncidentEvent {
+            let payload: JSONValue = text.map { JSONValue.object(["text": JSONValue.string($0)]) } ?? JSONValue.null
+            return IncidentEvent(id: incident + "-ev" + String(n), at: now.addingTimeInterval(-ago), type: type, actorID: nil, data: payload)
+        }
+        let critical: Incident = Incident(
+            id: criticalIncidentID, number: 147, envID: demoEnvID, rootCheckID: nil, rootServiceID: nil, severity: .critical, status: .triggered,
+            title: "gateway: /push-api/health -> 503", startedAt: now.addingTimeInterval(-14 * 60), ackedAt: nil, ackedBy: nil, resolvedAt: nil,
+            escalated: false, lastNotifiedAt: now.addingTimeInterval(-60), policyID: nil, escalateAt: now.addingTimeInterval(5 * 60))
+        let warning: Incident = Incident(
+            id: warningIncidentID, number: 146, envID: demoEnvID, rootCheckID: nil, rootServiceID: nil, severity: .warning, status: .triggered,
+            title: "SSL auth.padelapp.club: 9 days left", startedAt: now.addingTimeInterval(-9 * 3600), ackedAt: nil, ackedBy: nil, resolvedAt: nil,
+            escalated: false, lastNotifiedAt: nil, policyID: nil, escalateAt: now.addingTimeInterval(20 * 60))
+        let resolved: Incident = Incident(
+            id: resolvedIncidentID, number: 145, envID: demoEnvID, rootCheckID: nil, rootServiceID: nil, severity: .warning, status: .resolved,
+            title: "mailer: timeout 5000 ms", startedAt: now.addingTimeInterval(-26 * 3600), ackedAt: nil, ackedBy: nil,
+            resolvedAt: now.addingTimeInterval(-26 * 3600 + 120), escalated: false, lastNotifiedAt: nil, policyID: nil, escalateAt: nil)
+        let older: Incident = Incident(
+            id: olderResolvedIncidentID, number: 144, envID: demoEnvID, rootCheckID: nil, rootServiceID: nil, severity: .critical, status: .resolved,
+            title: "Disk / on main: 91%", startedAt: now.addingTimeInterval(-5 * 86_400), ackedAt: now.addingTimeInterval(-5 * 86_400 + 300), ackedBy: demoUserID,
+            resolvedAt: now.addingTimeInterval(-5 * 86_400 + 48 * 60), escalated: false, lastNotifiedAt: nil, policyID: nil, escalateAt: nil)
+        let events: [String: [IncidentEvent]] = [
+            criticalIncidentID: [
+                event(1, criticalIncidentID, 14 * 60, "opened"),
+                event(2, criticalIncidentID, 14 * 60 - 5, "notified"),
+                event(3, criticalIncidentID, 9 * 60, "grouped")
+            ],
+            warningIncidentID: [
+                event(1, warningIncidentID, 9 * 3600, "opened"),
+                event(2, warningIncidentID, 9 * 3600 - 5, "notified")
+            ],
+            resolvedIncidentID: [
+                event(1, resolvedIncidentID, 26 * 3600, "opened"),
+                event(2, resolvedIncidentID, 26 * 3600 - 120, "resolved")
+            ],
+            olderResolvedIncidentID: [
+                event(1, olderResolvedIncidentID, 5 * 86_400, "opened"),
+                event(2, olderResolvedIncidentID, 5 * 86_400 - 300, "acked"),
+                event(3, olderResolvedIncidentID, 5 * 86_400 - 600, "note", text: "Cleaned old logs"),
+                event(4, olderResolvedIncidentID, 5 * 86_400 - 48 * 60, "resolved")
+            ]
+        ]
+        return ([critical, warning, resolved, older], events)
+    }
+
+    func listIncidents(status: IncidentStatus?, cursor: String?, limit: Int) async throws -> IncidentPage {
+        try await begin("listIncidents")
+        let filtered: [Incident] = incidents.filter { (item: Incident) -> Bool in status == nil || item.status == status }
+        let start: Int = cursor.flatMap { Int($0) } ?? 0
+        let size: Int = max(1, limit)
+        guard start >= 0, start <= filtered.count else { throw fail(422, "validation_failed") }
+        let end: Int = min(filtered.count, start + size)
+        let next: String? = end < filtered.count ? String(end) : nil
+        return IncidentPage(items: Array(filtered[start..<end]), nextCursor: next)
+    }
+
+    func incident(id: String) async throws -> IncidentDetail {
+        try await begin("incident")
+        guard let found: Incident = incidents.first(where: { $0.id == id }) else { throw fail(404, "not_found") }
+        let alerts: [IncidentAlert] = [IncidentAlert(checkID: "00000000-0000-4000-8000-0000000000c1", firstAt: found.startedAt, lastAt: found.startedAt, count: 1)]
+        return IncidentDetail(incident: found, events: eventsByIncident[id] ?? [], eventsNextCursor: nil, alerts: alerts)
+    }
+
+    private func index(of id: String) throws -> Int {
+        guard let position: Int = incidents.firstIndex(where: { $0.id == id }) else { throw fail(404, "not_found") }
+        return position
+    }
+
+    private func record(_ type: String, for id: String, text: String? = nil) -> IncidentEvent {
+        let payload: JSONValue = text.map { JSONValue.object(["text": JSONValue.string($0)]) } ?? JSONValue.null
+        var list: [IncidentEvent] = eventsByIncident[id] ?? []
+        let created: IncidentEvent = IncidentEvent(id: id + "-ev" + String(list.count + 1), at: now(), type: type, actorID: FakeDozorSource.demoUserID, data: payload)
+        list.append(created)
+        eventsByIncident[id] = list
+        return created
+    }
+
+    func ackIncident(id: String, source: ActionSource, idempotencyKey: String) async throws -> Incident {
+        keys.append(idempotencyKey)
+        try await begin("ackIncident")
+        if let done: Incident = replies[idempotencyKey] { return done }
+        let position: Int = try index(of: id)
+        var item: Incident = incidents[position]
+        guard item.status != .resolved else { throw fail(409, "conflict") }
+        if item.status == .triggered {
+            item.status = .acknowledged
+            item.ackedAt = now()
+            item.ackedBy = FakeDozorSource.demoUserID
+            item.escalateAt = nil
+            _ = record("acked", for: id)
+        }
+        incidents[position] = item
+        replies[idempotencyKey] = item
+        return item
+    }
+
+    func escalateIncident(id: String, idempotencyKey: String) async throws -> Incident {
+        keys.append(idempotencyKey)
+        try await begin("escalateIncident")
+        if let done: Incident = replies[idempotencyKey] { return done }
+        let position: Int = try index(of: id)
+        var item: Incident = incidents[position]
+        // Q-40: an acknowledged incident can still be escalated by hand; a resolved one cannot.
+        guard item.status != .resolved else { throw fail(409, "conflict") }
+        item.escalated = true
+        if item.status == .triggered { item.escalateAt = now().addingTimeInterval(5 * 60) }
+        _ = record("escalated", for: id)
+        incidents[position] = item
+        replies[idempotencyKey] = item
+        return item
+    }
+
+    func snoozeIncident(id: String, minutes: Int, idempotencyKey: String) async throws -> Incident {
+        keys.append(idempotencyKey)
+        try await begin("snoozeIncident")
+        guard minutes >= 1 && minutes <= IncidentLimits.maxSnoozeMinutes else { throw fail(422, "validation_failed") }
+        let position: Int = try index(of: id)
+        snoozes.append((incidentID: id, minutes: minutes))
+        // Snooze mutes only this person's non-critical notifications (Q-40): the incident itself does not change.
+        return incidents[position]
+    }
+
+    func noteIncident(id: String, text: String, idempotencyKey: String) async throws -> IncidentEvent {
+        keys.append(idempotencyKey)
+        try await begin("noteIncident")
+        if let done: IncidentEvent = noteReplies[idempotencyKey] { return done }
+        _ = try index(of: id)
+        let trimmed: String = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= IncidentLimits.maxNoteLength else { throw fail(422, "validation_failed") }
+        let created: IncidentEvent = record("note", for: id, text: trimmed)
+        noteReplies[idempotencyKey] = created
+        return created
+    }
+
+    func resolveIncident(id: String, idempotencyKey: String) async throws -> Incident {
+        keys.append(idempotencyKey)
+        try await begin("resolveIncident")
+        if let done: Incident = replies[idempotencyKey] { return done }
+        let position: Int = try index(of: id)
+        var item: Incident = incidents[position]
+        if item.status != .resolved {
+            item.status = .resolved
+            item.resolvedAt = now()
+            item.escalateAt = nil
+            _ = record("resolved", for: id)
+        }
+        incidents[position] = item
+        replies[idempotencyKey] = item
+        return item
+    }
+}

@@ -31,7 +31,7 @@ test('zoneFormatter: spellings of one zone share an entry', () => {
 });
 
 test('zoneFormatter: only ASCII names, the Kelvin sign is not a k even when the real zone is cached', () => {
-  const kelvin = 'Asia/ToKyo';
+  const kelvin = 'Asia/To\u212Ayo';
   assert.equal(isValidTimeZone(kelvin), false);
   assert.ok(isValidTimeZone('Asia/Tokyo'));
   assert.equal(isValidTimeZone(kelvin), false);
@@ -43,6 +43,9 @@ test('zoneFormatter: only ASCII names, the Kelvin sign is not a k even when the 
 test('zoneFormatter: the cache is bounded (LRU, 128) and results stay correct across evictions', () => {
   const zones = Intl.supportedValuesOf('timeZone');
   assert.ok(zones.length > 200);
+  // what the offsets are before any eviction: the oracle of the last loop
+  const summer = Date.UTC(2025, 6, 15, 12);
+  const before = zones.slice(0, 300).map((z) => zoneOffsetMs(summer, z));
   const Original = Intl.DateTimeFormat;
   let created = 0;
   const Counting = new Proxy(Original, {
@@ -69,8 +72,8 @@ test('zoneFormatter: the cache is bounded (LRU, 128) and results stay correct ac
   } finally {
     Object.defineProperty(Intl, 'DateTimeFormat', { value: Original, configurable: true, writable: true });
   }
-  const summer = Date.UTC(2025, 6, 15, 12);
-  for (const z of zones.slice(0, 300)) assert.equal(zoneOffsetMs(summer, z), zoneOffsetMs(summer, z));
+  // after the evictions every zone still has the offset it had before them
+  zones.slice(0, 300).forEach((z, i) => assert.equal(zoneOffsetMs(summer, z), before[i], z));
   assert.equal(zoneOffsetMs(summer, 'Europe/Berlin'), 7_200_000);
 });
 

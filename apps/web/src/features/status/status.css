@@ -1,0 +1,69 @@
+/* P1. Tokens only; a healthy page is grey and quiet, the accent marks only a problem (a failed domain check, an outage). */
+.status-page { display: flex; flex-direction: column; gap: 18px; }
+.status-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.status-title { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: normal; }
+.status-pick { min-width: 200px; }
+.status-add { margin-left: auto; }
+.status-quiet { margin: 0; padding: 8px 0; font-size: 13px; }
+.status-layout { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.status-editor { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 20px 24px; border-radius: var(--radius-lg); background: var(--color-surface); }
+.status-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.status-domain { display: flex; flex-direction: column; gap: 8px; }
+.status-domain-line { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; color: var(--color-neutral-400); }
+.status-domain-line svg { flex: none; margin-top: 1px; }
+.status-domain-problem { color: var(--color-accent-300); }
+.status-domain-sub { margin: 0; font-size: 12px; }
+.status-dns { display: grid; gap: 4px; margin: 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-bg); font-size: 12px; }
+.status-dns dt { color: var(--color-neutral-400); }
+.status-dns dd { margin: 0 0 4px; overflow-wrap: anywhere; }
+.status-dns code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--color-neutral-200); }
+.status-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.status-kicker { margin: 0; font-size: 11px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--color-neutral-400); }
+.status-rows { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.status-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-bg); }
+.status-row-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; flex: 1; min-width: 0; align-items: start; }
+.status-svc { min-width: 0; min-height: 36px; padding: 0 8px; border: 0; border-radius: var(--radius-md); background: transparent; font: inherit; font-size: 12px; text-align: left; color: var(--color-neutral-300); cursor: pointer; }
+.status-svc:hover:not(:disabled) { background: var(--color-neutral-800); }
+.status-svc:disabled { cursor: default; }
+.status-svc-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-row-actions { display: flex; flex: none; }
+.status-opts { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.status-saved { min-height: 18px; margin: 0; font-size: 12px; }
+.status-foot { display: flex; gap: 8px; }
+.status-error { margin: 0; font-size: 12px; color: var(--color-accent-300); }
+.status-form { display: flex; flex-direction: column; gap: 14px; }
+.status-services { display: flex; flex-direction: column; gap: 4px; max-height: 320px; margin: 0; padding: 0; border: 0; overflow-y: auto; }
+
+.status-preview { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.status-preview-kicker { margin: 0; font-size: 12px; font-weight: 400; color: var(--color-neutral-400); overflow-wrap: anywhere; }
+.status-frame { display: flex; flex-direction: column; gap: 22px; min-width: 0; padding: 28px 32px; border: 1px solid var(--color-neutral-800); border-radius: var(--radius-md); }
+.status-frame-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.status-logo { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-md); background: var(--color-neutral-800); font-size: 13px; }
+.status-frame-title { min-width: 0; font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.status-subscribe { margin-left: auto; padding: 4px 12px; border-radius: var(--radius-md); background: var(--color-neutral-800); font-size: 12px; white-space: nowrap; }
+.status-notice { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border: 1px solid var(--color-neutral-700); border-radius: var(--radius-md); }
+.status-notice-title { font-size: 18px; font-weight: 500; overflow-wrap: anywhere; }
+.status-notice-body { font-size: 13px; color: var(--color-neutral-300); overflow-wrap: anywhere; }
+.status-comps { display: flex; flex-direction: column; gap: 18px; margin: 0; padding: 0; list-style: none; }
+.status-comp { display: flex; flex-direction: column; gap: 8px; }
+.status-comp-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 14px; overflow-wrap: anywhere; }
+.status-comp-state { font-size: 12px; font-weight: 500; }
+.status-comp-state[data-state='degraded'], .status-comp-state[data-state='partial_outage'], .status-comp-state[data-state='major_outage'] { color: var(--color-accent-300); }
+.status-comp-state[data-state='maintenance'], .status-comp-state[data-state='unknown'] { color: var(--color-neutral-400); }
+.status-comp-meta { font-size: 12px; color: var(--color-neutral-300); }
+.status-comp-line .status-comp-meta:last-child { margin-left: auto; }
+.status-incidents { display: flex; flex-direction: column; gap: 8px; }
+.status-incidents-title { margin: 0; font-size: 14px; font-weight: 500; }
+.status-incident-list, .status-updates { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.status-incident-name { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.status-updates { margin-top: 4px; padding-left: 12px; border-left: 1px solid var(--color-neutral-700); font-size: 12px; color: var(--color-neutral-300); overflow-wrap: anywhere; }
+
+@media (max-width: 1099px) {
+  .status-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .status-add { margin-left: 0; }
+  .status-editor { padding: 16px; }
+  .status-two, .status-row-main { grid-template-columns: minmax(0, 1fr); }
+  .status-frame { padding: 18px 16px; }
+}

@@ -1,0 +1,453 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../app/public';
+import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { createFakeIncidentsSource, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
+import { IncidentView } from './IncidentPage';
+import type { IncidentsSource } from './source';
+import { advance, manualClock, mount, T0, type ManualClock, type Who } from './harness.test-utils';
+import { preferred, readServerProblem } from './useIncidents';
+import { readBadgePage, useOpenBadge } from './badge';
+import { renderApp, snapshotWithRole } from '../../app/test/helpers';
+import { probe, probeLoaders } from '../search/probe.test-utils';
+import type { IncidentDetailRecord, IncidentRecord } from './contract';
+
+const OWNER: Who = { role: 'owner' };
+const ENGINEER: Who = { role: 'engineer' };
+const VIEWER: Who = { role: 'viewer' };
+const WAITING = uuid(1);
+const ACKED = uuid(2);
+const RESOLVED = uuid(3);
+
+beforeEach(() => {
+  localStorage.clear();
+  document.documentElement.removeAttribute('data-theme');
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
+
+function fakeOf(options: FakeOptions = {}, rows?: IncidentDetailRecord[]): FakeIncidents {
+  return createFakeIncidentsSource(rows ?? sampleIncidents(T0), { now: () => T0, ...options });
+}
+
+async function openIncident(id: string, who: Who = OWNER, source: IncidentsSource = fakeOf(), clock: ManualClock = manualClock(), width = 1440) {
+  const app = await mount(<IncidentView source={source} incidentId={id} />, who, clock, width);
+  return { app, source, clock };
+}
+
+const unknownOutcome = (): ApiError => new ApiError({ code: 'unknown_code', status: 503, message: 'gateway' });
+const TITLE = 'gateway: /push-api/health отвечает 503';
+const ACTIONS = ['Беру', 'Обновить статус-страницу', 'Эскалировать', 'Решено'];
+
+describe('A2: the incident', () => {
+  it('shows the tags, the title, the chronology and the cards', async () => {
+    await openIncident(WAITING);
+    expect(await screen.findByRole('heading', { level: 1, name: 'gateway: /push-api/health отвечает 503' })).toBeTruthy();
+    expect(screen.getByText('Критично')).toBeTruthy();
+    expect(screen.getByText('Ждёт подтверждения')).toBeTruthy();
+    expect(screen.getByText('14 мин')).toBeTruthy();
+    const timeline = screen.getByRole('list', { name: 'Хронология' });
+    expect(within(timeline).getByText('Создан инцидент INC-147')).toBeTruthy();
+    expect(within(timeline).getByText('Уведомлён: дежурный')).toBeTruthy();
+    expect(screen.getByText('Не обновлялась')).toBeTruthy();
+    expect(screen.getByText(/13 срабатываний/)).toBeTruthy();
+    expect((screen.getByRole('link', { name: 'Инциденты' })).getAttribute('href')).toBe('/incidents');
+  });
+  it('N2: the summary has the sections, the sources and the note; the status page text is prefilled and editable', async () => {
+    const source = fakeOf();
+    await openIncident(WAITING, OWNER, source);
+    const summary = await screen.findByRole('region', { name: 'Сводка' });
+    expect(within(summary).getByText('Что происходит')).toBeTruthy();
+    expect(within(summary).getByText('Вероятная причина')).toBeTruthy();
+    expect(within(summary).getByText('Поднять квоту FCM')).toBeTruthy();
+    expect(within(summary).getByText('деплой 1.4.2')).toBeTruthy();
+    expect(within(summary).getByText(/ИИ можно отключить/)).toBeTruthy();
+    fireEvent.click(within(summary).getByRole('button', { name: 'Текст для статус-страницы' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Обновить статус-страницу' });
+    const message = within(dialog).getByLabelText<HTMLTextAreaElement>(/^Сообщение для пользователей/);
+    expect(message.value).toContain('fcm: quota exceeded');
+    fireEvent.change(within(dialog).getByLabelText('Состояние'), { target: { value: 'identified' } });
+    fireEvent.change(message, { target: { value: 'Причина найдена, чиним.' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Опубликовать' }));
+    await waitFor(() => { expect(source.calls.writes).toHaveLength(1); });
+    expect(source.calls.writes[0]).toMatchObject({ call: 'statusPage', body: { state: 'identified', message: 'Причина найдена, чиним.' } });
+    expect(await screen.findByText('Статус-страница обновлена')).toBeTruthy();
+    expect(await screen.findByText('Причина найдена, чиним.', { selector: '.inc-sp span' })).toBeTruthy();
+  });
+  it('without a summary it says so and offers no status page text', async () => {
+    const rows = sampleIncidents(T0).map((r) => ({ ...r, ai_summary: null }));
+    await openIncident(WAITING, OWNER, fakeOf({}, rows));
+    const summary = await screen.findByRole('region', { name: 'Сводка' });
+    expect(within(summary).getByText(/Сводки пока нет/)).toBeTruthy();
+    expect(within(summary).queryByRole('button')).toBeNull();
+  });
+  it('a stranger id and a missing incident are the same "no such incident" screen', async () => {
+    await openIncident('history');
+    expect(await screen.findByRole('heading', { name: /Такого инцидента нет/ })).toBeTruthy();
+    cleanup();
+    await openIncident(uuid(555));
+    expect(await screen.findByRole('heading', { name: /Такого инцидента нет/ })).toBeTruthy();
+  });
+  it('403 on load is the forbidden screen and is not retried', async () => {
+    const source = fakeOf({ fail: (call) => (call === 'get' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
+    await openIncident(WAITING, OWNER, source);
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
+    expect(source.calls.gets).toHaveLength(1);
+  });
+  it('shows English when the profile says so', async () => {
+    await openIncident(WAITING, { role: 'owner', locale: 'en' });
+    expect(await screen.findByRole('button', { name: 'Take it' })).toBeTruthy();
+    expect(screen.getByText('Waiting for acknowledgement')).toBeTruthy();
+    expect((screen.getByRole('timer')).textContent).toContain('in 4:32');
+  });
+});
+
+describe('who sees which actions', () => {
+  it('a waiting incident offers everything to an engineer', async () => {
+    await openIncident(WAITING, ENGINEER);
+    for (const name of ACTIONS) expect(await screen.findByRole('button', { name })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Добавить заметку' })).toBeTruthy();
+  });
+  it('an acknowledged one offers escalate by hand, resolve and the status page, not ack', async () => {
+    await openIncident(ACKED, ENGINEER);
+    await screen.findByRole('button', { name: 'Решено' });
+    expect(screen.queryByRole('button', { name: 'Беру' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Эскалировать' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Обновить статус-страницу' })).toBeTruthy();
+    expect(screen.getByText('отменена')).toBeTruthy();
+  });
+  it('a resolved one offers only a note', async () => {
+    await openIncident(RESOLVED, ENGINEER);
+    await screen.findByRole('button', { name: 'Добавить заметку' });
+    for (const name of ACTIONS) expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(screen.getByText('остановлена')).toBeTruthy();
+    expect(screen.getByText(/Закрыт автоматически: проверка снова в норме/)).toBeTruthy();
+  });
+  it('a viewer and a member with an unknown role get no action at all', async () => {
+    // an unknown role never reaches the screen (the route guard denies it); it is covered in the rules test
+    for (const who of [VIEWER]) {
+      await openIncident(WAITING, who);
+      await screen.findByRole('heading', { level: 1, name: TITLE });
+      for (const name of [...ACTIONS, 'Добавить заметку', 'Текст для статус-страницы']) expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(screen.getByText(/могут инженеры и выше/)).toBeTruthy();
+      cleanup();
+    }
+  });
+  it('an unknown status of a newer server is shown as sent and offers nothing', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, status: 'paused' } : r));
+    await openIncident(WAITING, OWNER, fakeOf({}, rows));
+    expect(await screen.findByText('paused')).toBeTruthy();
+    for (const name of [...ACTIONS, 'Добавить заметку']) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+});
+
+describe('the countdown to escalate_at', () => {
+  it('counts down from the server time on an injected clock and does not announce every second', async () => {
+    const { clock } = await openIncident(WAITING);
+    const timer = await screen.findByRole('timer');
+    expect((timer).textContent).toContain('через 4:32');
+    expect(screen.getByText(/следующий уровень в/)).toBeTruthy();
+    advance(clock, 1000);
+    expect((timer).textContent).toContain('через 4:31');
+    advance(clock, 60_000);
+    expect((timer).textContent).toContain('через 3:31');
+    // no live region around the number, and the status region next to it stays empty until the time runs out
+    expect(timer.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+    expect(timer.getAttribute('aria-live')).toBeNull();
+    for (const region of screen.getAllByRole('status')) expect(region.textContent).not.toMatch(/\d:\d\d/);
+  });
+  it('at zero it says so once and re-reads the incident once; the server does the escalating', async () => {
+    const source = fakeOf();
+    const { clock } = await openIncident(WAITING, OWNER, source);
+    await screen.findByRole('timer');
+    expect(source.calls.gets).toHaveLength(1);
+    advance(clock, 271_000);
+    expect((screen.getByRole('timer')).textContent).toContain('через 0:01');
+    advance(clock, 1000);
+    expect(await screen.findByText('идёт эскалация')).toBeTruthy();
+    expect(screen.queryByRole('timer')).toBeNull();
+    await waitFor(() => { expect(source.calls.gets).toHaveLength(2); });
+    advance(clock, 10_000);
+    expect(source.calls.gets).toHaveLength(2);
+    expect(screen.getByText('Время подтверждения вышло, эскалация идёт.')).toBeTruthy();
+  });
+  it('an unparsable time shows no countdown and no broken number', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, escalate_at: 'not a time' } : r));
+    await openIncident(WAITING, OWNER, fakeOf({}, rows));
+    expect(await screen.findByText('следующего уровня нет')).toBeTruthy();
+    expect(screen.queryByRole('timer')).toBeNull();
+  });
+});
+
+describe('acting on an incident', () => {
+  it('ack: one key, the state changes, the countdown is cancelled, the focus lands on the heading', async () => {
+    const source = fakeOf();
+    await openIncident(WAITING, ENGINEER, source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Беру' }));
+    expect(await screen.findByText('Инцидент ваш, эскалация отменена')).toBeTruthy();
+    expect(source.calls.writes).toHaveLength(1);
+    expect(source.calls.writes[0]?.call).toBe('ack');
+    expect(source.calls.writes[0]?.key).toMatch(/^[0-9a-f-]{36}$/);
+    await waitFor(() => { expect(screen.queryByRole('timer')).toBeNull(); });
+    expect(screen.getByText('отменена')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Беру' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: TITLE }));
+    expect(await screen.findByText('Вы подтвердили')).toBeTruthy();
+  });
+  it('an unknown outcome says "may already be saved", re-reads, and the retry uses the SAME key', async () => {
+    let fails = 1;
+    const source = fakeOf({ fail: (call) => (call === 'ack' && fails-- > 0 ? unknownOutcome() : null) });
+    await openIncident(WAITING, ENGINEER, source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Беру' }));
+    expect(await screen.findByText('Не удалось узнать результат')).toBeTruthy();
+    expect(screen.getByText(/могло уже сохраниться/)).toBeTruthy();
+    await waitFor(() => { expect(source.calls.gets.length).toBeGreaterThan(1); });
+    fireEvent.click(screen.getByRole('button', { name: 'Беру' }));
+    await waitFor(() => { expect(source.calls.writes).toHaveLength(2); });
+    expect(source.calls.writes[1]?.key).toBe(source.calls.writes[0]?.key);
+  });
+  it('a network error is an unknown outcome too', async () => {
+    let fails = 1;
+    const source = fakeOf({ fail: (call) => (call === 'ack' && fails-- > 0 ? new TypeError('Failed to fetch') : null) });
+    await openIncident(WAITING, ENGINEER, source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Беру' }));
+    expect(await screen.findByText(/могло уже сохраниться/)).toBeTruthy();
+  });
+  it('409 says the state moved on and refreshes; 403 says no right; neither is retried', async () => {
+    const stale = fakeOf({ fail: (call) => (call === 'ack' ? new ApiError({ code: 'conflict', status: 409, message: 'x' }) : null) });
+    await openIncident(WAITING, ENGINEER, stale);
+    fireEvent.click(await screen.findByRole('button', { name: 'Беру' }));
+    expect(await screen.findByText(/уже изменилось/)).toBeTruthy();
+    await waitFor(() => { expect(stale.calls.gets.length).toBeGreaterThan(1); });
+    expect(stale.calls.writes).toHaveLength(1);
+    cleanup();
+    const denied = fakeOf({ fail: (call) => (call === 'ack' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
+    await openIncident(WAITING, ENGINEER, denied);
+    fireEvent.click(await screen.findByRole('button', { name: 'Беру' }));
+    expect(await screen.findByText('У вас нет права на это действие.')).toBeTruthy();
+    expect(denied.calls.writes).toHaveLength(1);
+    expect(denied.calls.gets).toHaveLength(1);
+  });
+  it('resolve asks first, traps the focus, gives it back on cancel, and resolves on confirm', async () => {
+    const source = fakeOf();
+    await openIncident(ACKED, ENGINEER, source);
+    const opener = await screen.findByRole('button', { name: 'Решено' });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Закрыть инцидент INC-146?' });
+    expect((dialog).contains(document.activeElement as HTMLElement)).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+    expect(document.activeElement).toBe(opener);
+    expect(source.calls.writes).toHaveLength(0);
+    fireEvent.click(opener);
+    const again = await screen.findByRole('alertdialog');
+    fireEvent.click(within(again).getByRole('button', { name: 'Решено' }));
+    await waitFor(() => { expect(document.querySelector('.inc-feedback')?.textContent).toBe('Инцидент решён'); });
+    expect(source.calls.writes.map((w) => w.call)).toEqual(['resolve']);
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Решено' })).toBeNull(); });
+    expect(screen.getByText('Решён')).toBeTruthy();
+  });
+  it('an unknown outcome of a confirmed escalation stays in the dialog and says "may already be saved"', async () => {
+    const source = fakeOf({ fail: (call) => (call === 'escalate' ? unknownOutcome() : null) });
+    await openIncident(WAITING, ENGINEER, source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Эскалировать' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Эскалировать инцидент INC-147?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Эскалировать' }));
+    expect(await within(dialog).findByText(/могло уже сохраниться/)).toBeTruthy();
+    await waitFor(() => { expect(source.calls.gets.length).toBeGreaterThan(1); });
+  });
+  it('a note: control and invisible characters are refused, line endings become LF, the retry after an unknown outcome keeps the key', async () => {
+    let fails = 1;
+    const source = fakeOf({ fail: (call) => (call === 'note' && fails-- > 0 ? unknownOutcome() : null) });
+    await openIncident(ACKED, ENGINEER, source);
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить заметку' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Заметка к INC-146' });
+    const field = within(dialog).getByLabelText(/^Текст заметки/);
+    fireEvent.change(field, { target: { value: `скрыто${String.fromCodePoint(0x200b)}тут` } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Добавить заметку' }));
+    expect(await within(dialog).findByText('В тексте есть недопустимые символы')).toBeTruthy();
+    expect(source.calls.writes).toHaveLength(0);
+    fireEvent.change(field, { target: { value: 'строка 1\r\nстрока 2' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Добавить заметку' }));
+    expect(await within(dialog).findByText(/могло уже сохраниться/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Добавить заметку' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.calls.writes).toHaveLength(2);
+    expect(source.calls.writes[1]?.key).toBe(source.calls.writes[0]?.key);
+    expect(source.calls.writes[1]?.body).toEqual({ text: 'строка 1\nстрока 2' });
+    expect(await screen.findByText('Заметка добавлена')).toBeTruthy();
+  });
+  it('a long incident loads its events page by page', async () => {
+    const source = fakeOf({ eventsPerPage: 1 });
+    await openIncident(ACKED, OWNER, source);
+    await screen.findByText('Создан инцидент INC-146');
+    expect(screen.queryByText('Участник подтвердил')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё события' }));
+    expect(await screen.findByText('Участник подтвердил')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё события' }));
+    expect(await screen.findByText(/certbot не обновил сертификат/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Показать ещё события' })).toBeNull();
+  });
+});
+
+describe('W4: the phone', () => {
+  it('the actions stick to the bottom bar, 48px buttons with short labels; wider screens keep them in the header', async () => {
+    await openIncident(WAITING, ENGINEER, fakeOf(), manualClock(), 390);
+    const bar = await screen.findByRole('group', { name: 'Действия с инцидентом' });
+    expect(bar.className).toContain('dz-bottom-actions');
+    expect((within(bar).getByRole('button', { name: 'Беру' })).classList.contains('dz-btn-lg')).toBe(true);
+    expect(within(bar).getByRole('button', { name: 'Статус' })).toBeTruthy();
+    expect(within(bar).getByRole('button', { name: 'Решено' })).toBeTruthy();
+    // escalate sits in the card of the escalation on a phone
+    expect(within(bar).queryByRole('button', { name: /Эскалировать/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Эскалировать сейчас' })).toBeTruthy();
+    cleanup();
+    await openIncident(WAITING, ENGINEER, fakeOf(), manualClock(), 1440);
+    const header = await screen.findByRole('group', { name: 'Действия с инцидентом' });
+    expect(header.className).toContain('app-incident-actions');
+    expect(within(header).getByRole('button', { name: 'Эскалировать' })).toBeTruthy();
+  });
+  it('the tablet keeps the actions in the header too', async () => {
+    await openIncident(WAITING, ENGINEER, fakeOf(), manualClock(), 768);
+    const group = await screen.findByRole('group', { name: 'Действия с инцидентом' });
+    expect(group.className).toContain('app-incident-actions');
+  });
+});
+
+describe('the fake stays out of production code', () => {
+  it('only the demo branch of useSource imports it, behind DEV and demo mode', () => {
+    const files = import.meta.glob<string>('./*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
+    const importers = Object.entries(files).filter(([name, code]) => /from '\.\/fake'|import\('\.\/fake'\)/.test(code) && !name.includes('.test'));
+    expect(importers.map(([name]) => name)).toEqual(['./useSource.ts']);
+    const source = files['./useSource.ts'] ?? '';
+    expect(source).toContain("import.meta.env.DEV && import.meta.env.MODE === 'demo'");
+    expect(source).not.toMatch(/^import .* from '\.\/fake'/m);
+  });
+});
+
+describe('limited scope (Q-51)', () => {
+  it('a limited member in their own environment may act but not publish to the status page', async () => {
+    await openIncident(WAITING, { role: 'engineer', unrestricted: false });
+    await screen.findByRole('button', { name: 'Беру' });
+    expect(screen.getByRole('button', { name: 'Решено' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Обновить статус-страницу' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Текст для статус-страницы' })).toBeNull();
+  });
+  it('a limited member outside the incident environment gets no action at all', async () => {
+    await openIncident(WAITING, { role: 'owner', unrestricted: false, otherEnv: true });
+    await screen.findByRole('heading', { level: 1, name: TITLE });
+    for (const name of [...ACTIONS, 'Добавить заметку', 'Текст для статус-страницы']) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+});
+
+describe('the hint of a cancelled escalation', () => {
+  const HAND = /Передать выше можно вручную/;
+  it('offers "by hand" only to those who may escalate', async () => {
+    await openIncident(ACKED, ENGINEER);
+    await screen.findByText(/Подтверждение остановило автоматическую эскалацию/);
+    expect(screen.getByText(HAND)).toBeTruthy();
+  });
+  it('is neutral for a viewer and for a limited member outside the environment', async () => {
+    for (const who of [VIEWER, { role: 'owner', unrestricted: false, otherEnv: true }] satisfies Who[]) {
+      await openIncident(ACKED, who);
+      await screen.findByText(/Подтверждение остановило автоматическую эскалацию/);
+      expect(screen.queryByText(HAND)).toBeNull();
+      cleanup();
+    }
+  });
+});
+
+describe('edge cases of the countdown and the actions', () => {
+  it('an escalate_at already past at load says "escalating" at once and re-reads once', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, escalate_at: new Date(T0 - 60_000).toISOString() } : r));
+    const source = fakeOf({}, rows);
+    await openIncident(WAITING, OWNER, source);
+    expect(await screen.findByText('идёт эскалация')).toBeTruthy();
+    expect(screen.queryByRole('timer')).toBeNull();
+    await waitFor(() => { expect(source.calls.gets).toHaveLength(2); });
+  });
+  it('a double tap on the sticky Ack sends one request', async () => {
+    const source = fakeOf();
+    await openIncident(WAITING, ENGINEER, source, manualClock(), 390);
+    const bar = await screen.findByRole('group', { name: 'Действия с инцидентом' });
+    const ack = within(bar).getByRole('button', { name: 'Беру' });
+    fireEvent.click(ack);
+    fireEvent.click(ack);
+    await screen.findByText('Инцидент ваш, эскалация отменена');
+    expect(source.calls.writes.filter((w) => w.call === 'ack')).toHaveLength(1);
+  });
+  it('an acknowledged incident on a phone offers the manual escalation in its card and reads sensibly', async () => {
+    await openIncident(ACKED, ENGINEER, fakeOf(), manualClock(), 390);
+    expect(await screen.findByRole('button', { name: 'Эскалировать сейчас' })).toBeTruthy();
+    expect(screen.getByText('отменена')).toBeTruthy();
+    expect(screen.getByText(/Передать выше можно вручную/)).toBeTruthy();
+  });
+  it('the "time ran out" message goes away when the incident is acknowledged', async () => {
+    const rows = sampleIncidents(T0).map((r) => (r.id === WAITING ? { ...r, escalate_at: new Date(T0 - 1000).toISOString() } : r));
+    await openIncident(WAITING, ENGINEER, fakeOf({}, rows));
+    await screen.findByText('Время подтверждения вышло, эскалация идёт.');
+    fireEvent.click(screen.getByRole('button', { name: 'Беру' }));
+    await waitFor(() => { expect(screen.queryByText('Время подтверждения вышло, эскалация идёт.')).toBeNull(); });
+  });
+});
+
+function BadgeProbe() {
+  const n = useOpenBadge();
+  return <p data-testid="badge">{n === undefined ? 'none' : String(n)}</p>;
+}
+
+async function badgeWith(respond: (url: URL) => Response) {
+  const calls: URL[] = [];
+  const fetchFn: typeof fetch = (input) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+    calls.push(url);
+    return Promise.resolve(respond(url));
+  };
+  probe.node = <BadgeProbe />;
+  await renderApp({ path: '/probe', fake: { snapshot: snapshotWithRole('owner') }, boot: { loaders: probeLoaders, fetch: fetchFn } });
+  return calls;
+}
+
+const page = (items: number, next: string | null) => new Response(JSON.stringify({ items: Array.from({ length: items }, (_, i) => ({ id: i })), next_cursor: next }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+describe('navigation badge hook', () => {
+  it('sums the two open statuses; a full page is read as its lower bound', async () => {
+    const calls = await badgeWith((url) => (url.searchParams.get('status') === 'triggered' ? page(3, 'more') : page(2, null)));
+    await waitFor(() => { expect(screen.getByTestId('badge').textContent).toBe('5'); });
+    expect(calls.map((c) => c.searchParams.get('status')).sort()).toEqual(['acknowledged', 'triggered']);
+    expect(calls.every((c) => c.pathname.endsWith('/incidents') && c.searchParams.get('limit') === '200')).toBe(true);
+  });
+  it('shows nothing at zero and nothing on an error', async () => {
+    await badgeWith(() => page(0, null));
+    await waitFor(() => { expect(screen.getByTestId('badge').textContent).toBe('none'); });
+    cleanup();
+    await badgeWith(() => new Response(JSON.stringify({ code: 'forbidden', message: 'no' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId('badge').textContent).toBe('none');
+  });
+});
+
+describe('small rules', () => {
+  const base = sampleIncidents(T0)[0] as IncidentRecord;
+  it('badge pages: counts items and notices a next cursor; garbage is an error', () => {
+    expect(readBadgePage({ items: [1, 2], next_cursor: null })).toEqual({ count: 2, more: false });
+    expect(readBadgePage({ items: [1], next_cursor: 'c' })).toEqual({ count: 1, more: true });
+    expect(() => readBadgePage({ nope: 1 })).toThrow(TypeError);
+  });
+  it('a duplicate across pages keeps the copy that is further along, then the later acked_at', () => {
+    const triggered = { ...base, status: 'triggered', acked_at: null };
+    const acked = { ...base, status: 'acknowledged', acked_at: '2026-12-03T03:00:00.000Z' };
+    const later = { ...acked, acked_at: '2026-12-03T03:10:00.000Z' };
+    expect(preferred(acked, triggered)).toBe(true);
+    expect(preferred(triggered, acked)).toBe(false);
+    expect(preferred(later, acked)).toBe(true);
+  });
+  it('idempotency_in_progress is an unknown outcome', () => {
+    expect(readServerProblem(new ApiError({ code: 'idempotency_in_progress', status: 409, message: 'x' })).kind).toBe('unknown');
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: 'x' })).kind).toBe('stale');
+  });
+});

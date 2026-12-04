@@ -1,0 +1,106 @@
+import { Button } from '@dozor/ui/button';
+import { StatusDot } from '@dozor/ui/status-dot';
+import { Tabs } from '@dozor/ui/tabs';
+import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
+import { Link, useParams } from '@tanstack/react-router';
+import { useState } from 'react';
+import { ErrorScreen, isApiError, useSession } from '../../app/public';
+import { DepsTab } from './DepsTab';
+import { EditDialog } from './EditDialog';
+import { EndpointsTab } from './EndpointsTab';
+import { HistoryTab } from './HistoryTab';
+import { SslTab } from './SslTab';
+import { canChange, dotOf, envEntry } from './logic';
+import { messages } from './messages';
+import { DOT_LABEL, typeLabelKey } from './present';
+import type { ServicesSource } from './source';
+import { isForbidden, useAllServices, useService } from './useServices';
+import { useServicesSource } from './useSource';
+import './services.css';
+
+type TabId = 'endpoints' | 'deps' | 'ssl' | 'history';
+
+/** S3 with its tabs (K4 SSL, K6 history). `serviceId` and `source` are explicit parameters of the API: tests bring both. */
+export function ServiceView({ source, serviceId, now }: { source: ServicesSource; serviceId: string; now?: Date }) {
+  const t = messages.useT();
+  const { company, environment } = useSession();
+  const envId = environment?.id ?? null;
+  const query = useService(source, serviceId, envId);
+  const all = useAllServices(source, query.isSuccess);
+  const [clock] = useState(() => now ?? new Date());
+  const [tab, setTab] = useState<TabId>('endpoints');
+  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  if (query.isError && isApiError(query.error, 'not_found')) return <ErrorScreen kind="notFound" backTo="/services" />;
+  if (query.isError && isForbidden(query.error)) return <ErrorScreen kind="forbidden" />;
+  if (query.isError) return <ErrorScreen kind="server" onRetry={() => { void query.refetch(); }} />;
+  if (query.isPending) return <p className="svc-quiet" role="status" aria-busy="true">{t('serviceLoading')}</p>;
+
+  const service = query.data;
+  const entry = envEntry(service, envId);
+  const dot = dotOf(service.summary);
+  const mayChange = canChange(company, service);
+  const type = t(typeLabelKey(service.type));
+  const other = service.envs.length > 1;
+
+  return (
+    <div className="svc-page">
+      <nav aria-label={t('breadcrumbLabel')} className="svc-crumbs">
+        <Link to="/services" className="svc-crumb">{t('breadcrumb')}</Link>
+        <span aria-hidden="true"> / </span>
+        <span aria-current="page">{service.name}</span>
+      </nav>
+
+      <header className="svc-head">
+        <div className="svc-head-text">
+          <h1 className="svc-heading svc-heading-row">
+            <StatusDot status={dot} label={t(DOT_LABEL[dot])} />
+            <span className="svc-title-name">{service.name}</span>
+          </h1>
+          <p className="svc-quiet">{service.owner_team === null ? t('serviceMetaNoTeam', { type }) : t('serviceMeta', { type, team: service.owner_team })}</p>
+        </div>
+        {mayChange && (
+          <Button variant="secondary" icon={<PencilSimple size={16} aria-hidden="true" />} onClick={() => { setEditing(true); }}>{t('edit')}</Button>
+        )}
+      </header>
+
+      <p role="status" className="svc-notice">{notice}</p>
+
+      <p className="svc-baseurl">
+        <span className="svc-quiet">{t('baseUrl')} </span>
+        <span className="svc-mono">{entry?.base_url ?? t('baseUrlNone')}</span>
+        {other && <span className="svc-quiet"> · {t('baseUrlOthers')}</span>}
+      </p>
+
+      <Tabs
+        label={t('tabsLabel')}
+        value={tab}
+        onChange={(id) => { setTab(id as TabId); }}
+        items={[
+          { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} /> },
+          { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
+          { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} now={clock} /> },
+          { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} envId={envId} /> },
+        ]}
+      />
+
+      {mayChange && editing && (
+        <EditDialog
+          source={source}
+          target={service}
+          existing={all.data ?? []}
+          onClose={() => { setEditing(false); }}
+          onDone={(saved) => { setEditing(false); setNotice(t('editedNotice', { name: saved.name })); }}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function ServicePage() {
+  const source = useServicesSource();
+  const params: unknown = useParams({ strict: false });
+  const serviceId = typeof params === 'object' && params !== null && 'serviceId' in params && typeof params.serviceId === 'string' ? params.serviceId : undefined;
+  return source === null || serviceId === undefined ? null : <ServiceView source={source} serviceId={serviceId} />;
+}

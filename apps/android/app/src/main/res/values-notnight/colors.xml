@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dozor_window_bg">#FFE4E7F5</color>
+    <color name="dozor_widget_surface">#FFF3F5FE</color>
+    <color name="dozor_widget_text">#FF292B31</color>
+    <color name="dozor_widget_muted">#FF595D6C</color>
+    <color name="dozor_widget_problem">#FF423A6A</color>
+    <color name="dozor_widget_bar_ok">#FFB2B6CA</color>
+    <color name="dozor_widget_bar_bad">#FF796CBF</color>
+    <color name="dozor_widget_accent_bg">#FFD2CEFD</color>
+    <color name="dozor_widget_on_accent">#FF2B2741</color>
+</resources>

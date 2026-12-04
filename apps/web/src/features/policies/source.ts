@@ -1,10 +1,11 @@
 import { toClient } from '@dozor/contracts/common';
-import { DEFAULT_REPEAT_PAUSE_MIN, Policy as PolicyContract, SimulateResponse, type CreatePolicyRequest, type UpdatePolicyRequest } from '@dozor/contracts/policies';
+import { Policy as PolicyContract, SimulateResponse, type CreatePolicyRequest, type UpdatePolicyRequest } from '@dozor/contracts/policies';
 import { Schedule as ScheduleContract } from '@dozor/contracts/oncall';
 import { Member } from '@dozor/contracts/orgs';
 import { Channel } from '@dozor/contracts/channels';
 import type { Layer, Schedule } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
+import { DEFAULT_REPEAT_PAUSE_MIN } from './contract';
 import { type ChannelOption, type Directory, type PersonOption, type PolicyBinding, type PolicyRow, type PolicyWrite, type ScheduleOption, type Target } from './model';
 
 /**
@@ -12,7 +13,7 @@ import { type ChannelOption, type Directory, type PersonOption, type PolicyBindi
  * paths are relative to the api base. ASSUMPTIONS, one place to change:
  *  - `repeat_pause_min` (Q-19: the pause before a repeat cycle, per policy, 0..1440) is a field of the contract: read from the policy and
  *    always sent next to `repeat_times`. A policy read without it (an older server) is taken with the contract default, 15.
- *  - `version` is in the contract but not in PolicyRow yet: the engine's `Policy.version` is 0 in the simulation (it only compares snapshots).
+ *  - `version` is read into PolicyRow (an older server without it: 0).
  *  - A step has `position`; steps are read in `position` order, written in array order. The LAST step stores `delay_min: 0` (R2).
  *  - A schedule target without `layer` is read as the primary layer; this screen always writes a layer.
  *  - GAP: the schedule has no overrides, vacations or layer restrictions in `GET /schedules`, and no `same_person_both_layers` flag. The simulation
@@ -83,6 +84,7 @@ export function parsePolicy(raw: unknown): PolicyRow | null {
   });
   return {
     id: p.id,
+    version: p.version ?? 0,
     name: p.name,
     repeatTimes: p.repeat_times,
     repeatPauseMin: pause !== undefined && Number.isInteger(pause) && pause >= 0 ? pause : DEFAULT_REPEAT_PAUSE_MIN,
@@ -137,7 +139,7 @@ export function engineSchedule(raw: unknown): ScheduleOption | null {
 function readPerson(raw: unknown): PersonOption | null {
   const parsed = CLIENT_MEMBER.safeParse(raw);
   if (!parsed.success) return null;
-  return { id: parsed.data.user_id, name: parsed.data.name !== null && parsed.data.name !== '' ? parsed.data.name : parsed.data.email };
+  return { id: parsed.data.user_id, name: parsed.data.name !== null && parsed.data.name !== '' ? parsed.data.name : parsed.data.email, role: parsed.data.role };
 }
 
 function readChannel(raw: unknown): ChannelOption | null {

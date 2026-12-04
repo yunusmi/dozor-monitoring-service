@@ -27,7 +27,7 @@ export const policySnapshot = (policyId: string, targets: readonly Target[], rep
  */
 export const adminsSnapshot = (adminIds: readonly string[]): PolicySnapshot => ({
   policyId: 'admins',
-  version: 0,
+  version: 1,
   repeatTimes: 0,
   repeatPauseMin: 15,
   levels: [{ delayMin: 0, targets: adminIds.map((userId): Target => ({ type: 'user', userId })) }],

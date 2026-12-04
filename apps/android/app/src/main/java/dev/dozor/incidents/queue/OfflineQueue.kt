@@ -62,7 +62,12 @@ class OfflineQueue(
     }
 
     /** The current owner's generation, or null when closed. Capture it before work that may enqueue later. */
-    fun session(): Long? = if (owner != null) generation else null
+    fun session(): Long? {
+        // Generation first, owner second: if the owner changes in between, either the owner is gone (null) or the
+        // generation we hold is already stale and enqueue refuses it. The other order could pair a new generation with an old owner.
+        val g = generation
+        return if (owner != null) g else null
+    }
 
     fun sessionStillActive(): Boolean = sessionActive()
 
@@ -295,9 +300,23 @@ class OfflineQueue(
             } catch (e: Exception) {
                 null
             }
-            if (a != null && a.key.isNotEmpty() && a.incidentId.isNotEmpty() && good.none { it.key == a.key } && good.size < maxActions) {
-                good += a
-            } else if (a == null) {
+            if (a != null) {
+                // Dropped on load, but never silently: an empty key or id, a duplicate key, or one over the cap is reported once.
+                val problem = when {
+                    a.key.isEmpty() || a.incidentId.isEmpty() -> "invalid"
+                    good.any { it.key == a.key } -> "duplicate"
+                    good.size >= maxActions -> "overflow"
+                    else -> null
+                }
+                if (problem == null) {
+                    good += a
+                } else {
+                    // A unique key per report: the list of rejections is keyed by it.
+                    skipped += QueueRejection(
+                        "$problem-$index-${a.key}", a.incidentId, a.kind, RejectReason.INVALID, ApiErrorCode.VALIDATION_FAILED, a.text,
+                    )
+                }
+            } else {
                 val obj = element as? JsonObject
                 val kind = IncidentAction.entries.firstOrNull { it.name == (obj?.get("kind") as? JsonPrimitive)?.contentOrNull }
                 val text = (obj?.get("text") as? JsonPrimitive)?.contentOrNull

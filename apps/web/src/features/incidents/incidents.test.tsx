@@ -150,7 +150,12 @@ describe('I1: the list', () => {
     await openList();
     expect((await screen.findByRole<HTMLInputElement>('radio', { name: 'Открытые · 2' })).checked).toBe(true);
     const table = await screen.findByRole('table', { name: 'Инциденты' });
-    const rows = within(table).getAllByRole('row').slice(1);
+    // the rows arrive after the table: wait for the header row and both incidents
+    const rows = (await waitFor(() => {
+      const all = within(table).getAllByRole('row');
+      expect(all).toHaveLength(3);
+      return all;
+    })).slice(1);
     expect(rows).toHaveLength(2);
     const first = rows[0] as HTMLElement;
     const second = rows[1] as HTMLElement;

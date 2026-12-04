@@ -1,0 +1,34 @@
+/* Dozor widgets (M10). English; same keys as ru.lproj. Plurals live in Localizable.stringsdict. */
+
+"widget.status.name" = "Service status";
+"widget.status.description" = "How many services are healthy and which are not.";
+"widget.oncall.name" = "On call";
+"widget.oncall.description" = "When your shift is.";
+"widget.incidents.name" = "Incidents";
+"widget.incidents.description" = "How many incidents are open and the latest one.";
+
+"widget.openApp" = "Open the app to refresh";
+"widget.signIn" = "Sign in to the app";
+"widget.updatedAgo" = "updated %@ ago";
+
+"widget.status.label" = "Services";
+"widget.status.summary" = "%1$ld of %2$ld healthy";
+"widget.status.noServices" = "No services yet";
+
+"widget.oncall.label" = "On call";
+"widget.oncall.now" = "You are on call";
+"widget.oncall.until" = "until %@";
+"widget.oncall.none" = "No shifts yet";
+"widget.oncall.soon" = "Your shift starts any moment";
+
+"widget.incidents.noneOpen" = "None open";
+"widget.incidents.calm" = "All quiet";
+
+"widget.time.lessThanMinute" = "<1 min";
+"widget.time.minutes" = "%ld min";
+"widget.time.hours" = "%ld h";
+"widget.time.days" = "%ld d";
+
+"widget.sample.title" = "gateway: push API is not responding";
+"widget.sample.ssl" = "SSL 9 d";
+"widget.sample.latency" = "18 ms";

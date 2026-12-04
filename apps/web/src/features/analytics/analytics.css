@@ -1,0 +1,10 @@
+/* I2. Healthy numbers are neutral; a worse number than the previous period is the only accent. */
+.an-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.an-noisy { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.an-noisy-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 10px; align-items: center; font-size: 13px; }
+.an-noisy-name { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.an-sub { font-size: 11px; color: var(--color-neutral-400); }
+.an-count { color: var(--color-neutral-300); text-align: right; white-space: nowrap; }
+.an-table-scroll { max-height: 320px; overflow-y: auto; }
+@media (max-width: 1023px) { .an-pair { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 767px) { .an-noisy-row { grid-template-columns: minmax(0, 1fr) 80px auto; } }

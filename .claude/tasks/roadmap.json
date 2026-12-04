@@ -7691,7 +7691,7 @@
       "owns": [
         "apps/worker/src/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an agent held by a crashed API process goes offline within about 90 s with one incident per environment",
         "no double incident when the API and the sweep both judge",
@@ -8292,7 +8292,8 @@
         "T-158",
         "T-202",
         "T-222",
-        "T-210"
+        "T-210",
+        "T-216"
       ],
       "owns": [
         "apps/api/src/app/pipeline.ts",
@@ -8303,12 +8304,15 @@
         "apps/worker/src/schedule/scheduler.ts",
         "apps/worker/src/checks/load.ts",
         "apps/worker/src/incidents/store.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/api/src/modules/agents/incidents.ts"
       ],
       "acceptance": [
         "every listed reader ignores archived environments with a test each",
         "the worker neither schedules checks nor opens incidents in an archived environment",
-        "the T-177 janitor runs from worker.ts on the scheduler instance"
+        "the T-177 janitor runs from worker.ts on the scheduler instance",
+        "agent offline incidents (API markOffline and the worker sweep of T-216) are not opened in archived environments (found during T-216)"
       ]
     },
     {
@@ -8360,6 +8364,65 @@
         "both apps import the same statements",
         "no behaviour change",
         "worker and api incident tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-241",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the agent offline sweep into the worker (found during T-216): worker.ts builds AgentOfflineSweep next to the heartbeat sweep on the scheduler instance, starts it and awaits stop() on shutdown",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-216",
+        "T-210"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/integration/worker.integration.ts",
+        "apps/worker/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "sweep started with the scheduler",
+        "close() stops it before the DB closes",
+        "integration test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-242",
+      "phase": 1,
+      "priority": "P2",
+      "title": "One home for the agent offline rules (found during T-216): the API markOffline (apps/api/src/modules/agents/incidents.ts) and the worker sweep share SQL, title and INTERIM_AGENT_PARAMS from a package so they cannot drift",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-216",
+        "T-218"
+      ],
+      "owns": [
+        "packages/core/src/agents/**",
+        "apps/api/src/modules/agents/incidents.ts",
+        "apps/worker/src/agents/params.ts",
+        "apps/worker/src/agents/offline.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one definition imported by both",
+        "no behaviour change",
+        "api and worker agent tests green"
       ],
       "evidence": [],
       "review": null,

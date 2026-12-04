@@ -17,7 +17,7 @@
 | T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | ⬜ TODO |  |  |
 | T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | ⚙️ CONFIGURED | merged; worker unit 149/149 after merging main, typecheck 0, lint 0; worker integration src/checks on t171 11/11; check-diff OK 31 files |  |
 | T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⚙️ CONFIGURED | merged a3b75cd; api vitest 403/403 (28 files), typecheck 0, lint 0; check-diff OK 9 files; no live broker test (fake amqplib) |  |
-| T-238 | Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and d… | backend | T-177, T-158, T-202, T-222, T-210 | ⬜ TODO |  |  |
+| T-238 | Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and d… | backend | T-177, T-158, T-202, T-222, T-210, T-216 | ⬜ TODO |  |  |
 
 ## Phase 1 — Harness and preparation
 
@@ -130,7 +130,7 @@
 | T-213 | Unverified domain limits on services changes and domain removal (found during T-199): a base_url moved to an unconfirmed host, an environment enabled or a check scope widened, or a confirmed domain d… | backend | T-199, T-200 | ⬜ TODO |  |  |
 | T-214 | Web contracts boundary red on main (found while checking T-162): features/analytics/source.ts and features/slo/SloDialog.tsx import @dozor/contracts directly since T-153; route them through features/… | frontend | T-153 | ⚙️ CONFIGURED | after merging main: web typecheck and lint clean; contracts-boundary test, slo and analytics 55/55 (implementer) and boundary 8/8 (reviewer); the full web run printed no summary (investigated separat… |  |
 | T-215 | Agent results reach the incident engine (found during T-070): the API hands each agent result to the worker over a durable RabbitMQ queue with publisher confirms (pong after confirm); the worker writ… | backend | T-070, T-191 | ⬜ TODO |  |  |
-| T-216 | Agent offline detection survives an API crash (found during T-070): a worker sweep as dozor_system finds agents whose last_seen_at is older than 60 s but still online and runs the offline decision (i… | backend | T-070 | 🟡 IN_PROGRESS |  |  |
+| T-216 | Agent offline detection survives an API crash (found during T-070): a worker sweep as dozor_system finds agents whose last_seen_at is older than 60 s but still online and runs the offline decision (i… | backend | T-070 | 🔍 IN_REVIEW |  |  |
 | T-217 | Agent protocol follow-ups (found during T-070): contracts invariant test that every ServerToAgent key is an identifier (<= 64 chars, <= 64 keys per object); document the agent name resolution differe… | backend | T-070 | ⚙️ CONFIGURED | merged main c289ca5: contracts 272/272, tsc 0, lint 0; check-diff OK 2 files |  |
 | T-218 | Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test | backend | T-070 | 🟡 IN_PROGRESS |  |  |
 | T-219 | Escalation to notifier contract (found during T-051 review round 2): the escalation_invalid admins page written by T-051 (source incident, audience admins, reason escalation_invalid) is rejected by T… | backend | T-051, T-052 | 🔍 IN_REVIEW |  |  |
@@ -153,6 +153,8 @@
 | T-237 | Web incidents against the real API (found during T-055): escalated events carry data.index (not data.level); the postmortem link shows only when one exists (GET 404 otherwise); assignee filter semant… | frontend | T-055 | ⬜ TODO |  |  |
 | T-239 | Action tokens are tied to their incident (found during the T-055 review): the action_token principal carries the incident id and incident routes compare it with params.id, so a push or Telegram token… | backend | T-055 | ⬜ TODO |  |  |
 | T-240 | Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imp… | backend | T-055, T-222, T-219 | ⬜ TODO |  |  |
+| T-241 | Wire the agent offline sweep into the worker (found during T-216): worker.ts builds AgentOfflineSweep next to the heartbeat sweep on the scheduler instance, starts it and awaits stop() on shutdown | backend | T-216, T-210 | ⬜ TODO |  |  |
+| T-242 | One home for the agent offline rules (found during T-216): the API markOffline (apps/api/src/modules/agents/incidents.ts) and the worker sweep share SQL, title and INTERIM_AGENT_PARAMS from a package… | backend | T-216, T-218 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

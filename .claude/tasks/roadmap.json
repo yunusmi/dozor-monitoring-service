@@ -1708,7 +1708,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1717,7 +1717,9 @@
         "data goes through a source interface: HTTP source typed by packages/contracts auth schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "round-2 fixes aaf1ddc; round 3 review requested"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -3054,14 +3056,16 @@
         "apps/site/src/**",
         "turbo.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "adaptive",
         "no pricing",
         "no invented claims",
         "the .astro typecheck is proven to run (T-020) before the first page"
       ],
-      "evidence": [],
+      "evidence": [
+        "review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4756,7 +4760,7 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests",
@@ -4765,7 +4769,10 @@
       ],
       "model": "sonnet",
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-04T12:36:09.539Z"
+      "claimedAt": "2026-12-04T12:36:09.539Z",
+      "evidence": [
+        "round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents)"
+      ]
     },
     {
       "id": "T-132",
@@ -5044,13 +5051,15 @@
       "owns": [
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
         "the :empty rule still hides it",
         "shell and incident tests that use the group role still pass"
       ],
-      "evidence": [],
+      "evidence": [
+        "1510fff+e5c0333; lint/typecheck green; shell+incidents 167/168 (I1 known flake); check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5281,14 +5290,16 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/team/fake.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
         "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
         "oncall focus tests pass 3 runs under full-suite load",
         "app/session/fake.ts exports demoEnv(key); audit fake uses it instead of its copy; postmortem fake SAMPLE_ENV_ID and team fake ME come from the shared session fake; status.test explicit 4000 ms waits removed (T-138 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

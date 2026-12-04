@@ -1,0 +1,335 @@
+// What a status page publishes, built from the rows of its company in one tenant scope (read only). The public routes and the
+// live preview of the editor share it. Nothing internal leaves: no id of an incident, a maintenance window, a check, a service or a
+// member (incidents and maintenance get opaque ids derived from the page, `publicId`), no check name, address, error or latency
+// detail, only what the page publishes: its components, their state and daily uptime, the updates written for this page, and the
+// maintenance of its services. Every open product rule is a parameter of FEED_PARAMS (one place), see README.
+import { createHash } from 'node:crypto';
+import type { PublicComponent, PublicIncident, PublicMaintenance, PublicState, PublicStatus } from '@dozor/contracts/public';
+import { isProductionEnvironment } from '@dozor/core/config';
+import type { TenantScope } from '@dozor/database/client';
+import { Op } from 'sequelize';
+import type { z } from 'zod';
+import type { ApiModels } from '../../app/index.ts';
+
+type Tenant = TenantScope<ApiModels>;
+type State = z.infer<typeof PublicState>;
+export type PreviewState = State | 'unknown';
+
+export interface FeedParams {
+  /** Q-33 (open): the state a component shows for an open incident of each severity. */
+  readonly severityState: Readonly<Record<'warning' | 'critical', State>>;
+  /** Open: whose data a public page shows. `production`: environments core calls production (isProductionEnvironment). */
+  readonly environments: 'production';
+  /**
+   * Open: the title of a published incident. `components`: the names of the page's components it touches (never an internal text);
+   * `incident`: the title of the incident as the team sees it (may name checks and addresses).
+   */
+  readonly incidentTitle: 'components' | 'incident';
+  /** Open: the state of a day by its uptime percent (below `degraded` and so on); a day without judged results has none. */
+  readonly dayThresholds: Readonly<{ degraded: number; partial_outage: number; major_outage: number }>;
+  /** Open: maintenance shown this many days ahead (and while it runs). BUSINESS_LOGIC 7 mails it 24 h ahead. */
+  readonly maintenanceAheadDays: number;
+  /** Days of history (contract MAX_UPTIME_DAYS) and of published updates. */
+  readonly historyDays: number;
+  /** Bounds of one read: updates of a page, incidents shown, aggregate rows. */
+  readonly maxUpdates: number;
+  readonly maxIncidents: number;
+}
+
+export const FEED_PARAMS: FeedParams = Object.freeze({
+  severityState: Object.freeze({ warning: 'partial_outage', critical: 'major_outage' }),
+  environments: 'production',
+  incidentTitle: 'components',
+  dayThresholds: Object.freeze({ degraded: 99.9, partial_outage: 99, major_outage: 95 }),
+  maintenanceAheadDays: 14,
+  historyDays: 90,
+  maxUpdates: 2000,
+  maxIncidents: 100,
+});
+
+/** Worst first is the higher rank. */
+const RANK: Readonly<Record<State, number>> = { operational: 0, maintenance: 1, degraded: 2, partial_outage: 3, major_outage: 4 };
+export const worst = (states: readonly State[]): State => states.reduce<State>((a, b) => (RANK[b] > RANK[a] ? b : a), 'operational');
+
+const DAY_MS = 86_400_000;
+
+/** An id for a published object that cannot be turned back into the internal one (sha-256 of the page and the internal id, UUID v8 form). */
+export function publicId(pageId: string, kind: string, internalId: string): string {
+  const bytes = createHash('sha256').update(`dozor/public/v1\n${pageId}\n${kind}\n${internalId}`).digest().subarray(0, 16);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x80;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export interface FeedPage {
+  readonly id: string;
+  readonly name: string;
+  readonly components: readonly { readonly id: string; readonly name: string; readonly serviceIds: readonly string[] }[];
+}
+
+export interface DayCount {
+  /** UTC midnight of the day. */
+  readonly day: number;
+  readonly valid: number;
+  readonly failed: number;
+  readonly latencySum: number;
+  readonly latencyCount: number;
+}
+
+export interface FeedRows {
+  /** Open incidents of the public environments whose root service is on the page. */
+  readonly openIncidents: readonly { readonly rootServiceId: string; readonly severity: 'warning' | 'critical'; readonly maintenance: boolean }[];
+  /** Maintenance of the page's services that runs now or starts within the horizon. */
+  readonly maintenance: readonly { readonly id: string; readonly title: string; readonly message: string; readonly startsAt: Date; readonly endsAt: Date; readonly serviceIds: readonly string[] }[];
+  /** Updates of the page, oldest first. */
+  readonly updates: readonly { readonly id: string; readonly incidentId: string | null; readonly state: z.infer<typeof PublicIncident>['state']; readonly message: string; readonly at: Date }[];
+  /** The incidents the updates name. */
+  readonly incidents: ReadonlyMap<string, { readonly title: string; readonly startedAt: Date; readonly rootServiceId: string | null }>;
+  /** Daily counts per service (all its checks in the public environments). */
+  readonly days: ReadonlyMap<string, readonly DayCount[]>;
+}
+
+// ---------------------------------------------------------------- pure part (tested without a database)
+
+export function uptimeOf(valid: number, failed: number): number | null {
+  if (!Number.isFinite(valid) || !Number.isFinite(failed) || valid <= 0) return null;
+  const ok = Math.min(valid, Math.max(0, valid - failed));
+  return Math.round((ok / valid) * 100_000) / 1000;
+}
+
+export function dayState(uptime: number | null, params: FeedParams): PreviewState {
+  if (uptime === null) return 'unknown';
+  const t = params.dayThresholds;
+  if (uptime < t.major_outage) return 'major_outage';
+  if (uptime < t.partial_outage) return 'partial_outage';
+  if (uptime < t.degraded) return 'degraded';
+  return 'operational';
+}
+
+/** The state of one component now: the worst open incident of its services, else maintenance running on one of them, else operational. */
+export function componentState(serviceIds: readonly string[], rows: Pick<FeedRows, 'openIncidents' | 'maintenance'>, now: Date, params: FeedParams): State {
+  const mine = new Set(serviceIds);
+  const outages = rows.openIncidents.filter((i) => !i.maintenance && mine.has(i.rootServiceId)).map((i) => params.severityState[i.severity]);
+  if (outages.length > 0) return worst(outages);
+  const t = now.getTime();
+  const inMaintenance = rows.maintenance.some((m) => m.startsAt.getTime() <= t && t < m.endsAt.getTime() && m.serviceIds.some((id) => mine.has(id)));
+  return inMaintenance ? 'maintenance' : 'operational';
+}
+
+const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+interface ComponentDays {
+  readonly state: State;
+  readonly uptime: number | null;
+  readonly responseMs: number | null;
+  readonly days: readonly { readonly date: string; readonly uptime: number | null; readonly state: PreviewState }[];
+}
+
+export function componentDays(serviceIds: readonly string[], rows: FeedRows, now: Date, params: FeedParams): ComponentDays {
+  const today = Math.floor(now.getTime() / DAY_MS) * DAY_MS;
+  const first = today - (params.historyDays - 1) * DAY_MS;
+  const byDay = new Map<number, { valid: number; failed: number }>();
+  let latencySum = 0;
+  let latencyCount = 0;
+  for (const id of new Set(serviceIds)) {
+    for (const count of rows.days.get(id) ?? []) {
+      if (count.day < first || count.day > today) continue;
+      const sum = byDay.get(count.day) ?? { valid: 0, failed: 0 };
+      sum.valid += count.valid;
+      sum.failed += count.failed;
+      byDay.set(count.day, sum);
+      if (count.day === today) {
+        latencySum += count.latencySum;
+        latencyCount += count.latencyCount;
+      }
+    }
+  }
+  const days: { date: string; uptime: number | null; state: PreviewState }[] = [];
+  let valid = 0;
+  let failed = 0;
+  for (let day = first; day <= today; day += DAY_MS) {
+    const sum = byDay.get(day);
+    const uptime = sum === undefined ? null : uptimeOf(sum.valid, sum.failed);
+    days.push({ date: isoDay(day), uptime, state: dayState(uptime, params) });
+    valid += sum?.valid ?? 0;
+    failed += sum?.failed ?? 0;
+  }
+  const responseMs = latencyCount > 0 ? Math.round(latencySum / latencyCount) : null;
+  return { state: componentState(serviceIds, rows, now, params), uptime: uptimeOf(valid, failed), responseMs, days };
+}
+
+interface Published {
+  readonly id: string;
+  readonly title: string;
+  readonly state: z.infer<typeof PublicIncident>['state'];
+  readonly startedAt: Date;
+  readonly resolvedAt: Date | null;
+  readonly updates: readonly { readonly id: string; readonly state: z.infer<typeof PublicIncident>['state']; readonly message: string; readonly at: Date }[];
+}
+
+/**
+ * The incidents of the page: the updates written for it, grouped by incident (an update without one is a notice of its own), newest
+ * first. The title follows `params.incidentTitle`; ids are opaque (`publicId`).
+ */
+export function publishedIncidents(page: FeedPage, rows: FeedRows, params: FeedParams): Published[] {
+  const groups = new Map<string, FeedRows['updates'][number][]>();
+  for (const update of rows.updates) {
+    const key = update.incidentId === null ? `update:${update.id}` : `incident:${update.incidentId}`;
+    groups.set(key, [...(groups.get(key) ?? []), update]);
+  }
+  const out: Published[] = [];
+  for (const [key, updates] of groups) {
+    const first = updates[0];
+    const last = updates.at(-1);
+    if (first === undefined || last === undefined) continue;
+    const incident = first.incidentId === null ? undefined : rows.incidents.get(first.incidentId);
+    const touched = incident?.rootServiceId == null ? [] : page.components.filter((c) => c.serviceIds.includes(incident.rootServiceId ?? '')).map((c) => c.name);
+    const title = params.incidentTitle === 'incident' && incident !== undefined ? incident.title : touched.length > 0 ? touched.join(', ') : page.name;
+    out.push({
+      id: publicId(page.id, 'incident', key),
+      title: title.slice(0, 300),
+      state: last.state,
+      startedAt: incident?.startedAt ?? first.at,
+      resolvedAt: last.state === 'resolved' ? last.at : null,
+      updates: [...updates].reverse().map((u) => ({ id: publicId(page.id, 'update', u.id), state: u.state, message: u.message, at: u.at })),
+    });
+  }
+  return out.sort((a, b) => (b.updates[0]?.at.getTime() ?? 0) - (a.updates[0]?.at.getTime() ?? 0)).slice(0, params.maxIncidents);
+}
+
+const toPublicIncident = (i: Published): z.input<typeof PublicIncident> => ({
+  id: i.id,
+  title: i.title,
+  state: i.state,
+  started_at: i.startedAt.toISOString(),
+  resolved_at: i.resolvedAt?.toISOString() ?? null,
+  updates: i.updates.slice(0, 200).map((u) => ({ state: u.state, message: u.message, at: u.at.toISOString() })),
+});
+
+const publicState = (state: PreviewState): State => (state === 'unknown' ? 'operational' : state);
+
+export function buildComponents(page: FeedPage, rows: FeedRows, now: Date, params: FeedParams): z.input<typeof PublicComponent>[] {
+  return page.components.map((component) => {
+    const c = componentDays(component.serviceIds, rows, now, params);
+    // The contract has no "unknown" day: a day without results is shown operational with uptime null (the client tells them apart).
+    return { id: component.id, name: component.name, state: c.state, uptime_90d: c.uptime, days: c.days.map((d) => ({ date: d.date, uptime: d.uptime, state: publicState(d.state) })) };
+  });
+}
+
+export function buildStatus(page: FeedPage, rows: FeedRows, now: Date, params: FeedParams): z.input<typeof PublicStatus> {
+  const states = page.components.map((component) => componentState(component.serviceIds, rows, now, params));
+  const open = publishedIncidents(page, rows, params).filter((i) => i.state !== 'resolved');
+  const maintenance: z.input<typeof PublicMaintenance>[] = rows.maintenance.map((m) => ({
+    id: publicId(page.id, 'maintenance', m.id),
+    title: m.title.slice(0, 200),
+    starts_at: m.startsAt.toISOString(),
+    ends_at: m.endsAt.toISOString(),
+    message: m.message.slice(0, 4000),
+  }));
+  return { state: worst(states), incidents: open.map(toPublicIncident), maintenance: maintenance.slice(0, 100) };
+}
+
+export function buildIncidents(page: FeedPage, rows: FeedRows, params: FeedParams): z.input<typeof PublicIncident>[] {
+  return publishedIncidents(page, rows, params).map(toPublicIncident);
+}
+
+/** The live preview of the editor (descriptors of the status module): the public data plus `unknown` days and today's response time. */
+export function buildPreview(page: FeedPage, rows: FeedRows, now: Date, params: FeedParams, showResponseTime: boolean): Record<string, unknown> {
+  const components: Record<string, unknown> = {};
+  for (const component of page.components) {
+    const c = componentDays(component.serviceIds, rows, now, params);
+    components[component.id] = { state: c.state, uptime: c.uptime, response_ms: showResponseTime ? c.responseMs : null, days: c.days.map((d) => d.state) };
+  }
+  const published = publishedIncidents(page, rows, params);
+  const open = published.find((i) => i.state !== 'resolved');
+  const notice = open === undefined ? null : { title: open.title, body: open.updates[0]?.message ?? '' };
+  const incidents = published.map((i) => ({ id: i.id, title: i.title, updates: i.updates.slice(0, 200).map((u) => ({ id: u.id, at: u.at.toISOString(), body: u.message })) }));
+  return { notice, components, incidents };
+}
+
+// ---------------------------------------------------------------- reads
+
+const num = (value: unknown): number => {
+  const n = typeof value === 'string' ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+};
+
+/** Every row the feed needs, in the tenant scope of the page's company. Bounded: see FeedParams. */
+export async function readFeedRows(tenant: Tenant, page: FeedPage, now: Date, params: FeedParams): Promise<FeedRows> {
+  const { models, transaction } = tenant;
+  const serviceIds = [...new Set(page.components.flatMap((c) => c.serviceIds))];
+  const envs = await models.Environment.findAll({ where: { archivedAt: null }, attributes: ['id', 'name', 'key'], transaction });
+  const envIds = envs.filter((env) => isProductionEnvironment({ name: env.name, key: env.key })).map((env) => env.id);
+  const since = new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS - (params.historyDays - 1) * DAY_MS);
+
+  const updates = await models.StatusUpdate.findAll({
+    where: { pageId: page.id, at: { [Op.gte]: since } },
+    attributes: ['id', 'incidentId', 'state', 'message', 'at'],
+    order: [['at', 'DESC'], ['id', 'DESC']],
+    limit: params.maxUpdates,
+    transaction,
+  });
+  const incidentIds = [...new Set(updates.map((u) => u.incidentId).filter((id): id is string => id !== null))];
+  const named = incidentIds.length === 0 ? [] : await models.Incident.findAll({ where: { id: { [Op.in]: incidentIds } }, attributes: ['id', 'title', 'startedAt', 'rootServiceId'], transaction });
+
+  const none = serviceIds.length === 0 || envIds.length === 0;
+  const open = none
+    ? []
+    : await models.Incident.findAll({
+        where: { status: { [Op.ne]: 'resolved' }, envId: { [Op.in]: envIds }, rootServiceId: { [Op.in]: serviceIds } },
+        attributes: ['rootServiceId', 'severity', 'maintenance'],
+        limit: 10_000,
+        transaction,
+      });
+  const maintenance =
+    serviceIds.length === 0
+      ? []
+      : await models.MaintenanceWindow.findAll({
+          where: { endsAt: { [Op.gt]: now }, startsAt: { [Op.lt]: new Date(now.getTime() + params.maintenanceAheadDays * DAY_MS) }, serviceIds: { [Op.overlap]: serviceIds } },
+          attributes: ['id', 'title', 'message', 'startsAt', 'endsAt', 'serviceIds'],
+          order: [['startsAt', 'ASC'], ['id', 'ASC']],
+          limit: 100,
+          transaction,
+        });
+
+  const days = new Map<string, DayCount[]>();
+  if (!none) {
+    const rows = await tenant.query(
+      `SELECT c.service_id AS service, r.bucket AS day, sum(r.total - r.no_data)::bigint AS valid, sum(r.failed)::bigint AS failed,
+              coalesce(sum(r.latency_sum), 0)::float8 AS latency_sum, coalesce(sum(r.latency_count), 0)::bigint AS latency_count
+         FROM uptime_daily_of_org AS r JOIN checks AS c ON c.org_id = r.org_id AND c.id = r.check_id
+        WHERE c.service_id = ANY ($1::uuid[]) AND r.env_id = ANY ($2::uuid[]) AND r.bucket >= $3
+        GROUP BY c.service_id, r.bucket`,
+      [serviceIds, envIds, since],
+    );
+    for (const row of rows) {
+      const service = row['service'];
+      const day = row['day'];
+      if (typeof service !== 'string' || !(day instanceof Date)) continue;
+      const list = days.get(service) ?? [];
+      list.push({ day: day.getTime(), valid: num(row['valid']), failed: num(row['failed']), latencySum: num(row['latency_sum']), latencyCount: num(row['latency_count']) });
+      days.set(service, list);
+    }
+  }
+
+  return {
+    openIncidents: open.filter((i) => i.rootServiceId !== null).map((i) => ({ rootServiceId: i.rootServiceId ?? '', severity: i.severity, maintenance: i.maintenance })),
+    maintenance: maintenance.map((m) => ({ id: m.id, title: m.title, message: m.message, startsAt: m.startsAt, endsAt: m.endsAt, serviceIds: [...m.serviceIds] })),
+    updates: [...updates].reverse().map((u) => ({ id: u.id, incidentId: u.incidentId, state: u.state, message: u.message, at: u.at })),
+    incidents: new Map(named.map((i) => [i.id, { title: i.title, startedAt: i.startedAt, rootServiceId: i.rootServiceId }])),
+    days,
+  };
+}
+
+/** Injection token of the feed (the preview of the status module and the public routes). */
+export const PUBLIC_FEED = Symbol('dozor.public.feed');
+
+export class PublicFeed {
+  constructor(readonly params: FeedParams = FEED_PARAMS) {}
+
+  async preview(tenant: Tenant, page: FeedPage & { readonly options: Readonly<Record<string, unknown>> }, now: Date): Promise<Record<string, unknown>> {
+    const rows = await readFeedRows(tenant, page, now, this.params);
+    return buildPreview(page, rows, now, this.params, page.options['show_response_time'] === true);
+  }
+}

@@ -449,6 +449,11 @@
       "id": "Q-79",
       "status": "open",
       "text": "Auth (T-030): (a) signup answers 201 per the contract, the brief says 202: which? (b) OAuth links an existing account automatically when the provider email is verified: allowed, or require a login first? (c) during a lockout the API answers account_locked whatever the password (no password oracle), the brief words it differently: ok? (d) passwords are checked only against a short common list, no breach corpus: enough for launch?"
+    },
+    {
+      "id": "Q-80",
+      "status": "open",
+      "text": "Auth step-up (T-030 security review): should turning on 2FA, minting a pairing code and similar sensitive actions require a recent password or second factor? Today a stolen web cookie is enough, and a mobile session minted that way lives as long as it is refreshed. Also: keep the unknown-address login throttle in shared storage (Redis/DB) so lock state does not reveal which emails have accounts across replicas?"
     }
   ],
   "tasks": [
@@ -1463,7 +1468,7 @@
         "apps/api/src/modules/auth/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "API.md authentication section",
         "argon2id",
@@ -1495,8 +1500,10 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "security review (aaafcb0b222af08e5): OAuth pre-hijack (critical), email-code guessing across codes, pending signup password overwrite, lockout race; minors 5-14"
+      ],
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T13:54:26.887Z"
     },
@@ -5874,6 +5881,33 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-04T15:58:06.516Z"
+    },
+    {
+      "id": "T-164",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web auth: password reset reads the token from the URL fragment (#token=), not the query (found during the T-030 security review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-030",
+        "T-125"
+      ],
+      "owns": [
+        "apps/web/src/features/auth/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "reset page reads #token and strips it from history",
+        "old ?token links still work once or show expired, per DECISIONS",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -1,0 +1,62 @@
+---
+import { CURL_SAMPLE, PUBLIC_ENDPOINTS, TERRAFORM_SAMPLE } from '../lib/content';
+import { localePath, t, type Locale } from '../i18n';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+---
+
+<div class="docs">
+  <nav class="docs-nav" aria-label={t(locale, 'a11y.docsNav')}>
+    <span class="docs-brand">{t(locale, 'docs.brand')}</span>
+    <ul>
+      <li><a href="#status" aria-current="location">{t(locale, 'docs.nav.status')}</a></li>
+      <li><a href="#management">{t(locale, 'docs.nav.management')}</a></li>
+      <li><a href="#examples">{t(locale, 'docs.nav.terraform')}</a></li>
+      <li><a href={localePath(locale, '/')}>{t(locale, 'docs.back')}</a></li>
+    </ul>
+  </nav>
+
+  <article class="docs-body">
+    <section id="status" aria-labelledby="status-title">
+      <h1 id="status-title" class="docs-h1">{t(locale, 'docs.status.title')}</h1>
+      <p class="muted docs-p">{t(locale, 'docs.status.text')}</p>
+      <ul class="endpoints" aria-label={t(locale, 'docs.status.endpoints')}>
+        {
+          PUBLIC_ENDPOINTS.map((endpoint) => (
+            <li class="endpoint">
+              <span class="dz-tag dz-tag-accent method">GET</span>
+              <span class="endpoint-text">
+                <code>{endpoint.path}</code>
+                <span class="endpoint-note">{t(locale, endpoint.note)}</span>
+              </span>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section id="management" aria-labelledby="management-title">
+      <h2 id="management-title" class="docs-h2">{t(locale, 'docs.mgmt.title')}</h2>
+      <p class="muted docs-p">{t(locale, 'docs.mgmt.text')}</p>
+      <p class="muted docs-p">{t(locale, 'docs.mgmt.auth')}</p>
+      <p class="muted docs-p">{t(locale, 'docs.mgmt.audit')}</p>
+    </section>
+  </article>
+
+  <aside id="examples" class="docs-code" aria-labelledby="examples-title">
+    <h2 id="examples-title" class="docs-h3">{t(locale, 'docs.code.title')}</h2>
+    <figure class="code-figure">
+      <figcaption class="code-caption">{t(locale, 'docs.code.terraform')}</figcaption>
+      <pre tabindex="0" lang="en"><code>{TERRAFORM_SAMPLE}</code></pre>
+    </figure>
+    <figure class="code-figure">
+      <figcaption class="code-caption">{t(locale, 'docs.code.curl')}</figcaption>
+      <pre tabindex="0" lang="en"><code>{CURL_SAMPLE}</code></pre>
+    </figure>
+    <p class="small subtle">{t(locale, 'docs.code.note')} {t(locale, 'docs.code.sample')}</p>
+  </aside>
+</div>

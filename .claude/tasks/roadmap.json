@@ -414,6 +414,11 @@
       "id": "Q-72",
       "status": "open",
       "text": "API deployment (T-025 security review): (1) the API sits behind a proxy in production? Then it needs an optional TRUSTED_PROXIES setting, or every client shares one rate-limit bucket. (2) Will the database be managed, with a private CA? Then a custom CA setting is needed (relates to Q-24). (3) Per-caller limit on concurrent requests, to stop one user from holding every DB connection: which number? (4) rate limits today: 1200/min per address, 600/min per caller; confirm."
+    },
+    {
+      "id": "Q-73",
+      "status": "open",
+      "text": "Sign-up with an existing email (T-036 review): today the web shows \"Could not create an account with this email. Try signing in or resetting your password.\", which confirms that the account exists, while forgot-password and resend hide it. Hide it on sign-up too (always \"check your email\", and the existing owner gets a notice), or keep the clear message? Also: login lockout and rate limit must answer the same for unknown emails (T-030)."
     }
   ],
   "tasks": [
@@ -1451,7 +1456,8 @@
         "pairing codes for the mobile app: single use (used_at) and an expiry of at least 5 minutes, stated in the contract (T-066 review)",
         "the mobile session carries the company reference (or GET /orgs lists the member companies) so the iOS and Android apps can load /orgs/{org}/members and show colleague names on the on-call screens (T-102 review: today they show placeholders)",
         "CSRF for cookie sessions: SameSite cookies plus an Origin or Sec-Fetch-Site check in the central guard, also for bodyless POSTs on {org} paths (T-025 security review)",
-        "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)"
+        "login brute-force limit 5 failures / 15 min lock is separate from the address rate limit (T-025 security review)",
+        "main.ts allowNoModules:true is removed once modules exist (T-025 security round 2 F5)"
       ],
       "evidence": [],
       "review": null,
@@ -1703,7 +1709,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1712,7 +1718,10 @@
         "data goes through a source interface: HTTP source typed by packages/contracts auth schemas, a fake source for tests and demo mode (as features/search)",
         "RU and EN messages, both themes, widths 1440/768/390"
       ],
-      "evidence": [],
+      "evidence": [
+        "round-2 fixes aaf1ddc; round 3 review requested",
+        "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -3049,14 +3058,16 @@
         "apps/site/src/**",
         "turbo.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "adaptive",
         "no pricing",
         "no invented claims",
         "the .astro typecheck is proven to run (T-020) before the first page"
       ],
-      "evidence": [],
+      "evidence": [
+        "review R1-R3 fixed in 707d34c; merged c976e2a; check-diff OK 20 files; site tests 9/9 on main"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4325,14 +4336,16 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "app/api/contracts.ts stays the only web file importing @dozor/contracts, or its comment is relaxed by a recorded decision",
         "features/secrets imports Secret, SecretName, SecretValue and toClient through app/public",
         "a lint rule (or test) enforces the chosen boundary",
         "keyIsSettled is exported through app/public for features (found during T-132 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (a20589587829c0ed1) at 8168441; merged 33a2d66; on main app/api+secrets 160/160; rule per DECISIONS 2026-12-04 (contract.ts adapters); Secret stays in app/api/contracts.ts as intended (shared by checks and secrets)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -4547,7 +4560,7 @@
       "priority": "P2",
       "title": "Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063)",
       "agent": "backend",
-      "model": "sonnet",
+      "model": "opus",
       "deps": [
         "T-063",
         "T-013"
@@ -4555,9 +4568,10 @@
       "owns": [
         "packages/contracts/src/policies/**",
         "packages/contracts/src/oncall/**",
-        "packages/core/src/oncall/**"
+        "packages/core/src/oncall/**",
+        "apps/web/src/features/policies/source.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "policy schemas accept repeat_pause_min int 0..1440 default 15 (Q-19) and expose version",
         "target and policy ids follow [A-Za-z0-9_-]{1,64} (snapshot rule of T-013 step 2)",
@@ -4569,8 +4583,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T13:07:59.352Z"
     },
     {
       "id": "T-125",
@@ -4748,7 +4762,7 @@
       "owns": [
         "apps/web/src/features/services/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the service page links to /services/$serviceId/deploys, /metrics and /heartbeat with typed router links, only for routes that exist",
         "tests",
@@ -4757,7 +4771,10 @@
       ],
       "model": "sonnet",
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-04T12:36:09.539Z"
+      "claimedAt": "2026-12-04T12:36:09.539Z",
+      "evidence": [
+        "round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents)"
+      ]
     },
     {
       "id": "T-132",
@@ -4870,7 +4887,7 @@
         "apps/web/src/features/maintenance/**",
         "apps/web/src/features/deploys/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "maintenance/source.ts comment and contract note say the list returns stored windows (client expands weekly ones), and the list query does not drop weekly windows stored more than 30 days ago",
         "occurrenceAt follows local wall time across DST",
@@ -5036,13 +5053,16 @@
       "owns": [
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the app-bottom-slot is a landmark (footer or aside with a label) so axe reports no region violation at 390px",
         "the :empty rule still hides it",
         "shell and incident tests that use the group role still pass"
       ],
-      "evidence": [],
+      "evidence": [
+        "1510fff+e5c0333; lint/typecheck green; shell+incidents 167/168 (I1 known flake); check-diff OK 3 files",
+        "review ACCEPT (a37932adc9f886452); merged 8dbafa6; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5094,7 +5114,7 @@
       "owns": [
         "apps/web/src/features/environments/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a restored row leaves the archived list cache before the notice, so a second Restore click cannot show a false expired message, tested",
         "the deadline with a year is one formatter call in the configured time zone, tested in ru and en",
@@ -5102,12 +5122,14 @@
         "DeleteDialog already-gone path closes before the refresh",
         "the restore test asserts the reload has not answered yet"
       ],
-      "evidence": [],
+      "evidence": [
+        "f19c0f1; lint/typecheck green; environments+app/api 188/188; check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-04T13:26:50.234Z"
     },
     {
       "id": "T-143",
@@ -5207,14 +5229,26 @@
       "owns": [
         "apps/api/src/app/rate-limit.ts",
         "apps/api/src/app/config.ts",
-        "apps/api/src/app/bootstrap.ts"
+        "apps/api/src/app/bootstrap.ts",
+        "apps/api/src/app/errors.ts",
+        "apps/api/src/app/access.ts",
+        "apps/api/src/app/public-scopes.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/app/access.test.ts",
+        "apps/api/src/app/route.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "per-caller concurrent request cap with a test",
         "optional TRUSTED_PROXIES env var, X-Forwarded-For trusted only from it, tested",
         "optional custom CA for a remote database, tested",
-        "numbers per Q-72"
+        "numbers per Q-72",
+        "T-025 security round 2 F1: errors.ts clientErrorOf maps a thrown 4xx status to a client error only before routing or for http-errors with expose===true; an upstream 401 inside a handler is logged and is a 502/500, not unauthenticated (test)",
+        "T-025 security round 2 F2: access.ts checkAuthRoles allows minRole user only with session and bearer auth (not action_token, agent, path_token); test over all descriptors",
+        "T-025 security round 2 F4: document in public-scopes.ts that a lookup goes before the writing scope (a second pool connection otherwise)",
+        "T-025 general round 2 m2: the client-abort test in http.test.ts proves the request reached readJsonBody before the abort",
+        "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
+        "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters"
       ],
       "evidence": [],
       "review": null,
@@ -5244,7 +5278,8 @@
         "a member limited to some environments can call viewer-level list/get routes of services, checks and incidents, seeing only objects of their environments (objectView), while company-wide actions stay refused",
         "the route declares the object-scoped mode explicitly and the start check enforces it",
         "tests in core and api",
-        "BUSINESS_LOGIC 1.16"
+        "BUSINESS_LOGIC 1.16",
+        "T-025 general round 2 m5: checkMember for shown actions passes companyEnvIds so the core check that one of the member environments still exists runs (or the handler covers it)"
       ],
       "evidence": [],
       "review": null,
@@ -5273,14 +5308,16 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/team/fake.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
         "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
         "oncall focus tests pass 3 runs under full-suite load",
         "app/session/fake.ts exports demoEnv(key); audit fake uses it instead of its copy; postmortem fake SAMPLE_ENV_ID and team fake ME come from the shared session fake; status.test explicit 4000 ms waits removed (T-138 review)"
       ],
-      "evidence": [],
+      "evidence": [
+        "d59ebfa+bc4a19f; lint/typecheck green; 6 feature folders 244/244 after merge; check-diff OK 7 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

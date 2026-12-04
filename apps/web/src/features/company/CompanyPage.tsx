@@ -7,8 +7,8 @@ import { Toggle } from '@dozor/ui/toggle';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useRef, useState, type FormEvent } from 'react';
-import { isAbort, isApiError, queryKey, useActionKey, useSession, useSessionActions, type QueryScope } from '../../app/public';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { isAbort, isApiError, queryKey, useActionKey, useSession, useSessionActions, useSessionState, type QueryScope } from '../../app/public';
 import { messages, type CompanyT } from './messages';
 import { canEditCompany, canExport, canLeave, canViewCompany, isValidZone, leaveVerdict, mustCountOwners, nameProblem, NAME_MAX, type Actor } from './rules';
 import { exportHref, type CompanyInfo, type CompanySource, type CompanyUsage } from './source';
@@ -174,14 +174,21 @@ function CompanyCard({ source, editable }: { source: CompanySource; editable: bo
 
 // ---- leaving ----------------------------------------------------------------------------------------------------------------
 
+const MAYBE_CODES: readonly string[] = ['idempotency_in_progress', 'idempotency_conflict', 'invalid_response'];
+
+/** The outcome is not known: no answer, 5xx, 408, an unreadable 2xx, or an idempotency state that says the first try may still run. */
+function leaveOutcomeUnknown(error: unknown): boolean {
+  if (!isApiError(error)) return true;
+  return error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || MAYBE_CODES.includes(error.code);
+}
+
 function leaveErrorText(t: CompanyT, error: unknown): string {
   if (isApiError(error)) {
-    if (error.rawCode === 'last_owner' || error.status === 409) return t('leaveRefusedLast');
+    // only the code decides: a 409 of another kind (idempotency) is not "you are the last owner"
+    if (error.rawCode === 'last_owner' || error.code === 'conflict') return t('leaveRefusedLast');
     if (error.status === 403 || error.code === 'forbidden') return t('leaveForbidden');
-    if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response') return t('leaveMaybeDone');
-    return t('leaveFailed');
   }
-  return t('leaveMaybeDone');
+  return leaveOutcomeUnknown(error) ? t('leaveMaybeDone') : t('leaveFailed');
 }
 
 function LeaveDialog({ source, companyName, onClose }: { source: CompanySource; companyName: string; onClose: () => void }) {
@@ -191,10 +198,35 @@ function LeaveDialog({ source, companyName, onClose }: { source: CompanySource; 
   const sessionActions = useSessionActions();
   const { company } = useSession();
   const orgId = company?.id ?? '';
+  const state = useSessionState();
+  const latest = useRef(state);
+  useEffect(() => { latest.current = state; }, [state]);
   const action = useActionKey();
   const cancel = useRef<HTMLButtonElement>(null);
+  const [stillListed, setStillListed] = useState(false);
+
+  /** Loads the session again and says whether this company is gone from it. A failed reload says "no": we never walk into a company we may have left. */
+  const reloadShowsLeft = async (): Promise<boolean> => {
+    try {
+      await sessionActions.signedIn();
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    } catch {
+      return false;
+    }
+    const now = latest.current;
+    return now.status !== 'authenticated' || !now.snapshot.companies.some((c) => c.id === orgId);
+  };
+  const finish = async (): Promise<void> => {
+    if (await reloadShowsLeft()) {
+      client.removeQueries({ queryKey: ['dozor', orgId] });
+      await navigate({ to: '/' });
+    } else {
+      setStillListed(true);
+    }
+  };
   const mutation = useMutation({
     mutationFn: async () => {
+      setStillListed(false);
       try {
         await source.leave(action.key());
         action.settle();
@@ -203,11 +235,9 @@ function LeaveDialog({ source, companyName, onClose }: { source: CompanySource; 
         throw error;
       }
     },
-    onSuccess: async () => {
-      await sessionActions.signedIn();
-      client.removeQueries({ queryKey: ['dozor', orgId] });
-      await navigate({ to: '/' });
-    },
+    onSuccess: finish,
+    // an unknown outcome: the session tells whether we are still a member
+    onError: async (error) => { if (leaveOutcomeUnknown(error)) await finish(); },
   });
   const busy = mutation.isPending;
   return (
@@ -226,18 +256,19 @@ function LeaveDialog({ source, companyName, onClose }: { source: CompanySource; 
     >
       <p>{t('leaveDialogText')}</p>
       {mutation.isError && <Banner tone="problem" announce="assertive" icon={<WarningCircle size={18} />} title={leaveErrorText(t, mutation.error)} />}
+      {stillListed && <Banner tone="problem" announce="assertive" icon={<WarningCircle size={18} />} title={t('leaveStillListed')} />}
     </Dialog>
   );
 }
 
 function LeaveRow({ source, actor }: { source: CompanySource; actor: Actor }) {
   const t = messages.useT();
-  const { company } = useSession();
+  const { company, snapshot } = useSession();
   const scope = useScope();
   const count = mustCountOwners(actor);
   const members = useQuery({ queryKey: queryKey(scope, 'company-members'), queryFn: ({ signal }) => source.listMembers(signal), enabled: count, retry: retryOnce });
   const [open, setOpen] = useState(false);
-  const verdict = leaveVerdict(actor, count ? (members.data ?? null) : []);
+  const verdict = leaveVerdict(actor, snapshot.user.id, count ? (members.data ?? null) : []);
   let why = '';
   if (!verdict.allowed) {
     if (verdict.reason === 'lastOwner') why = t('leaveLastOwner');

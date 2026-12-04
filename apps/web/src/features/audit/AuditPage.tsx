@@ -41,6 +41,56 @@ export function sourceLabel(t: AuditT, source: string): string {
   return source === '' ? t('sourceUnknown') : source.slice(0, 32);
 }
 
+const VERB_KEY = {
+  create: 'verbCreate',
+  update: 'verbUpdate',
+  delete: 'verbDelete',
+  ack: 'verbAck',
+  resolve: 'verbResolve',
+  escalate: 'verbEscalate',
+  invite: 'verbInvite',
+  remove: 'verbRemove',
+  revoke: 'verbRevoke',
+  restore: 'verbRestore',
+  copy: 'verbCopy',
+  leave: 'verbLeave',
+} as const;
+const OBJECT_KEY = {
+  service: 'objService',
+  check: 'objCheck',
+  incident: 'objIncident',
+  alert_rule: 'objAlertrule',
+  schedule: 'objSchedule',
+  policy: 'objPolicy',
+  member: 'objMember',
+  invite: 'objInvite',
+  api_token: 'objApitoken',
+  secret: 'objSecret',
+  environment: 'objEnvironment',
+  status_page: 'objStatuspage',
+  org: 'objOrg',
+  channel: 'objChannel',
+  agent: 'objAgent',
+} as const;
+
+const known = <K extends Record<string, string>>(map: K, code: string): code is Extract<keyof K, string> => Object.hasOwn(map, code);
+
+/** `object_type` is a server code: the known ones are named, any other is shown as the raw code. */
+export function objectLabel(t: AuditT, code: string): string {
+  return known(OBJECT_KEY, code) ? t(OBJECT_KEY[code]) : code;
+}
+
+/** `action` is a server code like `service.update`: named when both its parts are known, otherwise the raw code. */
+export function actionLabel(t: AuditT, code: string): string {
+  const dot = code.lastIndexOf('.');
+  if (dot > 0) {
+    const object = code.slice(0, dot);
+    const verb = code.slice(dot + 1);
+    if (known(OBJECT_KEY, object) && known(VERB_KEY, verb)) return t('actionOf', { verb: t(VERB_KEY[verb]), object: t(OBJECT_KEY[object]) });
+  }
+  return code;
+}
+
 const shortId = (id: string): string => id.slice(0, 8);
 
 interface Who {
@@ -50,19 +100,21 @@ interface Who {
 }
 
 /**
- * The actor of an entry. A user who is no longer a member is "удалённый пользователь #id" (Q-62 item 4) -- but only once the member list
- * is known: without it nobody can be called deleted, so the id is shown as "участник #id".
+ * The actor of an entry. An id the member list does not hold is a FORMER member: the person may have left or been removed and still
+ * have an account, so it is never called deleted. "Удалённый пользователь" is only for an entry whose actor the server has cut loose
+ * (a user entry without an actor_id). Without the member list nobody is called former either: "участник #id".
+ * No label is ever derived from the id of the entry itself.
  */
 export function actorOf(t: AuditT, entry: AuditItem, members: ReadonlyMap<string, AuditMember> | null): Who {
   const id = entry.actor_id;
   switch (entry.actor_type) {
     case 'system': return { label: t('actorSystem'), name: null };
-    case 'token': return { label: t('actorToken', { id: id === null ? '' : shortId(id) }).trim(), name: null };
+    case 'token': return { label: id === null ? t('actorTokenPlain') : t('actorToken', { id: shortId(id) }), name: null };
     case 'user': {
-      if (id === null) return { label: t('actorDeleted', { id: shortId(entry.id) }), name: null };
+      if (id === null) return { label: t('actorDeleted'), name: null };
       const m = members?.get(id);
       if (m !== undefined) return { label: m.name ?? m.email, name: m.name ?? m.email };
-      return { label: members === null ? t('actorMember', { id: shortId(id) }) : t('actorDeleted', { id: shortId(id) }), name: null };
+      return { label: members === null ? t('actorMember', { id: shortId(id) }) : t('actorFormer', { id: shortId(id) }), name: null };
     }
     default: return { label: t('actorUnknown'), name: null };
   }
@@ -85,7 +137,8 @@ function Row({ entry, members }: { entry: AuditItem; members: ReadonlyMap<string
   const who = actorOf(t, entry, members);
   let when: string;
   try { when = format.dateTime(entry.at); } catch { when = entry.at.slice(0, 32); }
-  const object = entry.object_id === null ? entry.object_type : t('objectOf', { type: entry.object_type, id: entry.object_id });
+  const type = objectLabel(t, entry.object_type);
+  const object = entry.object_id === null ? type : t('objectOf', { type, id: entry.object_id });
   const diff = diffText(entry.diff);
   return (
     <tr>
@@ -97,7 +150,7 @@ function Row({ entry, members }: { entry: AuditItem; members: ReadonlyMap<string
         </span>
       </Td>
       <Td>
-        <span className="audit-what">{entry.action}</span>
+        <span className="audit-what">{actionLabel(t, entry.action)}</span>
         <span className="audit-sub dz-text-muted">{object}</span>
         {diff !== '' && <span className="audit-diff dz-text-muted" title={diff}>{diff}</span>}
       </Td>

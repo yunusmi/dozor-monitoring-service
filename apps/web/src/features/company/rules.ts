@@ -24,13 +24,18 @@ export const mustCountOwners = (actor: Actor): boolean => actor.role === 'owner'
 
 export type LeaveVerdict = { readonly allowed: true } | { readonly allowed: false; readonly reason: 'lastOwner' | 'unknown' };
 
-/** `members`: null while it is not known (owners wait for it: fail closed). */
-export function leaveVerdict(actor: Actor, members: readonly CompanyMember[] | null): LeaveVerdict {
+/**
+ * `members`: null while it is not known (owners wait for it: fail closed). The owner's own role is the one the member list holds for
+ * `userId`, not the one the session carried since sign-in: it may have changed. A user the list does not contain is refused.
+ */
+export function leaveVerdict(actor: Actor, userId: string, members: readonly CompanyMember[] | null): LeaveVerdict {
   if (!canLeave(actor)) return { allowed: false, reason: 'unknown' };
   if (!mustCountOwners(actor)) return { allowed: true };
   if (members === null) return { allowed: false, reason: 'unknown' };
+  const me = members.find((m) => m.user_id === userId);
+  if (me === undefined) return { allowed: false, reason: 'unknown' };
   const owners = members.filter((m) => m.role === 'owner').length;
-  const errors = validateMemberLeave({ role: actor.role, envScope: null }, owners);
+  const errors = validateMemberLeave({ role: me.role, envScope: null }, owners);
   return errors.includes('last_owner') ? { allowed: false, reason: 'lastOwner' } : errors.length === 0 ? { allowed: true } : { allowed: false, reason: 'unknown' };
 }
 

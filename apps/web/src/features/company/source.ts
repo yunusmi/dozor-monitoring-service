@@ -23,6 +23,10 @@ import type { useApi } from '../../app/public';
  *   4. "Вход только через" (SSO) and "Удалить компанию" of the mockup have no endpoint in the contract: not offered here.
  *   5. After leaving, the session is loaded again (the company disappears from the switcher) and the panel goes to its start page.
  *
+ * NOT DONE, needs the app: after a rename the company name of the shell (session snapshot) stays old until the next session probe, because
+ * app/public.ts exposes no session refresh (T-115 has not put one on main). Use it after `update` when it exists.
+ * The API base `/api/v1` of the export link is written in exportHref for the same reason.
+ *
  * The company is chosen like every other call: the id of the current company of the session builds the path.
  */
 export type CompanyInfo = ReturnType<typeof ORG.parse>;

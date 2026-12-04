@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
-import { AuditView, actorOf, diffText, sourceLabel } from './AuditPage';
+import { AuditView, actionLabel, actorOf, diffText, objectLabel, sourceLabel } from './AuditPage';
 import { ENV_STAGING, SAMPLE_ENTRIES, U_ALEX, createFakeAuditSource, type FakeAudit } from './fake';
 import { mount, type Who } from './harness.test-utils';
 import { csvHref, filterQuery, DEFAULT_FILTERS } from './source';
@@ -37,32 +37,32 @@ describe('X3 audit log', () => {
     await page(createFakeAuditSource());
     const table = await screen.findByRole('table', { name: 'Журнал действий' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Когда', 'Кто', 'Что', 'Источник']);
-    expect(within(rowOf('Добавлен эндпоинт gateway')).getByText('веб')).toBeTruthy();
-    expect(within(rowOf('Подтверждён инцидент INC-147')).getByText('push')).toBeTruthy();
-    expect(within(rowOf('Обмен сменой')).getByText('Telegram')).toBeTruthy();
-    expect(within(rowOf('Создано 3 проверки')).getByText('API')).toBeTruthy();
-    expect(within(rowOf('Инцидент закрыт автоматически')).getByText('система')).toBeTruthy();
+    expect(within(rowOf('Создание: проверка')).getByText('веб')).toBeTruthy();
+    expect(within(rowOf('Подтверждение: инцидент')).getByText('push')).toBeTruthy();
+    expect(within(rowOf('Изменение: расписание дежурств')).getByText('Telegram')).toBeTruthy();
+    expect(within(rowOf('Создание: сервис')).getByText('API')).toBeTruthy();
+    expect(within(rowOf('Закрытие: инцидент')).getByText('система')).toBeTruthy();
     expect(screen.getByText('Записи хранятся 365 дней.')).toBeTruthy();
   });
 
-  it('names a deleted user with a pseudonym, and never before the members are known', async () => {
+  it('calls an actor missing from the member list a former member, never a deleted user', async () => {
     await page(createFakeAuditSource());
-    await screen.findByText('Обмен сменой');
-    expect(within(rowOf('Обмен сменой')).getByText('удалённый пользователь #00000000')).toBeTruthy();
-    expect(within(rowOf('Добавлен эндпоинт gateway')).getByText('Вы')).toBeTruthy();
+    await screen.findByText('Изменение: расписание дежурств');
+    expect(within(rowOf('Изменение: расписание дежурств')).getByText('бывший участник #00000000')).toBeTruthy();
+    expect(within(rowOf('Создание: проверка')).getByText('Вы')).toBeTruthy();
   });
 
   it('says "member #id" while the member list is unknown instead of calling anybody deleted', async () => {
     await page(createFakeAuditSource({ fail: (c) => (c === 'members' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) }));
-    await screen.findByText('Обмен сменой');
-    expect(screen.queryByText(/удалённый пользователь/)).toBeNull();
-    expect(within(rowOf('Обмен сменой')).getByText('участник #00000000')).toBeTruthy();
+    await screen.findByText('Изменение: расписание дежурств');
+    expect(screen.queryByText(/удалённый пользователь|бывший участник/)).toBeNull();
+    expect(within(rowOf('Изменение: расписание дежурств')).getByText('участник #00000000')).toBeTruthy();
   });
 
   it('puts the filters into the query, and a hostile object text stays text', async () => {
     const source = createFakeAuditSource();
     await page(source);
-    await screen.findByText('Обмен сменой');
+    await screen.findByText('Изменение: расписание дежурств');
     fireEvent.change(screen.getByLabelText('Объект'), { target: { value: '<img src=x onerror=alert(1)>&env=evil' } });
     fireEvent.change(screen.getByLabelText('Окружение'), { target: { value: ENV_STAGING } });
     click(screen.getByRole('button', { name: 'Применить' }));
@@ -79,12 +79,12 @@ describe('X3 audit log', () => {
   it('filters by actor and period', async () => {
     const source = createFakeAuditSource();
     await page(source);
-    await screen.findByText('Обмен сменой');
+    await screen.findByText('Изменение: расписание дежурств');
     await screen.findByRole('option', { name: 'Алексей Кузнецов' });
     fireEvent.change(screen.getByLabelText('Кто'), { target: { value: U_ALEX } });
     click(screen.getByRole('button', { name: 'Применить' }));
-    expect(await screen.findByText('Изменены пороги диска')).toBeTruthy();
-    await waitFor(() => { expect(screen.queryByText('Добавлен эндпоинт gateway')).toBeNull(); });
+    expect(await screen.findByText('Изменение: правило алертов')).toBeTruthy();
+    await waitFor(() => { expect(screen.queryByText('Создание: проверка')).toBeNull(); });
     fireEvent.change(screen.getByLabelText('Период'), { target: { value: '365' } });
     click(screen.getByRole('button', { name: 'Применить' }));
     await waitFor(() => { expect(source.calls.at(-1)?.filters.days).toBe(365); });
@@ -93,10 +93,10 @@ describe('X3 audit log', () => {
   it('pages with "Показать ещё"', async () => {
     const source = createFakeAuditSource({ pageSize: 4 });
     await page(source);
-    await screen.findByText('Создано 3 проверки');
-    expect(screen.queryByText('Инцидент закрыт автоматически')).toBeNull();
+    await screen.findByText('Создание: сервис');
+    expect(screen.queryByText('Закрытие: инцидент')).toBeNull();
     click(screen.getByRole('button', { name: 'Показать ещё' }));
-    expect(await screen.findByText('Инцидент закрыт автоматически')).toBeTruthy();
+    expect(await screen.findByText('Закрытие: инцидент')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
   });
 
@@ -110,14 +110,14 @@ describe('X3 audit log', () => {
     expect(await screen.findByText('Не удалось загрузить журнал')).toBeTruthy();
     fail = false;
     click(screen.getByRole('button', { name: 'Повторить' }));
-    expect(await screen.findByText('Обмен сменой')).toBeTruthy();
+    expect(await screen.findByText('Изменение: расписание дежурств')).toBeTruthy();
   });
 
   it('speaks English', async () => {
     await page(createFakeAuditSource(), { role: 'owner', locale: 'en' });
     expect(await screen.findByText('Entries are kept for 365 days.')).toBeTruthy();
     expect(within(await screen.findByRole('table', { name: 'Audit log' })).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Who', 'What', 'Source']);
-    expect(screen.getByText('deleted user #00000000')).toBeTruthy();
+    expect(screen.getByText('former member #00000000')).toBeTruthy();
   });
 
   it.each([
@@ -150,6 +150,22 @@ describe('helpers', () => {
   it('builds the query from the filters only', () => {
     const q = filterQuery({ ...DEFAULT_FILTERS, actor: 'a', object: ' o ', env: 'e' }, Date.parse('2026-12-03T00:00:00Z'));
     expect(q).toEqual({ from: '2026-11-26T00:00:00.000Z', actor: 'a', object: 'o', env: 'e' });
+  });
+  it('maps known server codes and falls back to the raw code', () => {
+    const t = ((k: string, v?: { verb?: string; object?: string }) => (k === 'actionOf' ? `${v?.verb}|${v?.object}` : k)) as never;
+    expect(actionLabel(t, 'service.update')).toBe('verbUpdate|objService');
+    expect(actionLabel(t, 'service.teleport')).toBe('service.teleport');
+    expect(actionLabel(t, 'Свободный текст')).toBe('Свободный текст');
+    expect(objectLabel(t, 'alert_rule')).toBe('objAlertrule');
+    expect(objectLabel(t, 'weird_thing')).toBe('weird_thing');
+  });
+  it('never derives a pseudonym from the id of the entry; a token without an id has a plain label', () => {
+    const t = ((k: string, v?: { id?: string }) => `${k}:${v?.id ?? ''}`) as never;
+    const base = SAMPLE_ENTRIES[0]!;
+    const deleted = actorOf(t, { ...base, actor_type: 'user', actor_id: null }, new Map());
+    expect(deleted.label).toBe('actorDeleted:');
+    expect(deleted.label).not.toContain(base.id.slice(0, 8));
+    expect(actorOf(t, { ...base, actor_type: 'token', actor_id: null }, null).label).toBe('actorTokenPlain:');
   });
   it('actorOf gives a token and the system their own names', () => {
     const t = ((k: string, v?: { id?: string }) => `${k}:${v?.id ?? ''}`) as never;

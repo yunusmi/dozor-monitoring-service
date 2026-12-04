@@ -14,11 +14,15 @@ import type { useApi } from '../../app/public';
  * CONTRACT GAPS (ASSUMED, packages/contracts is not edited here):
  *   1. `AuditEntry.source` in the contract is web | ios | android | api. Q-62 (answer of 2026-12-03, item 5) says web | api | telegram | push | system.
  *      The screen shows both sets by name and any other value as plain text; when the contract follows Q-62 nothing here changes.
- *   2. The pseudonym of a deleted user (Q-62 item 4): the server keeps `actor_id` and the member list no longer has it, so the screen
- *      says "удалённый пользователь #<first 8 characters of the id>". The server may also send the pseudonym itself; this screen does
- *      not rely on it. The log is kept 365 days (Q-62 item 3): the oldest period offered is 365 days.
+ *   2. Actors (Q-62 item 4): the contract has no flag or pseudonym for a deleted user. An actor id that is missing from the member list is
+ *      shown as "бывший участник #<first 8 characters of the id>" (the person may have left and still have an account); "удалённый
+ *      пользователь" is shown only for a user entry without an actor_id. When the server sends a flag or pseudonym, map it in actorOf.
+ *      The log is kept 365 days (Q-62 item 3): the oldest period offered is 365 days.
  *   3. The period filter sends `from` (now minus N days); `to` is never sent. The CSV is a plain download link with the same filters
  *      (the ApiClient reads JSON only), on the API of the same origin.
+ *   5. `action` and `object_type` are SERVER CODES (`service.update`, `alert_rule`), not text: AuditPage maps the known ones through the
+ *      translation tables VERB_KEY / OBJECT_KEY and falls back to the raw code. The contract does not list the codes: extend the maps when it does.
+ *   6. The API base `/api/v1` of the CSV link is written here because app/public.ts exposes no api base; use it when it does.
  *   4. `diff` and `object_id` are server text: rendered as text only, shortened, never as HTML. Filters travel in the query string only.
  *
  * Who may see it: audit.view of @dozor/core rbac is owner and admin, company-level: a limited scope gets nothing, an unknown role nothing.

@@ -44,12 +44,12 @@ const entry = (n: number, hours: number, actor: Partial<AuditItem>, rest: Partia
 });
 
 export const SAMPLE_ENTRIES: readonly AuditItem[] = [
-  entry(1, 1, {}, { action: 'Добавлен эндпоинт gateway', object_id: 'GET /push-api/health', diff: { expect: 'status=200' } }),
-  entry(2, 2, { actor_id: U_ALEX }, { action: 'Изменены пороги диска', object_type: 'alert_rule', diff: { 'disk.warning': '80% -> 85%' } }),
-  entry(3, 9, { actor_id: U_ALEX }, { action: 'Подтверждён инцидент INC-147', object_type: 'incident', source: 'push' }),
-  entry(4, 20, { actor_type: 'token', actor_id: uuid(50) }, { action: 'Создано 3 проверки', env_id: ENV_STAGING, source: 'api' }),
-  entry(5, 30, { actor_id: U_GONE }, { action: 'Обмен сменой', object_type: 'schedule', source: 'telegram' }),
-  entry(6, 40, { actor_type: 'system', actor_id: null }, { action: 'Инцидент закрыт автоматически', object_type: 'incident', source: 'system' }),
+  entry(1, 1, {}, { action: 'check.create', object_type: 'check', object_id: 'GET /push-api/health', diff: { expect: 'status=200' } }),
+  entry(2, 2, { actor_id: U_ALEX }, { action: 'alert_rule.update', object_type: 'alert_rule', diff: { 'disk.warning': '80% -> 85%' } }),
+  entry(3, 9, { actor_id: U_ALEX }, { action: 'incident.ack', object_type: 'incident', source: 'push' }),
+  entry(4, 20, { actor_type: 'token', actor_id: uuid(50) }, { action: 'service.create', env_id: ENV_STAGING, source: 'api' }),
+  entry(5, 30, { actor_id: U_GONE }, { action: 'schedule.update', object_type: 'schedule', source: 'telegram' }),
+  entry(6, 40, { actor_type: 'system', actor_id: null }, { action: 'incident.resolve', object_type: 'incident', source: 'system' }),
 ];
 
 /** Stand-in for the missing server (tests, the demo mode): filters like the real one would. */

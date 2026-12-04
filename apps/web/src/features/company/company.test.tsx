@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
+import { FAKE_SNAPSHOT } from '../../app/session/fake';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { CompanyView } from './CompanyPage';
 import { SAMPLE_MEMBERS, createFakeCompanySource, type FakeCompany } from './fake';
 import { mount, type Who } from './harness.test-utils';
-import { isValidZone, leaveVerdict, nameProblem } from './rules';
+import { canEditCompany, canExport, canLeave, canViewCompany, isValidZone, leaveVerdict, nameProblem } from './rules';
 import { parseUsage } from './source';
 
 afterEach(() => {
@@ -97,7 +98,7 @@ describe('X2 company and plan', () => {
     expect(await screen.findByDisplayValue('PadelApp')).toBeTruthy();
   });
 
-  it('shows "no data" for the numbers, not zeros, when usage is missing', async () => {
+  it('shows an error with a retry, never zeros, when the usage cannot be read', async () => {
     await page(createFakeCompanySource({ usage: null }));
     expect((await screen.findAllByText('Не удалось загрузить данные компании')).length).toBeGreaterThan(0);
     expect(screen.queryByText('0')).toBeNull();
@@ -124,12 +125,20 @@ describe('X2 company and plan', () => {
     expect(source.calls).toEqual([]);
   });
 
-  it('gives an unknown role nothing at all', async () => {
+  it('turns an unknown role away at the route and asks the server nothing', async () => {
     const source = createFakeCompanySource();
     await page(source, { role: 'superuser' }).catch(() => undefined);
     expect(screen.queryByRole('button', { name: 'Выйти' })).toBeNull();
     expect(screen.queryByDisplayValue('PadelApp')).toBeNull();
     expect(source.calls).toEqual([]);
+  });
+
+  it('denies by itself what the route lets through: a viewer sees no export and no editable form', async () => {
+    // the probe route admits any viewer, so this is the component's own decision, not the route's
+    await page(createFakeCompanySource(), { role: 'viewer' });
+    await screen.findByDisplayValue('PadelApp');
+    expect(screen.queryByRole('link', { name: 'Экспорт' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
   });
 });
 
@@ -162,11 +171,17 @@ describe('leaving the company', () => {
     await waitFor(() => { expect(source.leaves.length).toBe(1); });
   });
 
-  it('reads a server refusal of the last owner and keeps the same key for a retry after an unknown outcome', async () => {
+  it('keeps the same key for a retry after an unknown outcome, reads only a conflict as the last owner', async () => {
     let n = 0;
     const source = createFakeCompanySource({
       members: [SAMPLE_MEMBERS[0]!, { ...SAMPLE_MEMBERS[1]!, role: 'owner' }],
-      fail: (c) => (c === 'leave' ? (++n === 1 ? new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true }) : new ApiError({ code: 'conflict', status: 409, message: 'x' })) : null),
+      fail: (c) => {
+        if (c !== 'leave') return null;
+        n += 1;
+        if (n === 1) return new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true });
+        if (n === 2) return new ApiError({ code: 'idempotency_conflict', status: 409, message: 'x' });
+        return new ApiError({ code: 'conflict', status: 409, message: 'x' });
+      },
     });
     await page(source);
     const button = await screen.findByRole('button', { name: 'Выйти' });
@@ -176,17 +191,73 @@ describe('leaving the company', () => {
     click(within(dialog).getByRole('button', { name: 'Выйти из компании' }));
     expect(await screen.findByText(/возможно, вы уже вышли/)).toBeTruthy();
     click(within(dialog).getByRole('button', { name: 'Выйти из компании' }));
+    await waitFor(() => { expect(source.leaves.length).toBe(2); });
+    // an idempotency conflict is a 409 too, but it is not "you are the last owner"
+    expect(await screen.findByText(/возможно, вы уже вышли/)).toBeTruthy();
+    expect(screen.queryByText(/вы единственный владелец/)).toBeNull();
+    expect(source.leaves[0]).toBe(source.leaves[1]);
+    // the idempotency conflict is a definite refusal: the next attempt gets a new key; a plain conflict is the last owner
+    click(within(dialog).getByRole('button', { name: 'Выйти из компании' }));
     expect(await screen.findByText(/вы единственный владелец/)).toBeTruthy();
+    expect(source.leaves[2]).not.toBe(source.leaves[1]);
+  });
+
+  it('on success loads the session again, drops the cache of the company and leaves the page', async () => {
+    const source = createFakeCompanySource({ members: [SAMPLE_MEMBERS[0]!, { ...SAMPLE_MEMBERS[1]!, role: 'owner' }] });
+    const app = await page(source);
+    app.app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'marker'], 1);
+    const loads = app.fake.loads;
+    app.fake.state.snapshot = { ...FAKE_SNAPSHOT, companies: [FAKE_SNAPSHOT.companies[1]!] };
+    const button = await screen.findByRole('button', { name: 'Выйти' });
+    await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false); });
+    click(button);
+    click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Выйти из компании' }));
+    await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(loads); });
+    await waitFor(() => { expect(app.app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'marker'])).toBeUndefined(); });
+    await waitFor(() => { expect(app.app.router.state.location.pathname).not.toBe('/probe'); });
+  });
+
+  it('does not walk into the company when the reload still lists it: says so and stays', async () => {
+    const source = createFakeCompanySource({ members: [SAMPLE_MEMBERS[0]!, { ...SAMPLE_MEMBERS[1]!, role: 'owner' }] });
+    const app = await page(source);
+    app.app.queryClient.setQueryData(['dozor', 'c-acme', 'all', 'marker'], 1);
+    const button = await screen.findByRole('button', { name: 'Выйти' });
+    await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false); });
+    click(button);
+    click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Выйти из компании' }));
+    expect(await screen.findByText(/компания всё ещё в вашем списке/)).toBeTruthy();
+    expect(app.app.router.state.location.pathname).toBe('/probe');
+    expect(app.app.queryClient.getQueryData(['dozor', 'c-acme', 'all', 'marker'])).toBe(1);
+  });
+
+  it('takes the owner role from the member list, not from the session: an admin there may leave', async () => {
+    // the session says owner, the list says this member is only an admin, and another one is the owner
+    const source = createFakeCompanySource({ members: [{ ...SAMPLE_MEMBERS[0]!, role: 'admin' }, { ...SAMPLE_MEMBERS[1]!, role: 'owner' }] });
+    await page(source);
+    const button = await screen.findByRole('button', { name: 'Выйти' });
+    await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false); });
+  });
+
+  it('refuses an owner the member list does not contain', async () => {
+    await page(createFakeCompanySource({ members: [SAMPLE_MEMBERS[1]!] }));
+    const button = await screen.findByRole('button', { name: 'Выйти' });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Выйти' }).hasAttribute('disabled')).toBe(true); });
+    expect(button.hasAttribute('disabled')).toBe(true);
   });
 });
 
 describe('rules', () => {
   it('leaveVerdict: only a lone owner is refused; unknown role and unknown count are refused', () => {
     const owner = { role: 'owner', unrestrictedScope: true };
-    expect(leaveVerdict(owner, [SAMPLE_MEMBERS[0]!])).toEqual({ allowed: false, reason: 'lastOwner' });
-    expect(leaveVerdict(owner, null)).toEqual({ allowed: false, reason: 'unknown' });
-    expect(leaveVerdict({ role: 'viewer', unrestrictedScope: false }, [])).toEqual({ allowed: true });
-    expect(leaveVerdict({ role: 'root', unrestrictedScope: true }, [])).toEqual({ allowed: false, reason: 'unknown' });
+    expect(leaveVerdict(owner, 'u-1', [SAMPLE_MEMBERS[0]!])).toEqual({ allowed: false, reason: 'lastOwner' });
+    expect(leaveVerdict(owner, 'u-1', null)).toEqual({ allowed: false, reason: 'unknown' });
+    expect(leaveVerdict(owner, 'someone-else', [SAMPLE_MEMBERS[0]!])).toEqual({ allowed: false, reason: 'unknown' });
+    expect(leaveVerdict({ role: 'viewer', unrestrictedScope: false }, 'u-9', [])).toEqual({ allowed: true });
+    expect(leaveVerdict({ role: 'root', unrestrictedScope: true }, 'u-1', [])).toEqual({ allowed: false, reason: 'unknown' });
+  });
+  it('denies an unknown role everything the component offers', () => {
+    const root = { role: 'root', unrestrictedScope: true };
+    expect([canViewCompany(root), canEditCompany(root), canExport(root), canLeave(root)]).toEqual([false, false, false, false]);
   });
   it('validates name and zone, parses usage strictly', () => {
     expect(nameProblem(' ')).toBe('empty');

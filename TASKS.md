@@ -9,7 +9,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | 🔍 IN_REVIEW |  |  |
+| T-128 | core checks: cron refuses instants outside the Date range or not finite, typed (found during T-108) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a9a325de45d74615e): core 1125/1125, lint, typecheck, check-diff OK; merged |  |
 | T-129 | core rbac: API tokens follow the action transition table (found during T-108) | backend | T-108 | 🟡 IN_PROGRESS |  |  |
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⬜ TODO |  |  |
@@ -42,19 +42,21 @@
 | T-116 | core/incidents: manual restart of a finished escalation plan (planBase), after T-013 step 2 | backend | T-013 | ⚙️ CONFIGURED | merged; on main core 1112 tests green, typecheck clean |  |
 | T-117 | Web company X2 and audit log X3; leave the company (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a72edee34a7e63855, 050c921): lint, typecheck, 40/40 tests; merged c32d112 |  |
 | T-118 | Web team: review round 2 minors (found during the T-065 review) | frontend | T-065 | ⚙️ CONFIGURED | review round 2 ACCEPT (a12ab131ad99eac88, b00758b): team 71/71, lint, typecheck, check-diff OK; merged; the team item of T-133 done here |  |
-| T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | 🟡 IN_PROGRESS |  |  |
+| T-119 | UI kit: light theme contrast of ghost and primary buttons, outline tag and card kicker; axe region on narrow layouts (found by the T-057 live check) | frontend | T-026 | 🔍 IN_REVIEW |  |  |
 | T-123 | Web incidents: review round 2 nits (found during the T-057 review) | frontend | T-057 | ⚙️ CONFIGURED | n |  |
 | T-124 | Contracts: escalation policy repeat_pause_min (Q-19) and version, policy snapshot ids, onNobody notify_admins in core (found during T-063) | backend | T-063, T-013 | ⬜ TODO |  |  |
 | T-125 | Web: desktop notifications fed by the incident stream, tab counter; one QR renderer in the kit (found during the T-066 review) | frontend | T-066, T-036 | ⬜ TODO |  |  |
 | T-126 | Web services: review round 2 minors (found during the T-039 review) | frontend | T-039 | ⚙️ CONFIGURED | n |  |
-| T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | 🔍 IN_REVIEW |  |  |
-| T-132 | Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review) | frontend | T-115 | 🟡 IN_PROGRESS |  |  |
-| T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | ⬜ TODO |  |  |
-| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | 🟡 IN_PROGRESS |  |  |
+| T-127 | Web overview: review round 2 minors (found during the T-038 review) | frontend | T-038 | ⚙️ CONFIGURED | review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged |  |
+| T-132 | Web: drop cached queries of an archived environment in the App snapshot effect; T-115 review minors (found during the T-115 review) | frontend | T-115 | 🔍 IN_REVIEW |  |  |
+| T-133 | Web: timing flakes under full-suite load (found during the T-115 and T-117 reviews) | frontend | T-115 | 🟡 IN_PROGRESS |  |  |
+| T-134 | core slo: move the Intl.DateTimeFormat of slo/day.ts into src/time and drop the lint exemption (found during T-109) | backend | T-109 | 🔍 IN_REVIEW |  |  |
 | T-135 | Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review) | frontend | T-081 | ⬜ TODO |  |  |
 | T-136 | iOS: wire widgets, watch and iPad of T-104 into project.yml and Core (found during T-104) | mobile | T-104, T-102 | ⬜ TODO |  |  |
 | T-137 | Web incident page: link to the postmortem N3 (found during T-083) | frontend | T-083 | ⬜ TODO |  |  |
 | T-138 | Web: main is red after the T-115, T-117 and T-081 merges (audit, company, deploys, states tests) | frontend | T-115, T-117 | 🟡 IN_PROGRESS |  |  |
+| T-139 | core heartbeat: integer instants in evaluateHeartbeat and validateHeartbeatConfig; stale cron test comment (found during the T-128 review) | backend | T-128 | 🟡 IN_PROGRESS |  |  |
+| T-140 | Web shell: the narrow bottom actions slot is a landmark (axe region at 390px, found during T-119) | frontend | T-119 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

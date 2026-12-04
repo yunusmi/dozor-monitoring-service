@@ -133,6 +133,8 @@
 | T-217 | Agent protocol follow-ups (found during T-070): contracts invariant test that every ServerToAgent key is an identifier (<= 64 chars, <= 64 keys per object); document the agent name resolution differe… | backend | T-070 | ⬜ TODO |  |  |
 | T-218 | Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test | backend | T-070 | ⬜ TODO |  |  |
 | T-219 | Escalation to notifier contract (found during T-051 review round 2): the escalation_invalid admins page written by T-051 (source incident, audience admins, reason escalation_invalid) is rejected by T… | backend | T-051, T-052 | ⬜ TODO |  |  |
+| T-220 | Engine enqueues the round_invalid admins page (found during T-052): incidents/engine.ts writes the round_invalid notify row the notifier already plans (roundInvalidPayload, planAdminPage) | backend | T-052, T-191 | ⬜ TODO |  |  |
+| T-221 | Notifier started by the worker (found during T-052): worker.ts and config.ts build the relay, consumers, email and webhook senders; SMTP config, Message-ID domain, webhook schemes/ports/deny list, No… | backend | T-052, T-191, T-210 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -179,7 +181,7 @@
 |---|---|---|---|---|---|---|
 | T-050 | Incident engine: results to incidents in one transaction with outbox | backend | T-012, T-035, T-016 | ⚙️ CONFIGURED | merged; worker unit 175/175 after merging main (with T-171), typecheck 0, lint 0; full worker integration on t050 6 files 37/37; check-diff OK 15 files |  |
 | T-051 | Escalation timers and on-call resolver | backend | T-013, T-050 | ⚙️ CONFIGURED | after merging main: worker 296/296, tc and lint clean, escalation integration 15/15 on slot t051, check-diff OK 13 files; DECISIONS row with interim values |  |
-| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🟡 IN_PROGRESS |  |  |
+| T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | 🔍 IN_REVIEW |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
 | T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | 🟡 IN_PROGRESS |  |  |

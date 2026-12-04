@@ -2155,7 +2155,7 @@
         "apps/worker/src/notifier/email/**",
         "apps/worker/src/notifier/webhook/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no duplicates with two instances",
         "expiry without sending",
@@ -2433,7 +2433,8 @@
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-066 (built against a fake) work against the real endpoints",
         "saving a channel hmac_secret reference calls webhookSecretProblem; the secrets module usage.ts webhookUses reads the channels table (T-033)",
-        "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)"
+        "alert rules PUT (rules.manage, environments reach): canChange over the union of env_ids before and after, all for a rule without env_ids (T-144 review)",
+        "templates are saved through normaliseTemplate (apps/worker notifier core, T-052): CRLF/CR become LF on save"
       ],
       "evidence": [],
       "review": null,
@@ -7157,9 +7158,9 @@
         "integration test"
       ],
       "evidence": [],
-      "review": "round 1 (sonnet): CHANGES_REQUESTED - M1 SSL auto-check on update judged without the company lock and on severity-only edits; m2 services changes and domain removal bypass the limits (T-213); m3 reachChanged by JSON string; m4 company lock before authorization; m5 test gaps",
+      "review": "round 1 (sonnet): CHANGES_REQUESTED - M1 SSL auto-check on update without lock; m2 services (T-213); m3 JSON compare; m4 lock before authz; m5 tests. round 2 (opus): CHANGES_REQUESTED - I1 scan cap fails open when loaded rows are filtered (excluded/agent-only) before the overflow test; m2 README line 44 contradicts the reach rule; m3 checks without a loaded service skipped instead of counted. M1, m3, m4 fixes confirmed; no lock cycle.",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T20:38:16.472Z"
     },
@@ -7733,6 +7734,69 @@
         "MAX_HELD bound commented or lowered (T-051 review 2 m2)",
         "the ack race test comment matches what it proves (m3)",
         "must land before qa-live"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-220",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Engine enqueues the round_invalid admins page (found during T-052): incidents/engine.ts writes the round_invalid notify row the notifier already plans (roundInvalidPayload, planAdminPage)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-052",
+        "T-191"
+      ],
+      "owns": [
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/integration/round-invalid.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an invalid round pages the environment admins once through the real notifier (integration test)",
+        "no page for a round that is only blind"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-221",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Notifier started by the worker (found during T-052): worker.ts and config.ts build the relay, consumers, email and webhook senders; SMTP config, Message-ID domain, webhook schemes/ports/deny list, NotifierPolicy interim values; index for the fan-out children lookup (payload->>'parent')",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-052",
+        "T-191",
+        "T-210"
+      ],
+      "owns": [
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/.env.example",
+        "apps/worker/README.md",
+        "packages/database/migrations/0003-2*"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a built worker relays and delivers a notify row end to end on the dev stand",
+        "config refuses a missing SMTP host only when email channels exist",
+        "interim NotifierPolicy values (Q-21, Q-30, withoutRule, recoveryPeople) in one params file and DECISIONS",
+        "the children lookup uses an index (EXPLAIN in the PR)",
+        "shutdown order relay -> consumers -> broker"
       ],
       "evidence": [],
       "review": null,

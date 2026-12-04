@@ -11,7 +11,7 @@ import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useSession
 import { CreateDialog, type ServicesLoad } from './Dialogs';
 import { Editor } from './Editor';
 import { Preview, type PreviewLoad } from './Preview';
-import { changedElsewhere, draftFromPage, isDirty, rebaseDraft, type Draft } from './draft';
+import { changedElsewhere, conflictFields, draftFromPage, isDirty, rebaseDraft, type ConflictField, type Draft } from './draft';
 import { messages } from './messages';
 import { createHttpStatusPagesSource, type PageRow, type StatusPagesSource } from './source';
 import './status.css';
@@ -37,7 +37,7 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
   // `base` is the saved page the draft was made from: the patch is computed against it, never against a newer page the draft has not seen
   const [base, setBase] = useState<PageRow>(page);
   const [draft, setDraft] = useState<Draft>(() => draftFromPage(page));
-  const [elsewhere, setElsewhere] = useState(false);
+  const [elsewhere, setElsewhere] = useState<readonly ConflictField[] | null>(null);
   const latest = useRef({ base, draft });
   latest.current = { base, draft };
 
@@ -55,7 +55,7 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
   const saved = useCallback((row: PageRow) => {
     setBase(row);
     setDraft(draftFromPage(row));
-    setElsewhere(false);
+    setElsewhere(null);
     void client.invalidateQueries({ queryKey: previewKey });
     onSaved(row);
   // previewKey is rebuilt every render from the same values
@@ -67,10 +67,11 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
   useEffect(() => {
     const { base: before, draft: mine } = latest.current;
     if (JSON.stringify(before) === JSON.stringify(page)) return;
-    const dirty = isDirty(mine, before);
-    setDraft(rebaseDraft(mine, before, page));
+    // the updater form: a keystroke typed since the last render is not lost; the banner is decided on the latest rendered draft
+    setDraft((cur) => rebaseDraft(cur, before, page));
     setBase(page);
-    if (dirty && changedElsewhere(before, page)) setElsewhere(true);
+    // a banner only when something is still unpublished after the merge (a save that was applied although its answer was lost leaves none)
+    if (changedElsewhere(before, page) && isDirty(rebaseDraft(mine, before, page), page)) setElsewhere(conflictFields(mine, before, page));
   }, [page]);
 
   return (
@@ -83,7 +84,8 @@ function PageBody({ source, page, onSaved, onStale, onVerified, onDirtyChange }:
         canEdit={canEdit}
         canDomain={canDomain}
         services={servicesLoad}
-        elsewhere={elsewhere ? { reload: () => { setDraft(draftFromPage(page)); setBase(page); setElsewhere(false); }, keep: () => { setElsewhere(false); } } : null}
+        elsewhere={elsewhere === null ? null : { conflicts: elsewhere, reload: () => { setDraft(draftFromPage(page)); setBase(page); setElsewhere(null); }, keep: () => { setElsewhere(null); } }}
+        onDiscard={() => { setDraft(draftFromPage(base)); setElsewhere(null); }}
         onDirtyChange={onDirtyChange}
         onSaved={saved}
         onStale={onStale}

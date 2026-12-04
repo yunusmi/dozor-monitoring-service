@@ -15,6 +15,8 @@ export interface FakeOptions {
   delayMs?: number;
   /** An error for the call of the named action ("list", "create", "update", "verify", "services", "preview"); null = work. */
   fail?: (action: string) => Error | null;
+  /** An error AFTER the action was applied: the answer is lost, the change is saved. */
+  failAfter?: (action: string) => Error | null;
   preview?: PreviewFeed;
   services?: readonly ServiceOption[];
   /** Domains already verified by other companies: verifying the same one is a conflict. */
@@ -67,7 +69,8 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
             const prior = old.components.find((o) => o.name === c.name);
             return { id: prior?.id ?? `cmp-${String(next++)}-${String(i)}`, name: c.name, serviceIds: [...c.serviceIds] };
           });
-      return put({
+      const late = options.failAfter?.('update') ?? null;
+      const applied = put({
         ...old,
         name: patch.name ?? old.name,
         slug: patch.slug ?? old.slug,
@@ -76,6 +79,8 @@ export function createFakeStatusPages(initial: readonly PageRow[], options: Fake
         options: patch.options ?? old.options,
         components,
       });
+      if (late !== null) throw late;
+      return applied;
     },
     async verifyDomain(id): Promise<VerifyOutcome> {
       await enter('verify');

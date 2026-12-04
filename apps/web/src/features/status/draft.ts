@@ -125,3 +125,19 @@ export function rebaseDraft(draft: Draft, before: PageRow, after: PageRow): Draf
     },
   };
 }
+
+export type ConflictField = 'name' | 'slug' | 'domain' | 'components' | 'options';
+
+/** Fields the person edited AND somebody else changed to a different value: the edit wins, and the person is told which ones. */
+export function conflictFields(draft: Draft, before: PageRow, after: PageRow): ConflictField[] {
+  const was = draftFromPage(before);
+  const now = draftFromPage(after);
+  const clash = (mine: unknown, old: unknown, fresh: unknown): boolean => !sameJson(mine, old) && !sameJson(old, fresh) && !sameJson(mine, fresh);
+  const out: ConflictField[] = [];
+  if (clash(draft.name, was.name, now.name)) out.push('name');
+  if (clash(draft.slug, was.slug, now.slug)) out.push('slug');
+  if (clash(draft.domain, was.domain, now.domain)) out.push('domain');
+  if (clash(draft.components, was.components, now.components)) out.push('components');
+  if (clash(draft.toggles, was.toggles, now.toggles)) out.push('options');
+  return out;
+}

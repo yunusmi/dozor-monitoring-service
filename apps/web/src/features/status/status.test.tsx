@@ -370,6 +370,31 @@ describe('P1 lost update and leaving', () => {
     expect(source.lastPatch()).toEqual({ name: 'Мой заголовок' });
   });
 
+  it('both sides change the same field: the banner names it, the edit stays, and "keep my edits" publishes it', async () => {
+    const { source, app } = await open();
+    type(await nameInput(), 'Мой заголовок');
+    source.external(PAGE.id, (r) => ({ ...r, name: 'Чужой' }));
+    await refetch(app);
+    await screen.findByText(/Изменено и у вас, и в другом месте: название\./);
+    expect((await nameInput()).value).toBe('Мой заголовок');
+    click(screen.getByRole('button', { name: 'Оставить мои правки' }));
+    expect(screen.queryByText('Страница изменена в другом месте')).toBeNull();
+    click(screen.getByRole('button', { name: 'Опубликовать' }));
+    await screen.findByText('Статус-страница опубликована.');
+    expect(source.lastPatch()).toEqual({ name: 'Мой заголовок' });
+  });
+
+  it('a save that was applied but whose answer was lost raises no false banner', async () => {
+    const { source } = await open(SAMPLE_PAGES, OWNER, { failAfter: (a) => (a === 'update' ? new ApiError({ code: 'unknown_code', status: 503, message: 'x' }) : null) });
+    type(await nameInput(), 'Другое');
+    click(screen.getByRole('button', { name: 'Опубликовать' }));
+    await screen.findByText(/возможно, изменения уже сохранены/);
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'list').length).toBeGreaterThan(1); });
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Опубликовать' }).disabled).toBe(true); });
+    expect(screen.queryByText('Страница изменена в другом месте')).toBeNull();
+    expect((await nameInput()).value).toBe('Другое');
+  });
+
   it('"load the latest version" drops the edits', async () => {
     const { source, app } = await open();
     type(await nameInput(), 'Мой заголовок');

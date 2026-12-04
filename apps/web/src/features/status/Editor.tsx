@@ -12,7 +12,7 @@ import { isApiError } from '../../app/public';
 import { ServicesDialog, type ServicesLoad } from './Dialogs';
 import { DomainPanel } from './DomainPanel';
 import { domainState } from './domain';
-import { isDirty, isValid, move, patchOf, validate, type Draft, type DraftComponent } from './draft';
+import { isDirty, isValid, move, patchOf, validate, type ConflictField, type Draft, type DraftComponent } from './draft';
 import { messages } from './messages';
 import type { OptionToggles, PageRow, StatusPagesSource } from './source';
 import { MAX_COMPONENTS } from '@dozor/contracts/status-pages';
@@ -38,9 +38,11 @@ const TOGGLE_ROWS: readonly { key: keyof OptionToggles; label: 'optAuto' | 'optT
   { key: 'showResponseTime', label: 'optResponse' },
 ];
 
+const CONFLICT_LABEL = { name: 'conflictName', slug: 'conflictSlug', domain: 'conflictDomain', components: 'conflictComponents', options: 'conflictOptions' } as const;
+
 let localKey = 0;
 
-export function Editor({ source, page, draft, setDraft, canEdit, canDomain, services, elsewhere, onDirtyChange, onSaved, onStale, onVerified }: {
+export function Editor({ source, page, draft, setDraft, canEdit, canDomain, services, elsewhere, onDiscard, onDirtyChange, onSaved, onStale, onVerified }: {
   source: StatusPagesSource;
   page: PageRow;
   draft: Draft;
@@ -49,7 +51,8 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
   canDomain: boolean;
   services: ServicesLoad;
   /** The saved page changed while this draft was open: the person chooses (reload the latest, or keep the edits). null: no change. */
-  elsewhere: { reload: () => void; keep: () => void } | null;
+  elsewhere: { conflicts: readonly ConflictField[]; reload: () => void; keep: () => void } | null;
+  onDiscard: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (row: PageRow) => void;
   onStale: () => void;
@@ -141,7 +144,7 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
             </>
           }
         >
-          {t('elsewhereText')}
+          {elsewhere.conflicts.length === 0 ? t('elsewhereText') : t('elsewhereConflict', { fields: elsewhere.conflicts.map((f) => t(CONFLICT_LABEL[f])).join(', ') })}
         </Banner>
       )}
       {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure)} />}
@@ -230,7 +233,7 @@ export function Editor({ source, page, draft, setDraft, canEdit, canDomain, serv
       {canEdit && (
         <div className="status-foot">
           <Button variant="primary" type="submit" loading={saving} disabled={!dirty || blocked !== null} aria-describedby={blocked === null ? undefined : 'status-blocked'}>{t('publish')}</Button>
-          {dirty && !saving && <Button variant="ghost" onClick={() => { setShown(false); setFailure(null); onSaved(page); }}>{t('discard')}</Button>}
+          {dirty && !saving && <Button variant="ghost" onClick={() => { setShown(false); setFailure(null); onDiscard(); }}>{t('discard')}</Button>}
         </div>
       )}
 

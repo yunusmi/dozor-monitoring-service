@@ -3,7 +3,7 @@
   "name": "Dozor roadmap",
   "branch": "main",
   "limits": {
-    "maxConcurrentAgents": 12,
+    "maxConcurrentAgents": 16,
     "retryBudget": 2
   },
   "statuses": [
@@ -2947,7 +2947,7 @@
       "owns": [
         "apps/site/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "adaptive",
         "no pricing",
@@ -2958,8 +2958,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-04T10:27:55.573Z"
     },
     {
       "id": "T-094",

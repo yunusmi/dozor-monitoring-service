@@ -50,10 +50,10 @@ describe('ways of signing in agree with the role', () => {
     const noRole: Endpoint = { ...make(), minRole: null };
     expect(() => checkAuthRoles(noRole)).toThrow(/needs a minRole/);
     expect(() => checkRouteAccess(noRole, null)).toThrow(/needs a minRole/);
-    const accountByToken = make({ minRole: 'user', auth: userOrToken('read') });
+    const accountByToken = make({ minRole: 'user', auth: userOrToken('incidents:read') });
     expect(() => checkAuthRoles(accountByToken)).toThrow(/not for API tokens/);
     expect(() => checkAuthRoles(make({ minRole: 'user' }))).not.toThrow();
-    expect(() => checkAuthRoles(make({ auth: userOrToken('read') }))).not.toThrow();
+    expect(() => checkAuthRoles(make({ auth: userOrToken('incidents:read') }))).not.toThrow();
   });
 });
 

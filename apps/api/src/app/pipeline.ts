@@ -263,7 +263,8 @@ export class RequestPipeline implements NestInterceptor {
 
     let member: Member | null = null;
     const person = personOf(principal);
-    if (tenant !== null && person !== null) {
+    // A new company has no member yet: its creator becomes one in the handler.
+    if (tenant !== null && person !== null && !route.newOrg) {
       const stored = await loadMember(tenant, person, endpoint.method === 'GET' ? 'none' : 'share');
       if (stored === null) throw notFound();
       member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };

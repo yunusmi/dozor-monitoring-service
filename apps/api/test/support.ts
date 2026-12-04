@@ -3,7 +3,7 @@
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Controller, Injectable, type INestApplication, Module } from '@nestjs/common';
-import { defineEndpoint, NONE, OrgRef, PageQuery, Page, text, USER, Uuid } from '@dozor/contracts/common';
+import { defineEndpoint, NONE, OrgRef, PageQuery, Page, PUBLIC, text, USER, Uuid } from '@dozor/contracts/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createAppDatabase, parseDatabaseUrl, uuidv7 } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
@@ -11,7 +11,7 @@ import { z } from 'zod';
 import type { AuthRequest, Authenticator, Principal } from '../src/app/auth.ts';
 import { auditSnapshot } from '../src/app/audit.ts';
 import { createApi } from '../src/app/bootstrap.ts';
-import { Ctx, type RequestContext } from '../src/app/context.ts';
+import { Ctx, Reply, type RequestContext } from '../src/app/context.ts';
 import { ApiError } from '../src/app/errors.ts';
 import { createLogger } from '../src/app/logger.ts';
 import { findMemberByEmail } from '../src/app/members.ts';
@@ -79,8 +79,67 @@ export const accountNote = defineEndpoint({
   summary: 'an account-level mutation',
 });
 
+export const upsertEnv = defineEndpoint({
+  ...NONE,
+  id: 'it.envs.upsert',
+  method: 'POST',
+  path: '/api/v1/it/environments-upsert',
+  auth: USER,
+  minRole: 'admin',
+  body: z.strictObject({ name: text(40, 1), key: z.string().regex(/^[a-z0-9-]{1,40}$/) }),
+  response: z.object({ id: Uuid, run: z.number() }),
+  alsoResponds: [{ status: 200, contentType: 'application/json', schema: z.object({ id: Uuid, run: z.number(), existing: z.literal(true) }), binary: false }],
+  summary: 'create an environment, or answer 200 with the one that has this key',
+});
+export const createEnvByPath = defineEndpoint({
+  ...NONE,
+  id: 'it.orgs.envs.create',
+  method: 'POST',
+  path: '/api/v1/orgs/{org}/it-environments',
+  auth: USER,
+  minRole: 'admin',
+  params: z.strictObject({ org: OrgRef }),
+  body: z.strictObject({ name: text(40, 1), key: z.string().regex(/^[a-z0-9-]{1,40}$/) }),
+  response: z.object({ id: Uuid, run: z.number() }),
+  summary: 'create an environment, the company named by the path',
+});
+export const accountSecret = defineEndpoint({
+  ...NONE,
+  id: 'it.secret',
+  method: 'POST',
+  path: '/api/v1/it/secret',
+  auth: USER,
+  minRole: 'user',
+  storeResponse: false,
+  body: z.strictObject({ label: text(40, 1) }),
+  response: z.object({ secret: z.string() }),
+  summary: 'a one-time secret: the answer is never stored',
+});
+export const createOrg = defineEndpoint({
+  ...NONE,
+  id: 'it.orgs.create',
+  method: 'POST',
+  path: '/api/v1/it/orgs',
+  auth: USER,
+  minRole: 'user',
+  body: z.strictObject({ name: text(40, 1) }),
+  response: z.object({ id: Uuid, slug: z.string(), run: z.number() }),
+  summary: 'create a company',
+});
+export const signUp = defineEndpoint({
+  ...NONE,
+  id: 'it.signup',
+  method: 'POST',
+  path: '/api/v1/it/signup',
+  auth: PUBLIC,
+  idempotent: false,
+  body: z.strictObject({ userId: Uuid, email: z.email(), skipAudit: z.boolean().optional(), offContract: z.boolean().optional() }),
+  response: z.object({ id: Uuid }),
+  summary: 'a public route that writes through a request-owned scope',
+});
+
 /** How often each handler really ran (a replay of an Idempotency-Key does not run it). */
-export const runs = { createEnv: 0, note: 0 };
+export const runs = { createEnv: 0, note: 0, secret: 0, org: 0 };
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -124,13 +183,77 @@ class ItController {
     if (tenant === null) throw new Error('no tenant');
     const page = keysetQuery(decodeCursor(ctx.query.cursor), ctx.query.limit);
     const rows = await tenant.models.AuditLog.findAll({
-      where: { ...page.where },
+      // A filter with its own Op.or beside the page condition (they are combined with Op.and, never spread).
+      where: page.where({ [Symbol.for('or')]: [{ action: 'later' }, { action: { [Symbol.for('startsWith')]: 'same.' } }] }),
       order: page.order,
       limit: page.limit,
       attributes: ['id', 'action', 'at'],
       transaction: tenant.transaction,
     });
     return toPage(rows, ctx.query.limit, (row) => ({ at: row.at, id: row.id }), (row) => ({ id: row.id, action: row.action }));
+  }
+
+  @Route(upsertEnv, { action: 'environments.create' })
+  async upsert(@Ctx() ctx: RequestContext<typeof upsertEnv>): Promise<unknown> {
+    const tenant = ctx.tenant;
+    if (tenant === null) throw new Error('no tenant');
+    runs.createEnv += 1;
+    const found = await tenant.models.Environment.findOne({ where: { key: ctx.body.key }, attributes: ['id'], transaction: tenant.transaction });
+    if (found !== null) {
+      await ctx.audit.record({ objectType: 'environment', objectId: found.id, envId: found.id, after: { seen: true } });
+      return new Reply(200, { id: found.id, run: runs.createEnv, existing: true });
+    }
+    const row = await tenant.models.Environment.create(
+      { orgId: tenant.orgId, name: ctx.body.name, key: ctx.body.key, oncallEnabled: false },
+      { transaction: tenant.transaction },
+    );
+    await ctx.audit.record({ objectType: 'environment', objectId: row.id, envId: row.id, after: auditSnapshot(row, ['id', 'name', 'key']) });
+    return { id: row.id, run: runs.createEnv };
+  }
+
+  @Route(createEnvByPath, { action: 'environments.create' })
+  async createByPath(@Ctx() ctx: RequestContext<typeof createEnvByPath>): Promise<unknown> {
+    const tenant = ctx.tenant;
+    if (tenant === null) throw new Error('no tenant');
+    runs.createEnv += 1;
+    const row = await tenant.models.Environment.create(
+      { orgId: tenant.orgId, name: ctx.body.name, key: ctx.body.key, oncallEnabled: false },
+      { transaction: tenant.transaction },
+    );
+    await ctx.audit.record({ objectType: 'environment', objectId: row.id, envId: row.id, after: auditSnapshot(row, ['id', 'name', 'key']) });
+    return { id: row.id, run: runs.createEnv };
+  }
+
+  @Route(accountSecret, { action: null })
+  async secret(@Ctx() ctx: RequestContext<typeof accountSecret>): Promise<unknown> {
+    runs.secret += 1;
+    await ctx.audit.record({ objectType: 'secret', after: { label: ctx.body.label } });
+    return { secret: randomBytes(16).toString('hex') };
+  }
+
+  @Route(createOrg, { action: null, newOrg: true })
+  async createOrg(@Ctx() ctx: RequestContext<typeof createOrg>): Promise<unknown> {
+    const tenant = ctx.tenant;
+    if (tenant === null || ctx.principal.kind !== 'user') throw new Error('no tenant');
+    runs.org += 1;
+    const slug = `new-${randomUUID().slice(0, 8)}`;
+    const { models, transaction, orgId } = tenant;
+    await models.Org.create({ id: orgId, name: ctx.body.name, slug, region: 'eu', timezone: 'Europe/Berlin' }, { transaction });
+    await models.Membership.create({ orgId, userId: ctx.principal.userId, role: 'owner', scopeKind: 'all', envScope: [] }, { transaction });
+    await ctx.audit.record({ objectType: 'org', objectId: orgId, after: { name: ctx.body.name, slug } });
+    return { id: orgId, slug, run: runs.org };
+  }
+
+  @Route(signUp, { action: null })
+  async signUp(@Ctx() ctx: RequestContext<typeof signUp>): Promise<unknown> {
+    const scopes = ctx.scopes;
+    if (scopes === null) throw new Error('a public route has request-owned scopes');
+    const { userId, email } = ctx.body;
+    await scopes.user(userId, async (scope) => {
+      await scope.models.User.create({ id: userId, email, locale: 'ru', timezone: 'Europe/Moscow', name: 'Signed Up' }, { transaction: scope.transaction });
+      if (ctx.body.skipAudit !== true) await ctx.audit.recordIn(scope, { objectType: 'user', objectId: userId, after: { email: 'redacted' } });
+    });
+    return ctx.body.offContract === true ? { id: 'not-a-uuid' } : { id: userId };
   }
 
   @Route(lookupMember, { action: 'members.manage' })

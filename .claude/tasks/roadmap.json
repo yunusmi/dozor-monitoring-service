@@ -1772,7 +1772,7 @@
       "owns": [
         "apps/web/src/features/auth/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "screens match mockups in both themes",
         "validation of README",
@@ -1784,7 +1784,8 @@
       "evidence": [
         "round-2 fixes aaf1ddc; round 3 review requested",
         "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome",
-        "fixing round 3 findings"
+        "fixing round 3 findings",
+        "review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp placeholder of environments (pre-existing, T-163); check-diff OK 23 files; qa-live deferred to the final pass"
       ],
       "review": null,
       "blockers": [],
@@ -5798,7 +5799,8 @@
         "T-136"
       ],
       "owns": [
-        "apps/ios/Core/App/**"
+        "apps/ios/Core/App/**",
+        "apps/ios/Tests/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -5837,6 +5839,31 @@
         "no local descriptors left",
         "web/mobile fakes still match",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-163",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/environments/messages.ts",
+        "apps/web/src/features/environments/CopyDialog.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "dist grep for padelapp finds nothing",
+        "RU/EN placeholders updated",
+        "tests pass"
       ],
       "evidence": [],
       "review": null,

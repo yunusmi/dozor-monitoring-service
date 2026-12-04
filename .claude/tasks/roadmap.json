@@ -7947,7 +7947,7 @@
       "owns": [
         "packages/database/src/client/integration/migrations.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the step test compares a normalised dump (hash or diff) per step",
         "a column-only migration passes without an artificial catalog change",
@@ -8557,7 +8557,15 @@
         "apps/worker/src/notifier/core/load.ts",
         "apps/worker/src/escalation/timer.ts",
         "apps/worker/src/escalation/timer.test.ts",
-        "apps/worker/src/incidents/notifications.test.ts"
+        "apps/worker/src/incidents/notifications.test.ts",
+        "apps/worker/src/notifier/core/payload.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/webhook/webhook.ts",
+        "apps/worker/src/notifier/webhook/webhook.test.ts",
+        "apps/worker/src/escalation/escalator.ts",
+        "apps/worker/src/escalation/escalator.test.ts",
+        "apps/worker/src/incidents/notifications.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

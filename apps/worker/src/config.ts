@@ -10,7 +10,7 @@
 //   ENCRYPTION_KEY       the keyring of the API (packages/crypto keyring): the check runner decrypts the secrets a check references.
 //                        Required when WORKER_LOCATIONS is set; checked whenever it is set (a typo never waits for the first run).
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
-import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
+import { KeyringError, parseKeyring } from '@dozor/crypto/keyring';
 import { type DatabaseOptions, DatabaseConfigError, parseDatabaseUrl } from '@dozor/database/client';
 import { type CloudLocation, isCloudLocation } from './schedule/slots.ts';
 
@@ -26,8 +26,6 @@ export interface WorkerConfig {
   readonly locations: readonly CloudLocation[];
   readonly scheduler: boolean;
   readonly prefetch: number;
-  /** Null only for a worker without locations that has no ENCRYPTION_KEY (it decrypts nothing). */
-  readonly keyring: Keyring | null;
 }
 
 /** Hosts of this machine: the only ones reached without TLS. */
@@ -84,13 +82,17 @@ function integer(name: string, value: string | undefined, fallback: number, min:
   return Number(value);
 }
 
-function keyring(value: string | undefined, required: boolean): Keyring | null {
+/**
+ * Validates ENCRYPTION_KEY only: the keyring is not kept in the configuration, the check runner parses it itself (runner/index.ts
+ * checkRunner, outside src/config.ts). Checking it here first gives the typed ConfigError before anything connects.
+ */
+function checkKeyring(value: string | undefined, required: boolean): void {
   if (value === undefined || value.trim() === '') {
     if (required) throw new ConfigError('ENCRYPTION_KEY: missing (required with WORKER_LOCATIONS)');
-    return null;
+    return;
   }
   try {
-    return parseKeyring(value);
+    parseKeyring(value);
   } catch (error) {
     // KeyringError carries a code and the position of the entry, never a part of the key.
     if (error instanceof KeyringError) throw new ConfigError(`ENCRYPTION_KEY: ${error.code}${error.entry === null ? '' : ` in entry ${error.entry}`}`);
@@ -100,7 +102,7 @@ function keyring(value: string | undefined, required: boolean): Keyring | null {
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
   const runs = locations(env['WORKER_LOCATIONS']);
-  return {
+  const config: WorkerConfig = {
     appDatabase: database('DATABASE_URL', env['DATABASE_URL'], 'dozor-worker'),
     systemDatabase: database('DATABASE_SYSTEM_URL', env['DATABASE_SYSTEM_URL'], 'dozor-scheduler'),
     // The first protocol is the plain one, allowed only for this machine.
@@ -109,6 +111,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     locations: runs,
     scheduler: flag('WORKER_SCHEDULER', env['WORKER_SCHEDULER'], true),
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
-    keyring: keyring(env['ENCRYPTION_KEY'], runs.length > 0),
   };
+  checkKeyring(env['ENCRYPTION_KEY'], runs.length > 0);
+  return config;
 }

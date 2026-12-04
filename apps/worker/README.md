@@ -53,10 +53,12 @@ runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_
 - **Reconnect** (`src/amqp/broker.ts`): backoff with jitter, topology, publisher channel and consumers come back on every reconnect.
 - **Heartbeat sweep** (`src/checks/heartbeat/sweep.ts`, T-171): starts and stops with the scheduler (`WORKER_SCHEDULER=on`), in the
   same process; it writes heartbeat results (location `heartbeat`, `round_at` = the fire instant, one row per enabled environment)
-  and gives each to the incident engine (`afterResult`, oldest round first) in the same transaction, under the due row lock, with
-  the conflict retry of the result writer; an engine error that repeats drops that evaluation (`incident.engine_gave_up`).
-  A stop waits for its tick in progress (bounded only by the hard limit of the shutdown; a check claimed and not evaluated is due
-  again after its 60 s lease).
+  and gives each result that judges the job (ok, fail) to the incident engine (`afterResult`, oldest round first) in the same
+  transaction, under the due row lock, with the conflict retry of the result writer; an engine error that repeats drops that
+  evaluation (`incident.engine_gave_up`). no_data results (configuration problems, a failed evaluation) are results only: written
+  on the evaluation grid at the current time, a round there would move the engine's cursor past fires not judged yet. They never
+  block a fire's own ok/fail at the same instant (only a judged row refuses a judged write). A stop leaves the tick after the group
+  of checks in progress (at most `concurrency`, 8); a check claimed and not evaluated is due again after its 60 s lease.
 - **Runs in flight** (T-171 review N1): the consumer's prefetch per location is capped at `threads / locations`, where `threads` is the
   pool of the check runner (`poolSize` in `src/runner/index.ts`: memory budget, at most `WORKER_PREFETCH x locations`, at most 256).
   So the unacknowledged runs of all locations never ask for more threads than the pool has, and a run never waits for a thread

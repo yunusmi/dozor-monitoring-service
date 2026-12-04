@@ -8,10 +8,18 @@
 //     fire, at the latest the check's interval).
 // Every check is evaluated on its own: a throw of one is caught, logged and written as a no_data result of that check (in a scope of
 // its own), the others go on. Clock: the database's (signals are stamped by it).
-// Incidents (T-191): every result written is given to the incident engine (afterResult, per environment, oldest round first) in the
-// SAME transaction, under the due row lock, like the result writer of cloud runs (src/results/writer.ts). A conflict of the engine
-// rolls the evaluation back and runs it again (incidents/conflict.ts); an engine error that repeats drops the evaluation's results
-// as well and is logged as incident.engine_gave_up (the lease makes the check due again).
+// Incidents (T-191): every result that JUDGES the job (ok or fail of decideHeartbeat: a fire, or a /fail with no fire to blame) is
+// given to the incident engine (afterResult, per environment, oldest round first) in the SAME transaction, under the due row lock,
+// like the result writer of cloud runs (src/results/writer.ts). A conflict of the engine rolls the evaluation back and runs it again
+// (incidents/conflict.ts); an engine error that repeats drops the evaluation's results as well and is logged as
+// incident.engine_gave_up (the lease makes the check due again).
+// no_data results (configuration problems, a failed evaluation) are results only, never given to the engine: they are written on the
+// evaluation grid at the current time, and a round there would move the engine's cursor past fires not judged yet, whose missed
+// result would then get no round (a database blip inside the grace would swallow the missed fire). They also never take a fire's
+// slot: a judged result is refused only by another judged result of the same round (EXISTING_SQL), so a no_data row that happens to
+// sit on a fire instant (the 30 s grid on a whole minute) does not stop that fire's ok or fail; the round then reads both and the
+// judged one wins (core quorum.ts: fail over ok over no_data). round_at stays on the grid, so no_data rows keep their once-per-period
+// de-duplication and the readers of results see the same instants as before.
 import type { AppDatabase, Scope, SystemDatabase } from '@dozor/database/client';
 import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { z } from 'zod';
@@ -99,8 +107,10 @@ const ENVS_SQL = `SELECT e.id FROM checks c JOIN environments e ON e.org_id = c.
          OR NOT EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = c.org_id AND se.service_id = c.service_id))
   ORDER BY e.id`;
 
+// $5: whether a no_data row counts as "already written" (true for a no_data write; a judged write is refused only by a judged row)
 const EXISTING_SQL = `SELECT env_id FROM check_results_of_org
-  WHERE check_id = $1 AND env_id = ANY ($2::uuid[]) AND location = $3 AND round_at = $4 AND time >= $4`;
+  WHERE check_id = $1 AND env_id = ANY ($2::uuid[]) AND location = $3 AND round_at = $4 AND time >= $4
+    AND ($5::boolean OR outcome <> 'no_data')`;
 
 const CLOCK_SQL = "SELECT date_trunc('milliseconds', statement_timestamp()) AS now_at";
 
@@ -135,6 +145,8 @@ export class HeartbeatSweep {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
+  /** Set by stop(), cleared by start(): a tick in progress leaves its batch loop (claimed rows not evaluated are due after the lease). */
+  #stopRequested = false;
 
   constructor(options: HeartbeatSweepOptions) {
     this.#o = options;
@@ -146,6 +158,7 @@ export class HeartbeatSweep {
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
+    this.#stopRequested = false;
     const loop = (): void => {
       if (this.#stopped) return;
       this.#running = this.tick()
@@ -160,6 +173,7 @@ export class HeartbeatSweep {
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#stopRequested = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     await this.#running;
@@ -176,11 +190,13 @@ export class HeartbeatSweep {
     let claimed = 0;
     let written = 0;
     let failed = 0;
-    for (let batch = 0; batch < (this.#o.maxBatchesPerTick ?? 20); batch += 1) {
+    // A stop leaves between batches and between groups of `concurrency` checks: the shutdown waits for one group at most, not for
+    // maxBatchesPerTick x batchSize checks.
+    for (let batch = 0; batch < (this.#o.maxBatchesPerTick ?? 20) && !this.#stopRequested; batch += 1) {
       const checks = await this.claim(batchSize);
       claimed += checks.length;
       const concurrency = Math.max(1, this.#o.concurrency ?? 8);
-      for (let i = 0; i < checks.length; i += concurrency) {
+      for (let i = 0; i < checks.length && !this.#stopRequested; i += concurrency) {
         const outcomes = await Promise.all(checks.slice(i, i + concurrency).map((check) => this.evaluate(check)));
         for (const outcome of outcomes) {
           if (outcome === 'failed') failed += 1;
@@ -255,6 +271,8 @@ export class HeartbeatSweep {
 
   async #evaluate(scope: Scope<unknown>, check: ClaimedCheck, engine: { failed: boolean }): Promise<number> {
     const { query } = scope;
+    // every attempt starts clean: a conflict of an earlier attempt is not an engine failure of this one
+    engine.failed = false;
     // the check was deleted: its due row went with it
     if ((await query(LOCK_SQL, [check.orgId, check.checkId])).length === 0) return 0;
     const [row] = await query(SNAPSHOT_SQL, [check.orgId, check.checkId]);
@@ -278,14 +296,15 @@ export class HeartbeatSweep {
     // oldest round first: the engine never creates a round older than the newest one it decided
     for (const write of [...decision.writes].sort((a, b) => a.roundAt - b.roundAt)) {
       const envIds = await writeOnce(query, check, write.roundAt, write.result, snapshot.nowMs);
-      await this.#toEngine(scope, check, write.roundAt, envIds, snapshot.nowMs, engine);
+      // only a judgement of the job goes to the engine (see the top of the file)
+      if (write.result.outcome !== 'no_data') await this.#toEngine(scope, check, write.roundAt, envIds, snapshot.nowMs, engine);
       written += envIds.length;
     }
     await query(MOVE_SQL, [check.orgId, check.checkId, new Date(decision.nextAtMs)]);
     return written;
   }
 
-  /** A check that could not be evaluated says so with a no_data result of the current period. */
+  /** A check that could not be evaluated says so with a no_data result of the current period (a result only, not for the engine). */
   async #reportFailure(check: ClaimedCheck): Promise<void> {
     await this.#inScope(check, async (scope) => {
       const { query } = scope;
@@ -294,15 +313,13 @@ export class HeartbeatSweep {
       const [clock] = await query(CLOCK_SQL);
       const nowMs = z.date().parse(clock?.['now_at']).getTime();
       const period = Math.max(1_000, check.intervalS * 1000);
-      const roundAt = Math.floor(nowMs / period) * period;
-      const envIds = await writeOnce(query, check, roundAt, {
+      await writeOnce(query, check, Math.floor(nowMs / period) * period, {
         outcome: 'no_data',
         latencyMs: null,
         status: null,
         error: 'heartbeat_evaluation_failed',
         payload: { v: 1, kind: 'heartbeat', outcome: 'no_data', judges_target: false, subject: 'agent', code: 'heartbeat_evaluation_failed' },
       }, nowMs);
-      await this.#toEngine(scope, check, roundAt, envIds, nowMs, { failed: false });
     });
   }
 }
@@ -318,7 +335,9 @@ async function writeOnce(
   const envIds = (await query(ENVS_SQL, [check.orgId, check.checkId])).map((row) => String(row['id']));
   if (envIds.length === 0) return [];
   const round = new Date(roundAt);
-  const existing = new Set((await query(EXISTING_SQL, [check.checkId, envIds, HEARTBEAT_LOCATION, round])).map((row) => String(row['env_id'])));
+  const existing = new Set(
+    (await query(EXISTING_SQL, [check.checkId, envIds, HEARTBEAT_LOCATION, round, result.outcome === 'no_data'])).map((row) => String(row['env_id'])),
+  );
   const rows: NewResult[] = envIds
     .filter((envId) => !existing.has(envId))
     .map((envId) => ({

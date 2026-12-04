@@ -17,7 +17,8 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const runner = checkRunner();
   // The threads of the runner's pool, sized by checkRunner() from the same configuration and memory (runner/index.ts): the consumer
-  // never takes more runs at once than there are threads.
+  // never takes more runs at once than there are threads. Computed twice (here and in checkRunner) until the runner exposes its thread
+  // count: T-208.
   const runnerThreads = runner === null ? undefined : poolSize(config.prefetch * config.locations.length, memoryLimitBytes());
   const worker = await startWorker(config, { logger, runner, ...(runnerThreads === undefined ? {} : { runnerThreads }) });
   let stopping = false;

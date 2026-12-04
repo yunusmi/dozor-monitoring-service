@@ -67,6 +67,8 @@ export class IncidentEngine {
   readonly #settleLimit: number;
   /** Checks already reported as having fewer locations than min_locations (once per check and process). */
   readonly #misconfigured = new Set<string>();
+  /** Heartbeat checks already reported as having no valid grace (once per check and process). */
+  readonly #graceless = new Set<string>();
 
   constructor(options: EngineOptions = {}) {
     this.#params = options.params ?? INTERIM_ENGINE_PARAMS;
@@ -102,12 +104,17 @@ export class IncidentEngine {
         // One location, `heartbeat`, written by the heartbeat sweep (round_at = the fire instant), waiting for grace + settle + margin.
         const plan = heartbeatRound(result.roundAt, check.graceMin);
         if (plan === null) {
-          // Without a valid grace no deadline can be set: no round, so the result opens nothing. A person must hear of it.
-          this.#logger.error('incident.heartbeat_round_refused', new Error('the heartbeat grace is missing or invalid'), {
-            orgId: store.orgId,
-            checkId: check.id,
-            envId: result.envId,
-          });
+          // Without a valid grace no deadline can be set: no round, so the result opens nothing. A person must hear of it, once per
+          // check and process. The heartbeat sweep gives the engine only ok/fail, which exist only for a config that parsed with the
+          // same contract, so this path is a defence (a config changed between the evaluation and here, a defect).
+          if (!this.#graceless.has(`${store.orgId}/${check.id}`)) {
+            this.#graceless.add(`${store.orgId}/${check.id}`);
+            this.#logger.error('incident.heartbeat_round_refused', new Error('the heartbeat grace is missing or invalid'), {
+              orgId: store.orgId,
+              checkId: check.id,
+              envId: result.envId,
+            });
+          }
         } else await store.createRound(check.id, result.envId, result.roundAt, plan.deadlineAt, plan.expected);
       } else {
         const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);

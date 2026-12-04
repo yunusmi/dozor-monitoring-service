@@ -75,14 +75,14 @@ describe('ENCRYPTION_KEY', () => {
   });
 
   it('is not needed without locations', () => {
-    expect(loadConfig(base).keyring).toBeNull();
-    expect(loadConfig({ ...base, WORKER_LOCATIONS: '', ENCRYPTION_KEY: '' }).keyring).toBeNull();
-    expect(loadConfig({ ...base, WORKER_LOCATIONS: ' ', ENCRYPTION_KEY: ' ' }).keyring).toBeNull();
+    expect(loadConfig(base).locations).toEqual([]);
+    expect(loadConfig({ ...base, WORKER_LOCATIONS: '', ENCRYPTION_KEY: '' }).locations).toEqual([]);
+    expect(loadConfig({ ...base, WORKER_LOCATIONS: ' ', ENCRYPTION_KEY: ' ' }).locations).toEqual([]);
   });
 
-  it('is parsed when present, with or without locations', () => {
-    expect(loadConfig({ ...base, WORKER_LOCATIONS: 'fra', ENCRYPTION_KEY: KEY }).keyring?.activeKeyId).toBe('k1');
-    expect(loadConfig({ ...base, ENCRYPTION_KEY: KEY }).keyring?.activeKeyId).toBe('k1');
+  it('a valid key is accepted with or without locations', () => {
+    expect(loadConfig({ ...base, WORKER_LOCATIONS: 'fra', ENCRYPTION_KEY: KEY }).locations).toEqual(['fra']);
+    expect(loadConfig({ ...base, ENCRYPTION_KEY: KEY }).locations).toEqual([]);
   });
 
   it('a malformed key stops the start with the keyring code, never a part of the key, even without locations', () => {
@@ -98,7 +98,7 @@ describe('ENCRYPTION_KEY', () => {
     expect(duplicate).not.toContain(material);
   });
 
-  it('a parsed keyring never serialises its key material', () => {
+  it('the configuration does not carry the key (the runner parses it itself)', () => {
     const config = loadConfig({ ...base, WORKER_LOCATIONS: 'fra', ENCRYPTION_KEY: KEY });
     expect(JSON.stringify(config)).not.toContain(KEY.slice('k1:active:'.length));
   });

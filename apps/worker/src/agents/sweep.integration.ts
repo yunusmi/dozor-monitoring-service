@@ -1,0 +1,241 @@
+// The agent offline sweep against the slot database: an agent left "online" by an API process that died is judged offline with one
+// incident per environment and no_data results; the agent row lock and the status read under it make the API and the sweep (or two
+// sweeps) open the incidents once; a fresh or never seen agent is left alone; an agent removed between selection and judgement is skipped.
+// last_seen_at is set relative to the database clock (the sweep's clock), so the cases do not depend on the clock of the test process.
+import { randomBytes } from 'node:crypto';
+import { uuidv7 } from '@dozor/database/client';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../integration/support.ts';
+import { silentLogger } from '../logger.ts';
+import { agentLocation, FIRST_KEY } from './offline.ts';
+import { AgentOfflineSweep } from './sweep.ts';
+
+let app: App;
+let system: System;
+beforeAll(() => {
+  app = appDatabase();
+  system = systemDatabase();
+});
+afterAll(async () => {
+  await app.close();
+  await system.close();
+});
+// Agents of earlier tests (or runs) must not be selected by a tick of this one.
+beforeEach(async () => {
+  await system.system(async ({ query }) => query("UPDATE agents SET status = 'offline' WHERE status = 'online'"));
+});
+
+const sweep = (): AgentOfflineSweep => new AgentOfflineSweep({ app, system, logger: silentLogger });
+
+/** A company whose two checks run on a new agent; the agent serves both environments (the second has its service disabled). */
+async function companyWithAgent(silentS: number | null): Promise<{ c: Company; agentId: string }> {
+  const agentId = uuidv7();
+  // the checks reference the agent (trigger checks_agent_refs), so they are inserted after it
+  const company = await createCompany(app, 0);
+  const c: Company = { ...company, checkIds: [uuidv7(), uuidv7()] };
+  await app.tenant(c.orgId, async ({ query }) => {
+    await query(
+      `INSERT INTO agents (org_id, id, name, token_hash, env_ids, last_seen_at, status)
+       VALUES ($1, $2, 'office', $3, $4::uuid[], CASE WHEN $5::float8 IS NULL THEN NULL ELSE now() - make_interval(secs => $5::float8) END, 'online')`,
+      [c.orgId, agentId, randomBytes(32), [c.envId, c.disabledEnvId], silentS],
+    );
+    for (const checkId of c.checkIds) {
+      await query(
+        `INSERT INTO checks (org_id, id, service_id, kind, config, interval_s, timeout_ms, run_from) VALUES ($1, $2, $3, 'http', $4, 30, 2000, $5)`,
+        [c.orgId, checkId, c.serviceId, JSON.stringify({ method: 'GET', path: '/health' }), [agentLocation(agentId)]],
+      );
+    }
+  });
+  return { c, agentId };
+}
+
+const agentStatus = (c: Company, agentId: string) =>
+  app.tenant(c.orgId, async ({ query }) => (await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2', [c.orgId, agentId]))[0]?.['status']);
+
+const incidentsOf = (c: Company) =>
+  app.tenant(c.orgId, async ({ query }) =>
+    query(
+      `SELECT id, number, kind, env_id, agent_id, severity, status, policy_id, escalation_policy_snapshot->>'policyId' AS copy
+         FROM incidents WHERE org_id = $1 ORDER BY number`,
+      [c.orgId],
+    ),
+  );
+
+const countOf = (c: Company, sql: string) =>
+  app.tenant(c.orgId, async ({ query }) => Number((await query(sql, [c.orgId]))[0]?.['n']));
+
+const noDataOf = (c: Company) =>
+  app.tenant(c.orgId, async ({ query }) =>
+    query("SELECT check_id, env_id, location, round_at, error FROM check_results_of_org WHERE org_id = $1 AND outcome = 'no_data' ORDER BY check_id", [c.orgId]),
+  );
+
+/** The API's markOffline as far as the race is concerned: the agent row locked first, its status re-read, offline, one incident per environment. */
+async function apiMarkOffline(query: (sql: string, values?: readonly unknown[]) => Promise<Record<string, unknown>[]>, c: Company, agentId: string): Promise<void> {
+  const [row] = await query('SELECT status FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [c.orgId, agentId]);
+  if (row?.['status'] !== 'online') return;
+  await query("UPDATE agents SET status = 'offline' WHERE org_id = $1 AND id = $2", [c.orgId, agentId]);
+  for (const envId of [c.envId, c.disabledEnvId]) {
+    await query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [c.orgId]);
+    await query(
+      `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, status, title, started_at, last_alert_at, escalation_policy_snapshot)
+       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'agent_offline', $3, $4, 'warning', 'triggered',
+         'Agent unavailable', now(), now(), '{}'::jsonb)`,
+      [c.orgId, uuidv7(), envId, agentId],
+    );
+  }
+}
+
+describe('AgentOfflineSweep', () => {
+  it('judges an agent left online by a crashed API process: offline, one incident per environment, no_data per check', async () => {
+    const { c, agentId } = await companyWithAgent(80);
+    const s = sweep();
+    expect(await s.tick()).toEqual({ selected: 1, offline: 1, opened: 2, skipped: 0, failed: 0 });
+
+    expect(await agentStatus(c, agentId)).toBe('offline');
+    const incidents = await incidentsOf(c);
+    // in the order of the agent's environments; severity warning and the copy of the admins are the interim answers of Q-94
+    expect(incidents.map((i) => [i['number'], i['kind'], i['env_id'], i['agent_id'], i['severity'], i['status'], i['policy_id'], i['copy']])).toEqual([
+      [1, 'agent_offline', c.envId, agentId, 'warning', 'triggered', null, 'admins'],
+      [2, 'agent_offline', c.disabledEnvId, agentId, 'warning', 'triggered', null, 'admins'],
+    ]);
+    // opened + notified per incident, one step-0 message per incident
+    expect(await countOf(c, 'SELECT count(*)::int AS n FROM incident_events WHERE org_id = $1')).toBe(4);
+    const outbox = await app.tenant(c.orgId, async ({ query }) => query("SELECT payload FROM outbox WHERE org_id = $1 AND kind = 'notify'", [c.orgId]));
+    expect(outbox.map((row) => row['payload'])).toEqual(
+      expect.arrayContaining(
+        incidents.map((i) => ({ v: 1, source: 'incident', incidentId: i['id'], envId: i['env_id'], severity: 'warning', reason: 'opened', audience: 'step0' })),
+      ),
+    );
+    expect(outbox).toHaveLength(2);
+    // only the enabled environment has the checks of the agent
+    expect(await noDataOf(c)).toEqual(
+      [...c.checkIds].sort().map((checkId) => ({ check_id: checkId, env_id: c.envId, location: agentLocation(agentId), round_at: null, error: 'agent_offline' })),
+    );
+
+    // judged once: the next tick does not select it, a direct judgement finds it offline
+    expect(await s.tick()).toEqual({ selected: 0, offline: 0, opened: 0, skipped: 0, failed: 0 });
+    expect(await s.judge({ orgId: c.orgId, id: agentId })).toEqual({ status: 'skipped', reason: 'not_online' });
+    expect(await incidentsOf(c)).toHaveLength(2);
+  });
+
+  it('opens none in an environment whose agent incident is still open', async () => {
+    const { c, agentId } = await companyWithAgent(80);
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, agent_id, severity, status, title, started_at, escalation_policy_snapshot)
+         VALUES ($1, $2, 1, 'agent_offline', $3, $4, 'warning', 'triggered', 'Agent unavailable', now(), '{}'::jsonb)`,
+        [c.orgId, uuidv7(), c.envId, agentId],
+      );
+    });
+    expect(await sweep().tick()).toMatchObject({ selected: 1, offline: 1, opened: 1, failed: 0 });
+    const incidents = await incidentsOf(c);
+    expect(incidents.map((i) => [i['number'], i['env_id']])).toEqual([
+      [1, c.envId],
+      [2, c.disabledEnvId],
+    ]);
+  });
+
+  it('leaves fresh and never seen agents alone, including one the API would judge already (inside the grace)', async () => {
+    const fresh = await companyWithAgent(5);
+    const inGrace = await companyWithAgent(70);
+    const never = await companyWithAgent(null);
+    expect(await sweep().tick()).toEqual({ selected: 0, offline: 0, opened: 0, skipped: 0, failed: 0 });
+    for (const { c, agentId } of [fresh, inGrace, never]) {
+      expect(await agentStatus(c, agentId)).toBe('online');
+      expect(await incidentsOf(c)).toEqual([]);
+      expect(await noDataOf(c)).toEqual([]);
+    }
+    // judged directly (a selection that raced a fresh frame) it is fresh under the lock
+    expect(await sweep().judge({ orgId: fresh.c.orgId, id: fresh.agentId })).toEqual({ status: 'skipped', reason: 'fresh' });
+  });
+
+  it('opens nothing more when the API judges while the sweep waits for the agent row', async () => {
+    const { c, agentId } = await companyWithAgent(80);
+    const s = sweep();
+    const selected = await s.select(FIRST_KEY, 100);
+    expect(selected).toEqual([{ orgId: c.orgId, id: agentId }]);
+    const agent = selected[0];
+    if (agent === undefined) throw new Error('not selected');
+
+    let settled = false;
+    const judging = await app.tenant(c.orgId, async ({ query }) => {
+      await query('SELECT 1 FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [c.orgId, agentId]);
+      const pending = s.judge(agent);
+      const mark = (): void => {
+        settled = true;
+      };
+      void pending.then(mark, mark);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // the sweep is waiting for the lock this API transaction holds
+      expect(settled).toBe(false);
+      await apiMarkOffline(query, c, agentId);
+      return { pending };
+    });
+    expect(await judging.pending).toEqual({ status: 'skipped', reason: 'not_online' });
+
+    const incidents = await incidentsOf(c);
+    expect(incidents.map((i) => i['env_id']).sort()).toEqual([c.envId, c.disabledEnvId].sort());
+    expect(await noDataOf(c)).toEqual([]);
+    expect(await agentStatus(c, agentId)).toBe('offline');
+  });
+
+  it('the API finds nothing to do after the sweep, and two sweeps judging at once open the incidents once', async () => {
+    const { c, agentId } = await companyWithAgent(80);
+    const key = { orgId: c.orgId, id: agentId };
+    const outcomes = await Promise.all([sweep().judge(key), sweep().judge(key)]);
+    expect(outcomes).toEqual(
+      expect.arrayContaining([
+        { status: 'offline', opened: 2, noData: 2 },
+        { status: 'skipped', reason: 'not_online' },
+      ]),
+    );
+    await app.tenant(c.orgId, async ({ query }) => apiMarkOffline(query, c, agentId));
+    expect(await incidentsOf(c)).toHaveLength(2);
+    expect(await noDataOf(c)).toHaveLength(2);
+  });
+
+  it('skips an agent removed between the selection and the judgement', async () => {
+    const { c, agentId } = await companyWithAgent(80);
+    const s = sweep();
+    const [agent] = await s.select(FIRST_KEY, 100);
+    expect(agent).toEqual({ orgId: c.orgId, id: agentId });
+    await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM agents WHERE org_id = $1 AND id = $2', [c.orgId, agentId]));
+    if (agent === undefined) throw new Error('not selected');
+    expect(await s.judge(agent)).toEqual({ status: 'skipped', reason: 'gone' });
+    expect(await incidentsOf(c)).toEqual([]);
+    expect(await noDataOf(c)).toEqual([]);
+  });
+
+  it('walks every page in one tick and goes on after an agent that fails', async () => {
+    // created first, so it is the first key: a transaction stuck on its row makes its judgement time out
+    const stuck = await companyWithAgent(80);
+    const a = await companyWithAgent(80);
+    const b = await companyWithAgent(80);
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked = (): void => undefined;
+    const isLocked = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const holder = app.tenant(stuck.c.orgId, async ({ query }) => {
+      await query('SELECT 1 FROM agents WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [stuck.c.orgId, stuck.agentId]);
+      locked();
+      await released;
+    });
+    await isLocked;
+    const errors: string[] = [];
+    const logger = { ...silentLogger, error: (event: string) => void errors.push(event) };
+    const report = await new AgentOfflineSweep({ app, system, logger, pageSize: 1, scopeTimeoutMs: 1_000 }).tick().finally(release);
+    await holder;
+    expect(report).toEqual({ selected: 3, offline: 2, opened: 4, skipped: 0, failed: 1 });
+    expect(errors).toEqual(['agent.offline_failed']);
+    expect(await agentStatus(stuck.c, stuck.agentId)).toBe('online');
+    expect(await incidentsOf(stuck.c)).toEqual([]);
+    for (const { c, agentId } of [a, b]) {
+      expect(await agentStatus(c, agentId)).toBe('offline');
+      expect(await incidentsOf(c)).toHaveLength(2);
+    }
+  });
+});

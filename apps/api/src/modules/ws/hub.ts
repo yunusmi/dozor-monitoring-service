@@ -170,6 +170,18 @@ export class RealtimeHub implements ConnectionRegistry {
     }
   }
 
+  /**
+   * After a gap in the feed (the relay connected again, T-188): access changes sent meanwhile by other instances never arrived, so every
+   * connection checks again, spread like a company-wide change. Every access generation changes as well, so that a subscription whose
+   * read is in flight right now is checked again when it completes.
+   */
+  recheckAll(): void {
+    this.#sequence += 1;
+    this.#floor = this.#sequence;
+    this.#generations.clear();
+    for (const connection of [...this.#all]) this.#spread(connection);
+  }
+
   /** A recheck after a random delay of 0..broadcastSpreadMs (at once when it is 0). */
   #spread(connection: Connection): void {
     const spread = this.context.options.broadcastSpreadMs;

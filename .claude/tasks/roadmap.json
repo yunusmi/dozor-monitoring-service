@@ -6541,7 +6541,9 @@
       ],
       "owns": [
         "apps/api/src/modules/services/overview.ts",
-        "apps/api/src/modules/services/environments.controller.ts"
+        "apps/api/src/modules/services/environments.controller.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/api/src/modules/services/services.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

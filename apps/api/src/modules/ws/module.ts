@@ -14,7 +14,7 @@ import {
   type RequestLimiters,
 } from '../../app/index.ts';
 import { DatabaseAccess } from './access.ts';
-import { InProcessBus, type RealtimeBus } from './bus.ts';
+import { ClusterBus, InProcessBus, type RealtimeBus } from './bus.ts';
 import { defineGateway, HUB } from './gateway.ts';
 import { RealtimeHub } from './hub.ts';
 import { DEFAULT_OPTIONS, type RealtimeOptions } from './protocol.ts';
@@ -23,16 +23,23 @@ import { RealtimeRelay, type RelayOptions } from './relay.ts';
 
 export { REALTIME, type CommitHook, type EventScope, type Realtime } from './publisher.ts';
 
+/** The in-process bus: the hub listens to it, the relay feeds it with what other processes send. */
 export const REALTIME_BUS = Symbol('dozor.realtime.bus');
 export const REALTIME_RELAY = Symbol('dozor.realtime.relay');
+/** The bus of the publishers (REALTIME): this process at once, the other instances through the relay (ClusterBus). */
+export const REALTIME_CLUSTER_BUS = Symbol('dozor.realtime.cluster-bus');
 
-/** Starts the relay with the application and stops it at shutdown (Nest calls the hooks of every provider instance). */
+/**
+ * Starts the relay with the application and stops it at shutdown (Nest calls the hooks of every provider instance). It stops in
+ * onApplicationShutdown, which Nest runs after the HTTP server closed (dispose): a change committed by a request that drains during
+ * the shutdown still reaches the other instances.
+ */
 export class RelayLifecycle {
   constructor(readonly relay: RealtimeRelay | null) {}
   onModuleInit(): void {
     this.relay?.start();
   }
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     await this.relay?.stop();
   }
 }
@@ -47,8 +54,8 @@ function relayOptions(relay: RelayOptions | null | undefined): RelayOptions | nu
 }
 
 /**
- * The module for a set of options. Global: every module may inject REALTIME without importing this one. The bus is a provider of its
- * own, so that T-035 replaces the in-process bus by the RabbitMQ one in this file only.
+ * The module for a set of options. Global: every module may inject REALTIME without importing this one. Publishers write to the
+ * cluster bus (this process and, with a relay, the other instances); the hub listens to the in-process bus, which the relay feeds.
  */
 export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS, relay?: RelayOptions | null): Type<unknown> {
   const Gateway = defineGateway(options);
@@ -63,16 +70,24 @@ export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS, relay
       {
         // The environment is read when the application is created, not when this file is imported.
         provide: REALTIME_RELAY,
-        useFactory: (bus: RealtimeBus, logger: Logger) => {
+        // After a gap in the feed the connections of this process check their access again (hub.recheckAll).
+        useFactory: (bus: RealtimeBus, logger: Logger, hub: RealtimeHub) => {
           const settings = relayOptions(relay);
-          return new RelayLifecycle(settings === null ? null : new RealtimeRelay(settings, bus, logger));
+          return new RelayLifecycle(settings === null ? null : new RealtimeRelay(settings, bus, logger, { onResume: () => hub.recheckAll() }));
         },
-        inject: [REALTIME_BUS, LOGGER],
+        inject: [REALTIME_BUS, LOGGER, HUB],
+      },
+      {
+        // Without a relay (one API process) it is the in-process bus alone.
+        provide: REALTIME_CLUSTER_BUS,
+        useFactory: (bus: RealtimeBus, lifecycle: RelayLifecycle, logger: Logger): RealtimeBus =>
+          new ClusterBus(bus, lifecycle.relay, (error) => logger.error('ws.relay_send_failed', error)),
+        inject: [REALTIME_BUS, REALTIME_RELAY, LOGGER],
       },
       {
         provide: REALTIME,
         useFactory: (bus: RealtimeBus, logger: Logger) => new RealtimePublisher(bus, (error) => logger.error('ws.after_commit_failed', error)),
-        inject: [REALTIME_BUS, LOGGER],
+        inject: [REALTIME_CLUSTER_BUS, LOGGER],
       },
       {
         provide: HUB,

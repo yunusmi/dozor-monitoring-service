@@ -14,11 +14,10 @@ import { CLOUD_NETWORK, type NetworkProfile } from '../checks/rules.ts';
 import type { CheckTask } from '../checks/task.ts';
 import type { ThreadPool } from './pool.ts';
 import type { CheckRunner, RunResult } from './runner.ts';
+import { type CheckerStateStore, memoryStateStore } from './state-store.ts';
 
 /** Time a thread gets beyond the check's timeout before it is ended. */
 export const KILL_GRACE_MS = 2_000;
-const MAX_STATES = 10_000;
-const MAX_STATE_BYTES = 64 * 1024;
 
 // The answer of a thread is checked like any input: the thread has handled what a monitored server sent.
 const ThreadAnswer = z.object({
@@ -38,34 +37,36 @@ export interface IsolatedRunnerOptions {
   readonly logger: Logger;
   readonly network?: NetworkProfile;
   readonly now?: () => number;
-  /** Closed together with the runner (the loader's database). */
+  /**
+   * What the last run of a check, environment and location left for the next one (redis, rabbitmq, k8s, node). checkRunner() passes
+   * the store shared through Redis (state-store.ts), so the next run finds it on any worker of the location; default: this process only.
+   */
+  readonly states?: CheckerStateStore;
+  /** Closed together with the runner (the loader's database, the Redis client of the states). */
   readonly onClose?: () => Promise<void>;
 }
 
 export class IsolatedRunner implements CheckRunner {
   readonly #o: IsolatedRunnerOptions;
   readonly #now: () => number;
-  /**
-   * What the last run of a check, environment and location left (redis, rabbitmq, k8s, node). PER PROCESS: with several workers of a
-   * location the next run may land on another worker and start without it (RabbitMQ no_consumers timers restart, the Redis hit rate of
-   * between_runs has no baseline); lost on restart too. See README.md; a shared store is a follow-up task.
-   */
-  readonly #states = new Map<string, unknown>();
+  readonly #states: CheckerStateStore;
 
   constructor(options: IsolatedRunnerOptions) {
     this.#o = options;
     this.#now = options.now ?? Date.now;
+    this.#states = options.states ?? memoryStateStore({ logger: options.logger, now: this.#now });
   }
 
   async run(job: RunJob, signal: AbortSignal): Promise<RunResult> {
     const prepared = await this.#o.loader.prepare(job, signal);
     if (prepared.kind === 'result') return prepared.result;
-    const key = `${job.orgId}/${job.checkId}/${job.envId}/${job.location}`;
+    // the job carries the key of the state: company, check, environment, location (never throws; null when there is none)
+    const previous = await this.#states.get(job, prepared.task.kind);
     const task: CheckTask = {
       ...prepared.task,
       // the job's limit is what the consumer waits for; a timeout changed since the publish never makes the run longer
       timeoutMs: Math.min(prepared.task.timeoutMs, job.timeoutMs),
-      previous: this.#states.get(key) ?? null,
+      previous,
       // set again by the thread when it starts the run (child.ts): the wait for a thread does not age the state
       nowMs: this.#now(),
       network: this.#o.network ?? CLOUD_NETWORK,
@@ -79,7 +80,8 @@ export class IsolatedRunner implements CheckRunner {
           this.#o.logger.warn('runner.answer_invalid', fields);
           return runnerResult(task.kind, 'internal_error', { reason: 'answer' });
         }
-        this.#keepState(key, answer.data.state, fields);
+        // ordered by the slot of the job: a slow run of an older slot never replaces the state of a newer one
+        await this.#states.put(job, { kind: task.kind, slotAt: job.slotAt, state: answer.data.state });
         // the checker threw inside the thread (executeTask turned it into a result): a fault of ours, to be seen in the log
         if (answer.data.result.payload?.['code'] === 'internal_error') this.#o.logger.warn('runner.internal_error', { checkId: job.checkId, kind: task.kind });
         return answer.data.result as RunResult;
@@ -101,28 +103,5 @@ export class IsolatedRunner implements CheckRunner {
   async close(): Promise<void> {
     await this.#o.pool.close();
     await this.#o.onClose?.();
-  }
-
-  #keepState(key: string, state: unknown, fields: { readonly checkId: string; readonly kind: string }): void {
-    // null: nothing new, the state there is stays
-    if (state === null || state === undefined) return;
-    let size: number;
-    try {
-      size = Buffer.byteLength(JSON.stringify(state), 'utf8');
-    } catch {
-      size = Number.POSITIVE_INFINITY;
-    }
-    this.#states.delete(key);
-    if (size > MAX_STATE_BYTES) {
-      // the next run starts without a baseline (redis hit rate, rabbitmq timers, k8s restarts, node CPU)
-      this.#o.logger.warn('runner.state_dropped', { checkId: fields.checkId, kind: fields.kind });
-      return;
-    }
-    this.#states.set(key, state);
-    // the oldest entry goes first (a Map keeps the order of insertion)
-    if (this.#states.size > MAX_STATES) {
-      const oldest = this.#states.keys().next();
-      if (oldest.done !== true) this.#states.delete(oldest.value);
-    }
   }
 }

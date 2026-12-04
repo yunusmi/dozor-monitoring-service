@@ -2949,7 +2949,7 @@
       "owns": [
         "apps/site/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "adaptive",
         "no pricing",
@@ -4598,7 +4598,7 @@
         "packages/core/src/time/time.test.ts",
         "packages/core/src/config/rbac.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "U+2800 written as ⠀ from one shared character-class constant for isBlank and stripLeadingBlank",
         "stripLeadingBlank keeps leading newlines and tabs and Arabic prepended concatenation marks",
@@ -4708,6 +4708,37 @@
         "slo/day.ts uses a formatter from src/time",
         "the coreProductConfig.ignores entry for slo/day.ts is gone",
         "core lint and tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-135",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web SLO/maintenance/metrics: review round 2 minors (found during the T-081 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-081"
+      ],
+      "owns": [
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/maintenance/**",
+        "apps/web/src/features/deploys/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "maintenance/source.ts comment and contract note say the list returns stored windows (client expands weekly ones), and the list query does not drop weekly windows stored more than 30 days ago",
+        "occurrenceAt follows local wall time across DST",
+        "MetricsPage uses metrics.dataUpdatedAt as the right edge",
+        "LatencyChart dedupes atMs, drops out-of-range points, caps bar width, unique keys",
+        "mapLimit handles limit<=0, stops starting work after a failure, tests for failure and abort",
+        "observed_min on SloBudget listed in the T-080 contract follow-ups"
       ],
       "evidence": [],
       "review": null,

@@ -1,6 +1,6 @@
-// The bus between the producers of events and the gateways. Today one process: an in-process bus. With several API instances and the
-// worker (T-035) the same interface is backed by RabbitMQ (README.md, "Feeding from the worker"): every instance consumes every
-// message and its gateway delivers it to its own connections. Only committed facts ever enter the bus.
+// The bus between the producers of events and the gateways. In one process: the in-process bus. With several API instances and the
+// worker, RabbitMQ carries the messages between processes (README.md, "Feeding from the worker and several API instances"): every
+// instance consumes every message and its gateway delivers it to its own connections. Only committed facts ever enter the bus.
 import type { WsServerEvent } from '@dozor/contracts/ws';
 
 export type BusMessage =
@@ -17,6 +17,40 @@ export interface RealtimeBus {
   publish(message: BusMessage): void;
   /** Returns the unsubscribe function. */
   subscribe(listener: BusListener): () => void;
+}
+
+/** Sends a message committed in this process to the other API instances (relay.ts). Never throws, never blocks. */
+export interface BusOutbound {
+  send(message: BusMessage): void;
+}
+
+/**
+ * The bus the publishers of this process write to (T-188): every message goes to the connections of this process at once (the
+ * in-process bus) and, when there is a relay, to the other instances through `dozor.realtime`. The relay drops the copy that comes
+ * back to this process, so it is delivered here once. Listeners (the hub) see only the in-process bus, which the relay also feeds
+ * with what other processes send; nothing received is ever sent on again.
+ */
+export class ClusterBus implements RealtimeBus {
+  constructor(
+    private readonly local: RealtimeBus,
+    private readonly outbound: BusOutbound | null,
+    private readonly onSendError: (error: unknown) => void,
+  ) {}
+
+  publish(message: BusMessage): void {
+    this.local.publish(message);
+    if (this.outbound === null) return;
+    try {
+      this.outbound.send(message);
+    } catch (error) {
+      // The local delivery is already queued; the other instances fall back to their periodic recheck.
+      this.onSendError(error);
+    }
+  }
+
+  subscribe(listener: BusListener): () => void {
+    return this.local.subscribe(listener);
+  }
 }
 
 /**

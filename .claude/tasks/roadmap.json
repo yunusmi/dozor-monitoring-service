@@ -1531,17 +1531,19 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "evidence": [
         "1003249,90eb0b0,1f0730b on T-025 base; lint/typecheck green; modules 38/38; integration 22/22 on dozor_t150/t150b; check-diff OK 19 files; Q-62 sources moved to T-152, merge after T-151",
         "review (ab550edca0449f599): export memory/concurrency HIGH, CSV concurrency, 500-token cap; Q-62 sources and action-token source moved to T-152",
         "fixing review findings",
         "fixes 5fe7171+7d67440 after main merge 8ac5e81; lint/typecheck green; module 47/47; integration 24/24; check-diff OK 20 files; round 2 review requested",
-        "round 2 (ab550edca0449f599): FOR UPDATE on orgs deadlocks with FK KEY SHARE; use NO_KEY_UPDATE, assert limit_reached; zip unhandled rejection; cooldown on limit_reached"
+        "round 2 (ab550edca0449f599): FOR UPDATE on orgs deadlocks with FK KEY SHARE; use NO_KEY_UPDATE, assert limit_reached; zip unhandled rejection; cooldown on limit_reached",
+        "round 2 fixes",
+        "round 3 ACCEPT (ab550edca0449f599) at e629fa6; module 50/50; integration 26/26; merge after T-151"
       ],
       "review": null,
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T12:58:27.041Z",
       "title": "API tokens, token authenticator, audit log, usage and exports (split from T-031)",
@@ -5486,13 +5488,14 @@
       "owns": [
         "packages/crypto/src/password/password.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "password.test.ts:140 checks the error message and its own fields, not the stack, so a path containing the secret digits cannot fail it; the test still fails if the secret leaks into the message",
         "pnpm --filter @dozor/crypto test green from a worktree whose path contains 12"
       ],
       "evidence": [
-        "43c8216; crypto 1430/1430, lint/typecheck green; check-diff OK 1 file"
+        "43c8216; crypto 1430/1430, lint/typecheck green; check-diff OK 1 file",
+        "review ACCEPT (a50ae51b0fccfa33a); merged 0a29c46; crypto 1430/1430 on main"
       ],
       "review": null,
       "blockers": [],

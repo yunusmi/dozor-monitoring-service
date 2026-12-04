@@ -7106,7 +7106,7 @@
       "owns": [
         "apps/api/src/modules/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a cloud check on an unverified host with interval below the limit gets domain_not_verified",
         "the 21st unverified check gets limit_reached",

@@ -4801,7 +4801,8 @@
         "the incidents store and AppExtrasBridge.attach are created at session restore (App/SessionManager level), not in MainTabView, so a watch \"Беру\" works when iOS launches the app in the background (T-104 review, major 2)",
         "widget/watch publishing does not reload timelines or update the watch context when nothing visible changed (WidgetKit reload budget); the open count comes from an open-filter request, not from loaded pages (T-104 review, minor 5)",
         "DozorTests cover PhoneWatchBridge outcome mapping (signedOut vs unavailable) and AppExtrasBridge wipe on sign-out and on account switch (T-104 review, minor 11)",
-        "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104"
+        "the on-call screens publish through the WidgetLogic multi-schedule helper of T-104",
+        "the on-call caller passes merged back-to-back shifts to WidgetLogic.onCallDecision (as Android OnCallLogic.mineCurrentOrNext); ackRefusal answers .queued when the incident is ownedByMe only through a queued ack of the phone (T-104 round 2 minors)"
       ],
       "evidence": [],
       "review": null,

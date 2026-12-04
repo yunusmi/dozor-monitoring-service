@@ -6,9 +6,10 @@ import { isRecord, listServiceRefs, mapLimit, num, readPages, REQUEST_CONCURRENC
  * API of N1 = `packages/contracts/src/slo`: GET/POST /slos, PATCH /slos/{id}, GET /slos/{id}/budget, GET /slos/{id}/series (paths are relative to the api base).
  *  - The list screen reads `GET /slos/{id}/budget` for every row, six requests at a time; a budget that fails is shown as "no reading", not as full.
  *    `status: no_data` (no event in the window) has null `used_min` / `left_pct` and is shown as "no data", never as a full budget.
- *    `used_min` is the failed share of the window's events taken over the WHOLE window (the server counts events); `observed_min` is
- *    the time with an event at HOUR precision (an hour with an event counts whole, whatever the interval of the check). The list
- *    spends that share of the observed time, exactly what the detail page sums from the series, so list and detail give one verdict.
+ *    `used_min` is the failed share of the window's events times `observed_min`, and `left_pct` the budget left on that basis (core
+ *    errorBudget, judged on observed time); `observed_min` is the time with an event at HOUR precision (an hour with an event counts
+ *    whole, whatever the interval of the check). The list uses `left_pct` directly; the detail sums observed time x failed share per
+ *    bucket of the series, so list and detail agree approximately (equal when the events are even over the observed hours).
  *  - `GET /slos/{id}/series` -> `{now, buckets[{start, end, down_ms, observed_ms}], windows[{window_ms, bad, total, burn_rate}]}` (T-153):
  *    `buckets` cover [now - window_days, now) without holes (hourly up to 7 days, else by UTC day; the part before the first whole hour
  *    has no observed time); `windows` are the counts of the look-back windows of the burn rules (1 h, 6 h, 3 d). `observed_ms` is at

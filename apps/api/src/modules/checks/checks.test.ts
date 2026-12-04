@@ -1,0 +1,361 @@
+// Unit tests of the checks module: the SSRF defence of POST /checks/test with a fake network (DNS answers chosen by the test, a dialer
+// that records every address it is asked for), the address rules of saving, secret references, SSL planning, not-running reasons.
+import { createServer, connect, type Server, type Socket } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type Dialer, type DnsQuery, systemClock, type HttpCheckResult } from '@dozor/checkers/cloud';
+import { Secret as Hidden } from '@dozor/crypto/redact';
+import type { StoredService } from '../services/store.ts';
+import { notRunningReason, runEnvIdsOf } from './not-running.ts';
+import { cloudPolicy, guardedAddress, notFoundAnswer, type ProbeTools, runTest, type TestDraft, toTestResponse } from './probe.ts';
+import { allowedTypes, assertLimitedMayUse, type ReferencedSecret, secretRefs } from './secrets.ts';
+import { plannedSslChecks } from './ssl.ts';
+import type { StoredCheck } from './store.ts';
+import { checkAddresses, checkTiming, normaliseHost, viaOf } from './validate.ts';
+import { checkLabel, checkView } from './view.ts';
+
+const PUBLIC_A = '93.184.216.34';
+const PUBLIC_B = '93.184.216.35';
+
+interface DnsRow {
+  readonly a?: readonly string[];
+  readonly aaaa?: readonly string[];
+  readonly error?: string;
+}
+/** A DNS of the test: name -> A/AAAA answers or an error code (a function: the answer of the n-th question). Records the questions. */
+function fakeDns(table: Readonly<Record<string, DnsRow | ((n: number) => DnsRow)>>) {
+  const asked: string[] = [];
+  const fail = (code: string): Promise<readonly string[]> => Promise.reject(Object.assign(new Error(code), { code }));
+  const query = (q: DnsQuery): Promise<readonly string[]> => {
+    asked.push(`${q.name}/${q.type}`);
+    const entry = table[q.name];
+    const row: DnsRow | undefined = typeof entry === 'function' ? entry(asked.filter((x) => x === `${q.name}/${q.type}`).length) : entry;
+    if (row === undefined) return fail('ENOTFOUND');
+    if (row.error !== undefined) return fail(row.error);
+    const answer = q.type === 'A' ? row.a : q.type === 'AAAA' ? row.aaaa : undefined;
+    return answer === undefined || answer.length === 0 ? fail('ENODATA') : Promise.resolve(answer);
+  };
+  return { dns: { query }, asked };
+}
+
+let server: Server;
+let port = 0;
+const dialled: string[] = [];
+/** Dials the local server whatever address it is given, and records the address: the test sees what a real dial would reach. */
+const recordingDialer: Dialer = {
+  dial: ({ address }) =>
+    new Promise<Socket>((resolve, reject) => {
+      dialled.push(address);
+      const socket = connect({ host: '127.0.0.1', port }, () => resolve(socket));
+      socket.once('error', reject);
+    }),
+};
+
+function tools(table: Parameters<typeof fakeDns>[0], families: ProbeTools['families'] = [4]): ProbeTools & { asked: string[] } {
+  const { dns, asked } = fakeDns(table);
+  return { dns, dialer: recordingDialer, clock: systemClock, policy: cloudPolicy(), families, asked };
+}
+
+const tcp = (host: string): TestDraft => ({ kind: 'tcp', config: { host, port: 443 }, env_id: '00000000-0000-4000-8000-000000000001', run_from: 'fra' });
+const run = (t: ProbeTools, draft: TestDraft) => runTest(t, { draft, baseUrl: null, timeoutMs: 2000, secrets: new Map() });
+
+beforeAll(async () => {
+  server = createServer((socket) => socket.end());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  port = typeof address === 'object' && address !== null ? address.port : 0;
+});
+afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+describe('POST /checks/test: SSRF', () => {
+  const NOT_FOUND = notFoundAnswer([]);
+
+  it('a name that does not exist and a name of an internal address answer the same, and nothing is dialled', async () => {
+    dialled.length = 0;
+    const t = tools({
+      'internal.example.com': { a: ['10.0.0.5'] },
+      'loop.example.com': { a: ['127.0.0.1'] },
+      'meta.example.com': { a: ['169.254.169.254'] },
+      'cgnat.example.com': { a: ['100.64.1.1'] },
+      'mixed.example.com': { a: [PUBLIC_A, '192.168.1.1'] },
+    });
+    const missing = await run(t, tcp('missing.example.com'));
+    expect(missing).toEqual(NOT_FOUND);
+    for (const name of ['internal.example.com', 'loop.example.com', 'meta.example.com', 'cgnat.example.com', 'mixed.example.com']) {
+      expect(JSON.stringify(await run(t, tcp(name))), name).toBe(JSON.stringify(missing));
+    }
+    expect(dialled).toEqual([]);
+  });
+
+  it('IP literals in every spelling (decimal, octal, hex, short, IPv4-mapped IPv6, 0.0.0.0, ::) answer like a missing name', async () => {
+    dialled.length = 0;
+    const t = tools({});
+    const spellings = ['127.0.0.1', '2130706433', '0177.0.0.1', '0x7f.1', '127.1', '10.1.2.3', '172.16.0.1', '192.168.0.1', '169.254.169.254', '100.64.0.1', '224.0.0.1', '0.0.0.0', '::', '::1', '::ffff:127.0.0.1', '[::ffff:7f00:1]', 'fe80::1', 'fd00::1', 'ff02::1'];
+    for (const host of spellings) expect(await run(t, tcp(host)), host).toEqual(NOT_FOUND);
+    expect(dialled).toEqual([]);
+  });
+
+  it('DNS rebinding: the name is resolved once and only the checked address is dialled', async () => {
+    dialled.length = 0;
+    // The first answer is public, every later one points inside: a second resolution would reach 127.0.0.1.
+    const t = tools({ 'rebind.example.com': (n) => ({ a: n === 1 ? [PUBLIC_A] : ['127.0.0.1'] }) });
+    const answer = await run(t, tcp('rebind.example.com'));
+    expect(answer.ok).toBe(true);
+    expect(dialled).toEqual([PUBLIC_A]);
+    expect(t.asked.filter((q) => q === 'rebind.example.com/A')).toHaveLength(1);
+  });
+
+  it('a public name runs and its answer carries phases (the control: the fake network works)', async () => {
+    dialled.length = 0;
+    const answer = await run(tools({ 'ok.example.com': { a: [PUBLIC_B] } }), tcp('ok.example.com'));
+    expect(answer).toMatchObject({ ok: true, error: null });
+    expect(answer.phases.dns).not.toBeNull();
+    expect(dialled).toEqual([PUBLIC_B]);
+  });
+
+  it('data checkers: a refused address and a missing name end in the same answer, both decided by the guard', async () => {
+    const t = tools({ 'db.internal.example.com': { a: ['10.0.0.9'] } });
+    const pg = (host: string): TestDraft => ({
+      kind: 'postgres',
+      config: { host, port: 5432, db: 'app', user: 'app', password: { secret: 'pg' }, ssl: false, reject_unauthorized: true },
+      env_id: '00000000-0000-4000-8000-000000000001',
+      run_from: 'fra',
+    });
+    const secrets = new Map([['pg', new Hidden('x')]]);
+    const internal = await runTest(t, { draft: pg('db.internal.example.com'), baseUrl: null, timeoutMs: 2000, secrets });
+    const missing = await runTest(t, { draft: pg('nothing.example.com'), baseUrl: null, timeoutMs: 2000, secrets });
+    const literal = await runTest(t, { draft: pg('0177.0.0.1'), baseUrl: null, timeoutMs: 2000, secrets });
+    expect(internal).toEqual(notFoundAnswer([]));
+    expect(missing).toEqual(internal);
+    // An octal spelling is refused by its form, the same for an internal and a public address: it says nothing about the network.
+    const publicLiteral = await runTest(t, { draft: pg('0135.0270.0330.042'), baseUrl: null, timeoutMs: 2000, secrets });
+    expect({ ...literal, latency_ms: 0 }).toEqual({ ...publicLiteral, latency_ms: 0 });
+    // The data checkers connect on their own (not through the dialer of the tools): what proves the guard decided is that each name
+    // went through its DNS exactly once (guardedAddress, whose refusals are tested below), and the literals never reached it.
+    expect(t.asked).toEqual(['db.internal.example.com/A', 'nothing.example.com/A']);
+  });
+
+  it('a DNS check through a resolver at an internal address answers like a missing resolver name', async () => {
+    dialled.length = 0;
+    const t = tools({ 'ns.internal.example.com': { a: ['10.0.0.53'] }, 'example.com': { a: [PUBLIC_A] } });
+    const dns = (resolver: string): TestDraft => ({ kind: 'dns', config: { name: 'example.com', type: 'A', resolver }, env_id: '00000000-0000-4000-8000-000000000001', run_from: 'fra' });
+    const missing = await run(t, dns('ns.missing.example.com'));
+    expect(missing).toEqual(NOT_FOUND);
+    for (const resolver of ['ns.internal.example.com', '10.0.0.53', '127.0.0.1', '169.254.169.254', '::1']) {
+      expect(await run(t, dns(resolver)), resolver).toEqual(missing);
+    }
+    // No question went to example.com: the forbidden resolvers were never asked.
+    expect(t.asked.filter((q) => q.startsWith('example.com/'))).toEqual([]);
+    expect(dialled).toEqual([]);
+  });
+
+  it('guardedAddress: only a checked address comes back; any forbidden answer refuses the whole name', async () => {
+    const t = tools({ 'pub.example.com': { a: [PUBLIC_A] }, 'half.example.com': { a: [PUBLIC_A, '10.0.0.1'] } });
+    const signal = new AbortController().signal;
+    await expect(guardedAddress(t, 'pub.example.com', 5432, 1000, signal)).resolves.toBe(PUBLIC_A);
+    await expect(guardedAddress(t, 'PUB.example.com.', 5432, 1000, signal)).resolves.toBe(PUBLIC_A);
+    await expect(guardedAddress(t, 'half.example.com', 5432, 1000, signal)).rejects.toThrow('unreachable');
+    await expect(guardedAddress(t, '[::ffff:10.0.0.1]', 5432, 1000, signal)).rejects.toThrow('unreachable');
+    await expect(guardedAddress(t, PUBLIC_B, 5432, 1000, signal)).resolves.toBe(PUBLIC_B);
+  });
+
+  it('guardedAddress with IPv4 and IPv6: an internal AAAA refuses the name even beside a public A', async () => {
+    const t = tools(
+      {
+        'v6.example.com': { a: [PUBLIC_A], aaaa: ['fd00::1'] },
+        'loop6.example.com': { aaaa: ['::1'] },
+        'mapped6.example.com': { aaaa: ['::ffff:10.0.0.1'] },
+        'ok6.example.com': { a: [PUBLIC_A], aaaa: ['2606:2800:220:1:248:1893:25c8:1946'] },
+      },
+      [4, 6],
+    );
+    const signal = new AbortController().signal;
+    for (const name of ['v6.example.com', 'loop6.example.com', 'mapped6.example.com', 'none6.example.com']) {
+      await expect(guardedAddress(t, name, 5432, 1000, signal), name).rejects.toThrow('unreachable');
+    }
+    await expect(guardedAddress(t, 'ok6.example.com', 5432, 1000, signal)).resolves.toBe(PUBLIC_A);
+    expect(t.asked).toContain('v6.example.com/AAAA');
+  });
+
+  it('a redirect to a refused address and a redirect to a missing name give the same answer', () => {
+    const phases = { dns: 3, tcp: 4, tls: 5, ttfb: 6 };
+    const refused: HttpCheckResult = { kind: 'refused', ok: false, reason: 'address_forbidden', hop: 1, error: { key: 'checks.net.address_forbidden', text: null, params: { hop: 1 } }, conditions: [] };
+    const missing: HttpCheckResult = {
+      kind: 'failed',
+      ok: false,
+      cause: 'network_error',
+      code: 'ENOTFOUND',
+      judgesTarget: true,
+      error: { key: 'checks.net.error', text: 'ENOTFOUND', params: { code: 'ENOTFOUND' } },
+      latencyMs: 41,
+      phases,
+      conditions: [{ kind: 'status', ok: null, expected: 200, actual: null }],
+      hops: [{ status: 302, phases }],
+    };
+    const names = ['status', 'json_path'];
+    expect(toTestResponse(refused, names)).toEqual(toTestResponse(missing, names));
+    expect(toTestResponse(refused, names)).toEqual(notFoundAnswer(names));
+  });
+
+  it('another failure is shown as it is (not hidden as not found)', () => {
+    const refused = toTestResponse({ kind: 'failed', ok: false, cause: 'network_error', code: 'ECONNREFUSED', judgesTarget: true, error: { key: 'checks.net.error', text: 'ECONNREFUSED', params: {} }, latencyMs: 3, phases: { dns: 1, tcp: null, tls: null, ttfb: null } }, []);
+    expect(refused).toMatchObject({ ok: false, error: 'ECONNREFUSED', latency_ms: 3 });
+  });
+});
+
+describe('saving: addresses', () => {
+  it('cloud: a name only; IP addresses in any spelling and `_` are refused; names are normalised', () => {
+    expect(normaliseHost('DB.Example.COM.', 'cloud')).toEqual({ ok: true, host: 'db.example.com', ip: null });
+    for (const host of ['127.0.0.1', '2130706433', '0177.0.0.1', '0x7f.1', '93.184.216.34', '::1', '::ffff:127.0.0.1']) {
+      expect(normaliseHost(host, 'cloud'), host).toEqual({ ok: false, reason: 'ip_literal' });
+    }
+    expect(normaliseHost('my_host.example.com', 'cloud')).toEqual({ ok: false, reason: 'invalid' });
+    expect(normaliseHost('host.123', 'cloud')).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('agent: an IP address is stored as the address its spelling means', () => {
+    expect(normaliseHost('0177.0.0.1', 'agent')).toEqual({ ok: true, host: '127.0.0.1', ip: 4 });
+    expect(normaliseHost('my_host.internal', 'agent')).toEqual({ ok: true, host: 'my_host.internal', ip: null });
+    expect(checkAddresses('kafka', { brokers: ['0x7f.1:9092', '[::1]:09093'] }, 'agent')).toEqual({ brokers: ['127.0.0.1:9092', '[::1]:9093'] });
+  });
+
+  it('the via of a check: cloud as soon as one cloud location is listed', () => {
+    expect(viaOf(['fra', 'agent:00000000-0000-4000-8000-000000000001'])).toBe('cloud');
+    expect(viaOf(['agent:00000000-0000-4000-8000-000000000001'])).toBe('agent');
+  });
+
+  it('checkAddresses refuses with the field of the request', () => {
+    expect(() => checkAddresses('tcp', { host: '10.0.0.1', port: 1 }, 'cloud')).toThrow(expect.objectContaining({ code: 'validation_failed', field: 'body.config.host' }));
+    expect(() => checkAddresses('node', { url: 'http://exporter.example.com' }, 'cloud')).toThrow(expect.objectContaining({ field: 'body.config.url' }));
+    expect(checkAddresses('node', { url: 'http://10.0.0.1:9100' }, 'agent')).toEqual({ url: 'http://10.0.0.1:9100' });
+  });
+
+  it('timing: the timeout at most the interval (exactly the interval passes), min_locations at most the locations', () => {
+    expect(() => checkTiming({ intervalS: 30, timeoutMs: 30_000, runFrom: ['fra'], minLocations: 1 })).not.toThrow();
+    expect(() => checkTiming({ intervalS: 30, timeoutMs: 30_001, runFrom: ['fra'], minLocations: 1 })).toThrow(expect.objectContaining({ field: 'body.timeout_ms' }));
+    expect(() => checkTiming({ intervalS: 30, timeoutMs: 5000, runFrom: ['fra'], minLocations: 2 })).toThrow(expect.objectContaining({ field: 'body.min_locations' }));
+  });
+});
+
+describe('secret references', () => {
+  it('finds top-level references and secret headers with their prefixes', () => {
+    const refs = secretRefs({ password: { secret: 'pg' }, ca: { secret: 'ca' }, headers: [{ k: 'X-A', v: '1' }, { k: 'Authorization', secret: 'tok', prefix: 'Bearer ' }] });
+    expect(refs).toEqual([
+      { name: 'pg', field: 'password', path: 'body.config.password.secret', prefix: null },
+      { name: 'ca', field: 'ca', path: 'body.config.ca.secret', prefix: null },
+      { name: 'tok', field: 'header', path: 'body.config.headers.1.secret', prefix: 'Bearer ' },
+    ]);
+  });
+
+  it('types: login for rabbitmq and kafka auth, token for k8s, ca_cert for ca, no CA as a credential', () => {
+    expect(allowedTypes('rabbitmq', 'auth')).toEqual(['login']);
+    expect(allowedTypes('kafka', 'auth')).toEqual(['login']);
+    expect(allowedTypes('k8s', 'token')).toEqual(['token']);
+    expect(allowedTypes('postgres', 'ca')).toEqual(['ca_cert']);
+    expect(allowedTypes('postgres', 'password')).not.toContain('ca_cert');
+    expect(allowedTypes('http', 'header')).not.toContain('ca_cert');
+  });
+
+  it('Q-58: a limited caller uses only secrets with a value of its own in every environment of the run', () => {
+    const dev = 'd0000000-0000-4000-8000-000000000001';
+    const prod = 'p0000000-0000-4000-8000-000000000001';
+    const refs = secretRefs({ password: { secret: 'pg' } });
+    const secret = (valueEnvIds: (string | null)[]): Map<string, ReferencedSecret> => new Map([['pg', { id: 's', name: 'pg', type: 'password', valueEnvIds }]]);
+    expect(() => assertLimitedMayUse([dev], refs, secret([dev]), [dev])).not.toThrow();
+    expect(() => assertLimitedMayUse([dev], refs, secret([null]), [dev])).toThrow(expect.objectContaining({ code: 'env_scope_denied' }));
+    expect(() => assertLimitedMayUse([dev], refs, secret([dev]), [dev, prod])).toThrow(expect.objectContaining({ code: 'env_scope_denied' }));
+    expect(() => assertLimitedMayUse([dev], refs, secret([dev]), [])).toThrow(expect.objectContaining({ code: 'env_scope_denied' }));
+    expect(() => assertLimitedMayUse(null, refs, secret([null]), [dev])).not.toThrow();
+    expect(() => assertLimitedMayUse([dev], refs, secret([null]), [dev], 'any')).not.toThrow();
+  });
+});
+
+const E1 = 'e1000000-0000-4000-8000-000000000001';
+const E2 = 'e2000000-0000-4000-8000-000000000002';
+const E3 = 'e3000000-0000-4000-8000-000000000003';
+const service = (envs: { envId: string; baseUrl: string | null; enabled?: boolean; addressVia?: 'cloud' | 'agent' }[]): StoredService => ({
+  id: 's1',
+  name: 'api',
+  type: 'http',
+  ownerTeam: null,
+  managedBy: null,
+  createdAt: new Date(0),
+  envs: envs.map((e) => ({ envId: e.envId, baseUrl: e.baseUrl, enabled: e.enabled ?? true, addressVia: e.addressVia ?? 'cloud' })),
+  deps: [],
+});
+const check = (over: Partial<StoredCheck>): StoredCheck => ({
+  id: 'c1',
+  serviceId: 's1',
+  kind: 'http',
+  config: { method: 'GET', path: '/health' },
+  intervalS: 30,
+  timeoutMs: 5000,
+  severity: 'critical',
+  runFrom: ['fra'],
+  envIds: null,
+  flapN: 2,
+  flapM: 3,
+  minLocations: 1,
+  heartbeatTokenEnc: null,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+  ...over,
+});
+
+describe('SSL per https host', () => {
+  it('one per unique host and port, in the environments where it is the address; http, disabled and existing hosts are skipped', () => {
+    const svc = service([
+      { envId: E1, baseUrl: 'https://api.example.com/v1' },
+      { envId: E2, baseUrl: 'https://API.example.com' },
+      { envId: E3, baseUrl: 'https://api.example.com:8443' },
+    ]);
+    expect(plannedSslChecks(svc, [E1, E2, E3], 'cloud', [])).toEqual([
+      { host: 'api.example.com', port: 443, envIds: [E1, E2].sort() },
+      { host: 'api.example.com', port: 8443, envIds: [E3] },
+    ]);
+    expect(plannedSslChecks(svc, [E1], 'cloud', [])).toEqual([{ host: 'api.example.com', port: 443, envIds: [E1] }]);
+    const existing = check({ kind: 'ssl', config: { host: 'api.example.com', port: 443 } });
+    expect(plannedSslChecks(svc, [E1, E2, E3], 'cloud', [existing])).toEqual([{ host: 'api.example.com', port: 8443, envIds: [E3] }]);
+    const off = service([{ envId: E1, baseUrl: 'https://a.example.com', enabled: false }, { envId: E2, baseUrl: 'db.example.com:5432' }]);
+    expect(plannedSslChecks(off, [E1, E2], 'cloud', [])).toEqual([]);
+  });
+});
+
+describe('not running (Q-62)', () => {
+  const agents = new Map([['a0000000-0000-4000-8000-00000000000a', { id: 'a0000000-0000-4000-8000-00000000000a', status: 'offline' as const }]]);
+  const svc = service([{ envId: E1, baseUrl: null }, { envId: E2, baseUrl: null, enabled: false }]);
+
+  it('no environment it can run in: its own list outside the service, all disabled, or archived', () => {
+    expect(notRunningReason(check({}), svc, [E1, E2], agents)).toBeNull();
+    expect(notRunningReason(check({ envIds: [E2] }), svc, [E1, E2], agents)).toBe('no_environments');
+    expect(notRunningReason(check({}), svc, [E2], agents)).toBe('no_environments');
+    expect(runEnvIdsOf({ envIds: null }, svc, [E1, E2])).toEqual([E1]);
+  });
+
+  it('agents only: removed, offline; a cloud location always runs; a heartbeat has no locations', () => {
+    expect(notRunningReason(check({ runFrom: ['agent:b0000000-0000-4000-8000-00000000000b'] }), svc, [E1], agents)).toBe('agent_removed');
+    expect(notRunningReason(check({ runFrom: ['agent:a0000000-0000-4000-8000-00000000000a'] }), svc, [E1], agents)).toBe('agent_offline');
+    expect(notRunningReason(check({ runFrom: ['fra', 'agent:b0000000-0000-4000-8000-00000000000b'] }), svc, [E1], agents)).toBeNull();
+    const online = new Map([['a0000000-0000-4000-8000-00000000000a', { id: 'a0000000-0000-4000-8000-00000000000a', status: 'online' as const }]]);
+    expect(notRunningReason(check({ runFrom: ['agent:a0000000-0000-4000-8000-00000000000a'] }), svc, [E1], online)).toBeNull();
+    expect(notRunningReason(check({ kind: 'heartbeat', runFrom: [] }), svc, [E1], agents)).toBeNull();
+  });
+});
+
+describe('answers', () => {
+  it('a limited reader sees only the environments in view of an own list; null stays null; the token only when given', () => {
+    expect(checkView(check({ envIds: [E1, E2] }), [E1])['env_ids']).toEqual([E1]);
+    expect(checkView(check({ envIds: null }), [E1])['env_ids']).toBeNull();
+    const hb = check({ kind: 'heartbeat', config: { cron: '* * * * *', tz: 'UTC', grace_min: 15 }, runFrom: [] });
+    expect(checkView(hb, null)['config']).not.toHaveProperty('token');
+    expect(checkView(hb, null, 'dz_hb_x')['config']).toMatchObject({ token: 'dz_hb_x' });
+    expect(checkView(hb, null)).not.toHaveProperty('interval_s');
+  });
+
+  it('labels', () => {
+    expect(checkLabel(check({}))).toBe('GET /health');
+    expect(checkLabel(check({ kind: 'postgres', config: { host: 'db', port: 5432, db: 'app' } }))).toBe('postgres db:5432/app');
+    expect(checkLabel(check({ kind: 'http', config: { method: 'GET', path: `/${'x'.repeat(500)}` } }))).toHaveLength(200);
+  });
+});

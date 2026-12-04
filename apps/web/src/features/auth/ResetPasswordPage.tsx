@@ -11,7 +11,7 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { fieldErrorFrom, isUnknownOutcome, mapAuthError, readTokenOnce, validateConfirmPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, isUnknownOutcome, captureResetToken, dropResetToken, mapAuthError, validateConfirmPassword, validateNewPassword } from './validation';
 import './auth.css';
 
 export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
@@ -20,14 +20,18 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   const actionKey = useActionKey();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
-  // The token is read once into a ref and the address is cleaned at once (history, Referer, screen sharing): the page then lives on
-  // the ref, so the cleaned address does not lose it.
-  const tokenRef = useRef<string | null | undefined>(undefined);
-  tokenRef.current ??= readTokenOnce(searchStr);
-  const token = tokenRef.current;
+  const routerHash = useRouterState({ select: (s) => s.location.hash });
+
+  // The token comes in the address fragment (`#token=`): it never reaches a server in a request line, Referer or access log. It is read
+  // once, before anything is rendered or sent, and the address is cleaned at once (history, screen sharing); the page then lives on the
+  // state. An old link with `?token=` is never used (the query was logged on the way): it is shown as expired.
+  const entryKey = useRouterState({ select: (s) => s.location.state.__TSR_key });
+  const [token] = useState(() => captureResetToken(routerHash, entryKey));
+  const [legacyQuery] = useState(() => token === null && new URLSearchParams(searchStr).has('token'));
   useEffect(() => {
-    if (token !== null && searchStr.includes('token')) void navigate({ to: '.', search: {}, replace: true });
-  }, [token, searchStr, navigate]);
+    if (searchStr.includes('token') || routerHash.includes('token')) void navigate({ to: '.', search: {}, hash: '', replace: true });
+  }, [searchStr, routerHash, navigate]);
+  useEffect(() => dropResetToken, []);
 
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -50,8 +54,8 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
             {t('backToLogin')}
           </Link>
           <div className="auth-header">
-            <h1 id="reset-heading" className="auth-title">{t('resetInvalidTokenTitle')}</h1>
-            <p className="auth-subtitle">{t('resetInvalidTokenText')}</p>
+            <h1 id="reset-heading" className="auth-title">{legacyQuery ? t('resetExpiredTitle') : t('resetInvalidTokenTitle')}</h1>
+            <p className="auth-subtitle">{legacyQuery ? t('resetExpiredText') : t('resetInvalidTokenText')}</p>
           </div>
           <div className="auth-actions">
             <Button variant="primary" onClick={() => { void navigate({ to: '/forgot-password' }); }}>

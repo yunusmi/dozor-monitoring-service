@@ -7916,7 +7916,7 @@
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/rounds.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "profile statements per result (count round trips, EXPLAIN the hot ones)",
         "reduce them (batch the round reads, combine lock+exists+insert, prepared statements) without weakening one transaction per result or the lock order",
@@ -7924,9 +7924,9 @@
         "no change to verdicts (all engine integration tests green)"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: decision context repeats ctx per open incident (O(open x ctx) JSON per round; use a part discriminator); dead store methods; check row age comment; storeResultOnce failure not marked engine.failed; fedOf non-empty test; evidence of full worker integration",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:23.221Z"
     },

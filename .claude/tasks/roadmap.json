@@ -6164,7 +6164,7 @@
       "claimedAt": "2026-12-04T18:31:03.640Z"
     },
     {
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": [],
       "id": "T-172",
       "title": "Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5)",

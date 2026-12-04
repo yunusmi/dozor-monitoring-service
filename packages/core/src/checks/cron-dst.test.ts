@@ -399,8 +399,8 @@ test('a Kelvin-sign spelling of a zone stays invalid, cold or cached', () => {
   assert.throws(() => nextFire(sched('0 9 * * *'), kelvin, utc(2026, 11, 30, 12), SHIFT), RangeError);
 });
 
-// T-108 (T-015): an instant that is not a date is a RangeError, never a wrong answer. cron.ts does not validate the instant
-// itself (it lies outside this task); the RangeError comes from Intl, so the test pins what holds today.
+// T-108 (T-015): an instant that is not a date is a RangeError, never a wrong answer. Since T-128 cron.ts validates the
+// instant itself (assertInstant: integer, within the Date range minus the search horizon) and throws CronInstantRangeError.
 test('an instant outside the Date range or not finite is a RangeError, not a fire time', () => {
   const daily = sched('0 0 * * *');
   const MAX_DATE = 8.64e15;
@@ -488,4 +488,22 @@ test('T-128: a bad instant is a typed CronInstantRangeError with a stable code, 
   assert.equal(previousFire(daily, 'UTC', 86_400_000, SHIFT), 86_400_000);
   assert.equal(firesInZone(daily, 'UTC', 0, SHIFT), true);
   assert.equal(nextFire(daily, 'UTC', -86_400_000 * 36_500, SHIFT), -86_400_000 * 36_499);
+});
+
+// T-139: at the largest accepted instant the search still walks the whole horizon and never ends in an untyped error.
+test('the largest accepted instant walks the whole horizon with a gap-skipping schedule without an untyped error', () => {
+  const MAX = 8.64e15 - (41 * 366 + 3) * 86_400_000;
+  const rare = sched('* 2 8-14 3 */7');
+  const skip: DstPolicy = { overlap: 'first', gap: 'skip' };
+  for (const t of [MAX, -MAX]) {
+    for (const call of [() => nextFire(rare, 'America/New_York', t, skip), () => previousFire(rare, 'America/New_York', t, skip), () => firesInZone(rare, 'America/New_York', t, skip)]) {
+      try {
+        const r = call();
+        assert.ok(r === null || typeof r === 'boolean' || (Number.isInteger(r) && Math.abs(r) <= 8.64e15), `answer ${String(r)}`);
+      } catch (e) {
+        assert.ok(e instanceof CronInstantRangeError, `untyped error at ${t}: ${String(e)}`);
+      }
+    }
+  }
+  assert.throws(() => nextFire(rare, 'America/New_York', MAX + 1, skip), CronInstantRangeError);
 });

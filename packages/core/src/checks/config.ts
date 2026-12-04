@@ -3,6 +3,7 @@ import { validationOf } from './types.ts';
 import type { HttpExpect, HttpRules } from './http.ts';
 import { MAX_JSON_PATH_LENGTH, parseJsonPath } from './json-path.ts';
 import type { DstPolicy } from './cron.ts';
+import { HeartbeatInputError } from './heartbeat.ts';
 import { canEverFire, firesInZone, isDstPolicy, isValidTimeZone, parseCron } from './cron.ts';
 
 export const MIN_INTERVAL_S = 30;
@@ -97,7 +98,7 @@ export interface HeartbeatConfig {
 // `dst` is the policy of this schedule (Q-35), `nowMs` the current time: a schedule that will not fire any more in its
 // zone under its policy would never alert, so it is rejected.
 export function validateHeartbeatConfig(config: HeartbeatConfig, dst: DstPolicy, nowMs: number): Validation {
-  if (!Number.isFinite(nowMs)) throw new RangeError('nowMs must be finite');
+  if (!isInt(nowMs)) throw new HeartbeatInputError('nowMs', 'nowMs must be an integer number of milliseconds');
   if (!isObject(config)) return validationOf([{ key: 'checks.config.heartbeat_invalid', params: {} }]);
   const issues: Issue[] = [];
   const tzOk = isValidTimeZone(config.tz);

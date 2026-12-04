@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateHeartbeat, parseCron } from './index.ts';
+import { HeartbeatInputError } from './heartbeat.ts';
+import { validateHeartbeatConfig } from './config.ts';
 import type { HeartbeatEvents, HeartbeatInput, HeartbeatState, StartedRunRules } from './index.ts';
 
 const MIN = 60_000;
@@ -274,7 +276,7 @@ test('broken input throws instead of reading as "nothing is overdue"', () => {
     assert.throws(() => evaluateHeartbeat({ ...i, nowMs: bad }), RangeError, `now ${bad}`);
     assert.throws(() => evaluateHeartbeat({ ...i, sinceMs: bad }), RangeError, `since ${bad}`);
     for (const kind of ['ping', 'start', 'finish', 'fail', 'firstStart'] as const) {
-      assert.throws(() => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: bad } }), /events\.\w+ is not a time/, `${kind} ${bad}`);
+      assert.throws(() => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: bad } }), /events\.\w+ (is not a time|must be an integer)/, `${kind} ${bad}`);
     }
   }
   for (const bad of [NaN, Infinity, -1, missing]) assert.throws(() => evaluateHeartbeat({ ...i, graceMin: bad }), RangeError, `grace ${bad}`);
@@ -312,4 +314,17 @@ test('firstStart must belong to the open run, otherwise the age of the run is un
   // without an open run the value is not used
   assert.equal(state(utc(1, 2, 31), { start, firstStart: null, finish: start }), 'ok');
   assert.equal(state(utc(1, 2, 31), { ping: start, firstStart: utc(1, 2) }), 'ok');
+});
+
+// T-139: cron refuses fractions with its own error; heartbeat must name its own field before any cron call.
+test('a fractional time or maxRunMs is a HeartbeatInputError naming the field', () => {
+  const i = input(utc(1, 3));
+  const named = (field: string) => (e: unknown): boolean => e instanceof HeartbeatInputError && e.field === field && e instanceof RangeError;
+  assert.throws(() => evaluateHeartbeat({ ...i, nowMs: i.nowMs + 0.5 }), named('nowMs'));
+  assert.throws(() => evaluateHeartbeat({ ...i, sinceMs: i.sinceMs + 0.5 }), named('sinceMs'));
+  for (const kind of ['ping', 'start', 'finish', 'fail', 'firstStart'] as const) {
+    assert.throws(() => evaluateHeartbeat({ ...i, events: { ...i.events, [kind]: 1.5 } }), named(`events.${kind}`), kind);
+  }
+  assert.throws(() => evaluateHeartbeat({ ...i, startedRun: { ...i.startedRun, maxRunMs: 1000.5 } }), named('startedRun.maxRunMs'));
+  assert.throws(() => validateHeartbeatConfig({ cron: '0 2 * * *', tz: 'UTC', grace_min: 5 }, { overlap: 'first', gap: 'skip' }, 1.5), named('nowMs'));
 });

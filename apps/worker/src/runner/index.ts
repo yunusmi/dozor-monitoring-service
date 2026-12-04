@@ -23,9 +23,8 @@ import { Redis } from 'ioredis';
 import { CheckLoader } from '../checks/load.ts';
 import { loadConfig } from '../config.ts';
 import { createLogger, type Logger } from '../logger.ts';
-import { IsolatedRunner } from './isolated.ts';
+import { IsolatedRunner, type IsolatedRunnerOptions } from './isolated.ts';
 import { ThreadPool } from './pool.ts';
-import type { CheckRunner } from './runner.ts';
 import { checkStatePrefix, closeStateRedis, redisStateStore } from './state-store.ts';
 
 export { type CheckRunner, inProcessRunner, type RunResult } from './runner.ts';
@@ -77,6 +76,17 @@ export interface CheckRunnerOptions {
   readonly redisPrefix?: string;
 }
 
+/** The isolated runner that knows the size of its pool: the consumer caps its prefetch by it. */
+export class SizedRunner extends IsolatedRunner {
+  /** Threads of the pool (poolSize), the runs the runner takes at once. */
+  readonly threads: number;
+
+  constructor(threads: number, options: IsolatedRunnerOptions) {
+    super(options);
+    this.threads = threads;
+  }
+}
+
 /**
  * The Redis client of the checker states, apart from that of the run claims: it fails fast (no offline queue, one retry) so a run never
  * waits for a Redis that is away; the store then works per process. It connects in the background and reconnects by itself. Errors are
@@ -98,7 +108,7 @@ function statesRedis(url: string, logger: Logger): Redis {
  * The runner of this process, or null when it has no locations to run. Throws (and the worker does not start) when the environment
  * is invalid, ENCRYPTION_KEY is missing or wrong, or the thread entry is not there.
  */
-export function checkRunner(env: Readonly<Record<string, string | undefined>> = process.env, options: CheckRunnerOptions = {}): CheckRunner | null {
+export function checkRunner(env: Readonly<Record<string, string | undefined>> = process.env, options: CheckRunnerOptions = {}): SizedRunner | null {
   const config = loadConfig(env);
   if (config.locations.length === 0) return null;
   // KeyringError names the problem and the entry, never a part of the key
@@ -123,7 +133,7 @@ export function checkRunner(env: Readonly<Record<string, string | undefined>> = 
   // last, after every check that can throw: nothing is left connecting
   const redis = statesRedis(config.redisUrl, logger);
   const states = redisStateStore(redis, { logger, prefix });
-  return new IsolatedRunner({
+  return new SizedRunner(size, {
     loader: new CheckLoader({ db, keyring, logger }),
     pool,
     logger,

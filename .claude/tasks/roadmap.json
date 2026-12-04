@@ -5203,13 +5203,15 @@
         "apps/api/build/**",
         "apps/api/esbuild.config.*"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "pnpm --filter @dozor/api build produces a bundle that finds every src/modules/*/module.ts (generated list or esbuild plugin), no import.meta warning in cjs",
         "node dist/main.cjs starts with DATABASE_URL and ENCRYPTION_KEY and answers the 404 error JSON",
         "a test or build check fails when a module directory is missing from the bundle"
       ],
-      "evidence": [],
+      "evidence": [
+        "1a2a4e6; api 71/71 incl. 3 bundle tests; lint/typecheck green; node dist/main.cjs answers 404 JSON with a fixture module; check-diff OK 3 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5336,7 +5338,8 @@
         "apps/api/src/app/modules.test.ts",
         "apps/api/src/app/http.test.ts",
         "apps/api/src/main.ts",
-        "apps/api/test/**"
+        "apps/api/test/**",
+        "apps/api/src/app/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -5347,7 +5350,8 @@
         "the integration config also collects apps/api/src/modules/**/*.integration.ts so module tasks can add database tests",
         "lint, typecheck, unit and integration suites green",
         "optional from T-150: the pipeline re-reads an api_token creator membership inside the request transaction (closes the gap between authentication and the request)",
-        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)"
+        "README of the foundation documents that handlers changing data on behalf of an api_token re-read the token and creator (loadTokenAccess share) unless the pipeline does it (T-150 review follow-up 1)",
+        "apps/api/src/app/README.md drops the known gap \"bundle cannot discover modules\" (solved by T-143) and the stale bootstrap.ts message; if discoverModules changes shape, keep the T-143 generated stand-in in apps/api/build/bundle.mjs in step"
       ],
       "evidence": [],
       "review": null,

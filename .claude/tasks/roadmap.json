@@ -4564,7 +4564,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/public.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "poll stops only on a non-retryable error (isRetryable), not on 408 or 429",
         "the unknown-role and CTA tests assert exact names",
@@ -4572,7 +4572,9 @@
         "EN durations compact like MTTA",
         "the search test name fixed"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (a218b3d8b86bcaaa9): overview 32/32, lint, typecheck, check-diff OK; merged"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

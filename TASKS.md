@@ -106,7 +106,7 @@
 | T-190 | gate.test.mjs runs in under a minute (split out of T-176): share fixture repos, run independent tests concurrently | orchestrator | T-176 | ⬜ TODO |  |  |
 | T-191 | Worker wiring for the check runner (found during T-171): bundle check-child.cjs, runner.close on shutdown, HeartbeatSweep started with the scheduler, ENCRYPTION_KEY in config | backend | T-171, T-050 | ⬜ TODO |  |  |
 | T-192 | Index heartbeat_runs (org_id, check_id, event, at DESC) (found during T-171) | backend | T-171, T-186 | ⬜ TODO |  |  |
-| T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | 🔍 IN_REVIEW |  |  |
+| T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⚙️ CONFIGURED | merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⬜ TODO |  |  |
 | T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | 🟡 IN_PROGRESS |  |  |
 | T-196 | Incident events use the engine clock: dozor_app INSERT grant on incident_events.at (found during the T-050 review M4) | backend | T-050 | ⬜ TODO |  |  |

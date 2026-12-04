@@ -6886,14 +6886,16 @@
       "owns": [
         "packages/database/src/client/integration/deploy-note-unique.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "two deploy notes for one deploy and incident on a slot: up of 0003-02 refuses with the count",
         "FORCE row level security is back on incident_events afterwards",
         "runs under config/vitest.integration.mjs"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file"
+      ],
+      "review": "round 1 (sonnet) ACCEPT with 3 minors; all fixed in 8012091 (undo down to 0003-02 whatever follows, afterAll cleanup in finally, regex narrowed to the index name or 23505), diff checked by the orchestrator",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

@@ -1505,7 +1505,7 @@
       "owns": [
         "apps/api/src/modules/orgs/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "role matrix and env_scope enforced on the server",
         "last owner cannot leave",
@@ -1521,7 +1521,8 @@
         "review (a9ab62bfefdb88571): FOR UPDATE on orgs deadlocks with FK KEY SHARE; owner-demotion test cannot fail; sender-gone test; re-invite race",
         "fixing review",
         "fixes ef7e9f3: NO KEY UPDATE modes, self-demotion race, sender removed, invite race on company row; orgs 35/35, integration 24/24; each race test shown to fail without its fix",
-        "round 2 ACCEPT (a9ab62bfefdb88571) at ef7e9f3; orgs 35/35, integration 24/24; merge after T-151"
+        "round 2 ACCEPT (a9ab62bfefdb88571) at ef7e9f3; orgs 35/35, integration 24/24; merge after T-151",
+        "round 2 ACCEPT (a9ab62bfefdb88571); merged 46beefd; api 112/112 after main merge, shared integration 50/50 on t251/t252; check-diff OK 14 files"
       ],
       "review": null,
       "blockers": [],
@@ -5379,7 +5380,7 @@
         "apps/api/test/**",
         "apps/api/src/app/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "createApi installs the ws adapter (app.useWebSocketAdapter(new WsAdapter(app))) before app.init(), so a discovered gateway never falls back to socket.io; test that the API starts with a gateway module",
         "RequestContext.afterCommit(cb): callbacks run only after the request scope commits, never after a rollback, errors in a callback are logged and do not change the answer; tests for commit, rollback and the public-scope path",
@@ -5392,7 +5393,8 @@
         "apps/api/src/app/README.md drops the known gap \"bundle cannot discover modules\" (solved by T-143) and the stale bootstrap.ts message; if discoverModules changes shape, keep the T-143 generated stand-in in apps/api/build/bundle.mjs in step"
       ],
       "evidence": [
-        "de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144"
+        "de66be4; api 72/72, integration 26/26 on t251/t252, lint/typecheck clean, gate GREEN; check-diff OK 12 files; item 6 moved to T-144",
+        "review ACCEPT (a99049d4344305aea); merged 478e137; check-diff OK 13 files; api 72/72, integration 26/26, gate green"
       ],
       "review": null,
       "blockers": [],
@@ -5553,7 +5555,7 @@
         "apps/web/src/features/policies/**",
         "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "simulationContext uses onNobody notify_admins with the admin user ids of the directory (Q-40)",
         "PolicyRow carries version; model imports DEFAULT_REPEAT_PAUSE_MIN from the contract",
@@ -5561,7 +5563,9 @@
         "tests in policies.test.tsx",
         "policies source.ts imports @dozor/contracts only through features/policies/contract.ts; its line is removed from TO_MIGRATE in contracts-boundary.test.ts"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (acb443606f07b3581); merged 57a0da8; policies + contracts-boundary 49/49 after main merge, web tsc clean; check-diff OK 9 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5625,7 +5629,8 @@
         "the members list for limited members follows Q-57 when answered",
         "ACCESS_CHANGES is provided by REALTIME once T-056 is merged",
         "invite accept racing the sender leaving can deadlock (409, safe); note it in the accept binding (T-031 review)",
-        "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)"
+        "inviteSnapshot puts the invited email in audit_log; align with the PII policy and the Q-62 4 pseudonym rule (T-031 review)",
+        "delete apps/api/src/modules/orgs/vitest.integration.config.ts; orgs integration runs under test/vitest.integration.config.ts"
       ],
       "evidence": [],
       "review": null,

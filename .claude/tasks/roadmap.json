@@ -4869,7 +4869,8 @@
         "MetricsPage uses metrics.dataUpdatedAt as the right edge",
         "LatencyChart dedupes atMs, drops out-of-range points, caps bar width, unique keys",
         "mapLimit handles limit<=0, stops starting work after a failure, tests for failure and abort",
-        "observed_min on SloBudget listed in the T-080 contract follow-ups"
+        "observed_min on SloBudget listed in the T-080 contract follow-ups",
+        "deploys/fake.ts uses the shared demoEnv from app/session/fake.ts once T-148 exports it (T-138 review)"
       ],
       "evidence": [],
       "review": null,
@@ -4964,7 +4965,7 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/status/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the 17-18 failing tests in audit, company, deploys and states pass on main",
         "root cause named (env id fixtures, session snapshot changes of T-115, or code)",
@@ -4972,7 +4973,9 @@
         "no assertion weakened",
         "full web suite green once"
       ],
-      "evidence": [],
+      "evidence": [
+        "review ACCEPT (aa833631bcc207bd5) at 69bf103; merged ca9a14d; implementer full web suite after merging main 1268/1268; affected 6 files 127/127 in review; main full suite rerun in progress"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5257,13 +5260,17 @@
         "apps/web/src/app/session/fake.ts",
         "apps/web/src/features/states/states.test.tsx",
         "apps/web/src/features/status/status.test.tsx",
-        "apps/web/src/features/oncall/oncall.test.tsx"
+        "apps/web/src/features/oncall/oncall.test.tsx",
+        "apps/web/src/features/audit/fake.ts",
+        "apps/web/src/features/postmortem/fake.ts",
+        "apps/web/src/features/team/fake.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "the shared test setup sets asyncUtilTimeout once (e.g. 5000 ms) and the per-file workarounds in states and status are removed",
         "app/session/fake.ts exports named demo ids (user, company, production, staging) used by app/test helpers",
-        "oncall focus tests pass 3 runs under full-suite load"
+        "oncall focus tests pass 3 runs under full-suite load",
+        "app/session/fake.ts exports demoEnv(key); audit fake uses it instead of its copy; postmortem fake SAMPLE_ENV_ID and team fake ME come from the shared session fake; status.test explicit 4000 ms waits removed (T-138 review)"
       ],
       "evidence": [],
       "review": null,

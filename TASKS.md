@@ -132,7 +132,7 @@
 | T-215 | Agent results reach the incident engine (found during T-070): the API hands each agent result to the worker over a durable RabbitMQ queue with publisher confirms (pong after confirm); the worker writ… | backend | T-070, T-191 | ⬜ TODO |  |  |
 | T-216 | Agent offline detection survives an API crash (found during T-070): a worker sweep as dozor_system finds agents whose last_seen_at is older than 60 s but still online and runs the offline decision (i… | backend | T-070 | ⚙️ CONFIGURED | merged main 54c1bea: worker 398/398, tsc 0, lint 0; agents integration 8/8 on t216; check-diff OK 6 files |  |
 | T-217 | Agent protocol follow-ups (found during T-070): contracts invariant test that every ServerToAgent key is an identifier (<= 64 chars, <= 64 keys per object); document the agent name resolution differe… | backend | T-070 | ⚙️ CONFIGURED | merged main c289ca5: contracts 272/272, tsc 0, lint 0; check-diff OK 2 files |  |
-| T-218 | Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test | backend | T-070 | 🟡 IN_PROGRESS |  |  |
+| T-218 | Agents module follow-ups (found during T-070): store discover.result, check.run_now, close open offline incidents when an agent is deleted, pin the Nest WS adapter JSON.parse bypass with a test | backend | T-070 | 🔍 IN_REVIEW |  |  |
 | T-219 | Escalation to notifier contract (found during T-051 review round 2): the escalation_invalid admins page written by T-051 (source incident, audience admins, reason escalation_invalid) is rejected by T… | backend | T-051, T-052 | 🔍 IN_REVIEW |  |  |
 | T-220 | Engine enqueues the round_invalid admins page (found during T-052): incidents/engine.ts writes the round_invalid notify row the notifier already plans (roundInvalidPayload, planAdminPage) | backend | T-052, T-191 | ⬜ TODO |  |  |
 | T-221 | Notifier started by the worker (found during T-052): worker.ts and config.ts build the relay, consumers, email and webhook senders; SMTP config, Message-ID domain, webhook schemes/ports/deny list, No… | backend | T-052, T-191, T-210 | 🟡 IN_PROGRESS |  |  |
@@ -164,6 +164,8 @@
 | T-249 | Teams on invites (found during T-158, Q-62 point 9): invites.teams column and grant (migration), InviteRequest.teams in the contract, accept puts the member into the teams | backend | T-158 | ⬜ TODO |  |  |
 | T-250 | Invite preview GET /invites/{token} (found during T-158): the web A5 screen expects org_name, email, role, inviter; contract + route answering token_invalid identically for every unusable link, rate-… | backend | T-158 | ⬜ TODO |  |  |
 | T-251 | Invite mail through the outbox with retries (found during T-158): an outbox kind for invite mail so a failed letter is retried; one SMTP mailer per process shared by auth and invites | backend | T-158, T-221 | ⬜ TODO |  |  |
+| T-252 | Store agent discover.result (found during T-218): migration agent_discoveries(org_id, agent_id, kind, host, port, seen_at) with RLS and per-agent replace; the gateway writes it; GET for the onboardin… | backend | T-218 | ⬜ TODO |  |  |
+| T-253 | Run a check now on its agent (found during T-218): POST /checks/{id}/run contract + route calling AGENT_COMMANDS.runNow, rate-limited; fan-out to the API process holding the agent connection (RabbitM… | backend | T-218, T-201 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

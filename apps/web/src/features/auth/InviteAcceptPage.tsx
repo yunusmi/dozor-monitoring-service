@@ -6,13 +6,13 @@ import { Tag } from '@dozor/ui/tag';
 import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, useActionKey, useSessionActions } from '../../app/public';
 import { PasswordRequirements } from './PasswordRequirements';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthSource, InvitePreview } from './source';
 import { useAuthSource } from './useAuthSource';
-import { mapAuthError, validateName, validateNewPassword } from './validation';
+import { fieldErrorFrom, mapAuthError, readTokenOnce, validateName, validateNewPassword } from './validation';
 import './auth.css';
 
 function roleLabelKey(role: string): AuthMessageKey {
@@ -31,10 +31,14 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
   const actionKey = useActionKey();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
-  const token = useMemo(() => {
-    const raw = new URLSearchParams(searchStr).get('token');
-    return raw !== null && raw.trim() !== '' ? raw.trim() : null;
-  }, [searchStr]);
+  // The token is read once into a ref and the address is cleaned at once (history, Referer, screen sharing): the page then lives on
+  // the ref, so the cleaned address does not lose it.
+  const tokenRef = useRef<string | null | undefined>(undefined);
+  tokenRef.current ??= readTokenOnce(searchStr);
+  const token = tokenRef.current;
+  useEffect(() => {
+    if (token !== null && searchStr.includes('token')) void navigate({ to: '.', search: {}, replace: true });
+  }, [token, searchStr, navigate]);
 
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(token !== null);
@@ -156,9 +160,12 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
         setServerLeaked(true);
         setPasswordError(t(msgKey));
         passwordRef.current?.focus();
-      } else if (isApiError(error, 'password_weak')) {
-        setPasswordError(t(msgKey));
+      } else if (isApiError(error, 'password_weak') || fieldErrorFrom(error)?.field === 'password') {
+        setPasswordError(t(fieldErrorFrom(error)?.key ?? msgKey));
         passwordRef.current?.focus();
+      } else if (fieldErrorFrom(error)?.field === 'name') {
+        setNameError(t('errNameRequired'));
+        nameRef.current?.focus();
       } else {
         setFormError(t(msgKey));
       }

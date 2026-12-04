@@ -10,7 +10,7 @@ import { isApiError, useActionKey } from '../../app/public';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { mapAuthError, validateEmail } from './validation';
+import { fieldErrorFrom, mapAuthError, validateEmail } from './validation';
 import './auth.css';
 
 export function ForgotPasswordView({ source }: { readonly source: AuthSource }) {
@@ -43,6 +43,9 @@ export function ForgotPasswordView({ source }: { readonly source: AuthSource }) 
       // Never reveal whether an email exists: 404/not_found is treated identically to 202 Accepted.
       if (isApiError(error, 'not_found')) {
         setSent(true);
+      } else if (fieldErrorFrom(error)?.field === 'email') {
+        setEmailError(t('errEmailInvalid'));
+        emailRef.current?.focus();
       } else {
         setFormError(t(mapAuthError(error, 'forgot')));
       }

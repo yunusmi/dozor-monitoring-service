@@ -70,11 +70,12 @@ export function SessionsView({ source }: { readonly source: AuthSource }) {
     setStatusNote(null);
     try {
       await source.revokeSession(id);
-      await queryClient.invalidateQueries({ queryKey: listKey });
       setStatusNote(t('sessionsRevoked', { count: 1 }));
     } catch (error) {
       setActionError(t(mapAuthError(error, 'general')));
     } finally {
+      // also after a failure: the list may have changed on the server (a session already gone), so show what is true now
+      await queryClient.invalidateQueries({ queryKey: listKey });
       setRevokingId(null);
     }
   };
@@ -87,12 +88,12 @@ export function SessionsView({ source }: { readonly source: AuthSource }) {
     setStatusNote(null);
     try {
       await Promise.all(others.map((s) => source.revokeSession(s.id)));
-      await queryClient.invalidateQueries({ queryKey: listKey });
       setConfirmOthersOpen(false);
       setStatusNote(t('sessionsRevoked', { count: others.length }));
     } catch (error) {
       setActionError(t(mapAuthError(error, 'general')));
     } finally {
+      await queryClient.invalidateQueries({ queryKey: listKey });
       setRevokingOthers(false);
     }
   };

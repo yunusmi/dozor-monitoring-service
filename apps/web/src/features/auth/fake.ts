@@ -1,4 +1,7 @@
 import { ApiError } from '../../app/public';
+// The one import outside app/public: the demo marker that the production build searches for (app/build/demo-guard.ts). The fake source
+// carries it, so a bundle that contains the fake always contains the marker and the build fails, instead of relying on tree-shaking.
+import { MARKER } from '../../app/demo/marker';
 import type { AuthSessionDevice, AuthSource, AuthUser, InvitePreview, MeProfile } from './source';
 
 export interface FakeAuthOptions {
@@ -112,7 +115,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
     if (err !== null) throw err;
   }
 
-  return {
+  const source: FakeAuthSource = {
     state,
     async signup(payload, _key, signal) {
       state.calls.push(`signup:${payload.email}`);
@@ -234,4 +237,5 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       await pause(signal);
     },
   };
+  return Object.defineProperty(source, 'marker', { value: MARKER, enumerable: false });
 }

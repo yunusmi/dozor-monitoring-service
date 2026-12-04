@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, safeNextPath } from '../../app/public';
 import {
+  fieldErrorFrom,
   formatCountdown,
   mapAuthError,
   scorePassword,
@@ -100,6 +101,22 @@ describe('server errors', () => {
     expect(mapAuthError(api('email_taken', 409), 'signup')).toBe('errSignupUnavailable');
     expect(mapAuthError(api('not_found', 404), 'forgot')).toBe('errGeneric');
     expect(mapAuthError(api('email_taken', 409), 'login')).toBe('errGeneric');
+  });
+
+  it('an OAuth failure is never "wrong password"', () => {
+    expect(mapAuthError(api('invalid_credentials', 401), 'oauth')).toBe('errOAuthFailed');
+    expect(mapAuthError(api('token_invalid'), 'oauth')).toBe('errOAuthState');
+    expect(mapAuthError(new TypeError('x'), 'oauth')).toBe('errOAuthFailed');
+  });
+
+  it('validation_failed with a field maps to that form field', () => {
+    const named = (field?: string) => new ApiError({ code: 'validation_failed', status: 400, message: 'x', field });
+    expect(fieldErrorFrom(named('email'))).toEqual({ field: 'email', key: 'errEmailInvalid' });
+    expect(fieldErrorFrom(named('body.password'))?.field).toBe('password');
+    expect(fieldErrorFrom(named('name'))?.field).toBe('name');
+    expect(fieldErrorFrom(named())).toBeNull();
+    expect(fieldErrorFrom(named('unknown_thing'))).toBeNull();
+    expect(fieldErrorFrom(api('internal', 500))).toBeNull();
   });
 
   it('network, timeout and unknown failures have their own messages', () => {

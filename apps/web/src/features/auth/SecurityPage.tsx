@@ -12,7 +12,7 @@ import { Key } from '@phosphor-icons/react/dist/ssr/Key';
 import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useBlocker } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent } from 'react';
 import { ErrorScreen, isApiError, queryKey, useActionKey, useSessionState, type QueryScope } from '../../app/public';
 import { QrCodeSvg } from './QrCodeSvg';
@@ -57,6 +57,14 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
   const [copiedBackup, setCopiedBackup] = useState(false);
 
   const codeFieldIdRef = useRef<string>('');
+
+  // The backup codes are shown once: leaving (a link, back, closing the tab) asks first.
+  const showingCodes = backupCodes !== null;
+  useBlocker({
+    shouldBlockFn: () => !window.confirm(t('backupLeaveConfirm')),
+    enableBeforeUnload: showingCodes,
+    disabled: !showingCodes,
+  });
 
   const focusCode = (): void => {
     if (codeFieldIdRef.current !== '') document.getElementById(codeFieldIdRef.current)?.focus();
@@ -212,7 +220,7 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
       ) : meQuery.data.mfa_enabled ? (
         <Card title={t('securityEnabledTitle')} titleLevel={2}>
           <div className="auth-actions">
-            <Tag variant="accent">2FA</Tag>
+            <Tag variant="accent">{t('twoFaTag')}</Tag>
             <ShieldCheck size={18} className="auth-icon-accent" aria-hidden="true" />
           </div>
           <CardText>{t('securityEnabledText')}</CardText>

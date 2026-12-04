@@ -1,7 +1,6 @@
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Card } from '@dozor/ui/card';
-import { Checkbox } from '@dozor/ui/checkbox';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
 import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
@@ -16,7 +15,7 @@ import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthProvider, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { mapAuthError, validateEmail, validateLoginPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, mapAuthError, markOAuthPending, rememberPendingEmail, validateEmail, validateLoginPassword, validateNewPassword } from './validation';
 import './auth.css';
 
 export interface LoginViewProps {
@@ -50,7 +49,6 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
 
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
-  const [rememberDevice, setRememberDevice] = useState(true);
   const [loginEmailError, setLoginEmailError] = useState<string | null>(null);
   const [loginPasswordError, setLoginPasswordError] = useState<string | null>(null);
   const [loginFormError, setLoginFormError] = useState<string | null>(null);
@@ -85,6 +83,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
   }
 
   const handleOAuth = (provider: AuthProvider): void => {
+    markOAuthPending(provider);
     const url = source.oauthAuthorizeUrl(provider, safeNext);
     if (url.startsWith('/auth/oauth/')) {
       void navigate({ href: url });
@@ -121,9 +120,11 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
       await source.signup({ email: cleanEmail, password: passwordValue }, signupKey.key());
       signupKey.settle();
       setSignupPassword('');
-      const qs = new URLSearchParams({ email: cleanEmail });
+      // the address goes by sessionStorage, not by the URL (history, logs, Referer)
+      rememberPendingEmail(cleanEmail);
+      const qs = new URLSearchParams();
       if (safeNext !== null) qs.set('next', safeNext);
-      void navigate({ href: `/verify-email?${qs.toString()}` });
+      void navigate({ href: qs.size > 0 ? `/verify-email?${qs.toString()}` : '/verify-email' });
     } catch (error) {
       signupKey.settle(error);
       setSignupPassword('');
@@ -132,9 +133,12 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
         setSignupLeaked(true);
         setSignupPasswordError(t(msgKey));
         signupPasswordRef.current?.focus();
-      } else if (isApiError(error, 'password_weak')) {
-        setSignupPasswordError(t(msgKey));
+      } else if (isApiError(error, 'password_weak') || fieldErrorFrom(error)?.field === 'password') {
+        setSignupPasswordError(t(fieldErrorFrom(error)?.key ?? msgKey));
         signupPasswordRef.current?.focus();
+      } else if (fieldErrorFrom(error)?.field === 'email') {
+        setSignupEmailError(t('errEmailInvalid'));
+        signupEmailRef.current?.focus();
       } else {
         setSignupFormError(t(msgKey));
       }
@@ -175,9 +179,10 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
       loginKey.settle(error);
       setLoginPassword('');
       if (isApiError(error, 'email_not_verified')) {
-        const qs = new URLSearchParams({ email: cleanEmail });
+        rememberPendingEmail(cleanEmail);
+        const qs = new URLSearchParams();
         if (safeNext !== null) qs.set('next', safeNext);
-        void navigate({ href: `/verify-email?${qs.toString()}` });
+        void navigate({ href: qs.size > 0 ? `/verify-email?${qs.toString()}` : '/verify-email' });
         return;
       }
       setLoginFormError(t(mapAuthError(error, 'login')));
@@ -345,11 +350,6 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
               </Field>
 
               <div className="auth-row-between">
-                <Checkbox
-                  label={t('rememberDevice')}
-                  checked={rememberDevice}
-                  onChange={(e) => { setRememberDevice(e.target.checked); }}
-                />
                 <Link to="/forgot-password" className="auth-link">
                   {t('forgotPasswordLink')}
                 </Link>

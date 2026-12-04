@@ -15,20 +15,26 @@ import {
   CODE_LENGTH,
   RESEND_COOLDOWN_SECONDS,
   formatCountdown,
+  fieldErrorFrom,
+  readPendingEmail,
   mapAuthError,
   validateEmail,
   validateSixDigitCode,
 } from './validation';
 import './auth.css';
 
-export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
+export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOWN_SECONDS }: { readonly source: AuthSource; readonly resendCooldownSeconds?: number }) {
   const t = messages.useT();
   const navigate = useNavigate();
   const sessionActions = useSessionActions();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
   const params = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
-  const initialEmail = params.get('email') ?? '';
+  // the address comes from the sign-up/sign-in screen by sessionStorage, never from the URL; read once
+  const [initialEmail] = useState(() => {
+    const stored = readPendingEmail();
+    return validateEmail(stored) === null ? stored.trim() : '';
+  });
   const safeNext = useMemo(() => safeNextPath(params.get('next')), [params]);
 
   const verifyKey = useActionKey();
@@ -42,7 +48,7 @@ export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
   const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
-  const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
+  const [cooldown, setCooldown] = useState(resendCooldownSeconds);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const codeFieldIdRef = useRef<string>('');
@@ -89,6 +95,10 @@ export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
       const msgKey = mapAuthError(error, 'verify');
       if (isApiError(error, 'invalid_code') || isApiError(error, 'code_expired')) {
         setCodeError(t(msgKey));
+      } else if (fieldErrorFrom(error)?.field === 'email') {
+        setEmailError(t('errEmailInvalid'));
+        emailRef.current?.focus();
+        return;
       } else {
         setFormError(t(msgKey));
       }
@@ -121,7 +131,13 @@ export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
       setResendNotice(t('resendSent'));
     } catch (error) {
       resendKey.settle(error);
-      setFormError(t(mapAuthError(error, 'verify')));
+      if (isApiError(error, 'not_found')) {
+        // answered like forgot-password: whether the address exists is not revealed
+        setCooldown(RESEND_COOLDOWN_SECONDS);
+        setResendNotice(t('resendSent'));
+      } else {
+        setFormError(t(mapAuthError(error, 'verify')));
+      }
     } finally {
       setResending(false);
     }
@@ -154,7 +170,7 @@ export function VerifyEmailView({ source }: { readonly source: AuthSource }) {
         )}
 
         <form className="auth-form" onSubmit={(e) => { void onSubmit(e); }} noValidate>
-          {initialEmail === '' && (
+          {(initialEmail === '' || emailError !== null) && (
             <Field label={t('emailLabel')} error={emailError} required>
               {(control) => (
                 <Input

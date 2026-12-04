@@ -14,6 +14,7 @@ import { SessionsView } from './SessionsPage';
 import { VerifyEmailView } from './VerifyEmailPage';
 import { renderProbe } from './auth.test-utils';
 import { createFakeAuthSource, type FakeAuthOptions } from './fake';
+import { PENDING_EMAIL_KEY, markOAuthPending, rememberPendingEmail } from './validation';
 
 afterEach(() => {
   cleanup();
@@ -22,6 +23,7 @@ afterEach(() => {
 });
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   document.documentElement.removeAttribute('data-theme');
 });
 
@@ -121,7 +123,10 @@ describe('sign-in and sign-up (O1)', () => {
     fireEvent.change(s.getByLabelText(/Пароль/), { target: { value: SECRET_PASSWORD } });
     fireEvent.click(s.getByRole('button', { name: 'Продолжить' }));
     await waitFor(() => { expect(path(app)).toBe('/verify-email'); });
-    expect(app.app.router.state.location.search).toMatchObject({ email: 'you@company.ru', next: '/services' });
+    expect(app.app.router.state.location.search).toMatchObject({ next: '/services' });
+    // the address travels by sessionStorage, not by the URL
+    expect(app.app.router.state.location.href).not.toContain('company.ru');
+    expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBe('you@company.ru');
     expect(app.app.router.state.location.href).not.toContain(SECRET_PASSWORD);
     expect(JSON.stringify(source.state.calls)).not.toContain(SECRET_PASSWORD);
   });
@@ -228,6 +233,19 @@ describe('sign-in and sign-up (O1)', () => {
     expect(onExternalRedirect).toHaveBeenCalledWith('https://idp.test/github?next=');
   });
 
+  it('has no "remember" switch that would do nothing', async () => {
+    await renderProbe(<LoginView source={createFakeAuthSource()} />);
+    await screen.findByRole('heading', { name: 'С возвращением' });
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('OAuth sets the pending marker of the provider before leaving', async () => {
+    await renderProbe(<LoginView source={createFakeAuthSource()} onExternalRedirect={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
+    expect(sessionStorage.getItem('oauth_pending:google')).toMatch(/^[\d-]+$/);
+    expect(sessionStorage.getItem('oauth_pending:github')).toBeNull();
+  });
+
   it('is in English when the session says so', async () => {
     const owner = snapshotWithRole('owner');
     await renderProbe(<LoginView source={createFakeAuthSource()} />, { fake: { snapshot: { ...owner, user: { ...owner.user, locale: 'en' } } } });
@@ -236,13 +254,14 @@ describe('sign-in and sign-up (O1)', () => {
 });
 
 describe('email code (A1)', () => {
-  const open = (options: FakeAuthOptions = {}, query = '?email=you%40company.ru') => {
+  const open = (options: FakeAuthOptions = {}, query = '', email: string | null = 'you@company.ru') => {
+    if (email !== null) rememberPendingEmail(email);
     const source = createFakeAuthSource(options);
     return { source, page: renderProbe(<VerifyEmailView source={source} />, { path: `/probe${query}` }) };
   };
 
   it('a pasted code is submitted at once and signs the user in', async () => {
-    const { source, page } = open({}, '?email=you%40company.ru&next=%2Fservices');
+    const { source, page } = open({}, '?next=%2Fservices');
     const app = await page;
     await screen.findByRole('heading', { name: 'Проверьте почту' });
     expect(screen.getByText('you@company.ru')).toBeTruthy();
@@ -275,7 +294,7 @@ describe('email code (A1)', () => {
   });
 
   it('asks for the address when it is not in the link; the resend has a countdown', async () => {
-    const { source, page } = open({}, '');
+    const { source, page } = open({}, '', null);
     await page;
     expect(await screen.findByLabelText(/Почта/)).toBeTruthy();
     expect(screen.getByText('Отправить ещё раз через 1:00')).toBeTruthy();
@@ -283,6 +302,34 @@ describe('email code (A1)', () => {
     await screen.findByText('Введите рабочую почту.');
     expect(document.activeElement).toBe(input(/Почта/));
     expect(source.state.calls).toEqual([]);
+  });
+
+  it('ignores an address in the URL; shows the field when the stored one is unusable', async () => {
+    const { page } = open({}, '?email=evil%40x.ru', 'not-an-email');
+    await page;
+    expect(await screen.findByLabelText(/Почта/)).toBeTruthy();
+    expect(screen.queryByText('evil@x.ru')).toBeNull();
+  });
+
+  it('a resend for an unknown address answers like a success', async () => {
+    const source = createFakeAuthSource();
+    source.resendVerification = () => Promise.reject(new ApiError({ code: 'not_found', status: 404, message: 'x' }));
+    rememberPendingEmail('ghost@company.ru');
+    await renderProbe(<VerifyEmailView source={source} resendCooldownSeconds={0} />, { path: '/probe' });
+    await screen.findByRole('heading', { name: 'Проверьте почту' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Отправить ещё раз' }));
+    await screen.findByText('Новое письмо отправлено.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a validation_failed that names the email goes to the email field', async () => {
+    const source = createFakeAuthSource({ failWith: () => new ApiError({ code: 'validation_failed', status: 400, field: 'email', message: 'x' }) });
+    await renderProbe(<ForgotPasswordView source={source} />);
+    fireEvent.change(await screen.findByLabelText(/Рабочая почта/), { target: { value: 'ghost@company.ru' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить ссылку' }));
+    await screen.findByText(/Проверьте формат почты/);
+    expect(screen.getByLabelText(/Рабочая почта/).getAttribute('aria-invalid')).toBe('true');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a server failure is a banner, not a field error', async () => {
@@ -316,6 +363,23 @@ describe('password reset (A2)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Отправить ссылку' }));
     await screen.findByText(/Проверьте формат почты/);
     expect(source.state.calls).toEqual([]);
+  });
+
+  it('the reset token leaves the address bar at once but the page keeps working with it', async () => {
+    const source = createFakeAuthSource();
+    const app = await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=demo' });
+    await screen.findByLabelText(/^Пароль/);
+    await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('token'); });
+    fireEvent.change(input(/^Пароль/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
+    await screen.findByRole('heading', { name: 'Пароль обновлён' });
+  });
+
+  it('the reset texts promise no lifetime of the link', async () => {
+    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe?token=demo' });
+    await screen.findByLabelText(/^Пароль/);
+    expect(document.body.textContent).not.toMatch(/30 минут/);
   });
 
   it('reset without a token says the link is invalid', async () => {
@@ -386,6 +450,15 @@ describe('invitation (A5)', () => {
     expect(JSON.stringify(source.state.calls)).not.toContain(SECRET_PASSWORD);
   });
 
+  it('the invitation token leaves the address bar once read', async () => {
+    const source = createFakeAuthSource();
+    const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=demo' });
+    await screen.findByRole('button', { name: 'Присоединиться' });
+    await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('token'); });
+    expect(source.state.calls.filter((c) => c.startsWith('invitePreview:demo'))).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Присоединиться' })).toBeTruthy();
+  });
+
   it('a missing token and an unknown invitation each have a screen with a way out', async () => {
     await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />);
     expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
@@ -401,6 +474,7 @@ describe('invitation (A5)', () => {
 
 describe('OAuth callback', () => {
   it('finishes the sign-in and goes to the safe address', async () => {
+    markOAuthPending('github');
     const app = await renderProbe(<OAuthCallbackView source={createFakeAuthSource()} provider="github" />, { path: '/probe?code=abc&state=xyz&next=%2Fservices' });
     expect(await screen.findByRole('heading', { name: 'Вход через провайдера' })).toBeTruthy();
     await waitFor(() => { expect(path(app)).toBe('/services'); });
@@ -419,14 +493,78 @@ describe('OAuth callback', () => {
     expect(screen.getByRole('button', { name: 'Ко входу' })).toBeTruthy();
   });
 
-  it('a failed exchange is shown and can be retried', async () => {
+  it('a lost connection can be retried as it is', async () => {
     let failing = true;
-    const source = createFakeAuthSource({ failWith: () => (failing ? new ApiError({ code: 'invalid_credentials', status: 401, message: 'x' }) : null) });
+    const offline = new Error('network error');
+    offline.name = 'NetworkError';
+    const source = createFakeAuthSource({ failWith: () => (failing ? offline : null) });
+    markOAuthPending('google');
     await renderProbe(<OAuthCallbackView source={source} provider="google" />, { path: '/probe?code=abc&state=xyz' });
-    expect((await screen.findByRole('alert')).textContent).toContain('Неверная почта или пароль');
+    expect((await screen.findByRole('alert')).textContent).toContain('Нет ответа от сервера');
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await waitFor(() => { expect(source.state.calls.filter((c) => c.startsWith('oauth:'))).toHaveLength(2); });
+  });
+
+  it('any other failure is not "wrong password", has no retry, and offers a fresh start with the provider', async () => {
+    const source = createFakeAuthSource({ failWith: fail('token_invalid') });
+    markOAuthPending('google');
+    await renderProbe(<OAuthCallbackView source={source} provider="google" />, { path: '/probe?code=abc&state=xyz' });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Вход не подтверждён');
+    expect(alert.textContent).not.toContain('пароль');
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+    let markerAtRedirect: string | null = null;
+    source.oauthAuthorizeUrl = () => {
+      markerAtRedirect = sessionStorage.getItem('oauth_pending:google');
+      return '/auth/oauth/nowhere';
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Начать заново с провайдером' }));
+    expect(markerAtRedirect).not.toBeNull();
+  });
+
+  it('a provider that refused (error=access_denied) has its own text and no exchange', async () => {
+    const source = createFakeAuthSource();
+    markOAuthPending('github');
+    await renderProbe(<OAuthCallbackView source={source} provider="github" />, { path: '/probe?error=access_denied&state=xyz' });
+    expect((await screen.findByRole('alert')).textContent).toBe('Вход через провайдера отменён.');
+    expect(source.state.calls).toEqual([]);
+    expect(sessionStorage.getItem('oauth_pending:github')).toBeNull();
+  });
+
+  it('login CSRF: without the marker of this tab nothing is exchanged until the user confirms', async () => {
+    const source = createFakeAuthSource();
+    const app = await renderProbe(<OAuthCallbackView source={source} provider="github" />, { path: '/probe?code=planted&state=xyz&next=%2Fservices' });
+    expect(await screen.findByRole('heading', { name: 'Продолжить вход через GitHub?' })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(source.state.calls).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }));
+    await waitFor(() => { expect(path(app)).toBe('/services'); });
+    expect(source.state.calls.filter((c) => c.startsWith('oauth:'))).toHaveLength(1);
+  });
+
+  it('the marker of another provider does not allow it, and the marker is single-use', async () => {
+    markOAuthPending('google');
+    const source = createFakeAuthSource();
+    await renderProbe(<OAuthCallbackView source={source} provider="github" />, { path: '/probe?code=c&state=s' });
+    await screen.findByRole('heading', { name: 'Продолжить вход через GitHub?' });
+    expect(source.state.calls).toEqual([]);
+    cleanup();
+
+    markOAuthPending('github');
+    const second = createFakeAuthSource();
+    await renderProbe(<OAuthCallbackView source={second} provider="github" />, { path: '/probe?code=c&state=s' });
+    await waitFor(() => { expect(second.state.calls).toHaveLength(1); });
+    expect(sessionStorage.getItem('oauth_pending:github')).toBeNull();
+  });
+
+  it('with the marker there is exactly one exchange under StrictMode (double effects)', async () => {
+    markOAuthPending('github');
+    const source = createFakeAuthSource({ delayMs: 20 });
+    await renderProbe(<OAuthCallbackView source={source} provider="github" />, { path: '/probe?code=c&state=s', strictMode: true });
+    await waitFor(() => { expect(source.state.calls.filter((c) => c.startsWith('oauth:'))).toHaveLength(1); });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(source.state.calls.filter((c) => c.startsWith('oauth:'))).toHaveLength(1);
   });
 });
 
@@ -444,6 +582,21 @@ describe('two-factor setup (A3, A4)', () => {
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Настроить 2FA' }));
     await screen.findByRole('img', { name: /QR-код/ });
+  });
+
+  it('while backup codes are shown, leaving asks first and can be cancelled', async () => {
+    const source = createFakeAuthSource();
+    const app = await renderProbe(<SecurityView source={source} />, { path: '/probe' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить 2FA' }));
+    await pasteCode('482913');
+    await screen.findByRole('heading', { name: 'Сохраните резервные коды' });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    void app.app.router.navigate({ to: '/forgot-password' });
+    await waitFor(() => { expect(confirm).toHaveBeenCalledTimes(1); });
+    expect(path(app)).toBe('/probe');
+    confirm.mockReturnValue(true);
+    void app.app.router.navigate({ to: '/forgot-password' });
+    await waitFor(() => { expect(path(app)).toBe('/forgot-password'); });
   });
 
   it('a profile that cannot be loaded is an error screen with a retry', async () => {
@@ -519,6 +672,8 @@ describe('sessions (A6)', () => {
     await renderProbe(<SessionsView source={flaky} />, { path: '/probe' });
     fireEvent.click((await screen.findAllByRole('button', { name: 'Завершить' }))[0] as HTMLElement);
     expect((await screen.findByRole('alert')).textContent).toContain('Не удалось выполнить запрос');
+    // the list is read again after a failure too
+    await waitFor(() => { expect(flaky.state.calls.filter((c) => c === 'listSessions').length).toBeGreaterThanOrEqual(2); });
   });
 
   it('signing out ends the session and goes to the sign-in page', async () => {
@@ -543,5 +698,20 @@ describe('QR code', () => {
     const svg = await screen.findByRole('img', { name: 'qr' });
     expect(svg.querySelector('path')?.getAttribute('d')).not.toBe(d1);
     expect(svg.querySelector('script, foreignObject, image')).toBeNull();
+  });
+
+  it('is black on white with a quiet zone whatever the theme', async () => {
+    const fills: string[][] = [];
+    for (const theme of ['light', 'dark']) {
+      document.documentElement.setAttribute('data-theme', theme);
+      const page = await renderProbe(<QrCodeSvg value="otpauth://totp/Dozor:a?secret=AAAA" label="qr" />);
+      const svg = await screen.findByRole('img', { name: 'qr' });
+      fills.push([svg.querySelector('rect')?.getAttribute('fill') ?? '', svg.querySelector('path')?.getAttribute('fill') ?? '', svg.getAttribute('viewBox') ?? '']);
+      const box = svg.parentElement;
+      expect(box?.getAttribute('style') ?? '').toBe('');
+      page.unmount();
+    }
+    expect(fills[0]).toEqual(['#fff', '#000', expect.stringMatching(/^-4 -4 /) as string]);
+    expect(fills[1]).toEqual(fills[0]);
   });
 });

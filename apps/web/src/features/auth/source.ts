@@ -26,9 +26,18 @@ type Out<S extends { readonly _output: unknown }> = S['_output'];
  *    Request:  { email: string }
  *    Response: 202 { accepted: true }
  *
- * 2. OAuth authorize redirect (O1):
+ * 2. OAuth authorize redirect (O1) and the login-CSRF defence:
  *    GET /api/v1/auth/oauth/{provider}?next=<safePath>
- *    Redirects browser to GitHub/Google OAuth consent page, returning to /auth/oauth/{provider}/callback?code=...&state=...
+ *    Redirects the browser to the GitHub/Google consent page, which returns to /auth/oauth/{provider}/callback?code=...&state=...
+ *    SERVER CONTRACT (for T-030):
+ *      - the authorize call sets an httpOnly, SameSite=Lax, single-use, short-lived `state` cookie bound to the same `state` value
+ *        that goes to the provider;
+ *      - the callback POST must carry that cookie: a missing or different `state` answers 400 token_invalid, and the state is used up;
+ *      - `next` is checked on the server with the same rules as the client safeNextPath (a same-origin absolute path, no `//`, no
+ *        backslash, no control characters) and carried in the server-side state, not trusted from the callback URL.
+ *    CLIENT DEFENCE: the client cannot see `state` (the redirect is made by the server), so before leaving it sets a sessionStorage
+ *    marker `oauth_pending:<provider>` with a random nonce. The callback page exchanges the code automatically only when that marker is
+ *    present, and clears it at once; without it the user is asked "Continue sign-in with <provider>?" and the exchange waits for a click.
  *
  * 3. Invite preview before accepting (A5):
  *    GET /invites/{token}
@@ -36,8 +45,8 @@ type Out<S extends { readonly _output: unknown }> = S['_output'];
  *    (contracts/orgs only defines POST /invites/{token}/accept without a GET preview endpoint.)
  *
  * 4. "Remember for 30 days" on O1 sign-in:
- *    Mockup O1 includes a "Запомнить на 30 дней" checkbox. LoginRequest in contracts/auth is strict({ email, password })
- *    with no remember_me field, so the checkbox is UI-only and is not sent to /auth/login until the contract adds it.
+ *    Mockup O1 has a "Запомнить на 30 дней" checkbox. LoginRequest in contracts/auth is strict({ email, password }) with no
+ *    remember_me field, so the checkbox is NOT shown until the contract adds it (a switch that does nothing would be a lie).
  *
  * 5. Sign out current session (A6 / profile):
  *    POST /auth/logout -> 204 NoContent (contracts/auth currently has no logout endpoint).

@@ -9,7 +9,7 @@ import { MfaChallengeCard } from './MfaChallengeCard';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthProvider, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { mapAuthError } from './validation';
+import { clearOAuthPending, hasOAuthPending, isTransientFailure, mapAuthError, markOAuthPending } from './validation';
 import './auth.css';
 
 function parseProvider(raw: string | undefined): AuthProvider | null {
@@ -36,9 +36,16 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
   const state = query.get('state');
   const safeNext = useMemo(() => safeNextPath(query.get('next')), [query]);
 
+  const providerError = query.get('error');
+
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState<AuthMessageKey | null>(null);
+  const [transient, setTransient] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Login CSRF: a callback address can be planted in a victim's browser (an image, a link). The exchange starts by itself only when THIS
+  // tab started the sign-in (the marker set before the redirect, see LoginPage); otherwise the user must confirm it.
+  const [startedHere] = useState(() => provider !== null && hasOAuthPending(provider));
+  const [confirmed, setConfirmed] = useState(false);
   const completeRef = useRef<() => Promise<void>>(() => Promise.resolve());
   completeRef.current = async () => {
     await sessionActions.signedIn();
@@ -54,19 +61,29 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
     return () => { mountedRef.current = false; };
   }, []);
 
+  const mayExchange = startedHere || confirmed;
+
   useEffect(() => {
     if (provider === null) {
       setErrorKey('oauthUnsupportedProvider');
+      return;
+    }
+    if (providerError !== null) {
+      clearOAuthPending(provider);
+      setErrorKey(providerError === 'access_denied' ? 'oauthDenied' : 'errOAuthFailed');
       return;
     }
     if (code === null || code === '' || state === null || state === '') {
       setErrorKey('oauthMissingParams');
       return;
     }
+    if (!mayExchange) return;
     const id = `${provider}:${code}:${state}:${attempt}`;
     if (startedRef.current === id) return;
     startedRef.current = id;
+    clearOAuthPending(provider); // single use
     setErrorKey(null);
+    setTransient(false);
     source
       .oauthCallback(provider, { code, state }, nextKey())
       .then(async (outcome) => {
@@ -81,9 +98,25 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
       .catch((error: unknown) => {
         if (isAbort(error)) return;
         settle(error);
-        if (mountedRef.current) setErrorKey(mapAuthError(error, 'login'));
+        if (!mountedRef.current) return;
+        setTransient(isTransientFailure(error));
+        setErrorKey(mapAuthError(error, 'oauth'));
       });
-  }, [provider, code, state, source, nextKey, settle, attempt]);
+  }, [provider, providerError, code, state, source, nextKey, settle, attempt, mayExchange]);
+
+  const restart = (): void => {
+    if (provider === null) {
+      void navigate({ to: '/login' });
+      return;
+    }
+    markOAuthPending(provider);
+    const url = source.oauthAuthorizeUrl(provider, safeNext);
+    if (url.startsWith('/auth/oauth/')) void navigate({ href: url });
+    else window.location.assign(url);
+  };
+
+  const providerName = provider === 'github' ? 'GitHub' : 'Google';
+  const needsConfirm = errorKey === null && !mayExchange && provider !== null;
 
   if (mfaTicket !== null) {
     return (
@@ -107,12 +140,33 @@ export function OAuthCallbackView({ source, provider: providerProp }: OAuthCallb
           <>
             <Banner tone="problem" announce="assertive" icon={<Warning size={18} />} title={t(errorKey)} />
             <div className="auth-actions">
-              {provider !== null && code !== null && state !== null && (
+              {transient ? (
                 <Button variant="secondary" onClick={() => { setAttempt((a) => a + 1); }}>
                   {t('retryBtn')}
                 </Button>
+              ) : (
+                provider !== null && (
+                  <Button variant="secondary" onClick={restart}>
+                    {t('oauthRestartBtn')}
+                  </Button>
+                )
               )}
               <Button variant="primary" onClick={() => { void navigate({ to: '/login' }); }}>
+                {t('backToLogin')}
+              </Button>
+            </div>
+          </>
+        ) : needsConfirm ? (
+          <>
+            <div className="auth-header">
+              <h2 className="auth-title">{t('oauthConfirmTitle', { provider: providerName })}</h2>
+              <p className="auth-subtitle">{t('oauthConfirmText', { provider: providerName })}</p>
+            </div>
+            <div className="auth-actions">
+              <Button variant="primary" onClick={() => { setConfirmed(true); }}>
+                {t('oauthConfirmBtn')}
+              </Button>
+              <Button variant="ghost" onClick={() => { void navigate({ to: '/login' }); }}>
                 {t('backToLogin')}
               </Button>
             </div>

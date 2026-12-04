@@ -5,13 +5,13 @@ import { Input } from '@dozor/ui/input';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isApiError, useActionKey } from '../../app/public';
 import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
-import { mapAuthError, validateConfirmPassword, validateNewPassword } from './validation';
+import { fieldErrorFrom, mapAuthError, readTokenOnce, validateConfirmPassword, validateNewPassword } from './validation';
 import './auth.css';
 
 export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
@@ -20,10 +20,14 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   const actionKey = useActionKey();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
-  const token = useMemo(() => {
-    const raw = new URLSearchParams(searchStr).get('token');
-    return raw !== null && raw.trim() !== '' ? raw.trim() : null;
-  }, [searchStr]);
+  // The token is read once into a ref and the address is cleaned at once (history, Referer, screen sharing): the page then lives on
+  // the ref, so the cleaned address does not lose it.
+  const tokenRef = useRef<string | null | undefined>(undefined);
+  tokenRef.current ??= readTokenOnce(searchStr);
+  const token = tokenRef.current;
+  useEffect(() => {
+    if (token !== null && searchStr.includes('token')) void navigate({ to: '.', search: {}, replace: true });
+  }, [token, searchStr, navigate]);
 
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -111,8 +115,8 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
         setServerLeaked(true);
         setPasswordError(t(msgKey));
         passwordRef.current?.focus();
-      } else if (isApiError(error, 'password_weak')) {
-        setPasswordError(t(msgKey));
+      } else if (isApiError(error, 'password_weak') || fieldErrorFrom(error)?.field === 'password') {
+        setPasswordError(t(fieldErrorFrom(error)?.key ?? msgKey));
         passwordRef.current?.focus();
       } else {
         setFormError(t(msgKey));

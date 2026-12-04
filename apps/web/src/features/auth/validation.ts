@@ -87,7 +87,7 @@ export function strengthLabelKey(score: number): AuthMessageKey {
   }
 }
 
-export type AuthErrorContext = 'login' | 'signup' | 'verify' | 'mfa' | 'forgot' | 'reset' | 'invite' | 'general';
+export type AuthErrorContext = 'oauth' | 'login' | 'signup' | 'verify' | 'mfa' | 'forgot' | 'reset' | 'invite' | 'general';
 
 /**
  * Maps API/network failures to non-enumerating user messages.
@@ -96,7 +96,23 @@ export type AuthErrorContext = 'login' | 'signup' | 'verify' | 'mfa' | 'forgot' 
 export function mapAuthError(error: unknown, context: AuthErrorContext): AuthMessageKey {
   if (error instanceof Error && error.name === 'NetworkError') return 'errNetwork';
   if (error instanceof Error && error.name === 'TimeoutError') return 'errTimeout';
-  if (!isApiError(error)) return 'errGeneric';
+  if (!isApiError(error)) return context === 'oauth' ? 'errOAuthFailed' : 'errGeneric';
+
+  if (context === 'oauth') {
+    // a provider sign-in has no password: "wrong email or password" would be a lie here
+    switch (error.code) {
+      case 'token_invalid':
+      case 'token_expired':
+      case 'invalid_code':
+        return 'errOAuthState';
+      case 'account_locked':
+        return 'errAccountLocked';
+      case 'rate_limited':
+        return 'errRateLimited';
+      default:
+        return 'errOAuthFailed';
+    }
+  }
 
   switch (error.code) {
     case 'invalid_credentials':
@@ -135,4 +151,57 @@ export function formatCountdown(seconds: number): string {
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export type ValidationField = 'email' | 'password' | 'name' | 'code';
+
+/** A `validation_failed` answer that names the request field: which form field it belongs to and what to say there; null for any other error. */
+export function fieldErrorFrom(error: unknown): { readonly field: ValidationField; readonly key: AuthMessageKey } | null {
+  if (!isApiError(error, 'validation_failed') || error.field === undefined) return null;
+  const name = error.field.toLowerCase();
+  if (name.includes('email')) return { field: 'email', key: 'errEmailInvalid' };
+  if (name.includes('password')) return { field: 'password', key: 'errPasswordWeak' };
+  if (name.includes('name')) return { field: 'name', key: 'errNameRequired' };
+  if (name.includes('code')) return { field: 'code', key: 'errInvalidCode' };
+  return null;
+}
+
+/** Only a lost connection is worth repeating as it is: any other failure of an exchange (a used code, a bad state) needs a fresh start. */
+export function isTransientFailure(error: unknown): boolean {
+  return error instanceof Error && (error.name === 'NetworkError' || error.name === 'TimeoutError');
+}
+
+// The pending-sign-in marker and the address handed from sign-up to the code screen live in sessionStorage (tab-bound, not in the URL).
+export const OAUTH_PENDING_PREFIX = 'oauth_pending:';
+export const PENDING_EMAIL_KEY = 'dozor.auth.pendingEmail';
+
+export function markOAuthPending(provider: string): void {
+  try {
+    const nonce = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    sessionStorage.setItem(`${OAUTH_PENDING_PREFIX}${provider}`, nonce);
+  } catch {
+    // storage blocked: the callback then asks the user to confirm, which is the safe direction
+  }
+}
+
+export function hasOAuthPending(provider: string): boolean {
+  try { return sessionStorage.getItem(`${OAUTH_PENDING_PREFIX}${provider}`) !== null; } catch { return false; }
+}
+
+export function clearOAuthPending(provider: string): void {
+  try { sessionStorage.removeItem(`${OAUTH_PENDING_PREFIX}${provider}`); } catch { /* nothing to clear */ }
+}
+
+export function rememberPendingEmail(email: string): void {
+  try { sessionStorage.setItem(PENDING_EMAIL_KEY, email); } catch { /* the code screen then asks for the address */ }
+}
+
+export function readPendingEmail(): string {
+  try { return sessionStorage.getItem(PENDING_EMAIL_KEY) ?? ''; } catch { return ''; }
+}
+
+/** The `token` of the address (reset link, invitation), trimmed; null when there is none. */
+export function readTokenOnce(searchStr: string): string | null {
+  const raw = new URLSearchParams(searchStr).get('token');
+  return raw !== null && raw.trim() !== '' ? raw.trim() : null;
 }

@@ -99,6 +99,12 @@ describe('fake source', () => {
     await expect(fake.submitMfa({ ticket: 't', code: '111111' }, 'k')).rejects.toMatchObject({ code: 'account_locked' });
   });
 
+  it('carries the demo marker of the production build guard, without making it visible', () => {
+    const fake = createFakeAuthSource();
+    expect(Object.getOwnPropertyDescriptor(fake, 'marker')?.value).toBe('__dozor_demo_marker_v1__');
+    expect(Object.keys(fake)).not.toContain('marker');
+  });
+
   it('revokes a session, fails on demand and honours an abort', async () => {
     const fake = createFakeAuthSource();
     const before = await fake.listSessions();

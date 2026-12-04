@@ -1,5 +1,4 @@
-import { toClient } from '@dozor/contracts/common';
-import { Me, PairingCode, UserRule } from '@dozor/contracts/me';
+import { CLIENT_ME, CLIENT_PAIRING, CLIENT_RULE } from './contract';
 import { parseShift, type ShiftState, type useApi } from '../../app/public';
 
 /**
@@ -52,10 +51,6 @@ export interface ProfileSource {
   createPairing(signal: AbortSignal): Promise<string>;
   loadShift(signal: AbortSignal): Promise<ShiftState>;
 }
-
-const CLIENT_ME = toClient(Me);
-const CLIENT_RULE = toClient(UserRule('res'));
-const CLIENT_PAIRING = toClient(PairingCode);
 
 export function parseMe(raw: unknown): ProfileMe {
   const parsed = CLIENT_ME.safeParse(raw);

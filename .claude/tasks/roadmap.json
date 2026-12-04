@@ -2770,7 +2770,7 @@
         "apps/api/src/modules/deploys/**",
         "apps/api/src/modules/maintenance/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "deploy linked to incidents within 30 min",
         "the screens of T-081 (built against a fake) work against the real endpoints",
@@ -2780,7 +2780,8 @@
       ],
       "evidence": [
         "dc74514..b4fd435 on T-025 base; lint/typecheck green; modules 37/37; integration 3/3 on dozor_t080 with T-023 merged locally; check-diff OK 14 files",
-        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations"
+        "review ACCEPT (ac9a007a344a1006d), 37/37; merge after T-023 and T-151, rerun deploys.integration on merged migrations",
+        "review ACCEPT; adaptation review ACCEPT (aa63bc6e598cb5526); merged 38ca5a3 with T-165 lock order; after main merge api 344/344, tc/lint clean, integration 108/108 on t080; check-diff OK 13 files; endpoints answer 500 (fail closed) until T-152 loads the ops models"
       ],
       "review": null,
       "blockers": [],
@@ -2793,10 +2794,11 @@
       "priority": "P1",
       "agent": "backend",
       "model": "opus",
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "evidence": [
         "2c2e2b5,0bc966e,22388ea on T-025 base; lint/typecheck green; modules 27/27; integration 8/8 on dozor_t149/t149b with T-023 schema",
-        "review ACCEPT (a7bc8624decbcd507), 27/27 module tests; merge after T-023 and T-151, rerun slo.integration on merged migrations"
+        "review ACCEPT (a7bc8624decbcd507), 27/27 module tests; merge after T-023 and T-151, rerun slo.integration on merged migrations",
+        "review ACCEPT (a7bc8624decbcd507); adapted to main in ede218c (descriptor actions, viewScope on slo routes, shared integration config); merged 8676177; after main merge api 304/304, tc clean; integration 104/104 on t149 with merged migrations (implementer); check-diff OK 13 files"
       ],
       "review": null,
       "blockers": [],
@@ -5321,13 +5323,15 @@
         "apps/api/src/app/pagination.ts",
         "packages/database/src/client/op.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "@dozor/database/client re-exports Sequelize Op",
         "apps/api pagination uses it instead of Symbol.for",
         "the README no longer says audit diffs come from toJSON"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the diff (Op re-export from @dozor/database/client, pagination uses Op, op.test, README audit diff and nested timeout lines); merged 3d091a2; after main merge api 277/277, database tc clean; database 534 (implementer); check-diff OK 4 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -5370,12 +5374,14 @@
         "T-025 general round 2 m3: public-scopes.ts refuses a success answer when the handler swallowed the failure of its own scope (pending.failed())",
         "T-025 general round 2 m4: route.ts start check reads property descriptors through the prototype chain instead of calling getters",
         "export and CSV gates of T-150 are per process: document for deployment or move to a shared store (T-150 review round 2)",
-        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire"
+        "idempotency request_hash is an HMAC under a keyring subkey (purpose idempotency), not a bare SHA-256 of the body, so stored hashes of bodies with secret values cannot be dictionary-searched (T-033 review A); migration-free, old rows keep working or expire -> moved to T-173"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
-      "retries": 0,
+      "blockers": [
+        "security review (a5fb6d837655cb496): path_token pings share an in-flight bucket; anonymous callers uncapped; default 6 too tight; minors"
+      ],
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T16:24:05.207Z"
     },
@@ -5487,7 +5493,7 @@
         "apps/web/src/features/slo/**",
         "apps/web/src/features/analytics/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "SloBudget gets observed_min (minutes of the window with a non-no_data event); the server fills it; the web reads it (T-135 follow-up)",
         "GET /slos/{id}/series (burn-down buckets and the 1h/6h/3d burn windows) and GET /analytics/records (raw records, names, previous_available) get contract descriptors and API handlers matching what the web T-081 screens read",
@@ -5501,8 +5507,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:21:57.015Z"
     },
     {
       "id": "T-154",
@@ -5522,7 +5528,7 @@
         "apps/web/src/features/deploys/**",
         "packages/database/migrations/0003-02-deploy-note-unique.cjs"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "GET /services/{id}/deploys?env= (message, first_incident) and GET /services/{id}/metrics get contract descriptors and API handlers matching what the web T-081/T-131 screens read; limited members see only their environments",
         "deployed_by is optional in the create body for user sessions (the server stamps it); the web form drops or prefills the field",
@@ -5535,8 +5541,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-04T17:30:14.856Z"
     },
     {
       "id": "T-155",
@@ -5612,7 +5618,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "apps/web/src/features/policies/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "T-023 already stores repeat_pause_min (0..1440, default 15) and version (>=1, default 1); the contract Policy.version (min 0) and core follow the database (min 1), or a reasoned alternative is recorded in DECISIONS",
         "tests in contracts and core"
@@ -6001,7 +6007,8 @@
         "the screens of T-064 (built against a fake) work against the real endpoints",
         "the screens of T-076 (built against a fake) work against the real endpoints",
         "blocked by Q-46 (X-Dozor-Org header) until answered",
-        "the screens of T-038 (built against a fake) work against the real endpoints"
+        "the screens of T-038 (built against a fake) work against the real endpoints",
+        "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)"
       ]
     },
     {
@@ -6023,7 +6030,7 @@
         "apps/web/src/features/profile/source.ts",
         "apps/web/src/app/api/contracts-boundary.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one copy of each helper",
         "the three features import it",
@@ -6082,13 +6089,15 @@
       "owns": [
         "packages/database/src/client/integration/extension.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "timeout from env with the current default",
         "README note",
         "the meta-test passes in the final gate run"
       ],
-      "evidence": [],
+      "evidence": [
+        "orchestrator review of the diff (DOZOR_IT_NESTED_TIMEOUT_MS feeds INTEGRATION_TIMEOUT_MS and run() default); merged 73be708; database tc and lint clean; the meta-test itself reruns in the final gate"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -6130,8 +6139,70 @@
       ],
       "acceptance": [
         "the realtime relay from RabbitMQ validates and lowercases access/session/event messages before they reach the API bus (T-056 review L5)",
-        "tests with malformed and mixed-case messages"
+        "tests with malformed and mixed-case messages",
+        "WebSocket upgrades use the same trusted-proxy address rule as HTTP (TRUSTED_PROXIES of T-146) for limits and logs"
       ]
+    },
+    {
+      "id": "T-173",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limits (found during T-146)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-146"
+      ],
+      "owns": [
+        "packages/crypto/src/**",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/support.test.ts",
+        "apps/api/src/app/README.md",
+        "apps/api/.env.example"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stored hashes of bodies with secret values cannot be dictionary-searched",
+        "an old SHA-256 row still matches for 24h",
+        "tests",
+        "README env list (CALLER_MAX_IN_FLIGHT, RATE_LIMIT_*, TRUSTED_PROXIES, DATABASE_CA_FILE) and the per-process note",
+        "pipeline.ts:278-279: finish(true) never returns false since T-146; remove the dead commits.discard() branch and its comment; README mentions InFlightGate, ApiErrorFilter, that the guard authenticates before the gate refuses, and drops the proxy-trust gap (T-146 review)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-174",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: a mutation refused with 429 rate_limited by the in-flight gate (refused before the body is read) is retried once after Retry-After with the same idempotency key (found during the T-146 review)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-146"
+      ],
+      "owns": [
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/app/api/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only 429 rate_limited is retried, once, honoring Retry-After",
+        "the same Idempotency-Key",
+        "other errors unchanged",
+        "keyIsSettled semantics unchanged",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

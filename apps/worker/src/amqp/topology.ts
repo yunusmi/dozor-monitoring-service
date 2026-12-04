@@ -2,7 +2,7 @@
 //
 //   dozor.run (direct, routing key = cloud location) -> dozor.run.<location>   quorum; one queue per cloud region, consumed by the
 //                                                                               workers of that region
-//   dozor.run.retry (headers, x-dozor-delay = tier)  -> dozor.run.retry.<tier> quorum, no consumer, one queue per delay tier (1s, 5s,
+//   dozor.run.retry (headers, dozor-delay = tier)     -> dozor.run.retry.<tier> quorum, no consumer, one queue per delay tier (1s, 5s,
 //                                                                               15s, 60s) with a queue-level TTL: every message of a
 //                                                                               queue waits equally long, so a long delay never blocks a
 //                                                                               short one (per-message TTL expires only at the head).
@@ -18,7 +18,8 @@ import { CLOUD_REGIONS } from '@dozor/contracts/common';
 
 export const RUN_EXCHANGE = 'dozor.run';
 export const RETRY_EXCHANGE = 'dozor.run.retry';
-export const DELAY_HEADER = 'x-dozor-delay';
+// Not `x-`: a headers exchange ignores headers that start with `x-` when it matches.
+export const DELAY_HEADER = 'dozor-delay';
 export const DEAD_EXCHANGE = 'dozor.run.dead';
 
 /** Delay tiers in milliseconds, ascending. A delay is rounded up to the next tier, the longest is the cap. */

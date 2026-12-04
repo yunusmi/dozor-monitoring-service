@@ -1,3 +1,4 @@
+import { jitterMs } from '@dozor/core/checks';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BrokerUnavailableError } from '../amqp/broker.ts';
 import { silentLogger } from '../logger.ts';
@@ -84,8 +85,13 @@ describe('scheduler', () => {
   });
 
   it('jitters the checks over the interval instead of running them at once', async () => {
-    await createCompany(app, 40);
-    const clock = testClock(Date.now());
+    // Fixed ids and a clock on a multiple of the interval: the offsets, and so the expected counts, are known in advance.
+    const ids = Array.from({ length: 40 }, (_, i) => `0190a1b2-c3d4-7e5f-8a9b-${(i + 1).toString(16).padStart(12, '0')}`);
+    const early = ids.filter((id) => jitterMs(id, 30) > 0 && jitterMs(id, 30) <= 5_000).length;
+    expect(early).toBeGreaterThan(0);
+    expect(early).toBeLessThan(20);
+    await createCompany(app, 40, ['fra', 'hel'], ids);
+    const clock = testClock(Math.floor(Date.now() / INTERVAL) * INTERVAL);
     const b = broker();
     const db = systemDatabase();
     try {
@@ -94,12 +100,9 @@ describe('scheduler', () => {
       await scheduler.tick();
       // In the first 5 s of the interval only a part of the checks is due.
       clock.advance(5_000);
-      const early = await scheduler.tick();
-      expect(early.claimed).toBeGreaterThan(0);
-      expect(early.claimed).toBeLessThan(20);
+      expect((await scheduler.tick()).claimed).toBe(early);
       clock.advance(INTERVAL - 5_000);
-      const rest = await scheduler.tick();
-      expect(early.claimed + rest.claimed).toBe(40);
+      expect((await scheduler.tick()).claimed).toBe(40 - early);
     } finally {
       await b.close();
       await db.close();

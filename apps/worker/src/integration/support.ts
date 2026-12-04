@@ -122,13 +122,18 @@ export interface Company {
 }
 
 /** A company with one enabled and one disabled environment, one http service and `checks` checks run from `runFrom`. */
-export async function createCompany(app: App, checks: number, runFrom: readonly string[] = ['fra', 'hel']): Promise<Company> {
+export async function createCompany(
+  app: App,
+  checks: number,
+  runFrom: readonly string[] = ['fra', 'hel'],
+  checkIds: readonly string[] = Array.from({ length: checks }, () => uuidv7()),
+): Promise<Company> {
   const c: Company = {
     orgId: uuidv7(),
     envId: uuidv7(),
     disabledEnvId: uuidv7(),
     serviceId: uuidv7(),
-    checkIds: Array.from({ length: checks }, () => uuidv7()),
+    checkIds,
   };
   await app.tenant(c.orgId, async ({ query }) => {
     const slug = `it-${randomUUID().slice(0, 8)}`;

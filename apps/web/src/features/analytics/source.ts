@@ -1,27 +1,26 @@
+import { AnalyticsRecords as RecordsContract } from '@dozor/contracts/analytics';
+import { toClient } from '@dozor/contracts/common';
 import type { AlertRecord, IncidentRecord, PageRecord } from '@dozor/core/slo';
-import { isRecord, str, time, type Api } from '../slo/shared';
+import { str, time, type Api } from '../slo/shared';
 
 /**
  * I2 reads raw records and lets `@dozor/core/slo` (`computeAnalytics`) do every count, mean, delta and per-day split.
- * The contract has only `GET /analytics?period=Nd` -> {count, mtta, mttr, suppressed, noisy_checks[], oncall_load[]}: no previous period,
- * no days, no severity, no names. The mockup needs all of them, so ASSUMED (gap to raise with the backend), one place to change:
+ * Contract (T-153, `packages/contracts/src/analytics`):
  *
- *   GET /analytics/records?from=<iso>&to=<iso>   (from = start of the PREVIOUS period, to = end of the current one; both at most 400 days back, Q-62)
- *   200 {
- *     incidents: [{id, check_id, severity: "warning"|"critical", started_at, acked_at|null, acked_by|null, resolved_at|null, maintenance: boolean}],
- *     alerts:    [{check_id, at, suppressed: boolean}],
- *     pages:     [{user_id, at}],
- *     names:     {checks: {<id>: "<name>"}, users: {<id>: "<name>"}},
- *     previous_available: boolean   // false when the previous period is older than what is kept (raw data 30 days; 1h and daily aggregates 400 days, Q-62)
- *   }
+ *   GET /analytics/records?from=<iso>&to=<iso>   (from = start of the PREVIOUS period, to = end of the current one; at most 800 days)
+ *   200 {incidents[{id, check_id|null, severity, started_at, acked_at|null, acked_by|null, resolved_at|null, maintenance}],
+ *        alerts[{check_id, at, suppressed}], pages[{user_id, at}] | null, names{checks, users}, previous_available}
  *
- * A row that does not read fails the whole answer (a dropped incident would skew every number). `uptime_daily` is in UTC but the days of
- * this screen are local days of the company's zone (core). The server applies role and env_scope: the client never filters by role.
+ * `pages` is null while the service keeps no record of who was paged (the notifier is a later task): the on-call load is then shown as
+ * "not recorded yet", never as an empty table. A row that does not read fails the whole answer (a dropped incident would skew every
+ * number). The days of this screen are local days of the company's zone (core). The server applies role and env_scope: the client
+ * never filters by role.
  */
 export interface AnalyticsRecords {
   readonly incidents: readonly IncidentRecord[];
   readonly alerts: readonly AlertRecord[];
-  readonly pages: readonly PageRecord[];
+  /** null: who was paged is not recorded (yet). */
+  readonly pages: readonly PageRecord[] | null;
   readonly checkNames: ReadonlyMap<string, string>;
   readonly userNames: ReadonlyMap<string, string>;
   readonly previousAvailable: boolean;
@@ -32,51 +31,40 @@ export interface AnalyticsSource {
 }
 
 const bad = (what: string): never => { throw new TypeError(`analytics: unreadable ${what}`); };
+const CLIENT_RECORDS = toClient(RecordsContract);
 
-function list(raw: Record<string, unknown>, key: string): readonly unknown[] {
-  const v = raw[key];
-  return Array.isArray(v) ? (v as unknown[]) : bad(key);
+function nullableTime(v: string | null, what: string): number | null {
+  return v === null ? null : (time(v) ?? bad(what));
 }
 
-function nullableTime(v: unknown, what: string): number | null {
-  if (v === null || v === undefined) return null;
-  return time(v) ?? bad(what);
-}
-
-function names(raw: unknown): Map<string, string> {
+function names(raw: Readonly<Record<string, string>>): Map<string, string> {
   const out = new Map<string, string>();
-  if (!isRecord(raw)) return out;
-  for (const [id, name] of Object.entries(raw)) if (typeof name === 'string') out.set(id, name);
+  for (const [id, name] of Object.entries(raw)) if (name !== '') out.set(id, name);
   return out;
 }
 
 export function parseRecords(raw: unknown): AnalyticsRecords {
-  if (!isRecord(raw)) return bad('answer');
-  const incidents = list(raw, 'incidents').map((r): IncidentRecord => {
-    if (!isRecord(r)) return bad('incident');
-    const severity = r['severity'];
+  const parsed = CLIENT_RECORDS.safeParse(raw);
+  if (!parsed.success) return bad('answer');
+  const r = parsed.data;
+  const incidents = r.incidents.map((i): IncidentRecord => {
+    const severity = i.severity;
     if (severity !== 'warning' && severity !== 'critical') return bad('severity');
     return {
-      id: str(r['id']) ?? bad('incident id'),
-      checkId: str(r['check_id']) ?? bad('check id'),
+      id: str(i.id) ?? bad('incident id'),
+      // an incident of an agent has no check; core does not read it for incidents
+      checkId: i.check_id ?? '',
       severity,
-      startedAtMs: time(r['started_at']) ?? bad('started_at'),
-      ackedAtMs: nullableTime(r['acked_at'], 'acked_at'),
-      ackedBy: r['acked_by'] === null || r['acked_by'] === undefined ? null : (str(r['acked_by']) ?? bad('acked_by')),
-      resolvedAtMs: nullableTime(r['resolved_at'], 'resolved_at'),
-      maintenance: r['maintenance'] === true,
+      startedAtMs: time(i.started_at) ?? bad('started_at'),
+      ackedAtMs: nullableTime(i.acked_at, 'acked_at'),
+      ackedBy: i.acked_by === null ? null : (str(i.acked_by) ?? bad('acked_by')),
+      resolvedAtMs: nullableTime(i.resolved_at, 'resolved_at'),
+      maintenance: i.maintenance,
     };
   });
-  const alerts = list(raw, 'alerts').map((r): AlertRecord => {
-    if (!isRecord(r) || typeof r['suppressed'] !== 'boolean') return bad('alert');
-    return { checkId: str(r['check_id']) ?? bad('check id'), atMs: time(r['at']) ?? bad('alert at'), suppressed: r['suppressed'] };
-  });
-  const pages = list(raw, 'pages').map((r): PageRecord => {
-    if (!isRecord(r)) return bad('page');
-    return { userId: str(r['user_id']) ?? bad('user id'), atMs: time(r['at']) ?? bad('page at') };
-  });
-  const n = isRecord(raw['names']) ? raw['names'] : {};
-  return { incidents, alerts, pages, checkNames: names(n['checks']), userNames: names(n['users']), previousAvailable: raw['previous_available'] !== false };
+  const alerts = r.alerts.map((a): AlertRecord => ({ checkId: str(a.check_id) ?? bad('check id'), atMs: time(a.at) ?? bad('alert at'), suppressed: a.suppressed }));
+  const pages = r.pages === null ? null : r.pages.map((pg): PageRecord => ({ userId: str(pg.user_id) ?? bad('user id'), atMs: time(pg.at) ?? bad('page at') }));
+  return { incidents, alerts, pages, checkNames: names(r.names.checks), userNames: names(r.names.users), previousAvailable: r.previous_available };
 }
 
 export function createHttpAnalyticsSource(api: Api): AnalyticsSource {

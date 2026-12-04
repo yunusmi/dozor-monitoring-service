@@ -1,3 +1,4 @@
+import { MAX_LATENCY_THRESHOLD_MS } from '@dozor/contracts/slo';
 import { parseTargetMilli } from '@dozor/core/slo';
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
@@ -78,7 +79,7 @@ export function SloDialog({ source, existing = null, onClose, onDone, onStale }:
     const trimmed = name.trim();
     const goal = parseTarget(target);
     const days = wholeIn(windowDays, 1, 400);
-    const ms = kind === 'latency' ? wholeIn(threshold, 1, 600_000) : null;
+    const ms = kind === 'latency' ? wholeIn(threshold, 1, MAX_LATENCY_THRESHOLD_MS) : null;
     const next: Errors = {};
     if (trimmed === '' || trimmed.length > 200) next.name = 'errorName';
     if (picked.length === 0) next.checks = 'errorChecks';

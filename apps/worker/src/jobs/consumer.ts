@@ -4,7 +4,8 @@
 //  1. not a valid job of this location          -> dead-letter queue
 //  2. past its time (the next slot is due)      -> ack, dropped
 //  3. its result is already written             -> ack (a redelivery or a second copy: nothing runs, nothing is written)
-//  4. its key is claimed by another consumer    -> deferred until the claim ends (that consumer writes the result, or it died)
+//  4. its key is claimed by another consumer    -> deferred by the largest delay tier within the claim and the job's deadline (it may
+//                                                  return early and defer again, or up to 1 s after expiresAt and be dropped as stale; that consumer writes the result, or it died)
 //  5. run, write once, ack
 // A run or write that throws releases the claim and is deferred with backoff; after `maxAttempts` it goes to the dead-letter queue.
 // Deferring is a publish to the retry queue of a delay tier (confirmed) followed by the ack of the original. When that publish fails, the
@@ -15,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { backoffDelay, RETRY_BACKOFF } from '../backoff.ts';
 import { type Broker, reason } from '../amqp/broker.ts';
-import { DELAY_HEADER, delayTier, RETRY_EXCHANGE, runQueue, tierName } from '../amqp/topology.ts';
+import { DELAY_HEADER, delayTier, delayTierWithin, RETRY_EXCHANGE, runQueue, tierName } from '../amqp/topology.ts';
 import type { Logger } from '../logger.ts';
 import type { ResultWriter } from '../results/writer.ts';
 import type { CheckRunner } from '../runner/runner.ts';
@@ -55,8 +56,6 @@ export interface ConsumerOptions {
   readonly writeTimeoutMs?: number;
 }
 
-const MIN_DEFER_MS = 1_000;
-const MAX_DEFER_MS = 60_000;
 /** Attempts to subscribe a location again before the connection is closed to force a full reconnect. */
 const RESUBSCRIBE_ATTEMPTS = 3;
 const RESUBSCRIBE_DELAY_MS = 250;
@@ -117,11 +116,14 @@ export class RunConsumer {
       claimed = await this.#o.claims.acquire(job.key, this.#token, runLimitMs + (this.#o.writeTimeoutMs ?? 10_000));
       if (!claimed) {
         const left = await this.#o.claims.remainingMs(job.key);
+        // The largest tier that fits both the claim and the job's own deadline: rounding up could return the copy long after expiresAt.
+        // A copy that comes back early finds the claim still held and defers again; because of the 1 s floor it may land up to 1 s after
+        // expiresAt and is then dropped as stale.
         return {
           kind: 'defer',
           reason: 'claimed',
           attempt: delivery.attempt,
-          delayMs: clamp(left + 250, MIN_DEFER_MS, MAX_DEFER_MS),
+          delayMs: delayTierWithin(Math.min(left, job.expiresAt - this.#now())),
         };
       }
       const startedAt = new Date(this.#now());
@@ -161,6 +163,7 @@ export class RunConsumer {
 
   /** One consumer channel for one location. Its own close (not caused by stop) or a cancel by the server subscribes it again. */
   async #subscribe(model: ChannelModel, location: CloudLocation): Promise<void> {
+    if (this.#stopping) return;
     const channel = await model.createChannel();
     channel.on('error', (error: Error) => {
       this.#o.logger.warn('amqp.consumer_channel_error', { location, reason: reason(error) });
@@ -182,10 +185,18 @@ export class RunConsumer {
             void channel.close().catch(() => undefined);
             return;
           }
+          // After stop() took its in-flight snapshot nothing may start: the broker requeues the message when the channel closes.
+          if (this.#stopping) return;
           this.#track(this.#handle(channel, message, location));
         },
         { noAck: false },
       );
+      if (this.#stopping) {
+        // stop() ran while the consumer was being set up: it cancelled the registered ones only, so this one is cancelled here.
+        await channel.cancel(consumerTag).catch(() => undefined);
+        await channel.close().catch(() => undefined);
+        return;
+      }
       this.#subscriptions.set(location, { channel, tag: consumerTag });
     } catch (error) {
       await channel.close().catch(() => undefined);
@@ -260,8 +271,4 @@ export class RunConsumer {
       }
     }
   }
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
 }

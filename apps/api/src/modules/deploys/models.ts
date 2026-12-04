@@ -42,6 +42,9 @@ export interface IncidentRecord {
   /** Null for an incident that is not about a service (agent offline). */
   readonly rootServiceId: string | null;
   readonly startedAt: Date;
+  /** Only when asked for (`attributes`): the number and the title shown in a list. */
+  readonly number?: number;
+  readonly title?: string;
 }
 
 export interface IncidentEventRecord {
@@ -49,6 +52,8 @@ export interface IncidentEventRecord {
   readonly incidentId: string;
   readonly type: string;
   readonly data: unknown;
+  /** Only when asked for (`attributes`): the time of the database. */
+  readonly at?: Date;
 }
 
 export interface NewIncidentEvent {

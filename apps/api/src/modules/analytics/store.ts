@@ -1,5 +1,6 @@
-// The incidents and grouped alerts of a period. The tables of T-023 (incidents, incident_alerts) have no model in ApiModels yet, so
-// these are raw statements in the scope of the request (sql-guard of @dozor/database), with app.org_id set and `org_id = $1` said again.
+// The incidents and grouped alerts of a period, and the names they mention. The tables of T-023 (incidents, incident_alerts) have no
+// model in ApiModels yet, so these are raw statements in the scope of the request (sql-guard of @dozor/database), with app.org_id set
+// and `org_id = $1` said again; environments, checks, services and people go through their models in the same transaction.
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiModels } from '../../app/index.ts';
 
@@ -37,6 +38,12 @@ export interface AnalyticsStore {
   incidents(t: Tenant, q: PeriodQuery): Promise<IncidentRow[]>;
   /** Grouped alerts (one row of incident_alerts each) first seen in [from, to). */
   alerts(t: Tenant, q: PeriodQuery): Promise<AlertRow[]>;
+  /** The existing environments of the company. */
+  companyEnvIds(t: Tenant): Promise<string[]>;
+  /** "<service> · <kind>" of each check among `ids` that exists. */
+  checkNames(t: Tenant, ids: readonly string[]): Promise<Map<string, string>>;
+  /** The name of each person among `ids` who is a member and has one. */
+  userNames(t: Tenant, ids: readonly string[]): Promise<Map<string, string>>;
 }
 
 class StoredDataError extends Error {
@@ -78,6 +85,9 @@ function params(t: Tenant, q: PeriodQuery): { values: unknown[]; env: string } {
   return { values, env: ` AND i.env_id = ANY ($${values.length}::uuid[])` };
 }
 
+/** Names are cut to the bounds of the contract. */
+const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
 export const sqlAnalyticsStore: AnalyticsStore = {
   async incidents(t, q) {
     const { values, env } = params(t, q);
@@ -100,5 +110,32 @@ export const sqlAnalyticsStore: AnalyticsStore = {
       values,
     );
     return rows.map(alertOf);
+  },
+
+  async companyEnvIds(t) {
+    const rows = await t.models.Environment.findAll({ attributes: ['id'], transaction: t.transaction });
+    return rows.map((row) => row.id);
+  },
+
+  async checkNames(t, ids) {
+    const names = new Map<string, string>();
+    if (ids.length === 0) return names;
+    const checks = await t.models.Check.findAll({ where: { id: [...ids] }, attributes: ['id', 'serviceId', 'kind'], transaction: t.transaction });
+    const serviceIds = [...new Set(checks.map((c) => c.serviceId))];
+    const services = serviceIds.length === 0 ? [] : await t.models.Service.findAll({ where: { id: serviceIds }, attributes: ['id', 'name'], transaction: t.transaction });
+    const serviceName = new Map(services.map((s) => [s.id, s.name]));
+    for (const check of checks) names.set(check.id, cut(`${serviceName.get(check.serviceId) ?? '?'} · ${check.kind}`, 300));
+    return names;
+  },
+
+  async userNames(t, ids) {
+    const names = new Map<string, string>();
+    if (ids.length === 0) return names;
+    // Only members of the company: the policy of users shows those, and the membership is asked as well.
+    const members = await t.models.Membership.findAll({ where: { userId: [...ids] }, attributes: ['userId'], transaction: t.transaction });
+    if (members.length === 0) return names;
+    const users = await t.models.User.findAll({ where: { id: members.map((m) => m.userId) }, attributes: ['id', 'name'], transaction: t.transaction });
+    for (const user of users) if (typeof user.name === 'string' && user.name !== '') names.set(user.id, cut(user.name, 200));
+    return names;
   },
 };

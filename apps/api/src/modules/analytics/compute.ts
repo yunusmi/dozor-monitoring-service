@@ -1,7 +1,7 @@
 // The answer of GET /analytics from the rows of a period. Every count, mean and list is made by computeAnalytics of @dozor/core/slo;
 // this file only builds its input and maps its output to the contract.
 import { computeAnalytics, type AlertRecord, type IncidentRecord } from '@dozor/core/slo';
-import type { Analytics } from '@dozor/contracts/analytics';
+import type { Analytics, AnalyticsRecords } from '@dozor/contracts/analytics';
 import type { z } from 'zod';
 import type { AlertRow, IncidentRow } from './store.ts';
 
@@ -54,8 +54,9 @@ function alertRecord(row: AlertRow): AlertRecord {
  * - count, mtta, mttr: incidents started in the period (core; mtta/mttr in seconds, null without an acknowledged/resolved one);
  * - suppressed, noisy_checks: grouped alerts first seen in the period, one per check and incident (core noisyChecks: `count` is the
  *   number of such alerts);
- * - oncall_load: incidents acknowledged per person (core mttaByUser). Who was paged is not stored anywhere yet, so this is the load
- *   by acknowledgement; `minutes` is not given (see the report of T-149).
+ * - oncall_load: null. It is the load by pages, and who was paged is not recorded anywhere yet (the notifier is a later task): a list
+ *   made of acknowledgements would be another number under the same name (T-153);
+ * - acks_by_user: incidents acknowledged per person and their MTTA in seconds (core mttaByUser).
  */
 export function analyticsOf(nowMs: number, days: number, incidents: readonly IncidentRow[], alerts: readonly AlertRow[]): z.input<typeof Analytics> {
   const result = computeAnalytics({
@@ -75,6 +76,54 @@ export function analyticsOf(nowMs: number, days: number, incidents: readonly Inc
     mttr: result.mttr.current === null ? null : result.mttr.current / 1000,
     suppressed: result.suppressedAlerts,
     noisy_checks: result.noisyChecks.map((n) => ({ check_id: n.checkId, count: n.alerts })),
-    oncall_load: result.mttaByUser.slice(0, MAX_LOAD).map((u) => ({ user_id: u.userId, incidents: u.acked })),
+    oncall_load: null,
+    acks_by_user: result.mttaByUser.slice(0, MAX_LOAD).map((u) => ({ user_id: u.userId, acked: u.acked, mtta: u.mtta / 1000 })),
   };
+}
+
+/** What the service keeps (Q-62): a range that starts earlier has no complete previous period. */
+export const KEPT_DAYS = 400;
+
+const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString());
+
+/**
+ * The answer of GET /analytics/records: the rows as they are (the client computes with core), the names they mention, and whether
+ * `from` is within what is kept. `pages` is null: who was paged is not recorded yet (see analyticsOf).
+ */
+export function recordsOf(
+  nowMs: number,
+  fromMs: number,
+  incidents: readonly IncidentRow[],
+  alerts: readonly AlertRow[],
+  checkNames: ReadonlyMap<string, string>,
+  userNames: ReadonlyMap<string, string>,
+): z.input<typeof AnalyticsRecords> {
+  return {
+    incidents: incidents.map((i) => ({
+      id: i.id,
+      check_id: i.rootCheckId,
+      severity: i.severity,
+      started_at: i.startedAt.toISOString(),
+      acked_at: iso(i.ackedAt),
+      acked_by: i.ackedBy,
+      resolved_at: iso(i.resolvedAt),
+      maintenance: i.maintenance,
+    })),
+    alerts: alerts.map((a) => ({ check_id: a.checkId, at: a.firstAt.toISOString(), suppressed: a.suppressed })),
+    pages: null,
+    names: { checks: Object.fromEntries(checkNames), users: Object.fromEntries(userNames) },
+    previous_available: fromMs >= nowMs - KEPT_DAYS * DAY_MS,
+  };
+}
+
+/** The checks and people the rows mention (each once). */
+export function mentioned(incidents: readonly IncidentRow[], alerts: readonly AlertRow[]): { checkIds: string[]; userIds: string[] } {
+  const checks = new Set<string>();
+  const users = new Set<string>();
+  for (const i of incidents) {
+    if (i.rootCheckId !== null) checks.add(i.rootCheckId);
+    if (i.ackedBy !== null) users.add(i.ackedBy);
+  }
+  for (const a of alerts) checks.add(a.checkId);
+  return { checkIds: [...checks], userIds: [...users] };
 }

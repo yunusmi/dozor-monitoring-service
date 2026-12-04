@@ -59,6 +59,9 @@ const MATRIX = {
   'status_page.view': { minRole: 'viewer', reach: 'shown' },
   'slo.view': { minRole: 'viewer', reach: 'shown' },
   'maintenance.view': { minRole: 'viewer', reach: 'shown' },
+  // T-153: incident analytics. A limited member opens the screen while one of its environments exists; every number of it
+  // (counts included) is made only from the data of the environments `visibleEnvironmentIds` gives.
+  'analytics.view': { minRole: 'viewer', reach: 'shown' },
   // Q-51, T-147: lists and pages of services, checks and incidents (with their results, deploys and notes). A limited
   // member gets the route; what it shows is filtered per object by `objectView` in the handler.
   'services.view': { minRole: 'viewer', reach: 'objects' },

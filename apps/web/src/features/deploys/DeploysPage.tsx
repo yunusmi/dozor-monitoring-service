@@ -39,7 +39,7 @@ function failureKey(error: unknown): MessageKey {
   return mayHaveBeenApplied(error) ? 'failMaybe' : 'failGeneric';
 }
 
-function MarkDialog({ source, serviceId, envs, defaultEnv, who, onClose, onDone, onStale }: { source: ServiceOpsSource; serviceId: string; envs: readonly { id: string; name: string }[]; defaultEnv: string; who: string; onClose: () => void; onDone: (row: DeployRow) => void; onStale: () => void }) {
+function MarkDialog({ source, serviceId, envs, defaultEnv, onClose, onDone, onStale }: { source: ServiceOpsSource; serviceId: string; envs: readonly { id: string; name: string }[]; defaultEnv: string; onClose: () => void; onDone: (row: DeployRow) => void; onStale: () => void }) {
   const t = messages.useT();
   const formId = useId();
   const action = useActionKey();
@@ -50,8 +50,7 @@ function MarkDialog({ source, serviceId, envs, defaultEnv, who, onClose, onDone,
   }, []);
   const [version, setVersion] = useState('');
   const [env, setEnv] = useState(defaultEnv);
-  const [by, setBy] = useState(who);
-  const [errors, setErrors] = useState<{ version?: MessageKey; by?: MessageKey; env?: MessageKey }>({});
+  const [errors, setErrors] = useState<{ version?: MessageKey; env?: MessageKey }>({});
   const [failure, setFailure] = useState<MessageKey | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -59,17 +58,15 @@ function MarkDialog({ source, serviceId, envs, defaultEnv, who, onClose, onDone,
     event.preventDefault();
     if (busy) return;
     const v = version.trim();
-    const b = by.trim();
     const next: typeof errors = {};
     if (v === '' || v.length > 100) next.version = 'errorVersion';
-    if (b === '' || b.length > 200) next.by = 'errorBy';
     if (!envs.some((e) => e.id === env)) next.env = 'errorEnv';
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     setFailure(null);
     setBusy(true);
     try {
-      const row = await source.mark({ serviceId, envId: env, version: v, deployedBy: b }, action.key());
+      const row = await source.mark({ serviceId, envId: env, version: v }, action.key());
       action.settle();
       onDone(row);
     } catch (error) {
@@ -107,9 +104,6 @@ function MarkDialog({ source, serviceId, envs, defaultEnv, who, onClose, onDone,
             </Select>
           )}
         </Field>
-        <Field label={t('fieldBy')} error={err(errors.by)} required>
-          {(c) => <Input {...c} value={by} maxLength={200} disabled={busy} onChange={(e) => { setBy(e.target.value); }} />}
-        </Field>
       </form>
     </Dialog>
   );
@@ -120,8 +114,7 @@ export function DeploysView({ source, serviceId }: { source: ServiceOpsSource; s
   const t = messages.useT();
   const format = useFormat();
   const client = useQueryClient();
-  const { company, environment, snapshot } = useSession();
-  const user = snapshot.user;
+  const { company, environment } = useSession();
   const envId = environment?.id ?? null;
   const orgId = company?.id ?? '';
   const key = queryKey({ orgId, envId }, 'service-ops', 'deploys', serviceId);
@@ -190,7 +183,6 @@ export function DeploysView({ source, serviceId }: { source: ServiceOpsSource; s
                 serviceId={serviceId}
                 envs={markable.map((e) => ({ id: e.id, name: e.name }))}
                 defaultEnv={defaultEnv}
-                who={user.name ?? user.email}
                 onStale={stale}
                 onClose={() => { setDialog(false); }}
                 onDone={(row) => { setDialog(false); setNotice(t('marked', { version: row.version })); stale(); }}

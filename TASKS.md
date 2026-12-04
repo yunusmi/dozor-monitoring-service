@@ -97,7 +97,7 @@
 | T-030 | API auth: signup, email code, login, sessions, password reset, MFA, refresh tokens, OAuth, pairing | backend | T-025, T-028, T-029, T-009 | 🟡 IN_PROGRESS |  |  |
 | T-031 | API orgs: company, members, roles, invites, leaving (split; tokens and audit are T-150) | backend | T-029, T-016, T-017 | 🔍 IN_REVIEW | fixes ef7e9f3: NO KEY UPDATE modes, self-demotion race, sender removed, invite race on company row; orgs 35/35, integration 24/24; each race test shown to fail without its fix |  |
 | T-150 | API tokens, token authenticator, audit log, usage and exports (split from T-031) | backend | T-029, T-016, T-017 | 🔍 IN_REVIEW | round 3 ACCEPT (ab550edca0449f599) at e629fa6; module 50/50; integration 26/26; merge after T-151 |  |
-| T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017, T-147 | ⬜ TODO |  |  |
+| T-032 | API services: environments, copy with dry run, services, envs, deps, graph, checks, test check | backend | T-025, T-016, T-034, T-033, T-017, T-147, T-144 | ⬜ TODO |  |  |
 | T-033 | API secrets | backend | T-025, T-028 | 🔍 IN_REVIEW | f81c141,6837713,f950be9; lint/typecheck green; secrets 17/17; integration 16/16 on dozor_t033; check-diff OK 12 files; follow-ups T-159 |  |
 | T-034 | Checkers library: HTTP, SSL, DNS, TCP with phases and SSRF protection | backend | T-020, T-011 | ⚙️ CONFIGURED | 73228b8 (N1-N5) and 75b3afb (tests follow the merged contract, a tab in a header value refused as the contract does); merged ebf3356; 3155 checker tests on main | critical findings after review round 2 (C2 a response header ends the process, C3 one-byte chunks block the event loop), I5-I8; not merged; waits for the owner |
 | T-035 | Worker foundation: RabbitMQ topology, scheduler with jitter and leader lock, cloud check worker, result writer | backend | T-023, T-034, T-028, T-033, T-008 | ⬜ TODO |  |  |
@@ -123,7 +123,7 @@
 | T-052 | Notifier: outbox relay, retries, email, webhook | backend | T-014, T-050, T-029 | ⬜ TODO |  |  |
 | T-053 | Telegram channel: messages, topics, callback buttons | backend | T-052, T-025, T-055 | ⬜ TODO |  |  |
 | T-054 | Push channel: APNs critical, FCM data, one-time ack tokens | backend | T-052, T-025, T-055, T-030 | ⬜ TODO |  |  |
-| T-055 | API incidents | backend | T-025, T-012, T-051, T-147 | ⬜ TODO |  |  |
+| T-055 | API incidents | backend | T-025, T-012, T-051, T-147, T-144 | ⬜ TODO |  |  |
 | T-056 | WebSocket gateway | backend | T-151 | 🔍 IN_REVIEW | security round 2 ACCEPT (a208ea289d2633cc1), ws 63/63 x3; L1-L4 follow-ups in progress; merge after T-151 |  |
 | T-057 | Web incidents: I1, A2, W4, N2 block | frontend | T-027, T-024 | ⚙️ CONFIGURED | merged; on main 28 web files, 628 tests, tsc clean, production build ok |  |
 | T-058 | Janitor, digest, shift reminders | backend | T-052, T-013, T-015, T-061 | ⬜ TODO |  |  |

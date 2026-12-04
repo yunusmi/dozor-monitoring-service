@@ -1584,7 +1584,8 @@
         "T-034",
         "T-033",
         "T-017",
-        "T-147"
+        "T-147",
+        "T-144"
       ],
       "owns": [
         "apps/api/src/modules/services/**"
@@ -1613,7 +1614,8 @@
         "DELETE /environments/{id} as Q-65 decides: archive with a 30-day restore (POST /environments/{id}/restore), 409 while an agent or a member, invite or token scope names only this environment, production refused",
         "an overview read model for the web A1 (T-038 assumed GET /overview?env= returning {as_of, services[] with state, uptime and p95, open incidents, kpis}); add its schema to packages/contracts or agree another shape with the web",
         "service deps: PATCH /services/{id}/deps/{to} (or If-Match/ETag on PUT deps) to confirm one edge without a lost update; the server never filters deps by the reader scope (Q-58), so a read-modify-write cannot delete unseen deps (T-076 review); GET /checks/not-running (checks without an agent or environment, Q-62) as the web assumed",
-        "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)"
+        "saving a check that references a secret takes FOR KEY SHARE on the secret row so a save and a rotation cannot both pass their checks (T-033)",
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)"
       ],
       "evidence": [],
       "review": null,
@@ -1646,7 +1648,8 @@
         "a CA secret is validated as certificates once when it is saved (each block with X509Certificate), so runs need not repeat it (T-096 review, f2)",
         "the web screens of T-042 (built against a fake) work against the real endpoints",
         "the screens of T-040 (built against a fake) work against the real endpoints",
-        "started before T-147 (speculative): viewer list/get routes adopt the object-scoped mode of T-147 when it lands"
+        "started before T-147 (speculative): viewer list/get routes adopt the object-scoped mode of T-147 when it lands",
+        "after T-147 and T-144: the secrets list route uses the objects mode (T-147)"
       ],
       "evidence": [
         "f81c141,6837713,f950be9; lint/typecheck green; secrets 17/17; integration 16/16 on dozor_t033; check-diff OK 12 files; follow-ups T-159"
@@ -2128,7 +2131,8 @@
         "T-025",
         "T-012",
         "T-051",
-        "T-147"
+        "T-147",
+        "T-144"
       ],
       "owns": [
         "apps/api/src/modules/incidents/**"
@@ -2143,7 +2147,8 @@
         "the screens of T-039 (built against a fake) work against the real endpoints",
         "the screens of T-057 (built against a fake) work against the real endpoints",
         "the screens of T-100 (built against a fake) work against the real endpoints",
-        "the screens of T-110 (built against a fake) work against the real endpoints"
+        "the screens of T-110 (built against a fake) work against the real endpoints",
+        "handlers of objects routes call viewScope with the company environments read in the request; lists filter by it; a single object goes through objectView and is a 404 when not visible; per-environment child data (results, events, alerts) is filtered by objectView().envIds; tests: a limited member sees only its environments and a member whose environments were all deleted gets env_scope_denied (T-147 review)"
       ],
       "evidence": [],
       "review": null,
@@ -5256,7 +5261,9 @@
         "RouteDefinition reads it from the descriptor",
         "the start still fails when the derived role differs from minRole",
         "existing routes and tests pass",
-        "from T-147: index.ts re-exports viewScope and isObjectScoped; README Limited members section describes the objects reach and how handlers filter; the pipeline reads the company environment ids for shown and objects actions of a limited member and passes them to checkMember so the m5 check is central"
+        "from T-147: index.ts re-exports viewScope and isObjectScoped; README Limited members section describes the objects reach and how handlers filter; the pipeline reads the company environment ids for shown and objects actions of a limited member and passes them to checkMember so the m5 check is central",
+        "runtime guard: for a limited member on a shown or objects route the pipeline records whether the handler called viewScope and raises FoundationError (rollback) if not, like the audit-count check (T-147 review)",
+        "a tokenViewScope helper intersects a limited token envScope with the company environments for list filters (T-147 review)"
       ],
       "evidence": [],
       "review": null,

@@ -14,6 +14,7 @@ import {
   Uuid,
   defineEndpoint,
   list,
+  NoContent,
   userOrToken,
 } from '@dozor/contracts/common';
 import { Environment } from '@dozor/contracts/environments';
@@ -35,6 +36,37 @@ export const environmentsUpdate = defineEndpoint({
   body: UpdateEnvironmentRequest,
   response: Environment,
   summary: 'Change an environment',
+});
+
+/**
+ * TODO-contracts: `DELETE /environments/{id}` archives the environment (Q-65): it leaves every list at once, its open incidents are
+ * resolved, and `POST /environments/{id}/restore` brings it back within 30 days.
+ */
+export const environmentsDelete = defineEndpoint({
+  ...NONE,
+  id: 'environments.delete',
+  action: 'environments.delete',
+  minRole: 'admin',
+  method: 'DELETE',
+  path: '/api/v1/environments/{id}',
+  auth: USER,
+  params: IdParams,
+  response: NoContent,
+  status: 204,
+  summary: 'Archive an environment (restorable for 30 days)',
+});
+export const environmentsRestore = defineEndpoint({
+  ...NONE,
+  id: 'environments.restore',
+  action: 'environments.delete',
+  minRole: 'admin',
+  method: 'POST',
+  path: '/api/v1/environments/{id}/restore',
+  auth: USER,
+  params: IdParams,
+  response: Environment,
+  status: 200,
+  summary: 'Restore an archived environment within 30 days',
 });
 
 /**

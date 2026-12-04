@@ -9,6 +9,8 @@ are T-166 (`modules/checks`), the web wiring T-167.
 GET    /environments                         → Environment[]                      view (company: limited members refused)
 POST   /environments {name, key, oncall_enabled?} → 201 Environment               environments.create (admin)
 PATCH  /environments/{id} {name?, oncall_enabled?} → Environment                  environments.edit (admin)        TODO-contracts
+DELETE /environments/{id}                    → 204 (archive, Q-65)                environments.delete (admin)      TODO-contracts
+POST   /environments/{id}/restore            → 200 Environment (within 30 days)  environments.delete (admin)      TODO-contracts
 POST   /environments/{id}/copy[?dry_run=true] {name, key, rewrite:{from,to}, copy:{checks,rules,secrets,oncall}}
        → 201 Environment | dry_run: 200 {items[{service_id, service_name, from_url, to_url, matched}]}   environments.copy (admin)
 GET    /services?env=&type=&cursor=&limit=   → {items: Service[], next_cursor}    services.view (objects)
@@ -58,12 +60,27 @@ against the rules of core, field named), `conflict` (taken name or key, `prod`/`
   checks that follow their service are pinned to the environments it had before. `copy.secrets`: the values of the source are
   decrypted and encrypted again for the new environment. `copy.oncall`: copies the on-call switch. `copy.rules` and the on-call
   schedules have no tables yet and change nothing. The dry run is audited as `environments.copy_preview`.
-- **Realtime.** The ws contract has no service or environment events (only `service.state`, which the worker sends), so nothing is
-  published here.
+- **Realtime.** The ws contract has no service or environment events (only `service.state`, which the worker sends); an archive
+  publishes `incident.resolved` for the incidents it closes and `accessChanged`, archive and restore after the COMMIT.
 
-## Not done here (see the T-032 report)
+- **Archive (Q-65).** `DELETE /environments/{id}`: production is `invalid_state`; `conflict` while an agent or a member, invite or
+  API token scope names only this environment (holders read FOR SHARE, memberships before tokens). Then `archived_at` is set, its open
+  incidents are resolved with an `incident_events` row `{reason: environment_archived}` and `incident.resolved` events, and
+  `accessChanged(ctx, org, null)` rechecks the sockets. Scopes that also name other environments keep the id (it grants nothing
+  while archived, and a restore brings everything back as it was; invites and tokens have no UPDATE grant on `env_scope` anyway).
+  Every reader of this module skips archived environments (`companyEnvIds`, lists, single environment, addresses of services,
+  canChange sides); names and keys of archived environments stay taken. Restore: within 30 days, else `invalid_state`.
+- **Overview.** Uptime over 30 days from `uptime_daily_of_org`, p95 over 24 hours from `check_results_of_org` (percentile_cont), per
+  service over its checks in the environments shown; open incidents of those environments that objectView lets the member see;
+  state: worst open incident of the service, else `ok` with results, else `no_data`. Raw statements of the scope: the API has no
+  models for results and incidents.
+- **Tokens.** `services:write` shows nothing in core (`tokenObjectView`, Q-58 open), but the contract lets the token list services:
+  one service follows the list, objectView over the environments of the token as the pipeline read it again (T-165). Changes use
+  `tokenCanChange` with `loadTokenAccess(..., 'share')`, which locks the membership before the token (T-165 order).
 
-- `DELETE /environments/{id}` and `POST /environments/{id}/restore` (Q-65): an archive needs a column (`environments.archived_at`)
-  and its grant, and every reader must skip archived rows. `deletionRefusal` in `environment-rules.ts` already holds the 409 rules.
-- Overview figures: `check_results` and `incidents` are not on main; every service is `no_data`, uptime and p95 are null.
+## Not done here
+
+- Readers outside this module (the pipeline's company environments for limited members, members, invites, tokens, agents, secrets,
+  the env-refs trigger) do not know `archived_at` yet: a new scope or agent may still name an archived environment.
+- `copy.rules` and the on-call schedules are not copied.
 - An address only an agent may use (`address_via: agent`, Q-39) cannot be set through the API: the contract has no field for it.

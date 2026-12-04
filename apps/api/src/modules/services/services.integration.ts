@@ -9,6 +9,10 @@ import { addMember, appDatabase, type Company, createCompany, createPerson, KEY,
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
+import { insertResults } from '@dozor/database/models/ops';
+import { uuidv7 } from '@dozor/database/client';
+import { apiModule as tokens } from '../tokens/module.ts';
+import { apiModule as ws } from '../ws/module.ts';
 import { apiModule as services } from './module.ts';
 
 const USER_HEADER = 'x-test-user';
@@ -41,9 +45,10 @@ let orphan: Person;
 let a: Company;
 let devEnv: string;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person } = {}): Promise<Answer> {
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId };
+  const headers: Record<string, string> =
+    options.token === undefined ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
   if (method === 'POST') headers['idempotency-key'] = randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -74,7 +79,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [services, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
+    modules: [services, tokens, ws, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -224,5 +229,110 @@ describe('dependencies', () => {
       expect(answers.map((x) => x.status).sort()).toEqual([200, 409]);
       expect(answers.find((x) => x.status === 409)?.body.error?.code).toBe('dependency_cycle');
     }
+  });
+});
+
+async function newEnv(key: string): Promise<string> {
+  const answer = await call('/environments', { method: 'POST', body: { name: key.toUpperCase(), key } });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body['id'] as string;
+}
+
+async function openIncident(envId: string, serviceId: string, checkId: string, number: number, severity: 'warning' | 'critical'): Promise<string> {
+  const id = uuidv7();
+  await db.tenant(a.orgId, ({ query, orgId }) =>
+    query(
+      `INSERT INTO public.incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, title, started_at, escalation_policy_snapshot)
+       VALUES ($1, $2, $3, 'check', $4, $5, $6, $7, 'down', $8, '{}'::jsonb)`,
+      [orgId, id, number, envId, checkId, serviceId, severity, new Date()],
+    ),
+  );
+  return id;
+}
+
+describe('archiving an environment (Q-65)', () => {
+  it('production is refused, a scope of only this environment blocks it, the archive hides it and resolves its incidents, restore brings it back', async () => {
+    expect((await call(`/environments/${a.envId}`, { method: 'DELETE' })).body.error?.code).toBe('invalid_state');
+    const arch = await newEnv('arch');
+    const holder = await createPerson(db);
+    await addMember(db, a, holder, 'viewer', [arch]);
+    expect((await call(`/environments/${arch}`, { method: 'DELETE' })).body.error?.code).toBe('conflict');
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update({ envScope: [arch, devEnv] }, { where: { userId: holder.userId }, transaction }));
+    expect((await call(`/environments/${arch}`, { method: 'DELETE', user: engineer })).body.error?.code).toBe('forbidden');
+
+    const svc = await newService('arch-svc', [{ env_id: arch, base_url: 'https://arch.example.com', enabled: true }, inProd('arch-prod.example.com')]);
+    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction })).id);
+    const incident = await openIncident(arch, svc, checkId, 900, 'critical');
+
+    expect((await call(`/environments/${arch}`, { method: 'DELETE' })).status).toBe(204);
+    expect(((await call('/environments')).body as unknown as { id: string }[]).map((e) => e.id)).not.toContain(arch);
+    expect(Service.parse((await call(`/services/${svc}`)).body).envs.map((e) => e.env_id)).toEqual([a.envId]);
+    expect((await call(`/services/${svc}/envs/${arch}`, { method: 'PUT', body: { base_url: null, enabled: true } })).body.error?.code).toBe('not_found');
+    expect((await call(`/overview?env=${arch}`)).body.error?.code).toBe('not_found');
+    expect((await call(`/environments/${arch}`, { method: 'PATCH', body: { name: 'X' } })).body.error?.code).toBe('not_found');
+    // An archived environment keeps its key.
+    expect((await call('/environments', { method: 'POST', body: { name: 'Arch again', key: 'arch' } })).body.error?.code).toBe('conflict');
+    const state = await db.tenant(a.orgId, async ({ query }) => ({
+      incident: await query('SELECT status FROM public.incidents WHERE id = $1', [incident]),
+      events: await query(`SELECT data FROM public.incident_events WHERE incident_id = $1 AND type = 'resolved'`, [incident]),
+    }));
+    expect(state.incident[0]?.['status']).toBe('resolved');
+    expect(state.events[0]?.['data']).toEqual({ reason: 'environment_archived' });
+
+    const restored = await call(`/environments/${arch}/restore`, { method: 'POST' });
+    expect(restored.status).toBe(200);
+    expect(restored.body).toMatchObject({ id: arch, key: 'arch' });
+    expect(Service.parse((await call(`/services/${svc}`)).body).envs.map((e) => e.env_id).sort()).toEqual([a.envId, arch].sort());
+    expect((await call(`/environments/${arch}/restore`, { method: 'POST' })).body.error?.code).toBe('invalid_state');
+
+    // After 30 days it cannot be restored any more.
+    expect((await call(`/environments/${arch}`, { method: 'DELETE' })).status).toBe(204);
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Environment.update({ archivedAt: new Date(Date.now() - 31 * 24 * 3600 * 1000) }, { where: { id: arch }, transaction }));
+    expect((await call(`/environments/${arch}/restore`, { method: 'POST' })).body.error?.code).toBe('invalid_state');
+  });
+});
+
+describe('overview with results and incidents', () => {
+  it('state, uptime, p95 and open incidents of the environments shown only', async () => {
+    const ov = await newEnv('ov');
+    const svc = await newService('ov-svc', [{ env_id: ov, base_url: 'https://ov.example.com', enabled: true }]);
+    const quiet = await newService('ov-quiet', [{ env_id: ov, base_url: 'https://ovq.example.com', enabled: true }]);
+    const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: svc, kind: 'http', config: {}, runFrom: ['fra'] }, { transaction })).id);
+    const now = Date.now();
+    await db.tenant(a.orgId, ({ query, orgId }) =>
+      insertResults(query, orgId, [100, 200, 300, 400].map((latencyMs, i) => ({
+        time: new Date(now - (i + 1) * 60_000), checkId, envId: ov, location: 'fra', roundAt: null, outcome: i === 3 ? 'fail' as const : 'ok' as const, latencyMs, status: 200, error: null, payload: null,
+      }))),
+    );
+    const incident = await openIncident(ov, svc, checkId, 901, 'warning');
+    const answer = await call(`/overview?env=${ov}`);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    const rows = answer.body['services'] as { id: string; state: string; uptime: number | null; p95_ms: number | null }[];
+    expect(rows.find((r) => r.id === svc)).toMatchObject({ state: 'warning', uptime: 75, p95_ms: 385 });
+    expect(rows.find((r) => r.id === quiet)).toMatchObject({ state: 'no_data', uptime: null, p95_ms: null });
+    expect((answer.body['open_incidents'] as { id: string }[]).map((i) => i.id)).toEqual([incident]);
+    expect(answer.body['kpis']).toMatchObject({ services_total: 2, services_ok: 0, services_failing: 1, open_incidents: 1, uptime: 75 });
+    // The member limited to dev sees neither the incident nor the figures of ov.
+    const limited = await call('/overview', { user: devOnly });
+    expect((limited.body['open_incidents'] as unknown[]).length).toBe(0);
+    expect((limited.body['services'] as { id: string }[]).map((s) => s.id)).not.toContain(svc);
+  });
+});
+
+describe('API token with services:write', () => {
+  it('a token limited to dev reads and writes only there', async () => {
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', body: { name: 'TF', scopes: ['services:write'], env_scope: [devEnv], expires_at: null } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = made.body['token'] as string;
+    const prod = await newService('tok-prod', [inProd('tp.example.com')]);
+    const created = await call('/services', { method: 'POST', token, body: { name: 'tok-dev', type: 'http', envs: [inDev('td.example.com')] } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect((await call('/services', { method: 'POST', token, body: { name: 'tok-bad', type: 'http', envs: [inProd('tb.example.com')] } })).body.error?.code).toBe('env_scope_denied');
+    const list = await call('/services?limit=100', { token });
+    const ids = (list.body['items'] as { id: string }[]).map((s) => s.id);
+    expect(ids).toContain(created.body['id']);
+    expect(ids).not.toContain(prod);
+    expect((await call(`/services/${prod}`, { token })).body.error?.code).toBe('not_found');
+    expect((await call(`/services/${String(created.body['id'])}`, { method: 'PATCH', token, body: { owner_team: 'infra' } })).body).toMatchObject({ owner_team: 'infra' });
   });
 });

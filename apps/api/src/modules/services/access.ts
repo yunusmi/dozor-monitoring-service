@@ -8,7 +8,6 @@ import {
   type ObjectView,
   objectView,
   tokenCanChange,
-  tokenObjectView,
 } from '@dozor/core/config';
 import { ApiError, FoundationError, type RequestContext, tokenViewScope, viewScope } from '../../app/index.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
@@ -39,24 +38,27 @@ export function listScope(ctx: RequestContext, companyEnvIds: readonly string[])
 /** The environments of a service as core sees them: every row of service_envs, also a switched off one. */
 export const envIdsOf = (service: StoredService): string[] => service.envs.map((env) => env.envId);
 
-/** What the caller sees of a service (Q-51): `envIds` are the only environments whose data may be shown. */
-export async function serviceView(ctx: RequestContext, tenant: Tenant, service: StoredService, companyEnvIds: readonly string[]): Promise<ObjectView> {
+/**
+ * What the caller sees of a service (Q-51): `envIds` are the only environments whose data may be shown. A token: core shows nothing to
+ * `services:write` (`tokenObjectView`, writes do not imply reads, Q-58 open), yet the contract lets such a token list services; the
+ * single object follows the list, with the same rule as for a person over the environments of the token as the pipeline read it
+ * again in this transaction (T-165, already narrowed to its creator).
+ */
+export function serviceView(ctx: RequestContext, service: StoredService, companyEnvIds: readonly string[]): ObjectView {
   const object = { kind: 'service', envIds: envIdsOf(service) } as const;
   if (ctx.member !== null) return objectView(ctx.member, object, companyEnvIds);
-  if (ctx.principal.kind === 'token') {
-    const access = await loadTokenAccess(tenant, ctx.principal, 'none');
-    return tokenObjectView(access.token, TOKEN_SCOPE, ctx.now.getTime(), object, companyEnvIds, access.creator);
-  }
+  if (ctx.principal.kind === 'token') return objectView({ role: 'viewer', envScope: ctx.principal.envScope }, object, companyEnvIds);
   return { visible: false, envIds: [] };
 }
 
 /**
  * A service as canChange takes it: its environments and the own environments of its checks, read in the transaction that writes the
- * change. Environments that no longer exist grant nothing and are dropped from the checks' lists (they are left in the rows).
+ * change. Environments that no longer exist or are archived (Q-65) grant nothing and are left out of both lists (the rows keep them:
+ * a restore brings them back as they were).
  */
 export function changedService(envIds: readonly string[], checkEnvIds: readonly string[], companyEnvIds: readonly string[]): ChangedObject {
   const company = new Set(companyEnvIds);
-  return { kind: 'service', envIds: [...envIds], checkEnvIds: checkEnvIds.filter((id) => company.has(id)) };
+  return { kind: 'service', envIds: envIds.filter((id) => company.has(id)), checkEnvIds: checkEnvIds.filter((id) => company.has(id)) };
 }
 
 function isLimited(ctx: RequestContext): boolean {
@@ -72,6 +74,8 @@ export async function assertMayChange(ctx: RequestContext, tenant: Tenant, chang
   let allowed = false;
   if (ctx.member !== null) allowed = canChange(ctx.member, 'services.manage', change, companyEnvIds);
   else if (ctx.principal.kind === 'token') {
+    // The token with its creator, as tokenCanChange needs them; read with the lock order of T-165 (membership, then token), under the
+    // share lock the pipeline already holds for this change.
     const access = await loadTokenAccess(tenant, ctx.principal, 'share');
     allowed = tokenCanChange(access.token, TOKEN_SCOPE, 'services.manage', ctx.now.getTime(), change, companyEnvIds, access.creator);
   }
@@ -85,9 +89,9 @@ export async function assertMayChange(ctx: RequestContext, tenant: Tenant, chang
  * A stored service the caller is about to change: a 404 when the caller does not see it (as if it did not exist), so a limited caller
  * learns nothing about services outside its environments.
  */
-export async function assertSees(ctx: RequestContext, tenant: Tenant, service: StoredService | null, companyEnvIds: readonly string[]): Promise<StoredService> {
+export function assertSees(ctx: RequestContext, service: StoredService | null, companyEnvIds: readonly string[]): StoredService {
   if (service === null) throw notFound();
-  const view = await serviceView(ctx, tenant, service, companyEnvIds);
+  const view = serviceView(ctx, service, companyEnvIds);
   if (!view.visible) throw notFound();
   return service;
 }

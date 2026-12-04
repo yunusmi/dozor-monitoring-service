@@ -94,7 +94,7 @@ describe('environment copy', () => {
   const body = { name: 'Stage', key: 'stage', rewrite: { from: '{service}.padelapp.club', to: 'stage-{service}.padelapp.club' }, copy: { checks: true, rules: true, secrets: false, oncall: false } };
 
   it('a matched host is rewritten; an unmatched address is copied as is and switched off', () => {
-    const plan = planCopy(body, [{ id: PROD, name: 'Production', key: 'production', oncallEnabled: true, copiedFrom: null, createdAt: AT }], sources);
+    const plan = planCopy(body, [{ id: PROD, name: 'Production', key: 'production', oncallEnabled: true, copiedFrom: null, createdAt: AT, archivedAt: null }], sources);
     expect(plan.valid).toBe(true);
     expect(plannedRows(plan, sources)).toEqual([
       { serviceId: S1, baseUrl: 'https://stage-api.padelapp.club', addressVia: 'cloud', enabled: true },
@@ -104,7 +104,7 @@ describe('environment copy', () => {
   });
 
   it('a taken key is an error of the plan', () => {
-    const plan = planCopy({ ...body, key: 'production' }, [{ id: PROD, name: 'Production', key: 'production', oncallEnabled: true, copiedFrom: null, createdAt: AT }], sources);
+    const plan = planCopy({ ...body, key: 'production' }, [{ id: PROD, name: 'Production', key: 'production', oncallEnabled: true, copiedFrom: null, createdAt: AT, archivedAt: null }], sources);
     expect(plan.errors[0]).toMatchObject({ field: 'key' });
   });
 });

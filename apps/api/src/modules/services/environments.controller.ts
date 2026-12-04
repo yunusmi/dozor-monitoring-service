@@ -8,16 +8,18 @@ import type { Keyring } from '@dozor/crypto/keyring';
 import { ApiError, Ctx, KEYRING, LOGGER, type Logger, Reply, type RequestContext, Route } from '../../app/index.ts';
 import { changedService, tenantOf } from './access.ts';
 import { copyChecks, copySecretValues, copySources, planCopy, planError, plannedRows, previewOf } from './copy.ts';
-import { environmentsUpdate } from './descriptors.ts';
-import { checkNewEnvironment, checkRename } from './environment-rules.ts';
-import { checkEnvIdsOf, loadEnvironment, loadEnvironments, serialiseCompany, type StoredEnvironment, type Tenant } from './store.ts';
+import { REALTIME, type Realtime } from '../ws/module.ts';
+import { loadHolders, RESTORE_MS, resolveIncidents } from './archive.ts';
+import { environmentsDelete, environmentsRestore, environmentsUpdate } from './descriptors.ts';
+import { checkNewEnvironment, checkRename, deletionRefusal } from './environment-rules.ts';
+import { checkEnvIdsOf, companyEnvIds, loadEnvironment, loadEnvironments, serialiseCompany, type StoredEnvironment, type Tenant } from './store.ts';
 import { environmentAudit, environmentView } from './view.ts';
 
 const envNotFound = (): ApiError => new ApiError('not_found', 'no such environment');
 const tooMany = (): ApiError => new ApiError('limit_reached', `a company has at most ${String(LIMITS.environments)} environments`);
 
 async function reloadEnvironment(tenant: Tenant, id: string): Promise<StoredEnvironment> {
-  const env = await loadEnvironment(tenant, id);
+  const env = await loadEnvironment(tenant, id, 'none', 'all');
   if (env === null) throw new Error('an environment written in this transaction is missing');
   return env;
 }
@@ -27,6 +29,7 @@ export class EnvironmentsController {
   constructor(
     @Inject(KEYRING) private readonly keyring: Keyring,
     @Inject(LOGGER) private readonly logger: Logger,
+    @Inject(REALTIME) private readonly realtime: Realtime,
   ) {}
 
   @Route(environmentsList)
@@ -41,8 +44,9 @@ export class EnvironmentsController {
     const { name, key } = ctx.body;
     // Creations of one company one after the other: the name, key and count checks cannot both pass for two requests.
     await serialiseCompany(tenant);
-    const existing = await loadEnvironments(tenant);
-    if (existing.length >= LIMITS.environments) throw tooMany();
+    // Archived environments keep their name and key until they are deleted for good.
+    const existing = await loadEnvironments(tenant, false, 'all');
+    if (existing.filter((env) => env.archivedAt === null).length >= LIMITS.environments) throw tooMany();
     checkNewEnvironment(name, key, existing);
     const oncallEnabled = ctx.body.oncall_enabled ?? isProductionEnvironment({ name, key });
     const row = await models.Environment.create({ orgId, name, key, oncallEnabled }, { transaction });
@@ -61,7 +65,7 @@ export class EnvironmentsController {
     if (stored === null) throw envNotFound();
     const name = ctx.body.name ?? stored.name;
     const oncallEnabled = ctx.body.oncall_enabled ?? stored.oncallEnabled;
-    if (name !== stored.name) checkRename(name, (await loadEnvironments(tenant)).filter((env) => env.id !== stored.id));
+    if (name !== stored.name) checkRename(name, (await loadEnvironments(tenant, false, 'all')).filter((env) => env.id !== stored.id));
     if (name !== stored.name || oncallEnabled !== stored.oncallEnabled) {
       await models.Environment.update({ name, oncallEnabled }, { where: { id: stored.id }, transaction });
     }
@@ -79,10 +83,11 @@ export class EnvironmentsController {
     // KEY SHARE: the source stays while its addresses are copied, and the new row names it (copied_from).
     const source = await loadEnvironment(tenant, ctx.params.id, 'share');
     if (source === null) throw envNotFound();
-    const existing = await loadEnvironments(tenant, !dryRun);
+    const all = await loadEnvironments(tenant, !dryRun, 'all');
+    const existing = all.filter((env) => env.archivedAt === null);
     if (!dryRun && existing.length >= LIMITS.environments) throw tooMany();
     const sources = await copySources(tenant, source.id, !dryRun);
-    const plan = planCopy(ctx.body, existing, sources);
+    const plan = planCopy(ctx.body, all, sources);
     const [first] = plan.errors;
     if (first !== undefined) throw planError(first);
 
@@ -126,5 +131,52 @@ export class EnvironmentsController {
       },
     });
     return environmentView(created);
+  }
+
+  /**
+   * Q-65: archive. Production never; 409 while an agent, or a member, invite or API token scope names only this environment. At
+   * once the environment leaves every list (readers skip `archived_at`), its open incidents are resolved (`environment_archived`)
+   * and the worker stops its checks. Scopes that also name other environments keep the id: it grants nothing while archived and is
+   * there again after a restore.
+   */
+  @Route(environmentsDelete)
+  async remove(@Ctx() ctx: RequestContext<typeof environmentsDelete>): Promise<undefined> {
+    const tenant = tenantOf(ctx);
+    const { models, transaction, orgId } = tenant;
+    await serialiseCompany(tenant);
+    const env = await loadEnvironment(tenant, ctx.params.id, 'change');
+    if (env === null) throw envNotFound();
+    const refusal = deletionRefusal(env, env.id, await companyEnvIds(tenant), await loadHolders(tenant));
+    if (refusal === 'production') throw new ApiError('invalid_state', 'the production environment cannot be deleted');
+    if (refusal === 'agent_only_here') throw new ApiError('conflict', 'an agent works only in this environment; move it first');
+    if (refusal === 'scope_only_here') throw new ApiError('conflict', 'a member, invite or API token is limited to this environment only; change it first');
+    await models.Environment.update({ archivedAt: ctx.now }, { where: { id: env.id }, transaction });
+    const resolved = await resolveIncidents(tenant, env.id, ctx.now);
+    await ctx.audit.record({ objectType: 'environment', objectId: env.id, envId: env.id, before: environmentAudit(env), after: { ...environmentAudit(env), archived: true, incidents_resolved: resolved.length } });
+    for (const incident of resolved) {
+      const data = { incident_id: incident.id, number: incident.number, status: 'resolved' as const, severity: incident.severity };
+      this.realtime.publish(ctx, tenant, { type: 'incident.resolved', org_id: orgId, env_id: env.id, at: ctx.now.toISOString(), data });
+    }
+    // Subscriptions of the company are checked again: nobody keeps receiving events of an archived environment.
+    this.realtime.accessChanged(ctx, orgId, null);
+    return undefined;
+  }
+
+  /** Q-65 (5): within 30 days the environment comes back as it was; its resolved incidents stay resolved. */
+  @Route(environmentsRestore)
+  async restore(@Ctx() ctx: RequestContext<typeof environmentsRestore>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { models, transaction, orgId } = tenant;
+    await serialiseCompany(tenant);
+    const env = await loadEnvironment(tenant, ctx.params.id, 'change', 'all');
+    if (env === null) throw envNotFound();
+    if (env.archivedAt === null) throw new ApiError('invalid_state', 'the environment is not archived');
+    if (ctx.now.getTime() - env.archivedAt.getTime() > RESTORE_MS) throw new ApiError('invalid_state', 'the environment was archived more than 30 days ago');
+    if ((await loadEnvironments(tenant)).length >= LIMITS.environments) throw tooMany();
+    await models.Environment.update({ archivedAt: null }, { where: { id: env.id }, transaction });
+    const after = await reloadEnvironment(tenant, env.id);
+    await ctx.audit.record({ objectType: 'environment', objectId: env.id, envId: env.id, before: { ...environmentAudit(env), archived: true }, after: environmentAudit(after) });
+    this.realtime.accessChanged(ctx, orgId, null);
+    return environmentView(after);
   }
 }

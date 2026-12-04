@@ -41,37 +41,55 @@ export interface StoredEnvironment {
   readonly oncallEnabled: boolean;
   readonly copiedFrom: string | null;
   readonly createdAt: Date;
+  /** Set while the environment is archived (Q-65): it is in no list and grants nothing until it is restored. */
+  readonly archivedAt: Date | null;
 }
 
-const ENV_ATTRIBUTES = ['id', 'name', 'key', 'oncallEnabled', 'copiedFrom', 'createdAt'] as const;
+const ENV_ATTRIBUTES = ['id', 'name', 'key', 'oncallEnabled', 'copiedFrom', 'createdAt', 'archivedAt'] as const;
+
+/** `live`: environments that are not archived (every reader); `all`: also archived ones (name, key and restore checks). */
+export type Which = 'live' | 'all';
+
+type EnvRow = { id: string; name: string; key: string; oncallEnabled: boolean; copiedFrom: string | null; createdAt: Date; archivedAt: Date | null };
+const toEnvironment = (row: EnvRow): StoredEnvironment => ({
+  id: row.id,
+  name: row.name,
+  key: row.key,
+  oncallEnabled: row.oncallEnabled,
+  copiedFrom: row.copiedFrom,
+  createdAt: row.createdAt,
+  archivedAt: row.archivedAt,
+});
 
 /** The environments of the company, oldest first; `keyShare`: none of them is deleted until the transaction ends. */
-export async function loadEnvironments(tenant: Tenant, keyShare = false): Promise<StoredEnvironment[]> {
+export async function loadEnvironments(tenant: Tenant, keyShare = false, which: Which = 'live'): Promise<StoredEnvironment[]> {
   const { models, transaction } = tenant;
   const rows = await models.Environment.findAll({
     attributes: [...ENV_ATTRIBUTES],
+    ...(which === 'live' ? { where: { archivedAt: null } } : {}),
     order: [['createdAt', 'ASC'], ['id', 'ASC']],
     transaction,
     ...(keyShare ? { lock: transaction.LOCK.KEY_SHARE } : {}),
   });
-  return rows.map((row) => ({ id: row.id, name: row.name, key: row.key, oncallEnabled: row.oncallEnabled, copiedFrom: row.copiedFrom, createdAt: row.createdAt }));
+  return rows.map(toEnvironment);
 }
 
+/** The existing, not archived environments of the company: what every check of visibility and change is asked with. */
 export async function companyEnvIds(tenant: Tenant, keyShare = false): Promise<string[]> {
   return (await loadEnvironments(tenant, keyShare)).map((env) => env.id);
 }
 
-/** One environment; `change`: NO KEY UPDATE (a PATCH of it). */
-export async function loadEnvironment(tenant: Tenant, id: string, lock: 'none' | 'change' | 'share' = 'none'): Promise<StoredEnvironment | null> {
+/** One environment; `change`: NO KEY UPDATE (a PATCH, an archive, a restore), `share`: KEY SHARE. An archived one only with `all`. */
+export async function loadEnvironment(tenant: Tenant, id: string, lock: 'none' | 'change' | 'share' = 'none', which: Which = 'live'): Promise<StoredEnvironment | null> {
   const { models, transaction } = tenant;
   const { LOCK } = transaction;
   const row = await models.Environment.findOne({
-    where: { id },
+    where: which === 'live' ? { id, archivedAt: null } : { id },
     attributes: [...ENV_ATTRIBUTES],
     transaction,
     ...(lock === 'none' ? {} : { lock: lock === 'change' ? LOCK.NO_KEY_UPDATE : LOCK.KEY_SHARE }),
   });
-  return row === null ? null : { id: row.id, name: row.name, key: row.key, oncallEnabled: row.oncallEnabled, copiedFrom: row.copiedFrom, createdAt: row.createdAt };
+  return row === null ? null : toEnvironment(row);
 }
 
 /**

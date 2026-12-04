@@ -2289,7 +2289,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "API.md section",
         "state-changing calls idempotent",
@@ -2304,8 +2304,10 @@
         "the incident timeline (incidents.get / events) shows only the newest possible_deploy note per incident: incident_events is append-only, so T-154 adds a later note with supersedes: <older deployId> instead of replacing it; collapse by (at, id) (found during the T-154 review)",
         "manual escalation from the API behaves exactly like the worker Escalator.manual of T-051 (shared code in a package, or the same rules with shared tests); the T-057 screens work against the real endpoints"
       ],
-      "evidence": [],
-      "review": "round 1: token ack violates incidents_acked_by_fkey (409); list vs GET disagree on service_envs; empty-scope member gets 404 on writes not env_scope_denied; refused token answered invalid_state; eventsStatement differs (RETURNING id), stale rows.test.ts comment; wrong file ref; ack/resolve drop notified events silently; invalid log lacks ids; postmortem audit stores full text; 200 ms sleep",
+      "evidence": [
+        "merged main d2f6adc: api 678/678, lint 0, tsc only the known copy.ts error (T-200); incidents integration 15/15 on dozor_t055; check-diff OK 10 files; rest of the module in T-232..T-235, T-237, T-239, T-240"
+      ],
+      "review": "subset; round 1 CHANGES_REQUESTED (token ack FK 409, list vs GET, empty scope writes, refused token error, statements, audit text, sleep); round 2 ACCEPT (minors to T-248)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",

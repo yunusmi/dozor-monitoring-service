@@ -36,8 +36,13 @@ export interface Realtime {
   withCommit<T>(work: (stage: CommitHook) => Promise<T>): Promise<T>;
   /** For a feed of facts committed elsewhere (the worker, T-035): validates and publishes at once. */
   publishCommitted(event: WsServerEvent): void;
-  /** After a commit that changed a membership, an environment scope or a session: the connections of the company check again. */
-  accessChanged(orgId: string, userId: string | null): void;
+  /**
+   * A membership or an environment scope changed (`userId`), or something company-wide (`null`): after `hook` committed, the
+   * connections of the person (at once) or of the company (spread over a few seconds) check their access again.
+   */
+  accessChanged(hook: CommitHook, orgId: string, userId: string | null): void;
+  /** A session or token of the person ended (logout, revoke, password reset): after `hook` committed, every connection rechecks. */
+  sessionEnded(hook: CommitHook, userId: string): void;
 }
 
 /** The issue paths of an invalid event, never its values. */
@@ -114,7 +119,17 @@ export class RealtimePublisher implements Realtime {
     this.bus.publish({ kind: 'event', event: validateEvent(event) });
   }
 
-  accessChanged(orgId: string, userId: string | null): void {
-    this.bus.publish({ kind: 'access', orgId: orgId.toLowerCase(), userId: userId === null ? null : userId.toLowerCase() });
+  accessChanged(hook: CommitHook, orgId: string, userId: string | null): void {
+    const message = { kind: 'access', orgId: orgId.toLowerCase(), userId: userId === null ? null : userId.toLowerCase() } as const;
+    hook.afterCommit(() => {
+      this.bus.publish(message);
+    });
+  }
+
+  sessionEnded(hook: CommitHook, userId: string): void {
+    const message = { kind: 'session', userId: userId.toLowerCase() } as const;
+    hook.afterCommit(() => {
+      this.bus.publish(message);
+    });
   }
 }

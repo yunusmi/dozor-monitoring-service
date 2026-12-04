@@ -122,10 +122,37 @@ describe('RealtimePublisher', () => {
     expect(validateEvent(upper)).toEqual(state());
   });
 
-  it('accessChanged goes to the bus lower-cased', () => {
+  it('accessChanged and sessionEnded go to the bus lower-cased, only after the commit', async () => {
     const { bus, messages } = recordingBus();
-    new RealtimePublisher(bus, () => undefined).accessChanged(ORG.toUpperCase(), null);
-    expect(messages).toEqual([{ kind: 'access', orgId: ORG, userId: null }]);
+    const publisher = new RealtimePublisher(bus, () => undefined);
+    const USER = '0190a5b0-0000-7000-8000-0000000000d1';
+    const log: string[] = [];
+    await publisher.withCommit((stage) =>
+      tenant(
+        ORG,
+        () => {
+          publisher.accessChanged(stage, ORG.toUpperCase(), null);
+          publisher.accessChanged(stage, ORG, USER.toUpperCase());
+          publisher.sessionEnded(stage, USER.toUpperCase());
+          log.push(`staged ${messages.length}`);
+          return Promise.resolve();
+        },
+        log,
+      ),
+    );
+    expect(log).toEqual(['begin', 'staged 0', 'commit']);
+    expect(messages).toEqual([
+      { kind: 'access', orgId: ORG, userId: null },
+      { kind: 'access', orgId: ORG, userId: USER },
+      { kind: 'session', userId: USER },
+    ]);
+    await expect(
+      publisher.withCommit((stage) => {
+        publisher.sessionEnded(stage, USER);
+        return Promise.reject(new Error('rolled back'));
+      }),
+    ).rejects.toThrow('rolled back');
+    expect(messages).toHaveLength(3);
   });
 });
 
@@ -137,7 +164,7 @@ describe('InProcessBus', () => {
     bus.subscribe(() => {
       throw new Error('bad listener');
     });
-    const off = bus.subscribe((m) => seen.push(m.kind === 'access' ? m.orgId : m.event.type));
+    const off = bus.subscribe((m) => seen.push(m.kind === 'access' ? m.orgId : m.kind === 'session' ? m.userId : m.event.type));
     bus.publish({ kind: 'access', orgId: 'a', userId: null });
     bus.publish({ kind: 'access', orgId: 'b', userId: null });
     expect(seen).toEqual([]);

@@ -7,15 +7,15 @@ A Nest gateway on the ws adapter (`@nestjs/platform-ws`) on the HTTP server of t
 
 | Step | Client | Server |
 |---|---|---|
-| handshake | `GET /ws` upgrade; cookie session (web) or `Authorization: Bearer` (mobile) | upgrade accepted; the credential is checked right after it (below) |
-| auth | nothing to send | no valid person: close **4401**; cookie from an origin other than the panel's: close **1008** |
+| handshake | `GET /ws` upgrade; cookie session (web) or `Authorization: Bearer` (mobile) | upgrade accepted; the credential is checked right after it (below). Only headers are read: a `?token=` in the URL is ignored |
+| auth | nothing to send | no valid person: close **4401**. The way is chosen from the headers: `Authorization: Bearer` means the bearer authenticator only (a stale cookie cannot hide it); otherwise the cookie session, and only when the Origin is allowed. A cookie from another origin is never looked at and gets the same 4401 as no credential (no signed-in oracle) |
 | subscribe | `{type:'subscribe', org_id, env_ids}` (max 100 envs) | no answer; not a member or no such company: close **4403**; then events |
 | unsubscribe | `{type:'unsubscribe', org_id}` | events of that company stop |
 | events | parses with `parseServerEvent`, drops other org/env | one `WsServerEvent` JSON per text frame, nothing else |
 | heartbeat | none (browsers answer pings by themselves) | protocol ping every 30 s; no pong by the next ping: terminated |
 | reconnect | backoff with jitter, refetches everything on every open (`onResync`) | no resume, no replay, no cursor: every open is a new subscription |
 
-Close codes (`protocol.ts` `CLOSE`): 1001 shutdown, 1008 bad message / message rate / foreign origin, 1009 frame too big (ws),
+Close codes (`protocol.ts` `CLOSE`): 1001 shutdown, 1008 bad message / message rate, 1009 frame too big (ws),
 1011 the access check failed (database), 1013 too many connections / slow reader / address or caller limit, 4401 not signed in or
 the session ended, 4403 no membership (also a company that does not exist, or a membership removed while connected),
 4408 no subscription within 30 s. The client stops and re-probes the session on 1008/4401/4403 and reconnects on the rest.
@@ -29,14 +29,22 @@ the session ended, 4403 no membership (also a company that does not exist, or a 
 - Delivery (`policy.ts` `mayReceive`): the company of the event must be the subscription's; an event of an environment needs that
   environment; an event without environment (`env_id: null`) goes to unlimited members, and to limited members only for
   company-wide objects (`schedule.changed`), following core `objectView` (an object in no environment is hidden from them).
-- The session and every subscription are checked again every ~2 minutes (jittered) and at once after `realtime.accessChanged(org, user)`.
-  Lost session: 4401. Lost membership: 4403. A narrowed scope applies without a close.
+- Cookie origin (`originAllowed`): by default the Origin must be exactly `https://<Host header>`, scheme included (`http://` only on a
+  loopback host for local stands and tests).
+- The session and every subscription are checked again every ~2 minutes (jittered), and after a commit that calls:
+  - `realtime.sessionEnded(hook, userId)`: every connection of the person at once, subscribed or not, also one still signing in
+    (hub index by person). Lost session: 4401.
+  - `realtime.accessChanged(hook, orgId, userId)`: the connections of that person at once; `userId: null` (company-wide): the
+    company's connections, each after a random delay of 0..10 s. Lost membership: 4403. A narrowed scope applies without a close.
+- A subscribe whose membership read overlaps an access change of the same company is checked again at once (an access generation
+  per company in the hub is compared before and after the read), so a change that raced the read is not missed.
 
 ## Limits
 
 Frame 16 KiB (ws closes with 1009 before parsing) · 20 messages per minute · 4 messages waiting for an access check · 10 companies
 per connection · 20 connections per person · 10 000 per process · the address limit of the foundation counts each upgrade, the caller
-limit each signed-in connection · backpressure: a client with more than 256 KiB queued is closed with 1013 (it reconnects and refetches
+limit each signed-in connection · at most 8 access checks (authentication, membership reads) in flight per process, the rest wait
+in order, so a company-wide recheck cannot drain the database pool · backpressure: a client with more than 256 KiB queued is closed with 1013 (it reconnects and refetches
 instead of reading a stream with holes) and terminated after 5 s if it never drains. Values: `DEFAULT_OPTIONS` in `protocol.ts`.
 
 Logs: event names and error descriptions through the redacting logger only. No person, company, cookie, token or event content.
@@ -53,8 +61,14 @@ constructor(@Inject(REALTIME) private readonly realtime: Realtime) {}
 - `withCommit(work)`: a `hook` for code that owns its scope: `realtime.withCommit((stage) => db.tenant(org, async (scope) => { ...;
   realtime.publish(stage, scope, event); }))`. `db.tenant` resolves only after COMMIT; a rejection drops the events.
 - HTTP handlers: the request scope belongs to the foundation pipeline, which has no commit hook yet (Foundation, below).
-- `publishCommitted(event)`: for a feed of facts committed elsewhere (the worker). `accessChanged(orgId, userId | null)`: after a
-  commit that removed a member, changed a scope or ended a session.
+- `publishCommitted(event)`: for a feed of facts committed elsewhere (the worker).
+- `accessChanged(hook, orgId, userId | null)` and `sessionEnded(hook, userId)`: take the same commit hook as `publish` and go out
+  only after the COMMIT (a rolled back removal does not close anything).
+
+**For T-030 (auth) and the members module**: logout, session revoke, "sign out everywhere", password reset and refresh-token revoke
+call `sessionEnded(ctx, userId)`; removing a member or changing its role or environment scope calls `accessChanged(ctx, orgId, userId)`;
+deleting an environment or a company calls `accessChanged(ctx, orgId, null)`. Without these calls an open socket keeps receiving
+events for up to ~2.5 minutes (the periodic recheck).
 
 The module is global: other modules inject `REALTIME` without importing it.
 
@@ -64,7 +78,7 @@ Today the bus (`bus.ts`) is in-process: events produced in this API process reac
 
 1. The worker writes check results, incidents and escalations with an **outbox row in the same transaction** (event JSON, org_id).
 2. The outbox relay publishes committed rows to a RabbitMQ topic exchange `dozor.realtime`, routing key `<org_id>`, persistent
-   messages; the payload is the `WsServerEvent` (or the `access` message of `BusMessage`).
+   messages; the payload is the `WsServerEvent` (or the `access` / `session` messages of `BusMessage`).
 3. Every API instance binds an exclusive auto-delete queue to the exchange (`#`, or per subscribed company later) and calls
    `bus.publish(message)` for each one after validating it with `WsServerEvent` (a broken message is dropped and counted).
 4. API-side `publish` goes through the same exchange (the `REALTIME_BUS` provider in `module.ts` is the one place to swap), so a
@@ -87,4 +101,11 @@ Today the bus (`bus.ts`) is in-process: events produced in this API process reac
 
 - Do members limited to some environments see on-call schedules (`schedule.changed` with `env_id: null`)? Assumed yes.
 - Which origins may use the cookie session on `/ws`: same host as the request (default) or a configured list (proxy/CDN setups)?
+  Owner question Q-75; `allowedOrigins` already takes a list, it is not wired to configuration yet.
+
+## Follow-ups
+
+- Configurable allowed origins (Q-75, above).
+- A cap of open sockets per client address. It needs the real client address behind proxies (trusted proxies, T-146); today the
+  address limit counts upgrades per window, not open sockets.
 - Close codes 4401/4403/4408 are not in the contracts or API.md yet (the web client assumes 4401/4403, Q-46).

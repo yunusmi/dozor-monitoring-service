@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WsServerEvent } from '@dozor/contracts/ws';
 import { createLogger } from '../../app/logger.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
-import type { AccessChecker, Caller } from './access.ts';
+import { type AccessChecker, type Caller, ConcurrencyLimit, wayOf } from './access.ts';
+import type { AuthRequest } from '../../app/index.ts';
 import { originAllowed, parseClientMessage, type WsClient } from './connection.ts';
 import { RealtimeHub } from './hub.ts';
 import { resolveSubscription, type MemberAccess } from './policy.ts';
@@ -54,7 +55,7 @@ class FakeClient extends EventEmitter implements WsClient {
   }
 }
 
-/** Members per company, changeable during a test; the session is the user id in a header. */
+/** Members per company, changeable during a test. The cookie session is the user id in `x-user`, a bearer token `Bearer <user id>`. */
 class FakeAccess implements AccessChecker {
   members: Record<string, Record<string, MemberAccess>> = {
     [ORG_A]: { [ALICE]: { role: 'owner', envScope: null }, [LIMITED]: { role: 'engineer', envScope: [A_STAGE] } },
@@ -64,18 +65,21 @@ class FakeAccess implements AccessChecker {
   failing = false;
   authCalls = 0;
   subscriptionCalls = 0;
-  authenticate(request: { headers: Record<string, unknown> }): Promise<Caller | null> {
+  /** While set, membership reads wait for it (a read that is slow while the access changes). */
+  gate: Promise<void> | null = null;
+  authenticate(request: AuthRequest, cookieAllowed: boolean): Promise<Caller | null> {
     this.authCalls += 1;
     if (this.failing) return Promise.reject(new Error('database down password=hunter2'));
-    const user = request.headers['x-user'];
-    if (typeof user !== 'string' || this.signedOut.has(user)) return Promise.resolve(null);
-    const via = request.headers['x-via'] === 'bearer' ? 'bearer' : 'session';
+    const via = wayOf(request, cookieAllowed);
+    const user = via === 'bearer' ? String(request.headers.authorization).slice('Bearer '.length) : via === 'session' ? request.headers['x-user'] : undefined;
+    if (via === null || typeof user !== 'string' || this.signedOut.has(user)) return Promise.resolve(null);
     return Promise.resolve({ userId: user, via });
   }
-  subscription(caller: Caller, orgId: string, envIds: readonly string[]) {
+  async subscription(caller: Caller, orgId: string, envIds: readonly string[]) {
     this.subscriptionCalls += 1;
-    if (this.failing) return Promise.reject(new Error('database down'));
-    return Promise.resolve(resolveSubscription(orgId, this.members[orgId]?.[caller.userId] ?? null, ENVS[orgId] ?? [], envIds));
+    if (this.failing) throw new Error('database down');
+    if (this.gate !== null) await this.gate;
+    return resolveSubscription(orgId, this.members[orgId]?.[caller.userId] ?? null, ENVS[orgId] ?? [], envIds);
   }
 }
 
@@ -101,7 +105,7 @@ function setup(options: Partial<RealtimeOptions> = {}, callerLimiter?: RateLimit
   hub = new RealtimeHub(
     {
       access,
-      options: { ...DEFAULT_OPTIONS, ...options },
+      options: { ...DEFAULT_OPTIONS, broadcastSpreadMs: 0, ...options },
       logger: createLogger((_level, line) => logged.push(line)),
       now: () => now,
       ...(callerLimiter === undefined ? {} : { callerLimiter }),
@@ -145,15 +149,36 @@ describe('authentication on connect', () => {
     expect((await open(ALICE)).closedWith).toBe(CLOSE.unauthenticated);
   });
 
-  it('a cookie session from a foreign origin is refused (1008); a bearer token needs no origin', async () => {
-    const client = new FakeClient();
-    hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
+  it('a cookie session from a foreign origin gets exactly the answer of no credential (4401, no signed-in oracle)', async () => {
+    const before = access.authCalls;
+    const foreign = new FakeClient();
+    hub.accept(foreign, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
+    const anonymous = new FakeClient();
+    hub.accept(anonymous, { auth: { method: 'GET', headers: {}, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
     await flush();
-    expect(client.closedWith).toBe(CLOSE.policy);
-    const native = new FakeClient();
-    hub.accept(native, { auth: { method: 'GET', headers: { 'x-user': ALICE, 'x-via': 'bearer' }, params: {}, cookie: () => undefined }, origin: undefined, host: 'app.dozor.dev' });
-    await flush();
-    expect(native.closedWith).toBeNull();
+    expect(foreign.closedWith).toBe(CLOSE.unauthenticated);
+    expect(anonymous.closedWith).toBe(CLOSE.unauthenticated);
+    expect(access.authCalls).toBe(before + 2);
+    expect(logged).toEqual([]);
+  });
+
+  it('a bearer token needs no origin, and a foreign origin does not stop it', async () => {
+    for (const origin of [undefined, 'https://evil.example']) {
+      const native = new FakeClient();
+      hub.accept(native, { auth: { method: 'GET', headers: { authorization: `Bearer ${ALICE}` }, params: {}, cookie: () => undefined }, origin, host: 'app.dozor.dev' });
+      await flush();
+      expect(native.closedWith).toBeNull();
+      expect(native.listenerCount('message')).toBe(1);
+    }
+  });
+
+  it('the way is chosen from the headers: a stale cookie does not hide a valid bearer token', () => {
+    const request = (headers: Record<string, string>): AuthRequest => ({ method: 'GET', headers, params: {}, cookie: () => undefined });
+    expect(wayOf(request({ authorization: 'Bearer x', cookie: 'dz_session=old' }), true)).toBe('bearer');
+    expect(wayOf(request({ authorization: 'bearer x' }), false)).toBe('bearer');
+    expect(wayOf(request({ cookie: 'dz_session=x' }), true)).toBe('session');
+    expect(wayOf(request({ cookie: 'dz_session=x' }), false)).toBeNull();
+    expect(wayOf(request({ authorization: 'Basic eDp5' }), false)).toBeNull();
   });
 
   it('a failing check closes with 1011 and logs no secret', async () => {
@@ -261,6 +286,116 @@ describe('isolation by company and environment', () => {
     expect(alice.closedWith).toBe(CLOSE.unauthenticated);
     expect(bob.closedWith).toBeNull();
     expect(access.authCalls).toBe(before + 1);
+  });
+});
+
+describe('session ended and access races', () => {
+  it('sessionEnded rechecks every connection of the person, also one that never subscribed, and nobody else', async () => {
+    const subscribed = await open(ALICE);
+    const idle = await open(ALICE);
+    const bob = await open(BOB);
+    await subscribe(subscribed, ORG_A, [A_PROD]);
+    access.signedOut.add(ALICE);
+    hub.dispatch({ kind: 'session', userId: ALICE });
+    await flush();
+    expect(subscribed.closedWith).toBe(CLOSE.unauthenticated);
+    expect(idle.closedWith).toBe(CLOSE.unauthenticated);
+    expect(bob.closedWith).toBeNull();
+  });
+
+  it('a session that ends while the connection is still signing in is checked again once it is ready', async () => {
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const original = access.authenticate.bind(access);
+    let first = true;
+    access.authenticate = async (request, cookieAllowed) => {
+      const result = await original(request, cookieAllowed);
+      if (first) {
+        first = false;
+        await slow;
+      }
+      return result;
+    };
+    const client = new FakeClient();
+    hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://app.dozor.dev', host: 'app.dozor.dev' });
+    await flush();
+    access.signedOut.add(ALICE);
+    hub.dispatch({ kind: 'session', userId: ALICE });
+    release();
+    await flush();
+    expect(client.closedWith).toBe(CLOSE.unauthenticated);
+  });
+
+  it('an access change during the read of a subscription is not missed: the connection rechecks at once', async () => {
+    const limited = await open(LIMITED);
+    let release: () => void = () => undefined;
+    access.gate = new Promise<void>((resolve) => (release = resolve));
+    limited.text({ type: 'subscribe', org_id: ORG_A, env_ids: [A_STAGE] });
+    await flush();
+    // The read has started with the old membership; the member is removed and the company broadcast goes out meanwhile.
+    access.members[ORG_A] = { [ALICE]: { role: 'owner', envScope: null } };
+    hub.dispatch({ kind: 'access', orgId: ORG_A, userId: null });
+    access.gate = null;
+    release();
+    await flush();
+    expect(limited.closedWith).toBe(CLOSE.forbidden);
+    hub.dispatch({ kind: 'event', event: ev(ORG_A, A_STAGE) });
+    expect(limited.sent).toEqual([]);
+  });
+
+  it('a company-wide access change spreads the rechecks over the window instead of all at once', async () => {
+    vi.useFakeTimers();
+    setup({ broadcastSpreadMs: 1000 });
+    const clients: FakeClient[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      const client = await open(i % 2 === 0 ? ALICE : LIMITED);
+      await subscribe(client, ORG_A, []);
+      clients.push(client);
+    }
+    access.members[ORG_A] = {};
+    const random = vi.spyOn(Math, 'random');
+    clients.forEach((_, i) => random.mockReturnValueOnce(i / 20));
+    hub.dispatch({ kind: 'access', orgId: ORG_A, userId: null });
+    random.mockRestore();
+    await flush();
+    expect(clients.filter((c) => c.closedWith !== null).length).toBe(0);
+    vi.advanceTimersByTime(500);
+    await flush();
+    const half = clients.filter((c) => c.closedWith !== null).length;
+    expect(half).toBeGreaterThan(5);
+    expect(half).toBeLessThan(15);
+    vi.advanceTimersByTime(500);
+    await flush();
+    expect(clients.every((c) => c.closedWith === CLOSE.forbidden)).toBe(true);
+  });
+
+  it('the access checks of a process are limited in flight, the rest wait in order', async () => {
+    const limit = new ConcurrencyLimit(2);
+    const releases: (() => void)[] = [];
+    const order: number[] = [];
+    const runs = [0, 1, 2, 3, 4].map((i) =>
+      limit.run(async () => {
+        order.push(i);
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return i;
+      }),
+    );
+    await flush();
+    expect(order).toEqual([0, 1]);
+    expect(limit.inFlight).toBe(2);
+    expect(limit.queued).toBe(3);
+    releases[0]?.();
+    await flush();
+    expect(order).toEqual([0, 1, 2]);
+    expect(limit.inFlight).toBe(2);
+    for (let i = 1; i < 5; i += 1) {
+      releases[i]?.();
+      await flush();
+    }
+    expect(await Promise.all(runs)).toEqual([0, 1, 2, 3, 4]);
+    expect(limit.inFlight).toBe(0);
+    await expect(limit.run(() => Promise.reject(new Error('x')))).rejects.toThrow('x');
+    expect(limit.inFlight).toBe(0);
   });
 });
 
@@ -406,6 +541,12 @@ describe('originAllowed', () => {
   it('same host by default, an explicit list otherwise; no origin, "null" and garbage are refused', () => {
     expect(originAllowed('same-host', 'https://app.dozor.dev', 'app.dozor.dev')).toBe(true);
     expect(originAllowed('same-host', 'https://app.dozor.dev:8443', 'app.dozor.dev:8443')).toBe(true);
+    // the scheme counts: a page on plain http (or another port) of the same host is another origin
+    expect(originAllowed('same-host', 'http://app.dozor.dev', 'app.dozor.dev')).toBe(false);
+    expect(originAllowed('same-host', 'https://app.dozor.dev:8443', 'app.dozor.dev')).toBe(false);
+    expect(originAllowed('same-host', 'http://127.0.0.1:5173', '127.0.0.1:5173')).toBe(true);
+    expect(originAllowed('same-host', 'http://localhost:5173', 'localhost:5173')).toBe(true);
+    expect(originAllowed('same-host', 'https://app.dozor.dev', 'app.dozor.dev/evil')).toBe(false);
     expect(originAllowed('same-host', 'https://evil.example', 'app.dozor.dev')).toBe(false);
     expect(originAllowed('same-host', undefined, 'app.dozor.dev')).toBe(false);
     expect(originAllowed('same-host', 'null', 'app.dozor.dev')).toBe(false);

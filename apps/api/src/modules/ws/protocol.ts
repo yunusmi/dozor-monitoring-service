@@ -9,11 +9,14 @@
 //  5. Reconnect and resume: there is no resume. Every open is a fresh subscription, and the client refetches what it shows
 //     (socket.ts `onResync`), so nothing is replayed and no cursor is kept.
 
-/** Close codes of the server. The web client stops and re-probes the session on 1008, 4401 and 4403; it reconnects with backoff on the rest. */
+/**
+ * Close codes of the server. The web client stops and re-probes the session on 1008, 4401 and 4403; it reconnects with backoff on the
+ * rest. Nothing before a valid credential tells a signed-in visitor from an anonymous one: both get 4401.
+ */
 export const CLOSE = {
   /** The server shuts down (the adapter closes every client). */
   goingAway: 1001,
-  /** A message that is not a valid client message, too many messages, a cookie from a foreign origin. */
+  /** A message that is not a valid client message, too many messages. */
   policy: 1008,
   /** A frame above the limit (sent by ws itself). */
   tooBig: 1009,
@@ -21,7 +24,7 @@ export const CLOSE = {
   internal: 1011,
   /** Too many connections, a too slow reader, the address limit: try again later. */
   tryLater: 1013,
-  /** No valid session or token on the upgrade, or it ended while connected. */
+  /** No valid session or token on the upgrade (a cookie from a foreign origin counts as none), or it ended while connected. */
   unauthenticated: 4401,
   /** Not a member of the company named in `subscribe` (or no longer one). Also for a company that does not exist. */
   forbidden: 4403,
@@ -56,9 +59,14 @@ export interface RealtimeOptions {
   readonly maxConnections: number;
   readonly maxConnectionsPerUser: number;
   readonly maxOrgsPerConnection: number;
+  /** Access checks (authentication, membership reads) in flight at once in this process; the rest wait in order. */
+  readonly maxChecksInFlight: number;
+  /** A company-wide `accessChanged` rechecks each connection after a random delay of 0..this, not all at once. */
+  readonly broadcastSpreadMs: number;
   /**
-   * Origins allowed to use a cookie session (a browser always sends Origin on an upgrade). `same-host`: the host of the Origin equals
-   * the Host header, i.e. the panel is served by the same host as /ws. A bearer token needs no Origin (native apps).
+   * Origins allowed to use a cookie session (a browser always sends Origin on an upgrade). `same-host`: the Origin is exactly
+   * `https://<Host header>` (`http://` only for a loopback host: local stands and tests), i.e. the panel is served by the same host as
+   * /ws. A list: exact origins (configurable list: owner question Q-75). A bearer token needs no Origin (native apps).
    */
   readonly allowedOrigins: 'same-host' | readonly string[];
 }
@@ -76,5 +84,7 @@ export const DEFAULT_OPTIONS: RealtimeOptions = {
   maxConnections: 10_000,
   maxConnectionsPerUser: 20,
   maxOrgsPerConnection: 10,
+  maxChecksInFlight: 8,
+  broadcastSpreadMs: 10_000,
   allowedOrigins: 'same-host',
 };

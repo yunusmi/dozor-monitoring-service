@@ -30,6 +30,8 @@ export interface ConnectionRegistry {
   register(connection: Connection, caller: Caller): boolean;
   subscribed(connection: Connection, orgId: string): void;
   unsubscribed(connection: Connection, orgId: string): void;
+  /** Counter of the access changes of a company seen by this process. */
+  generation(orgId: string): number;
   closed(connection: Connection): void;
 }
 
@@ -50,16 +52,28 @@ export interface Handshake {
 
 type State = 'authenticating' | 'ready' | 'closed';
 
-/** Whether a cookie session may be used from this origin (cross-site WebSocket hijacking: a foreign page would ride on the cookie). */
+const LOOPBACK: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Whether a cookie session may be used from this origin (cross-site WebSocket hijacking: a foreign page would ride on the cookie).
+ * `same-host`: the whole origin, scheme included, is `https://<Host>`; plain http only on a loopback host (local stand, tests).
+ */
 export function originAllowed(allowed: RealtimeOptions['allowedOrigins'], origin: string | undefined, host: string | undefined): boolean {
   if (origin === undefined || origin === 'null') return false;
   if (allowed !== 'same-host') return allowed.includes(origin);
   if (host === undefined) return false;
+  let page: URL;
+  let expected: URL;
   try {
-    return new URL(origin).host.toLowerCase() === host.toLowerCase();
+    page = new URL(origin);
+    expected = new URL(`https://${host}`);
   } catch {
     return false;
   }
+  // A Host header that is not just host[:port] (a path, user info) matches nothing.
+  if (expected.host !== host.toLowerCase()) return false;
+  if (page.origin === expected.origin) return true;
+  return page.protocol === 'http:' && LOOPBACK.has(page.hostname) && page.host === expected.host;
 }
 
 interface Held {
@@ -79,6 +93,10 @@ export class Connection {
   #windowCount = 0;
   #alive = true;
   #recheckPending = false;
+  /** A recheck asked for while the authentication ran (a session ended meanwhile): it runs as soon as the connection is ready. */
+  #recheckAfterAuth = false;
+  /** Computed once from the Origin of the upgrade: whether the cookie session may be used (the same answer for every recheck). */
+  readonly #cookieAllowed: boolean;
   #subscribeTimer: ReturnType<typeof setTimeout> | undefined;
   #pingTimer: ReturnType<typeof setInterval> | undefined;
   #recheckTimer: ReturnType<typeof setInterval> | undefined;
@@ -88,7 +106,9 @@ export class Connection {
     private readonly client: WsClient,
     private readonly handshake: Handshake,
     private readonly context: ConnectionContext,
-  ) {}
+  ) {
+    this.#cookieAllowed = originAllowed(context.options.allowedOrigins, handshake.origin, handshake.host);
+  }
 
   get caller(): Caller | null {
     return this.#caller;
@@ -130,6 +150,10 @@ export class Connection {
 
   /** Checks the session and every subscription again (after `accessChanged`, and on the timer). */
   recheck(): void {
+    if (this.#state === 'authenticating') {
+      this.#recheckAfterAuth = true;
+      return;
+    }
     if (this.#state !== 'ready' || this.#recheckPending) return;
     this.#recheckPending = true;
     this.#enqueue(null);
@@ -146,7 +170,8 @@ export class Connection {
   async #authenticate(): Promise<void> {
     let caller: Caller | null;
     try {
-      caller = await this.context.access.authenticate(this.handshake.auth);
+      // A cookie from a foreign origin is not even looked at: the answer is the one for no credential (no signed-in oracle).
+      caller = await this.context.access.authenticate(this.handshake.auth, this.#cookieAllowed);
     } catch (error) {
       this.#fail(error);
       return;
@@ -156,11 +181,6 @@ export class Connection {
       this.close(CLOSE.unauthenticated);
       return;
     }
-    if (caller.via === 'session' && !originAllowed(this.context.options.allowedOrigins, this.handshake.origin, this.handshake.host)) {
-      this.context.logger.warn('ws.origin_refused', {});
-      this.close(CLOSE.policy);
-      return;
-    }
     if (!this.context.registry.register(this, caller)) {
       this.close(CLOSE.tryLater);
       return;
@@ -168,6 +188,7 @@ export class Connection {
     this.#caller = caller;
     this.#state = 'ready';
     this.#startTimers();
+    if (this.#recheckAfterAuth) this.recheck();
     this.#pump();
   }
 
@@ -230,6 +251,8 @@ export class Connection {
       this.close(CLOSE.policy);
       return;
     }
+    // An access change of the company while the read runs may have missed this connection (not in the index yet): checked below.
+    const generation = this.context.registry.generation(org);
     const subscription = await this.context.access.subscription(caller, org, envIds);
     if (this.isClosed) return;
     if (subscription === null) {
@@ -240,6 +263,7 @@ export class Connection {
     this.#subscriptions.set(org, { subscription, requested: [...envIds] });
     this.context.registry.subscribed(this, org);
     this.#clearSubscribeTimer();
+    if (this.context.registry.generation(org) !== generation) this.recheck();
   }
 
   #unsubscribe(orgId: string): Promise<void> {
@@ -255,7 +279,7 @@ export class Connection {
     this.#recheckPending = false;
     const caller = this.#caller;
     if (caller === null) return;
-    const again = await this.context.access.authenticate(this.handshake.auth);
+    const again = await this.context.access.authenticate(this.handshake.auth, this.#cookieAllowed);
     if (this.isClosed) return;
     if (again === null || again.userId !== caller.userId) {
       this.close(CLOSE.unauthenticated);

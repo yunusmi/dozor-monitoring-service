@@ -7,7 +7,9 @@ export type BusMessage =
   /** An event, already validated by its contract (publisher.ts). */
   | { readonly kind: 'event'; readonly event: WsServerEvent }
   /** The access of a member (or, with `userId: null`, of everybody in the company) changed: connections check it again. */
-  | { readonly kind: 'access'; readonly orgId: string; readonly userId: string | null };
+  | { readonly kind: 'access'; readonly orgId: string; readonly userId: string | null }
+  /** A session or a token of the person ended (logout, revoke, password change): every connection of the person checks again. */
+  | { readonly kind: 'session'; readonly userId: string };
 
 export type BusListener = (message: BusMessage) => void;
 

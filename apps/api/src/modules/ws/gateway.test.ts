@@ -73,11 +73,28 @@ class StubSession implements Authenticator {
     const raw = request.cookie('dz_session');
     if (raw === undefined) return Promise.resolve(null);
     const [secret, userId] = raw.split('.');
-    if (secret !== SESSION_SECRET || userId === undefined) return Promise.reject(new ApiError('unauthenticated', 'not signed in'));
+    if (secret !== SESSION_SECRET || userId === undefined || ENDED.has(userId)) return Promise.reject(new ApiError('unauthenticated', 'not signed in'));
     return Promise.resolve({ kind: 'user', userId, via: 'session', sessionId: null, source: 'web' });
   }
 }
-@Module({ providers: [StubSession], exports: [StubSession] })
+
+/** Sessions and tokens of these people have ended (logout, revoke). */
+const ENDED = new Set<string>();
+const BEARER_SECRET = 'bearer-secret-do-not-log';
+
+/** The mobile access token of the tests: `Authorization: Bearer <secret>.<userId>`. */
+@Injectable()
+class StubBearer implements Authenticator {
+  readonly kind = 'bearer' as const;
+  authenticate(request: AuthRequest): Promise<Principal | null> {
+    const header = request.headers.authorization;
+    if (typeof header !== 'string' || !header.startsWith('Bearer ')) return Promise.resolve(null);
+    const [secret, userId] = header.slice('Bearer '.length).split('.');
+    if (secret !== BEARER_SECRET || userId === undefined || ENDED.has(userId)) return Promise.reject(new ApiError('unauthenticated', 'not signed in'));
+    return Promise.resolve({ kind: 'user', userId, via: 'bearer', sessionId: null, source: 'ios' });
+  }
+}
+@Module({ providers: [StubSession, StubBearer], exports: [StubSession, StubBearer] })
 class StubAuthModule {}
 
 interface Started {
@@ -100,7 +117,7 @@ async function start(limits?: ApiDependencies['limits']): Promise<Started> {
     logger: createLogger((_level, line) => logs.push(line)),
     modules: [
       { name: 'ws', module: defineWsModule({ ...DEFAULT_OPTIONS, maxFrameBytes: 8 * 1024 }) },
-      { name: 'stub-auth', module: StubAuthModule, authenticators: [StubSession] },
+      { name: 'stub-auth', module: StubAuthModule, authenticators: [StubSession, StubBearer] },
     ],
     limits: limits ?? { address: { limit: 10_000, windowMs: 60_000 }, caller: { limit: 10_000, windowMs: 60_000 } },
   });
@@ -317,9 +334,69 @@ describe('the web SocketClient against the gateway', () => {
 });
 
 describe('the gateway on the wire', () => {
-  it('the session cookie from another origin is refused with 1008 (cross-site WebSocket hijacking)', async () => {
+  it('the session cookie from another origin is answered like no credential, 4401 (cross-site hijacking, no signed-in oracle)', async () => {
     const conn = raw(s.url, { cookie: cookieOf(ALICE), origin: 'https://evil.example' });
-    expect(await conn.closed).toBe(CLOSE.policy);
+    expect(await conn.closed).toBe(CLOSE.unauthenticated);
+    const anonymous = raw(s.url, { origin: 'https://evil.example' });
+    expect(await anonymous.closed).toBe(CLOSE.unauthenticated);
+  });
+
+  it('a credential in the query string is ignored (only headers are read)', async () => {
+    const [cookieName, cookieValue] = cookieOf(ALICE).split('=');
+    const query = new URLSearchParams({ token: `${BEARER_SECRET}.${ALICE}`, access_token: `${BEARER_SECRET}.${ALICE}`, [cookieName ?? '']: cookieValue ?? '' });
+    const conn = raw(`${s.url}?${query.toString()}`, { origin: sameOrigin() });
+    expect(await conn.closed).toBe(CLOSE.unauthenticated);
+  });
+
+  it('a bearer token with no Origin (native app) connects, subscribes and receives events; a stale cookie does not hide it', async () => {
+    for (const headers of [{ authorization: `Bearer ${BEARER_SECRET}.${BOB}` }, { authorization: `Bearer ${BEARER_SECRET}.${BOB}`, cookie: cookieOf(BOB, 'stale') }]) {
+      const conn = raw(s.url, headers);
+      await conn.opened;
+      conn.ws.send(JSON.stringify({ type: 'subscribe', org_id: ORG_B, env_ids: [B_PROD] }));
+      await until(() => {
+        void publish(s, incident(ORG_B, B_PROD, PROBE));
+        return conn.got.length > 0;
+      });
+      conn.ws.close(1000);
+      expect(await conn.closed).toBe(1000);
+    }
+  });
+
+  it('accessChanged after a commit closes a removed member with 4403; sessionEnded closes every socket of the person with 4401', async () => {
+    const saved = MEMBERS[ORG_A]?.[LIMITED];
+    const member = raw(s.url, browser(LIMITED));
+    const unsubscribed = raw(s.url, browser(ALICE));
+    const subscribed = raw(s.url, browser(ALICE));
+    const bearer = raw(s.url, { authorization: `Bearer ${BEARER_SECRET}.${ALICE}` });
+    await Promise.all([member.opened, unsubscribed.opened, subscribed.opened, bearer.opened]);
+    member.ws.send(JSON.stringify({ type: 'subscribe', org_id: ORG_A, env_ids: [A_STAGE] }));
+    subscribed.ws.send(JSON.stringify({ type: 'subscribe', org_id: ORG_A, env_ids: [A_PROD] }));
+    await until(() => {
+      void publish(s, incident(ORG_A, A_STAGE, PROBE));
+      void publish(s, incident(ORG_A, A_PROD, PROBE));
+      return member.got.length > 0 && subscribed.got.length > 0;
+    });
+    try {
+      delete MEMBERS[ORG_A]?.[LIMITED];
+      await s.realtime.withCommit((stage) =>
+        s.database.tenant(ORG_A, () => {
+          s.realtime.accessChanged(stage, ORG_A, LIMITED);
+          return Promise.resolve();
+        }),
+      );
+      expect(await member.closed).toBe(CLOSE.forbidden);
+      ENDED.add(ALICE);
+      await s.realtime.withCommit((stage) =>
+        s.database.tenant(ORG_A, () => {
+          s.realtime.sessionEnded(stage, ALICE);
+          return Promise.resolve();
+        }),
+      );
+      expect(await Promise.all([unsubscribed.closed, subscribed.closed, bearer.closed])).toEqual([CLOSE.unauthenticated, CLOSE.unauthenticated, CLOSE.unauthenticated]);
+    } finally {
+      ENDED.delete(ALICE);
+      if (saved !== undefined && MEMBERS[ORG_A] !== undefined) MEMBERS[ORG_A][LIMITED] = saved;
+    }
   });
 
   it('a frame above the limit is closed by ws with 1009 before it is parsed', async () => {
@@ -349,6 +426,7 @@ describe('the gateway on the wire', () => {
 
   it('logs carry no session secret', () => {
     expect(s.logs.join('\n')).not.toContain(SESSION_SECRET);
+    expect(s.logs.join()).not.toContain(BEARER_SECRET);
   });
 });
 

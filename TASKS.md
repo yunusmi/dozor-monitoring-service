@@ -88,7 +88,7 @@
 | T-170 | Database: the extension meta-test nested-run timeout is configurable (DOZOR_IT_NESTED_TIMEOUT_MS) and the final gate reruns it on a quiet machine (found during T-023) | backend | T-023 | ⚙️ CONFIGURED | orchestrator review of the diff (DOZOR_IT_NESTED_TIMEOUT_MS feeds INTEGRATION_TIMEOUT_MS and run() default); merged 73be708; database tc and lint clean; the meta-test itself reruns in the final gate |  |
 | T-173 | Idempotency request_hash as HMAC under keyring label dozor/v1/mac/idempotency, with a 24h dual-compare against the old SHA-256; README/.env.example list of the T-146 env vars and the per-process limi… | backend | T-146, T-152 | ⬜ TODO |  |  |
 | T-174 | Web: a mutation refused with 429 rate_limited by the in-flight gate (refused before the body is read) is retried once after Retry-After with the same idempotency key (found during the T-146 review) | frontend | T-146 | 🟡 IN_PROGRESS |  |  |
-| T-175 | Dev stand and CI follow-ups: db.sh slot safety, health checks, README warning, CI browser for ui tests, .prettierignore worktrees (found during T-007) | implementer |  | 🔍 IN_REVIEW |  |  |
+| T-175 | Dev stand and CI follow-ups: db.sh slot safety, health checks, README warning, CI browser for ui tests, .prettierignore worktrees (found during T-007) | implementer |  | ⚙️ CONFIGURED | review round 2 ACCEPT (adc6103c7624d08d4); db.test.sh all passed after main merge; check-diff OK; the new health SQL applies to the running stand only after the shared postgres container is recreated… |  |
 | T-176 | Gate follow-ups (found during T-007): N3-N8 of the T-005 review, gate.test.mjs speed, checker success line for astro check | orchestrator | T-007 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation

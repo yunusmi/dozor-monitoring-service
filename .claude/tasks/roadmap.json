@@ -5526,7 +5526,9 @@
         "packages/contracts/src/services/metrics.ts",
         "apps/api/src/modules/deploys/**",
         "apps/web/src/features/deploys/**",
-        "packages/database/migrations/0003-02-deploy-note-unique.cjs"
+        "packages/database/migrations/0003-02-deploy-note-unique.cjs",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/actions.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -6231,7 +6233,7 @@
         ".prettierignore",
         ".env.example"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "db.sh refuses reserved slot names (admin and any name whose user would equal the stand administrator) and never deletes a RabbitMQ user or vhost it did not create in this run",
         "the EXIT trap only undoes what this run made",
@@ -6243,7 +6245,9 @@
         ".prettierignore does not exclude .claude/worktrees content by excluding all of .claude (prettier must format files inside worktrees)",
         ".env.example lists the worker variables from T-035: DATABASE_SYSTEM_URL, AMQP_URL, REDIS_URL, WORKER_LOCATIONS, WORKER_SCHEDULER, WORKER_PREFETCH (placeholders only, no secrets)"
       ],
-      "evidence": [],
+      "evidence": [
+        "review round 2 ACCEPT (adc6103c7624d08d4); db.test.sh all passed after main merge; check-diff OK; the new health SQL applies to the running stand only after the shared postgres container is recreated (owner)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 1,

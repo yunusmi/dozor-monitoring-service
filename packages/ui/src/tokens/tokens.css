@@ -6,6 +6,8 @@
   --color-text: #e9e9ed;
   --color-accent: #9184d9;
   --color-accent-2: #a7a1db;
+  /* accent as TEXT colour (ghost/primary button, outline tag, card kicker): equals the accent in dark; light uses accent-300 for AA 4.5:1 */
+  --color-accent-text: var(--color-accent);
   --color-divider: color-mix(in srgb, #e9e9ed 16%, transparent);
 
   --color-neutral-100: #f3f5fe;
@@ -75,6 +77,7 @@
   --color-surface: #f3f5fe;
   --color-text: #292b31;
   --color-accent: #796cbf;
+  --color-accent-text: var(--color-accent-300);
   --color-divider: color-mix(in srgb, #292b31 14%, transparent);
 
   --color-neutral-100: #292b31;

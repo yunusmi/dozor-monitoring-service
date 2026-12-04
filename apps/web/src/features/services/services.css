@@ -104,3 +104,6 @@
   .svc-two { grid-template-columns: minmax(0, 1fr); }
   .svc-list-tags { margin-left: 0; }
 }
+.svc-sections { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
+.svc-section-link { color: var(--color-neutral-300); text-decoration: none; }
+.svc-section-link:hover { text-decoration: underline; color: var(--color-text); }

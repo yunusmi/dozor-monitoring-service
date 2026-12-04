@@ -7793,9 +7793,11 @@
         "apps/worker/src/notifier/core/fanout.ts",
         "apps/worker/src/incidents/notifications.ts",
         "apps/worker/src/notifier/core/README.md",
-        "apps/worker/src/notifier/core/fanout.test.ts"
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/escalation/timer.test.ts",
+        "apps/worker/src/incidents/notifications.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
         "the shape is one zod schema shared by writer and reader",

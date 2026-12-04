@@ -1,4 +1,4 @@
-// API tokens and the token authenticator against the real database of a slot (vitest.integration.config.ts here).
+// API tokens and the token authenticator against the real database of a slot (test/vitest.integration.config.ts).
 import { createHash, randomUUID } from 'node:crypto';
 import { ApiToken, CreatedApiToken } from '@dozor/contracts/orgs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

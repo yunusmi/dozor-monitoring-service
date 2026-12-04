@@ -1,4 +1,4 @@
-// Audit log, CSV, usage and export against the real database of a slot (config: ../tokens/vitest.integration.config.ts).
+// Audit log, CSV, usage and export against the real database of a slot (config: test/vitest.integration.config.ts).
 import { randomUUID } from 'node:crypto';
 import { orgsAudit } from '@dozor/contracts/orgs';
 import type { JsonObject } from '@dozor/database/models/core';

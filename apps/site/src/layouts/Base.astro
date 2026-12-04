@@ -1,0 +1,50 @@
+---
+import '../../../../packages/ui/src/tokens/tokens.css';
+import '../../../../packages/ui/src/tokens/base.css';
+import '../../../../packages/ui/src/button/button.css';
+import '../../../../packages/ui/src/tag/tag.css';
+import '../../../../packages/ui/src/card/card.css';
+import '../styles/site.css';
+import { LOCALES, localePath, t, type Locale } from '../i18n';
+import SiteFooter from '../components/SiteFooter.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+
+interface Props {
+  locale: Locale;
+  title: string;
+  description: string;
+  /** Page path without locale prefix ("/" or "/docs/api/"). */
+  path: string;
+  landing?: boolean;
+}
+
+const { locale, title, description, path, landing = false } = Astro.props;
+---
+
+<!doctype html>
+<html lang={locale}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {LOCALES.map((l) => <link rel="alternate" hreflang={l} href={localePath(l, path)} />)}
+    <script is:inline>
+      // Applied before the first paint so a light-theme visitor sees no dark flash. Dark is the default.
+      try {
+        if (localStorage.getItem('dozor-theme') === 'light') document.documentElement.setAttribute('data-theme', 'light');
+      } catch (error) {
+        // storage blocked: stay on the default theme
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">{t(locale, 'a11y.skip')}</a>
+    <SiteHeader locale={locale} path={path} landing={landing} />
+    <main id="main" tabindex="-1">
+      <slot />
+    </main>
+    <SiteFooter locale={locale} />
+  </body>
+</html>

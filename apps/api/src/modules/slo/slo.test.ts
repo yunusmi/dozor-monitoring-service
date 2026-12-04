@@ -1,0 +1,325 @@
+// SLO module: the budget math against core, the rules of an SLO, and the HTTP way through the foundation with an in-memory store.
+import { Module, type INestApplication } from '@nestjs/common';
+import { budgetMinutes, burnRate, errorBudgetFromCounts } from '@dozor/core/slo';
+import { Slo, SloBudget } from '@dozor/contracts/slo';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ApiError } from '../../app/index.ts';
+import { budgetWindows, type Counts, DAY_MS, HOUR_MS, sloBudget, targetMilliOf } from './budget.ts';
+import { SLO_STORE, SloController } from './module.ts';
+import { envFilterFor, sloFields, targetText } from './rules.ts';
+import { type CheckRef, fastBuckets, type SliQuery, type SloFields, type SloStore, type StoredSlo } from './store.ts';
+import { type Answer, call, errorCode, fakeDatabase, ORG, startApi, type TestMember } from './test-support.ts';
+
+const id = (n: number): string => `0190a5b0-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const SVC_A = id(101);
+const SVC_B = id(102);
+const CHECK_A = id(201);
+const CHECK_B = id(202);
+const ENV_PROD = id(301);
+const ENV_DEV = id(302);
+
+describe('budget numbers are those of core/slo', () => {
+  it('99.5% over 30 days: budget 216 min, used and left from the counts, burn rates of core', () => {
+    const window: Counts = { good: 99_800, total: 100_000 };
+    const burn: [Counts, Counts] = [{ good: 90, total: 100 }, { good: 594, total: 600 }];
+    const answer = sloBudget(99_500, 30, window, burn);
+    const minutes = budgetMinutes(errorBudgetFromCounts({ targetMilli: 99_500, windowDays: 30, good: 99_800, total: 100_000 }));
+    if (minutes.status !== 'ok') throw new Error('core said no data');
+    const rate = (c: Counts): number => {
+      const r = burnRate(99_500, c.total - c.good, c.total);
+      return r.status === 'ok' ? r.rate : Number.NaN;
+    };
+    expect(answer).toEqual({
+      target: 99.5,
+      budget_min: minutes.budgetMin,
+      used_min: minutes.usedMin,
+      left_pct: minutes.leftPct,
+      burn_rate_1h: rate(burn[0]),
+      burn_rate_6h: rate(burn[1]),
+    });
+    expect(answer?.budget_min).toBe(216);
+    expect(answer?.burn_rate_1h).toBe(20);
+    expect(answer?.burn_rate_6h).toBeCloseTo(2, 12);
+    expect(SloBudget.safeParse(answer).success).toBe(true);
+  });
+
+  it('no event in the window is no data (null), never a full budget; an empty burn window is 0', () => {
+    expect(sloBudget(99_900, 7, { good: 0, total: 0 }, [{ good: 1, total: 1 }, { good: 1, total: 1 }])).toBeNull();
+    const answer = sloBudget(99_900, 7, { good: 10, total: 10 }, [{ good: 0, total: 0 }, { good: 0, total: 0 }]);
+    expect(answer).toMatchObject({ left_pct: 100, used_min: 0, burn_rate_1h: 0, burn_rate_6h: 0 });
+  });
+
+  it('an exhausted budget leaves 0 and keeps the overspend in used_min', () => {
+    const answer = sloBudget(99_000, 1, { good: 50, total: 100 }, [{ good: 0, total: 10 }, { good: 0, total: 10 }]);
+    expect(answer).toMatchObject({ left_pct: 0, budget_min: 14.4, used_min: 720, burn_rate_1h: 100 });
+  });
+
+  it('targets: 3 decimals, 100% and finer values refused like core', () => {
+    expect(targetMilliOf(99.9)).toBe(99_900);
+    expect(targetMilliOf(99.995)).toBe(99_995);
+    expect(targetText(99.5)).toBe('99.500');
+    expect(() => targetText(100)).toThrow(ApiError);
+    expect(() => targetText(99.9999)).toThrow(/3 decimals/);
+  });
+
+  it('windows end at the last whole minute; whole hours from the start, the hour in progress apart', () => {
+    const now = Date.UTC(2026, 11, 4, 12, 34, 56, 789);
+    const w = budgetWindows(now, 30);
+    expect(w.toMs).toBe(Date.UTC(2026, 11, 4, 12, 34));
+    expect(w.hourlyToMs).toBe(Date.UTC(2026, 11, 4, 12));
+    expect(w.fromMs).toBe(Date.UTC(2026, 10, 4, 13));
+    expect(w.toMs - w.fromMs).toBeLessThanOrEqual(30 * DAY_MS);
+    expect(30 * DAY_MS - (w.toMs - w.fromMs)).toBeLessThan(HOUR_MS);
+  });
+
+  it('latency: the histogram buckets wholly below the threshold', () => {
+    expect(fastBuckets(100)).toBe(2);
+    expect(fastBuckets(250)).toBe(3);
+    expect(fastBuckets(10_000)).toBe(101);
+    expect(fastBuckets(600_000)).toBe(101);
+  });
+});
+
+describe('rules of an SLO', () => {
+  const checks: CheckRef[] = [
+    { id: CHECK_A, serviceId: SVC_A, envIds: null },
+    { id: CHECK_B, serviceId: SVC_B, envIds: [ENV_DEV] },
+  ];
+  const input = { name: 'API', service_ids: [SVC_A], sli: { kind: 'availability' as const, check_ids: [CHECK_A] }, target: 99.9, window_days: 30 };
+
+  it('stores the SLI of the contract and the target as numeric text', () => {
+    expect(sloFields(input, null, [SVC_A], checks)).toEqual({
+      name: 'API',
+      serviceIds: [SVC_A],
+      sli: { kind: 'availability', check_ids: [CHECK_A] },
+      target: '99.900',
+      windowDays: 30,
+    });
+  });
+
+  it('refuses unknown services, unknown checks, checks of other services and repeated ids', () => {
+    const field = (fn: () => unknown): string | undefined => {
+      try {
+        fn();
+      } catch (error) {
+        return error instanceof ApiError ? error.field : 'other';
+      }
+      return undefined;
+    };
+    expect(field(() => sloFields(input, null, [], checks))).toBe('body.service_ids');
+    expect(field(() => sloFields({ ...input, sli: { kind: 'availability', check_ids: [id(999)] } }, null, [SVC_A], checks))).toBe('body.sli.check_ids');
+    expect(field(() => sloFields({ ...input, sli: { kind: 'availability', check_ids: [CHECK_B] } }, null, [SVC_A], checks))).toBe('body.sli.check_ids');
+    expect(field(() => sloFields({ ...input, service_ids: [SVC_A, SVC_A] }, null, [SVC_A], checks))).toBe('body.service_ids');
+  });
+
+  it('a check or service deleted since may stay in a change, never be added', () => {
+    const before: StoredSlo = {
+      id: id(1),
+      name: 'API',
+      serviceIds: [SVC_A, id(103)],
+      sli: { kind: 'availability', check_ids: [CHECK_A, id(203)] },
+      target: '99.900',
+      windowDays: 30,
+      createdAt: new Date(0),
+    };
+    const merged = { ...input, service_ids: [SVC_A, id(103)], sli: { kind: 'availability' as const, check_ids: [CHECK_A, id(203)] } };
+    expect(sloFields(merged, before, [SVC_A], checks).sli).toEqual({ kind: 'availability', check_ids: [CHECK_A, id(203)] });
+    expect(() => sloFields(merged, null, [SVC_A], checks)).toThrow(ApiError);
+  });
+
+  it('a limited member counts only results of the environments core shows them', () => {
+    const serviceEnvs = new Map([
+      [SVC_A, [ENV_PROD, ENV_DEV]],
+      [SVC_B, [ENV_DEV]],
+    ]);
+    const company = [ENV_PROD, ENV_DEV];
+    expect(envFilterFor({ role: 'viewer', envScope: null }, checks, serviceEnvs, company)).toBeNull();
+    const dev = envFilterFor({ role: 'engineer', envScope: [ENV_DEV] }, checks, serviceEnvs, company);
+    expect(dev).toEqual(new Map([
+      [CHECK_A, [ENV_DEV]],
+      [CHECK_B, [ENV_DEV]],
+    ]));
+    const prod = envFilterFor({ role: 'engineer', envScope: [ENV_PROD] }, checks, serviceEnvs, company);
+    expect(prod).toEqual(new Map([[CHECK_A, [ENV_PROD]]]));
+  });
+});
+
+/** An in-memory SloStore: SLOs in an array, fixed counts, the last SLI query kept. */
+class MemoryStore implements SloStore {
+  slos: StoredSlo[] = [];
+  window: Counts = { good: 0, total: 0 };
+  burn: [Counts, Counts] = [{ good: 0, total: 0 }, { good: 0, total: 0 }];
+  lastQuery: SliQuery | null = null;
+  readonly services = [SVC_A, SVC_B];
+  readonly checkRows: CheckRef[] = [
+    { id: CHECK_A, serviceId: SVC_A, envIds: null },
+    { id: CHECK_B, serviceId: SVC_B, envIds: [ENV_DEV] },
+  ];
+  private clock = 0;
+
+  page(_t: unknown, after: { at: Date; id: string } | undefined, limit: number): Promise<StoredSlo[]> {
+    const sorted = [...this.slos].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1));
+    const rest = after === undefined ? sorted : sorted.filter((s) => s.createdAt < after.at || (s.createdAt.getTime() === after.at.getTime() && s.id < after.id));
+    return Promise.resolve(rest.slice(0, limit));
+  }
+  find(_t: unknown, slo: string): Promise<StoredSlo | null> {
+    return Promise.resolve(this.slos.find((s) => s.id === slo) ?? null);
+  }
+  insert(_t: unknown, slo: string, fields: SloFields): Promise<StoredSlo> {
+    this.clock += 1000;
+    const row = { ...fields, id: slo, createdAt: new Date(Date.UTC(2026, 0, 1) + this.clock) };
+    this.slos.push(row);
+    return Promise.resolve(row);
+  }
+  update(_t: unknown, slo: string, fields: SloFields): Promise<StoredSlo> {
+    const index = this.slos.findIndex((s) => s.id === slo);
+    const row = { ...(this.slos[index] as StoredSlo), ...fields };
+    this.slos[index] = row;
+    return Promise.resolve(row);
+  }
+  existingServices(_t: unknown, ids: readonly string[]): Promise<string[]> {
+    return Promise.resolve(ids.filter((s) => this.services.includes(s)));
+  }
+  checks(_t: unknown, ids: readonly string[]): Promise<CheckRef[]> {
+    return Promise.resolve(this.checkRows.filter((c) => ids.includes(c.id)));
+  }
+  companyEnvIds(): Promise<string[]> {
+    return Promise.resolve([ENV_PROD, ENV_DEV]);
+  }
+  serviceEnvIds(): Promise<Map<string, string[]>> {
+    return Promise.resolve(new Map([
+      [SVC_A, [ENV_PROD, ENV_DEV]],
+      [SVC_B, [ENV_DEV]],
+    ]));
+  }
+  windowCounts(_t: unknown, q: SliQuery): Promise<Counts> {
+    this.lastQuery = q;
+    return Promise.resolve(this.window);
+  }
+  burnCounts(): Promise<[Counts, Counts]> {
+    return Promise.resolve(this.burn);
+  }
+}
+
+describe('HTTP: /api/v1/slos', () => {
+  const OWNER = id(11);
+  const ENGINEER = id(12);
+  const VIEWER = id(13);
+  const LIMITED = id(14);
+  /** Limited to an environment that no longer exists. */
+  const GONE = id(15);
+  const members: Record<string, TestMember> = {
+    [OWNER]: { role: 'owner', envScope: null },
+    [ENGINEER]: { role: 'engineer', envScope: null },
+    [VIEWER]: { role: 'viewer', envScope: null },
+    [LIMITED]: { role: 'engineer', envScope: [ENV_DEV] },
+    [GONE]: { role: 'viewer', envScope: [id(399)] },
+  };
+  const audits: Record<string, unknown>[] = [];
+  const store = new MemoryStore();
+  const now = new Date(Date.UTC(2026, 11, 4, 12, 0, 30));
+  let app: INestApplication;
+  let base = '';
+
+  beforeAll(async () => {
+    @Module({ controllers: [SloController], providers: [{ provide: SLO_STORE, useValue: store }] })
+    class TestSloModule {}
+    ({ app, base } = await startApi(TestSloModule, 'slo', fakeDatabase(members, audits, [ENV_PROD, ENV_DEV]), () => now));
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+  beforeEach(() => {
+    store.window = { good: 0, total: 0 };
+  });
+
+  const create = (user: string, body: unknown): Promise<Answer> => call(base, '/api/v1/slos', { method: 'POST', user, body });
+  const body = { name: 'API availability', service_ids: [SVC_A], sli: { kind: 'availability', check_ids: [CHECK_A] }, target: 99.5 };
+
+  it('an engineer creates an SLO: 201 by the contract, window 30 days by default, audited', async () => {
+    const before = audits.length;
+    const answer = await create(ENGINEER, body);
+    expect(answer.status).toBe(201);
+    expect(Slo.parse(answer.body)).toMatchObject({ name: 'API availability', target: 99.5, window_days: 30, service_ids: [SVC_A] });
+    expect(audits.length).toBe(before + 1);
+    expect(audits.at(-1)).toMatchObject({ action: 'slos.create', objectType: 'slo', objectId: answer.body['id'] });
+  });
+
+  it('deny by default: a viewer and a limited engineer may not create; nobody without a session', async () => {
+    expect(errorCode(await create(VIEWER, body))).toBe('forbidden');
+    expect(errorCode(await create(LIMITED, body))).toBe('env_scope_denied');
+    expect((await call(base, '/api/v1/slos', { method: 'POST', body })).status).toBe(401);
+    expect(errorCode(await create(id(99), body))).toBe('not_found');
+  });
+
+  it('validation: 100%, unknown service, a check of another service', async () => {
+    expect(await create(ENGINEER, { ...body, target: 100 })).toMatchObject({ status: 400, body: { error: { code: 'validation_failed', field: 'body.target' } } });
+    expect((await create(ENGINEER, { ...body, service_ids: [id(999)] })).body).toMatchObject({ error: { field: 'body.service_ids' } });
+    expect((await create(ENGINEER, { ...body, sli: { kind: 'availability', check_ids: [CHECK_B] } })).body).toMatchObject({ error: { field: 'body.sli.check_ids' } });
+    expect((await create(ENGINEER, { ...body, sli: { kind: 'latency', check_ids: [CHECK_A] } })).status).toBe(400);
+  });
+
+  it('lists newest first with a cursor; a limited member sees SLOs too (Q-51)', async () => {
+    await create(OWNER, { ...body, name: 'second' });
+    const first = await call(base, '/api/v1/slos?limit=1', { user: LIMITED });
+    expect(first.status).toBe(200);
+    expect((first.body['items'] as { name: string }[]).map((s) => s.name)).toEqual(['second']);
+    const cursor = first.body['next_cursor'] as string;
+    const second = await call(base, `/api/v1/slos?limit=1&cursor=${cursor}`, { user: VIEWER });
+    expect(errorCode(await call(base, '/api/v1/slos', { user: GONE }))).toBe('env_scope_denied');
+    expect((second.body['items'] as { name: string }[]).map((s) => s.name)).toEqual(['API availability']);
+  });
+
+  it('PATCH changes only the given fields, audits before and after, 404 for an unknown id', async () => {
+    const created = await create(ENGINEER, { ...body, name: 'to change' });
+    const sloId = created.body['id'] as string;
+    const changed = await call(base, `/api/v1/slos/${sloId}`, { method: 'PATCH', user: ENGINEER, body: { target: 99.95, window_days: 7 } });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({ name: 'to change', target: 99.95, window_days: 7, sli: { kind: 'availability', check_ids: [CHECK_A] } });
+    // only what changed, before and after
+    expect(audits.at(-1)).toMatchObject({
+      action: 'slos.update',
+      objectType: 'slo',
+      objectId: sloId,
+      diff: { before: { target: 99.5, window_days: 30 }, after: { target: 99.95, window_days: 7 } },
+    });
+    const diff = (audits.at(-1) as { diff: { before: Record<string, unknown> } }).diff;
+    expect(Object.keys(diff.before).sort()).toEqual(['target', 'window_days']);
+    expect(errorCode(await call(base, `/api/v1/slos/${id(998)}`, { method: 'PATCH', user: ENGINEER, body: { name: 'x' } }))).toBe('not_found');
+    expect(errorCode(await call(base, `/api/v1/slos/${sloId}`, { method: 'PATCH', user: LIMITED, body: { name: 'x' } }))).toBe('env_scope_denied');
+  });
+
+  it('budget: the numbers of core; no data is 409 invalid_state, not a full budget', async () => {
+    const created = await create(ENGINEER, body);
+    const path = `/api/v1/slos/${String(created.body['id'])}/budget`;
+    expect(errorCode(await call(base, path, { user: VIEWER }))).toBe('invalid_state');
+    store.window = { good: 99_800, total: 100_000 };
+    store.burn = [{ good: 90, total: 100 }, { good: 600, total: 600 }];
+    const answer = await call(base, path, { user: VIEWER });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual(sloBudget(99_500, 30, store.window, store.burn));
+    expect(store.lastQuery).toEqual({ kind: 'availability', checkIds: [CHECK_A], envs: null, thresholdMs: null });
+    expect(errorCode(await call(base, `/api/v1/slos/${id(997)}/budget`, { user: VIEWER }))).toBe('not_found');
+  });
+
+  it('budget of a limited member counts only their environments', async () => {
+    const created = await create(ENGINEER, { ...body, service_ids: [SVC_A, SVC_B], sli: { kind: 'latency', check_ids: [CHECK_A, CHECK_B], threshold_ms: 300 } });
+    store.window = { good: 9, total: 10 };
+    const answer = await call(base, `/api/v1/slos/${String(created.body['id'])}/budget`, { user: LIMITED });
+    expect(answer.status).toBe(200);
+    expect(store.lastQuery).toEqual({
+      kind: 'latency',
+      checkIds: [CHECK_A, CHECK_B],
+      thresholdMs: 300,
+      envs: new Map([
+        [CHECK_A, [ENV_DEV]],
+        [CHECK_B, [ENV_DEV]],
+      ]),
+    });
+  });
+
+  it('an API token is not let in (the contract allows sessions only)', async () => {
+    const token = { kind: 'token', tokenId: id(50), orgId: ORG, scopes: ['metrics:read'], envScope: null };
+    expect((await call(base, '/api/v1/slos', { token: token as never })).status).toBe(401);
+  });
+});

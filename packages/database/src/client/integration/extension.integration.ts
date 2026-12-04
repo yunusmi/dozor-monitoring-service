@@ -150,8 +150,17 @@ export const area: Area = {
 const recordedFile = (recorded: unknown, migrations: unknown): string =>
   `import type { Recorded } from '../../client/area.ts';\nexport const recorded: Recorded = ${JSON.stringify(recorded)};\nexport const migrations: Readonly<Record<string, string>> = ${JSON.stringify(migrations)};\n`;
 
+/**
+ * Time limit of nested runs: DOZOR_IT_NESTED_TIMEOUT_MS (a positive integer, ms) replaces the defaults. Raise it on a loaded or slow
+ * machine, where the nested suites do not fit the defaults; anything but a positive integer means the default.
+ */
+const nestedTimeout = (fallback: number): number => {
+  const raw = process.env.DOZOR_IT_NESTED_TIMEOUT_MS;
+  const value = raw !== undefined && /^[1-9]\d*$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  return Number.isSafeInteger(value) ? value : fallback;
+};
 /** Every child run has a time limit and starts only when there is room. */
-function run(args: string[], env: Record<string, string> = {}, timeoutMs = 600_000): { status: number | null; output: string } {
+function run(args: string[], env: Record<string, string> = {}, timeoutMs = nestedTimeout(600_000)): { status: number | null; output: string } {
   const disk = diskProblem();
   if (disk !== null) return { status: null, output: `not started: ${disk}` };
   const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:PG|DEBUG$|NODE_ENV$|VITEST|TEST$|DATABASE_|MODE$|PROD$|DEV$)/.test(key)));
@@ -171,7 +180,7 @@ const VITEST = 'node_modules/vitest/vitest.mjs';
  * The migration tests alone take about 20 minutes with the migrations of T-023 on a busy machine; a child killed in the middle of
  * sequelize-cli leaves a migration applied but not listed in the slot. So the limit of a child run is generous, and that of the test above it.
  */
-const INTEGRATION_TIMEOUT_MS = 2_400_000;
+const INTEGRATION_TIMEOUT_MS = nestedTimeout(2_400_000);
 /** Test files of the package by name, as exact paths: a bare name such as "models" would also select src/models/<area>/*.integration.ts. */
 const integration = (...names: string[]) =>
   run(

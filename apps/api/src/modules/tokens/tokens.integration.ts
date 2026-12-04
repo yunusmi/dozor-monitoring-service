@@ -1,8 +1,10 @@
 // API tokens and the token authenticator against the real database of a slot (test/vitest.integration.config.ts).
 import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { ApiToken, CreatedApiToken } from '@dozor/contracts/orgs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, type Person } from '../../../test/support.ts';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { call, probe, startModulesApi, type TestApi } from './integration-support.ts';
 
@@ -208,6 +210,49 @@ describe('locks of a token creation', () => {
     });
     const created = await pending;
     expect(created?.status).toBe(201);
+  });
+});
+
+// The sql guard of the database client refuses pg_* relations, so a plain connection of the same role (pg of the database package;
+// the app role sees the wait events of its own backends) polls pg_stat_activity.
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
+
+async function waitForLockWait(): Promise<void> {
+  const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+  const client = new Client({ connectionString: url('dozor_app') });
+  await client.connect();
+  try {
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const { rows } = await client.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'");
+      if ((rows[0]?.n ?? 0) > 0) return;
+      if (Date.now() > until) throw new Error('the token request never waited for a lock');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+describe('lock order of a token request and the removal of its creator', () => {
+  it('the creator removed while the token request waits for the membership: no 40P01, the token loses every right (403)', async () => {
+    const creator = await createPerson(db);
+    await addMember(db, a, creator, 'admin');
+    const { token } = await createToken(creator, a, { name: 'creator removed' });
+    let pending: Promise<{ status: number; code: string | undefined }> | undefined;
+    // Like the removal of a member: the membership is locked FOR UPDATE first; the delete then sets api_tokens.created_by to null.
+    await db.tenant(a.orgId, async ({ models, transaction }) => {
+      await models.Membership.findOne({ where: { userId: creator.userId }, transaction, lock: transaction.LOCK.UPDATE });
+      pending = call(api, probePath(a), { method: 'POST', authorization: bearer(token) }).then((answer) => ({ status: answer.status, code: answer.body.error?.code }));
+      // Go on only when a backend really waits for a lock (the request, for the membership), so the test cannot pass vacuously.
+      await waitForLockWait();
+      await models.Membership.destroy({ where: { userId: creator.userId }, transaction });
+    });
+    expect(await pending).toEqual({ status: 403, code: 'insufficient_scope' });
   });
 });
 

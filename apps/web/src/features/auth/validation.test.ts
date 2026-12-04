@@ -5,6 +5,7 @@ import {
   isUnknownOutcome,
   formatCountdown,
   mapAuthError,
+  mapReadError,
   scorePassword,
   strengthLabelKey,
   validateBackupCode,
@@ -132,6 +133,24 @@ describe('server errors', () => {
     expect(mapAuthError(new TypeError('boom'), 'login')).toBe('errUnknownOutcome');
     expect(mapAuthError(api('internal', 500), 'login')).toBe('errUnknownOutcome');
     expect(mapAuthError(api('forbidden', 403), 'login')).toBe('errGeneric');
+  });
+
+  it('a failed read has its own texts: network, timeout, server; a refusal is read by its code (T-160)', () => {
+    const net = new Error('x');
+    net.name = 'NetworkError';
+    const slow = new Error('x');
+    slow.name = 'TimeoutError';
+    expect(mapReadError(net, 'invite')).toBe('errNetwork');
+    expect(mapReadError(slow, 'invite')).toBe('errTimeout');
+    expect(mapReadError(api('internal', 500), 'invite')).toBe('errServer');
+    expect(mapReadError(api('unavailable', 503), 'invite')).toBe('errServer');
+    expect(mapReadError(api('internal', 408), 'invite')).toBe('errServer');
+    expect(mapReadError(api('invalid_response', 200), 'invite')).toBe('errServer');
+    expect(mapReadError(api('token_invalid', 404), 'invite')).toBe('errTokenInvalid');
+    expect(mapReadError(api('token_expired', 410), 'invite')).toBe('errTokenExpired');
+    expect(mapReadError(api('rate_limited', 429), 'invite')).toBe('errRateLimited');
+    expect(mapReadError(new TypeError('bug'), 'invite')).toBe('errGeneric');
+    for (const error of [net, slow, api('internal', 500), new TypeError('bug')]) expect(mapReadError(error, 'invite')).not.toBe('errUnknownOutcome');
   });
 });
 

@@ -30,6 +30,8 @@ The second command undoes and repeats all migrations on `dozor_t022` and `dozor_
 only names of that form, never `dozor`), so both must belong to the run alone: two runs at the same time need two pairs. Files run one after
 another. Without the stand, or with a slot that is not empty after undoing everything, it fails; it never skips.
 
+`DOZOR_IT_NESTED_TIMEOUT_MS`: time limit in ms for nested integration runs (defaults 2400000 for the migration suites, 600000 for other child runs); raise it on a loaded machine; a non-positive-integer value is ignored.
+
 Migrations: `db:migrate`, `db:rollback` (one step), `db:seed`, `db:status` with `DATABASE_MIGRATION_URL` of a local database, role
 `dozor_owner`, no extra arguments; the scripts (`vitest.workspace.ts`, T-020) parse the URL once and pass sequelize-cli a generated config. A
 direct call of the `sequelize` binary loads `config/config.cjs`, which throws; with a connection of its own it goes past the production refusal
@@ -181,7 +183,7 @@ Defaults and triggers truncate, so a time is never in the future. A value the AP
 - Secrets only as envelopes of `@dozor/crypto` (a CHECK verifies the frame of format v1), tokens only as 32-byte hashes, passwords as argon2id,
   short codes as argon2id or a keyed MAC. The heartbeat token is a hash plus an envelope; `config` cannot have a key `token`.
 - `toJSON`, `JSON.stringify` and printing an instance leave out every column named `*_hash`, `*_enc`, `*_mac` and `response_body`. Reading one by name, `get()` of one
-  attribute and `raw: true` give it. T-025 builds audit diffs from `toJSON` only.
+  attribute and `raw: true` give it. Audit diffs are not built from `toJSON`: the API (`apps/api/src/app/audit.ts`, `buildDiff`) takes plain before/after snapshots of the object from the caller, keeps only the differing keys, drops secret-looking keys, and replaces a diff over 64 KiB with `{truncated: true}`.
 - `service_envs.base_url` is `http(s)://host[:port][/...]` or `host[:port]`, also several with commas; nothing else is stored. `address_via`: http://,
   IP addresses and host names with `_` are stored only as 'agent', and an http check from the cloud cannot use such a row (two triggers, both lock
   the service). This is the second line: the rules belong to core/config, the decision at the moment of the request to the checker (SSRF).

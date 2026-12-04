@@ -86,7 +86,7 @@ export class SecretsController {
     return secret;
   }
 
-  @Route(secretsList, { action: 'secrets.manage' })
+  @Route(secretsList)
   async list(@Ctx() ctx: RequestContext<typeof secretsList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const reader = readerOf(ctx);
@@ -99,7 +99,7 @@ export class SecretsController {
     return secrets.map((secret) => secretView(secret, visibleCheckIds(reader, uses.get(secret.name) ?? [], envIds), scope, expiries.get(secret.id) ?? null));
   }
 
-  @Route(secretsCreate, { action: 'secrets.manage' })
+  @Route(secretsCreate)
   async create(@Ctx() ctx: RequestContext<typeof secretsCreate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const reader = readerOf(ctx);
@@ -123,7 +123,7 @@ export class SecretsController {
     return this.view(tenant, reader, created);
   }
 
-  @Route(secretsUpdate, { action: 'secrets.manage' })
+  @Route(secretsUpdate)
   async update(@Ctx() ctx: RequestContext<typeof secretsUpdate>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const reader = readerOf(ctx);
@@ -177,7 +177,7 @@ export class SecretsController {
     return this.view(tenant, reader, after);
   }
 
-  @Route(secretsDelete, { action: 'secrets.manage' })
+  @Route(secretsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof secretsDelete>): Promise<undefined> {
     const tenant = tenantOf(ctx);
     const reader = readerOf(ctx);

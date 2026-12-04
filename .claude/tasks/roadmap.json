@@ -564,6 +564,11 @@
       "id": "Q-102",
       "status": "open",
       "text": "Onboarding company size (T-037): the O2 mockup asks for the company size (1-5, 6-30, 30+), but POST /orgs has no field for it. Store it (new orgs column, used for what?) or drop it from the wizard? Interim: shown and kept on screen only. Also the onboarding region has no default (region is immutable; the default is open)."
+    },
+    {
+      "id": "Q-103",
+      "status": "open",
+      "text": "Admins page when an escalation policy copy is broken (T-219 review): should it bypass the admins personal rules (quiet hours, warning-level rules, Q-21 intersection / only-step source that can leave nobody paged; Q-30 quiet hours can postpone past MAX_WAIT and drop it) the way the round_invalid admin page does (\"whatever their rules\")? And should it always go at critical severity, not the incident severity? Interim: personal rules apply, incident severity."
     }
   ],
   "tasks": [
@@ -7696,16 +7701,16 @@
       "owns": [
         "apps/worker/src/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an agent held by a crashed API process goes offline within about 90 s with one incident per environment",
         "no double incident when the API and the sweep both judge",
         "integration test"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: RESULTS_PER_INSERT 1000 > MAX_RESULTS_PER_INSERT 500 (agents with >500 pairs never go offline); grace ~4 s effective because last_seen_at is written every 10 s (grace 25 s, tick 5 s); re-check test too weak (70 s silent and reconnect cases); offline_warnings log lacks orgId. Follow-up T-246",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:14:28.161Z"
     },
@@ -7788,7 +7793,7 @@
         "apps/worker/src/notifier/core/README.md",
         "apps/worker/src/notifier/core/fanout.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a broken policy copy pages the admins of the environment exactly once through the real notifier (integration test escalation -> outbox -> notifier)",
         "the shape is one zod schema shared by writer and reader",
@@ -7797,9 +7802,9 @@
         "must land before qa-live"
       ],
       "evidence": [],
-      "review": null,
+      "review": "round 1: MAX_HELD comment wrong and 1000 bound lets held invalid incidents starve healthy timers (warn on overflow, do not count held re-fires); unit test that notificationsOf/recoveryOf pass IncidentNotifySchema; fanout test should prove the plan is ignored; comment on slot-wide outbox expiry. Follow-ups: T-245, Q-103",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-04T22:17:46.286Z"
     },
@@ -8482,6 +8487,66 @@
         "O3 shows the http status and time",
         "discovery card fed by the API when an endpoint exists (backend task first)",
         "step 4 of 4 built"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-245",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admins page for a broken policy copy has its own event and text (found during the T-219 review): a dedicated notifier event and built-in RU/EN text (like round_invalid) saying the escalation policy copy is broken and the timer stopped; company channels do not get a false escalation; loadAdmins LIMIT matches MAX_ADMINS 20 and skips inactive users",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-219"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/notifier/core/fanout.ts",
+        "apps/worker/src/notifier/core/fanout.test.ts",
+        "apps/worker/src/notifier/core/load.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "admins read a clear text",
+        "no company channel gets an escalation for it",
+        "tests",
+        "Q-103 parameters honoured"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-246",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent last_seen_at on the database clock and offline realtime from the worker (found during the T-216 review): API seen()/connected() stamp last_seen_at with statement_timestamp(); an agent judged offline by the worker sweep still reaches the panel as agent.status offline",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-216",
+        "T-218"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "API clock skew cannot judge a live agent offline",
+        "the panel learns about a sweep judgement without reload (outbox or realtime bridge)",
+        "tests"
       ],
       "evidence": [],
       "review": null,

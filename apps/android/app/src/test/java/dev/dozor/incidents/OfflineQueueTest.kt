@@ -315,6 +315,30 @@ class OfflineQueueTest {
     }
 
     @Test
+    fun aGatedFirstSendLetsNothingOvertakeIt() = runBlocking {
+        val q = opened()
+        q.add(action("a1", "inc-1", IncidentAction.ACK))
+        q.add(action("a2", "inc-1", IncidentAction.RESOLVE))
+        val gate = CompletableDeferred<Unit>()
+        val tried = ArrayList<String>()
+        val sent = ArrayList<String>()
+        // UNDISPATCHED: runs up to the first suspension, which is the gated send of a1.
+        val flushing = async(start = CoroutineStart.UNDISPATCHED) {
+            q.flush { a ->
+                tried += a.key
+                if (a.key == "a1") gate.await()
+                sent += a.key
+            }
+        }
+        assertEquals(listOf("a1"), tried) // a2 waits behind the unfinished a1
+        assertTrue(sent.isEmpty())
+        q.add(action("a3", "inc-1", IncidentAction.NOTE, text = "late")) // taken while a1 is on the wire
+        gate.complete(Unit)
+        assertEquals(FlushResult.Done(sent = 3, remaining = 0), flushing.await())
+        assertEquals(listOf("a1", "a2", "a3"), sent)
+    }
+
+    @Test
     fun aTransientFailureHoldsBackOnlyItsOwnIncident() = runBlocking {
         val q = opened()
         q.add(action("a1", "inc-a", IncidentAction.ACK))
@@ -460,5 +484,24 @@ class OfflineQueueTest {
         val again = queue()
         again.open(owner)
         assertTrue(again.rejections.value.isEmpty()) // reported once
+    }
+
+    // ---- dropped on load ----
+
+    @Test
+    fun actionsDroppedOnLoadAreReported() = runBlocking {
+        val file = """{"v":1,"owner":{"region":"ru","userId":"u-1"},"actions":[
+            {"key":"k1","incidentId":"inc-1","kind":"ACK","createdAtMillis":1},
+            {"key":"k1","incidentId":"inc-1","kind":"ACK","createdAtMillis":2},
+            {"key":"","incidentId":"inc-1","kind":"ACK","createdAtMillis":3},
+            {"key":"k4","incidentId":"inc-1","kind":"NOTE","text":"keep me","createdAtMillis":4}]}"""
+        val store = InMemoryQueueStorage(file)
+        val q = queue(max = 1, store = store)
+        q.open(owner)
+        assertEquals(listOf("k1"), q.actions.value.map { it.key })
+        val reports = q.rejections.value
+        assertEquals(3, reports.size) // duplicate, empty key, over the cap
+        assertEquals(3, reports.map { it.key }.toSet().size)
+        assertTrue(reports.any { it.noteText == "keep me" })
     }
 }
